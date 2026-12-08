@@ -54,7 +54,7 @@ Every scoped number requires deterministic retrieval/calculation and an evidence
 Only use explicitly visible table and field identifiers. Clarify ambiguity through issues, never best guesses disguised as verified values.
 """
 
-PLAN_LANGUAGE = """Return cells,tasks,issues arrays. Produce all inventory requirements assigned to this page.
+PLAN_LANGUAGE = """Return cells,tasks,issues arrays. Produce all inventory requirements assigned to this page. Match every independently listed table output column in order, preserving heading, projection or grouping role, and each required aggregate. Use logical field mappings to repair physical source names without changing the published schema.
 A cell has sheet,cell,kind (output|observation|formula|unresolved),reason,task_id. Classify additional table footprints/tails; preserved cells and original formulas are handled locally.
 A task has id Sheet!A1,sheet,target,kind,depends_on,operation,requirement_refs [{sheet,cell,text}]. Cite every original requirement plus any numeric thresholds; retain cross-sheet citations. Worksheet-level notes without a cell use {sheet,instruction_id,text}. A reference can omit text when unambiguous. To cite all entries of a requirement, add requirement_ids:[id] and requirement_refs:[] plus any extra refs. When a requirement is paged, read its entire document before declaring a task. Return an explicit unresolved task with category and reason for insufficient evidence.
 kind equals operation.type: aggregate,table,lookup,expression,observation,unresolved. Queries specify exactly one table_id OR relation. Relations: {type:family,family_id,fields?,scope_fields?}, {type:source,table_id,fields?,scope_fields?}, {type:union,inputs:[relations],types?}, {type:join,left,right,how:inner|left|full|semi|anti,on:[{left,right,type:text|decimal|date|exact}],cardinality:one_to_one|one_to_many|many_to_one|many_to_many}. fields maps logical->physical. For a different source dataset a population_exclusions entry binds table_id or family_id, reason:'different_dataset', requirement:{sheet,cell,text}, selected:{table_id,kind,value}, candidate:{kind,value}. kind identifies an actual header, preamble, sheet or native_name. Show contrasting source labels and the original template request; read table details. Never infer exclusion from filename resemblance. Reconcile all applicable partitions; use full family for repeated exports.
@@ -62,7 +62,7 @@ Leaf scope_fields maps company,branch,date to columns; alternatively leaf scope_
 Expression uses restricted arithmetic/functions; variables map names to declared task IDs or {task,sheet,cell}. Observation text may contain {variables} from verified tasks only. No fixed financial values. Optional rounding {places,mode:half_even|half_up|down} must be justified.
 """
 INVENTORY_LANGUAGE = """Blindly inventory every requested output and all scope declarations in the supplied workbook pages before any operations are proposed. A blank or historical number can be a target. Read cross-sheet references, notes, validations and settings wherever situated. Never invent locations, count records, or map source fields here.
-Return requirements:[{sheet,target,metric:count|sum|min|max|average|table|lookup|expression|observation|output,description,refs:[{sheet,cell,text?}],predicates?:[{op:gt|ge|lt|le|eq,value:decimal-string,field?:literal-logical-field}]}], scope:{company?,aliases?,branches?,period_start?,period_end?,companies?,metadata:{requirement_refs:[{sheet,cell,text?}],period_refs:[...],branch_aliases?:{canonical:[aliases]}}}, issues:[{category,reason,sheet?,cell?}]. Record explicit numeric row-selection comparisons with exact inequality boundaries. When the original comparison names its field, include the original literal logical field. Source bindings later map it to the physical column. Cite the original heading/instruction and every referenced rule incl. thresholds, and all scope values/periods. Use {sheet,instruction_id,text?} for an unanchored header, footer or text box. Cell refs may omit text if it is unambiguous. For existing worksheet formulas report metric expression and cite all requirements. Report unresolved placements and conflicting evidence explicitly. Do not copy a partial list from another page. Include only scope documented on these pages; other declarations are merged independently. Empty scope is valid. Reference workbook-index and sheet:<name> for related context.
+Return requirements:[{sheet,target,metric:count|sum|min|max|average|table|lookup|expression|observation|output,description,refs:[{sheet,cell,text?}],predicates?:[{op:gt|ge|lt|le|eq,value:decimal-string,field?:literal-logical-field}]}], scope:{company?,aliases?,branches?,period_start?,period_end?,companies?,metadata:{requirement_refs:[{sheet,cell,text?}],period_refs:[...],branch_aliases?:{canonical:[aliases]}}}, issues:[{category,reason,sheet?,cell?}]. Every tabular/grouped request uses metric table, including an output with multiple grouped measures. Before any tasks exist, enumerate all its ordered output_columns:[{heading,role:value|group|count|sum|min|max|average,refs:[original citations]}]. Each heading cites its original literal label or requested wording. Include each grouping key and each separate requested aggregate. If layout is genuinely ambiguous, use columns_unresolved with a reason; do not omit a measure or invent a heading. Record explicit numeric row-selection comparisons with exact inequality boundaries. When the original comparison names its field, include the original literal logical field. Source bindings later map it to the physical column. Cite the original heading/instruction and every referenced rule incl. thresholds, and all scope values/periods. Use {sheet,instruction_id,text?} for an unanchored header, footer or text box. Cell refs may omit text if it is unambiguous. For existing worksheet formulas report metric expression and cite all requirements. Report unresolved placements and conflicting evidence explicitly. Do not copy a partial list from another page. Include only scope documented on these pages; other declarations are merged independently. Empty scope is valid. Reference workbook-index and sheet:<name> for related context.
 """
 INVENTORY_SCHEMA = {"type":"object","properties":{"requirements":{"type":"array","items":{"type":"object"}},
                     "scope":{"type":"object"},"issues":{"type":"array","items":{"type":"object"}}},
@@ -292,6 +292,7 @@ class TemplatePlanner:
         if not hasattr(self, "documents") or self.input_identity[0] != template["sha256"]:
             self._prepare(template, {})
         declarations, issues, scopes = [], [], []
+        self.reviewed_inventory = {"requirements":declarations, "issues":issues, "scopes":scopes}
         for i, batch in enumerate(self.documents.workbook_pages(), 1):
             data = {"phase": "inventory", "workbook": batch, "sheet_index": self.documents.directory("workbook-index")}
             def check(proposal):
@@ -341,6 +342,8 @@ class TemplatePlanner:
     def build(self, template, inventory):
         self._prepare(template, inventory)
         manifest, scope, issues = self.inventory_requirements(template)
+        self.reviewed_scope = copy.deepcopy(scope)
+        self.reviewed_fragments = []
         original = all_cells(template)
         plan = {"version": 1, "template_sha256": template["sha256"], "scope": scope, "cells": [], "tasks": [],
                 "issues": list(issues), "requirement_manifest": manifest}
@@ -378,6 +381,7 @@ class TemplatePlanner:
                 raise
             except (PlanError, ProviderError) as exc:
                 partial = self._retain_reviewed_targets(f"plan:page:{i}", data, plan, assigned, template, inventory, str(exc))
+            self.reviewed_fragments.append(copy.deepcopy(partial))
             plan["tasks"].extend(partial["tasks"])
             plan["issues"].extend(partial["issues"])
             for c in partial["cells"]:

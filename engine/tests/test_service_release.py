@@ -80,6 +80,9 @@ def planner_server(plan):
                     {"sheet":s, "target":t, "metric":m, "description":f"Compute the requested {m}.",
                      "refs":[{"sheet":s,"cell":c},{"sheet":rules,"cell":"B4"}]}
                     for s,t,m,c in declarations], "issues":[]}
+                answer["requirements"][0]["output_columns"] = [
+                    {"heading":heading, "role":"value","refs":[{"sheet":"Selected transactions","cell":loc}]}
+                    for loc,heading in (("A2","Reference"),("B2","Units"),("C2","Net value"))]
             else:
                 requirements = data["input"]["requirements"]
                 assigned = {r["sheet"] + "!" + r["target"]: r for r in requirements}
@@ -158,7 +161,7 @@ class ServiceReleaseTests(unittest.TestCase):
         book = Workbook()
         sheet = book.active
         sheet.title = "Audit"
-        sheet["A1"] = "Write source values in B2:C2 and double C2 in E2. Select X > 9 when no records are expected." if empty else "Write source values in B2:C2 and double C2 in E2."
+        sheet["A1"] = "Write source values X and Y in B2:C2 and double C2 in E2. Select X > 9 when no records are expected." if empty else "Write source values X and Y in B2:C2 and double C2 in E2."
         sheet["B2"] = 777 if empty else 0
         sheet["C2"] = 777 if empty else 0
         if not empty:
@@ -187,7 +190,8 @@ class ServiceReleaseTests(unittest.TestCase):
         plan = {"version": 1, "template_sha256": snapshot["sha256"], "scope": {}, "cells": cells, "tasks": [task], "issues": []}
         from getittaxed.requirements import make_manifest
         plan["requirement_manifest"] = make_manifest(snapshot, [{"sheet": "Audit", "target": "B2", "metric": "table",
-            "description": "Copy the requested X and Y evidence columns.", "refs": [{"sheet":"Audit","cell":"A1","text":sheet["A1"].value}]}])
+            "description": "Copy the requested X and Y evidence columns.",
+            "output_columns":[{"heading":name,"role":"value","refs":[{"sheet":"Audit","cell":"A1"}]} for name in ("X","Y")], "refs": [{"sheet":"Audit","cell":"A1","text":sheet["A1"].value}]}])
         plan_path = root / "plan.json"
         plan_path.write_text(json.dumps(plan))
         return {"template_path": str(template_path), "source_path": str(source), "output_dir": str(root / "Reports"), "plan_path": str(plan_path)}, plan, snapshot, inventory
@@ -343,8 +347,13 @@ class ServiceReleaseTests(unittest.TestCase):
                 with patch.object(self.app, "_launch", lambda run: None):
                     run = self.app.start(paths, authored_requirements=json.loads(Path(paths["plan_path"]).read_text())["requirement_manifest"])["run_id"]
                 original = service.write_report
+                attempted_references = []
+
                 def sometimes_fails(template, target, writes, **kwargs):
-                    if "East" in str(target):
+                    reference = next(write["value"] for write in writes
+                                     if write["sheet"] == "Selected transactions" and write["cell"] == "A3")
+                    attempted_references.append(reference)
+                    if reference == "E-002":
                         if delay_failed:
                             time.sleep(.5)
                         raise RuntimeError("Synthetic branch publication failure")
@@ -357,6 +366,8 @@ class ServiceReleaseTests(unittest.TestCase):
                 self.assertEqual(record["status"], "partial", record["issues"])
                 self.assertEqual(len(record["reports"]), 1)
                 self.assertIn("West-VERIFIED", record["reports"][0])
+                self.assertEqual(attempted_references.count("E-002"), 4)
+                self.assertEqual(attempted_references.count("W-001"), 1)
                 manifest = json.loads((Path(record["output_dir"]) / "run-manifest.json").read_text())
                 self.assertEqual(len(manifest["branches"]), 2)
                 self.assertEqual([b["status"] for b in manifest["branches"]], ["failed", "verified"])
@@ -534,7 +545,7 @@ class ServiceReleaseTests(unittest.TestCase):
     def test_instruction_text_in_an_output_cell_remains_a_template_requirement(self):
         paths, plan, _, _ = self.fixture()
         book = load_workbook(paths["template_path"])
-        instruction = "Write source table rows with X > 1 in B2:C2."
+        instruction = "Write source columns X and Y for rows with X > 1 in B2:C2."
         book["Audit"]["C2"] = instruction
         book.save(paths["template_path"])
         book.close()
@@ -543,7 +554,8 @@ class ServiceReleaseTests(unittest.TestCase):
         plan["tasks"][0]["requirement_refs"] = [{"sheet": "Audit", "cell": "C2", "text": instruction}]
         from getittaxed.requirements import make_manifest
         plan["requirement_manifest"] = make_manifest(inspect_template(paths["template_path"]), [{"sheet":"Audit", "target":"B2", "metric":"table",
-            "description":"Copy requested source rows", "refs":[{"sheet":"Audit","cell":"C2","text":instruction}]}])
+            "description":"Copy requested source rows",
+            "output_columns":[{"heading":name,"role":"value","refs":[{"sheet":"Audit","cell":"C2"}]} for name in ("X","Y")], "refs":[{"sheet":"Audit","cell":"C2","text":instruction}]}])
         Path(paths["plan_path"]).write_text(json.dumps(plan))
         run = self.app.start(paths, authored_requirements=plan["requirement_manifest"])["run_id"]
         record = wait_for(self.app, run)

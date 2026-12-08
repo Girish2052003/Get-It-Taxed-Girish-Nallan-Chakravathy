@@ -100,6 +100,13 @@ def create_demo(directory):
         refs = [*requirement, {"sheet": sheet, "cell": cited, "text": workbook[sheet][cited].value}]
         requirements.append({"sheet": sheet, "target": target, "metric": metric, "refs": refs,
                              "description": workbook[sheet][cited].value})
+        if metric == "table":
+            columns = []
+            for loc, heading in (("A2","Reference"),("B2","Units"),("C2","Net value")):
+                ref = {"sheet":sheet,"cell":loc,"text":workbook[sheet][loc].value}
+                columns.append({"heading":heading,"role":"value","refs":[ref]})
+                refs.append(ref)
+            requirements[-1]["output_columns"] = columns
         next(t for t in tasks if t["sheet"] == sheet and t["target"] == target)["requirement_refs"] = refs
     plan["requirement_manifest"] = make_manifest(inspected, requirements)
     plan_path = root / "example-plan.json"

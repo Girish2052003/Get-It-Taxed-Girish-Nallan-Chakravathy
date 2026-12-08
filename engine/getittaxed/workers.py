@@ -132,6 +132,11 @@ def _check_effective(original, operation, context, template):
         set(operation) <= (_KEYS[kind] | {"type"}),
         "Repair contains an unsupported operation property.",
     )
+    from .requirements import operation_output_columns
+    if original["kind"] != "unresolved":
+        before = operation_output_columns(original["kind"], original["operation"])
+        after = operation_output_columns(kind, operation)
+        _require(before == after, "Repair changes required output columns, grouping roles, headings or measures.")
     available = {**context.get("available_upstream", {}), **context.get("upstream", {})}
     selected = {v["task"] if isinstance(v, dict) else v for v in operation.get("variables", {}).values()}
     _require(

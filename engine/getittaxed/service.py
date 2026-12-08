@@ -11,6 +11,7 @@ import os
 import queue
 import re
 import shutil
+import tempfile
 import threading
 import time
 import traceback
@@ -26,7 +27,7 @@ from .config import SettingsStore, atomic_json, redact
 from .contracts import PlanError, empty_table_result, fingerprint, validate_plan, query_is_tabular, query_output_width
 from .workers import execute_task, verify_task
 from .ledger import Ledger
-from .planning import PlanningPaused, TemplatePlanner, all_cells, attach_formula_dependencies, complete_coverage, structural_plan_check
+from .planning import PlanningPaused, TemplatePlanner, all_cells, attach_formula_dependencies, structural_plan_check
 from .providers import ProviderGateway, ProviderUnavailable
 from .shared_budget import SharedBudget
 from .scheduler import run_tasks
@@ -210,6 +211,7 @@ def final_accountability(plan, template, outcome, *, provisional_task=None):
     # output. Keep the missing requirement visible in the cell ledger and clear
     # its historical value even if the planner called it an intentional blank.
     from .requirements import task_satisfies_requirement, validate_requirement_manifest
+    required_targets = set()
     try:
         validate_requirement_manifest(plan.get("requirement_manifest"), template)
     except (ValueError, KeyError, TypeError):
@@ -217,6 +219,7 @@ def final_accountability(plan, template, outcome, *, provisional_task=None):
     else:
         for req in plan["requirement_manifest"]["requirements"]:
             key = req["sheet"], req["target"]
+            required_targets.add(key)
             entry = classifications.get(key, {})
             owner = effective_tasks.get(entry.get("task_id"))
             if entry.get("kind") in {"static", "blank", None} or not task_satisfies_requirement(owner, req):
@@ -366,7 +369,7 @@ def final_accountability(plan, template, outcome, *, provisional_task=None):
                 # Preserve the user's formula, but never display its historical
                 # cached number as the value of an unresolved current audit.
                 writes.append({"sheet": key[0], "cell": key[1], "kind": "formula", "value": originals[key]["formula"]})
-            elif not cell.get("classification_unknown"):
+            elif key in required_targets or cell.get("task_id") in tasks or not cell.get("classification_unknown"):
                 # The template can contain last year's figures. An unresolved
                 # current output must never display those figures as evidence.
                 writes.append({"sheet": key[0], "cell": key[1], "kind": "value", "value": None})
@@ -717,12 +720,8 @@ class Application:
                 except (ProviderUnavailable, PlanningPaused):
                     raise
                 except PlanError as exc:
-                    plan = {"version": 1, "template_sha256": template["sha256"], "scope": {}, "cells": [], "tasks": [],
-                            "issues": [{"category": "interpretation_unresolved", "reason": str(exc)}]}
-                    complete_coverage(plan, template)
-                    for cell in plan["cells"]:
-                        if not cell.get("task_id"):
-                            cell["classification_unknown"] = True
+                    from .planning_recovery import recover_interpretation
+                    plan = recover_interpretation(planner, template, inventory, directory, str(exc))
                 atomic_json(plan_file, plan)
             if not commitment.get("plan_sha256"):
                 commitment["plan_sha256"] = sha256_file(plan_file)
@@ -881,23 +880,28 @@ class Application:
             try:
                 if attempt >= 2:
                     inspect_template(template)  # Reopen source package rather than reusing a workbook object.
-                staging = Path(destination).with_name(Path(destination).stem + f"-attempt-{attempt}" + Path(destination).suffix)
-                structure = write_report(template, str(staging), writes, annotations=annotations)
-                from .publication import verify_saved_report
-                saved_checks = verify_saved_report(template, staging, writes, annotations)
-                structure["independent_saved_checks"] = saved_checks
-                if attempt >= 3:
-                    with zipfile.ZipFile(staging) as package:
-                        if package.testzip() is not None:
-                            raise PlanError("Reconstructed workbook archive failed its CRC check.")
-                if attempt == 4:
-                    checked = inspect_template(str(staging))
-                    actual = all_cells(checked)
-                    for write in writes:
-                        cell = actual.get((write["sheet"], write["cell"]), {})
-                        if write["kind"] == "formula" and cell.get("formula") != write["value"]:
-                            raise PlanError("Independent publication reconstruction changed a formula.")
-                os.replace(staging, destination)
+                # Keep unchecked bytes outside the published file namespace.
+                # A private directory on the destination volume permits atomic
+                # replacement and cleans up even if the independent checker fails.
+                target = Path(destination)
+                with tempfile.TemporaryDirectory(prefix=".getittaxed-pending-", dir=target.parent) as temp:
+                    staging = Path(temp) / ("candidate" + target.suffix)
+                    structure = write_report(template, str(staging), writes, annotations=annotations)
+                    from .publication import verify_saved_report
+                    saved_checks = verify_saved_report(template, staging, writes, annotations)
+                    structure["independent_saved_checks"] = saved_checks
+                    if attempt >= 3:
+                        with zipfile.ZipFile(staging) as package:
+                            if package.testzip() is not None:
+                                raise PlanError("Reconstructed workbook archive failed its CRC check.")
+                    if attempt == 4:
+                        checked = inspect_template(str(staging))
+                        actual = all_cells(checked)
+                        for write in writes:
+                            cell = actual.get((write["sheet"], write["cell"]), {})
+                            if write["kind"] == "formula" and cell.get("formula") != write["value"]:
+                                raise PlanError("Independent publication reconstruction changed a formula.")
+                    os.replace(staging, destination)
                 structure["path"] = str(destination)
                 self.ledger.complete_publication(run_id, identity, attempt,
                     receipt={"sha256": sha256_file(destination), "structure": structure,"content_sha256":content_sha256})

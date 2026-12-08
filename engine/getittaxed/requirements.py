@@ -143,6 +143,61 @@ def checked_predicates(raw, refs):
     return checked
 
 
+def _table_contract(entry, evidence):
+    columns = entry.get("output_columns")
+    unresolved = entry.get("columns_unresolved")
+    if unresolved is not None:
+        if columns is not None or not isinstance(unresolved, str) or not unresolved.strip():
+            raise PlanError("An ambiguous table requires one explicit unresolved layout reason.")
+        return {"columns_unresolved": unresolved}
+    if not isinstance(columns, list) or not columns:
+        raise PlanError(
+            "Independently enumerate the requested table output_columns, or explain its unresolved layout."
+        )
+    checked = []
+    for column in columns:
+        if not isinstance(column, dict) or set(column) != {"heading", "role", "refs"}:
+            raise PlanError("Each requested table column needs its heading, role and original citations.")
+        role, heading = column["role"], column["heading"]
+        if (
+            not isinstance(role, str)
+            or role not in AGGREGATES | {"group", "value"}
+            or not isinstance(heading, str)
+            or not heading.strip()
+        ):
+            raise PlanError("Invalid requested table heading or output role.")
+        refs = grounded_refs(column["refs"], evidence)
+        pattern = r"(?<!\w)" + re.escape(heading) + r"(?!\w)"
+        if not any(re.search(pattern, ref["text"]) for ref in refs):
+            raise PlanError("A requested table heading must be present in its own cited original wording.")
+        checked.append({"heading": heading, "role": role, "refs": refs})
+    roles = [c["role"] for c in checked]
+    if roles != ["value"] * len(roles):
+        group_count = roles.count("group")
+        if not (
+            0 < group_count < len(roles)
+            and roles[:group_count] == ["group"] * group_count
+            and all(role in AGGREGATES for role in roles[group_count:])
+        ):
+            raise PlanError("Grouped requirements need ordered grouping columns followed by named measures.")
+    return {"output_columns": checked}
+
+
+def operation_output_columns(kind, operation):
+    """Published column identities. Physical field bindings can change independently."""
+    if kind == "aggregate" and operation.get("group_by"):
+        measures = operation.get("measures")
+        if measures is None:
+            aggregate = operation.get("aggregate")
+            measures = [{"heading": operation.get("heading", aggregate), "aggregate": aggregate}]
+        return [("group", key) for key in operation["group_by"]] + [
+            (m.get("aggregate"), m.get("heading")) for m in measures
+        ]
+    if kind == "table":
+        return [("value", c.get("heading")) for c in operation.get("columns", [])]
+    return []
+
+
 def _normalized(entries, template, evidence):
     names = {s["name"] for s in template["sheets"]}
     by_key = {}
@@ -174,6 +229,16 @@ def _normalized(entries, template, evidence):
             },
         )
         refs = grounded_refs(entry.get("refs"), evidence)
+        if metric == "table":
+            layout = _table_contract(entry, evidence)
+            prior = {k: v for k, v in item.items() if k in {"output_columns", "columns_unresolved"}}
+            if prior and prior != layout:
+                raise PlanError("Conflicting output column inventories at the same requested table target.")
+            item.update(layout)
+            for column in layout.get("output_columns", []):
+                refs.extend(ref for ref in column["refs"] if ref not in refs)
+        elif "output_columns" in entry or "columns_unresolved" in entry:
+            raise PlanError("Only a tabular output requirement can declare a table layout.")
         for ref in refs:
             if ref not in item["refs"]:
                 item["refs"].append(ref)
@@ -237,17 +302,19 @@ def task_satisfies_requirement(task, req):
     for expected in req.get("predicates", []):
         if not any(_matches_predicate(clause, expected) for clause in task["operation"].get("filters", [])):
             return False
+    columns = operation_output_columns(kind, task["operation"])
+    if metric == "table":
+        required = [(column["role"], column["heading"]) for column in req.get("output_columns", [])]
+        return bool(required) and columns == required
+    if columns:
+        return False
     if metric in AGGREGATES:
         return (
             kind == "aggregate"
             and not task["operation"].get("group_by")
             and task["operation"].get("aggregate") == metric
         )
-    return (
-        metric == "output"
-        or kind == metric
-        or (metric == "table" and kind == "aggregate" and bool(task["operation"].get("group_by")))
-    )
+    return metric == "output" or kind == metric
 
 
 def check_mappings(cells, tasks, requirements):
@@ -256,6 +323,13 @@ def check_mappings(cells, tasks, requirements):
     for req in requirements:
         key = req["sheet"], req["target"]
         entry, task = classified.get(key, {}), owners.get(key)
+        if req["metric"] == "table" and task and task.get("kind") != "unresolved":
+            columns = [(c["role"], c["heading"]) for c in req.get("output_columns", [])]
+            actual = operation_output_columns(task["kind"], task["operation"])
+            if not columns or actual != columns:
+                raise PlanError(
+                    f"Required output columns at {key[0]}!{key[1]} differ. Expected {columns}, received {actual}."
+                )
         if (
             entry.get("kind") not in {"output", "observation", "formula", "unresolved"}
             or not task
