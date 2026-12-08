@@ -35,6 +35,10 @@ Structured readers: XLSX/XLSM/XLTX/XLTM, CSV, TSV, JSON arrays, JSONL. TXT, DOCX
 
 Formulas: explicit safe arithmetic and documented supported functions. Unsupported Excel functions, VBA, external links, data-model formulas or unresolved references stay preserved and unresolved; no stale Excel cache is accepted as a fresh calculation. Excel itself stores numbers with finite precision, so the exact decimal evidence remains in the accountability record and incompatible writes are rejected.
 
+Simple inline-list dropdown constraints are inventoried and checked against final cell values. Invalid outputs and their dependents remain unresolved; an invalid preserved input prevents acceptance of results based on that template. Formula-based or custom validation, validation prompts and other instruction-bearing content outside the supported cell model—including comments, drawings/text boxes and header/footer text—are preserved and explicitly marked unsupported. Such features prevent a clean VERIFIED outcome. Ordinary visual formatting is preserved.
+
+Grouped aggregate publication is outside this release's supported output contract. Its planner reports that requirement explicitly instead of certifying a partial grouped table. The audit deadline supervises admitted runs; operating-system file checks before admission can still wait on an unavailable filesystem.
+
 Source table detection is inspectable and can be ambiguous for irregular worksheets. A model's confidence cannot replace a source reference, an executable computation or a reconciliation check.
 
 ## Source layout

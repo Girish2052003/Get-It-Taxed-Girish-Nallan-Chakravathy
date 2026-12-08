@@ -12,8 +12,11 @@ from pathlib import Path
 from .contracts import PlanError, canonical, empty_table_result, fingerprint, graph_issues, positive_number, valid_checks, valid_result, validate_plan
 
 
-def _failure(category, reason):
-    return {"category": category, "reason": str(reason)[:4000]}
+def _failure(category, reason, evidence=None):
+    info = {"category": category, "reason": str(reason)[:4000]}
+    if isinstance(evidence, dict) and evidence:
+        info["evidence"] = evidence
+    return info
 
 
 def _tool_count(record):
@@ -33,7 +36,7 @@ def _attempt(task, context, execute_task, verify_task):
     if calls > context["max_tool_calls"]:
         return _failure("budget_exhausted", "Execution exceeded the attempt's tool budget")
     if result.get("status") == "unresolved":
-        return _failure(str(result.get("category") or "unresolved"), result.get("reason") or "Executor reported an unresolved result")
+        return _failure(str(result.get("category") or "unresolved"), result.get("reason") or "Executor reported an unresolved result", result.get("evidence"))
     if not valid_result(result):
         return _failure("verification_failed", "Computed result lacks the required value, writes or evidence")
     target = (task["sheet"].casefold(), task["target"].upper())
@@ -49,7 +52,8 @@ def _attempt(task, context, execute_task, verify_task):
     if calls + _tool_count(verification) > context["max_tool_calls"]:
         return _failure("budget_exhausted", "Verification exceeded the attempt's tool budget")
     if not valid_checks(verification):
-        return _failure("verification_failed", verification.get("reason") or "Independent checks did not pass")
+        return _failure("verification_failed", verification.get("reason") or "Independent checks did not pass",
+                        verification.get("evidence"))
     return {"result": result, "verification": verification}
 
 
@@ -127,6 +131,8 @@ def _schedule(ledger, run, branch, plan, context, policy, logical, temp, execute
     states = ledger.states(run, branch)
     attempts = {k: v["attempts"] for k, v in states.items()}
     last = {k: _failure(v["category"], v["reason"]) for k, v in states.items() if v["category"]}
+    latest_evidence = {k: {"evidence_attempt": v["evidence_attempt"], "evidence": json.loads(v["failure_evidence"])}
+                       for k, v in states.items() if v["failure_evidence"]}
     limit = policy["repair_limit"] + 1
     deadline = time.monotonic() + policy["run_timeout_seconds"]
     for k, v in states.items():
@@ -171,7 +177,9 @@ def _schedule(ledger, run, branch, plan, context, policy, logical, temp, execute
             results[k] = payload["result"]
         else:
             ledger.complete_attempt(run, branch, logical[k], attempts[k], **payload)
-            last[k] = payload
+            last[k] = {"category": payload["category"], "reason": payload["reason"]}
+            if payload.get("evidence"):
+                latest_evidence[k] = {"evidence": payload["evidence"], "evidence_attempt": attempts[k]}
             if attempts[k] < limit:
                 ready.append(k)
                 return
@@ -241,7 +249,7 @@ def _schedule(ledger, run, branch, plan, context, policy, logical, temp, execute
             ledger.complete_attempt(run, branch, logical[k], attempts[k], **interrupted)
     for k in tasks.keys() - results.keys() - issues.keys():
         issues[k] = _failure(status or "dependency_blocked", "Run stopped before verification" if status else "Unresolved dependency")
-    items = [{"task_id": k, **issues[k]} for k in tasks if k in issues]
+    items = [{"task_id": k, **issues[k], **latest_evidence.get(k, {})} for k in tasks if k in issues]
     status = status or ("partial" if items or plan["issues"] else "verified")
     ledger.finish(run, branch, status, items)
     return {"status": status, "results": results, "issues": items, "attempts": attempts}

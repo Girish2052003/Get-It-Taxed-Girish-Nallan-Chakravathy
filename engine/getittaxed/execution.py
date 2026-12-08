@@ -1,12 +1,15 @@
 """Deterministic, scoped evidence operations and independently reconstructed receipts."""
 
 import datetime as dt
+import json
 import operator
 import re
 import string
-from collections import defaultdict
+import unicodedata
+from collections import Counter, defaultdict
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
+from pathlib import Path
 
 from openpyxl.formula.tokenizer import Tokenizer
 from openpyxl.utils.cell import get_column_letter
@@ -224,7 +227,76 @@ def _template_cells(context=None, template_cells=None):
     return {(s["name"], c["address"]): c for s in snapshot["sheets"] for c in s["cells"]}
 
 
-def _validated_constants(op, cells):
+def _input_key(sheet, cell):
+    return str(sheet).casefold() + "!" + str(cell).upper()
+
+
+def build_cell_input_policy(plan, template):
+    """Keep only explicit, populated static inputs and compact output bands.
+
+    Formatting-only cells and the full accountability ledger do not enter this
+    execution policy. The application stores it once and workers receive a path
+    plus hash, avoiding a large copied classification ledger for every task.
+    """
+    originals = {(s["name"], c["address"]): c for s in template["sheets"] for c in s["cells"]}
+    targets = {_input_key(t["sheet"], t["target"]) for t in plan["tasks"]}
+    static = []
+    for cell in plan["cells"]:
+        source = originals.get((cell["sheet"], cell["cell"]), {})
+        key = _input_key(cell["sheet"], cell["cell"])
+        if (cell["kind"] == "static" and not source.get("formula")
+                and source.get("value") not in (None, "") and key not in targets):
+            static.append(key)
+    bands = []
+    for task in plan["tasks"]:
+        if task["kind"] == "table":
+            row, col = coordinates(task["target"])
+            bands.append({"sheet": task["sheet"].casefold(), "row": row, "column": col,
+                          "width": len(task["operation"].get("columns", [])), "task_id": task["id"]})
+    return {"version": 1, "template_sha256": template["sha256"], "static_cells": sorted(set(static)),
+            "table_bands": bands, "written_cells": []}
+
+
+def load_cell_input_policy(context=None, explicit=None):
+    policy = explicit if explicit is not None else (context or {}).get("cell_input_policy")
+    if policy is None:
+        return None
+    if "path" in policy:
+        need(digest_file(policy["path"]) == policy.get("sha256"), "input_integrity", "The committed cell input policy changed")
+        policy = json.loads(Path(policy["path"]).read_text(encoding="utf-8"))
+    need(policy.get("version") == 1 and isinstance(policy.get("static_cells"), list)
+         and isinstance(policy.get("table_bands"), list), "input_integrity", "Invalid committed cell input policy")
+    return policy
+
+
+def static_input_allowed(sheet, cell, policy):
+    if policy is None:
+        # Low-level callers without a compiled audit plan cannot supply purpose
+        # information. The application always supplies its committed policy.
+        return True
+    key = _input_key(sheet, cell)
+    if key not in policy["static_cells"] or key in policy.get("written_cells", []):
+        return False
+    row, col = coordinates(cell)
+    return not any(b["sheet"] == str(sheet).casefold() and row >= b["row"]
+                   and b["column"] <= col < b["column"] + b["width"] for b in policy["table_bands"])
+
+
+def _numeric_template_reference(source):
+    """Separate fixed instruction prose from a numeric output placeholder."""
+    if source.get("formula") or source.get("data_type") in {"n", "b"}:
+        return True
+    value = source.get("value")
+    if not isinstance(value, str):
+        return isinstance(value, (int, float, Decimal, bool))
+    value = "".join(char for char in value.strip() if unicodedata.category(char) != "Sc").strip()
+    value = value.rstrip("%‰").strip()
+    if value.startswith("(") and value.endswith(")"):
+        value = value[1:-1].strip()
+    return bool(_CITED_NUMBER.fullmatch(value))
+
+
+def _validated_constants(op, cells, policy=None):
     constants = op.get("constants", {})
     refs = op.get("constant_refs", [])
     need(isinstance(constants, dict) and isinstance(refs, list), "ambiguous", "Invalid constant bindings")
@@ -236,6 +308,8 @@ def _validated_constants(op, cells):
         "Each named constant needs one actual template reference",
     )
     for ref in refs:
+        need(static_input_allowed(ref.get("sheet"), str(ref.get("cell", "")).upper(), policy),
+             "dependency_blocked", f"Constant {ref['name']} refers to a required, unresolved, or potentially written output; bind its verified task result instead")
         static = cells.get((ref.get("sheet"), str(ref.get("cell", "")).upper()), {})
         name = ref["name"]
         need(
@@ -249,7 +323,7 @@ def _validated_constants(op, cells):
     return constants
 
 
-def validate_task_grounding(task, context=None, *, template_cells=None):
+def validate_task_grounding(task, context=None, *, template_cells=None, cell_policy=None):
     """Reject generated amounts/thresholds lacking actual template provenance.
 
     A requirement citation is checked against the snapshot before its literal values
@@ -258,6 +332,7 @@ def validate_task_grounding(task, context=None, *, template_cells=None):
     Mere arithmetic agreement is never evidence of the origin of a number.
     """
     op, kind = task["operation"], task["kind"]
+    policy = load_cell_input_policy(context, cell_policy)
     if kind == "unresolved":
         return
     if kind == "expression" and "excel_formula" in op:
@@ -300,13 +375,17 @@ def validate_task_grounding(task, context=None, *, template_cells=None):
     if not literal_values and not op.get("constants") and not op.get("constant_refs"):
         return
     cells = _template_cells(context, template_cells)
-    constants = _validated_constants(op, cells)
+    constants = _validated_constants(op, cells, policy)
     permitted = {number(value) for value in constants.values()}
     for ref in task.get("requirement_refs", []):
         source = cells.get((ref.get("sheet"), str(ref.get("cell", "")).upper()), {})
         actual = source.get("formula") if source.get("formula") else source.get("value")
         need(actual is not None and str(actual) == ref.get("text"), "ungrounded_requirement", "A numeric requirement citation differs from the actual template")
-        permitted.update(number(m.group(1).replace(",", "")) for m in _CITED_NUMBER.finditer(str(actual)))
+        cited_numbers = [number(m.group(1).replace(",", "")) for m in _CITED_NUMBER.finditer(str(actual))]
+        if cited_numbers and _numeric_template_reference(source):
+            need(static_input_allowed(ref.get("sheet"), str(ref.get("cell", "")).upper(), policy),
+                 "dependency_blocked", "A required, unresolved, or potentially written cell cannot supply a fixed numeric literal; bind its verified task result instead")
+        permitted.update(cited_numbers)
     for literal in literal_values:
         need(number(literal) in permitted, "ungrounded_requirement", f"Numeric literal {literal!r} has no matching value in cited template instructions or constant references")
 
@@ -315,7 +394,11 @@ def choose(rows, clauses, op):
     selected, excluded, seen = [], defaultdict(list), set()
     for row in rows:
         for label, field, comparison, expected, mode in clauses:
-            val = coerce(require_value(row, field), mode, op.get("date_format"))
+            try:
+                val = coerce(require_value(row, field), mode, op.get("date_format"))
+            except EvidenceError as exc:
+                exc.source_location = {"row": row["row"], "field": field, "predicate": label}
+                raise
             if not OPS[comparison](val, expected):
                 excluded[label].append(row["row"])
                 break
@@ -491,7 +574,7 @@ def resolved_variables(task, context):
     op = task["operation"]
     constants = op.get("constants", {})
     if constants:
-        variables.update(_validated_constants(op, _template_cells(context)))
+        variables.update(_validated_constants(op, _template_cells(context), load_cell_input_policy(context)))
     for name, selector in op.get("variables", {}).items():
         need(
             name not in variables,
@@ -574,6 +657,7 @@ def scalar(value, task, value_type=None):
 def formula_result(task, context, evaluate):
     """Evaluate the stored formula from its real references, binding verified writes or static cells."""
     op = task["operation"]
+    policy = load_cell_input_policy(context)
     raw = op["excel_formula"]
     snapshot = inspect_template(context["template_path"])
     cells = {
@@ -672,6 +756,8 @@ def formula_result(task, context, evaluate):
                         "Formula input lacks numeric/Boolean type",
                     )
                 else:
+                    need(static_input_allowed(sheet, where, policy), "dependency_blocked",
+                         f"Formula input {sheet}!{where} is not an explicitly preserved static input and has no verified output value")
                     static = cells.get(key, {})
                     need(
                         static.get("value") is not None and not static.get("formula"),
@@ -923,7 +1009,132 @@ def lineage(table, rows, excluded, op, scope):
     }
 
 
+# Bound examples in each diagnostic receipt while retaining whole-population counts.
+_FAILURE_LOCATION_LIMIT = 100
+
+
+def _projection_fields(node, evaluator, fields):
+    """For a lazy IF, inspect only the chosen arm and its condition's inputs."""
+    if node[0] == "variable":
+        fields.add(node[1])
+    elif node[0] in ("unary", "binary"):
+        for child in node[2:]:
+            _projection_fields(child, evaluator, fields)
+    elif node[0] == "call":
+        args = node[2]
+        if node[1] == "IF" and len(args) == 3:
+            _projection_fields(args[0], evaluator, fields)
+            try:
+                condition = evaluator.visit(args[0])
+            except (ValueError, ArithmeticError):
+                return
+            if type(condition) is bool:
+                _projection_fields(args[1] if condition else args[2], evaluator, fields)
+        else:
+            for child in args:
+                _projection_fields(child, evaluator, fields)
+
+
+def _missing_values(rows, op, table):
+    fixed = set(op.get("group_by", []))
+    if op.get("field") and op.get("aggregate") != "count":
+        fixed.add(op["field"])
+    conditional = []
+    for col in op.get("columns", []):
+        if col.get("field"):
+            fixed.add(col["field"])
+        elif col.get("expression"):
+            expr = col["expression"]
+            if re.search(r"\bIF\s*\(", expr, re.I):
+                conditional.append(expressions._Parser(expr).parse())
+            else:
+                fixed.update(expressions.inspect_expression(expr)["variables"])
+    constants = op.get("constants", {})
+    by_field, locations, missing_records = Counter(), [], 0
+    known_fields, unmapped = set(table["columns"]), set()
+    positions = table.get("metadata", {}).get("column_positions", {})
+    for row in rows:
+        fields = fixed
+        if conditional:
+            fields = set(fixed)
+            evaluator = expressions._Evaluator({**row["values"], **constants}, False)
+            for tree in conditional:
+                _projection_fields(tree, evaluator, fields)
+        missing = []
+        unavailable = row.get("evidence", {}).get("unavailable_fields", {})
+        for field in sorted(fields - constants.keys()):
+            if field not in known_fields:
+                unmapped.add(field)
+                continue
+            # A formula without a cached value or an extraction error is not a blank.
+            if field not in unavailable and row["values"].get(field) in ("", None):
+                missing.append(field)
+        if missing:
+            missing_records += 1
+        for field in missing:
+            by_field[field] += 1
+            if len(locations) < _FAILURE_LOCATION_LIMIT:
+                location = {"field": field, "row": row["row"]}
+                if field in positions:
+                    location["column"] = positions[field]
+                    if table.get("metadata", {}).get("format") in ("xlsx", "xlsm"):
+                        location["cell"] = address(row["row"], positions[field])
+                if "page" in row.get("evidence", {}):
+                    location["page"] = row["evidence"]["page"]
+                locations.append(location)
+    return {"missing_records": missing_records if not unmapped else None, "missing_mapped_records": missing_records,
+            "unmapped_value_fields": sorted(unmapped), "missing_values_by_field": dict(by_field),
+            "missing_locations": locations, "missing_locations_truncated": sum(by_field.values()) > len(locations)}
+
+
+def _failure_evidence(task, context, rows, excluded):
+    inventory = context.get("inventory", {})
+    files, tables = inventory.get("files", []), inventory.get("tables", [])
+    statuses = Counter(f.get("status", "unknown") for f in files)
+    evidence = {"inventory_sha256": inventory.get("sha256"), "scope": context.get("scope", {}),
+                "inventory": {"inventoried_files": len(files), "files_by_status": dict(statuses),
+                              "readable_files": sum(statuses[k] for k in ("indexed", "text_only", "empty", "cached", "ok")),
+                              "unsupported_files": statuses["unsupported"], "catalog_tables": len(tables),
+                              "traversal_or_file_issues": len(inventory.get("errors", []))},
+                "selection_complete": rows is not None, "matching_records": None, "missing_records": None}
+    op = task.get("operation", {})
+    table_id = op.get("table_id")
+    table = next((t for t in tables if t.get("id") == table_id), None) if table_id else None
+    others = (t for t in tables if t is not table)
+    evidence["other_catalog_tables_not_examined"] = len(tables) - int(table is not None)
+    evidence["other_catalog_table_examples"] = [
+        {"id": other.get("id"), "path": other.get("path"), "sheet": other.get("sheet")}
+        for _, other in zip(range(10), others)
+    ]
+    if task.get("kind") not in ("aggregate", "lookup", "table"):
+        return evidence
+    evidence.update(table_id=table_id, operation=op, search_scope="the mapped table only")
+    if table is None:
+        return evidence
+    evidence.update({k: table.get(k) for k in ("path", "sheet", "sha256", "index_sha256")})
+    evidence["source_count"] = table.get("row_count")
+    evidence["source_record_type"] = table.get("metadata", {}).get("record_type")
+    if rows is None:
+        return evidence
+    evidence["matching_records"] = len(rows)
+    evidence["excluded_counts"] = {k: len(v) for k, v in excluded.items()}
+    available = _FAILURE_LOCATION_LIMIT
+    excluded_examples = {}
+    for key, row_numbers in excluded.items():
+        if available:
+            excluded_examples[key] = row_numbers[:available]
+            available -= len(excluded_examples[key])
+    evidence["excluded_rows"] = excluded_examples
+    evidence["excluded_rows_truncated"] = sum(evidence["excluded_counts"].values()) > _FAILURE_LOCATION_LIMIT
+    try:
+        evidence.update(_missing_values(rows, op, table))
+    except (ValueError, KeyError, TypeError, ArithmeticError, RecursionError):
+        evidence["missing_scan_status"] = "Could not resolve every requested projection field"
+    return evidence
+
+
 def execute_task(task, context):
+    rows, excluded = None, None
     try:
         op = task["operation"]
         kind = task["kind"]
@@ -983,6 +1194,14 @@ def execute_task(task, context):
             ),
         }
     except Exception as exc:
+        evidence = _failure_evidence(task, context, rows, excluded)
+        if getattr(exc, "source_location", None):
+            evidence["selection_error_location"] = exc.source_location
+        reason = str(exc)
+        if evidence.get("missing_records"):
+            fields = ", ".join(sorted(evidence["missing_values_by_field"]))
+            reason += (f". Missing required values in {evidence['missing_records']} of "
+                       f"{evidence['matching_records']} matching records (fields: {fields}).")
         return {
             "status": "unresolved",
             "category": getattr(
@@ -992,10 +1211,10 @@ def execute_task(task, context):
                 if isinstance(exc, (ValueError, TypeError, KeyError, ArithmeticError))
                 else "processing_failure",
             ),
-            "reason": str(exc),
+            "reason": reason,
             "value": None,
             "writes": [],
-            "evidence": {},
+            "evidence": evidence,
         }
 
 
@@ -1116,7 +1335,7 @@ def verify_task(task, result, context):
         return {"passed": False, "checks": checks, "reason": str(exc)}
 
 
-def final_formula_issues(template_path, results, tasks):
+def final_formula_issues(template_path, results, tasks, *, cell_policy=None):
     """Recalculate accepted formula caches against the *complete* proposed workbook.
 
     This deliberately disregards the planner's dependency list. A correctly checked
@@ -1132,10 +1351,19 @@ def final_formula_issues(template_path, results, tasks):
         if receipt.get("status") in ("computed", "verified"):
             receipts[task_id] = receipt
     all_writes = [w for result in receipts.values() for w in result.get("writes", [])]
+    policy = load_cell_input_policy(explicit=cell_policy)
+    if policy is not None:
+        policy = {**policy, "written_cells": sorted({_input_key(w["sheet"], w["cell"]) for w in all_writes})}
     global_result = {"status": "computed", "writes": all_writes, "value": "final workbook"}
     for task_id, receipt in receipts.items():
         task = receipt.get("effective_task") or task_map.get(task_id)
         if not task:
+            continue
+        try:
+            validate_task_grounding(task, {"template_path": str(template_path)}, cell_policy=policy)
+        except Exception as exc:
+            issues.append({"task_id": task_id, "sheet": task["sheet"], "cell": task["target"],
+                           "category": "final_input_provenance", "reason": str(exc)})
             continue
         formula_writes = [w for w in receipt.get("writes", []) if w.get("kind") == "formula"]
         for actual in formula_writes:
@@ -1149,7 +1377,7 @@ def final_formula_issues(template_path, results, tasks):
                 }
                 expected, expected_writes, _ = formula_result(
                     final_task,
-                    {"template_path": str(template_path), "upstream": {"__final_workbook__": global_result}},
+                    {"template_path": str(template_path), "upstream": {"__final_workbook__": global_result}, "cell_input_policy": policy},
                     expressions.evaluate_independent,
                 )
                 cached = actual.get("cached_value")

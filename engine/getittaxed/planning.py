@@ -40,7 +40,7 @@ Each task has id exactly SheetName!TargetCell, sheet, target, kind, depends_on (
 kind equals operation.type; allowed types: aggregate, table, lookup, expression, observation, unresolved.
 Queries: table_id; filters [{field,op:eq|ne|gt|ge|lt|le|in|contains,value}]; scope_fields {company:column,branch:column,date:column} bind all active audit dimensions. Dates ISO, monetary quantities decimal strings.
 aggregate: aggregate sum|count|min|max|average and field (count may omit). table: columns [{heading,field,value_type:decimal|text}] or [{heading,expression}], optional include_headers false; preserve existing headings by targeting the first data row. Monetary and numeric data columns require value_type decimal; identifiers stay text. lookup: field; must select exactly one record.
-group_by is optional for table aggregations only if engine supports it; unsupported requests become explicit issues. deduplicate defaults false; use true only if template explicitly authorizes exact record deduplication.
+Grouped aggregate publication is unsupported in this release: do not propose group_by; report that requirement as an explicit unsupported issue. deduplicate defaults false; use true only if template explicitly authorizes exact record deduplication.
 expression: expression restricted arithmetic + variables {name:upstream_task_id}; no code. For a table-produced cell use {name:{task:id,sheet:name,cell:A1}}.
 Supported functions SUM, MIN, MAX, ABS, ROUND, IF. Numeric literals must originate from cited template instructions. Financial rounding {places,mode:half_even|half_up|down} only when specified or clearly required; record its justification.
 observation: text containing {variable} placeholders and variables mapping verified task IDs. Never embed calculated values as fixed numbers. Explicit human-authored text can be retained.
@@ -108,12 +108,14 @@ def canonicalize_tasks(proposal):
             cell["task_id"] = mappings.get(cell["task_id"], cell["task_id"])
 
 
-def structural_plan_check(plan, template, inventory, *, require_coverage=True, coverage_sheets=None):
-    from .execution import validate_task_grounding
+def structural_plan_check(plan, template, inventory, *, require_coverage=True, coverage_sheets=None, cell_policy=None):
+    from .execution import build_cell_input_policy, validate_task_grounding
     validate_plan(plan)
     if plan["template_sha256"] != template["sha256"]:
         raise PlanError("The plan belongs to a different template snapshot.")
     original = all_cells(template)
+    if cell_policy is None and require_coverage and coverage_sheets is None:
+        cell_policy = build_cell_input_policy(plan, template)
     sheets = {sheet["name"] for sheet in template["sheets"]}
     tasks = {task["id"]: task for task in plan["tasks"]}
     tables = {table["id"]: table for table in inventory["tables"]}
@@ -143,7 +145,7 @@ def structural_plan_check(plan, template, inventory, *, require_coverage=True, c
             if source_id not in task["depends_on"]:
                 raise PlanError("Every computed variable must have a declared dependency.")
         try:
-            validate_task_grounding(task, template_cells=original)
+            validate_task_grounding(task, template_cells=original, cell_policy=cell_policy)
         except ValueError as exc:
             raise PlanError(str(exc)) from exc
     covered = {(cell["sheet"], cell["cell"]): cell for cell in plan["cells"]}
@@ -161,6 +163,10 @@ def structural_plan_check(plan, template, inventory, *, require_coverage=True, c
 
 class PlanningPaused(ProviderUnavailable):
     """An unavailable/cancelled phase remains resumable, never a completed plan."""
+
+
+class UnverifiedTemplateOperand(PlanError):
+    """A visible template placeholder is not evidence for a current output."""
 
 
 def _cancelled(cancel):
@@ -337,6 +343,8 @@ def attach_formula_dependencies(plan, template):
                                 dependencies.add(upstream["id"])
                                 items.append(variable)
                             else:
+                                if classified.get(location, {}).get("kind") != "static":
+                                    raise UnverifiedTemplateOperand(f"Referenced cell {name}!{location[1]} is a required or unresolved output without a verified task value; its template placeholder cannot be used.")
                                 value = originals.get(location, {}).get("value")
                                 if value in (None, ""):
                                     raise ValueError(f"Referenced cell {name}!{location[1]} has no verified value.")
@@ -352,7 +360,7 @@ def attach_formula_dependencies(plan, template):
             task.update({"kind": "expression", "depends_on": sorted(dependencies),
                          "operation": {"type": "expression", "expression": "".join(pieces), "variables": variables, "excel_formula": formula}})
         except (ValueError, InvalidOperation, TypeError) as exc:
-            task.update({"kind": "unresolved", "depends_on": [], "operation": {"type": "unresolved", "category": "formula_unsupported", "reason": str(exc)}})
+            task.update({"kind": "unresolved", "depends_on": [], "operation": {"type": "unresolved", "category": "dependency_blocked" if isinstance(exc, UnverifiedTemplateOperand) else "formula_unsupported", "reason": str(exc)}})
 
 
 def complete_coverage(plan, template):

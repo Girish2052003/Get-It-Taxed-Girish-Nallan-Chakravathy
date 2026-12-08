@@ -93,7 +93,7 @@ public partial class App : Application
                     {
                         throw new InvalidOperationException("The installed desktop audit did not produce two verified branches without repairs.");
                     }
-                    evidence["audit"] = run;
+                    evidence["audit"] = run.DeepClone();
                 }
                 await File.WriteAllTextAsync(Path.Combine(outputDirectory, "desktop-integration.json"), evidence.ToJsonString(new() { WriteIndented = true }));
             }
@@ -104,7 +104,7 @@ public partial class App : Application
             // Health probes contain only synthetic data. Do not copy engine stderr or customer settings.
             if (outputDirectory is not null)
             {
-                try { await File.WriteAllTextAsync(Path.Combine(outputDirectory, "desktop-health-failed.txt"), exception.GetType().Name); }
+                try { await File.WriteAllTextAsync(Path.Combine(outputDirectory, "desktop-health-failed.txt"), exception.GetType().Name + ": " + exception.Message); }
                 catch (Exception) { }
             }
         }

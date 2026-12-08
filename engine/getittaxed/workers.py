@@ -151,7 +151,8 @@ def _check_effective(original, operation, context, template):
         "tasks": [effective],
         "issues": [],
     }
-    structural_plan_check(plan, template, context["inventory"], require_coverage=False)
+    structural_plan_check(plan, template, context["inventory"], require_coverage=False,
+                          cell_policy=execution.load_cell_input_policy(context))
     if kind in ("aggregate", "table", "lookup"):
         table = next(
             t

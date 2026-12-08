@@ -17,10 +17,12 @@ import getittaxed.service as service
 from getittaxed.config import DEFAULTS
 from getittaxed.contracts import PlanError
 from getittaxed.demo import create_demo
+from getittaxed import expressions
+from getittaxed.execution import build_cell_input_policy, execute_task, final_formula_issues, formula_result, validate_task_grounding
 from getittaxed.planning import TemplatePlanner, attach_formula_dependencies, structural_plan_check
 from getittaxed.service import Application, discover_scopes, final_accountability
 from getittaxed.sources import index_sources
-from getittaxed.workbooks import inspect_template
+from getittaxed.workbooks import inspect_template, write_report
 
 
 def wait_for(app, run_id, timeout=30):
@@ -395,7 +397,8 @@ class ServiceReleaseTests(unittest.TestCase):
         receipt = {"status": "computed", "value": [["changed"]], "evidence": {"matching_records": 1},
                    "writes": [{"sheet": "Audit", "cell": "A1", "kind": "value", "value": "changed"}]}
         entries, writes, issues, summary = final_accountability(plan, template, {"results": {"T": receipt}, "issues": []})
-        self.assertEqual(writes, [])
+        self.assertEqual(writes, [{"sheet": "Audit", "cell": "E2", "kind": "formula", "value": "=C2*2"}])
+        self.assertFalse(any(write["cell"] == "A1" for write in writes))
         self.assertTrue(any(i["category"] == "output_ownership" for i in issues))
         self.assertEqual(next(c for c in entries if c["cell"] == "A1")["status"], "preserved")
         self.assertEqual(summary["verified_cells"], 0)
@@ -413,6 +416,117 @@ class ServiceReleaseTests(unittest.TestCase):
             self.assertIn("timeout", {issue["category"] for issue in record["issues"]})
         finally:
             blocked.set()
+
+    def test_unresolved_template_operand_cannot_supply_a_verified_formula_value(self):
+        source = self.root / "empty-SOURCE"
+        source.mkdir()
+        book = Workbook()
+        sheet = book.active
+        sheet.title = "Audit"
+        sheet["A1"] = "Calculate the current invoice total in C2 from source records; E2 doubles it."
+        sheet["C2"] = 777
+        sheet["E2"] = "=C2*2"
+        original = self.root / "uncached.xlsx"
+        template_path = self.root / "cached-template.xlsx"
+        book.save(original)
+        write_report(original, template_path, [{"sheet": "Audit", "cell": "E2", "kind": "formula", "value": "=C2*2", "cached_value": "1554", "value_type": "decimal"}])
+        template = inspect_template(template_path)
+        plan = {"version": 1, "template_sha256": template["sha256"], "scope": {}, "tasks": [], "issues": [],
+                "cells": [{"sheet": "Audit", "cell": "A1", "kind": "static", "reason": "Instruction"},
+                          {"sheet": "Audit", "cell": "C2", "kind": "unresolved", "reason": "No current source records establish this required output."},
+                          {"sheet": "Audit", "cell": "E2", "kind": "formula", "reason": "Double the required output"}]}
+        plan_path = self.root / "unresolved-plan.json"
+        plan_path.write_text(json.dumps(plan))
+        run = self.app.start({"template_path": str(template_path), "source_path": str(source), "output_dir": str(self.root / "Reports"), "plan_path": str(plan_path)})["run_id"]
+        record = wait_for(self.app, run)
+        self.assertEqual(record["status"], "partial", record["issues"])
+        self.assertEqual(record["summary"]["verified_cells"], 0)
+        accountability = json.loads(next(Path(record["output_dir"]).glob("*-accountability.json")).read_text())
+        self.assertEqual(next(c for c in accountability["cells"] if c["cell"] == "E2")["status"], "unresolved")
+        self.assertEqual(accountability["tasks"]["results"], {})
+        saved = load_workbook(record["reports"][0], data_only=True)
+        self.assertIsNone(saved["Audit"]["E2"].value)
+        saved.close()
+        saved = load_workbook(record["reports"][0], data_only=False)
+        self.assertEqual(saved["Audit"]["E2"].value, "=C2*2")
+        saved.close()
+
+    def test_mutable_template_constant_and_numeric_citation_are_rejected(self):
+        source = self.root / "constant-SOURCE"
+        source.mkdir()
+        (source / "records.csv").write_text("Amount\n4\n")
+        book = Workbook()
+        sheet = book.active
+        sheet.title = "Audit"
+        sheet["A1"] = "Calculate the current invoice total in C2 from source records; copy its current value into E2."
+        sheet["C2"] = 777
+        sheet["E2"] = 0
+        template_path = self.root / "constant-template.xlsx"
+        book.save(template_path)
+        template = inspect_template(template_path)
+        requirement = [{"sheet": "Audit", "cell": "A1", "text": sheet["A1"].value}]
+        source_task = {"id": "Audit!C2", "sheet": "Audit", "target": "C2", "kind": "aggregate", "depends_on": [], "requirement_refs": requirement,
+                       "operation": {"type": "aggregate", "aggregate": "sum", "field": "Amount", "table_id": "@synthetic-transactions", "expected_columns": ["Amount"]}}
+        for variant in ("named_constant", "numeric_citation"):
+            with self.subTest(variant=variant):
+                task = {"id": "Audit!E2", "sheet": "Audit", "target": "E2", "kind": "expression", "depends_on": [], "requirement_refs": requirement,
+                        "operation": {"type": "expression", "expression": "n", "constants": {"n": "777"},
+                                      "constant_refs": [{"name": "n", "sheet": "Audit", "cell": "C2", "value": "777"}]}}
+                if variant == "numeric_citation":
+                    task["operation"] = {"type": "expression", "expression": "777"}
+                    task["requirement_refs"] = [{"sheet": "Audit", "cell": "C2", "text": "777"}]
+                plan = {"version": 1, "template_sha256": template["sha256"], "scope": {}, "issues": [], "tasks": [copy.deepcopy(source_task), task],
+                        "cells": [{"sheet": "Audit", "cell": "A1", "kind": "static", "reason": "Instruction"},
+                                  {"sheet": "Audit", "cell": "C2", "kind": "output", "task_id": "Audit!C2", "reason": "Current source total"},
+                                  {"sheet": "Audit", "cell": "E2", "kind": "output", "task_id": "Audit!E2", "reason": "Copy current total"}]}
+                plan_path = self.root / (variant + ".json")
+                plan_path.write_text(json.dumps(plan))
+                run = self.app.start({"template_path": str(template_path), "source_path": str(source), "output_dir": str(self.root / "Reports"), "plan_path": str(plan_path)})["run_id"]
+                record = wait_for(self.app, run)
+                self.assertEqual(record["status"], "failed", record["issues"])
+                self.assertEqual(record["reports"], [])
+                self.assertIn("verified task result", record["issues"][0]["reason"])
+
+    def test_executor_and_final_gate_independently_enforce_compiled_input_purposes(self):
+        paths, plan, template, _ = self.fixture()
+        # B2/C2 are current table outputs; original values are only placeholders.
+        policy = build_cell_input_policy(plan, template)
+        formula = {"id": "Audit!E2", "sheet": "Audit", "target": "E2", "kind": "expression", "depends_on": [],
+                   "operation": {"type": "expression", "excel_formula": "=C2*2"},
+                   "requirement_refs": [{"sheet": "Audit", "cell": "E2", "text": "=C2*2"}]}
+        context = {"template_path": paths["template_path"], "cell_input_policy": policy, "scope": {}, "upstream": {}}
+        with self.assertRaisesRegex(ValueError, "preserved static input"):
+            formula_result(formula, context, expressions.evaluate)
+        stale = {"status": "computed", "value": "0", "evidence": {"fixture": True},
+                 "writes": [{"sheet": "Audit", "cell": "E2", "kind": "formula", "value": "=C2*2", "cached_value": "0", "value_type": "decimal"}]}
+        issues = final_formula_issues(paths["template_path"], {formula["id"]: stale}, [formula], cell_policy=policy)
+        self.assertEqual([issue["category"] for issue in issues], ["final_formula_mismatch"])
+        constant = {"id": "Audit!E2", "sheet": "Audit", "target": "E2", "kind": "expression", "depends_on": [],
+                    "operation": {"type": "expression", "expression": "n", "constants": {"n": "0"}, "constant_refs": [{"name": "n", "sheet": "Audit", "cell": "C2", "value": "0"}]},
+                    "requirement_refs": [{"sheet": "Audit", "cell": "A1", "text": template["sheets"][0]["cells"][0]["value"]}]}
+        with self.assertRaisesRegex(ValueError, "verified task result"):
+            validate_task_grounding(constant, context)
+        issues = final_formula_issues(paths["template_path"], {constant["id"]: {"status": "computed", "value": "0", "writes": [{"sheet": "Audit", "cell": "E2", "kind": "value", "value": "0", "value_type": "decimal"}]}}, [constant], cell_policy=policy)
+        self.assertEqual([issue["category"] for issue in issues], ["final_input_provenance"])
+
+    def test_instruction_text_in_an_output_cell_remains_a_template_requirement(self):
+        paths, plan, _, _ = self.fixture()
+        book = load_workbook(paths["template_path"])
+        instruction = "Write source table rows with X > 1 in B2:C2."
+        book["Audit"]["C2"] = instruction
+        book.save(paths["template_path"])
+        book.close()
+        plan["template_sha256"] = inspect_template(paths["template_path"])["sha256"]
+        plan["tasks"][0]["operation"]["filters"] = [{"field": "X", "op": "gt", "value": "1"}]
+        plan["tasks"][0]["requirement_refs"] = [{"sheet": "Audit", "cell": "C2", "text": instruction}]
+        Path(paths["plan_path"]).write_text(json.dumps(plan))
+        run = self.app.start(paths)["run_id"]
+        record = wait_for(self.app, run)
+        self.assertEqual(record["status"], "verified", record["issues"])
+        book = load_workbook(record["reports"][0], data_only=True)
+        self.assertEqual(book["Audit"]["C2"].value, 4)
+        self.assertEqual(book["Audit"]["E2"].value, 8)
+        book.close()
 
 
 if __name__ == "__main__":

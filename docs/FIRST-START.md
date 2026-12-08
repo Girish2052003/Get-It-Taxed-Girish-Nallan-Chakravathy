@@ -66,4 +66,10 @@ Structured sources include XLSX/XLSM/XLTX/XLTM, CSV/TSV, JSON arrays and JSONL. 
 
 The safe expression engine implements arithmetic, comparisons, SUM, MIN, MAX, ABS, ROUND and IF for supported scalar/range references. It does not implement all Excel features. Unsupported formulas, external links, VBA, data-model calculations and ambiguous dependencies remain explicit issues; their old cached values are not accepted as a fresh audit calculation.
 
+Simple dropdowns containing an inline list of allowed values are supported. Their constraints are read on every run and checked against the final values. An invalid preserved selection must be resolved before audit results can be accepted. Formula-based or custom validation and validation prompts require additional support.
+
+Instructions in comments, text boxes, header/footer text, custom workbook data and other unmodeled features are preserved and produce explicit unsupported-feature issues. Put executable requirements in ordinary worksheet cells for this release. Ordinary presentation styles are preserved, but visual formatting alone is not a complete executable specification. Grouped aggregate publication is also outside the supported output contract and produces an explicit issue.
+
 No hardcoded count limits companies, branches or annexures. Available memory, storage, Excel dimensions, context windows, model budgets and time limits still apply. These limits and unsupported features are visible in run records.
+
+The audit deadline covers the admitted run, including copying, indexing, model requests, calculation and reporting. Initial operating-system path checks happen before admission; an unavailable network drive can delay those checks. Use reachable local input folders for the first deployment.

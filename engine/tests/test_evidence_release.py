@@ -2,11 +2,15 @@
 import copy
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
 from openpyxl import Workbook, load_workbook
-from openpyxl.styles import PatternFill
+from openpyxl.chart import BarChart, Reference
+from openpyxl.comments import Comment
+from openpyxl.styles import Font, PatternFill
+from openpyxl.worksheet.datavalidation import DataValidation
 
 from getittaxed import execution, sources, workbooks, workers
 
@@ -185,6 +189,95 @@ class ReleaseEvidenceTests(unittest.TestCase):
                 http.assert_not_called()
         self.assertEqual("online", settings["network_mode"])
         self.assertTrue(settings["allow_remote_ai"])
+
+    def test_non_cell_instructions_are_explicitly_unsupported_and_preserved(self):
+        sheet = self.book.active
+        sheet["A1"].comment = Comment("Select amounts greater than 30.", "Auditor")
+        sheet.oddHeader.center.text = "Audit period follows the supporting register."
+        validation = DataValidation(type="decimal", operator="greaterThan", formula1="30")
+        validation.prompt = "Use the approved adjustment amount."
+        validation.add("B2")
+        sheet.add_data_validation(validation)
+        chart = BarChart()
+        chart.title = "Transactions requiring investigation"
+        chart.add_data(Reference(sheet, min_col=3, min_row=2, max_row=2))
+        sheet.add_chart(chart, "G2")
+        self.book.save(self.template)
+        with zipfile.ZipFile(self.template, "a") as package:
+            package.writestr("customXml/audit-instructions.xml", b"<instructions>Use the revised threshold.</instructions>")
+        before = workbooks.inspect_template(self.template)
+        features = before["metadata"]["unsupported"]
+        self.assertTrue({"cell_comments", "drawing_or_textbox", "chart_content", "header_footer_text", "validation_instructions_or_constraints", "custom_xml"}
+                        <= {entry["feature"] for entry in features})
+        self.assertTrue(all(entry.get("sha256") for entry in features))
+        target = self.root / "preserved.xlsx"
+        workbooks.write_report(self.template, target, [{"sheet": "Audit", "cell": "B2", "kind": "value", "value": "33", "value_type": "decimal"}])
+        with zipfile.ZipFile(self.template) as original, zipfile.ZipFile(target) as report:
+            for entry in features:
+                if entry["part"] != "xl/worksheets/sheet1.xml":
+                    self.assertEqual(original.read(entry["part"]), report.read(entry["part"]))
+        self.assertEqual(features, workbooks.inspect_template(target)["metadata"]["unsupported"])
+        # A comment-only change is observable even when cell values are identical.
+        changed = self.root / "changed-comment.xlsx"
+        comment_part = next(e["part"] for e in features if e["feature"] == "cell_comments")
+        with zipfile.ZipFile(self.template) as original, zipfile.ZipFile(changed, "w") as output:
+            for item in original.infolist():
+                data = original.read(item)
+                output.writestr(item, data.replace(b"30", b"31") if item.filename == comment_part else data)
+        after = workbooks.inspect_template(changed)
+        self.assertEqual(before["sheets"][0]["cells"], after["sheets"][0]["cells"])
+        old_comment = next(e for e in features if e["feature"] == "cell_comments")
+        new_comment = next(e for e in after["metadata"]["unsupported"] if e["feature"] == "cell_comments")
+        self.assertNotEqual(old_comment["sha256"], new_comment["sha256"])
+
+    def test_ordinary_styles_do_not_create_unsupported_instruction_issues(self):
+        self.book.active["A1"].font = Font(bold=True, color="123456")
+        self.book.active["B2"].number_format = "#,##0.00"
+        self.book.save(self.template)
+        self.assertEqual([], workbooks.inspect_template(self.template)["metadata"]["unsupported"])
+
+    def test_literal_dropdown_inventory_and_changes_are_visible_to_planning(self):
+        self.book.active["B2"] = "Draft"
+        validation = DataValidation(type="list", formula1='"Draft,Final"', allow_blank=False)
+        validation.add("B2")
+        self.book.active.add_data_validation(validation)
+        self.book.save(self.template)
+        before = workbooks.inspect_template(self.template)
+        self.assertEqual([], before["metadata"]["unsupported"])
+        rule = before["sheets"][0]["data_validations"][0]
+        self.assertEqual(["Draft", "Final"], rule["allowed_values"])
+        self.assertEqual(["B2"], rule["ranges"])
+        self.assertFalse(rule["allow_blank"])
+        self.assertEqual("list", rule["attributes"]["type"])
+        output = self.root / "dropdown.xlsx"
+        workbooks.write_report(self.template, output, [{"sheet": "Audit", "cell": "B2", "kind": "value", "value": "Final"}])
+        self.assertEqual(rule, workbooks.inspect_template(output)["sheets"][0]["data_validations"][0])
+        validation.formula1 = '"Draft,Approved"'
+        self.book.save(self.template)
+        after = workbooks.inspect_template(self.template)
+        self.assertEqual(before["sheets"][0]["cells"], after["sheets"][0]["cells"])
+        self.assertNotEqual(before["sha256"], after["sha256"])
+        self.assertEqual(["Draft", "Approved"], after["sheets"][0]["data_validations"][0]["allowed_values"])
+
+    def test_literal_dropdown_checks_original_and_written_final_values(self):
+        self.book.active["B2"] = "Draft"
+        validation = DataValidation(type="list", formula1='"Draft,Final"', allow_blank=False)
+        validation.add("B2")
+        self.book.active.add_data_validation(validation)
+        self.book.save(self.template)
+        self.assertEqual([], workbooks.validation_issues(self.template, []))
+        write = {"sheet": "Audit", "cell": "B2", "kind": "value", "value": "Final"}
+        self.assertEqual([], workbooks.validation_issues(self.template, [write]))
+        invalid = workbooks.validation_issues(self.template, [{**write, "value": "Invented"}])
+        self.assertEqual(("template_validation", "B2", "Invented"), (invalid[0]["category"], invalid[0]["cell"], invalid[0]["actual"]))
+        blank = workbooks.validation_issues(self.template, [{**write, "value": None}])
+        self.assertEqual(1, blank[0]["blank_cells"])
+        self.book.active["B2"] = "Wrong original"
+        self.book.save(self.template)
+        self.assertEqual("Wrong original", workbooks.validation_issues(self.template, [])[0]["actual"])
+        validation.allowBlank = True
+        self.book.save(self.template)
+        self.assertEqual([], workbooks.validation_issues(self.template, [{**write, "value": None}]))
 
 
 if __name__ == "__main__":

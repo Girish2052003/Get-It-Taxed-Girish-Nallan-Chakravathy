@@ -230,6 +230,38 @@ def uninterpreted_parts(package):
     return features
 
 
+def inline_list_validation(node):
+    """Recognize a literal dropdown without additional natural-language rules."""
+    if node.tag != tag("dataValidation") or node.get("type") != "list":
+        return None
+    if any(node.get(key) for key in ("prompt", "promptTitle", "error", "errorTitle")):
+        return None
+    formulas = node.findall(tag("formula1"))
+    if len(formulas) != 1 or len(node) != 1 or formulas[0].attrib:
+        return None
+    raw = formulas[0].text or ""
+    literal = raw.strip()
+    if literal.startswith("="):
+        literal = literal[1:].strip()
+    match = re.fullmatch(r'"((?:[^"]|"")*)"', literal)
+    if not match:
+        return None
+    ranges = node.get("sqref", "").replace("$", "").upper().split()
+    try:
+        if not ranges:
+            return None
+        for area in ranges:
+            bounds(area)
+    except ValueError:
+        return None
+    if node.get("allowBlank", "0") not in {"0", "1", "false", "true"}:
+        return None
+    return {"type": "list", "kind": "inline_list", "ranges": ranges,
+            "allowed_values": match[1].replace('""', '"').split(","),
+            "allow_blank": node.get("allowBlank", "0") in {"1", "true"},
+            "formula1": raw, "attributes": dict(node.attrib)}
+
+
 def inspect_template(path):
     path = Path(path).resolve()
     sheets, refs, unsupported = [], [], []
@@ -247,6 +279,7 @@ def inspect_template(path):
                 "dimensions": None,
                 "referenced_ranges": [],
                 "formatted_ranges": [],
+                "data_validations": [],
             }
             sheets.append(sheet)
             if kind != "worksheet":
@@ -258,11 +291,14 @@ def inspect_template(path):
                 feature = None
                 if local == "headerFooter" and any(text.strip() for text in node.itertext()):
                     feature = "header_footer_text"
-                elif local == "dataValidation" and (
-                    any(node.get(key) for key in ("prompt", "promptTitle", "error", "errorTitle"))
-                    or any(text.strip() for text in node.itertext())
-                ):
-                    feature = "validation_instructions_or_constraints"
+                elif local == "dataValidation":
+                    supported = inline_list_validation(node)
+                    if supported is not None:
+                        sheet["data_validations"].append(supported)
+                    elif (node.get("type") not in (None, "none")
+                          or any(node.get(key) for key in ("prompt", "promptTitle", "error", "errorTitle"))
+                          or any(text.strip() for text in node.itertext())):
+                        feature = "validation_instructions_or_constraints"
                 elif local == "hyperlink" and node.get("tooltip"):
                     feature = "hyperlink_tooltip"
                 if feature:
@@ -565,6 +601,68 @@ def precision_issues(writes):
             reason = "The output is not an exact supported decimal value."
         result.append({"sheet": write["sheet"], "cell": write["cell"], "category": "excel_precision", "reason": reason, "exact": str(value)})
     return result
+
+
+def validation_issues(template_path, writes):
+    """Check literal-list constraints against the final original-plus-write values.
+
+    Unknown formulas and nonliteral validation rules never become certified by this
+    helper. Unsupported rules are already listed by the template inspector. Missing
+    cells in a large required range are reported as a counted range issue, avoiding
+    allocation of a worksheet-sized list of empty positions.
+    """
+    template = inspect_template(template_path)
+    final = {
+        sheet["name"]: {cell["address"]: {
+            "value": cell.get("value"), "unknown_formula": bool(cell.get("formula")),
+        } for cell in sheet["cells"]}
+        for sheet in template["sheets"]
+    }
+    for write in writes:
+        if write["sheet"] not in final:
+            raise ValueError("Validation received a write to an unknown worksheet")
+        is_formula = write.get("kind") == "formula"
+        final[write["sheet"]][write["cell"].upper()] = {
+            "value": write.get("cached_value") if is_formula else write.get("value"),
+            "unknown_formula": is_formula and "cached_value" not in write,
+        }
+    issues = []
+    for sheet in template["sheets"]:
+        values = [(loc, coordinates(loc), value) for loc, value in final[sheet["name"]].items()]
+        for validation in sheet.get("data_validations", []):
+            allowed = validation["allowed_values"]
+            for area in validation["ranges"]:
+                r1, c1, r2, c2 = bounds(area)
+                width = c2 - c1 + 1
+                occupied = set()
+                for loc, (row, col), entry in values:
+                    if not (r1 <= row <= r2 and c1 <= col <= c2):
+                        continue
+                    value = entry["value"]
+                    if entry["unknown_formula"]:
+                        occupied.add((row-r1)*width + col-c1)
+                        reason = "The list-constrained formula has no accepted final calculation; its original cache cannot establish a valid selection."
+                    elif value is None or value == "":
+                        continue
+                    else:
+                        occupied.add((row-r1)*width + col-c1)
+                        text = ("TRUE" if value else "FALSE") if isinstance(value, bool) else str(value)
+                        if text in allowed:
+                            continue
+                        reason = "The final value does not exactly match any permitted literal dropdown entry."
+                    issues.append({"category": "template_validation", "sheet": sheet["name"],
+                                   "cell": loc, "range": area, "reason": reason,
+                                   "actual": value, "allowed_values": allowed})
+                missing_count = (r2-r1+1)*width - len(occupied)
+                if missing_count and not validation["allow_blank"]:
+                    first = 0
+                    while first in occupied:
+                        first += 1
+                    issues.append({"category": "template_validation", "sheet": sheet["name"],
+                                   "cell": address(r1 + first//width, c1 + first%width), "range": area,
+                                   "reason": "The literal dropdown does not permit blank values in the constrained range.",
+                                   "blank_cells": missing_count, "allowed_values": allowed})
+    return issues
 
 
 def write_report(template_path, output_path, writes, annotations=None):

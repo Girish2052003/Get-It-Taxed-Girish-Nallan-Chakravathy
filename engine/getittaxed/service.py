@@ -32,8 +32,8 @@ from .shared_budget import SharedBudget
 from .scheduler import run_tasks
 from .sources import index_sources, iter_records, verify_inventory_integrity
 from .updates import UpdateManager, sha256_file
-from .workbooks import inspect_template, precision_issues, write_report
-from .execution import date_value, final_formula_issues
+from .workbooks import inspect_template, precision_issues, validation_issues, write_report
+from .execution import build_cell_input_policy, date_value, final_formula_issues
 
 
 def now():
@@ -227,7 +227,27 @@ def final_accountability(plan, template, outcome):
             reject(task_id, issue["category"], issue["reason"],
                    **{k: issue[k] for k in ("sheet", "cell", "exact") if k in issue})
     remove_bad()
-    for issue in final_formula_issues(template["path"], results, plan["tasks"]):
+    if any(sheet.get("data_validations") for sheet in template["sheets"]):
+        proposed = [write for result in results.values() for write in result.get("writes", [])]
+        final_owners = {(write["sheet"], write["cell"]): identity for identity, result in results.items()
+                        for write in result.get("writes", [])}
+        for issue in validation_issues(template["path"], proposed):
+            owner = final_owners.get((issue["sheet"], issue["cell"]))
+            details = {key: value for key, value in issue.items() if key not in {"category", "reason", "task_id"}}
+            if owner is not None:
+                reject(owner, issue["category"], issue["reason"], **details)
+            else:
+                issues.append(issue)
+                # An invalid preserved input can steer the whole interpreted
+                # scope. Without a verified owner, no result may silently
+                # assume that this contradictory template selection is valid.
+                for identity in results:
+                    reject(identity, "template_validation",
+                           "A preserved template selection requires resolution before its audit results can be accepted: " + issue["reason"], **details)
+        remove_bad()
+    effective_tasks = [results.get(task["id"], {}).get("effective_task", task) for task in plan["tasks"]]
+    input_policy = build_cell_input_policy({**plan, "tasks": effective_tasks}, template)
+    for issue in final_formula_issues(template["path"], results, plan["tasks"], cell_policy=input_policy):
         reject(issue["task_id"], issue["category"], issue["reason"],
                **{k: issue[k] for k in ("sheet", "cell") if k in issue})
     remove_bad()
@@ -237,6 +257,8 @@ def final_accountability(plan, template, outcome):
             occupied[(write["sheet"], write["cell"])] = task_id
             writes.append(write)
     issue_by_task = {i.get("task_id"): i for i in issues}
+    failure_evidence_refs = {issue.get("task_id"): (index, issue) for index, issue in enumerate(outcome["issues"])
+                             if issue.get("evidence")}
     entries = []
     for cell in plan["cells"]:
         key, kind = (cell["sheet"], cell["cell"]), cell["kind"]
@@ -255,8 +277,16 @@ def final_accountability(plan, template, outcome):
             entry["status"] = "preserved" if kind == "static" else "intentionally_blank"
         else:
             entry["status"] = "unresolved"
+            if originals.get(key, {}).get("formula"):
+                # Preserve the user's formula, but never display its historical
+                # cached number as the value of an unresolved current audit.
+                writes.append({"sheet": key[0], "cell": key[1], "kind": "formula", "value": originals[key]["formula"]})
             issue = issue_by_task.get(cell.get("task_id"))
             entry["reason"] = issue["reason"] if issue else cell.get("reason", "Requested cell has no verified result.")
+            if cell.get("task_id") in failure_evidence_refs:
+                index, failure = failure_evidence_refs[cell["task_id"]]
+                entry["evidence_ref"] = f"tasks.issues[{index}].evidence"
+                entry["evidence_attempt"] = failure.get("evidence_attempt")
             issues.append({"category": issue.get("category", "unresolved") if issue else "unresolved",
                            "sheet": cell["sheet"], "cell": cell["cell"], "reason": entry["reason"], "task_id": cell.get("task_id")})
         entries.append(entry)
@@ -571,6 +601,14 @@ class Application:
                 commitment["plan_sha256"] = sha256_file(plan_file)
                 atomic_json(commitment_path, commitment)
             structural_plan_check(plan, template, inventory)
+            policy_path = directory / "cell-input-policy.json"
+            policy = build_cell_input_policy(plan, template)
+            if policy_path.exists():
+                if json.loads(policy_path.read_text(encoding="utf-8")) != policy:
+                    raise PlanError("The retained cell input policy differs from the committed template and execution plan.")
+            else:
+                atomic_json(policy_path, policy)
+            policy_receipt = {"path": str(policy_path), "sha256": sha256_file(policy_path)}
             discovery_issues = []
             scopes = discover_scopes(plan, inventory, discovery_issues)
             self._update(run_id, status="running")
@@ -596,7 +634,8 @@ class Application:
                 branch_key = json.dumps([scope.get("company"), scope.get("branch")], ensure_ascii=False)
                 name = f"{index+1:03d}-" + safe_name(scope.get("company")) + "-" + safe_name(scope.get("branch") or "All")
                 context = {"inventory": inventory, "scope": scope, "template_path": record["snapshot_path"], "run_dir": str(directory),
-                           "data_dir": str(self.data_dir), "settings": {**settings, "max_workers": task_workers}, "network_policy": privacy}
+                           "data_dir": str(self.data_dir), "settings": {**settings, "max_workers": task_workers}, "network_policy": privacy,
+                           "cell_input_policy": policy_receipt}
                 outcome = run_tasks(self.ledger, run_id, plan, context, execute_task=execute_task, verify_task=verify_task,
                                     branch_key=branch_key, cancel=cancel, emit=lambda data: self._progress(run_id, {**data, "branch": scope.get("branch"), "company": scope.get("company")}))
                 entries, writes, issues, summary = final_accountability(plan, template, outcome)
@@ -606,7 +645,7 @@ class Application:
                 extension = Path(record["snapshot_path"]).suffix.lower()
                 report_path = output / (name + ("-VERIFIED" if clean else "-PARTIAL") + extension)
                 verify_inventory_integrity(inventory)
-                if sha256_file(record["snapshot_path"]) != commitment["template_sha256"] or sha256_file(inventory_file) != commitment["inventory_file_sha256"] or sha256_file(plan_file) != commitment["plan_sha256"]:
+                if sha256_file(record["snapshot_path"]) != commitment["template_sha256"] or sha256_file(inventory_file) != commitment["inventory_file_sha256"] or sha256_file(plan_file) != commitment["plan_sha256"] or sha256_file(policy_path) != policy_receipt["sha256"]:
                     raise PlanError("A retained audit input changed before report commit.")
                 structure = write_report(record["snapshot_path"], str(report_path), writes)
                 formatting = [{"sheet": sh["name"], "range": value, "status": "preserved", "reason": "Original row/column formatting preserved by package patching."} for sh in template["sheets"] for value in sh.get("formatted_ranges", [])]

@@ -65,6 +65,9 @@ jobs:
           path: |
             artifacts/windows-demo/**/run-manifest.json
             artifacts/installed-demo/**/run-manifest.json
+            artifacts/installed-demo/desktop-integration.json
+            artifacts/installed-demo/desktop-health-failed.txt
+            artifacts/install-smoke/update-recovery.log
             artifacts/bundled-demo-log.jsonl
             artifacts/update-validation.json
           if-no-files-found: ignore
@@ -85,6 +88,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_COMMIT: ${{ github.sha }}
+          RELEASE_RUN_ID: ${{ github.run_id }}
         run: |
           version=$(PYTHONPATH=engine python -c 'from getittaxed import __version__; print(__version__)')
           tag="v$version"
@@ -96,4 +100,5 @@ jobs:
           cp docs/RELEASE-VALIDATION.md release-files/RELEASE-VALIDATION.md
           cd release-files
           sha256sum GetItTaxed-*-Setup.exe GetItTaxed-*-Windows-x64.zip > SHA256SUMS.txt
-          gh release create "$tag" --target "$RELEASE_COMMIT" --title "Get It Taxed $version" --notes-file ../docs/RELEASE-NOTES.md GetItTaxed-*-Setup.exe GetItTaxed-*-Windows-x64.zip FIRST-START.md RELEASE-VALIDATION.md SHA256SUMS.txt
+          printf '%s\n' "Product: Get It Taxed" "Version: $version" "Source commit: $RELEASE_COMMIT" "Successful workflow: https://github.com/$GH_REPO/actions/runs/$RELEASE_RUN_ID" "Required jobs: engine (Linux), windows (Windows Server 2022 x64)" "Native checks: installed launcher, WPF/private-engine audit, independent workbook oracle, eight update/recovery cases" "Binary hashes: SHA256SUMS.txt" > BUILD-RECEIPT.txt
+          gh release create "$tag" --target "$RELEASE_COMMIT" --title "Get It Taxed $version" --notes-file ../docs/RELEASE-NOTES.md GetItTaxed-*-Setup.exe GetItTaxed-*-Windows-x64.zip FIRST-START.md RELEASE-VALIDATION.md SHA256SUMS.txt BUILD-RECEIPT.txt

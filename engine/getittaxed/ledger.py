@@ -28,6 +28,9 @@ class Ledger:
                     attempts INTEGER NOT NULL DEFAULT 0 CHECK(attempts BETWEEN 0 AND 4),
                     state TEXT NOT NULL DEFAULT 'pending', category TEXT, reason TEXT,
                     receipt TEXT, PRIMARY KEY(run, branch, logical));
+                CREATE TABLE IF NOT EXISTS audit_last_failure_evidence(
+                    run TEXT, branch TEXT, logical TEXT, attempt INTEGER NOT NULL,
+                    evidence TEXT NOT NULL, PRIMARY KEY(run, branch, logical));
                 CREATE TABLE IF NOT EXISTS audit_events(
                     seq INTEGER PRIMARY KEY, ts REAL NOT NULL, run TEXT NOT NULL,
                     branch TEXT NOT NULL, task_id TEXT, kind TEXT NOT NULL, data TEXT NOT NULL);
@@ -109,7 +112,10 @@ class Ledger:
 
     def states(self, run, branch):
         with self._connection() as db:
-            return {r["task_id"]: dict(r) for r in db.execute("SELECT * FROM audit_tasks WHERE run=? AND branch=?", (run, branch))}
+            rows = db.execute("""SELECT t.*, f.attempt AS evidence_attempt, f.evidence AS failure_evidence
+                                 FROM audit_tasks t LEFT JOIN audit_last_failure_evidence f USING(run,branch,logical)
+                                 WHERE t.run=? AND t.branch=?""", (run, branch))
+            return {r["task_id"]: dict(r) for r in rows}
 
     def claim(self, run, branch, logical, limit):
         with self._transaction() as db:
@@ -121,7 +127,7 @@ class Ledger:
             self._event(db, run, branch, row["task_id"], "attempt.started", {"attempt": row["attempts"]})
             return row["attempts"]
 
-    def complete_attempt(self, run, branch, logical, attempt, *, result=None, verification=None, category="", reason=""):
+    def complete_attempt(self, run, branch, logical, attempt, *, result=None, verification=None, category="", reason="", evidence=None):
         passed = isinstance(verification, dict) and verification.get("passed") is True
         if passed and (not valid_checks(verification) or not valid_result(result)):
             raise LedgerError("Invalid verification receipt")
@@ -133,6 +139,12 @@ class Ledger:
             if row is None:
                 raise LedgerError("Attempt is not active")
             data = {"attempt": attempt, "category": category, "reason": reason}
+            if not passed and isinstance(evidence, dict) and evidence:
+                db.execute("""INSERT INTO audit_last_failure_evidence VALUES(?,?,?,?,?)
+                              ON CONFLICT(run,branch,logical) DO UPDATE SET
+                              attempt=excluded.attempt,evidence=excluded.evidence""",
+                           (run, branch, logical, attempt, canonical(evidence)))
+                data["evidence"] = evidence
             self._event(db, run, branch, row[0], "attempt.verified" if passed else "attempt.failed", data)
             if passed:
                 self._event(db, run, branch, row[0], "evidence.verified",
