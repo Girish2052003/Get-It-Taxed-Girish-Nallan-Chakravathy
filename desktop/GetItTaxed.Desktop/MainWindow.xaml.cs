@@ -1,0 +1,275 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.Text.Json.Nodes;
+using System.Windows;
+using System.Windows.Controls;
+
+namespace GetItTaxed.Desktop;
+
+public partial class MainWindow : Window
+{
+    private readonly Dictionary<string, FrameworkElement> pages;
+    private EngineClient? engine;
+    private bool ready;
+    private bool connecting;
+    private bool closing;
+    private bool shutdownComplete;
+    private string currentPage = "Audit";
+
+    public MainWindow() : this(false)
+    {
+    }
+
+    internal MainWindow(bool smokeTest)
+    {
+        InitializeComponent();
+        pages = new()
+        {
+            ["Audit"] = AuditPage,
+            ["History"] = HistoryPage,
+            ["Providers"] = ProvidersPage,
+            ["Runtime"] = RuntimePage,
+            ["Updates"] = UpdatesPage,
+            ["Diagnostics"] = DiagnosticsPage,
+        };
+        InitializeSettings();
+        RefreshAvailability();
+        if (!smokeTest)
+        {
+            Loaded += Window_Loaded;
+            Closing += Window_Closing;
+        }
+    }
+
+    private async void Window_Loaded(object sender, RoutedEventArgs args)
+    {
+        Loaded -= Window_Loaded;
+        await ConnectAsync();
+    }
+
+    private async void Reconnect_Click(object sender, RoutedEventArgs args) => await ConnectAsync();
+
+    private async Task ConnectAsync()
+    {
+        if (connecting || closing)
+        {
+            return;
+        }
+        connecting = true;
+        ready = false;
+        ConnectionStatus.Text = "Starting audit engine…";
+        ReconnectButton.Visibility = Visibility.Collapsed;
+        RefreshAvailability();
+        try
+        {
+            if (engine is not null)
+            {
+                await engine.DisposeAsync();
+                engine = null;
+            }
+            if (closing)
+            {
+                return;
+            }
+
+            var client = EngineClient.Start();
+            engine = client;
+            client.EventReceived += signal => _ = Dispatcher.InvokeAsync(() =>
+            {
+                if (ReferenceEquals(engine, client) && !closing)
+                {
+                    ApplyEngineEvent(signal);
+                }
+            });
+            client.Disconnected += message => _ = Dispatcher.InvokeAsync(() =>
+            {
+                if (ReferenceEquals(engine, client) && !closing)
+                {
+                    SetDisconnected(message);
+                }
+            });
+
+            JsonObject hello = await client.RequestAsync("hello");
+            if (hello.Number("protocol") != 1)
+            {
+                throw new EngineException("protocol_version", "This desktop app requires audit engine protocol 1.");
+            }
+            JsonObject reply = await client.RequestAsync("settings.get");
+            LoadSettings(reply["settings"] as JsonObject
+                ?? throw new EngineException("settings_response", "The audit engine did not provide settings."));
+            if (closing)
+            {
+                return;
+            }
+            ready = true;
+            ConnectionStatus.Text = "Audit engine ready";
+            InstalledVersion.Text = $"Installed version {hello.Text("version", "unknown")}";
+            NoticeBar.Visibility = Visibility.Collapsed;
+            RefreshAvailability();
+            if (activeRunId is not null)
+            {
+                await ExecuteUiAsync(() => RefreshRunAsync(activeRunId));
+            }
+            if (currentPage == "History")
+            {
+                await ExecuteUiAsync(() => RefreshHistoryAsync());
+            }
+        }
+        catch (Exception exception) when (IsUiException(exception))
+        {
+            if (engine is not null)
+            {
+                await engine.DisposeAsync();
+                engine = null;
+            }
+            if (!closing)
+            {
+                SetDisconnected(UserMessage(exception));
+            }
+        }
+        finally
+        {
+            connecting = false;
+        }
+    }
+
+    private void SetDisconnected(string message)
+    {
+        ready = false;
+        ConnectionStatus.Text = "Audit engine disconnected";
+        NetworkStatus.Text = "";
+        ReconnectButton.Visibility = Visibility.Visible;
+        ShowNotice(message, error: true);
+        RefreshAvailability();
+    }
+
+    private Task<JsonObject> RequestAsync(string method, JsonObject? parameters = null, TimeSpan? timeout = null)
+    {
+        if (!ready || engine is null || closing)
+        {
+            throw new EngineException("engine_closed", "Connect to the audit engine to continue.");
+        }
+        return engine.RequestAsync(method, parameters, timeout);
+    }
+
+    private async Task ExecuteUiAsync(Func<Task> action, Button? button = null)
+    {
+        if (closing)
+        {
+            return;
+        }
+        if (button is not null)
+        {
+            button.IsEnabled = false;
+        }
+        try
+        {
+            await action();
+        }
+        catch (Exception exception) when (IsUiException(exception))
+        {
+            if (!closing)
+            {
+                ShowNotice(UserMessage(exception), error: true);
+            }
+        }
+        finally
+        {
+            RefreshAvailability();
+        }
+    }
+
+    private static bool IsUiException(Exception exception) =>
+        exception is EngineException or UserInputException or IOException or UnauthorizedAccessException
+            or ArgumentException or Win32Exception or InvalidOperationException;
+
+    private string UserMessage(Exception exception) => exception switch
+    {
+        EngineException or UserInputException => RedactKeys(exception.Message),
+        UnauthorizedAccessException => "The selected location could not be accessed.",
+        IOException => "The selected file or location could not be opened.",
+        ArgumentException => "A supplied file path or setting is invalid.",
+        Win32Exception => "Windows could not open the selected item.",
+        _ => "The requested action could not be completed.",
+    };
+
+    private void ShowNotice(string message, bool error = false)
+    {
+        NoticeText.Text = message;
+        NoticeText.Foreground = (System.Windows.Media.Brush)FindResource(error ? "Danger" : "Ink");
+        NoticeBar.Visibility = Visibility.Visible;
+    }
+
+    private void DismissNotice_Click(object sender, RoutedEventArgs args) => NoticeBar.Visibility = Visibility.Collapsed;
+
+    private async void Navigate_Checked(object sender, RoutedEventArgs args)
+    {
+        if (sender is not RadioButton { Tag: string page } || currentPage == page)
+        {
+            return;
+        }
+        foreach (var (name, view) in pages)
+        {
+            view.Visibility = name == page ? Visibility.Visible : Visibility.Collapsed;
+        }
+        currentPage = page;
+        ContentScroller.ScrollToTop();
+        if (page == "History" && ready)
+        {
+            await ExecuteUiAsync(() => RefreshHistoryAsync(), RefreshHistoryButton);
+        }
+    }
+
+    private void RefreshAvailability()
+    {
+        RefreshAuditAvailability();
+        RefreshSettingsAvailability();
+        RefreshMaintenanceAvailability();
+    }
+
+    private async void Window_Closing(object? sender, CancelEventArgs args)
+    {
+        if (shutdownComplete)
+        {
+            return;
+        }
+        args.Cancel = true;
+        if (closing)
+        {
+            return;
+        }
+        closing = true;
+        try
+        {
+            await StopEngineAsync();
+        }
+        finally
+        {
+            shutdownComplete = true;
+            DisposeCredentialDrafts();
+            Close();
+        }
+    }
+
+    private async Task StopEngineAsync()
+    {
+        if (engine is { } client)
+        {
+            ready = false;
+            engine = null;
+            await client.DisposeAsync();
+        }
+    }
+
+    private static void OpenLocalItem(string path, bool directory)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !(directory ? Directory.Exists(path) : File.Exists(path)))
+        {
+            throw new UserInputException(directory ? "This output folder is unavailable." : "This report file is unavailable.");
+        }
+        Process.Start(new ProcessStartInfo(Path.GetFullPath(path)) { UseShellExecute = true })?.Dispose();
+    }
+
+    private sealed class UserInputException(string message) : Exception(message);
+}

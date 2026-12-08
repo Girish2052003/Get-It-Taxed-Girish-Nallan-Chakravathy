@@ -1,0 +1,247 @@
+"""Bounded subprocess scheduling. Only the owning parent can commit a receipt."""
+import json
+import multiprocessing as mp
+import os
+import tempfile
+import threading
+import time
+from collections import defaultdict, deque
+from multiprocessing.connection import wait
+from pathlib import Path
+
+from .contracts import PlanError, canonical, empty_table_result, fingerprint, graph_issues, positive_number, valid_checks, valid_result, validate_plan
+
+
+def _failure(category, reason):
+    return {"category": category, "reason": str(reason)[:4000]}
+
+
+def _tool_count(record):
+    count = record.get("tool_calls", 0)
+    if type(count) is not int or count < 0:
+        raise ValueError("Invalid reported tool count")
+    return count
+
+
+def _attempt(task, context, execute_task, verify_task):
+    # Independent copies prevent either adapter changing the verifier's inputs.
+    task_wire, context_wire = canonical(task), canonical(context)
+    result = execute_task(json.loads(task_wire), json.loads(context_wire))
+    if not isinstance(result, dict):
+        return _failure("processing_failure", "Executor returned a malformed result")
+    calls = _tool_count(result)
+    if calls > context["max_tool_calls"]:
+        return _failure("budget_exhausted", "Execution exceeded the attempt's tool budget")
+    if result.get("status") == "unresolved":
+        return _failure(str(result.get("category") or "unresolved"), result.get("reason") or "Executor reported an unresolved result")
+    if not valid_result(result):
+        return _failure("verification_failed", "Computed result lacks the required value, writes or evidence")
+    target = (task["sheet"].casefold(), task["target"].upper())
+    effective_kind = result.get("effective_task", task).get("kind") if task["kind"] == "unresolved" else task["kind"]
+    empty_table = effective_kind == "table" and empty_table_result(result)
+    if not empty_table and not any((w["sheet"].casefold(), w["cell"].upper()) == target for w in result["writes"]):
+        return _failure("verification_failed", "Result omits its declared output target")
+    verify_context = json.loads(context_wire)
+    verify_context["max_tool_calls"] -= calls
+    verification = verify_task(json.loads(task_wire), json.loads(canonical(result)), verify_context)
+    if not isinstance(verification, dict):
+        return _failure("verification_failed", "Verifier did not return a check report")
+    if calls + _tool_count(verification) > context["max_tool_calls"]:
+        return _failure("budget_exhausted", "Verification exceeded the attempt's tool budget")
+    if not valid_checks(verification):
+        return _failure("verification_failed", verification.get("reason") or "Independent checks did not pass")
+    return {"result": result, "verification": verification}
+
+
+def _worker(task, context, execute_task, verify_task, destination, deadline):
+    parent = mp.parent_process()
+    if parent is not None:
+        def watch_parent():
+            wait([parent.sentinel])
+            os._exit(3)
+        threading.Thread(target=watch_parent, daemon=True).start()
+    try:
+        payload = canonical(_attempt(task, context, execute_task, verify_task))
+    except Exception as exc:
+        payload = canonical(_failure("processing_failure", f"{type(exc).__name__}: {exc}"))
+    if time.monotonic() >= deadline:
+        payload = canonical(_failure("timeout", "Task attempt exceeded its deadline"))
+    temporary = destination + ".part"
+    with open(temporary, "w", encoding="utf-8") as file:
+        file.write(payload)
+    os.replace(temporary, destination)
+
+
+def _stop(process):
+    if process.is_alive():
+        process.terminate()
+        process.join(0.2)
+    if process.is_alive():
+        process.kill()
+    process.join()
+    process.close()
+
+
+def _cancelled(cancel):
+    if cancel is None:
+        return False
+    return bool(cancel() if callable(cancel) else cancel.is_set())
+
+
+def _policy(settings):
+    values = {"max_workers": 4, "run_timeout_seconds": 7200, "task_timeout_seconds": 120,
+              "max_tool_calls": 100, "repair_limit": 3}
+    values.update({k: settings[k] for k in values if k in settings})
+    for key in ("run_timeout_seconds", "task_timeout_seconds"):
+        if not positive_number(values[key]):
+            raise PlanError(f"Invalid setting {key}")
+    for key, low, high in (("max_workers", 1, None), ("max_tool_calls", 0, None), ("repair_limit", 0, 3)):
+        n = values[key]
+        if type(n) is not int or n < low or (high is not None and n > high):
+            raise PlanError(f"Invalid setting {key}")
+    return values
+
+
+def run_tasks(ledger, run_id, plan, context, *, execute_task, verify_task, branch_key="", cancel=None, emit=None):
+    """Run one branch and return verified receipts and task-scoped unresolved issues."""
+    validate_plan(plan)
+    if not isinstance(run_id, str) or not run_id.strip() or not isinstance(branch_key, str):
+        raise PlanError("run_id and branch_key must be strings")
+    digest = context.get("inventory", {}).get("sha256")
+    if not isinstance(digest, str) or len(digest) != 64 or any(c not in "0123456789abcdefABCDEF" for c in digest):
+        raise PlanError("Source inventory requires a SHA-256 digest")
+    policy = _policy(context.get("settings", {}))
+    signature = fingerprint({"version": 1, "plan": plan, "scope": context["scope"], "source": digest,
+                             "settings": context.get("settings", {})})
+    logical = {t["id"]: canonical([t["sheet"].casefold(), t["target"].upper()]) for t in plan["tasks"]}
+    with ledger.owner(run_id, branch_key):
+        ledger.begin(run_id, branch_key, signature, logical)
+        with tempfile.TemporaryDirectory(prefix="gitax-attempt-", dir=context.get("run_dir")) as temp:
+            return _schedule(ledger, run_id, branch_key, plan, context, policy, logical, temp,
+                             execute_task, verify_task, cancel, emit)
+
+
+def _schedule(ledger, run, branch, plan, context, policy, logical, temp, execute_task, verify_task, cancel, emit):
+    tasks = {t["id"]: t for t in plan["tasks"]}
+    issues, results, active, remaining = {}, {}, {}, {}
+    states = ledger.states(run, branch)
+    attempts = {k: v["attempts"] for k, v in states.items()}
+    last = {k: _failure(v["category"], v["reason"]) for k, v in states.items() if v["category"]}
+    limit = policy["repair_limit"] + 1
+    deadline = time.monotonic() + policy["run_timeout_seconds"]
+    for k, v in states.items():
+        if v["state"] == "verified":
+            results[k] = json.loads(v["receipt"])["result"]
+        elif attempts[k] >= limit:
+            issues[k] = last.get(k, _failure("budget_exhausted", "All attempts consumed"))
+    for k, (category, reason) in graph_issues(plan["tasks"]).items():
+        issues[k] = _failure(category, reason)
+    parents = defaultdict(list)
+    ready = deque()
+    for k, task in tasks.items():
+        if k in results or k in issues:
+            continue
+        remaining[k] = sum(d not in results for d in task["depends_on"])
+        if remaining[k] == 0:
+            ready.append(k)
+        for dep in task["depends_on"]:
+            parents[dep].append(k)
+
+    def notify_terminal(key):
+        queue = deque([key])
+        while queue:
+            parent = queue.popleft()
+            for child in parents[parent]:
+                if child in issues or child in results:
+                    continue
+                if parent in issues:
+                    issues[child] = _failure("dependency_blocked", f"Unverified dependency {parent}")
+                    queue.append(child)
+                else:
+                    remaining[child] -= 1
+                    if remaining[child] == 0:
+                        ready.append(child)
+
+    for k in list(issues):
+        notify_terminal(k)
+
+    def settle(k, payload):
+        if "verification" in payload:
+            ledger.complete_attempt(run, branch, logical[k], attempts[k], result=payload["result"], verification=payload["verification"])
+            results[k] = payload["result"]
+        else:
+            ledger.complete_attempt(run, branch, logical[k], attempts[k], **payload)
+            last[k] = payload
+            if attempts[k] < limit:
+                ready.append(k)
+                return
+            issues[k] = payload
+        notify_terminal(k)
+        if emit:
+            emit({"completed": len(results) + len(issues), "total": len(tasks), "message": f"{k}: " + ("verified" if k in results else "unresolved")})
+
+    status = None
+    ctx = mp.get_context("spawn")
+    serial = 0
+    try:
+        while ready or active:
+            now = time.monotonic()
+            if _cancelled(cancel) or now >= deadline:
+                status = "deadline" if now >= deadline else "cancelled"
+                break
+            while ready and len(active) < policy["max_workers"]:
+                if _cancelled(cancel) or time.monotonic() >= deadline:
+                    break
+                k = ready.popleft()
+                if k in issues or k in results:
+                    continue
+                task = tasks[k]
+                attempts[k] = ledger.claim(run, branch, logical[k], limit)
+                tool_budget = min(task.get("max_tool_calls", policy["max_tool_calls"]), policy["max_tool_calls"])
+                local = {**context, "template_sha256": plan["template_sha256"], "upstream": {d: results[d] for d in task["depends_on"]}, "attempt_number": attempts[k],
+                         "previous_failure": last.get(k), "max_tool_calls": tool_budget}
+                timeout = min(task.get("timeout_seconds", policy["task_timeout_seconds"]), policy["task_timeout_seconds"])
+                serial += 1
+                path = Path(temp) / f"{serial}.json"
+                end = time.monotonic() + timeout
+                process = ctx.Process(target=_worker, args=(task, local, execute_task, verify_task, str(path), end), daemon=True)
+                try:
+                    process.start()
+                except Exception as exc:
+                    process.close()
+                    settle(k, _failure("processing_failure", f"Worker failed to start: {exc}"))
+                else:
+                    active[k] = (process, end, path)
+            if not active:
+                continue
+            interval = max(0, min(0.05, deadline - time.monotonic(), min(end for _, end, _ in active.values()) - time.monotonic()))
+            # Poll every worker below, limiting each Windows wait set to 60 handles.
+            wait([p.sentinel for p, _, _ in active.values()][:60], timeout=interval)
+            if _cancelled(cancel) or time.monotonic() >= deadline:
+                continue
+            for k, (process, end, path) in list(active.items()):
+                if process.is_alive():
+                    if time.monotonic() < end:
+                        continue
+                    payload = _failure("timeout", "Task attempt exceeded its deadline")
+                else:
+                    try:
+                        if process.exitcode != 0:
+                            raise ValueError(f"Worker exited with code {process.exitcode}")
+                        payload = json.loads(path.read_text(encoding="utf-8"))
+                    except (OSError, ValueError) as exc:
+                        payload = _failure("processing_failure", f"No valid worker receipt: {exc}")
+                _stop(process)
+                del active[k]
+                settle(k, payload)
+    finally:
+        for k, (process, _, _) in active.items():
+            _stop(process)
+            interrupted = _failure(status or "interrupted", "Attempt stopped before verification")
+            ledger.complete_attempt(run, branch, logical[k], attempts[k], **interrupted)
+    for k in tasks.keys() - results.keys() - issues.keys():
+        issues[k] = _failure(status or "dependency_blocked", "Run stopped before verification" if status else "Unresolved dependency")
+    items = [{"task_id": k, **issues[k]} for k in tasks if k in issues]
+    status = status or ("partial" if items or plan["issues"] else "verified")
+    ledger.finish(run, branch, status, items)
+    return {"status": status, "results": results, "issues": items, "attempts": attempts}

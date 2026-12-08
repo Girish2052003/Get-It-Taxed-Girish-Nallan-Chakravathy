@@ -1,0 +1,235 @@
+"""User configuration, explicit network policy, and private credential storage."""
+from __future__ import annotations
+
+import copy
+import ctypes
+import ipaddress
+import json
+import os
+import re
+import socket
+import tempfile
+from pathlib import Path
+from urllib.parse import urlparse
+
+PROTOCOLS = {"openai_chat", "openai_responses", "anthropic", "gemini", "ollama"}
+DEFAULTS = {
+    "version": 1, "network_mode": "offline", "allow_remote_ai": False,
+    "max_workers": max(1, min(4, os.cpu_count() or 1)),
+    "task_timeout_seconds": 120, "run_timeout_seconds": 7200,
+    "max_tool_calls": 100, "max_tokens_per_run": 1000000,
+    "profiles": [], "roles": {},
+    "updates": {"manifest_url": "", "trusted_public_key": "", "auto_check": False},
+}
+
+
+class ConfigurationError(ValueError):
+    pass
+
+
+def atomic_json(path: Path, value) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(prefix=".writing-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(value, handle, ensure_ascii=False, indent=2, allow_nan=False, default=str)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def _dpapi(data: bytes, decrypt: bool = False) -> bytes:
+    if os.name != "nt":
+        raise ConfigurationError("Persistent credentials require Windows secure storage.")
+    from ctypes import wintypes
+
+    class Blob(ctypes.Structure):
+        _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_ubyte))]
+
+    buffer = (ctypes.c_ubyte * len(data)).from_buffer_copy(data)
+    source, target = Blob(len(data), buffer), Blob()
+    crypt = ctypes.WinDLL("crypt32", use_last_error=True)
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    function = crypt.CryptUnprotectData if decrypt else crypt.CryptProtectData
+    function.argtypes = [ctypes.POINTER(Blob), ctypes.c_void_p, ctypes.c_void_p,
+                         ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(Blob)]
+    function.restype = wintypes.BOOL
+    kernel.LocalFree.argtypes = [ctypes.c_void_p]
+    kernel.LocalFree.restype = ctypes.c_void_p
+    if not function(ctypes.byref(source), None, None, None, None, 1, ctypes.byref(target)):
+        raise ConfigurationError("Windows could not access the encrypted credential.")
+    try:
+        return ctypes.string_at(target.pbData, target.cbData)
+    finally:
+        kernel.LocalFree(target.pbData)
+
+
+class CredentialStore:
+    """DPAPI per-user on Windows; memory-only for development on other systems."""
+    def __init__(self, path: Path):
+        self.path = path
+        self.session = {}
+
+    def _read(self):
+        if os.name != "nt":
+            return self.session.copy()
+        if not self.path.exists():
+            return {}
+        return json.loads(_dpapi(self.path.read_bytes(), decrypt=True))
+
+    def set(self, identity: str, secret: str | None):
+        data = self._read()
+        if secret:
+            data[identity] = secret
+        else:
+            data.pop(identity, None)
+        if os.name != "nt":
+            self.session = data
+            return
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        fd, temporary = tempfile.mkstemp(dir=self.path.parent)
+        try:
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(_dpapi(json.dumps(data).encode("utf-8")))
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(temporary, self.path)
+        finally:
+            if os.path.exists(temporary):
+                os.unlink(temporary)
+
+    def get(self, identity: str) -> str:
+        return self._read().get(identity, "")
+
+
+class SettingsStore:
+    def __init__(self, data_dir: str | Path):
+        self.directory = Path(data_dir).resolve()
+        self.path = self.directory / "settings.json"
+        self.credentials = CredentialStore(self.directory / "credentials.dpapi")
+
+    def get(self) -> dict:
+        settings = copy.deepcopy(DEFAULTS)
+        if self.path.exists():
+            settings.update(json.loads(self.path.read_text(encoding="utf-8")))
+        for profile in settings["profiles"]:
+            profile.pop("api_key", None)
+            profile["has_api_key"] = bool(self.credentials.get(profile["id"]))
+        return settings
+
+    def save(self, data: dict) -> dict:
+        previous_ids = {profile["id"] for profile in self.get().get("profiles", [])}
+        settings = copy.deepcopy(DEFAULTS)
+        settings.update(copy.deepcopy(data))
+        if settings.get("version") != 1:
+            raise ConfigurationError("Unsupported settings version.")
+        if settings["network_mode"] not in {"offline", "local", "online"}:
+            raise ConfigurationError("Network mode must be offline, local, or online.")
+        for field in ("max_workers", "max_tool_calls", "max_tokens_per_run"):
+            value = settings[field]
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                raise ConfigurationError(f"{field} must be a positive whole number.")
+        for field in ("task_timeout_seconds", "run_timeout_seconds"):
+            value = settings[field]
+            if isinstance(value, bool) or not isinstance(value, (float, int)) or not 1 <= value <= 604800:
+                raise ConfigurationError(f"{field} must be between 1 second and 7 days.")
+        if not isinstance(settings["allow_remote_ai"], bool):
+            raise ConfigurationError("Remote AI consent must be true or false.")
+        profiles, ids, secrets = [], set(), {}
+        for profile in settings.get("profiles", []):
+            identity = profile.get("id", "")
+            if not isinstance(identity, str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,80}", identity):
+                raise ConfigurationError("Give every model profile a simple unique identifier.")
+            if identity in ids:
+                raise ConfigurationError("Model profile identifiers must be unique.")
+            ids.add(identity)
+            if profile.get("protocol") not in PROTOCOLS:
+                raise ConfigurationError("This API protocol is not installed. Choose a compatible protocol.")
+            if not profile.get("model") or not profile.get("base_url"):
+                raise ConfigurationError("Each profile needs an endpoint and model identifier.")
+            url = urlparse(profile["base_url"])
+            if url.scheme not in {"http", "https"} or not url.hostname or url.username or url.password or url.query or url.fragment:
+                raise ConfigurationError("Use a plain HTTP(S) endpoint without credentials or query parameters.")
+            if "api_key" in profile:
+                secrets[identity] = profile.pop("api_key")
+            profile.pop("has_api_key", None)
+            if not isinstance(profile.get("extra_body", {}), dict):
+                raise ConfigurationError("Advanced provider options must be a JSON object.")
+            def no_secrets(value):
+                if isinstance(value, dict):
+                    for key, item in value.items():
+                        if key.lower() in {"api_key", "apikey", "authorization", "password", "secret", "access_token", "headers"}:
+                            raise ConfigurationError("Put credentials in the secure API key field, not advanced settings.")
+                        no_secrets(item)
+                elif isinstance(value, list):
+                    for item in value:
+                        no_secrets(item)
+            no_secrets(profile.get("extra_body", {}))
+            if profile.get("max_output_tokens", 8192) < 1 or profile.get("timeout_seconds", 120) <= 0:
+                raise ConfigurationError("Output and timeout budgets must be positive.")
+            profiles.append(profile)
+        for role, identity in settings.get("roles", {}).items():
+            if identity and identity not in ids:
+                raise ConfigurationError(f"The {role} role refers to a missing model profile.")
+        settings["profiles"] = profiles
+        json.dumps(settings, allow_nan=False)
+        for identity, secret in secrets.items():
+            self.credentials.set(identity, secret)
+        for identity in previous_ids - ids:
+            self.credentials.set(identity, None)
+        atomic_json(self.path, settings)
+        return self.get()
+
+    def profile(self, identity: str, settings: dict | None = None):
+        for profile in (settings or self.get())["profiles"]:
+            if profile["id"] == identity:
+                result = copy.deepcopy(profile)
+                result["api_key"] = self.credentials.get(identity)
+                return result
+        raise ConfigurationError("Select and test a model profile in Settings first.")
+
+
+def check_endpoint(url: str, settings: dict, *, ai: bool = True) -> None:
+    parsed = urlparse(url)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password:
+        raise ConfigurationError("Invalid network endpoint.")
+    host = parsed.hostname.lower()
+    mode = settings.get("network_mode", "offline")
+    try:
+        literal = ipaddress.ip_address(host)
+    except ValueError:
+        literal = None
+    loopback = host == "localhost" or (literal is not None and literal.is_loopback)
+    if mode == "offline":
+        if not loopback:
+            raise ConfigurationError("Offline mode permits only a model running on this computer.")
+        return
+    if loopback:
+        return
+    if mode == "local":
+        try:
+            addresses = {ipaddress.ip_address(item[4][0]) for item in socket.getaddrinfo(host, parsed.port or 443)}
+        except OSError as exc:
+            raise ConfigurationError("The local model server cannot be resolved.") from exc
+        if not addresses or any(not (a.is_private and not a.is_unspecified and not a.is_multicast and not a.is_link_local) for a in addresses):
+            raise ConfigurationError("Local network mode permits only private network model addresses.")
+        return
+    if mode != "online":
+        raise ConfigurationError("Invalid network mode.")
+    if ai and not settings.get("allow_remote_ai", False):
+        raise ConfigurationError("Enable remote AI processing in Settings before sending audit information.")
+    if parsed.scheme != "https":
+        raise ConfigurationError("Remote connections require HTTPS.")
+
+
+def redact(value):
+    """Diagnostics use an allowlist; this additional filter is defense in depth."""
+    if isinstance(value, dict):
+        return {key: "[redacted]" if any(word in key.lower() for word in ("key", "secret", "token", "authorization", "password")) else redact(item)
+                for key, item in value.items()}
+    if isinstance(value, list):
+        return [redact(item) for item in value]
+    return value

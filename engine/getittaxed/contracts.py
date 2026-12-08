@@ -1,0 +1,236 @@
+"""Version 1 declarative wire contracts and dependency analysis."""
+import hashlib
+import json
+import math
+import re
+from collections import defaultdict
+from datetime import date
+
+KINDS = {"aggregate", "table", "lookup", "expression", "observation", "unresolved"}
+CELL_KINDS = {"static", "blank", "output", "formula", "observation", "unresolved"}
+ADDRESS = re.compile(r"[A-Za-z]{1,3}[1-9][0-9]{0,6}\Z")
+
+
+class PlanError(ValueError):
+    pass
+
+
+def canonical(value):
+    try:
+        return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    except (TypeError, ValueError, RecursionError) as exc:
+        raise PlanError("Input must consist of finite JSON values") from exc
+
+
+def fingerprint(value):
+    return hashlib.sha256(canonical(value).encode("utf-8")).hexdigest()
+
+
+def require(condition, message):
+    if not condition:
+        raise PlanError(message)
+
+
+def named(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def address(value):
+    if not isinstance(value, str) or not ADDRESS.fullmatch(value):
+        return False
+    col, row = re.fullmatch(r"([A-Z]+)([0-9]+)", value.upper()).groups()
+    index = 0
+    for letter in col:
+        index = 26 * index + ord(letter) - 64
+    return index <= 16384 and int(row) <= 1048576
+
+
+def positive_number(value):
+    return type(value) in (int, float) and math.isfinite(value) and value > 0
+
+
+def valid_checks(verification):
+    if not isinstance(verification, dict) or verification.get("passed") is not True:
+        return False
+    checks = verification.get("checks")
+    return isinstance(checks, list) and bool(checks) and all(
+        isinstance(c, dict) and ("passed" in c or "ok" in c) and c.get("passed", True) is True
+        and c.get("ok", True) is True for c in checks
+    )
+
+
+def empty_table_result(result):
+    evidence = result.get("evidence") if isinstance(result, dict) else None
+    return (isinstance(evidence, dict) and result.get("outcome") == "no_matching_records"
+            and result.get("writes") == [] and result.get("value") == []
+            and type(evidence.get("matching_records")) is int and evidence["matching_records"] == 0
+            and evidence.get("selected_rows") == [])
+
+
+def valid_result(result):
+    if (not isinstance(result, dict) or result.get("status") != "computed" or result.get("value") is None
+            or not isinstance(result.get("evidence"), dict) or not result["evidence"]
+            or not isinstance(result.get("writes"), list) or (not result["writes"] and not empty_table_result(result))):
+        return False
+    seen = set()
+    for write in result["writes"]:
+        if (not isinstance(write, dict) or not named(write.get("sheet")) or not address(write.get("cell"))
+                or write.get("kind") not in ("value", "formula") or "value" not in write):
+            return False
+        key = (write["sheet"].casefold(), write["cell"].upper())
+        if key in seen:
+            return False
+        seen.add(key)
+    return True
+
+
+def _validate_operation(op, kind, deps, ident):
+    if "rounding" in op and op["rounding"] is not None:
+        rule = op["rounding"]
+        require(isinstance(rule, dict) and type(rule.get("places")) is int and abs(rule["places"]) <= 100
+                and rule.get("mode") in ("half_even", "half_up", "down"), f"Invalid rounding policy for {ident}")
+    if kind in ("expression", "observation"):
+        bindings = op.get("variables", {})
+        def valid_binding(selector):
+            if isinstance(selector, dict):
+                return (set(selector) == {"task", "sheet", "cell"} and named(selector["sheet"])
+                        and address(selector["cell"]) and selector["task"] in deps)
+            return named(selector) and selector in deps
+        require(isinstance(bindings, dict) and all(named(k) and valid_binding(v) for k, v in bindings.items()),
+                f"Variables must bind declared dependencies for {ident}")
+    if kind == "expression":
+        require(named(op.get("expression")) or named(op.get("excel_formula")), f"Missing expression for {ident}")
+    elif kind == "observation":
+        require(named(op.get("text")), f"Missing observation text for {ident}")
+    elif kind == "unresolved":
+        require(named(op.get("reason")) and named(op.get("category")), f"Missing unresolved reason or category for {ident}")
+    else:
+        require(named(op.get("table_id")), f"Missing table_id for {ident}")
+        fields = op.get("scope_fields", {})
+        require(isinstance(fields, dict) and all(k in ("branch", "company", "date") and named(v)
+                                                for k, v in fields.items()), f"Invalid scope fields for {ident}")
+        grouping = op.get("group_by", [])
+        require(isinstance(grouping, list) and all(named(v) for v in grouping), f"Invalid group_by for {ident}")
+        if kind == "aggregate":
+            require(op.get("aggregate") in ("sum", "count", "min", "max", "average"), f"Unknown aggregate for {ident}")
+        if kind == "lookup" or (kind == "aggregate" and op["aggregate"] != "count"):
+            require(named(op.get("field")), f"Missing source field for {ident}")
+        if kind == "table":
+            columns = op.get("columns")
+            require(isinstance(columns, list) and columns and all(isinstance(c, dict) and named(c.get("heading")) and
+                    (named(c.get("field")) != named(c.get("expression"))) for c in columns), f"Invalid table projection for {ident}")
+
+
+def validate_plan(plan):
+    """Validate shape and logical identity. Graph defects are separately reportable."""
+    canonical(plan)
+    require(isinstance(plan, dict) and type(plan.get("version")) is int and plan["version"] == 1, "Unsupported plan version")
+    require(isinstance(plan.get("template_sha256"), str) and re.fullmatch(r"[a-fA-F0-9]{64}", plan["template_sha256"]),
+            "template_sha256 must be a SHA-256 digest")
+    scope = plan.get("scope")
+    require(isinstance(scope, dict), "scope must be an object")
+    for key in ("branches", "aliases"):
+        require(isinstance(scope.get(key, []), list) and all(named(s) for s in scope.get(key, [])), f"Invalid scope {key}")
+    require(scope.get("company") is None or named(scope["company"]), "Invalid company scope")
+    require(isinstance(scope.get("metadata", {}), dict), "Invalid scope metadata")
+    for key in ("period_start", "period_end"):
+        if scope.get(key) is not None:
+            try:
+                require(isinstance(scope[key], str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", scope[key]),
+                        f"Invalid ISO date in {key}")
+                date.fromisoformat(scope[key])
+            except (TypeError, ValueError) as exc:
+                raise PlanError(f"Invalid ISO date in {key}") from exc
+    if scope.get("period_start") and scope.get("period_end"):
+        require(scope["period_start"] <= scope["period_end"], "Inverted audit period")
+    for key in ("cells", "tasks", "issues"):
+        require(isinstance(plan.get(key), list), f"{key} must be a list")
+    ids, targets = set(), set()
+    for task in plan["tasks"]:
+        require(isinstance(task, dict) and named(task.get("id")), "Task requires a nonempty id")
+        ident = task["id"]
+        require(ident not in ids, f"Duplicate task id {ident}")
+        ids.add(ident)
+        require(named(task.get("sheet")) and address(task.get("target")), f"Invalid target for {ident}")
+        target = (task["sheet"].casefold(), task["target"].upper())
+        require(target not in targets, f"Duplicate logical output {target}")
+        targets.add(target)
+        require(isinstance(task.get("kind"), str) and task["kind"] in KINDS, f"Unsupported task kind for {ident}")
+        operation = task.get("operation")
+        require(isinstance(operation, dict), f"Invalid operation for {ident}")
+        discriminator = operation.get("type", operation.get("kind", task["kind"]))
+        require(discriminator == task["kind"], f"Operation kind disagrees for {ident}")
+        deps = task.get("depends_on")
+        require(isinstance(deps, list) and all(named(d) for d in deps) and len(set(deps)) == len(deps),
+                f"Invalid dependency list for {ident}")
+        _validate_operation(operation, task["kind"], deps, ident)
+        refs = task.get("requirement_refs")
+        require(isinstance(refs, list) and all(isinstance(r, dict) and named(r.get("sheet"))
+                and address(r.get("cell")) and isinstance(r.get("text"), str) for r in refs),
+                f"Invalid requirement_refs for {ident}")
+        if "timeout_seconds" in task:
+            require(positive_number(task["timeout_seconds"]), f"Invalid timeout for {ident}")
+        if "max_tool_calls" in task:
+            require(type(task["max_tool_calls"]) is int and task["max_tool_calls"] >= 0, f"Invalid tool budget for {ident}")
+        filters = operation.get("filters", [])
+        require(isinstance(filters, list) and all(isinstance(f, dict) and named(f.get("field"))
+                and f.get("op") in ("eq", "ne", "gt", "ge", "lt", "le", "in", "contains") and "value" in f
+                for f in filters), f"Invalid filters for {ident}")
+        require(type(operation.get("deduplicate", False)) is bool, f"Invalid deduplication flag for {ident}")
+    locations = set()
+    for cell in plan["cells"]:
+        require(isinstance(cell, dict) and named(cell.get("sheet")) and address(cell.get("cell")), "Invalid classified cell")
+        require(isinstance(cell.get("kind"), str) and cell["kind"] in CELL_KINDS and isinstance(cell.get("reason"), str),
+                "Invalid cell classification")
+        key = (cell["sheet"].casefold(), cell["cell"].upper())
+        require(key not in locations, f"Duplicate cell classification {key}")
+        locations.add(key)
+        if "task_id" in cell and cell["task_id"] is not None:
+            require(isinstance(cell["task_id"], str) and cell["task_id"] in ids, f"Unknown classified task for {key}")
+
+
+def graph_issues(tasks):
+    """Find missing dependencies and strongly connected components without recursion."""
+    graph = {t["id"]: t["depends_on"] for t in tasks}
+    reverse = defaultdict(list)
+    issues = {}
+    for name, deps in graph.items():
+        absent = [d for d in deps if d not in graph]
+        if absent:
+            issues[name] = ("dependency_blocked", "Missing dependencies: " + ", ".join(absent))
+        for dep in deps:
+            if dep in graph:
+                reverse[dep].append(name)
+    visited, order = set(), []
+    for name in graph:
+        if name in visited:
+            continue
+        visited.add(name)
+        stack = [(name, iter(graph[name]))]
+        while stack:
+            node, children = stack[-1]
+            child = next(children, None)
+            if child is None:
+                order.append(node)
+                stack.pop()
+            elif child in graph and child not in visited:
+                visited.add(child)
+                stack.append((child, iter(graph[child])))
+    visited.clear()
+    for name in reversed(order):
+        if name in visited:
+            continue
+        visited.add(name)
+        stack, component = [name], []
+        while stack:
+            node = stack.pop()
+            component.append(node)
+            for child in reverse[node]:
+                if child not in visited:
+                    visited.add(child)
+                    stack.append(child)
+        if len(component) > 1 or name in graph[name]:
+            message = "Cyclic dependency among " + ", ".join(sorted(component))
+            for node in component:
+                issues[node] = ("dependency_cycle", message)
+    return issues

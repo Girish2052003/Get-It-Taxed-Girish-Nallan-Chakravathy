@@ -1,0 +1,65 @@
+"""One durable model-request and reservation budget shared by every run process."""
+
+import sqlite3
+from contextlib import closing
+from pathlib import Path
+
+from .providers import ProviderError
+
+
+class SharedBudget:
+    def __init__(self, path, max_calls=100, max_tokens=1000000):
+        self.path = Path(path)
+        for limit in (max_calls, max_tokens):
+            if type(limit) is not int or not 0 <= limit < (1 << 63):
+                raise ProviderError("Invalid run model budget.")
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with closing(self._connect()) as db, db:
+            db.execute("""CREATE TABLE IF NOT EXISTS model_budget(
+                       id INTEGER PRIMARY KEY CHECK(id=1), max_calls INTEGER NOT NULL,
+                       max_tokens INTEGER NOT NULL, calls INTEGER NOT NULL, tokens INTEGER NOT NULL)""")
+            db.execute(
+                "INSERT OR IGNORE INTO model_budget VALUES(1,?,?,0,0)",
+                (max_calls, max_tokens),
+            )
+            stored = db.execute(
+                "SELECT max_calls,max_tokens FROM model_budget WHERE id=1"
+            ).fetchone()
+            if stored != (max_calls, max_tokens):
+                raise ProviderError("The model budget for this run is immutable.")
+
+    def _connect(self):
+        return sqlite3.connect(str(self.path), timeout=30)
+
+    def reserve(self, prompt, output_tokens):
+        if (
+            not isinstance(prompt, str)
+            or type(output_tokens) is not int
+            or output_tokens < 0
+        ):
+            raise ProviderError("Invalid model token reservation.")
+        cost = len(prompt.encode("utf-8")) + output_tokens
+        if cost >= 1 << 63:
+            raise ProviderError("The token reservation exceeds the run budget.")
+        with closing(self._connect()) as db, db:
+            changed = db.execute(
+                """UPDATE model_budget SET calls=calls+1,tokens=tokens+?
+                                 WHERE id=1 AND calls<max_calls AND max_tokens-tokens>=?""",
+                (cost, cost),
+            )
+            if changed.rowcount != 1:
+                raise ProviderError(
+                    "This run's model request or token budget is exhausted."
+                )
+        return cost
+
+    def snapshot(self):
+        with closing(self._connect()) as db:
+            calls, tokens = db.execute(
+                "SELECT calls,tokens FROM model_budget WHERE id=1"
+            ).fetchone()
+        return {
+            "calls": calls,
+            "reserved_tokens": tokens,
+            "token_accounting": "conservative UTF-8 bytes plus maximum output tokens",
+        }

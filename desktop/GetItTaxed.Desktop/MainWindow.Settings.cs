@@ -1,0 +1,698 @@
+using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Security;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Windows;
+using System.Windows.Controls;
+
+namespace GetItTaxed.Desktop;
+
+public partial class MainWindow
+{
+    private sealed record Choice(string Value, string Label);
+    private sealed record ProfileChoice(string Id, string Name);
+
+    private sealed class ProfileDraft
+    {
+        internal required JsonObject Original { get; init; }
+        internal string Id => Original.Text("id");
+        internal string Name { get; set; } = "";
+        internal string Protocol { get; set; } = "ollama";
+        internal string Endpoint { get; set; } = "";
+        internal string Model { get; set; } = "";
+        internal string Tokens { get; set; } = "8192";
+        internal string Timeout { get; set; } = "120";
+        internal string Efforts { get; set; } = "";
+        internal string Effort { get; set; } = "";
+        internal string Thinking { get; set; } = "";
+        internal string Temperature { get; set; } = "";
+        internal string Extra { get; set; } = "{}";
+        internal bool CanThink { get; set; }
+        internal bool HasTemperature { get; set; }
+        internal bool StructuredOutput { get; set; }
+        internal bool Vision { get; set; }
+        internal bool ClearKey { get; set; }
+        internal SecureString? Key { get; set; }
+        internal string[] Models { get; set; } = [];
+        internal string ProbeStatus { get; set; } = "";
+
+        internal static ProfileDraft FromSettings(JsonObject original)
+        {
+            var capabilities = original["capabilities"];
+            string thinking = original.NumberText("thinking_budget");
+            string temperature = original.NumberText("temperature");
+            return new ProfileDraft
+            {
+                Original = (JsonObject)original.DeepClone(),
+                Name = original.Text("name", original.Text("id")),
+                Protocol = original.Text("protocol", "ollama"),
+                Endpoint = original.Text("base_url"),
+                Model = original.Text("model"),
+                Tokens = original.NumberText("max_output_tokens", "8192"),
+                Timeout = original.NumberText("timeout_seconds", "120"),
+                Efforts = string.Join(", ", (capabilities as JsonObject)?["reasoning_efforts"].Entries()
+                    .Select(entry => entry.TextValue()).Where(value => value.Length > 0) ?? []),
+                Effort = original.Text("reasoning_effort"),
+                Thinking = thinking,
+                Temperature = temperature,
+                Extra = original["extra_body"]?.ToJsonString(JsonFields.Indented) ?? "{}",
+                CanThink = capabilities.Flag("thinking_budget") || thinking.Length > 0,
+                HasTemperature = capabilities.Flag("temperature") || temperature.Length > 0,
+                StructuredOutput = capabilities.Flag("structured_output"),
+                Vision = capabilities.Flag("vision"),
+            };
+        }
+    }
+
+    private static readonly Choice[] Protocols =
+    [
+        new("openai_chat", "OpenAI-compatible Chat Completions"),
+        new("openai_responses", "OpenAI Responses"),
+        new("anthropic", "Anthropic Messages"),
+        new("gemini", "Google Gemini"),
+        new("ollama", "Ollama"),
+    ];
+    private static readonly Choice[] NetworkModes =
+    [
+        new("offline", "Offline · this computer only"),
+        new("local", "Local network · private addresses"),
+        new("online", "Online · configured HTTPS endpoints"),
+    ];
+    private static readonly string[] CredentialFieldNames =
+    [
+        "apikey", "authorization", "password", "secret", "accesstoken", "refreshtoken", "clientsecret",
+    ];
+
+    private JsonObject settings = new();
+    private List<ProfileDraft> profileDrafts = [];
+    private ProfileDraft? currentProfile;
+    private bool loadingProfile;
+    private bool changingProfileChoices;
+    private bool savingSettings;
+    private bool runningModelProbe;
+
+    private void InitializeSettings()
+    {
+        ProfileProtocol.ItemsSource = Protocols;
+        NetworkMode.ItemsSource = NetworkModes;
+        SupportsThinking.Checked += CapabilitySelection_Changed;
+        SupportsThinking.Unchecked += CapabilitySelection_Changed;
+        SupportsTemperature.Checked += CapabilitySelection_Changed;
+        SupportsTemperature.Unchecked += CapabilitySelection_Changed;
+        NetworkMode.SelectedValue = "offline";
+        LoadProfile(null);
+        RefreshRoleChoices("", "", "");
+    }
+
+    private void LoadSettings(JsonObject value)
+    {
+        string? selectedProfile = currentProfile?.Id;
+        DisposeCredentialDrafts();
+        settings = (JsonObject)value.DeepClone();
+        profileDrafts = settings["profiles"].Entries().OfType<JsonObject>().Select(ProfileDraft.FromSettings).ToList();
+        CurrentNetworkMode = settings.Text("network_mode", "offline");
+        AllowRemoteAi.IsChecked = CurrentNetworkMode == "online" && settings.Flag("allow_remote_ai");
+        MaxWorkers.Text = settings.NumberText("max_workers", "4");
+        TaskTimeout.Text = settings.NumberText("task_timeout_seconds", "120");
+        RunTimeout.Text = settings.NumberText("run_timeout_seconds", "7200");
+        MaxToolCalls.Text = settings.NumberText("max_tool_calls", "100");
+        MaxRunTokens.Text = settings.NumberText("max_tokens_per_run", "1000000");
+        var updateSettings = settings["updates"];
+        ManifestUrl.Text = updateSettings.Text("manifest_url");
+        PublisherKey.Text = updateSettings.Text("trusted_public_key");
+        RebuildProfileChoices(selectedProfile, settings["roles"]);
+        RefreshSettingsAvailability();
+    }
+
+    private string CurrentNetworkMode
+    {
+        get => NetworkMode.SelectedValue as string ?? "offline";
+        set => NetworkMode.SelectedValue = value;
+    }
+
+    private void RefreshSettingsAvailability()
+    {
+        bool enabled = ready && !closing && !savingSettings;
+        AddProfileButton.IsEnabled = enabled && !runningModelProbe;
+        RemoveProfileButton.IsEnabled = enabled && currentProfile is not null && !runningModelProbe;
+        ProfilePicker.IsEnabled = enabled && !runningModelProbe;
+        ProfileEditor.IsEnabled = enabled;
+        DiscoverModelsButton.IsEnabled = enabled && currentProfile is not null && !runningModelProbe;
+        TestModelButton.IsEnabled = enabled && currentProfile is not null && !runningModelProbe;
+        SaveProfilesButton.IsEnabled = enabled && !runningModelProbe;
+        SaveEmptyProfilesButton.IsEnabled = enabled && !runningModelProbe;
+        SaveRuntimeButton.IsEnabled = enabled && !runningModelProbe;
+        RuntimePage.IsEnabled = enabled;
+        string savedNetworkMode = settings.Text("network_mode", "offline");
+        NetworkStatus.Text = !ready ? "" : savedNetworkMode switch
+        {
+            "online" => settings.Flag("allow_remote_ai") ? "Online · remote AI allowed" : "Online · remote AI off",
+            "local" => "Local network · private addresses",
+            _ => "Offline · this computer only",
+        };
+    }
+
+    private void NetworkMode_Changed(object sender, SelectionChangedEventArgs args)
+    {
+        if (AllowRemoteAi is null || NetworkHint is null)
+        {
+            return;
+        }
+        AllowRemoteAi.IsEnabled = CurrentNetworkMode == "online";
+        if (!AllowRemoteAi.IsEnabled)
+        {
+            AllowRemoteAi.IsChecked = false;
+        }
+        NetworkHint.Text = CurrentNetworkMode switch
+        {
+            "local" => "Private network model endpoints can receive audit data when a run needs AI.",
+            "online" => "Remote AI requires your consent below. Online updates use the configured signed feed.",
+            _ => "Models on this computer can be used. External model requests and online updates are blocked.",
+        };
+    }
+
+    private IEnumerable<ProfileChoice> ProfileChoices() => profileDrafts.Select(profile =>
+        new ProfileChoice(profile.Id, string.IsNullOrWhiteSpace(profile.Name) ? "Unnamed profile" : profile.Name));
+
+    private void RebuildProfileChoices(string? selectId, JsonNode? savedRoles = null)
+    {
+        string planner = savedRoles is null ? ChoiceId(PlannerRole) : savedRoles.Text("planner");
+        string verifier = savedRoles is null ? ChoiceId(VerifierRole) : savedRoles.Text("verifier");
+        string repair = savedRoles is null ? ChoiceId(RepairRole) : savedRoles.Text("repair");
+        changingProfileChoices = true;
+        try
+        {
+            ProfilePicker.ItemsSource = ProfileChoices().ToArray();
+            ProfilePicker.SelectedValue = profileDrafts.Any(profile => profile.Id == selectId)
+                ? selectId
+                : profileDrafts.FirstOrDefault()?.Id;
+        }
+        finally
+        {
+            changingProfileChoices = false;
+        }
+        RefreshRoleChoices(planner, verifier, repair);
+        LoadProfile(profileDrafts.FirstOrDefault(profile => profile.Id == ChoiceId(ProfilePicker)));
+    }
+
+    private void RefreshRoleChoices(string planner, string verifier, string repair)
+    {
+        var choices = ProfileChoices().Prepend(new ProfileChoice("", "Unassigned")).ToArray();
+        SetRoleChoice(PlannerRole, planner, choices);
+        SetRoleChoice(VerifierRole, verifier, choices);
+        SetRoleChoice(RepairRole, repair, choices);
+    }
+
+    private static void SetRoleChoice(ComboBox selector, string id, ProfileChoice[] choices)
+    {
+        selector.ItemsSource = choices;
+        selector.SelectedValue = choices.Any(choice => choice.Id == id) ? id : "";
+    }
+
+    private static string ChoiceId(ComboBox selector) => selector.SelectedValue as string ?? "";
+
+    private void ProfileSelection_Changed(object sender, SelectionChangedEventArgs args)
+    {
+        if (changingProfileChoices || loadingProfile)
+        {
+            return;
+        }
+        string selectedId = ChoiceId(ProfilePicker);
+        CaptureProfile();
+        RebuildProfileChoices(selectedId);
+    }
+
+    private void AddProfile_Click(object sender, RoutedEventArgs args)
+    {
+        CaptureProfile();
+        var profile = new ProfileDraft
+        {
+            Original = new JsonObject { ["id"] = Guid.NewGuid().ToString("N") },
+            Name = "New provider",
+            Endpoint = "http://127.0.0.1:11434",
+        };
+        profileDrafts.Add(profile);
+        RebuildProfileChoices(profile.Id);
+        if (profileDrafts.Count == 1)
+        {
+            PlannerRole.SelectedValue = profile.Id;
+            VerifierRole.SelectedValue = profile.Id;
+            RepairRole.SelectedValue = profile.Id;
+        }
+        ProfileName.Focus();
+        ProfileName.SelectAll();
+    }
+
+    private void RemoveProfile_Click(object sender, RoutedEventArgs args)
+    {
+        if (currentProfile is not { } profile)
+        {
+            return;
+        }
+        profile.Key?.Dispose();
+        profileDrafts.Remove(profile);
+        RebuildProfileChoices(null);
+    }
+
+    private void CaptureProfile()
+    {
+        if (currentProfile is not { } profile)
+        {
+            return;
+        }
+        profile.Name = ProfileName.Text;
+        profile.Protocol = ChoiceId(ProfileProtocol);
+        profile.Endpoint = ProfileEndpoint.Text;
+        profile.Model = ProfileModel.Text;
+        profile.Tokens = ProfileTokens.Text;
+        profile.Timeout = ProfileTimeout.Text;
+        profile.Efforts = SupportedEfforts.Text;
+        profile.Effort = ChoiceId(ProfileEffort);
+        profile.Thinking = ProfileThinking.Text;
+        profile.Temperature = ProfileTemperature.Text;
+        profile.Extra = ProfileExtra.Text;
+        profile.CanThink = SupportsThinking.IsChecked is true;
+        profile.HasTemperature = SupportsTemperature.IsChecked is true;
+        profile.StructuredOutput = SupportsStructuredOutput.IsChecked is true;
+        profile.Vision = SupportsVision.IsChecked is true;
+        profile.ClearKey = ClearProfileKey.IsChecked is true;
+        profile.Key?.Dispose();
+        profile.Key = ProfileKey.SecurePassword;
+        if (profile.Key.Length == 0)
+        {
+            profile.Key.Dispose();
+            profile.Key = null;
+        }
+    }
+
+    private void LoadProfile(ProfileDraft? draft)
+    {
+        currentProfile = draft;
+        ProfileEditor.Visibility = draft is null ? Visibility.Collapsed : Visibility.Visible;
+        ProfilesEmpty.Visibility = draft is null ? Visibility.Visible : Visibility.Collapsed;
+        SaveEmptyProfilesButton.Visibility = ProfilesEmpty.Visibility;
+        loadingProfile = true;
+        try
+        {
+            ProfileKey.Clear();
+            if (draft is not null)
+            {
+                ProfileName.Text = draft.Name;
+                ProfileProtocol.SelectedValue = draft.Protocol;
+                ProfileEndpoint.Text = draft.Endpoint;
+                ProfileModel.ItemsSource = draft.Models;
+                ProfileModel.Text = draft.Model;
+                ProfileTokens.Text = draft.Tokens;
+                ProfileTimeout.Text = draft.Timeout;
+                SupportedEfforts.Text = draft.Efforts;
+                RebuildEffortChoices(draft.Effort);
+                ProfileThinking.Text = draft.Thinking;
+                ProfileTemperature.Text = draft.Temperature;
+                ProfileExtra.Text = draft.Extra;
+                SupportsThinking.IsChecked = draft.CanThink;
+                SupportsTemperature.IsChecked = draft.HasTemperature;
+                SupportsStructuredOutput.IsChecked = draft.StructuredOutput;
+                SupportsVision.IsChecked = draft.Vision;
+                ClearProfileKey.IsChecked = draft.ClearKey;
+                KeyStatus.Text = draft.Original.Flag("has_api_key")
+                    ? "A key is saved. Enter a replacement only when changing it."
+                    : "No key is saved. Leave this blank for an endpoint that does not require credentials.";
+                if (draft.Key is not null)
+                {
+                    ProfileKey.Password = Reveal(draft.Key);
+                }
+                ModelStatus.Text = draft.ProbeStatus;
+                RefreshCapabilityInputs();
+            }
+        }
+        finally
+        {
+            loadingProfile = false;
+        }
+        RefreshSettingsAvailability();
+    }
+
+    private void ProtocolSelection_Changed(object sender, SelectionChangedEventArgs args) => RefreshCapabilityInputs();
+
+    private void CapabilitySelection_Changed(object sender, RoutedEventArgs args) => RefreshCapabilityInputs();
+
+    private void RefreshCapabilityInputs()
+    {
+        if (EndpointHint is null || SupportsThinking is null || ProfileThinking is null
+            || ProfileTemperature is null || SupportsTemperature is null)
+        {
+            return;
+        }
+        string protocol = ChoiceId(ProfileProtocol);
+        EndpointHint.Text = protocol switch
+        {
+            "ollama" => "Enter the server address, for example http://127.0.0.1:11434.",
+            "gemini" => "Enter the API base URL up to the API version, before /models.",
+            "anthropic" => "Enter the API base URL up to the API version, before /messages.",
+            _ => "Enter the API base URL, before /models, /chat/completions, or /responses.",
+        };
+        SupportsThinking.IsEnabled = HasThinkingBudget(protocol);
+        ProfileThinking.IsEnabled = SupportsThinking.IsEnabled && SupportsThinking.IsChecked is true;
+        ProfileTemperature.IsEnabled = SupportsTemperature.IsChecked is true;
+    }
+
+    private static bool HasThinkingBudget(string protocol) => protocol is "anthropic" or "gemini";
+
+    private void SupportedEfforts_Changed(object sender, TextChangedEventArgs args)
+    {
+        if (!loadingProfile && ProfileEffort is not null)
+        {
+            RebuildEffortChoices(ChoiceId(ProfileEffort));
+        }
+    }
+
+    private void RebuildEffortChoices(string selectedEffort)
+    {
+        var available = ParseEfforts(SupportedEfforts.Text);
+        ProfileEffort.ItemsSource = available.Select(effort => new Choice(effort, effort))
+            .Prepend(new Choice("", "Provider default")).ToArray();
+        ProfileEffort.SelectedValue = available.Contains(selectedEffort, StringComparer.Ordinal) ? selectedEffort : "";
+    }
+
+    private static string[] ParseEfforts(string raw) =>
+        raw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Distinct(StringComparer.Ordinal).ToArray();
+
+    private async void SaveSettings_Click(object sender, RoutedEventArgs args) =>
+        await ExecuteUiAsync(SaveSettingsAsync, sender as Button);
+
+    private async Task SaveSettingsAsync()
+    {
+        if (savingSettings || runningModelProbe)
+        {
+            return;
+        }
+        CaptureProfile();
+        JsonObject snapshot = BuildSettings();
+        savingSettings = true;
+        ProvidersPage.IsEnabled = false;
+        RefreshAvailability();
+        try
+        {
+            JsonObject response = await RequestAsync("settings.save", new JsonObject { ["settings"] = snapshot });
+            JsonObject? saved = response["settings"] as JsonObject;
+            if (saved is null)
+            {
+                saved = (await RequestAsync("settings.get"))["settings"] as JsonObject;
+            }
+            if (saved is null)
+            {
+                throw new EngineException("settings_response", "Settings were sent, but the audit engine did not provide the saved settings.");
+            }
+            string manifestDraft = ManifestUrl.Text;
+            string publisherKeyDraft = PublisherKey.Text;
+            LoadSettings(saved);
+            ManifestUrl.Text = manifestDraft;
+            PublisherKey.Text = publisherKeyDraft;
+            ShowNotice("Settings saved.");
+        }
+        finally
+        {
+            foreach (var profile in snapshot["profiles"].Entries().OfType<JsonObject>())
+            {
+                profile.Remove("api_key");
+            }
+            savingSettings = false;
+            ProvidersPage.IsEnabled = true;
+        }
+    }
+
+    private JsonObject BuildSettings()
+    {
+        var next = (JsonObject)settings.DeepClone();
+        next["version"] = 1;
+        next["network_mode"] = CurrentNetworkMode;
+        next["allow_remote_ai"] = CurrentNetworkMode == "online" && AllowRemoteAi.IsChecked is true;
+        next["max_workers"] = ReadInteger(MaxWorkers.Text, "Concurrent workers");
+        next["task_timeout_seconds"] = ReadNumber(TaskTimeout.Text, "Task timeout", 1, 604800);
+        next["run_timeout_seconds"] = ReadNumber(RunTimeout.Text, "Run timeout", 1, 604800);
+        next["max_tool_calls"] = ReadInteger(MaxToolCalls.Text, "Maximum tool calls");
+        next["max_tokens_per_run"] = ReadInteger(MaxRunTokens.Text, "Tokens per run");
+        var roles = next["roles"] as JsonObject ?? new JsonObject();
+        roles["planner"] = ChoiceId(PlannerRole);
+        roles["verifier"] = ChoiceId(VerifierRole);
+        roles["repair"] = ChoiceId(RepairRole);
+        if (next["roles"] is null)
+        {
+            next["roles"] = roles;
+        }
+
+        next["profiles"] = new JsonArray(profileDrafts.Select(profile => BuildProfile(profile, includeModelSettings: true)).ToArray());
+        return next;
+    }
+
+    private static JsonObject BuildProfile(ProfileDraft profile, bool includeModelSettings)
+    {
+        string name = profile.Name.Trim();
+        string endpoint = profile.Endpoint.Trim();
+        string model = profile.Model.Trim();
+        string description = name.Length == 0 ? "Provider profile" : name;
+        if (name.Length == 0 || !Protocols.Any(choice => choice.Value == profile.Protocol))
+        {
+            throw new UserInputException("Give each provider a name and choose its API protocol.");
+        }
+        RequireHttpEndpoint(endpoint, description + " endpoint");
+        if (includeModelSettings && model.Length == 0)
+        {
+            throw new UserInputException($"Enter a model ID for {description}.");
+        }
+        if (profile.ClearKey && profile.Key is not null)
+        {
+            throw new UserInputException($"Choose whether to replace or remove the saved key for {description}.");
+        }
+
+        var value = (JsonObject)profile.Original.DeepClone();
+        value["name"] = name;
+        value["protocol"] = profile.Protocol;
+        value["base_url"] = endpoint;
+        value["timeout_seconds"] = ReadNumber(profile.Timeout, $"{description} request timeout", double.Epsilon, 4_000_000);
+        value.Remove("has_api_key");
+        value.Remove("api_key");
+        if (!includeModelSettings)
+        {
+            AddCredentialInput(value, profile);
+            return value;
+        }
+        value["model"] = model;
+        value["max_output_tokens"] = ReadInteger(profile.Tokens, $"{description} output token limit");
+        value.Remove("reasoning_effort");
+        value.Remove("thinking_budget");
+        value.Remove("temperature");
+
+        var capabilities = value["capabilities"] as JsonObject ?? new JsonObject();
+        string[] efforts = ParseEfforts(profile.Efforts);
+        capabilities["reasoning_efforts"] = new JsonArray(efforts.Select(effort => (JsonNode?)JsonValue.Create(effort)).ToArray());
+        capabilities["thinking_budget"] = profile.CanThink && HasThinkingBudget(profile.Protocol);
+        capabilities["temperature"] = profile.HasTemperature;
+        capabilities["structured_output"] = profile.StructuredOutput;
+        capabilities["vision"] = profile.Vision;
+        if (value["capabilities"] is null)
+        {
+            value["capabilities"] = capabilities;
+        }
+        if (efforts.Contains(profile.Effort, StringComparer.Ordinal))
+        {
+            value["reasoning_effort"] = profile.Effort;
+        }
+        if (profile.CanThink && HasThinkingBudget(profile.Protocol) && !string.IsNullOrWhiteSpace(profile.Thinking))
+        {
+            value["thinking_budget"] = ReadInteger(profile.Thinking, $"{description} thinking budget", minimum: 0);
+        }
+        if (profile.HasTemperature && !string.IsNullOrWhiteSpace(profile.Temperature))
+        {
+            value["temperature"] = ReadNumber(profile.Temperature, $"{description} temperature", 0);
+        }
+
+        var extra = new JsonObject();
+        if (!string.IsNullOrWhiteSpace(profile.Extra))
+        {
+            try
+            {
+                extra = JsonNode.Parse(profile.Extra) as JsonObject
+                    ?? throw new UserInputException($"Additional request fields for {description} must be a JSON object.");
+            }
+            catch (JsonException)
+            {
+                throw new UserInputException($"Additional request fields for {description} contain invalid JSON.");
+            }
+            ValidateAdditionalFields(extra);
+        }
+        value["extra_body"] = extra;
+        AddCredentialInput(value, profile);
+        return value;
+    }
+
+    private static void AddCredentialInput(JsonObject value, ProfileDraft profile)
+    {
+        if (profile.ClearKey)
+        {
+            value["api_key"] = "";
+        }
+        else if (profile.Key is not null)
+        {
+            value["api_key"] = Reveal(profile.Key);
+        }
+    }
+
+    private static void ValidateAdditionalFields(JsonNode node)
+    {
+        if (node is JsonObject fields)
+        {
+            foreach (var (name, value) in fields)
+            {
+                string normalizedName = new(name.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
+                if (CredentialFieldNames.Contains(normalizedName, StringComparer.Ordinal))
+                {
+                    throw new UserInputException("Enter credentials in the API key field.");
+                }
+                if (value is not null)
+                {
+                    ValidateAdditionalFields(value);
+                }
+            }
+        }
+        else if (node is JsonArray)
+        {
+            foreach (var value in node.Entries())
+            {
+                ValidateAdditionalFields(value);
+            }
+        }
+    }
+
+    private static void RequireHttpEndpoint(string input, string description)
+    {
+        if (!Uri.TryCreate(input, UriKind.Absolute, out Uri? address) ||
+            address.Scheme is not ("http" or "https") || address.Host.Length == 0 ||
+            address.UserInfo.Length > 0 || address.Fragment.Length > 0 || address.Query.Length > 0)
+        {
+            throw new UserInputException($"{description} must be an HTTP(S) URL without credentials, a query, or a fragment.");
+        }
+    }
+
+    private static long ReadInteger(string text, string label, long minimum = 1)
+    {
+        if (!long.TryParse(text.Trim(), NumberStyles.Integer, CultureInfo.CurrentCulture, out long value) || value < minimum)
+        {
+            throw new UserInputException($"{label} must be a whole number of at least {minimum}.");
+        }
+        return value;
+    }
+
+    private static double ReadNumber(string text, string label, double minimum, double maximum = double.MaxValue)
+    {
+        if (!double.TryParse(text.Trim(), NumberStyles.Float, CultureInfo.CurrentCulture, out double value)
+            && !double.TryParse(text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out value)
+            || !double.IsFinite(value) || value < minimum || value > maximum)
+        {
+            string interval = minimum == double.Epsilon ? "greater than zero" : $"at least {minimum}";
+            if (maximum != double.MaxValue)
+            {
+                interval += $" and at most {maximum}";
+            }
+            throw new UserInputException($"{label} must be a number {interval}.");
+        }
+        return value;
+    }
+
+    private async void DiscoverModels_Click(object sender, RoutedEventArgs args) =>
+        await ExecuteUiAsync(() => ProbeModelAsync(discover: true), DiscoverModelsButton);
+
+    private async void TestModel_Click(object sender, RoutedEventArgs args) =>
+        await ExecuteUiAsync(() => ProbeModelAsync(discover: false), TestModelButton);
+
+    private async Task ProbeModelAsync(bool discover)
+    {
+        if (runningModelProbe || currentProfile is not { } profile)
+        {
+            return;
+        }
+        CaptureProfile();
+        JsonObject request = BuildProfile(profile, includeModelSettings: !discover);
+        var timeout = TimeSpan.FromSeconds(request["timeout_seconds"]!.GetValue<double>() + 15);
+        runningModelProbe = true;
+        ModelStatus.Text = discover ? "Requesting model list…" : "Testing the model connection…";
+        RefreshSettingsAvailability();
+        try
+        {
+            JsonObject response = await RequestAsync(discover ? "models.list" : "models.test",
+                new JsonObject { ["profile"] = request }, timeout);
+            if (discover)
+            {
+                profile.Models = response["models"].Entries()
+                    .Select(model => model.Text("id", model.TextValue()))
+                    .Where(id => id.Length > 0).Distinct(StringComparer.Ordinal).ToArray();
+                string existingModel = ProfileModel.Text;
+                ProfileModel.ItemsSource = profile.Models;
+                ProfileModel.Text = existingModel;
+                profile.ProbeStatus = profile.Models.Length == 0
+                    ? "The endpoint returned no model IDs."
+                    : $"Found {profile.Models.Length} model{(profile.Models.Length == 1 ? "" : "s")}. Choose an ID or enter one directly.";
+            }
+            else
+            {
+                string model = response.Text("model", request.Text("model"));
+                string message = response.Text("message", "The model connection test completed.");
+                profile.ProbeStatus = RedactKeys($"{model} · {message}");
+            }
+            ModelStatus.Text = profile.ProbeStatus;
+        }
+        catch (EngineException exception)
+        {
+            profile.ProbeStatus = UserMessage(exception);
+            ModelStatus.Text = profile.ProbeStatus;
+            throw;
+        }
+        finally
+        {
+            request.Remove("api_key");
+            runningModelProbe = false;
+        }
+    }
+
+    private void DisposeCredentialDrafts()
+    {
+        ProfileKey.Clear();
+        foreach (var profile in profileDrafts)
+        {
+            profile.Key?.Dispose();
+            profile.Key = null;
+        }
+    }
+
+    private static string Reveal(SecureString secret)
+    {
+        IntPtr memory = Marshal.SecureStringToBSTR(secret);
+        try
+        {
+            return Marshal.PtrToStringBSTR(memory);
+        }
+        finally
+        {
+            Marshal.ZeroFreeBSTR(memory);
+        }
+    }
+
+    private string RedactKeys(string message)
+    {
+        using SecureString typed = ProfileKey.SecurePassword;
+        if (typed.Length > 0)
+        {
+            message = message.Replace(Reveal(typed), "[redacted]", StringComparison.Ordinal);
+        }
+        foreach (var draft in profileDrafts)
+        {
+            if (draft.Key is { Length: > 0 } key)
+            {
+                message = message.Replace(Reveal(key), "[redacted]", StringComparison.Ordinal);
+            }
+        }
+        return message;
+    }
+}

@@ -1,0 +1,37 @@
+# Scheduler and ledger API, version 1
+
+Use `Ledger(path)` from `getittaxed.ledger`, where path names a SQLite file. The caller owns the audit ID, source/template snapshots, plan and branch selection.
+
+```python
+outcome = run_tasks(ledger, run_id, plan, context,
+                    execute_task=execute_task, verify_task=verify_task,
+                    branch_key=branch_name, cancel=cancel_event, emit=on_progress)
+```
+
+Import `run_tasks` from `getittaxed.scheduler`. Callbacks must be importable module-level functions for multiprocessing spawn. Supply plain JSON data for plan, context and results, with decimal strings for financial quantities. Parent-side progress receives one dictionary with completed, total and message. Cancellation accepts an Event or a no-argument boolean callable. Set the Windows launcher multiprocessing freeze support where required.
+
+Outcome fields are status (verified, partial, cancelled or deadline), results (verified original execution result per task ID), attempts (integer count per ID in this branch), and issues (task_id, category, reason). Task-level context includes verified direct dependencies in upstream, one-based attempt_number, verification feedback in previous_failure, and remaining tool budget in max_tool_calls. A task may report integer tool_calls in each execution and verification result. The scheduler accounts for the two reported counts within the attempt. External adapters must enforce the budget at the point of each tool call.
+
+Use `validate_plan(plan)` in `getittaxed.contracts`. It returns None or raises PlanError for malformed data. Graph defects become explicit issues for the affected tasks in run_tasks. Use `Ledger.events(run_id, branch_key=None)` to read public audit events. The branch key defaults to an empty string for single-branch callers. Reusing the same run and branch with a changed plan, template, inventory, scope or execution policy raises LedgerError. Start a fresh run for changed inputs. Recovery consumes previously claimed attempts, clears interrupted workers and reuses only verified receipts from a matching fingerprint.
+
+Settings max_workers, run_timeout_seconds, task_timeout_seconds, max_tool_calls and repair_limit control scheduling. repair_limit accepts 0 through 3. Task timeouts and tool limits can tighten their global ceilings. A new invocation after cancellation or deadline can resume incomplete tasks within the remaining attempt budget. Each invocation gets its configured time window. A per-branch OS lock prevents overlapping scheduler ownership.
+
+## Verification and arithmetic
+
+Every receipt requires a non-null computed value, nonempty evidence, writes including the declared target, and a passing verifier report with at least one individually passing check (passed or ok is true). A worker exits after one attempt. On failure, a fresh worker receives the persisted failure reason and its new attempt number. Deterministic adapters can repeat their checks or use a specifically implemented recovery action. The scheduler does not generate executable fixes or change financial rules. Audit plan issues and final workbook coverage remain the caller's final-gate inputs.
+
+`expressions.evaluate(expression, variables, *, rounding=None)` returns Decimal, bool or str. `evaluate_independent` uses the same restricted syntax with separately implemented rational arithmetic and final decimal rounding. Available syntax includes exact decimal/scientific literals, identifiers, named fields in brackets, bound Excel references, parentheses, comparisons, +, -, *, /, integer exponentiation, SUM, MIN, MAX, ABS, ROUND and a lazy Boolean IF. Text literals use double quotes and double an embedded quote. Unbound fields, binary floats, nulls, incompatible operands and unknown functions raise ExpressionError. Numeric-looking variable strings are decimals. Decimal scale is explicit with a rounding policy. ROUND uses half-up ties. Outside ROUND a nonterminating decimal result needs an explicit places/mode setting. Leading = selects spreadsheet exponent association and unary-minus precedence. References must already have verified bindings. Ranges, names, implicit Excel coercion, external workbook lookups, dynamic arrays, date functions and macros are outside this expression grammar. The workbook adapter can expand its supported ranges before evaluation.
+
+Arithmetic limits protect the desktop from excessive intermediate growth. Individual expressions allow 16,000 characters, 1,000 tokens, parse nesting 64, evaluated tree depth 100, a 4,096-bit reduced numerator/denominator and integer powers and rounding places between -100 and 100. These limits apply to an expression and do not limit companies, branches or annexures. Unsupported inputs are reported explicitly.
+
+## Controlled repair workers and shared model budget
+
+Use the module-level worker callbacks from `getittaxed.workers` for production execution. Supply `data_dir` for the local credential store and a common `run_dir` for planning and all branches. A successful first execution calls only the deterministic evidence engine and verifier.
+
+With a configured repair and verifier role, attempts two through four receive successively different assignments to reinspect mappings, consider alternative retrieval and reconstruct the operation independently. The repairer receives the cited workbook requirements, original operation, exact scope, dependency IDs, last failure and source schema. It may return just a declarative operation. Parsed proposals preserve the original target, task identity, dependencies, references and audit scope. Existing executable operations retain their kind. An unresolved requirement with real citations may acquire a supported operation. A stored formula retains its exact formula text. Structural validation rejects unknown tables, fields, projection references and missing active scope mappings. A separate verifier-role request reviews the proposed interpretation. Both roles can use the installed profiles selected by the user.
+
+A successful semantic review stores an approval digest bound to the task, operation, scope, snapshot hashes, profiles and attempt in the run directory. The trusted evidence engine executes the approved operation; the final worker rechecks immutable inputs, durable approval and the actual evidence calculation. A semantic review alone cannot complete a task. `effective_task` and `repair_receipt` document the operation used in a verified result. An absent repair role selects a labeled deterministic reinspection. An enabled repair role with a missing verifier, an unreachable endpoint, a rejected proposal or exhausted budget yields an unresolved attempt.
+
+Create `SharedBudget(run_directory / "model-budget.sqlite", max_calls, max_tokens)` for the planner gateway. All workers use the same path and limits. Each actual provider request reserves one call and the UTF-8 prompt bytes plus maximum output tokens in a single committed SQLite update. Reservations survive request failure and process death; a resumed run cannot increase the persisted limits. `snapshot()` reports calls and reserved_tokens. These are conservative reservations, not provider-reported usage.
+
+A verified table with a proven empty filtered population and headers disabled may return zero writes. It must carry an empty table value, the explicit no_matching_records outcome, integer matching_records equal to zero, empty selected_rows and independent population reconciliation.

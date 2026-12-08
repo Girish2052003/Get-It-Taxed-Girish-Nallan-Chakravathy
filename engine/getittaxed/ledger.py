@@ -1,0 +1,156 @@
+"""Transactional attempt accounting and immutable verified receipts."""
+import hashlib
+import json
+import os
+import sqlite3
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+from .contracts import canonical, valid_checks, valid_result
+
+
+class LedgerError(RuntimeError):
+    pass
+
+
+class Ledger:
+    def __init__(self, path):
+        self.path = Path(path).resolve()
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self._connection() as db:
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS audit_branches(
+                    run TEXT, branch TEXT, fingerprint TEXT NOT NULL, status TEXT NOT NULL,
+                    PRIMARY KEY(run, branch));
+                CREATE TABLE IF NOT EXISTS audit_tasks(
+                    run TEXT, branch TEXT, logical TEXT, task_id TEXT NOT NULL,
+                    attempts INTEGER NOT NULL DEFAULT 0 CHECK(attempts BETWEEN 0 AND 4),
+                    state TEXT NOT NULL DEFAULT 'pending', category TEXT, reason TEXT,
+                    receipt TEXT, PRIMARY KEY(run, branch, logical));
+                CREATE TABLE IF NOT EXISTS audit_events(
+                    seq INTEGER PRIMARY KEY, ts REAL NOT NULL, run TEXT NOT NULL,
+                    branch TEXT NOT NULL, task_id TEXT, kind TEXT NOT NULL, data TEXT NOT NULL);
+                CREATE INDEX IF NOT EXISTS audit_events_run ON audit_events(run,branch,seq);
+                CREATE TRIGGER IF NOT EXISTS immutable_verified_receipt
+                    BEFORE UPDATE ON audit_tasks WHEN OLD.state = 'verified'
+                    BEGIN SELECT RAISE(ABORT,'verified receipt is immutable'); END;
+            """)
+
+    @contextmanager
+    def _connection(self):
+        db = sqlite3.connect(str(self.path), timeout=30, isolation_level=None)
+        db.row_factory = sqlite3.Row
+        try:
+            yield db
+        finally:
+            db.close()
+
+    @contextmanager
+    def _transaction(self):
+        with self._connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                yield db
+                db.commit()
+            except BaseException:
+                db.rollback()
+                raise
+
+    @contextmanager
+    def owner(self, run, branch):
+        """An OS lock released even on parent death. Never unlink the lock inode."""
+        token = hashlib.sha256(canonical([run, branch]).encode()).hexdigest()
+        directory = self.path.parent / (self.path.name + ".locks")
+        directory.mkdir(exist_ok=True)
+        with (directory / token).open("a+b") as lock:
+            if os.name == "nt":
+                import msvcrt
+                lock.seek(0, 2)
+                if lock.tell() == 0:
+                    lock.write(b"0")
+                    lock.flush()
+                lock.seek(0)
+                try:
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                except OSError as exc:
+                    raise LedgerError("This audit branch already has a scheduler") from exc
+            else:
+                import fcntl
+                try:
+                    fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError as exc:
+                    raise LedgerError("This audit branch already has a scheduler") from exc
+            yield
+
+    @staticmethod
+    def _event(db, run, branch, task_id, kind, data):
+        db.execute("INSERT INTO audit_events(ts,run,branch,task_id,kind,data) VALUES(?,?,?,?,?,?)",
+                   (time.time(), run, branch, task_id, kind, canonical(data)))
+
+    def begin(self, run, branch, signature, tasks):
+        with self._transaction() as db:
+            existing = db.execute("SELECT fingerprint FROM audit_branches WHERE run=? AND branch=?", (run, branch)).fetchone()
+            if existing and existing["fingerprint"] != signature:
+                raise LedgerError("Audit inputs changed. A new run ID is required.")
+            if not existing:
+                db.execute("INSERT INTO audit_branches VALUES(?,?,?,'running')", (run, branch, signature))
+                db.executemany("INSERT INTO audit_tasks(run,branch,logical,task_id) VALUES(?,?,?,?)",
+                               [(run, branch, logical, task_id) for task_id, logical in tasks.items()])
+            else:
+                db.execute("UPDATE audit_branches SET status='running' WHERE run=? AND branch=?", (run, branch))
+                abandoned = db.execute("SELECT task_id,attempts FROM audit_tasks WHERE run=? AND branch=? AND state='running'",
+                                       (run, branch)).fetchall()
+                for row in abandoned:
+                    self._event(db, run, branch, row["task_id"], "attempt.interrupted", {"attempt": row["attempts"]})
+                db.execute("""UPDATE audit_tasks SET state='failed',category='interrupted',reason='Previous scheduler stopped during attempt'
+                              WHERE run=? AND branch=? AND state='running'""", (run, branch))
+            self._event(db, run, branch, None, "run.resumed" if existing else "run.started", {"fingerprint": signature})
+
+    def states(self, run, branch):
+        with self._connection() as db:
+            return {r["task_id"]: dict(r) for r in db.execute("SELECT * FROM audit_tasks WHERE run=? AND branch=?", (run, branch))}
+
+    def claim(self, run, branch, logical, limit):
+        with self._transaction() as db:
+            row = db.execute("""UPDATE audit_tasks SET state='running',attempts=attempts+1
+                                WHERE run=? AND branch=? AND logical=? AND attempts<? AND state IN ('pending','failed')
+                                RETURNING task_id,attempts""", (run, branch, logical, min(limit, 4))).fetchone()
+            if row is None:
+                raise LedgerError("Attempt cannot be claimed")
+            self._event(db, run, branch, row["task_id"], "attempt.started", {"attempt": row["attempts"]})
+            return row["attempts"]
+
+    def complete_attempt(self, run, branch, logical, attempt, *, result=None, verification=None, category="", reason=""):
+        passed = isinstance(verification, dict) and verification.get("passed") is True
+        if passed and (not valid_checks(verification) or not valid_result(result)):
+            raise LedgerError("Invalid verification receipt")
+        receipt = canonical({"result": result, "verification": verification}) if passed else None
+        with self._transaction() as db:
+            row = db.execute("""UPDATE audit_tasks SET state=?,category=?,reason=?,receipt=?
+                    WHERE run=? AND branch=? AND logical=? AND attempts=? AND state='running' RETURNING task_id""",
+                    ("verified" if passed else "failed", category, reason, receipt, run, branch, logical, attempt)).fetchone()
+            if row is None:
+                raise LedgerError("Attempt is not active")
+            data = {"attempt": attempt, "category": category, "reason": reason}
+            self._event(db, run, branch, row[0], "attempt.verified" if passed else "attempt.failed", data)
+            if passed:
+                self._event(db, run, branch, row[0], "evidence.verified",
+                            {"attempt": attempt, "evidence_sha256": hashlib.sha256(canonical(result["evidence"]).encode()).hexdigest(),
+                             "checks": verification["checks"]})
+
+    def finish(self, run, branch, status, issues):
+        with self._transaction() as db:
+            for issue in issues:
+                self._event(db, run, branch, issue["task_id"], "task.unresolved", issue)
+            db.execute("UPDATE audit_branches SET status=? WHERE run=? AND branch=?", (status, run, branch))
+            self._event(db, run, branch, None, "run.finished", {"status": status, "unresolved": len(issues)})
+
+    def events(self, run_id, branch_key=None):
+        sql = "SELECT * FROM audit_events WHERE run=?"
+        args = [run_id]
+        if branch_key is not None:
+            sql += " AND branch=?"
+            args.append(branch_key)
+        with self._connection() as db:
+            return [{**dict(row), "data": json.loads(row["data"])} for row in db.execute(sql + " ORDER BY seq", args)]

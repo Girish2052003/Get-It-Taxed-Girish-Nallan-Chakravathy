@@ -1,0 +1,253 @@
+"""Capability-aware AI adapters. The model may propose data, never executable code."""
+from __future__ import annotations
+
+import copy
+import json
+import threading
+from urllib.parse import quote
+
+import httpx
+
+from .config import ConfigurationError, check_endpoint
+
+
+class ProviderError(RuntimeError):
+    pass
+
+
+class Budget:
+    def __init__(self, max_calls=100, max_tokens=1000000, *, calls=0, tokens=0):
+        self.max_calls, self.max_tokens = max_calls, max_tokens
+        self.calls, self.tokens = calls, tokens
+        self.lock = threading.Lock()
+
+    def reserve(self, prompt: str, output_tokens: int) -> int:
+        # UTF-8 bytes are deliberately conservative for prompt token estimation.
+        estimate = len(prompt.encode("utf-8")) + output_tokens
+        with self.lock:
+            if self.calls + 1 > self.max_calls or self.tokens + estimate > self.max_tokens:
+                raise ProviderError("This run's model request or token budget is exhausted.")
+            self.calls += 1
+            self.tokens += estimate
+        return estimate
+
+    def snapshot(self):
+        with self.lock:
+            return {"calls": self.calls, "reserved_tokens": self.tokens,
+                    "token_accounting": "conservative UTF-8 bytes plus maximum output tokens"}
+
+
+def parse_json(text: str):
+    text = text.strip()
+    if text.startswith("```") and text.endswith("```"):
+        text = text[text.find("\n") + 1:-3].strip()
+    try:
+        return json.loads(text, parse_constant=lambda value: (_ for _ in ()).throw(ValueError(value)))
+    except (ValueError, json.JSONDecodeError) as exc:
+        raise ProviderError("The model returned invalid JSON; no proposed values were accepted.") from exc
+
+
+def _validate_shape(value, schema, path="response"):
+    """Strict subset of JSON Schema used by all our audit contracts."""
+    if not schema:
+        return
+    type_name = schema.get("type")
+    types = {"object": dict, "array": list, "string": str, "integer": int,
+             "number": (int, float), "boolean": bool, "null": type(None)}
+    if isinstance(type_name, list):
+        if not any(isinstance(value, types[t]) for t in type_name):
+            raise ProviderError(f"{path} has an invalid type.")
+    elif type_name in types and (not isinstance(value, types[type_name]) or
+                                type_name in {"number", "integer"} and isinstance(value, bool)):
+        raise ProviderError(f"{path} has an invalid type.")
+    if "enum" in schema and value not in schema["enum"]:
+        raise ProviderError(f"{path} is not an allowed value.")
+    if isinstance(value, dict):
+        for key in schema.get("required", []):
+            if key not in value:
+                raise ProviderError(f"{path}.{key} is missing.")
+        properties = schema.get("properties", {})
+        for key, item in value.items():
+            if key not in properties and schema.get("additionalProperties") is False:
+                raise ProviderError(f"{path}.{key} is not allowed.")
+            if key in properties:
+                _validate_shape(item, properties[key], f"{path}.{key}")
+    if isinstance(value, list):
+        for index, item in enumerate(value):
+            _validate_shape(item, schema.get("items", {}), f"{path}[{index}]")
+
+
+class ProviderGateway:
+    def __init__(self, settings: dict, credentials=None, *, budget=None, transport=None, on_request=None):
+        self.settings = settings
+        self.credentials = credentials
+        self.budget = budget or Budget(settings.get("max_tool_calls", 100), settings.get("max_tokens_per_run", 1000000))
+        self.transport = transport
+        self.on_request = on_request
+
+    def role_profile(self, role: str):
+        identity = self.settings.get("roles", {}).get(role)
+        for profile in self.settings.get("profiles", []):
+            if profile["id"] == identity:
+                result = copy.deepcopy(profile)
+                if self.credentials:
+                    result["api_key"] = self.credentials.get(identity)
+                return result
+        raise ProviderError(f"Configure a model for the {role} role in Settings.")
+
+    def _http(self, method, url, profile, body=None):
+        check_endpoint(url, self.settings)
+        headers = {"Content-Type": "application/json", "Accept": "application/json"}
+        secret = profile.get("api_key", "")
+        if secret:
+            if profile["protocol"] == "anthropic":
+                headers["x-api-key"] = secret
+            elif profile["protocol"] == "gemini":
+                headers["x-goog-api-key"] = secret
+            else:
+                headers["Authorization"] = "Bearer " + secret
+        if profile["protocol"] == "anthropic":
+            headers["anthropic-version"] = "2023-06-01"
+        try:
+            with httpx.Client(timeout=float(profile.get("timeout_seconds", 120)),
+                              follow_redirects=False, trust_env=False, transport=self.transport) as client:
+                with client.stream(method, url, json=body, headers=headers) as response:
+                    if response.status_code >= 300:
+                        raise ProviderError(f"Model endpoint returned HTTP {response.status_code}. Check credentials, model and supported settings.")
+                    parts, total = [], 0
+                    for part in response.iter_bytes():
+                        total += len(part)
+                        if total > 32 * 1024 * 1024:
+                            raise ProviderError("Model response exceeded the configured safety limit.")
+                        parts.append(part)
+                    return json.loads(b"".join(parts))
+        except ProviderError:
+            raise
+        except (httpx.HTTPError, ValueError, OSError) as exc:
+            # Provider bodies can contain the whole submitted prompt or API key.
+            raise ProviderError("The model request failed or returned unreadable data. No result was accepted.") from exc
+
+    def _reasoning(self, profile, body):
+        effort = profile.get("reasoning_effort")
+        budget = profile.get("thinking_budget")
+        supported = profile.get("capabilities", {}).get("reasoning_efforts", [])
+        if effort and effort not in supported:
+            raise ProviderError("The chosen reasoning level is not declared as supported by this model profile.")
+        protocol = profile["protocol"]
+        if protocol == "openai_chat":
+            if effort:
+                body["reasoning_effort"] = effort
+        elif protocol == "openai_responses":
+            if effort:
+                body["reasoning"] = {"effort": effort}
+        elif protocol == "anthropic":
+            if budget is not None:
+                if not 1024 <= int(budget) < int(profile.get("max_output_tokens", 8192)):
+                    raise ProviderError("Thinking budget must be at least 1024 and below the output limit.")
+                body["thinking"] = {"type": "enabled", "budget_tokens": int(budget)}
+            if effort:
+                body["output_config"] = {"effort": effort}
+        elif protocol == "gemini":
+            if effort and budget is not None:
+                raise ProviderError("Choose a thinking level or a thinking budget, not both.")
+            if effort or budget is not None:
+                body["generationConfig"]["thinkingConfig"] = ({"thinkingLevel": effort} if effort else {"thinkingBudget": int(budget)})
+        elif protocol == "ollama":
+            if effort:
+                body["think"] = {"true": True, "false": False}.get(effort, effort)
+
+    def request_json(self, role, system, user, schema, *, name="audit_contract", profile=None):
+        profile = copy.deepcopy(profile or self.role_profile(role))
+        base, protocol = profile["base_url"].rstrip("/"), profile["protocol"]
+        if self.credentials and not profile.get("api_key"):
+            profile["api_key"] = self.credentials.get(profile.get("id", ""))
+        system = system + "\nReturn only a JSON value conforming to this schema:\n" + json.dumps(schema)
+        if not isinstance(user, str):
+            user = json.dumps(user, ensure_ascii=False, default=str)
+        limit = int(profile.get("max_output_tokens", 8192))
+        messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+        strict = profile.get("capabilities", {}).get("structured_output", False)
+        if protocol == "openai_chat":
+            url = base + "/chat/completions"
+            body = {"model": profile["model"], "messages": messages, "max_completion_tokens": limit, "stream": False}
+            if strict:
+                body["response_format"] = {"type": "json_schema", "json_schema": {"name": name, "strict": False, "schema": schema}}
+        elif protocol == "openai_responses":
+            url = base + "/responses"
+            body = {"model": profile["model"], "instructions": system, "input": user, "max_output_tokens": limit, "store": False}
+            if strict:
+                body["text"] = {"format": {"type": "json_schema", "name": name, "strict": False, "schema": schema}}
+        elif protocol == "anthropic":
+            url = base + "/messages"
+            body = {"model": profile["model"], "system": system, "messages": messages[1:], "max_tokens": limit}
+        elif protocol == "gemini":
+            url = base + "/models/" + quote(profile["model"].removeprefix("models/"), safe="") + ":generateContent"
+            body = {"systemInstruction": {"parts": [{"text": system}]},
+                    "contents": [{"role": "user", "parts": [{"text": user}]}],
+                    "generationConfig": {"maxOutputTokens": limit, "responseMimeType": "application/json"}}
+            if strict:
+                body["generationConfig"]["responseJsonSchema"] = schema
+        elif protocol == "ollama":
+            url = base + "/api/chat"
+            body = {"model": profile["model"], "messages": messages, "format": schema, "stream": False,
+                    "options": {"num_predict": limit}}
+        else:
+            raise ProviderError("This provider protocol needs a new application adapter.")
+        temperature = profile.get("temperature")
+        if temperature is not None:
+            if protocol == "gemini":
+                body["generationConfig"]["temperature"] = temperature
+            elif protocol == "ollama":
+                body["options"]["temperature"] = temperature
+            else:
+                body["temperature"] = temperature
+        self._reasoning(profile, body)
+        protected = {"messages", "input", "instructions", "system", "systemInstruction", "contents", "model", "tools", "tool_choice", "stream", "store", "max_tokens", "max_completion_tokens", "max_output_tokens", "response_format", "format", "text"}
+        for key, value in profile.get("extra_body", {}).items():
+            if key in protected:
+                raise ProviderError(f"Advanced settings cannot override {key}.")
+            if key in {"generationConfig", "options"} and isinstance(value, dict) and any(k in value for k in ("maxOutputTokens", "num_predict", "responseJsonSchema", "responseMimeType")):
+                raise ProviderError("Advanced settings cannot override output budgets or response contracts.")
+            if key in body and isinstance(body[key], dict) and isinstance(value, dict):
+                body[key].update(value)
+            else:
+                body[key] = value
+        check_endpoint(url, self.settings)
+        self.budget.reserve(system + user, limit)
+        if self.on_request:
+            self.on_request(self.budget.snapshot())
+        response = self._http("POST", url, profile, body)
+        try:
+            if protocol == "openai_chat":
+                text = response["choices"][0]["message"]["content"]
+            elif protocol == "openai_responses":
+                text = "".join(part["text"] for output in response.get("output", []) for part in output.get("content", []) if part.get("type") == "output_text")
+            elif protocol == "anthropic":
+                text = "".join(part["text"] for part in response["content"] if part.get("type") == "text")
+            elif protocol == "gemini":
+                text = "".join(part.get("text", "") for part in response["candidates"][0]["content"]["parts"] if not part.get("thought"))
+            else:
+                text = response["message"]["content"]
+            result = parse_json(text)
+        except (KeyError, IndexError, TypeError) as exc:
+            raise ProviderError("The model response did not contain a complete answer.") from exc
+        _validate_shape(result, schema)
+        return result
+
+    def list_models(self, profile):
+        profile = copy.deepcopy(profile)
+        if self.credentials and not profile.get("api_key"):
+            profile["api_key"] = self.credentials.get(profile.get("id", ""))
+        suffix = "/api/tags" if profile["protocol"] == "ollama" else "/models"
+        data = self._http("GET", profile["base_url"].rstrip("/") + suffix, profile)
+        records = data.get("data", data.get("models", []))
+        return {"models": [{"id": row.get("id", row.get("name", "")), "name": row.get("display_name", row.get("displayName", row.get("name", row.get("id", ""))))} for row in records]}
+
+    def test(self, profile):
+        result = self.request_json("planner", "Connectivity and JSON capability test. Do not use any tools.",
+                                   "Return {\"ok\": true}.",
+                                   {"type": "object", "properties": {"ok": {"type": "boolean"}}, "required": ["ok"], "additionalProperties": False}, profile=profile)
+        if result.get("ok") is not True:
+            raise ProviderError("The model did not pass the JSON response test.")
+        return {"ok": True, "message": "Connection and JSON response verified. Audit reasoning quality still requires validation.",
+                "model": profile["model"], "protocol": profile["protocol"]}

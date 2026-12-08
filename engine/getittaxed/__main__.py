@@ -1,0 +1,61 @@
+"""Desktop sidecar and developer/CI entry points."""
+import argparse
+import json
+import multiprocessing
+import os
+import sys
+import time
+from pathlib import Path
+
+
+def default_data_dir():
+    return str(Path(os.environ.get("LOCALAPPDATA", str(Path.home() / ".local" / "share"))) / "GetItTaxed")
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="GetItTaxed")
+    parser.add_argument("command", choices=["host", "demo", "run", "inspect", "self-test"])
+    parser.add_argument("--data-dir", default=default_data_dir())
+    parser.add_argument("--template")
+    parser.add_argument("--source")
+    parser.add_argument("--output")
+    parser.add_argument("--plan")
+    args = parser.parse_args(argv)
+    if args.command == "host":
+        from .service import serve
+        serve(args.data_dir)
+        return 0
+    if args.command == "inspect":
+        from .workbooks import inspect_template
+        print(json.dumps(inspect_template(args.template), default=str))
+        return 0
+    if args.command == "self-test":
+        from .expressions import evaluate, evaluate_independent
+        from .config import SettingsStore
+        from . import __version__
+        import duckdb, lxml, openpyxl, pypdf, cryptography, httpx
+        assert str(evaluate("0.1+0.2", {})) == "0.3"
+        assert evaluate("0.1+0.2", {}) == evaluate_independent("0.1+0.2", {})
+        print(json.dumps({"ok": True, "version": __version__, "checks": ["dependencies", "exact arithmetic", "independent evaluator"]}))
+        return 0
+    from .service import Application
+    app = Application(args.data_dir, lambda message: print(json.dumps(message, default=str), flush=True))
+    try:
+        if args.command == "demo":
+            result = app.dispatch("demo.start", {})
+        else:
+            if not all((args.template, args.source, args.output)):
+                parser.error("run requires --template, --source and --output")
+            result = app.start({"template_path": args.template, "source_path": args.source, "output_dir": args.output, "plan_path": args.plan})
+        while result["run_id"] in app.active:
+            time.sleep(0.1)
+        record = app.record(result["run_id"])
+        print(json.dumps({"result": record}, default=str))
+        return 0 if record["status"] == "verified" else 2
+    finally:
+        app.shutdown()
+
+
+if __name__ == "__main__":
+    multiprocessing.freeze_support()
+    sys.exit(main())

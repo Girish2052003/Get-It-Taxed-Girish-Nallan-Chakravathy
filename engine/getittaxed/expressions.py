@@ -1,0 +1,343 @@
+"""A bounded decimal expression language. No Python or workbook code is executed."""
+from dataclasses import dataclass
+from decimal import Decimal, Inexact, InvalidOperation, ROUND_DOWN, ROUND_HALF_EVEN, ROUND_HALF_UP, localcontext
+from fractions import Fraction
+from math import gcd
+import re
+
+
+class ExpressionError(ValueError):
+    pass
+
+
+_NUM = r"(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[Ee][+-]?[0-9]+)?"
+_NUMERIC = re.compile(r"[+-]?" + _NUM + r"\Z")
+_TOKEN = re.compile(
+    r"(?P<space>\s+)|(?P<number>" + _NUM + r")|"
+    r"(?P<field>\[[^\[\]\r\n]+\])|(?P<string>\"(?:[^\"]|\"\")*\")|"
+    r"(?P<excel>(?:'(?:[^']|'')+'|[A-Za-z_][A-Za-z0-9_.]*)!\$?[A-Za-z]{1,3}\$?[1-9][0-9]*)|"
+    r"(?P<name>\$?[A-Za-z_][A-Za-z0-9_.$]*)|(?P<op><=|>=|<>|!=|==|[()+*/^=<>,-])"
+)
+_BP = {"=": 10, "==": 10, "!=": 10, "<>": 10, "<": 10, ">": 10, "<=": 10, ">=": 10,
+       "+": 20, "-": 20, "*": 30, "/": 30, "^": 50}
+_FUNCTIONS = {"SUM", "MIN", "MAX", "ABS", "ROUND", "IF"}
+_MODES = {"half_even", "half_up", "down"}
+_MAX_BITS = 4096
+
+
+def _tokens(source):
+    if not isinstance(source, str) or not source or len(source) > 16000:
+        raise ExpressionError("Expected an expression of at most 16000 characters")
+    source = source.strip()
+    if source.startswith("="):
+        source = source[1:]
+    tokens = []
+    pos = 0
+    while pos < len(source):
+        m = _TOKEN.match(source, pos)
+        if not m:
+            raise ExpressionError(f"Unsupported character at position {pos + 1}")
+        pos = m.end()
+        if m.lastgroup != "space":
+            tokens.append((m.lastgroup, m.group()))
+            if len(tokens) > 1000:
+                raise ExpressionError("Expression token limit exceeded")
+    return tokens + [("end", "")]
+
+
+class _Parser:
+    def __init__(self, source):
+        self.excel = isinstance(source, str) and source.lstrip().startswith("=")
+        self.items = _tokens(source)
+        self.index = 0
+
+    def take(self):
+        token = self.items[self.index]
+        self.index += 1
+        return token
+
+    def expect(self, value):
+        if self.take()[1] != value:
+            raise ExpressionError(f"Expected {value!r}")
+
+    def parse(self, minimum=0, depth=0):
+        if depth > 64:
+            raise ExpressionError("Expression nesting limit exceeded")
+        kind, token = self.take()
+        if kind == "number":
+            left = ("number", token)
+        elif kind == "string":
+            left = ("string", token[1:-1].replace('""', '"'))
+        elif kind == "field":
+            left = ("variable", token[1:-1])
+        elif kind in ("name", "excel"):
+            if self.items[self.index][1] == "(":
+                function = token.upper()
+                if function not in _FUNCTIONS:
+                    raise ExpressionError(f"Unsupported function {token}")
+                self.take()
+                args = []
+                if self.items[self.index][1] != ")":
+                    while True:
+                        args.append(self.parse(0, depth + 1))
+                        if self.items[self.index][1] != ",":
+                            break
+                        self.take()
+                self.expect(")")
+                left = ("call", function, args)
+            elif token.upper() in ("TRUE", "FALSE"):
+                left = ("bool", token.upper() == "TRUE")
+            else:
+                left = ("variable", token)
+        elif token in ("+", "-"):
+            left = ("unary", token, self.parse(60 if self.excel else 40, depth + 1))
+        elif token == "(":
+            left = self.parse(0, depth + 1)
+            self.expect(")")
+        else:
+            raise ExpressionError("Expected a value, variable or parenthesized expression")
+        while True:
+            op = self.items[self.index][1]
+            power = _BP.get(op, -1)
+            if power < minimum:
+                return left
+            self.take()
+            right = self.parse(power if op == "^" and not self.excel else power + 1, depth + 1)
+            left = ("binary", op, left, right)
+
+
+def _decimal(value):
+    if isinstance(value, Decimal):
+        dec = value
+    elif type(value) is int:
+        if value.bit_length() > _MAX_BITS:
+            raise ExpressionError("Numeric value is outside the supported magnitude")
+        dec = Decimal(value)
+    else:
+        if not isinstance(value, str) or len(value) > 1300 or not _NUMERIC.fullmatch(value):
+            raise ExpressionError("Expected an exact decimal value")
+        try:
+            dec = Decimal(value)
+        except InvalidOperation as exc:
+            raise ExpressionError("Invalid decimal literal") from exc
+    if not dec.is_finite() or len(dec.as_tuple().digits) > 1200 or abs(dec.as_tuple().exponent) > 1200:
+        raise ExpressionError("Numeric value is outside the supported magnitude")
+    return dec
+
+
+def _bounded(a, b):
+    if not b:
+        raise ExpressionError("Division by zero")
+    if max(abs(a).bit_length(), abs(b).bit_length()) > _MAX_BITS:
+        raise ExpressionError("Exact intermediate exceeds arithmetic limit")
+
+
+def _finish(a, b, rounding):
+    if rounding is not None:
+        if not isinstance(rounding, dict):
+            raise ExpressionError("Invalid rounding policy")
+        places, mode = rounding.get("places"), rounding.get("mode")
+        if type(places) is not int or abs(places) > 100 or not isinstance(mode, str) or mode not in _MODES:
+            raise ExpressionError("Rounding needs places between -100 and 100 and an explicit mode")
+        n, d = abs(a) * 10 ** max(places, 0), b * 10 ** max(-places, 0)
+        q, r = divmod(n, d)
+        tie_up = mode == "half_up" or (mode == "half_even" and q % 2)
+        if mode != "down" and (2 * r > d or (2 * r == d and tie_up)):
+            q += 1
+        return Decimal((int(a < 0 and bool(q)), tuple(map(int, str(q))), -places))
+    denom, twos, fives = b, 0, 0
+    while denom % 2 == 0:
+        denom //= 2
+        twos += 1
+    while denom % 5 == 0:
+        denom //= 5
+        fives += 1
+    if denom != 1:
+        raise ExpressionError("Nonterminating decimal result requires explicit rounding")
+    places = max(twos, fives)
+    coefficient = abs(a) * 2 ** (places - twos) * 5 ** (places - fives)
+    return Decimal((int(a < 0), tuple(map(int, str(coefficient))), -places))
+
+
+def _finish_independent(a, b, rounding):
+    # With at most B bits in each integer, 3B decimal digits suffice both for
+    # every terminating quotient and to distinguish a non-tie from a tie.
+    with localcontext() as ctx:
+        ctx.prec = max(32, 3 * max(abs(a).bit_length(), b.bit_length()) + 256)
+        if rounding is None:
+            ctx.traps[Inexact] = True
+            try:
+                return Decimal(a) / Decimal(b)
+            except Inexact as exc:
+                raise ExpressionError("Nonterminating decimal result requires explicit rounding") from exc
+        if not isinstance(rounding, dict):
+            raise ExpressionError("Invalid rounding policy")
+        places, mode = rounding.get("places"), rounding.get("mode")
+        modes = {"half_even": ROUND_HALF_EVEN, "half_up": ROUND_HALF_UP, "down": ROUND_DOWN}
+        if type(places) is not int or abs(places) > 100 or not isinstance(mode, str) or mode not in modes:
+            raise ExpressionError("Invalid decimal rounding policy")
+        ctx.traps[Inexact] = False
+        return (Decimal(a) / Decimal(b)).quantize(Decimal((0, (1,), -places)), rounding=modes[mode])
+
+
+@dataclass(frozen=True)
+class _Ratio:
+    """Independent representation for verification; integer arithmetic throughout."""
+    numerator: int
+    denominator: int
+
+    @classmethod
+    def make(cls, a, b=1):
+        if not b:
+            raise ExpressionError("Division by zero")
+        factor = gcd(a, b) * (-1 if b < 0 else 1)
+        a, b = a // factor, b // factor
+        _bounded(a, b)
+        return cls(a, b)
+
+    def arithmetic(self, op, other):
+        a, b, c, d = self.numerator, self.denominator, other.numerator, other.denominator
+        if op == "+":
+            return self.make(a*d + b*c, b*d)
+        if op == "-":
+            return self.make(a*d - b*c, b*d)
+        if op == "*":
+            return self.make(a*c, b*d)
+        if op == "/":
+            return self.make(a*d, b*c)
+        if op == "^":
+            if c < 0:
+                return self.make(b**(-c), a**(-c))
+            return self.make(a**c, b**c)
+        raise ExpressionError("Unknown operator")
+
+
+class _Evaluator:
+    def __init__(self, variables, independent):
+        if not isinstance(variables, dict):
+            raise ExpressionError("Variables must be a mapping")
+        self.variables = variables
+        self.independent = independent
+
+    def number(self, value):
+        dec = _decimal(value)
+        a, b = dec.as_integer_ratio()
+        _bounded(a, b)
+        return _Ratio.make(a, b) if self.independent else Fraction(a, b)
+
+    def arithmetic(self, op, left, right):
+        self.numbers([left, right])
+        if op == "^" and (right.denominator != 1 or abs(right.numerator) > 100):
+            raise ExpressionError("Exponent must be an integer between -100 and 100")
+        if (op == "/" and right.numerator == 0) or (op == "^" and left.numerator == 0 and right.numerator < 0):
+            raise ExpressionError("Division by zero")
+        if self.independent:
+            return left.arithmetic(op, right)
+        if op == "+":
+            value = left + right
+        elif op == "-":
+            value = left - right
+        elif op == "*":
+            value = left * right
+        elif op == "/":
+            value = left / right
+        else:
+            value = left ** right.numerator
+        _bounded(value.numerator, value.denominator)
+        return value
+
+    @staticmethod
+    def numbers(values):
+        if not all(isinstance(v, (Fraction, _Ratio)) for v in values):
+            raise ExpressionError("Arithmetic requires numeric operands")
+
+    def compare(self, a, b):
+        if isinstance(a, (Fraction, _Ratio)):
+            self.numbers([a, b])
+            if self.independent:
+                delta = a.numerator * b.denominator - a.denominator * b.numerator
+                return (delta > 0) - (delta < 0)
+        elif type(a) is not type(b):
+            raise ExpressionError("Comparison requires compatible operand types")
+        return (a > b) - (a < b)
+
+    def visit(self, node, depth=0):
+        if depth > 100:
+            raise ExpressionError("Expression depth limit exceeded")
+        kind, value = node[:2]
+        child = lambda term: self.visit(term, depth + 1)
+        if kind == "number":
+            return self.number(value)
+        if kind in ("string", "bool"):
+            return value
+        if kind == "variable":
+            if value not in self.variables:
+                raise ExpressionError(f"Unknown variable {value}")
+            v = self.variables[value]
+            if isinstance(v, bool) or (isinstance(v, str) and not _NUMERIC.fullmatch(v)):
+                return v
+            return self.number(v)
+        if kind == "unary":
+            number = child(node[2])
+            self.numbers([number])
+            return number if value == "+" else self.arithmetic("-", self.number(0), number)
+        if kind == "binary":
+            a, b = child(node[2]), child(node[3])
+            if value in ("+", "-", "*", "/", "^"):
+                return self.arithmetic(value, a, b)
+            cmp = self.compare(a, b)
+            return {"=": cmp == 0, "==": cmp == 0, "!=": cmp != 0, "<>": cmp != 0,
+                    "<": cmp < 0, "<=": cmp <= 0, ">": cmp > 0, ">=": cmp >= 0}[value]
+        args = node[2]
+        if value == "IF":
+            if len(args) != 3:
+                raise ExpressionError("IF requires condition, true value and false value")
+            cond = child(args[0])
+            if type(cond) is not bool:
+                raise ExpressionError("IF condition must be Boolean")
+            return child(args[1] if cond else args[2])
+        values = [child(n) for n in args]
+        self.numbers(values)
+        if not values:
+            raise ExpressionError(f"{value} requires arguments")
+        if value == "SUM":
+            out = values[0]
+            for v in values[1:]:
+                out = self.arithmetic("+", out, v)
+            return out
+        if value in ("MIN", "MAX"):
+            out = values[0]
+            for v in values[1:]:
+                if self.compare(v, out) == (-1 if value == "MIN" else 1):
+                    out = v
+            return out
+        if value == "ABS" and len(values) == 1:
+            v = values[0]
+            return self.arithmetic("-", self.number(0), v) if v.numerator < 0 else v
+        if value == "ROUND" and len(values) == 2 and values[1].denominator == 1:
+            v = values[0]
+            finish = _finish_independent if self.independent else _finish
+            return self.number(finish(v.numerator, v.denominator, {"places": values[1].numerator, "mode": "half_up"}))
+        raise ExpressionError(f"Invalid arguments for {value}")
+
+
+def _evaluate(expression, variables, rounding, independent):
+    parser = _Parser(expression)
+    tree = parser.parse()
+    if parser.items[parser.index][0] != "end":
+        raise ExpressionError("Unexpected trailing tokens")
+    result = _Evaluator(variables, independent).visit(tree)
+    if isinstance(result, (Fraction, _Ratio)):
+        finish = _finish_independent if independent else _finish
+        return finish(result.numerator, result.denominator, rounding)
+    return result
+
+
+def evaluate(expression, variables, *, rounding=None):
+    """Evaluate an exact expression; nonterminating decimal results require rounding."""
+    return _evaluate(expression, variables, rounding, False)
+
+
+def evaluate_independent(expression, variables, *, rounding=None):
+    """Recalculate with independent rational arithmetic and a shared validated grammar."""
+    return _evaluate(expression, variables, rounding, True)
