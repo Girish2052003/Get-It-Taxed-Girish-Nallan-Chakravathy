@@ -15,6 +15,10 @@ class ProviderError(RuntimeError):
     pass
 
 
+class ProviderUnavailable(ProviderError):
+    """No usable proposal arrived; checkpoint and wait instead of semantic repair."""
+
+
 class Budget:
     def __init__(self, max_calls=100, max_tokens=1000000, *, calls=0, tokens=0):
         self.max_calls, self.max_tokens = max_calls, max_tokens
@@ -93,7 +97,7 @@ class ProviderGateway:
                 if self.credentials:
                     result["api_key"] = self.credentials.get(identity)
                 return result
-        raise ProviderError(f"Configure a model for the {role} role in Settings.")
+        raise ProviderUnavailable(f"Configure a model for the {role} role in Settings.")
 
     def _http(self, method, url, profile, body=None):
         check_endpoint(url, self.settings)
@@ -113,19 +117,19 @@ class ProviderGateway:
                               follow_redirects=False, trust_env=False, transport=self.transport) as client:
                 with client.stream(method, url, json=body, headers=headers) as response:
                     if response.status_code >= 300:
-                        raise ProviderError(f"Model endpoint returned HTTP {response.status_code}. Check credentials, model and supported settings.")
+                        raise ProviderUnavailable(f"Model endpoint returned HTTP {response.status_code}. Check credentials, model and supported settings.")
                     parts, total = [], 0
                     for part in response.iter_bytes():
                         total += len(part)
                         if total > 32 * 1024 * 1024:
-                            raise ProviderError("Model response exceeded the configured safety limit.")
+                            raise ProviderUnavailable("Model response exceeded the configured safety limit.")
                         parts.append(part)
                     return json.loads(b"".join(parts))
         except ProviderError:
             raise
         except (httpx.HTTPError, ValueError, OSError) as exc:
             # Provider bodies can contain the whole submitted prompt or API key.
-            raise ProviderError("The model request failed or returned unreadable data. No result was accepted.") from exc
+            raise ProviderUnavailable("The model request failed or returned unreadable data. No result was accepted.") from exc
 
     def _reasoning(self, profile, body):
         effort = profile.get("reasoning_effort")
@@ -159,7 +163,7 @@ class ProviderGateway:
     def request_json(self, role, system, user, schema, *, name="audit_contract", profile=None):
         profile = copy.deepcopy(profile or self.role_profile(role))
         base, protocol = profile["base_url"].rstrip("/"), profile["protocol"]
-        if self.credentials and not profile.get("api_key"):
+        if self.credentials and "api_key" not in profile:
             profile["api_key"] = self.credentials.get(profile.get("id", ""))
         system = system + "\nReturn only a JSON value conforming to this schema:\n" + json.dumps(schema)
         if not isinstance(user, str):
@@ -236,7 +240,7 @@ class ProviderGateway:
 
     def list_models(self, profile):
         profile = copy.deepcopy(profile)
-        if self.credentials and not profile.get("api_key"):
+        if self.credentials and "api_key" not in profile:
             profile["api_key"] = self.credentials.get(profile.get("id", ""))
         suffix = "/api/tags" if profile["protocol"] == "ollama" else "/models"
         data = self._http("GET", profile["base_url"].rstrip("/") + suffix, profile)

@@ -5,6 +5,7 @@ import tempfile
 import threading
 import time
 import unittest
+from contextlib import closing
 from decimal import Decimal
 from pathlib import Path
 
@@ -77,7 +78,9 @@ class SchedulerTests(unittest.TestCase):
         events = self.ledger.events("audit")
         self.assertEqual(sum(e["kind"] == "attempt.started" for e in events), 14)
         self.assertEqual(sum(e["kind"] == "evidence.verified" for e in events), 4)
-        with sqlite3.connect(self.path) as db:
+        # sqlite3's context manager commits/rolls back; it does not close the
+        # connection. Explicit close also releases the file on Windows.
+        with closing(sqlite3.connect(self.path)) as db:
             with self.assertRaises(sqlite3.IntegrityError):
                 db.execute("UPDATE audit_tasks SET receipt='{}' WHERE task_id='t0'")
 
