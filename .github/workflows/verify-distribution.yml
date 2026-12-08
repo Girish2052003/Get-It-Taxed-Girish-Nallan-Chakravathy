@@ -1,0 +1,54 @@
+name: Verify published online update delivery
+on:
+  push:
+    branches: [main]
+    paths: ['updates/stable.json', 'scripts/verify_online_update.py', '.github/workflows/verify-distribution.yml']
+  workflow_dispatch:
+  workflow_run:
+    workflows: ['Publish authenticated update feed']
+    types: [completed]
+permissions:
+  contents: write
+concurrency:
+  group: verify-published-online-delivery
+  cancel-in-progress: false
+jobs:
+  delivery:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Fetch the original published application
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release download v0.1.0 --pattern GetItTaxed-0.1.0-Windows-x64.zip --dir tested
+      - name: Check and download through the original Windows update client
+        shell: pwsh
+        run: |
+          $version = (Get-Content publisher/current.json -Raw | ConvertFrom-Json).version
+          $feed = 'https://raw.githubusercontent.com/${{ github.repository }}/main/updates/stable.json'
+          python scripts/verify_online_update.py tested/GetItTaxed-0.1.0-Windows-x64.zip online-installation $feed $version tested/online-update-validation.json
+          if ($LASTEXITCODE -ne 0) { throw 'Public online delivery failed its original-client gate.' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: online-update-delivery-evidence
+          path: tested/online-update-validation.json
+          if-no-files-found: warn
+      - name: Attach delivery evidence to the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          $version = (Get-Content publisher/current.json -Raw | ConvertFrom-Json).version
+          gh release download "v$version" --pattern online-update-validation.json --dir existing
+          if ($LASTEXITCODE -ne 0) {
+            gh release upload "v$version" tested/online-update-validation.json
+            if ($LASTEXITCODE -ne 0) { throw 'Could not publish online delivery evidence.' }
+          }

@@ -56,8 +56,8 @@ Owner root. Files service.py, scheduler.py, ledger.py, workers.py, config.py and
 ## Task 5 — operating update channel and new release identity
 Owner root, later delegate bounded maintenance work. Files packaging, scripts, build workflow, publisher metadata, updates.py/config.py and desktop.
 - [x] Version application/protocol-compatible engine/installers as 0.2.0; preserve v0.1.0 assets.
-- [ ] Build/test installer and upgrade/rollback from 0.1.0 on native Windows.
-- [ ] Generate a deterministic signed package outside Git; publish public signature/manifest metadata, reconstruct/verify it in a publisher workflow, upload the exact .gitu and publish a signed stable feed.
+- [x] Build/test installer and upgrade/rollback from 0.1.0 on native Windows.
+- [x] Generate a deterministic signed package outside Git; publish public signature/manifest metadata, reconstruct/verify it in a publisher workflow, upload the exact .gitu and publish a signed stable feed.
 - [x] Configure the real feed default; implement optional certificate-backed Authenticode pipeline and report certificate availability accurately.
 
 ## Task 6 — original requirements acceptance and delivery
@@ -72,3 +72,5 @@ Owner root, later delegate bounded maintenance work. Files packaging, scripts, b
 The application release is `v0.2.0`, source commit `58d0068804fc4270e8b0472d641f9628a1a756da`. The local suite passed all 166 tests with the private master enabled. Both Linux and native Windows gates passed in [release workflow 48172910609](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/actions/runs/48172910609); public CI excludes the private-template capacity input. The installer, portable release and eight native recovery cases passed. The signed update contains 1,326 authenticated application files. The separate published-0.1.0 upgrade and online-feed activation remain gated by `publish-update.yml`.
 
 Eight private population probes matched 36,902 physical detail records, 199 groups and 398 count/quantity comparisons against independent original worksheet XML. This is representative source validation, not a full live-model audit. The supplied historical workbook includes earlier-period schedules and an overlapping May2026 stock-count date; it is not established as the accepted baseline for the entire six-month source scope. Live model credentials and a CA-issued code-signing certificate were not supplied. Full arbitrary Excel/VBA semantics remain outside the implemented function contract. These boundaries keep full original-goal acceptance open.
+
+The authenticated publisher workflow [48174884860](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/actions/runs/48174884860) passed public reconstruction, five native published-0.1.0 upgrade/rollback stages, immutable update upload and stable-feed activation. The authenticated update SHA-256 is `ca2ef4f90a8cd3c9643b88f37a482ac2f67c7eb14de6765b38b1983b4553c3df`. A separate native distribution workflow exercises the original application’s actual public feed and download path.
