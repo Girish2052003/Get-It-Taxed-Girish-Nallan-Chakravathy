@@ -1,0 +1,575 @@
+"""Reconciled source unions and keyed joins. The checker uses a separate pair enumerator."""
+
+import hashlib
+import itertools
+import json
+from bisect import bisect_left, bisect_right
+from collections import defaultdict
+from dataclasses import dataclass
+from operator import itemgetter
+
+import duckdb
+
+from . import execution as ev
+from .catalog_proof import catalog_commitment, verify_catalog
+from .contracts import canonical
+from .relation_schema import (
+    compile_query,
+    demand,
+    excluded_members,
+    leaves,
+    query_scope_bindings,
+    query_scope_inputs,
+    schema_family_id,
+    source_labels,
+    validate_query_schema,
+)
+from .source_scope import (
+    contains_identity,
+    metadata_period_matches,
+    metadata_scope,
+    normalized,
+    remaining_scope,
+    require_interval_coverage,
+)
+from .sources import encoded, iter_records
+from .workbooks import digest_file
+
+__all__ = [
+    "catalog_commitment",
+    "check_exclusions",
+    "compile_query",
+    "metadata_period_matches",
+    "query_scope_bindings",
+    "query_scope_inputs",
+    "schema_family_id",
+    "select_relation",
+    "validate_query_schema",
+    "verify_catalog",
+    "verify_table",
+]
+
+
+def check_exclusions(op, context, root, *, verify=False, requirement_refs=()):
+    excluded = op.get("population_exclusions", [])
+    if not excluded:
+        return []
+    tables = context["inventory"]["tables"]
+    mapped = {n.table["id"]: n.table for n in leaves(root)}
+    cells = ev._template_cells(context)
+    policy = ev.load_cell_input_policy(context)
+    checked, receipt = {}, []
+    files = {f["path"]: f for f in context["inventory"]["files"]}
+    for rule in excluded:
+        reviewed = rule.get("reason") == "different_dataset"
+        ref = rule["requirement"] if reviewed else rule
+        location = ref.get("instruction_id") or ref["cell"].upper()
+        cell = cells.get((ref["sheet"], location), {})
+        is_instruction = ref["text"] in cell.get("instruction_texts", [])
+        demand(
+            is_instruction
+            or (
+                cell.get("value") == ref["text"]
+                and not cell.get("formula")
+                and ev.static_input_allowed(ref["sheet"], location, policy)
+            ),
+            "ungrounded_requirement",
+            "Source exclusion citation differs from the original static template instruction",
+        )
+        for table in excluded_members(rule, tables):
+            if verify:
+                verify_table(table, files, checked)
+            if reviewed:
+                demand(
+                    any(
+                        all(r.get(k) == ref.get(k) for k in ("sheet", "cell", "instruction_id", "text"))
+                        for r in requirement_refs
+                    ),
+                    "ungrounded_requirement",
+                    "Exclusion cites a different task requirement",
+                )
+                positive, negative = rule["selected"], rule["candidate"]
+                source = mapped.get(positive.get("table_id"))
+                kind = positive["kind"]
+                demand(
+                    source
+                    and kind == negative["kind"]
+                    and positive["value"] in source_labels(source, kind)
+                    and negative["value"] in source_labels(table, kind),
+                    "ungrounded_requirement",
+                    "Claimed dataset labels differ from the actual source metadata",
+                )
+                # Distinct filenames or row data alone cannot remove comparable partitions.
+                included = {normalized(x) for x in source_labels(source, kind) if x}
+                omitted = {normalized(x) for x in source_labels(table, kind) if x}
+                term = positive.get("term", positive["value"])
+                demand(
+                    normalized(positive["value"]) not in omitted
+                    and normalized(negative["value"]) not in included
+                    and contains_identity(positive["value"], term)
+                    and not any(contains_identity(label, term) for label in omitted)
+                    and contains_identity(ref["text"], term)
+                    and not contains_identity(ref["text"], negative["value"]),
+                    "ambiguous",
+                    "Source citations do not distinguish the required population from this candidate",
+                )
+            else:
+                locator = {k: table[k] for k in ("path", "sheet", "table_no")}
+                demand(
+                    ref["text"] == "Exclude source " + canonical(locator),
+                    "ungrounded_requirement",
+                    "Excluding a compatible source requires its exact source directive in the template",
+                )
+            receipt.append(
+                {
+                    "table_id": table["id"],
+                    "sha256": table["sha256"],
+                    "index_sha256": table["index_sha256"],
+                    "rule": rule,
+                }
+            )
+    demand(
+        len({r["table_id"] for r in receipt}) == len(receipt), "ambiguous", "Population exclusions overlap"
+    )
+    return receipt
+
+
+def verify_table(table, files, checked):
+    source = files.get(table["path"])
+    demand(
+        source and table["sha256"] == source.get("sha256") and table["id"] in source.get("table_ids", []),
+        "input_integrity",
+        "Indexed table does not belong to its recorded snapshot",
+    )
+    for path, digest in [
+        (source["snapshot_path"], source["sha256"]),
+        (table["data_path"], table["index_sha256"]),
+    ]:
+        if path not in checked:
+            checked[path] = digest_file(path)
+        demand(checked[path] == digest, "input_integrity", "A source snapshot or index hash changed")
+
+    ident = hashlib.sha256(encoded([table["path"], table["sha256"], table["table_no"]]).encode()).hexdigest()
+    demand(
+        ident == table["id"],
+        "input_integrity",
+        "Source table identity differs from its path, hash or ordinal",
+    )
+    key = (table["data_path"], table["table_no"])
+    if key not in checked:
+        with duckdb.connect(table["data_path"], read_only=True, config={"threads": 1}) as db:
+            records = db.execute(
+                "SELECT details FROM catalog WHERE table_no=?", [table["table_no"]]
+            ).fetchall()
+        demand(len(records) == 1, "input_integrity", "Index catalog lacks the expected table descriptor")
+        checked[key] = json.loads(records[0][0])
+    demand(
+        all(table.get(k) == value for k, value in checked[key].items()),
+        "input_integrity",
+        "Source table metadata differs from its immutable index catalog",
+    )
+
+
+def _typed(value, kind):
+    if kind == "decimal":
+        text = ev.decimal_string(ev.number(value))
+        return text.rstrip("0").rstrip(".") if "." in text else text
+    if kind == "date":
+        return ev.date_value(value).isoformat()
+    if kind == "text":
+        return str(value)
+    return value
+
+
+def _key(row, specs, side):
+    values = []
+    for spec in specs:
+        value = ev.require_value(row, spec[side])
+        mode = spec["type"]
+        # Explicit wire types prevent an identifier "001" from becoming 1, or
+        # an exact Boolean matching an integer simply by Python equality.
+        if mode == "exact":
+            values.append(canonical(value))
+        else:
+            values.append(ev.coerce(value, mode))
+    return tuple(values)
+
+
+def _assert_multiplicity(keys, cardinality, side):
+    unique = cardinality.startswith("one_to") if side == "left" else cardinality.endswith("to_one")
+    demand(
+        not unique or len(set(keys)) == len(keys),
+        "contradictory",
+        f"Join {cardinality} is contradicted by duplicate {side} keys",
+    )
+
+
+def join_pairs(left, right, spec, limit):
+    left_keys = [_key(row, spec["on"], "left") for row in left]
+    right_keys = [_key(row, spec["on"], "right") for row in right]
+    _assert_multiplicity(left_keys, spec["cardinality"], "left")
+    _assert_multiplicity(right_keys, spec["cardinality"], "right")
+    index = defaultdict(list)
+    for position, key in enumerate(right_keys):
+        index[key].append(position)
+    pair_count = sum(len(index.get(key, ())) for key in left_keys)
+    demand(
+        pair_count <= limit,
+        "resource_limit",
+        f"Join produces {pair_count} matched pairs, exceeding limit {limit}",
+    )
+    pairs = [(i, j) for i, key in enumerate(left_keys) for j in index.get(key, ())]
+    return pairs
+
+
+def reconstruct_pairs(left, right, spec, limit):
+    """Sort indexed keys, check adjacent duplicates, binary-search each equal range."""
+    keys = [
+        [_key(row, spec["on"], side) for row in records]
+        for side, records in (("left", left), ("right", right))
+    ]
+    unique = {
+        "one_to_one": (True, True),
+        "many_to_one": (False, True),
+        "one_to_many": (True, False),
+        "many_to_many": (False, False),
+    }[spec["cardinality"]]
+    for values, expected_unique in zip(keys, unique):
+        if expected_unique:
+            ordered = sorted(values)
+            demand(
+                all(a != b for a, b in itertools.pairwise(ordered)),
+                "contradictory",
+                "Verifier found a repeated unique join key",
+            )
+    right_index = sorted(enumerate(keys[1]), key=itemgetter(1))
+    sorted_keys = [key for _, key in right_index]
+    pairs = []
+    for i, key in enumerate(keys[0]):
+        lo, hi = bisect_left(sorted_keys, key), bisect_right(sorted_keys, key)
+        demand(
+            len(pairs) + hi - lo <= limit, "resource_limit", "Verified join exceeds the matched-pair limit"
+        )
+        pairs.extend((i, right_index[pos][0]) for pos in range(lo, hi))
+    return pairs
+
+
+@dataclass
+class Population:
+    rows: list
+    observed: bool
+    periods: list | None = None
+
+
+def _check_detail_rules(root, context, requirement_refs):
+    rules = [n.spec["detail_key"] for n in leaves(root) if "detail_key" in n.spec]
+    if not rules:
+        return
+    cells = ev._template_cells(context)
+    policy = ev.load_cell_input_policy(context)
+    for rule in rules:
+        ref = rule["requirement"]
+        loc = ref.get("instruction_id") or ref["cell"].upper()
+        cell = cells.get((ref["sheet"], loc), {})
+        demand(
+            ref in requirement_refs
+            and (
+                ref["text"] in cell.get("instruction_texts", [])
+                or (
+                    str(cell.get("value")) == ref["text"]
+                    and not cell.get("formula")
+                    and ev.static_input_allowed(ref["sheet"], loc, policy)
+                )
+            ),
+            "ungrounded_requirement",
+            "Detail identifier citation differs from the original requirement",
+        )
+        demand(
+            all(contains_identity(ref["text"], field) for field in rule["fields"]),
+            "ungrounded_requirement",
+            "Required detail identifier names must occur in their cited instruction",
+        )
+
+
+def _detail_records(mapped, rule):
+    body, excluded = [], []
+    for row in mapped:
+        role = row["evidence"].get("row_role", "detail")
+        if not rule:
+            demand(
+                not role.startswith("ambiguous_"),
+                "ambiguous",
+                "Source contains unresolved detail or summary rows",
+            )
+            body.append(row)
+            continue
+        keys = rule["fields"]
+        for field in keys:
+            if field in row["evidence"]["unavailable_fields"]:
+                ev.require_value(row, field)
+        values = {k: row["values"][k] for k in keys}
+        if role.startswith("ambiguous_"):
+            demand(
+                role in rule["exclude_roles"] and all(v in ("", None) for v in values.values()),
+                "ambiguous",
+                "Uncertain row has an unapproved role or populated detail identifier",
+            )
+            excluded.append(
+                {"row": row["row"], "role": role, "reason": row["evidence"]["role_reason"], "key": values}
+            )
+        else:
+            for field in keys:
+                ev.require_value(row, field)
+            body.append(row)
+    demand(not excluded or body, "ambiguous", "No observed detail record supports the declared identifier")
+    return body, excluded
+
+
+def _reconstruct_detail(mapped, rule):
+    uncertain = {row["row"]: row for row in mapped if row["evidence"]["row_role"].startswith("ambiguous_")}
+    if not rule:
+        demand(not uncertain, "ambiguous", "Verification found an unresolved structural row")
+        return mapped, []
+    genuine = [row for row in mapped if row["row"] not in uncertain]
+    for field in rule["fields"]:
+        for row in genuine:
+            ev.require_value(row, field)
+        for row in uncertain.values():
+            demand(
+                field not in row["evidence"]["unavailable_fields"] and row["values"][field] in ("", None),
+                "ambiguous",
+                "Structural-row verifier could not prove an absent detail identifier",
+            )
+    demand(not uncertain or genuine, "ambiguous", "Unknown detail key population")
+    removed = []
+    for index, row in uncertain.items():
+        evidence = row["evidence"]
+        demand(evidence["row_role"] in rule["exclude_roles"], "ambiguous", "Unexpected structural exclusion")
+        removed.append(
+            {
+                "row": index,
+                "role": evidence["row_role"],
+                "reason": evidence["role_reason"],
+                "key": {field: row["values"][field] for field in rule["fields"]},
+            }
+        )
+    return genuine, removed
+
+
+def _source(node, op, context, verify, trace, files, checked):
+    table = node.table
+    if verify:
+        verify_table(table, files, checked)
+    selector = ev.reconstruct_selection if verify else ev.choose
+    source_operation = {
+        "scope_fields": node.scope_fields,
+        "date_format": node.spec.get("date_format", op.get("date_format")),
+    }
+    dims, metadata = metadata_scope(table, node.spec.get("scope_evidence", {}))
+    active, rejected = remaining_scope(context.get("scope", {}), dims)
+    scoped = ev.predicates(source_operation, active, independent=verify)
+    mapped = []
+    for record in iter_records({"tables": [table]}, table["id"]):
+        missing = record["evidence"].get("unavailable_fields", {})
+        ref = [[table["id"], record["row"]]]
+        mapped.append(
+            {
+                "row": record["row"],
+                "refs": ref,
+                "values": {k: record["values"].get(v) for k, v in node.mapping.items()},
+                "evidence": {
+                    "row_role": record["evidence"].get("row_role", "detail"),
+                    "role_reason": record["evidence"].get("role_reason"),
+                    "unavailable_fields": {k: missing[v] for k, v in node.mapping.items() if v in missing},
+                },
+            }
+        )
+    demand(
+        len(mapped) == table["row_count"] and len({r["row"] for r in mapped}) == len(mapped),
+        "input_integrity",
+        "Actual source population differs from its indexed count or contains duplicate row identities",
+    )
+    structural = []
+    if rejected:
+        kept, excluded = [], {"metadata_" + rejected: [r["row"] for r in mapped]}
+    else:
+        classify = _reconstruct_detail if verify else _detail_records
+        body, structural = classify(mapped, node.spec.get("detail_key"))
+        kept, excluded = selector(body, scoped, source_operation)
+    if structural:
+        excluded["detail_key"] = [r["row"] for r in structural]
+    demand(
+        len(kept) + sum(map(len, excluded.values())) == len(mapped),
+        "input_integrity",
+        "Source selections do not account for every input row",
+    )
+    info = {k: table[k] for k in ("id", "path", "sheet", "sha256", "index_sha256", "row_count")}
+    trace["inputs"].append(
+        {
+            **info,
+            "fields": node.mapping,
+            "scope_fields": node.scope_fields,
+            "header_row": table["metadata"].get("header_row"),
+            "structural_counts": table["metadata"].get("structural_counts", {}),
+            "column_positions": table["metadata"].get("column_positions", {}),
+            "selected_rows": [r["row"] for r in kept],
+            "excluded_rows": excluded,
+            "scope_evidence": metadata,
+            "metadata_applies": rejected is None,
+            "detail_key_exclusions": structural,
+        }
+    )
+    observed = not rejected and (bool(kept) or not scoped)
+    interval = dims.get("date")
+    periods = None
+    if interval and interval["mode"] == "interval":
+        periods = [(interval["start"], interval["end"])] if observed else []
+    return Population(kept, observed, periods)
+
+
+def _join_row(left, right, left_cols, right_cols, how):
+    if how in ("semi", "anti"):
+        return {**left}
+    values, blank, unavailable, refs = {}, [], {}, []
+    for row, columns in ((left, left_cols), (right, right_cols)):
+        if row is None:
+            values.update(dict.fromkeys(columns))
+            blank.extend(columns)
+        else:
+            values.update(row["values"])
+            blank.extend(row.get("outer_nulls", []))
+            unavailable.update(row["evidence"].get("unavailable_fields", {}))
+            refs.extend(row["refs"])
+    return {
+        "values": values,
+        "outer_nulls": blank,
+        "refs": refs,
+        "evidence": {"unavailable_fields": unavailable},
+    }
+
+
+def _joined(node, inputs, verify, trace, limit):
+    left, right = (p.rows for p in inputs)
+    demand(
+        all(p.observed for p in inputs),
+        "missing",
+        "A joined input has no observed records in the active scope",
+    )
+    spec = node.spec
+    how = spec["how"]
+    pairs = (reconstruct_pairs if verify else join_pairs)(left, right, spec, limit)
+    matched_left = {i for i, _ in pairs}
+    matched_right = {j for _, j in pairs}
+    unmatched_left = [i for i in range(len(left)) if i not in matched_left]
+    unmatched_right = [j for j in range(len(right)) if j not in matched_right]
+    trace["joins"].append(
+        {
+            "how": how,
+            "cardinality": spec["cardinality"],
+            "left_rows": [r["refs"] for r in left],
+            "right_rows": [r["refs"] for r in right],
+            "pairs": [list(pair) for pair in pairs],
+            "unmatched_left": unmatched_left,
+            "unmatched_right": unmatched_right,
+        }
+    )
+    if verify:
+        positions = []
+        matches = defaultdict(list)
+        for i, j in pairs:
+            matches[i].append(j)
+        for i in range(len(left)):
+            hits = matches.get(i, [])
+            if how == "anti" and not hits or how == "semi" and hits:
+                positions.append((i, None))
+            if how in ("inner", "left", "full"):
+                positions.extend((i, j) for j in hits)
+                if not hits and how != "inner":
+                    positions.append((i, None))
+        if how == "full":
+            positions.extend((None, j) for j in range(len(right)) if j not in matched_right)
+    elif how == "semi":
+        positions = [(i, None) for i in sorted(matched_left)]
+    elif how == "anti":
+        positions = [(i, None) for i in unmatched_left]
+    else:
+        positions = list(pairs)
+        if how in ("left", "full"):
+            positions.extend((i, None) for i in unmatched_left)
+            positions.sort(key=itemgetter(0))
+        if how == "full":
+            positions.extend((None, j) for j in unmatched_right)
+    demand(len(positions) <= limit, "resource_limit", "Joined result exceeds the configured row limit")
+    rows = [
+        _join_row(
+            None if i is None else left[i],
+            None if j is None else right[j],
+            node.children[0].columns,
+            node.children[1].columns,
+            how,
+        )
+        for i, j in positions
+    ]
+    return Population(rows, True)
+
+
+def select_relation(op, context, *, verify=False, requirement_refs=()):
+    root = compile_query(op, context["inventory"])
+    _check_detail_rules(root, context, requirement_refs)
+    exclusions = check_exclusions(op, context, root, verify=verify, requirement_refs=requirement_refs)
+    trace = {"inputs": [], "joins": [], "population_exclusions": exclusions}
+    files = {f["path"]: f for f in context["inventory"]["files"]}
+    checked = {}
+    limit = context.get("settings", {}).get("relation_max_rows", 1048576)
+    demand(type(limit) is int and limit > 0, "unsupported", "Invalid join row budget")
+
+    def visit(node):
+        if node.kind == "source":
+            return _source(node, op, context, verify, trace, files, checked)
+        inputs = [visit(child) for child in node.children]
+        if node.kind == "join":
+            for child in inputs:
+                require_interval_coverage(child.periods, context.get("scope", {}))
+            return _joined(node, inputs, verify, trace, limit)
+        combined = []
+        for child in inputs:
+            for row in child.rows:
+                for name, kind in node.spec.get("types", {}).items():
+                    value = row["values"][name]
+                    if value not in (None, ""):
+                        row["values"][name] = _typed(ev.require_value(row, name), kind)
+                combined.append(row)
+        periods = None
+        known_windows = [p.periods for p in inputs if p.observed and p.periods is not None]
+        if known_windows:
+            periods = [pair for window in known_windows for pair in window]
+        return Population(combined, any(p.observed for p in inputs), periods)
+
+    population = visit(root)
+    demand(
+        population.observed, "missing", "No source records establish the active company, branch and period"
+    )
+    require_interval_coverage(population.periods, context.get("scope", {}))
+    demand(
+        set(op.get("constants", {})).isdisjoint(root.columns),
+        "ambiguous",
+        "Projection constants cannot replace source fields",
+    )
+    # Keep compound row identities throughout predicate evaluation and duplicate reconciliation.
+    for row in population.rows:
+        row["row"] = row["refs"]
+    selector = ev.reconstruct_selection if verify else ev.choose
+    clauses = ev.predicates(op, {}, independent=verify, bound_scope=context.get("scope", {}))
+    selected, excluded = selector(population.rows, clauses, op)
+    return selected, {
+        **trace,
+        "inventory_sha256": context["inventory"]["sha256"],
+        "operation": op,
+        "scope": context.get("scope", {}),
+        "source_count": sum(i["row_count"] for i in trace["inputs"]),
+        "relation_count": len(population.rows),
+        "selected_count": len(selected),
+        "matching_records": len(selected),
+        "selected_rows": [row["row"] for row in selected],
+        "excluded_rows": excluded,
+    }

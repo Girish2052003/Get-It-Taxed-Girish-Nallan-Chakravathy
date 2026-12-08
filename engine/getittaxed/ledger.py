@@ -35,9 +35,34 @@ class Ledger:
                     seq INTEGER PRIMARY KEY, ts REAL NOT NULL, run TEXT NOT NULL,
                     branch TEXT NOT NULL, task_id TEXT, kind TEXT NOT NULL, data TEXT NOT NULL);
                 CREATE INDEX IF NOT EXISTS audit_events_run ON audit_events(run,branch,seq);
-                CREATE TRIGGER IF NOT EXISTS immutable_verified_receipt
-                    BEFORE UPDATE ON audit_tasks WHEN OLD.state = 'verified'
+                CREATE TABLE IF NOT EXISTS audit_receipts(
+                    run TEXT, branch TEXT, logical TEXT, attempt INTEGER,
+                    receipt TEXT NOT NULL, PRIMARY KEY(run,branch,logical,attempt));
+                CREATE TABLE IF NOT EXISTS audit_revocation_permits(
+                    run TEXT, branch TEXT, logical TEXT, attempt INTEGER,
+                    PRIMARY KEY(run,branch,logical,attempt));
+                CREATE TABLE IF NOT EXISTS audit_publication(
+                    run TEXT, branch TEXT, attempts INTEGER NOT NULL DEFAULT 0 CHECK(attempts BETWEEN 0 AND 4),
+                    state TEXT NOT NULL, reason TEXT, receipt TEXT, PRIMARY KEY(run,branch));
+                CREATE TABLE IF NOT EXISTS audit_publication_receipts(
+                    run TEXT, branch TEXT, attempt INTEGER, receipt TEXT NOT NULL, PRIMARY KEY(run,branch,attempt));
+                CREATE TRIGGER IF NOT EXISTS immutable_publication_history
+                    BEFORE UPDATE ON audit_publication_receipts BEGIN SELECT RAISE(ABORT,'publication history is immutable'); END;
+                CREATE TRIGGER IF NOT EXISTS permanent_publication_history
+                    BEFORE DELETE ON audit_publication_receipts BEGIN SELECT RAISE(ABORT,'publication history is immutable'); END;
+                INSERT OR IGNORE INTO audit_receipts
+                    SELECT run,branch,logical,attempts,receipt FROM audit_tasks WHERE state='verified';
+                DROP TRIGGER IF EXISTS immutable_verified_receipt;
+                CREATE TRIGGER immutable_verified_receipt
+                    BEFORE UPDATE ON audit_tasks WHEN OLD.state = 'verified' AND NOT (
+                        NEW.state = 'failed' AND NEW.receipt = OLD.receipt AND NEW.attempts = OLD.attempts
+                        AND EXISTS(SELECT 1 FROM audit_revocation_permits p WHERE p.run=OLD.run
+                            AND p.branch=OLD.branch AND p.logical=OLD.logical AND p.attempt=OLD.attempts))
                     BEGIN SELECT RAISE(ABORT,'verified receipt is immutable'); END;
+                CREATE TRIGGER IF NOT EXISTS immutable_receipt_history
+                    BEFORE UPDATE ON audit_receipts BEGIN SELECT RAISE(ABORT,'receipt history is immutable'); END;
+                CREATE TRIGGER IF NOT EXISTS permanent_receipt_history
+                    BEFORE DELETE ON audit_receipts BEGIN SELECT RAISE(ABORT,'receipt history is immutable'); END;
             """)
 
     @contextmanager
@@ -147,9 +172,63 @@ class Ledger:
                 data["evidence"] = evidence
             self._event(db, run, branch, row[0], "attempt.verified" if passed else "attempt.failed", data)
             if passed:
+                db.execute("INSERT INTO audit_receipts VALUES(?,?,?,?,?)", (run, branch, logical, attempt, receipt))
                 self._event(db, run, branch, row[0], "evidence.verified",
                             {"attempt": attempt, "evidence_sha256": hashlib.sha256(canonical(result["evidence"]).encode()).hexdigest(),
                              "checks": verification["checks"]})
+
+    def reject_publication(self, run, branch, failures):
+        """Revoke acceptance, never rewrite evidence or reset a logical budget.
+
+        The final gate supplies task-specific failures, including descendants.
+        Old signed-off receipts remain in immutable history for investigation.
+        """
+        changed = []
+        with self._transaction() as db:
+            for failure in failures:
+                row = db.execute("SELECT * FROM audit_tasks WHERE run=? AND branch=? AND task_id=? AND state='verified'",
+                                 (run, branch, failure["task_id"])).fetchone()
+                if row is None:
+                    continue
+                key = (run, branch, row["logical"], row["attempts"])
+                db.execute("INSERT INTO audit_revocation_permits VALUES(?,?,?,?)", key)
+                db.execute("UPDATE audit_tasks SET state='failed',category=?,reason=? WHERE run=? AND branch=? AND logical=?",
+                           (failure["category"], failure["reason"], run, branch, row["logical"]))
+                db.execute("DELETE FROM audit_revocation_permits WHERE run=? AND branch=? AND logical=? AND attempt=?", key)
+                self._event(db, run, branch, row["task_id"], "acceptance.revoked", {**failure, "attempt": row["attempts"]})
+                changed.append(row["task_id"])
+        return changed
+
+    def publication_state(self, run, branch):
+        with self._connection() as db:
+            row = db.execute("SELECT * FROM audit_publication WHERE run=? AND branch=?", (run, branch)).fetchone()
+            return dict(row) if row else {"attempts": 0, "state": "pending"}
+
+    def claim_publication(self, run, branch, limit=4):
+        with self._transaction() as db:
+            db.execute("INSERT OR IGNORE INTO audit_publication(run,branch,state) VALUES(?,?,'pending')", (run,branch))
+            row = db.execute("UPDATE audit_publication SET attempts=attempts+1,state='running' WHERE run=? AND branch=? AND attempts<? AND state!='verified' RETURNING attempts",
+                             (run, branch, min(4,limit))).fetchone()
+            if row is None:
+                raise LedgerError("Publication attempt budget is exhausted or already verified.")
+            self._event(db,run,branch,None,"publication.started",{"attempt":row[0]})
+            return row[0]
+
+    def reopen_publication(self, run, branch, content_sha256):
+        """New verified output content may be published, without resetting budget."""
+        with self._transaction() as db:
+            db.execute("UPDATE audit_publication SET state='pending' WHERE run=? AND branch=? AND state='verified'", (run,branch))
+            self._event(db,run,branch,None,"publication.revised",{"content_sha256":content_sha256})
+
+    def complete_publication(self, run, branch, attempt, *, receipt=None, reason=None):
+        with self._transaction() as db:
+            row = db.execute("UPDATE audit_publication SET state=?,reason=?,receipt=? WHERE run=? AND branch=? AND attempts=? AND state='running' RETURNING attempts",
+                             ("verified" if receipt else "failed", reason, canonical(receipt) if receipt else None,run,branch,attempt)).fetchone()
+            if row is None:
+                raise LedgerError("Publication attempt is not active.")
+            if receipt:
+                db.execute("INSERT INTO audit_publication_receipts VALUES(?,?,?,?)",(run,branch,attempt,canonical(receipt)))
+            self._event(db,run,branch,None,"publication.verified" if receipt else "publication.failed",{"attempt":attempt,"reason":reason})
 
     def finish(self, run, branch, status, issues):
         with self._transaction() as db:

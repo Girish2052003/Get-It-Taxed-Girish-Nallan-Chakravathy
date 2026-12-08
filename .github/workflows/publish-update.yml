@@ -1,0 +1,127 @@
+name: Publish authenticated update feed
+on:
+  push:
+    branches: [main]
+    paths: ['publisher/**']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: publish-stable-update
+  cancel-in-progress: false
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r engine/requirements.txt
+      - name: Validate signed release identity
+        id: release
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json, os, sys
+          from pathlib import Path
+          sys.path.insert(0, 'engine')
+          from getittaxed.updates import verify_signature, version_tuple
+          current = json.loads(Path('publisher/current.json').read_text())
+          version = current['version']
+          version_tuple(version)
+          metadata = Path('publisher') / ('v' + version)
+          feed = json.loads((metadata / 'feed.json').read_text())
+          key = Path('engine/getittaxed/release-public-key.txt').read_text().strip()
+          verify_signature(feed['release'], feed['signature'], key)
+          expected = f'https://github.com/{os.environ["GITHUB_REPOSITORY"]}/releases/download/v{version}/GetItTaxed-{version}.gitu'
+          assert feed['release']['version'] == version and feed['release']['download_url'] == expected
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
+              f.write('version=' + version + '\n')
+          PY
+      - name: Download tested immutable portable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ steps.release.outputs.version }}
+        run: gh release download "v$VERSION" --pattern "GetItTaxed-$VERSION-Windows-x64.zip" --dir tested
+      - name: Reconstruct and verify signed update
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: python scripts/rebuild_update.py "tested/GetItTaxed-$VERSION-Windows-x64.zip" "publisher/v$VERSION" "tested/GetItTaxed-$VERSION.gitu" --public-key engine/getittaxed/release-public-key.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: authenticated-update
+          path: tested/*.gitu
+          compression-level: 0
+  upgrade:
+    needs: prepare
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r engine/requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: authenticated-update
+          path: tested
+      - name: Fetch original published portable release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release download v0.1.0 --pattern GetItTaxed-0.1.0-Windows-x64.zip --dir tested
+      - name: Test real previous-version upgrade and rollback
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: python scripts/verify_previous_upgrade.py tested/GetItTaxed-0.1.0-Windows-x64.zip "tested/GetItTaxed-$env:VERSION.gitu" previous-installation tested/previous-upgrade-validation.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: previous-version-upgrade-evidence
+          path: tested/previous-upgrade-validation.json
+          if-no-files-found: warn
+  publish:
+    needs: [prepare, upgrade]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: authenticated-update
+          path: tested
+      - uses: actions/download-artifact@v4
+        with:
+          name: previous-version-upgrade-evidence
+          path: tested
+      - name: Publish update asset without replacing different bytes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          if gh release download "v$VERSION" --pattern "GetItTaxed-$VERSION.gitu" --dir existing; then
+            cmp "existing/GetItTaxed-$VERSION.gitu" "tested/GetItTaxed-$VERSION.gitu"
+          else
+            gh release upload "v$VERSION" "tested/GetItTaxed-$VERSION.gitu"
+          fi
+          if ! gh release download "v$VERSION" --pattern previous-upgrade-validation.json --dir previous-evidence; then
+            gh release upload "v$VERSION" tested/previous-upgrade-validation.json
+          fi
+      - name: Activate feed after published asset verification
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          mkdir -p updates
+          cp "publisher/v$VERSION/feed.json" updates/stable.json
+          git config user.name 'Get It Taxed release publisher'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add updates/stable.json
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m "Publish signed stable update $VERSION"
+          git push origin HEAD:main

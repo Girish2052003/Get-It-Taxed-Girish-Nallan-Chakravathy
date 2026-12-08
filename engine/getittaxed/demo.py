@@ -8,6 +8,7 @@ from openpyxl.styles import Font, PatternFill
 
 from .config import atomic_json
 from .workbooks import inspect_template
+from .requirements import make_manifest
 
 
 def create_demo(directory):
@@ -89,6 +90,18 @@ def create_demo(directory):
             cells.append(entry)
     plan = {"version": 1, "template_sha256": inspected["sha256"], "scope": {"company": "Example Trading", "aliases": [], "branches": [],
             "period_start": "2026-04-01", "period_end": "2026-06-30", "metadata": {}}, "cells": cells, "tasks": tasks, "issues": []}
+    # This fixture's acceptance requirements are authored independently of its
+    # task generation. They are never used to interpret customer workbooks.
+    descriptions = [("Selected transactions", "A3", "table", "A1"),
+                    ("Summary", "B1", "count", "A1"), ("Summary", "B2", "sum", "A2"),
+                    ("Summary", "B4", "observation", "A4")]
+    requirements = []
+    for sheet, target, metric, cited in descriptions:
+        refs = [*requirement, {"sheet": sheet, "cell": cited, "text": workbook[sheet][cited].value}]
+        requirements.append({"sheet": sheet, "target": target, "metric": metric, "refs": refs,
+                             "description": workbook[sheet][cited].value})
+        next(t for t in tasks if t["sheet"] == sheet and t["target"] == target)["requirement_refs"] = refs
+    plan["requirement_manifest"] = make_manifest(inspected, requirements)
     plan_path = root / "example-plan.json"
     atomic_json(plan_path, plan)
     atomic_json(root / "expected-results.json", {"East": {"count": "2", "amount": "300.30", "mean": "150.15"},

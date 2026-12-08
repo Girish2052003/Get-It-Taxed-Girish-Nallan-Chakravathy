@@ -10,6 +10,7 @@ from openpyxl.worksheet.datavalidation import DataValidation
 from getittaxed.demo import create_demo
 from getittaxed.service import Application
 from getittaxed.workbooks import inspect_template
+from getittaxed.requirements import make_manifest
 
 
 class ValidationGateTests(unittest.TestCase):
@@ -23,10 +24,11 @@ class ValidationGateTests(unittest.TestCase):
         book.close()
         plan = json.loads(Path(paths['plan_path']).read_text())
         plan['template_sha256'] = inspect_template(paths['template_path'])['sha256']
+        plan['requirement_manifest'] = make_manifest(inspect_template(paths['template_path']), plan['requirement_manifest']['requirements'])
         Path(paths['plan_path']).write_text(json.dumps(plan))
         app = Application(root / 'state')
         try:
-            run_id = app.start(paths)['run_id']
+            run_id = app.start(paths, authored_requirements=plan['requirement_manifest'])['run_id']
             deadline = time.monotonic() + 40
             while run_id in app.active and time.monotonic() < deadline:
                 time.sleep(.05)

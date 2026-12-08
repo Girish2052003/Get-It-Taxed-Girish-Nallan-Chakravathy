@@ -20,6 +20,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Stable Windows launcher compilation failed' }
 
 dotnet publish (Join-Path $root 'desktop/GetItTaxed.Desktop/GetItTaxed.Desktop.csproj') -c Release -r win-x64 --self-contained true -o $app -p:Version=$Version
 if ($LASTEXITCODE -ne 0) { throw 'Desktop publish failed' }
+& (Join-Path $PSScriptRoot 'sign-authenticode.ps1') -Files @($launcher, (Join-Path $app 'GetItTaxed.Desktop.exe'))
 
 $pythonZip = Join-Path $out 'python-3.12.10-embed-amd64.zip'
 if (-not (Test-Path $pythonZip)) {
@@ -69,6 +70,7 @@ if (-not $SkipInstaller) {
     & $iscc "/DAppVersion=$Version" "/DSourceDir=$app" "/DOutputDir=$out" (Join-Path $PSScriptRoot 'installer.iss')
     if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed' }
     $setup = Join-Path $out "GetItTaxed-$Version-Setup.exe"
+    & (Join-Path $PSScriptRoot 'sign-authenticode.ps1') -Files @($setup)
     $installDir = Join-Path $out 'install-smoke'
     $installed = Start-Process -FilePath $setup -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=`"$installDir`"") -PassThru -Wait
     if ($installed.ExitCode -ne 0) { throw 'Clean-user installer failed' }

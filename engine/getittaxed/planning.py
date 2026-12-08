@@ -2,19 +2,39 @@
 from __future__ import annotations
 
 import copy
-import hashlib
 import json
 import re
-from decimal import Decimal, InvalidOperation
+from decimal import InvalidOperation
 from pathlib import Path
 
 from openpyxl.formula.tokenizer import Tokenizer
-from openpyxl.utils.cell import range_boundaries, get_column_letter
+from openpyxl.utils.cell import get_column_letter, range_boundaries
 
+from .calendar_math import parse_period
 from .config import atomic_json
-from .contracts import PlanError, validate_plan
+from .contracts import (
+    PlanError,
+    fingerprint,
+    graph_issues,
+    query_is_tabular,
+    query_output_width,
+    validate_plan,
+)
+from .planning_context import (
+    PAGE_BYTES,
+    REQUEST_BYTES,
+    PlanningDocuments,
+    pack,
+    wire_size,
+)
 from .providers import ProviderError, ProviderUnavailable
-from .sources import iter_records
+from .requirements import (
+    check_mappings,
+    evidence_index,
+    grounded_refs,
+    make_manifest,
+    validate_requirement_mapping,
+)
 
 SCOPE_SCHEMA = {"type": "object", "required": ["scope", "issues"], "properties": {
     "scope": {"type": "object"}, "issues": {"type": "array", "items": {"type": "object"}}}, "additionalProperties": False}
@@ -34,39 +54,25 @@ Every scoped number requires deterministic retrieval/calculation and an evidence
 Only use explicitly visible table and field identifiers. Clarify ambiguity through issues, never best guesses disguised as verified values.
 """
 
-PLAN_LANGUAGE = """Produce cells, tasks, issues. Each classified cell has sheet, cell (A1 or a range), kind (static, blank, output, formula, observation, unresolved), reason, and optional task_id.
-Classify every supplied stored cell and every requested empty output position. Use ranges to classify contiguous formatting/blank areas. Never mark a requested output static/blank to avoid work.
-Each task has id exactly SheetName!TargetCell, sheet, target, kind, depends_on (task IDs), operation, requirement_refs [{sheet,cell,text}]. For forward references use SheetName!TargetCell even when that sheet is planned later.
-kind equals operation.type; allowed types: aggregate, table, lookup, expression, observation, unresolved.
-Queries: table_id; filters [{field,op:eq|ne|gt|ge|lt|le|in|contains,value}]; scope_fields {company:column,branch:column,date:column} bind all active audit dimensions. Dates ISO, monetary quantities decimal strings.
-aggregate: aggregate sum|count|min|max|average and field (count may omit). table: columns [{heading,field,value_type:decimal|text}] or [{heading,expression}], optional include_headers false; preserve existing headings by targeting the first data row. Monetary and numeric data columns require value_type decimal; identifiers stay text. lookup: field; must select exactly one record.
-Grouped aggregate publication is unsupported in this release: do not propose group_by; report that requirement as an explicit unsupported issue. deduplicate defaults false; use true only if template explicitly authorizes exact record deduplication.
-expression: expression restricted arithmetic + variables {name:upstream_task_id}; no code. For a table-produced cell use {name:{task:id,sheet:name,cell:A1}}.
-Supported functions SUM, MIN, MAX, ABS, ROUND, IF. Numeric literals must originate from cited template instructions. Financial rounding {places,mode:half_even|half_up|down} only when specified or clearly required; record its justification.
-observation: text containing {variable} placeholders and variables mapping verified task IDs. Never embed calculated values as fixed numbers. Explicit human-authored text can be retained.
-unresolved: reason and category. Unsupported formula functions remain preserved and unresolved.
-Explain each operation with requirement_refs pointing at actual source template cells; dependencies must match all variables.
-AI never writes report values directly. It proposes this checked contract. Columns, filters and thresholds follow exact current wording (> is different from >=).
+PLAN_LANGUAGE = """Return cells,tasks,issues arrays. Produce all inventory requirements assigned to this page.
+A cell has sheet,cell,kind (output|observation|formula|unresolved),reason,task_id. Classify additional table footprints/tails; preserved cells and original formulas are handled locally.
+A task has id Sheet!A1,sheet,target,kind,depends_on,operation,requirement_refs [{sheet,cell,text}]. Cite every original requirement plus any numeric thresholds; retain cross-sheet citations. Worksheet-level notes without a cell use {sheet,instruction_id,text}. A reference can omit text when unambiguous. To cite all entries of a requirement, add requirement_ids:[id] and requirement_refs:[] plus any extra refs. When a requirement is paged, read its entire document before declaring a task. Return an explicit unresolved task with category and reason for insufficient evidence.
+kind equals operation.type: aggregate,table,lookup,expression,observation,unresolved. Queries specify exactly one table_id OR relation. Relations: {type:family,family_id,fields?,scope_fields?}, {type:source,table_id,fields?,scope_fields?}, {type:union,inputs:[relations],types?}, {type:join,left,right,how:inner|left|full|semi|anti,on:[{left,right,type:text|decimal|date|exact}],cardinality:one_to_one|one_to_many|many_to_one|many_to_many}. fields maps logical->physical. For a different source dataset a population_exclusions entry binds table_id or family_id, reason:'different_dataset', requirement:{sheet,cell,text}, selected:{table_id,kind,value}, candidate:{kind,value}. kind identifies an actual header, preamble, sheet or native_name. Show contrasting source labels and the original template request; read table details. Never infer exclusion from filename resemblance. Reconcile all applicable partitions; use full family for repeated exports.
+Leaf scope_fields maps company,branch,date to columns; alternatively leaf scope_evidence binds a dimension to {kind:preamble,row,column} (1-based) or {kind:path_component,index} (0-based relative to source root). Literal prefix/suffix trimming and documented alias identity allowed. Date metadata includes mode:interval|as_of_start|as_of_end|as_of. Never bind a dimension twice or infer a scope value from unrelated text. A source/family leaf can classify explicitly excluded ambiguous structural rows with detail_key:{fields:[logical identifiers],exclude_roles:[ambiguous_summary|ambiguous_section|ambiguous_header],requirement:{sheet,cell,text}}. Cite actual template wording for those identifiers; only rows with all such identifiers blank and matching a named structural role may be excluded. filters [{field,op:eq|ne|gt|ge|lt|le|in|contains,value,value_type?}]; calendar bounds {base:period_start|period_end,months:integer,end_of_month?:boolean}. Aggregate sum|count|min|max|average; field required except count. group_by:[fields], optional measures:[{heading,aggregate,field?}],having:[{field:$aggregate|groupfield,op,value}]; deduplicate_by only when explicitly required. Table columns [{heading,field|expression,value_type:text|decimal}], include_headers false under existing headings. Lookup requires field and one matching record.
+Expression uses restricted arithmetic/functions; variables map names to declared task IDs or {task,sheet,cell}. Observation text may contain {variables} from verified tasks only. No fixed financial values. Optional rounding {places,mode:half_even|half_up|down} must be justified.
 """
+INVENTORY_LANGUAGE = """Blindly inventory every requested output and all scope declarations in the supplied workbook pages before any operations are proposed. A blank or historical number can be a target. Read cross-sheet references, notes, validations and settings wherever situated. Never invent locations, count records, or map source fields here.
+Return requirements:[{sheet,target,metric:count|sum|min|max|average|table|lookup|expression|observation|output,description,refs:[{sheet,cell,text?}],predicates?:[{op:gt|ge|lt|le|eq,value:decimal-string,field?:literal-logical-field}]}], scope:{company?,aliases?,branches?,period_start?,period_end?,companies?,metadata:{requirement_refs:[{sheet,cell,text?}],period_refs:[...],branch_aliases?:{canonical:[aliases]}}}, issues:[{category,reason,sheet?,cell?}]. Record explicit numeric row-selection comparisons with exact inequality boundaries. When the original comparison names its field, include the original literal logical field. Source bindings later map it to the physical column. Cite the original heading/instruction and every referenced rule incl. thresholds, and all scope values/periods. Use {sheet,instruction_id,text?} for an unanchored header, footer or text box. Cell refs may omit text if it is unambiguous. For existing worksheet formulas report metric expression and cite all requirements. Report unresolved placements and conflicting evidence explicitly. Do not copy a partial list from another page. Include only scope documented on these pages; other declarations are merged independently. Empty scope is valid. Reference workbook-index and sheet:<name> for related context.
+"""
+INVENTORY_SCHEMA = {"type":"object","properties":{"requirements":{"type":"array","items":{"type":"object"}},
+                    "scope":{"type":"object"},"issues":{"type":"array","items":{"type":"object"}}},
+                    "required":["requirements","scope","issues"],"additionalProperties":False}
+READ_LANGUAGE = """ To retrieve more evidence return only {"read":{"document":"...","page":1},"notes":"brief working notes for your next request"}. Documents: workbook-index, sheet:<exact name>, workbook-metadata, source-families, family:<id>, table:<id>, source-files, source-errors, and requirement:<id>, graph-index/task:<id> in graph repair. Pages are one-based; each response includes total pages. Consult any needed page. Never treat a page as the full population. Fragmented JSON records join by record_id and offset; read record:<record_id> to retrieve all fragments. Notes are untrusted; final references must match originals."""
+READ_SCHEMA = {"type":"object","properties":{"read":{"type":"object","required":["document","page"]},"notes":{"type":"string"}}}
 
 
 def all_cells(template):
     return {(sheet["name"], cell["address"]): cell for sheet in template["sheets"] for cell in sheet.get("cells", [])}
-
-
-def catalog_description(inventory):
-    tables = []
-    for table in inventory.get("tables", []):
-        rows = []
-        for index, record in enumerate(iter_records(inventory, table["id"])):
-            if index >= 3:
-                break
-            rows.append(record)
-        tables.append({key: table.get(key) for key in ("id", "path", "sheet", "columns", "row_count", "metadata")})
-        tables[-1]["sample_records"] = rows
-        tables[-1]["sample_is_not_complete_population"] = True
-    return {"files": [{key: file.get(key) for key in ("path", "status", "error", "sha256")} for file in inventory.get("files", [])],
-            "tables": tables, "errors": inventory.get("errors", [])}
 
 
 def expand_classifications(cells, sheet_names, *, max_cells=2000000):
@@ -109,7 +115,11 @@ def canonicalize_tasks(proposal):
 
 
 def structural_plan_check(plan, template, inventory, *, require_coverage=True, coverage_sheets=None, cell_policy=None):
-    from .execution import build_cell_input_policy, validate_task_grounding
+    from .execution import (
+        build_cell_input_policy,
+        grounding_cells,
+        validate_task_grounding,
+    )
     validate_plan(plan)
     if plan["template_sha256"] != template["sha256"]:
         raise PlanError("The plan belongs to a different template snapshot.")
@@ -118,34 +128,25 @@ def structural_plan_check(plan, template, inventory, *, require_coverage=True, c
         cell_policy = build_cell_input_policy(plan, template)
     sheets = {sheet["name"] for sheet in template["sheets"]}
     tasks = {task["id"]: task for task in plan["tasks"]}
-    tables = {table["id"]: table for table in inventory["tables"]}
+    evidence = evidence_index(template)
+    grounding = grounding_cells(template)
     for task in plan["tasks"]:
         if task["sheet"] not in sheets:
             raise PlanError("Task target worksheet does not exist.")
         operation = task["operation"]
         if task["kind"] in {"aggregate", "table", "lookup"}:
-            if operation.get("table_id") not in tables:
-                raise PlanError("A source table mapping does not exist in this run's inventory.")
-            fields = set(tables[operation["table_id"]]["columns"])
-            used = [f["field"] for f in operation.get("filters", [])] + list(operation.get("scope_fields", {}).values())
-            if operation.get("field"):
-                used.append(operation["field"])
-            used.extend(c["field"] for c in operation.get("columns", []) if c.get("field"))
-            if any(field not in fields for field in used):
-                raise PlanError("A mapped source column is absent. Mapping must be repaired, not treated as missing records.")
+            from .relations import validate_query_schema
+            validate_query_schema(operation, inventory)
         if task["kind"] != "unresolved" and not task.get("requirement_refs"):
             raise PlanError("Every executable task must cite a template requirement.")
-        for reference in task["requirement_refs"]:
-            source = original.get((reference["sheet"], reference["cell"]))
-            actual = source.get("formula") if source and source.get("formula") else source.get("value") if source else None
-            if not source or ("" if actual is None else str(actual)) != reference["text"]:
-                raise PlanError("A task cited a requirement that does not match the actual template.")
+        if task["requirement_refs"]:
+            grounded_refs(task["requirement_refs"], evidence)
         for mapping in operation.get("variables", {}).values():
             source_id = mapping.get("task") if isinstance(mapping, dict) else mapping
             if source_id not in task["depends_on"]:
                 raise PlanError("Every computed variable must have a declared dependency.")
         try:
-            validate_task_grounding(task, template_cells=original, cell_policy=cell_policy)
+            validate_task_grounding(task, template_cells=grounding, cell_policy=cell_policy)
         except ValueError as exc:
             raise PlanError(str(exc)) from exc
     covered = {(cell["sheet"], cell["cell"]): cell for cell in plan["cells"]}
@@ -182,90 +183,441 @@ class TemplatePlanner:
         self.state_path = self.run_dir / "planning-checkpoints.json"
         self.state = json.loads(self.state_path.read_text()) if self.state_path.exists() else {}
 
-    def _checked_request(self, identity, system, data, schema, checker=None):
-        fingerprint = hashlib.sha256(json.dumps(data, sort_keys=True, default=str).encode()).hexdigest()
-        state = self.state.setdefault(identity, {"attempts": 0, "fingerprint": fingerprint})
-        if state["fingerprint"] != fingerprint:
+    def _ask(self, role, system, data, schema, state):
+        from .providers import _validate_shape
+        # The gateway supports an object schema subset. Enforce the selected branch
+        # again locally for all providers, including adapters without JSON Schema.
+        wire_schema = {"type": "object", "properties": {**schema["properties"], **READ_SCHEMA["properties"]},
+                       "anyOf": [{"required": schema["required"]}, {"required": ["read"]}], "additionalProperties": False}
+        cursor = state.setdefault(role + "_retrieval", {})
+        payload = data.get("input", data.get("requirements_and_evidence", {}))
+        documents = [r["document"] for r in payload.get("requirements", []) if "document" in r]
+        if payload.get("scope", {}).get("document") == "audit-scope":
+            documents.append("audit-scope")
+        documents.extend(d["task"] for d in payload.get("defects", []))
+        required = [(doc, n) for doc in dict.fromkeys(documents) for n in range(1,len(self.documents.docs[doc])+1)]
+        delivered = {tuple(p) for p in cursor.get("delivered", [])}
+        while True:
+            _cancelled(self.cancel)
+            body = dict(data)
+            pending = [p for p in required if p not in delivered]
+            if not cursor.get("read") and pending:
+                cursor["read"] = {"document":pending[0][0], "page":pending[0][1]}
+            current = cursor.get("read")
+            if current:
+                body["retrieved"] = self.documents.read(current["document"], current["page"])
+                body["working_notes"] = cursor.get("notes", "")
+            if pending:
+                body["required_pages_remaining"] = len(pending)
+            prompt = SECURITY + system + READ_LANGUAGE
+            schema_bytes = wire_size(wire_schema) + 70
+            if len(prompt.encode("utf-8")) + wire_size(body) + schema_bytes > REQUEST_BYTES:
+                raise PlanError("This planning request exceeds the explicit per-request context limit.")
+            result = self.gateway.request_json(role, prompt, body, wire_schema)
+            if current:
+                delivered.add((current["document"],current["page"]))
+                cursor["delivered"] = sorted(delivered)
+            if "read" not in result:
+                _validate_shape(result, schema)
+                if any(p not in delivered for p in required):
+                    cursor.pop("read", None)
+                    atomic_json(self.state_path, self.state)
+                    continue
+                return result
+            _validate_shape(result, {**READ_SCHEMA, "required": ["read"], "additionalProperties": False})
+            read = result["read"]
+            self.documents.read(read.get("document"), read.get("page"))
+            notes = result.get("notes", "")
+            if read == current and notes == cursor.get("notes", ""):
+                raise PlanError("Repeated retrieval of the same planning page without a decision.")
+            if wire_size(notes) > PAGE_BYTES // 2:
+                raise PlanError("Retrieval working notes exceed their byte budget.")
+            cursor.update(read=read, notes=notes)
+            atomic_json(self.state_path, self.state)
+
+    def _checked_request(self, identity, system, data, schema, checker=None, *, max_attempts=4):
+        digest = fingerprint([self.input_identity, system, data, schema])
+        state = self.state.setdefault(identity, {"attempts": 0, "fingerprint": digest})
+        if state["fingerprint"] != digest:
             raise PlanError("Planning inputs changed during this run. Start a new run.")
         if state.get("accepted"):
-            return state["value"]
-        while state["attempts"] < 4 or state.get("in_flight"):
+            return copy.deepcopy(state["value"])
+        while state["attempts"] < max_attempts or state.get("in_flight"):
             _cancelled(self.cancel)
-            # A transport interruption resumes the same semantic attempt. The
-            # request/token ledger still counts every actual outbound request.
             if not state.get("in_flight"):
                 state["attempts"] += 1
                 state["in_flight"] = True
             atomic_json(self.state_path, self.state)
-            self.emit({"message": f"Interpreting {identity} (execution {state['attempts']} of at most 4)", "completed": 0, "total": 0})
+            self.emit({"message": f"Interpreting {identity} (attempt {state['attempts']} of {max_attempts})", "completed": 0, "total": 0})
             try:
                 payload = {"input": data, "previous_failure": state.get("failure"), "attempt": state["attempts"]}
                 proposal = state.get("proposal")
                 if proposal is None:
-                    proposal = self.gateway.request_json("planner", SECURITY + system, payload, schema)
+                    proposal = self._ask("planner", system, payload, schema, state)
                     _cancelled(self.cancel)
                     if checker:
-                        checker(proposal)
+                        if data.get("phase") == "plan":
+                            state["last_candidate"] = proposal
+                        checker(copy.deepcopy(proposal))
+                    state.pop("last_candidate", None)
                     state["proposal"] = proposal
                     atomic_json(self.state_path, self.state)
-                review = self.gateway.request_json("verifier", SECURITY + "Independently assess the proposal against the original requirements and evidence. "
-                     "A valid format or model agreement is not sufficient. Reject invented requirements, skipped outputs, unsupported joins, wrong periods, duplicate rules, company/branch mixing, or threshold changes. "
-                     "Report exact discrepancies. Existing static headings must not become data outputs. Return accepted only if the proposal is defensible within the supplied evidence.",
-                     {"requirements_and_evidence": data, "proposal": proposal, "contract": system}, REVIEW_SCHEMA)
+                review = self._ask("verifier", "Independently verify the original evidence against this proposal. Reject missing or changed requirements, scope, constants or dependencies. Use local document pages to verify any citation and population mapping. Return accepted and issues.",
+                                   {"requirements_and_evidence": data, "proposal": proposal, "contract": system}, REVIEW_SCHEMA, state)
                 _cancelled(self.cancel)
                 if not review["accepted"] or review["issues"]:
-                    raise PlanError("Independent semantic review: " + json.dumps(review["issues"], ensure_ascii=False))
-                state.update({"accepted": True, "value": proposal, "in_flight": False})
+                    raise PlanError("Independent review rejected the proposal: " + json.dumps(review["issues"], ensure_ascii=False))
+                state.pop("proposal", None)
+                state.update(accepted=True, value=proposal, in_flight=False)
                 atomic_json(self.state_path, self.state)
-                return proposal
+                return copy.deepcopy(proposal)
             except (ProviderUnavailable, ConfigurationError) as exc:
                 state["waiting_reason"] = str(exc)
                 atomic_json(self.state_path, self.state)
                 raise PlanningPaused(str(exc)) from exc
-            except (ProviderError, PlanError, ValueError) as exc:
-                state["failure"] = str(exc)
-                state["in_flight"] = False
-                state.pop("proposal", None)
+            except (ProviderError, ValueError, TypeError, KeyError) as exc:
+                state.update(failure=str(exc)[:2000], in_flight=False)
+                for k in ("proposal", "planner_retrieval", "verifier_retrieval"):
+                    state.pop(k, None)
                 atomic_json(self.state_path, self.state)
-        raise PlanError(f"{identity} remains unresolved after three repairs: {state.get('failure', 'unknown failure')}")
+        raise PlanError(f"{identity} remains unresolved after {max_attempts} attempts: {state.get('failure', 'unknown failure')}")
+
+    def _prepare(self, template, inventory):
+        self.documents = PlanningDocuments(template, inventory)
+        self.evidence = evidence_index(template)
+        self.input_identity = [template["sha256"], inventory.get("sha256") or fingerprint(inventory)]
+
+    def inventory_requirements(self, template):
+        """Read all workbook pages before proposing any executable task."""
+        if not hasattr(self, "documents") or self.input_identity[0] != template["sha256"]:
+            self._prepare(template, {})
+        declarations, issues, scopes = [], [], []
+        for i, batch in enumerate(self.documents.workbook_pages(), 1):
+            data = {"phase": "inventory", "workbook": batch, "sheet_index": self.documents.directory("workbook-index")}
+            def check(proposal):
+                make_manifest(template, proposal["requirements"], issues=proposal["issues"])
+                for issue in proposal["issues"]:
+                    if not issue.get("reason"):
+                        raise PlanError("An inventory issue needs an explanation.")
+                normalize_scope(proposal["scope"], self.evidence)
+
+            result = self._checked_request(f"inventory:page:{i}", INVENTORY_LANGUAGE, data, INVENTORY_SCHEMA, check)
+            declarations.extend(result["requirements"])
+            issues.extend(result["issues"])
+            scopes.append(normalize_scope(result["scope"], self.evidence))
+        scope, conflicts = merge_scopes(scopes)
+        issues.extend(conflicts)
+        manifest = make_manifest(template, declarations, issues=issues)
+        atomic_json(self.run_dir / "requirement-manifest.json", manifest)
+        return manifest, scope, issues
+
+    def _prepare_partial(self, proposal, plan, assigned, template, inventory):
+        canonicalize_tasks(proposal)
+        names = {s["name"] for s in template["sheets"]}
+        proposal["cells"] = expand_classifications(proposal["cells"], names)
+        assigned_targets = {(r["sheet"], r["target"]) for r in assigned}
+        for task in proposal["tasks"]:
+            if (task["sheet"], task["target"]) not in assigned_targets:
+                raise PlanError("A task must own an independently inventoried target assigned to this page.")
+            refs = task.get("requirement_refs", [])
+            ids = task.pop("requirement_ids", [])
+            if not isinstance(ids, list):
+                raise PlanError("Invalid bound requirement identifiers.")
+            allowed = {r["id"]:r for r in assigned if (r["sheet"], r["target"]) == (task["sheet"], task["target"])}
+            for ident in ids:
+                if ident not in allowed:
+                    raise PlanError("A task bound an unrelated requirement identifier.")
+                refs.extend(r for r in allowed[ident]["refs"] if r not in refs)
+            task["requirement_refs"] = grounded_refs(refs, self.evidence)
+        owners = {t["id"]: t for t in proposal["tasks"]}
+        for cell in proposal["cells"]:
+            owner = owners.get(cell.get("task_id"))
+            if cell["kind"] in {"output", "observation", "formula", "unresolved"} and (not owner or owner["sheet"] != cell["sheet"]):
+                raise PlanError("A proposed financial output classification must cite its assigned owner.")
+        check_mappings(proposal["cells"], proposal["tasks"], assigned)
+        structural_plan_check({**plan, **proposal}, template, inventory, require_coverage=False)
+        return proposal
 
     def build(self, template, inventory):
-        catalog = catalog_description(inventory)
-        populated = [{"sheet": sheet["name"], "cells": [cell for cell in sheet["cells"] if cell.get("value") not in (None, "") or cell.get("formula")]} for sheet in template["sheets"]]
-        scope_result = self._checked_request("scope:audit", """Extract scope from the ENTIRE workbook and source schema. Settings can occur anywhere.
-Return scope {company:string|null, aliases:[], branches:[], period_start:ISO|null,period_end:ISO|null,metadata:{}} and issues.
-An empty branches list means discover applicable branches from mapped source fields. Company identity and date intent must be evidence-backed; no inferred financial default.
-If the workbook explicitly asks multiple companies, use scope.companies [{company,aliases,branches,period_start,period_end,metadata}].
-Include exact scope requirement references and branch aliases in metadata. Conflicting instructions must be unresolved, not silently prioritized unless workbook explicitly states precedence.
-""", {"workbook": populated, "sources": catalog}, SCOPE_SCHEMA)
-        plan = {"version": 1, "template_sha256": template["sha256"], "scope": scope_result["scope"],
-                "cells": [], "tasks": [], "issues": scope_result["issues"]}
-        sheet_names = [sheet["name"] for sheet in template["sheets"]]
-        overview = [{"sheet": sheet["name"], "headings": [{"cell": cell["address"], "text": cell.get("value"), "formula": cell.get("formula")} for cell in sheet["cells"] if cell.get("value") not in (None, "") or cell.get("formula")]} for sheet in template["sheets"]]
-        for sheet in template["sheets"]:
-            def check(proposal):
-                canonicalize_tasks(proposal)
-                proposal["cells"] = expand_classifications(proposal["cells"], sheet_names)
-                if any(c["sheet"] != sheet["name"] for c in proposal["cells"]) or any(t["sheet"] != sheet["name"] for t in proposal["tasks"]):
-                    raise PlanError("A worksheet plan may only own targets in its worksheet.")
-                # References to tasks on other sheets are resolved after whole-workbook compilation.
-                combined = {**plan, "cells": proposal["cells"], "tasks": proposal["tasks"], "issues": []}
-                structural_plan_check(combined, template, inventory, coverage_sheets={sheet["name"]})
+        self._prepare(template, inventory)
+        manifest, scope, issues = self.inventory_requirements(template)
+        original = all_cells(template)
+        plan = {"version": 1, "template_sha256": template["sha256"], "scope": scope, "cells": [], "tasks": [],
+                "issues": list(issues), "requirement_manifest": manifest}
+        classified = {}
+        # Group all declarations for one target before partitioning. Formula
+        # dependencies and ownership are compiled deterministically at the end.
+        targets = {}
+        for req in manifest["requirements"]:
+            if original.get((req["sheet"], req["target"]), {}).get("formula"):
+                continue
+            targets.setdefault((req["sheet"], req["target"]), []).append(req)
+        lookup = {r["id"]: r for r in manifest["requirements"]}
+        self.documents.add("audit-scope", ({"key":k, "value":v} for k,v in scope.items()))
+        scope_context = scope if wire_size(scope) < PAGE_BYTES // 2 else self.documents.directory("audit-scope")
+        grouped = [[self._short_requirement(r) for r in entries] for entries in targets.values()]
+        for i, groups in enumerate(pack(grouped), 1):
+            compact = [entry for group in groups for entry in group]
+            assigned = [lookup[entry["id"]] for entry in compact]
+            pages = {r["sheet"] for r in compact}
+            data = {"phase": "plan", "scope": scope_context, "requirements": compact,
+                    "worksheets": [{"name": name, "document": "sheet:" + name} for name in sorted(pages)],
+                    "sources": self.documents.sources()}
             try:
-                partial = self._checked_request("sheet:" + sheet["name"], PLAN_LANGUAGE,
-                   {"scope": plan["scope"], "worksheet": sheet, "workbook_overview": overview, "sources": catalog,
-                    "existing_task_targets": [{k: t[k] for k in ("id", "sheet", "target")} for t in plan["tasks"]]}, SHEET_SCHEMA, check)
-                plan["cells"].extend(partial["cells"])
-                plan["tasks"].extend(partial["tasks"])
-                plan["issues"].extend(partial["issues"])
+                if any(issue.get("category") == "scope_ambiguous" for issue in issues):
+                    raise PlanError("Conflicting scope declarations prevent a scoped financial result.")
+                def check(proposal, assigned=assigned):
+                    self._prepare_partial(proposal, plan, assigned, template, inventory)
+                    for c in proposal["cells"]:
+                        prev = classified.get((c["sheet"], c["cell"]))
+                        if prev and prev != c:
+                            raise PlanError("Two requirement pages assign different owners or classifications to one cell.")
+                partial = self._checked_request(f"plan:page:{i}", PLAN_LANGUAGE, data, SHEET_SCHEMA, check)
+                partial = self._prepare_partial(partial, plan, assigned, template, inventory)
             except (ProviderUnavailable, ConfigurationError):
                 raise
             except (PlanError, ProviderError) as exc:
-                plan["issues"].append({"category": "interpretation_unresolved", "sheet": sheet["name"], "reason": str(exc)})
-                plan["cells"].extend({"sheet": sheet["name"], "cell": cell["address"], "kind": "unresolved", "reason": str(exc)} for cell in sheet["cells"])
+                partial = self._retain_reviewed_targets(f"plan:page:{i}", data, plan, assigned, template, inventory, str(exc))
+            plan["tasks"].extend(partial["tasks"])
+            plan["issues"].extend(partial["issues"])
+            for c in partial["cells"]:
+                classified[c["sheet"], c["cell"]] = c
+        for key, cell in original.items():
+            if key not in classified:
+                classified[key] = {"sheet": key[0], "cell": key[1],
+                                   "kind": "static" if cell.get("value") not in (None, "") else "blank",
+                                   "reason": "Preserve original cell after independent requirement inventory."}
+        plan["cells"] = list(classified.values())
         attach_formula_dependencies(plan, template)
+        formula_tasks = {(t["sheet"],t["target"]):t for t in plan["tasks"] if original.get((t["sheet"], t["target"]), {}).get("formula")}
+        for req in manifest["requirements"]:
+            task = formula_tasks.get((req["sheet"],req["target"]))
+            if not task:
+                continue
+            refs = task["requirement_refs"]
+            refs.extend(r for r in req["refs"] if r not in refs)
+            if req["metric"] not in {"expression","output"} or req.get("predicates"):
+                reason = "The requested source operation must be reconciled with the preserved formula at the same target."
+                task.update(kind="unresolved", depends_on=[], operation={"type":"unresolved","category":"contradictory","reason":reason})
+                plan["issues"].append({"category":"contradictory","sheet":req["sheet"],"cell":req["target"],"reason":reason})
+        self.repair_dependencies(plan, template, inventory)
+        validate_requirement_mapping(plan, manifest, template)
         structural_plan_check(plan, template, inventory)
         return plan
+
+    def _retain_reviewed_targets(self, identity, data, plan, assigned, template, inventory, reason):
+        """A missing output at the attempt cap cannot erase independently valid peers."""
+        state = self.state.get(identity, {})
+        candidate = state.get("last_candidate")
+        if not candidate or not isinstance(candidate.get("tasks"), list) or not isinstance(candidate.get("cells"), list):
+            return unresolved_targets(assigned, reason)
+        by_target = {}
+        for req in assigned:
+            by_target.setdefault((req["sheet"], req["target"]), []).append(req)
+        isolated = {"tasks":[], "cells":[], "issues":[]}
+        good, bad = [], []
+        for target, reqs in by_target.items():
+            raw_tasks = [t for t in candidate["tasks"] if isinstance(t, dict) and (t.get("sheet"), t.get("target")) == target]
+            raw_ids = {t["id"] for t in raw_tasks if isinstance(t.get("id"),str)}
+            cells = [c for c in candidate["cells"] if isinstance(c, dict) and isinstance(c.get("task_id"),str) and c["task_id"] in raw_ids]
+            try:
+                cleaned = self._prepare_partial(copy.deepcopy({"tasks":raw_tasks, "cells":cells,"issues":[]}),
+                                                plan, reqs, template, inventory)
+            except (ValueError, KeyError, TypeError):
+                bad.extend(reqs)
+            else:
+                good.extend(reqs)
+                isolated["tasks"].extend(cleaned["tasks"])
+                isolated["cells"].extend(cleaned["cells"])
+        if not good:
+            return unresolved_targets(assigned, reason)
+        # Re-review the structurally valid subset. No new operation is proposed;
+        # the logical task proposal count remains unchanged across a restart.
+        if "subset_accepted" not in state:
+            try:
+                review = self._ask("verifier", "Independently review this surviving subset against its original requirements and source scopes. Return accepted and issues.",
+                    {"requirements_and_evidence": {**data, "requirements":[self._short_requirement(r) for r in good]},
+                     "proposal":isolated, "contract":PLAN_LANGUAGE}, REVIEW_SCHEMA, state)
+                state["subset_accepted"] = review["accepted"] and not review["issues"]
+            except (ProviderUnavailable, ConfigurationError) as exc:
+                atomic_json(self.state_path, self.state)
+                raise PlanningPaused(str(exc)) from exc
+            except (ValueError, ProviderError):
+                state["subset_accepted"] = False
+            atomic_json(self.state_path, self.state)
+        if not state["subset_accepted"]:
+            return unresolved_targets(assigned, reason)
+        missing = unresolved_targets(bad, reason)
+        for key, items in isolated.items():
+            items.extend(missing[key])
+        isolated["issues"].extend(candidate.get("issues", []))
+        return isolated
+
+    def _short_requirement(self, req):
+        # Send source text by default so cross-sheet predicates and labels appear
+        # together. Very long text is available verbatim in its paged document.
+        short = dict(req)
+        # Retain exact citations as individually readable pages even when a
+        # single target has more references than a provider response can echo.
+        self.documents.add("requirement:" + req["id"], [{k:v for k,v in req.items() if k != "refs"}, *req["refs"]])
+        if wire_size(short) > PAGE_BYTES // 2 or any(wire_size(r) >= 1200 for r in req["refs"]):
+            short = {k:req[k] for k in ("id", "sheet", "target", "metric")}
+            short.update(document="requirement:" + req["id"], reference_count=len(req["refs"]))
+        return short
+
+    def repair_dependencies(self, plan, template, inventory):
+        """Repair only dependency edges/variable selectors after the full graph exists."""
+        tasks = {t["id"]: t for t in plan["tasks"]}
+        defects = graph_issues(plan["tasks"])
+        if not defects:
+            return
+        self.documents.add("graph-index", ({"id": t["id"], "kind": t["kind"], "sheet": t["sheet"], "target": t["target"]}
+                                          for t in tasks.values()))
+        for task in tasks.values():
+            self.documents.add("task:" + task["id"], [task])
+        schema = {"type":"object", "properties":{"repairs":{"type":"array","items":{"type":"object"}}},
+                  "required":["repairs"], "additionalProperties":False}
+        system = """Repair the dependency graph using only existing task IDs and verified target identities. Return repairs:[{id,depends_on:[ids],variables:{name:id or {task,sheet,cell}}}]. Original metric, expression, variable names, scope, targets and citations are immutable. Resolve all supplied broken edges/cycles. Never delete tasks or remove a required relationship. Consult graph-index/task:<id>."""
+        records = []
+        for ident, (category, reason) in defects.items():
+            entry = {"id":ident, "defect":reason, "task":"task:" + ident}
+            if wire_size(entry) > PAGE_BYTES // 2:
+                self.documents.add("defect:" + ident, [reason])
+                entry.update(defect=category, details="defect:" + ident)
+            records.append(entry)
+        for n, batch in enumerate(pack(records), 1):
+            bad = {x["id"] for x in batch}
+            def repaired(proposal, bad=bad, tasks=tasks):
+                clone = {ident: copy.deepcopy(t) for ident, t in tasks.items()}
+                changed = set()
+                for correction in proposal["repairs"]:
+                    ident = correction.get("id")
+                    if ident not in bad or ident in changed or set(correction) != {"id", "depends_on", "variables"}:
+                        raise PlanError("Dependency correction changes undeclared work or repeats an owner.")
+                    t = clone[ident]
+                    if t["operation"].get("excel_formula"):
+                        raise PlanError("An existing Excel formula fixes its own dependencies.")
+                    before = t["operation"].get("variables", {})
+                    bindings = correction["variables"]
+                    if not isinstance(bindings, dict) or set(bindings) != set(before):
+                        raise PlanError("Dependency repair cannot remove or add an expression variable.")
+                    deps = correction["depends_on"]
+                    bound = lambda values: {v["task"] if isinstance(v, dict) else v for v in values.values()}
+                    # Preserve valid ordering-only edges. A missing/invalid unused
+                    # edge must be replaced, not silently deleted for a clean DAG.
+                    old_ordering = set(t["depends_on"]) - bound(before)
+                    if not ((old_ordering & set(tasks)) - bad) <= set(deps) or len(set(deps) - bound(bindings)) < len(old_ordering):
+                        raise PlanError("Dependency repair dropped a required ordering edge.")
+                    t["depends_on"] = deps
+                    if before:
+                        t["operation"]["variables"] = bindings
+                    changed.add(ident)
+                after = graph_issues(list(clone.values()))
+                if set(after) & bad or set(after) - set(defects):
+                    raise PlanError("Dependency repair did not resolve this graph component.")
+                result = {**plan, "tasks": list(clone.values())}
+                structural_plan_check(result, template, inventory)
+                validate_requirement_mapping(result, plan["requirement_manifest"], template)
+                return clone
+            try:
+                response = self._checked_request(f"graph:page:{n}", system, {"phase":"graph","defects":batch,
+                    "index":self.documents.directory("graph-index")}, schema, repaired, max_attempts=3)
+                tasks = repaired(response)
+            except (ProviderUnavailable, ConfigurationError):
+                raise
+            except (PlanError, ProviderError) as exc:
+                plan["issues"].append({"category":"dependency_unresolved","reason":str(exc),"tasks":sorted(bad)})
+        plan["tasks"] = list(tasks.values())
+
+
+def unresolved_targets(assigned, reason):
+    tasks, cells = {}, []
+    issues = []
+    for req in assigned:
+        ident = req["sheet"] + "!" + req["target"]
+        if ident not in tasks:
+            tasks[ident] = {"id":ident, "sheet":req["sheet"], "target":req["target"], "kind":"unresolved",
+                            "operation":{"type":"unresolved","category":"interpretation_unresolved","reason":reason},
+                            "depends_on":[], "requirement_refs":[]}
+            cell = {"sheet":req["sheet"],"cell":req["target"],"reason":reason}
+            cells.append({**cell, "kind":"unresolved","task_id":ident})
+            issues.append({**cell, "category":"interpretation_unresolved"})
+        refs = tasks[ident]["requirement_refs"]
+        refs.extend(ref for ref in req["refs"] if ref not in refs)
+    return {"tasks":list(tasks.values()), "cells":cells, "issues":issues}
+
+
+def normalize_scope(scope, evidence):
+    """Check original citations and derive ISO calendar bounds from the cited scope text."""
+    if not isinstance(scope, dict):
+        raise PlanError("Scope must be an object.")
+    scope = copy.deepcopy(scope)
+    for key in ("branches", "aliases"):
+        if not isinstance(scope.get(key, []), list) or not all(isinstance(s, str) and s.strip() for s in scope.get(key, [])):
+            raise PlanError(f"Scope {key} must list named identities.")
+    meta = scope.setdefault("metadata", {})
+    if not isinstance(meta, dict):
+        raise PlanError("Invalid scope metadata.")
+    refs = meta.get("requirement_refs", [])
+    refs = grounded_refs(refs, evidence) if refs else []
+    period = meta.get("period_refs", [])
+    period = grounded_refs(period, evidence) if period else []
+    meta.update(requirement_refs=refs, period_refs=period)
+    aliases = meta.get("branch_aliases", {})
+    if not isinstance(aliases, dict) or not all(isinstance(v, list) and all(isinstance(a, str) and a.strip() for a in v)
+                                              for v in aliases.values()):
+        raise PlanError("Invalid branch aliases.")
+    names = [scope.get("company"), *scope.get("aliases", []), *scope.get("branches", []), *aliases,
+             *(a for values in aliases.values() for a in values)]
+    for name in filter(None, names):
+        if not isinstance(name, str) or not name.strip():
+            raise PlanError("Company/branch/alias scope must name a nonempty identity.")
+        # A short company or branch alias must not match inside unrelated prose.
+        pattern = r"(?<!\w)" + re.escape(name.casefold()) + r"(?!\w)"
+        if not any(re.search(pattern, ref["text"].casefold()) for ref in refs):
+            raise PlanError("Company/branch/alias scope lacks original evidence for the selected value.")
+    if period or scope.get("period_start") or scope.get("period_end"):
+        possible = period or refs
+        parsed = [parse_period(r["text"]) for r in possible]
+        bounds = {(p["start"], p["end"]) for p in parsed if p["status"] == "resolved"}
+        if len(bounds) == 2 and period and len(period) == 2:
+            # Explicit start and end citations are ordered, not sorted.
+            if all(p["status"] == "resolved" and p["start"] == p["end"] for p in parsed):
+                bounds = {(parsed[0]["start"], parsed[1]["end"])}
+        if (len(bounds) != 1 or any(p["status"] in {"ambiguous", "invalid"} for p in parsed)):
+            raise PlanError("The cited audit period is ambiguous or lacks a supported date expression.")
+        start, end = next(iter(bounds))
+        if start > end or scope.get("period_start") not in (None, start) or scope.get("period_end") not in (None, end):
+            raise PlanError("Proposed audit dates contradict the cited period.")
+        scope.update(period_start=start, period_end=end)
+    if "companies" in scope:
+        if not isinstance(scope["companies"], list) or not scope["companies"]:
+            raise PlanError("Multiple-company scope requires explicit declarations.")
+        scope["companies"] = [normalize_scope(c, evidence) for c in scope["companies"]]
+    return scope
+
+
+def merge_scopes(declarations):
+    merged, issues = {}, []
+    def merge(dest, src):
+        for key, value in src.items():
+            if value is None or value == [] or value == {}:
+                continue
+            if key not in dest:
+                dest[key] = copy.deepcopy(value)
+            elif isinstance(value, dict) and isinstance(dest[key], dict):
+                merge(dest[key], value)
+            elif isinstance(value, list) and isinstance(dest[key], list):
+                for v in value:
+                    if v not in dest[key]:
+                        dest[key].append(copy.deepcopy(v))
+            elif dest[key] != value:
+                issues.append({"category":"scope_ambiguous","reason":f"Workbook pages provide conflicting values for scope {key}."})
+    for declaration in declarations:
+        merge(merged, declaration)
+    return merged, issues
+
+
 
 
 def attach_formula_dependencies(plan, template):
@@ -282,6 +634,7 @@ def attach_formula_dependencies(plan, template):
             if previous and previous["id"] != owner["id"]:
                 raise PlanError(f"Conflicting output owners at {location[0]}!{location[1]}.")
             tasks_by_cell[location] = owner
+    sheet_lookup = {s["name"].casefold(): s["name"] for s in template["sheets"]}
     # Allocate all formula tasks first so forward references and cycles are visible.
     for key, cell in originals.items():
         if not cell.get("formula"):
@@ -295,6 +648,9 @@ def attach_formula_dependencies(plan, template):
                     "requirement_refs": [{"sheet": key[0], "cell": key[1], "text": cell["formula"]}]}
             plan["tasks"].append(task)
             tasks_by_cell[key] = task
+        ref = {"sheet": key[0], "cell": key[1], "text": cell["formula"]}
+        if ref not in task["requirement_refs"]:
+            task["requirement_refs"].append(ref)
         entry = classified.get(key)
         if entry:
             entry.update({"kind": "formula", "task_id": task["id"], "reason": "Existing formula parsed and independently evaluated, or explicitly unresolved."})
@@ -312,6 +668,7 @@ def attach_formula_dependencies(plan, template):
                     if "!" in ref:
                         name, address = ref.rsplit("!", 1)
                         name = name.strip("'").replace("''", "'")
+                        name = sheet_lookup.get(name.casefold(), name)
                     else:
                         name, address = key[0], ref
                     c1, r1, c2, r2 = range_boundaries(address)
@@ -328,10 +685,10 @@ def attach_formula_dependencies(plan, template):
                                 # the actual verified write set selects the operand.
                                 candidates = []
                                 for candidate in plan["tasks"]:
-                                    if candidate["kind"] != "table" or candidate["sheet"] != name:
+                                    if not query_is_tabular(candidate["operation"]) or candidate["sheet"] != name:
                                         continue
                                     ac, ar, _, _ = range_boundaries(candidate["target"])
-                                    width = len(candidate["operation"].get("columns", []))
+                                    width = query_output_width(candidate["operation"])
                                     if row >= ar and ac <= col < ac + width:
                                         candidates.append(candidate)
                                 if len(candidates) > 1:
@@ -348,10 +705,9 @@ def attach_formula_dependencies(plan, template):
                                 value = originals.get(location, {}).get("value")
                                 if value in (None, ""):
                                     raise ValueError(f"Referenced cell {name}!{location[1]} has no verified value.")
-                                decimal = Decimal(str(value))
-                                if not decimal.is_finite():
-                                    raise ValueError("Non-finite formula input.")
-                                items.append(str(decimal))
+                                # The Excel interpreter evaluates the original typed cell.
+                                # This translation supplies dependency metadata only.
+                                items.append(json.dumps(value, ensure_ascii=False))
                     pieces.append(",".join(items))
                 elif token.type == "WSPACE":
                     pieces.append(" ")

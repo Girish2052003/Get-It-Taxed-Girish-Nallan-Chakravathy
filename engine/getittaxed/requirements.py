@@ -1,0 +1,286 @@
+"""Independent, template-bound output inventory and deterministic ownership checks."""
+
+import re
+from collections import defaultdict
+from decimal import Decimal, InvalidOperation
+
+from .contracts import PlanError, address, fingerprint
+
+METRICS = {"count", "sum", "min", "max", "average", "table", "lookup", "expression", "observation", "output"}
+AGGREGATES = {"count", "sum", "min", "max", "average"}
+
+
+def instruction_id(note):
+    return fingerprint({k: v for k, v in note.items() if k != "instruction_id"})
+
+
+def evidence_index(template):
+    evidence = defaultdict(list)
+    for sheet in template["sheets"]:
+        for cell in sheet.get("cells", []):
+            value = cell.get("formula") or cell.get("value")
+            if value is not None:
+                evidence[sheet["name"], cell["address"]].append(str(value))
+        for note in sheet.get("instructions", []):
+            if isinstance(note.get("text"), str):
+                evidence[sheet["name"], instruction_id(note)].append(note["text"])
+                if note.get("cell"):
+                    evidence[sheet["name"], note["cell"]].append(note["text"])
+    return evidence
+
+
+def grounded_refs(refs, evidence):
+    if not isinstance(refs, list) or not refs:
+        raise PlanError("An independent requirement needs an original worksheet citation.")
+    out = []
+    for ref in refs:
+        if not isinstance(ref, dict):
+            raise PlanError("Invalid requirement citation.")
+        location = "instruction_id" if "instruction_id" in ref else "cell"
+        if location == "instruction_id" and "cell" in ref:
+            raise PlanError("A citation must identify one original location.")
+        key = (ref.get("sheet"), ref.get(location))
+        if not all(isinstance(v, str) for v in key):
+            raise PlanError("Invalid requirement citation address.")
+        choices = evidence.get(key, [])
+        text = ref.get("text")
+        if "text" not in ref and len(set(choices)) == 1:
+            text = choices[0]
+        if text not in choices or not isinstance(text, str) or not text.strip():
+            raise PlanError(
+                f"Requirement citation differs from the actual template evidence at {key[0]}!{key[1]}."
+            )
+        item = {"sheet": key[0], location: key[1], "text": text}
+        if item not in out:
+            out.append(item)
+    return out
+
+
+# A narrow, deterministic backstop for an explicit destination. Ordinary
+# prose, adjacent headings and scope language are interpreted by the blind pass.
+_COUNT_DESTINATION = re.compile(
+    r"(?:^|(?<=[.!?\n]))\s*(?:write|enter|report|record|display|show|put)\s+(?:the\s+)?(?:count|number)\s+of\b"
+    r"[^.!?\n]{1,260}?\s+(?:in|into|at)\s+(?:cell\s+)?(\$?[A-Z]{1,3}\$?[1-9][0-9]{0,6})(?=\s*(?:[.!?]\s*|$))",
+    re.IGNORECASE,
+)
+
+
+def structural_requirements(template):
+    for sheet in template["sheets"]:
+        for cell in sheet.get("cells", []):
+            ref = {
+                "sheet": sheet["name"],
+                "cell": cell["address"],
+                "text": cell.get("formula") or cell.get("value"),
+            }
+            if cell.get("formula"):
+                yield {
+                    "sheet": sheet["name"],
+                    "target": cell["address"],
+                    "metric": "expression",
+                    "description": "Evaluate the existing worksheet formula.",
+                    "refs": [ref],
+                }
+            elif isinstance(ref["text"], str):
+                for match in _COUNT_DESTINATION.finditer(ref["text"]):
+                    target = match.group(1).replace("$", "").upper()
+                    if address(target):
+                        yield {
+                            "sheet": sheet["name"],
+                            "target": target,
+                            "metric": "count",
+                            "description": "Count the population specified in the cited instruction.",
+                            "refs": [ref],
+                        }
+
+
+_COMPARATORS = {
+    "gt": (">", "greater than", "more than", "above"),
+    "ge": (">=", "≥", "at least"),
+    "lt": ("<", "less than", "below"),
+    "le": ("<=", "≤", "at most"),
+    "eq": ("=", "equal to"),
+}
+_NUMBER = re.compile(r"(?<![\w.])[+-]?\d+(?:,\d{3})*(?:\.\d+)?(?!\w|\.\d)")
+
+
+def checked_predicates(raw, refs):
+    if not isinstance(raw, list):
+        raise PlanError("Requirement predicates must be a list.")
+    checked = []
+    for predicate in raw:
+        if (
+            not isinstance(predicate, dict)
+            or set(predicate) not in ({"op", "value"}, {"op", "value", "field"})
+            or predicate.get("op") not in _COMPARATORS
+        ):
+            raise PlanError("Invalid independent numeric predicate.")
+        try:
+            number = Decimal(str(predicate["value"]))
+            if not number.is_finite():
+                raise InvalidOperation
+        except (InvalidOperation, ValueError):
+            raise PlanError("Invalid independent predicate number.") from None
+        field = predicate.get("field")
+        if "field" in predicate and (not isinstance(field, str) or not field.strip()):
+            raise PlanError("An explicit numeric predicate field must name the original logical field.")
+        field_pattern = ""
+        if field:
+            field_pattern = r"(?<!\w)\[?" + re.escape(field.casefold()) + r"\]?\s*(?:is\s+)?"
+        tokens = [
+            field_pattern + r"(?<![<>=!])" + re.escape(token) + r"\s*$" for token in _COMPARATORS[predicate["op"]]
+        ]
+        for ref in refs:
+            text = ref["text"].casefold()
+            matches = [m for m in _NUMBER.finditer(text) if Decimal(m.group().replace(",", "")) == number]
+            if any(any(re.search(pattern, text[: m.start()]) for pattern in tokens) for m in matches):
+                break
+        else:
+            raise PlanError("The cited original wording does not ground the numeric predicate and comparator.")
+        checked.append(
+            {"op": predicate["op"], "value": str(predicate["value"]), **({"field": field} if field else {})}
+        )
+    return checked
+
+
+def _normalized(entries, template, evidence):
+    names = {s["name"] for s in template["sheets"]}
+    by_key = {}
+    if not isinstance(entries, list):
+        raise PlanError("Independent requirements must be a list.")
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise PlanError("Invalid independent requirement.")
+        sheet, target, metric = entry.get("sheet"), entry.get("target"), entry.get("metric")
+        if not isinstance(sheet, str) or sheet not in names or not address(target) or target.upper() != target:
+            raise PlanError("An independent requirement has an unknown target.")
+        if (
+            not isinstance(metric, str)
+            or metric not in METRICS
+            or not isinstance(entry.get("description"), str)
+            or not entry["description"].strip()
+        ):
+            raise PlanError("An independent requirement lacks a supported metric or description.")
+        key = (sheet, target, metric)
+        item = by_key.setdefault(
+            key,
+            {
+                "id": fingerprint(key),
+                "sheet": sheet,
+                "target": target,
+                "metric": metric,
+                "description": entry["description"],
+                "refs": [],
+            },
+        )
+        refs = grounded_refs(entry.get("refs"), evidence)
+        for ref in refs:
+            if ref not in item["refs"]:
+                item["refs"].append(ref)
+        predicates = checked_predicates(entry.get("predicates", []), refs)
+        if predicates:
+            dest = item.setdefault("predicates", [])
+            dest.extend(p for p in predicates if p not in dest)
+    return list(by_key.values())
+
+
+def make_manifest(template, requirements, *, issues=None):
+    """Compile authored or independently extracted requirements. Does not confer provenance/trust on imports."""
+    entries = _normalized([*structural_requirements(template), *requirements], template, evidence_index(template))
+    body = {
+        "version": 1,
+        "template_sha256": template["sha256"],
+        "requirements": entries,
+        "issues": list(issues or []),
+    }
+    return {**body, "sha256": fingerprint(body)}
+
+
+def validate_requirement_manifest(manifest, template):
+    if (
+        not isinstance(manifest, dict)
+        or manifest.get("version") != 1
+        or manifest.get("template_sha256") != template["sha256"]
+    ):
+        raise PlanError("An independent requirement manifest for this exact template is required.")
+    body = {k: v for k, v in manifest.items() if k != "sha256"}
+    if manifest.get("sha256") != fingerprint(body):
+        raise PlanError("Independent requirement manifest integrity check failed.")
+    if not isinstance(manifest.get("issues"), list) or not all(
+        isinstance(i, dict) and i.get("reason") for i in manifest["issues"]
+    ):
+        raise PlanError("Invalid unresolved independent requirements.")
+    checked = make_manifest(template, manifest["requirements"], issues=manifest["issues"])
+    if manifest != checked:
+        raise PlanError("An independent requirement or original citation was changed or omitted.")
+
+
+def _matches_predicate(clause, expected):
+    if clause.get("op") != expected["op"]:
+        return False
+    if "field" in expected and str(clause.get("field", "")).casefold() != expected["field"].casefold():
+        return False
+    try:
+        return Decimal(str(clause.get("value"))) == Decimal(expected["value"])
+    except (InvalidOperation, ValueError):
+        return False
+
+
+def task_satisfies_requirement(task, req):
+    if not task or (task.get("sheet"), task.get("target")) != (req["sheet"], req["target"]):
+        return False
+    if not all(ref in task.get("requirement_refs", []) for ref in req["refs"]):
+        return False
+    kind, metric = task.get("kind"), req["metric"]
+    if kind == "unresolved":
+        return bool(task.get("operation", {}).get("reason") and task["operation"].get("category"))
+    for expected in req.get("predicates", []):
+        if not any(_matches_predicate(clause, expected) for clause in task["operation"].get("filters", [])):
+            return False
+    if metric in AGGREGATES:
+        return (
+            kind == "aggregate"
+            and not task["operation"].get("group_by")
+            and task["operation"].get("aggregate") == metric
+        )
+    return (
+        metric == "output"
+        or kind == metric
+        or (metric == "table" and kind == "aggregate" and bool(task["operation"].get("group_by")))
+    )
+
+
+def check_mappings(cells, tasks, requirements):
+    classified = {(c["sheet"], c["cell"]): c for c in cells}
+    owners = {(t["sheet"], t["target"]): t for t in tasks}
+    for req in requirements:
+        key = req["sheet"], req["target"]
+        entry, task = classified.get(key, {}), owners.get(key)
+        if (
+            entry.get("kind") not in {"output", "observation", "formula", "unresolved"}
+            or not task
+            or entry.get("task_id") != task.get("id")
+            or not task_satisfies_requirement(task, req)
+            or (entry.get("kind") == "unresolved" and task["kind"] != "unresolved")
+        ):
+            raise PlanError(
+                f"Required {req['metric']} at {key[0]}!{key[1]} needs a matching owner, classification and original citations."
+            )
+
+
+def validate_requirement_mapping(plan, manifest, template):
+    validate_requirement_manifest(manifest, template)
+    check_mappings(plan["cells"], plan["tasks"], manifest["requirements"])
+    anchors = {(r["sheet"], r["target"]) for r in manifest["requirements"]}
+    if any((t["sheet"], t["target"]) not in anchors for t in plan["tasks"]):
+        raise PlanError("An output task lacks an independently inventoried requirement at its target.")
+    if any(issue not in plan["issues"] for issue in manifest["issues"]):
+        raise PlanError("An unresolved independent requirement disappeared from the audit plan.")
+
+
+def requirement_gate_issues(plan, template):
+    try:
+        validate_requirement_mapping(plan, plan.get("requirement_manifest"), template)
+        return []
+    except (ValueError, KeyError, TypeError) as exc:
+        return [{"category": "requirement_unresolved", "reason": str(exc)}]

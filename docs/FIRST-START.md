@@ -2,9 +2,9 @@
 
 ## Install once
 
-On Windows x64, open `GetItTaxed-0.1.0-Setup.exe` and follow the installer. It installs for your Windows account and creates a Get It Taxed shortcut. Python and the .NET runtime are already included. You do not need a terminal, a development environment, or a separately installed Excel application for the supported calculations.
+On Windows x64, open `GetItTaxed-0.2.0-Setup.exe` and follow the installer. It installs for your Windows account and creates a Get It Taxed shortcut. Python and the .NET runtime are already included. You do not need a terminal, a development environment, or a separately installed Excel application for the supported calculations.
 
-The first release is not signed with a Windows-trusted Authenticode certificate. Check that the package came from Girish's repository or the deployment package he supplied. Publisher-authenticated software updates use a separate signature checked inside Get It Taxed. These are different trust mechanisms.
+This delivery is not signed with a Windows-trusted Authenticode certificate unless its build receipt explicitly records that verification. Check that the package came from Girish's repository or the deployment package he supplied. Publisher-authenticated software updates use a separate signature checked inside Get It Taxed. These are different trust mechanisms.
 
 ## Run the included example
 
@@ -64,12 +64,12 @@ Use the opt-in diagnostics export when reporting a software problem. It excludes
 
 Structured sources include XLSX/XLSM/XLTX/XLTM, CSV/TSV, JSON arrays and JSONL. TXT, DOCX and text-based PDFs have limited readers. Scanned documents, legacy binary XLS, protected workbooks and proprietary formats need additional readers and are reported accordingly.
 
-The safe expression engine implements arithmetic, comparisons, SUM, MIN, MAX, ABS, ROUND and IF for supported scalar/range references. It does not implement all Excel features. Unsupported formulas, external links, VBA, data-model calculations and ambiguous dependencies remain explicit issues; their old cached values are not accepted as a fresh audit calculation.
+The safe expression engine implements exact arithmetic, comparisons, lazy conditionals, supported aggregate/range, lookup, criteria and date functions. Calendar calculations respect calendar months, leap years and explicit expiry-month interpretation. See the supported function contract in `docs/specs/calendar-formulas-publication.md`. Unsupported formulas, external links, VBA, data-model calculations and ambiguous dependencies remain explicit issues; their old cached values are not accepted as a fresh audit calculation.
 
-Simple dropdowns containing an inline list of allowed values are supported. Their constraints are read on every run and checked against the final values. An invalid preserved selection must be resolved before audit results can be accepted. Formula-based or custom validation and validation prompts require additional support.
+Simple dropdowns containing an inline list of allowed values are supported. Their constraints are read on every run and checked against final values. A pending or failed output selection is kept separate from independent tasks. An invalid preserved selection must be resolved before dependent audit results can be accepted. Formula-based or custom validation requires additional support; validation prompt text is extracted as a requirement source.
 
-Instructions in comments, text boxes, header/footer text, custom workbook data and other unmodeled features are preserved and produce explicit unsupported-feature issues. Put executable requirements in ordinary worksheet cells for this release. Ordinary presentation styles are preserved, but visual formatting alone is not a complete executable specification. Grouped aggregate publication is also outside the supported output contract and produces an explicit issue.
+Supported comments, text boxes, validation prompts and header/footer text are extracted and retained. An instruction without a usable cell anchor or unsupported custom workbook data remains explicitly unresolved. Ordinary presentation styles are preserved, but visual formatting alone is not a complete executable specification. Grouped aggregates and multiple grouped measures can be published and used by later calculations.
 
 No hardcoded count limits companies, branches or annexures. Available memory, storage, Excel dimensions, context windows, model budgets and time limits still apply. These limits and unsupported features are visible in run records.
 
-The audit deadline covers the admitted run, including copying, indexing, model requests, calculation and reporting. Initial operating-system path checks happen before admission; an unavailable network drive can delay those checks. Use reachable local input folders for the first deployment.
+The audit deadline covers filesystem validation, copying, indexing, model requests, calculation and reporting. Source and template files are retained privately as evidence; restart uses the committed snapshots and remaining budgets.

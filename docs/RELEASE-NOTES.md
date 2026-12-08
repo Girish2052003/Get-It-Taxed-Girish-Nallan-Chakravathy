@@ -1,13 +1,22 @@
-# Get It Taxed 0.1.0
+# Get It Taxed 0.2.0
 
-First Windows x64 deployment of the template-driven audit platform, with a native C#/.NET interface and private bundled Python engine. Install once; configure model profiles through the interface. No developer tools or terminal commands are required for normal use.
+This corrective release supersedes 0.1.0 with the same application and installer identity. It does not replace the old release assets. The original requirement contract remains binding; deployment success alone is not financial-audit acceptance.
 
-Includes recursive evidence snapshots, dynamic checked task plans, exact financial calculations, independent verification, cross-sheet dependencies, branch isolation, concurrent process workers, persistent attempt budgets, cell accountability, crash recovery, offline/local/online model routing, protected credentials, and signed application-update support.
+## Functional corrections
 
-The included synthetic example runs offline without a model key. Interpreting your own templates requires a configured capable model. Local model software and weights are not bundled. Provider adapters have deterministic protocol tests; live paid-provider inference quality is not certified by the sample.
+- Multiple source files now participate in explicit unions, reviewed schema families and typed joins. Cardinality violations, omitted compatible partitions, contradictory scope and unaccounted source rows cannot be accepted as a complete population.
+- Company and branch scope can be established from cited export preambles and folder metadata. Source producer identity is not inferred blindly from a body column named Company.
+- An independent requirement inventory precedes executable planning. Required outputs cannot be reclassified as intentional blanks, have their metric changed or lose their exact original citations. Large worksheets and source catalogs use lossless compact geometry and paged retrieval.
+- Grouped and multiple-measure results are published as tables. Explicit duplicate handling, group filtering and downstream cell references are supported.
+- Calendar arithmetic uses calendar months, including month-end and leap-year behavior. More typed Excel range, date, lookup and criteria functions are evaluated deterministically and checked independently.
+- Task output geometry, financial precision and relevant validation constraints are checked before accepting receipts. A final-gate failure reuses the same logical four-attempt budget and preserves earlier receipt history.
+- Unresolved output scalars are cleared; unresolved formulas retain their formula but lose old cached results. Workbook notes explain the status and link to a navigable evidence record. The saved workbook is reopened and checked independently against every requested write and retained structure.
+- The source reader handles short reports, preambles, empty results and later populated columns. Recognized Office owner artifacts are retained and explicitly classified. Summary and detail row reconciliation retains original row provenance.
+- Repair contexts are bounded and checkpointed. Filesystem admission is included in the process watchdog. Independent successful tasks are not rerun because another task failed.
+- The signed online update feed and public-metadata publishing pipeline accompany offline package import. Real previous-version upgrade testing checks retained configuration, DPAPI credentials, task counts, desktop operation and rollback.
 
-Read FIRST-START and RELEASE-VALIDATION before using the reports professionally. This release has explicit source/formula support boundaries and marks unresolved work as PARTIAL. The app does not promise universal interpretation of future templates, accuracy beyond its defined checks, or an unchanged binary supported for a century.
+## Acceptance evidence and boundaries
 
-The installer is not Authenticode-signed. Internal update packages use a separate pinned Ed25519 publisher signature. Source evidence, real client workbooks, API credentials and publisher private keys are not in this release.
+See [release validation](RELEASE-VALIDATION.md) for the automated gates and separate private-data probes. Protocol test doubles are not live-provider acceptance. An accepted historical workbook from another period is useful for layout and calculation analysis, but its totals are not a matching oracle for different-period exports.
 
-The release workflow publishes these binaries only after both engine tests and the Windows build/install validation succeed for the tagged commit. SHA256SUMS.txt identifies the delivered bytes.
+No arbitrary future natural-language instruction, unknown binary format or unsupported Excel/VBA feature is certified by this release. Such a requirement remains unresolved with its actual reason. A CA-issued Authenticode certificate and user-selected live model credentials are separate external inputs; neither is fabricated by the build.

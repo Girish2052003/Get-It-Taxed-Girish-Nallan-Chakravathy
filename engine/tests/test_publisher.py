@@ -4,6 +4,9 @@ import hashlib
 import importlib.util
 import json
 import tempfile
+import os
+import subprocess
+import sys
 import unittest
 from pathlib import Path
 
@@ -44,6 +47,29 @@ class PublisherTests(unittest.TestCase):
             verify_signature(signed_feed['release'], signed_feed['signature'], public)
             self.assertEqual(receipt['sha256'], hashlib.sha256(target.read_bytes()).hexdigest())
             self.assertEqual(signed_feed['release']['sha256'], receipt['sha256'])
+            # Publisher and hosted CI reconstruct identical bytes without sharing
+            # the private key or depending on source mtimes or a zlib version.
+            for path in package.rglob('*'):
+                if path.is_file():
+                    os.utime(path, (1800000000,1800000000))
+            second = root / 'second.gitu'
+            signer.sign_release(package,key_path,second)
+            self.assertEqual(target.read_bytes(),second.read_bytes())
+            metadata = root / 'public-metadata'
+            metadata.mkdir()
+            import zipfile
+            with zipfile.ZipFile(target) as signed:
+                for name in ('manifest.json','signature.ed25519'):
+                    (metadata/name).write_bytes(signed.read(name))
+            (metadata/'feed.json').write_bytes(feed.read_bytes())
+            (root/'public.txt').write_text(public)
+            portable = root/'tested.zip'
+            with zipfile.ZipFile(portable,'w') as archive:
+                for path in package.rglob('*'):
+                    if path.is_file():archive.write(path,path.relative_to(package).as_posix())
+            script = source.with_name('rebuild_update.py')
+            subprocess.run([sys.executable,str(script),str(portable),str(metadata),str(root/'ci.gitu'),'--public-key',str(root/'public.txt')],check=True,capture_output=True)
+            self.assertEqual(target.read_bytes(),(root/'ci.gitu').read_bytes())
             (package / 'app/GetItTaxed.Desktop.exe').write_bytes(b'changed after testing')
             with self.assertRaisesRegex(ValueError, 'build manifest'):
                 signer.sign_release(package, key_path, root / 'bad.gitu')

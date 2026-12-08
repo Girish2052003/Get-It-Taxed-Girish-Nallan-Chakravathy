@@ -30,7 +30,7 @@ Use the application's opt-in diagnostics export. It intentionally excludes sourc
 
 ## Windows publisher identity
 
-Ed25519 update authenticity and a Windows-trusted Authenticode certificate serve different purposes. The current build pipeline does not have a CA-issued code-signing certificate. Add protected certificate-based signing in the publisher's secure build environment before claiming a Windows-verified publisher. Do not instruct users to disable security software.
+Ed25519 update authenticity and a Windows-trusted Authenticode certificate serve different purposes. `packaging/sign-authenticode.ps1` signs the launcher, desktop executable and installer when `GETITTAXED_SIGNING_CERT_SHA1` identifies a code-signing certificate with its private key in the build user's certificate store. It uses SHA-256, RFC3161 timestamping and Windows trust verification. A configured signing failure blocks the build. No CA-issued certificate has been supplied for this deployment; an unsigned build must not be described as a Windows-verified publisher. Do not instruct users to disable security software.
 
 ## First publisher handoff
 
@@ -44,12 +44,14 @@ After downloading and unpacking the tested portable release, use the publisher-o
 python scripts/sign_release.py C:\Releases\GetItTaxed `
   --key-file D:\Private\get-it-taxed-release-key.pem `
   --output C:\Releases\GetItTaxed-0.2.0.gitu `
-  --download-url https://your-publisher-host/GetItTaxed-0.2.0.gitu `
+  --download-url https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.2.0/GetItTaxed-0.2.0.gitu `
   --feed C:\Releases\stable.json
 ```
 
-The example URL is a placeholder for a host you control. Publish the exact package at that URL and publish `stable.json`; set the feed's actual HTTPS address in the application. The signer checks the build manifest, the embedded public key and every application byte before signing. It prints only package metadata and hashes. The private key never goes into the generated package or feed. Validate the downloaded package before announcing it.
+The signer checks the build manifest, embedded public key and every application byte before signing. Its ZIP_STORED package uses fixed timestamps and ordering so hosted CI can reproduce exactly the same bytes from public signed metadata. It prints only package metadata and hashes. The private key never enters the package, feed, GitHub repository or hosted build.
+
+After signing, copy only `manifest.json`, `signature.ed25519` and the signed feed as `feed.json` into `publisher/v0.2.0/`. Set `publisher/current.json` to `{"version":"0.2.0"}`. The `publish-update.yml` workflow downloads the tested portable release, authenticates the metadata, reconstructs the package and verifies its signed download hash. A native Windows job then installs the actual update using the previously published 0.1.0 engine, checks the new desktop, retained DPAPI credential and task ledger, and tests rollback. Only after these gates pass does it upload the update asset and activate `updates/stable.json`.
 
 An ordinary signed application update replaces the `app` directory. The small startup/recovery launcher lives outside that directory. A launcher protocol upgrade requires a tested new installer, which is an intentional compatibility boundary. Windows-native update regression checks exercise healthy activation, rollback, broken engine startup, changed staged files and recovery after interrupted directory moves.
 
-Version 0.1.0 does not ship a configured public update feed. Signed offline package import works immediately; online update distribution becomes available when the publisher supplies a signed feed and hosts its corresponding update packages. This is separate from the public installer/portable download release.
+Version 0.2.0 defaults to `https://raw.githubusercontent.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/main/updates/stable.json`. Existing unset update sources migrate to that feed; an explicitly saved custom or blank source remains the user's choice. Network policy still applies and update checks do not silently enable internet access. On an existing 0.1.0 installation, import the signed 0.2.0 package or use the new installer. Online update distribution is operational only after the publisher workflow has actually published the matching package and activated the signed feed.

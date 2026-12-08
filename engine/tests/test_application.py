@@ -145,7 +145,7 @@ class UpdateTests(unittest.TestCase):
         data = b"synthetic-executable-for-signature-test"
         files = {name: hashlib.sha256(data).hexdigest() for name in REQUIRED_RELEASE_FILES}
         if extra: files[extra] = hashlib.sha256(data).hexdigest()
-        manifest = {"version": "0.2.0", "platform": "win-x64", "min_engine_version": "0.1.0", "files": files}
+        manifest = {"version": "9.0.0", "platform": "win-x64", "min_engine_version": "0.1.0", "files": files}
         signature = base64.b64encode(self.key.sign(canonical(manifest))).decode()
         path = self.root / name
         with zipfile.ZipFile(path, "w") as archive:

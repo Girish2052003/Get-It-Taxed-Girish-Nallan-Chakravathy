@@ -15,7 +15,8 @@ from openpyxl.formula.tokenizer import Tokenizer
 from openpyxl.utils.cell import get_column_letter
 
 from . import expressions
-from .contracts import canonical
+from .contracts import canonical, fingerprint, query_is_tabular, query_output_width
+from .calendar_math import parse_period, resolve_date_bound
 from .sources import iter_records
 from .workbooks import address, bounds, coordinates, digest_file, inspect_template
 
@@ -116,7 +117,7 @@ def table_for(op, context):
     return table
 
 
-def predicates(op, scope):
+def predicates(op, scope, *, independent=False, bound_scope=None):
     bindings = op.get("scope_fields", {})
     clauses = []
     branch = scope.get("branch")
@@ -179,8 +180,11 @@ def predicates(op, scope):
                 "ambiguous",
                 "Membership filter requires a list",
             )
-            exp = [coerce(v, mode) for v in expected]
+            exp = [coerce(resolve_date_bound(v, scope if bound_scope is None else bound_scope, independent=independent)
+                          if mode == "date" else v, mode) for v in expected]
         else:
+            if mode == "date":
+                expected = resolve_date_bound(expected, scope if bound_scope is None else bound_scope, independent=independent)
             exp = coerce(expected, mode)
         clauses.append((f"filter_{i}", f["field"], opn, exp, mode))
     return clauses
@@ -224,7 +228,23 @@ def _template_cells(context=None, template_cells=None):
         "Numeric literals require the actual template snapshot and cited instructions",
     )
     snapshot = inspect_template(context["template_path"])
-    return {(s["name"], c["address"]): c for s in snapshot["sheets"] for c in s["cells"]}
+    return grounding_cells(snapshot)
+
+
+def grounding_cells(template):
+    cells = {(s["name"], c["address"]): c for s in template["sheets"] for c in s["cells"]}
+    for sheet in template["sheets"]:
+        for instruction in sheet.get("instructions", []):
+            if not instruction.get("text"):
+                continue
+            ident = fingerprint({k:v for k,v in instruction.items() if k != "instruction_id"})
+            keys = [(sheet["name"], ident)]
+            if instruction.get("cell"):
+                keys.append((sheet["name"], instruction["cell"].upper()))
+            for key in keys:
+                previous = cells.get(key, {})
+                cells[key] = {**previous, "instruction_texts": [*previous.get("instruction_texts", []), instruction["text"]]}
+    return cells
 
 
 def _input_key(sheet, cell):
@@ -249,10 +269,10 @@ def build_cell_input_policy(plan, template):
             static.append(key)
     bands = []
     for task in plan["tasks"]:
-        if task["kind"] == "table":
+        if query_is_tabular(task["operation"]):
             row, col = coordinates(task["target"])
             bands.append({"sheet": task["sheet"].casefold(), "row": row, "column": col,
-                          "width": len(task["operation"].get("columns", [])), "task_id": task["id"]})
+                          "width": query_output_width(task["operation"]), "task_id": task["id"]})
     return {"version": 1, "template_sha256": template["sha256"], "static_cells": sorted(set(static)),
             "table_bands": bands, "written_cells": []}
 
@@ -340,10 +360,12 @@ def validate_task_grounding(task, context=None, *, template_cells=None, cell_pol
         stored = cells.get((task["sheet"], task["target"].upper()), {})
         need(stored.get("formula") == op["excel_formula"], "contradictory", "Requested formula differs from template")
         return
-    literal_values, used = [], set()
+    literal_values, used, traced_strings = [], set(), []
     if kind == "expression":
         info = expressions.inspect_expression(op["expression"])
         used.update(info["variables"])
+        if set(info.get("functions", ())) - {"ABS", "ROUND", "IF", "SUM", "MIN", "MAX"}:
+            traced_strings.extend(info["strings"])
         literal_values.extend(info["numbers"])
         for text in info["strings"]:
             literal_values.extend(m.group(1).replace(",", "") for m in _CITED_NUMBER.finditer(text))
@@ -361,31 +383,63 @@ def validate_task_grounding(task, context=None, *, template_cells=None, cell_pol
             if column.get("expression"):
                 info = expressions.inspect_expression(column["expression"])
                 used.update(info["variables"])
+                if set(info.get("functions", ())) - {"ABS", "ROUND", "IF", "SUM", "MIN", "MAX"}:
+                    traced_strings.extend(info["strings"])
                 literal_values.extend(info["numbers"])
                 for text in info["strings"]:
                     literal_values.extend(m.group(1).replace(",", "") for m in _CITED_NUMBER.finditer(text))
         need(set(op.get("constants", {})) <= used, "ungrounded_requirement", "Every projection constant must be used")
     # Exact/text identity filters may contain numeric-looking identifiers. Only
     # predicates explicitly interpreted numerically are financial literals here.
-    for clause in op.get("filters", []):
-        mode = clause.get("value_type", "decimal" if clause["op"] in {"gt", "ge", "lt", "le"} else "exact")
+    offsets, fixed_dates = [], []
+    for clause in [*op.get("filters", []), *op.get("having", [])]:
+        numeric_default = clause["op"] in {"gt", "ge", "lt", "le"} or clause.get("field") in {"$aggregate", *(m["heading"] for m in op.get("measures", []))}
+        mode = clause.get("value_type", "decimal" if numeric_default else "exact")
+        if mode == "date":
+            bounds = clause["value"] if clause["op"] == "in" else [clause["value"]]
+            fixed_dates.extend(v for v in bounds if isinstance(v, str))
+            offsets.extend(v["months"] for v in bounds if isinstance(v, dict) and v.get("months", 0) != 0)
         if mode in {"decimal", "number"}:
             value = clause["value"]
             literal_values.extend(value if clause["op"] == "in" else [value])
-    if not literal_values and not op.get("constants") and not op.get("constant_refs"):
+    if not literal_values and not offsets and not fixed_dates and not traced_strings and not op.get("constants") and not op.get("constant_refs"):
         return
     cells = _template_cells(context, template_cells)
     constants = _validated_constants(op, cells, policy)
     permitted = {number(value) for value in constants.values()}
+    cited_text = []
     for ref in task.get("requirement_refs", []):
-        source = cells.get((ref.get("sheet"), str(ref.get("cell", "")).upper()), {})
+        location = ref.get("instruction_id") or str(ref.get("cell", "")).upper()
+        source = cells.get((ref.get("sheet"), location), {})
         actual = source.get("formula") if source.get("formula") else source.get("value")
+        annotation = ref.get("text") in source.get("instruction_texts", [])
+        if annotation:
+            actual = ref["text"]
         need(actual is not None and str(actual) == ref.get("text"), "ungrounded_requirement", "A numeric requirement citation differs from the actual template")
+        cited_text.append(str(actual))
         cited_numbers = [number(m.group(1).replace(",", "")) for m in _CITED_NUMBER.finditer(str(actual))]
-        if cited_numbers and _numeric_template_reference(source):
+        if cited_numbers and not annotation and _numeric_template_reference(source):
             need(static_input_allowed(ref.get("sheet"), str(ref.get("cell", "")).upper(), policy),
                  "dependency_blocked", "A required, unresolved, or potentially written cell cannot supply a fixed numeric literal; bind its verified task result instead")
         permitted.update(cited_numbers)
+    if fixed_dates:
+        periods = [parse_period(text) for text in cited_text]
+        cited_days = {p[k] for p in periods if p["status"] == "resolved" for k in ("start","end")}
+        for bound in fixed_dates:
+            need(bound in cited_days or any(re.search(r"(?<![0-9])" + re.escape(bound) + r"(?![0-9])", text) for text in cited_text),
+                 "ungrounded_requirement", "Fixed calendar date differs from all cited template dates")
+    for text in traced_strings:
+        need(any(text in citation for citation in cited_text), "ungrounded_requirement",
+             "A generated function text literal has no matching text in the cited template")
+    if offsets:
+        words = "zero one two three four five six seven eight nine ten eleven twelve".split()
+        durations = set()
+        for text in cited_text:
+            for match in re.finditer(r"(?<![\w.])([+-]?\d+|" + "|".join(words) + r")[\s-]+months?\b", text, re.I):
+                token = match.group(1).lower()
+                durations.add(abs(int(token)) if token not in words else words.index(token))
+        need(all(type(offset) is int and abs(offset) in durations for offset in offsets),
+             "ungrounded_requirement", "Calendar month offset has no matching duration in cited template instructions")
     for literal in literal_values:
         need(number(literal) in permitted, "ungrounded_requirement", f"Numeric literal {literal!r} has no matching value in cited template instructions or constant references")
 
@@ -403,8 +457,9 @@ def choose(rows, clauses, op):
                 excluded[label].append(row["row"])
                 break
         else:
-            if op.get("deduplicate"):
-                key = canonical(row["values"])
+            if op.get("deduplicate") or op.get("deduplicate_by"):
+                fields = op.get("deduplicate_by")
+                key = canonical([require_value(row, f) for f in fields] if fields else row["values"])
                 if key in seen:
                     excluded["duplicate"].append(row["row"])
                     continue
@@ -443,11 +498,12 @@ def reconstruct_selection(rows, clauses, op):
         if removed:
             excluded[label] = removed
         candidates = remaining
-    if op.get("deduplicate"):
+    if op.get("deduplicate") or op.get("deduplicate_by"):
         first = {}
         dup = []
         for record in candidates:
-            key = canonical(record["values"])
+            fields = op.get("deduplicate_by", [])
+            key = canonical([require_value(record, f) for f in fields] if fields else record["values"])
             if key in first:
                 dup.append(record["row"])
             else:
@@ -699,87 +755,72 @@ def formula_result(task, context, evaluate):
                 "missing",
                 "Formula dependency has no verified value",
             )
-            verified[pos] = (
-                w.get("cached_value", w["value"]),
-                dep,
-                w.get("value_type"),
-            )
+            val = w.get("cached_value", w["value"])
+            typ = w.get("value_type")
+            if w["kind"] == "value":
+                # Bind the actual workbook storage type, including ISO strings
+                # or identifier fields with nonnumeric logical type hints.
+                if isinstance(val, bool):
+                    typ = "boolean"
+                elif typ in ("decimal", "number") or isinstance(val, (Decimal, int)):
+                    typ = "number"
+                elif isinstance(val, str):
+                    typ = "text"
+            verified[pos] = (val, dep, typ)
+    from .formula_functions import Area, RANGE_FUNCTIONS, Scalar
+
     bindings = {}
     lineage_rows = []
     pieces = []
     stack = []
-    tokens = [t for t in Tokenizer(raw).items if t.type != "WSPACE"]
+    tokens = Tokenizer(raw).items
     for index, tok in enumerate(tokens):
+        if tok.type == "WSPACE":
+            # Whitespace between operands can mean reference intersection in Excel.
+            pieces.append(" ")
+            continue
         if tok.type == "FUNC" and tok.subtype == "OPEN":
-            stack.append(tok.value[:-1].upper())
+            stack.append(tok.value[:-1].upper().removeprefix("_XLFN."))
         elif tok.type == "FUNC" and tok.subtype == "CLOSE":
             stack.pop()
         if tok.type != "OPERAND" or tok.subtype != "RANGE":
             pieces.append(tok.value)
             continue
         qualifier, sep, area = tok.value.rpartition("!")
-        sheet = qualifier.strip("'").replace("''", "'") if sep else task["sheet"]
+        if qualifier.startswith("'") and qualifier.endswith("'"):
+            qualifier = qualifier[1:-1].replace("''", "'")
+        sheet = qualifier if sep else task["sheet"]
         area = area.replace("$", "").upper()
         r1, c1, r2, c2 = bounds(area)
         if ":" in area:
-            need(
-                stack and stack[-1] in ("SUM", "MIN", "MAX"),
-                "unsupported",
-                "Range outside a supported aggregate function",
-            )
-            need(
-                (r2 - r1 + 1) * (c2 - c1 + 1) <= 1000,
-                "unsupported",
-                "Range exceeds supported expression size",
-            )
-            # Expanding a range in arithmetic, e.g. SUM(A1:A2*2), changes Excel semantics.
-            # Permit only standalone range arguments.
-            need(
-                index > 0
-                and index + 1 < len(tokens)
-                and tokens[index - 1].value.endswith(("(", ","))
-                and tokens[index + 1].value in (",", ")"),
-                "unsupported",
-                "Range is not a standalone argument",
-            )
-        names = []
-        for r in range(r1, r2 + 1):
-            for c in range(c1, c2 + 1):
+            need(stack and stack[-1] in RANGE_FUNCTIONS, "unsupported",
+                 "Range outside a supported range function")
+        need(len(lineage_rows) + (r2-r1+1)*(c2-c1+1) <= 100000, "unsupported",
+             "Formula references exceed the supported cell budget")
+        rows = []
+        for r in range(r1, r2+1):
+            row = []
+            for c in range(c1, c2+1):
                 where = address(r, c)
                 key = (sheet.casefold(), where)
                 if key in verified:
                     val, dep, typ = verified[key]
-                    need(
-                        typ in ("decimal", "number", "boolean")
-                        or isinstance(val, bool),
-                        "unsupported",
-                        "Formula input lacks numeric/Boolean type",
-                    )
+                    need(val is not None, "dependency_blocked", "Missing verified formula value")
                 else:
                     need(static_input_allowed(sheet, where, policy), "dependency_blocked",
                          f"Formula input {sheet}!{where} is not an explicitly preserved static input and has no verified output value")
                     static = cells.get(key, {})
-                    need(
-                        static.get("value") is not None and not static.get("formula"),
-                        "dependency_blocked",
-                        f"Missing verified formula input {sheet}!{where}",
-                    )
-                    need(
-                        static.get("data_type") in ("n", "b"),
-                        "unsupported",
-                        "Formula input requires numeric/Boolean type",
-                    )
-                    val = static["value"]
-                    dep = None
-                name = f"cell_{len(bindings)}"
-                names.append(name)
-                bindings[name] = val
-                lineage_rows.append(
-                    {"sheet": sheet, "cell": where, "value": val, "upstream": dep}
-                )
-        pieces.append(",".join(names))
-    # The translated expression is mechanically derived from the workbook on both passes.
-    val = evaluate("=" + "".join(pieces), bindings, rounding=op.get("rounding"))
+                    need(static.get("value") is not None and not static.get("formula"), "dependency_blocked",
+                         f"Missing verified formula input {sheet}!{where}")
+                    val, typ, dep = static["value"], static.get("data_type"), None
+                row.append(Scalar(typ, val))
+                lineage_rows.append({"sheet": sheet, "cell": where, "value": val, "upstream": dep, "type": typ})
+            rows.append(tuple(row))
+        name = f"cell_{len(bindings)}"
+        bindings[name] = Area(tuple(rows)) if ":" in area else rows[0][0]
+        pieces.append(name)
+    val = evaluate("=" + "".join(pieces), bindings, rounding=op.get("rounding"),
+                   date_system=snapshot["metadata"]["date_system"])
     result = decimal_string(val) if isinstance(val, Decimal) else val
     typ = (
         "decimal"
@@ -827,6 +868,13 @@ def grid(task, rows, types):
     return rows, writes
 
 
+def projected_field(row, column):
+    field = column["field"]
+    if column.get("nullable") is True and field in row.get("outer_nulls", []):
+        return None
+    return require_value(row, field)
+
+
 def table_output(task, op, rows, evaluator):
     cols = op["columns"]
     need(cols, "ambiguous", "Output table has no columns")
@@ -846,14 +894,16 @@ def table_output(task, op, rows, evaluator):
                 "Projection needs exactly one field or expression",
             )
             value = (
-                require_value(row, col["field"])
+                projected_field(row, col)
                 if col.get("field")
                 else evaluator(
                     col["expression"], {**row["values"], **op.get("constants", {})}, rounding=op.get("rounding")
                 )
             )
             kind = col.get("value_type")
-            if isinstance(value, Decimal) or kind in ("decimal", "number"):
+            if value is None:
+                kind = None
+            elif isinstance(value, Decimal) or kind in ("decimal", "number"):
                 value = decimal_string(number(value))
                 kind = "decimal"
             vals.append(value)
@@ -863,7 +913,14 @@ def table_output(task, op, rows, evaluator):
     return grid(task, matrix, types)
 
 
-def query_output(task, op, rows, total, evaluator):
+def group_filter_clauses(op, scope, independent=False):
+    numeric = {"$aggregate", *(m["heading"] for m in op.get("measures", []))}
+    filters = [{**clause, **({"value_type": "decimal"} if clause["field"] in numeric and "value_type" not in clause else {})}
+               for clause in op.get("having", [])]
+    return predicates({"filters": filters}, {}, independent=independent, bound_scope=scope)
+
+
+def query_output(task, op, rows, total, evaluator, *, group_evidence=None, scope=None):
     which = task["kind"]
     if (
         not rows
@@ -874,7 +931,6 @@ def query_output(task, op, rows, total, evaluator):
         return scalar("0", task, "decimal")
     if which == "table" and not op.get("group_by"):
         return table_output(task, op, rows, evaluator)
-    need(rows, "missing", "No matching source records")
     if op.get("group_by"):
         need(
             which == "aggregate",
@@ -888,12 +944,23 @@ def query_output(task, op, rows, total, evaluator):
         mat = []
         types = []
         if op.get("include_headers", True):
-            mat.append([*keys, op.get("heading", op["aggregate"])])
-            types.append([None] * (len(keys) + 1))
+            headings = [m["heading"] for m in op["measures"]] if "measures" in op else [op.get("heading", op["aggregate"])]
+            mat.append([*keys, *headings])
+            types.append([None] * len(mat[0]))
+        clauses = group_filter_clauses(op, scope)
         for key, items in groups.items():
-            mat.append([*key, total(items, op)])
-            types.append([None] * len(keys) + ["decimal"])
+            totals = ({m["heading"]:total(items, {**m, "rounding":op.get("rounding")}) for m in op["measures"]}
+                      if "measures" in op else {"$aggregate":total(items, op)})
+            group = {"row": list(key), "values": {**dict(zip(keys, key)), **totals}}
+            kept, _ = choose([group], clauses, {})
+            if group_evidence is not None:
+                group_evidence.append({"key": list(key), "rows":[r["row"] for r in items], "included": bool(kept)})
+            if not kept:
+                continue
+            mat.append([*key, *totals.values()])
+            types.append([None] * len(keys) + ["decimal"] * len(totals))
         return grid(task, mat, types)
+    need(rows, "missing", "No matching source records")
     if which == "aggregate":
         return scalar(total(rows, op), task, "decimal")
     if which == "lookup":
@@ -908,7 +975,7 @@ def query_output(task, op, rows, total, evaluator):
     raise EvidenceError("unsupported", f"Unsupported query type {which}")
 
 
-def rebuild_query_writes(task, op, selected):
+def rebuild_query_writes(task, op, selected, *, group_evidence=None, scope=None):
     """Reconstruct destination geometry, projections and reductions independently of the writer."""
     kind = task["kind"]
     groups = op.get("group_by", [])
@@ -928,16 +995,23 @@ def rebuild_query_writes(task, op, selected):
         for rec in selected:
             key = tuple(require_value(rec, name) for name in groups)
             unique.setdefault(key, []).append(rec)
-        need(unique, "missing", "No records available for grouping")
         typed_rows = []
         if op.get("include_headers", True):
-            typed_rows.append(
-                [(h, None) for h in [*groups, op.get("heading", op["aggregate"])]]
-            )
-        typed_rows.extend(
-            [*[(k, None) for k in key], (independently_total(records, op), "decimal")]
-            for key, records in unique.items()
-        )
+            headings = [m["heading"] for m in op["measures"]] if "measures" in op else [op.get("heading", op["aggregate"])]
+            typed_rows.append([(h, None) for h in [*groups, *headings]])
+        checked_filters = group_filter_clauses(op, scope, independent=True)
+        for key, records in unique.items():
+            fields = dict(zip(groups, key))
+            numeric_cells = []
+            for measure in op.get("measures", [op]):
+                label = measure["heading"] if "measures" in op else "$aggregate"
+                fields[label] = independently_total(records, {**measure, "rounding":op.get("rounding")})
+                numeric_cells.append((fields[label], "decimal"))
+            accepted, _ = reconstruct_selection([{"row": list(key), "values": fields}], checked_filters, {})
+            if group_evidence is not None:
+                group_evidence.append({"key":list(key), "rows":[r["row"] for r in records], "included":bool(accepted)})
+            if accepted:
+                typed_rows.append([*[(k, None) for k in key], *numeric_cells])
     elif kind == "table":
         specs = op["columns"]
         need(specs and not groups, "unsupported", "Unrecognized table projection")
@@ -958,8 +1032,10 @@ def rebuild_query_writes(task, op, selected):
                         col["expression"], {**rec["values"], **op.get("constants", {})}, rounding=op.get("rounding")
                     )
                 else:
-                    value = require_value(rec, col["field"])
-                if isinstance(value, Decimal) or dtype in ("number", "decimal"):
+                    value = projected_field(rec, col)
+                if value is None:
+                    dtype = None
+                elif isinstance(value, Decimal) or dtype in ("number", "decimal"):
                     value = decimal_string(number(value))
                     dtype = "decimal"
                 record.append((value, dtype))
@@ -999,6 +1075,7 @@ def lineage(table, rows, excluded, op, scope):
         "sha256": table["sha256"],
         "column_positions": table["metadata"].get("column_positions", {}),
         "header_row": table["metadata"].get("header_row"),
+        "structural_counts": table["metadata"].get("structural_counts", {}),
         "selected_rows": [r["row"] for r in rows],
         "excluded_rows": excluded,
         "selected_count": len(rows),
@@ -1037,6 +1114,7 @@ def _projection_fields(node, evaluator, fields):
 
 def _missing_values(rows, op, table):
     fixed = set(op.get("group_by", []))
+    fixed.update(m["field"] for m in op.get("measures", []) if m.get("field") and m["aggregate"] != "count")
     if op.get("field") and op.get("aggregate") != "count":
         fixed.add(op["field"])
     conditional = []
@@ -1134,7 +1212,8 @@ def _failure_evidence(task, context, rows, excluded):
 
 
 def execute_task(task, context):
-    rows, excluded = None, None
+    from . import relations
+    rows, excluded, evidence = None, None, None
     try:
         op = task["operation"]
         kind = task["kind"]
@@ -1171,17 +1250,24 @@ def execute_task(task, context):
                 "unsupported",
                 f"Unsupported operation {kind}",
             )
-            table = table_for(op, context)
-            need(not (set(op.get("constants", {})) & set(table["columns"])), "ambiguous", "Projection constants cannot replace source fields")
-            clauses = predicates(op, scope)
-            rows, excluded = choose(
-                iter_records(context["inventory"], table["id"]), clauses, op
-            )
-            require_observed_scope(table, excluded, clauses)
-            value, writes = query_output(
-                task, op, rows, aggregate, expressions.evaluate
-            )
-            evidence = lineage(table, rows, excluded, op, scope)
+            if "relation" in op:
+                rows, evidence = relations.select_relation(op, context, requirement_refs=task.get("requirement_refs", []))
+                excluded = evidence["excluded_rows"]
+            else:
+                root = relations.compile_query(op, context["inventory"], check_fields=False)
+                exclusions = relations.check_exclusions(op, context, root, requirement_refs=task.get("requirement_refs", []))
+                table = table_for(op, context)
+                need(not (set(op.get("constants", {})) & set(table["columns"])), "ambiguous", "Projection constants cannot replace source fields")
+                clauses = predicates(op, scope)
+                rows, excluded = choose(iter_records(context["inventory"], table["id"]), clauses, op)
+                require_observed_scope(table, excluded, clauses)
+                evidence = lineage(table, rows, excluded, op, scope)
+                if exclusions:
+                    evidence["population_exclusions"] = exclusions
+            groups = []
+            value, writes = query_output(task, op, rows, aggregate, expressions.evaluate, group_evidence=groups, scope=scope)
+            if op.get("group_by"):
+                evidence.update(groups=groups, output_records=sum(g["included"] for g in groups))
         return {
             "status": "computed",
             "value": value,
@@ -1189,12 +1275,22 @@ def execute_task(task, context):
             "evidence": evidence,
             **(
                 {"outcome": "no_matching_records"}
-                if kind == "table" and evidence["matching_records"] == 0
+                if (kind == "table" or op.get("group_by")) and evidence.get("output_records", evidence["matching_records"]) == 0
                 else {}
             ),
         }
     except Exception as exc:
+        partial = evidence
         evidence = _failure_evidence(task, context, rows, excluded)
+        if "relation" in task.get("operation", {}):
+            evidence.update(operation=task["operation"], search_scope="declared source relation and catalog coverage")
+            if partial and rows is not None:
+                evidence.update(partial)
+                try:
+                    columns = relations.validate_query_schema(task["operation"], context["inventory"])
+                    evidence.update(_missing_values(rows, task["operation"], {"columns": columns}))
+                except (ValueError, KeyError, TypeError, ArithmeticError):
+                    evidence["missing_scan_status"] = "Could not resolve every requested projection field"
         if getattr(exc, "source_location", None):
             evidence["selection_error_location"] = exc.source_location
         reason = str(exc)
@@ -1219,6 +1315,7 @@ def execute_task(task, context):
 
 
 def verify_task(task, result, context):
+    from . import relations
     checks = []
 
     def check(name, passed):
@@ -1255,42 +1352,37 @@ def verify_task(task, result, context):
             }
             check("verified_dependency_lineage", result["evidence"] == evidence)
         else:
-            table = table_for(op, context)
-            need(not (set(op.get("constants", {})) & set(table["columns"])), "ambiguous", "Projection constants cannot replace source fields")
-            source = next(
-                f for f in context["inventory"]["files"] if f["path"] == table["path"]
-            )
-            check(
-                "source_snapshot_hash",
-                digest_file(source["snapshot_path"])
-                == source["sha256"]
-                == table["sha256"],
-            )
-            check(
-                "index_hash", digest_file(table["data_path"]) == table["index_sha256"]
-            )
-            clauses = predicates(op, scope)
-            rows, excluded = reconstruct_selection(
-                iter_records(context["inventory"], table["id"]),
-                clauses,
-                op,
-            )
-            check(
-                "population_reconciliation",
-                len(rows) + sum(map(len, excluded.values())) == table["row_count"],
-            )
-            check(
-                "scope_and_lineage",
-                result["evidence"] == lineage(table, rows, excluded, op, scope),
-            )
-            require_observed_scope(table, excluded, clauses)
-            if task["kind"] == "table":
-                check(
-                    "matching_records_outcome",
-                    result.get("outcome")
-                    == ("no_matching_records" if not rows else None),
-                )
-            expected, writes = rebuild_query_writes(task, op, rows)
+            commitment = context.get("verified_catalog_sha256")
+            if commitment is None:
+                relations.verify_catalog(context["inventory"])
+            else:
+                check("catalog_commitment", relations.catalog_commitment(context["inventory"]) == commitment)
+            if "relation" in op:
+                rows, evidence = relations.select_relation(op, context, verify=True, requirement_refs=task.get("requirement_refs", []))
+                check("source_snapshot_and_index_hashes", True)
+            else:
+                root = relations.compile_query(op, context["inventory"], check_fields=False)
+                exclusions = relations.check_exclusions(op, context, root, verify=True, requirement_refs=task.get("requirement_refs", []))
+                table = table_for(op, context)
+                need(not (set(op.get("constants", {})) & set(table["columns"])), "ambiguous", "Projection constants cannot replace source fields")
+                files = {f["path"]: f for f in context["inventory"]["files"]}
+                relations.verify_table(table, files, {})
+                check("source_snapshot_and_index_hashes", True)
+                clauses = predicates(op, scope, independent=True)
+                rows, excluded = reconstruct_selection(iter_records(context["inventory"], table["id"]), clauses, op)
+                check("population_reconciliation", len(rows) + sum(map(len, excluded.values())) == table["row_count"])
+                require_observed_scope(table, excluded, clauses)
+                evidence = lineage(table, rows, excluded, op, scope)
+                if exclusions:
+                    evidence["population_exclusions"] = exclusions
+            groups = []
+            expected, writes = rebuild_query_writes(task, op, rows, group_evidence=groups, scope=scope)
+            if op.get("group_by"):
+                evidence.update(groups=groups, output_records=sum(g["included"] for g in groups))
+            if task["kind"] == "table" or op.get("group_by"):
+                count = evidence.get("output_records", len(rows))
+                check("matching_records_outcome", result.get("outcome") == ("no_matching_records" if count == 0 else None))
+            check("scope_and_lineage", canonical(result["evidence"]) == canonical(evidence))
         actual = result.get("writes", [])
         check("output_count", len(actual) == len(writes))
 

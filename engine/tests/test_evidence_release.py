@@ -190,7 +190,7 @@ class ReleaseEvidenceTests(unittest.TestCase):
         self.assertEqual("online", settings["network_mode"])
         self.assertTrue(settings["allow_remote_ai"])
 
-    def test_non_cell_instructions_are_explicitly_unsupported_and_preserved(self):
+    def test_non_cell_instructions_extracted_with_uninterpreted_parts_preserved(self):
         sheet = self.book.active
         sheet["A1"].comment = Comment("Select amounts greater than 30.", "Auditor")
         sheet.oddHeader.center.text = "Audit period follows the supporting register."
@@ -207,7 +207,7 @@ class ReleaseEvidenceTests(unittest.TestCase):
             package.writestr("customXml/audit-instructions.xml", b"<instructions>Use the revised threshold.</instructions>")
         before = workbooks.inspect_template(self.template)
         features = before["metadata"]["unsupported"]
-        self.assertTrue({"cell_comments", "drawing_or_textbox", "chart_content", "header_footer_text", "validation_instructions_or_constraints", "custom_xml"}
+        self.assertTrue({"drawing_or_textbox", "chart_content", "validation_instructions_or_constraints", "custom_xml"}
                         <= {entry["feature"] for entry in features})
         self.assertTrue(all(entry.get("sha256") for entry in features))
         target = self.root / "preserved.xlsx"
@@ -219,16 +219,20 @@ class ReleaseEvidenceTests(unittest.TestCase):
         self.assertEqual(features, workbooks.inspect_template(target)["metadata"]["unsupported"])
         # A comment-only change is observable even when cell values are identical.
         changed = self.root / "changed-comment.xlsx"
-        comment_part = next(e["part"] for e in features if e["feature"] == "cell_comments")
+        instructions = before["sheets"][0]["instructions"]
+        self.assertEqual({"comment", "header_footer", "validation_prompt"}, {i["kind"] for i in instructions})
+        old_comment = next(e for e in instructions if e["kind"] == "comment")
+        self.assertEqual("Select amounts greater than 30.", old_comment["text"])
+        comment_part = old_comment["part"]
         with zipfile.ZipFile(self.template) as original, zipfile.ZipFile(changed, "w") as output:
             for item in original.infolist():
                 data = original.read(item)
                 output.writestr(item, data.replace(b"30", b"31") if item.filename == comment_part else data)
         after = workbooks.inspect_template(changed)
         self.assertEqual(before["sheets"][0]["cells"], after["sheets"][0]["cells"])
-        old_comment = next(e for e in features if e["feature"] == "cell_comments")
-        new_comment = next(e for e in after["metadata"]["unsupported"] if e["feature"] == "cell_comments")
-        self.assertNotEqual(old_comment["sha256"], new_comment["sha256"])
+        new_comment = next(e for e in after["sheets"][0]["instructions"] if e["kind"] == "comment")
+        self.assertEqual("Select amounts greater than 31.", new_comment["text"])
+        self.assertNotEqual(before["sha256"], after["sha256"])
 
     def test_ordinary_styles_do_not_create_unsupported_instruction_issues(self):
         self.book.active["A1"].font = Font(bold=True, color="123456")

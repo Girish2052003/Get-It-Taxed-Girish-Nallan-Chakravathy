@@ -45,6 +45,12 @@ def address(value):
     return index <= 16384 and int(row) <= 1048576
 
 
+def valid_citation_location(ref):
+    if "instruction_id" in ref:
+        return "cell" not in ref and isinstance(ref["instruction_id"], str) and bool(re.fullmatch(r"[a-f0-9]{64}", ref["instruction_id"]))
+    return address(ref.get("cell"))
+
+
 def positive_number(value):
     return type(value) in (int, float) and math.isfinite(value) and value > 0
 
@@ -59,12 +65,28 @@ def valid_checks(verification):
     )
 
 
+def query_is_tabular(op):
+    kind = op.get("type", op.get("kind"))
+    return bool(op.get("group_by")) or (kind == "table" if kind else "columns" in op)
+
+
+def query_output_width(op):
+    if op.get("group_by"):
+        return len(op["group_by"]) + len(op.get("measures", [None]))
+    return len(op["columns"]) if "columns" in op else 1
+
+
 def empty_table_result(result):
     evidence = result.get("evidence") if isinstance(result, dict) else None
     return (isinstance(evidence, dict) and result.get("outcome") == "no_matching_records"
             and result.get("writes") == [] and result.get("value") == []
-            and type(evidence.get("matching_records")) is int and evidence["matching_records"] == 0
-            and evidence.get("selected_rows") == [])
+            and type(evidence.get("matching_records")) is int
+            and isinstance(evidence.get("selected_rows"), list)
+            and evidence["matching_records"] == len(evidence["selected_rows"])
+            and (not evidence["selected_rows"] or
+                 (type(evidence.get("output_records")) is int and evidence["output_records"] == 0
+                  and isinstance(evidence.get("groups"), list) and bool(evidence["groups"])
+                  and all(isinstance(g, dict) and g.get("included") is False for g in evidence["groups"]))))
 
 
 def valid_result(result):
@@ -112,15 +134,19 @@ def _validate_operation(op, kind, deps, ident):
     elif kind == "unresolved":
         require(named(op.get("reason")) and named(op.get("category")), f"Missing unresolved reason or category for {ident}")
     else:
-        require(named(op.get("table_id")), f"Missing table_id for {ident}")
+        from .relation_schema import validate_relation_spec
+        validate_relation_spec(op)
+        if "having" in op:
+            require(kind == "aggregate" and op.get("group_by"), "having requires a grouped aggregate")
         fields = op.get("scope_fields", {})
         require(isinstance(fields, dict) and all(k in ("branch", "company", "date") and named(v)
                                                 for k, v in fields.items()), f"Invalid scope fields for {ident}")
         grouping = op.get("group_by", [])
-        require(isinstance(grouping, list) and all(named(v) for v in grouping), f"Invalid group_by for {ident}")
-        if kind == "aggregate":
+        require(isinstance(grouping, list) and all(named(v) for v in grouping) and len(grouping) == len(set(grouping))
+                and (not grouping or kind == "aggregate"), f"Invalid group_by for {ident}")
+        if kind == "aggregate" and "measures" not in op:
             require(op.get("aggregate") in ("sum", "count", "min", "max", "average"), f"Unknown aggregate for {ident}")
-        if kind == "lookup" or (kind == "aggregate" and op["aggregate"] != "count"):
+        if kind == "lookup" or (kind == "aggregate" and "measures" not in op and op["aggregate"] != "count"):
             require(named(op.get("field")), f"Missing source field for {ident}")
         if kind == "table":
             columns = op.get("columns")
@@ -173,7 +199,7 @@ def validate_plan(plan):
         _validate_operation(operation, task["kind"], deps, ident)
         refs = task.get("requirement_refs")
         require(isinstance(refs, list) and all(isinstance(r, dict) and named(r.get("sheet"))
-                and address(r.get("cell")) and isinstance(r.get("text"), str) for r in refs),
+                and valid_citation_location(r) and isinstance(r.get("text"), str) for r in refs),
                 f"Invalid requirement_refs for {ident}")
         if "timeout_seconds" in task:
             require(positive_number(task["timeout_seconds"]), f"Invalid timeout for {ident}")

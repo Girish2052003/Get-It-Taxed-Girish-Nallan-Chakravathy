@@ -2,7 +2,7 @@
 
 A Windows application for template-driven, evidence-accountable audit execution.
 
-**Release status: 0.1.0 first deployment candidate.** This is executable application code, not a certification of arbitrary future audit templates. Read [release validation](docs/RELEASE-VALIDATION.md) for what has actually been tested. There are no embedded customer credentials, private company workbooks, or financial exports in this repository.
+**Release identity: 0.2.0 corrective release.** Read [release validation](docs/RELEASE-VALIDATION.md) and the [original acceptance contract](docs/specs/original-acceptance.md) for implementation evidence and outstanding acceptance boundaries. The previous 0.1.0 deployment is not full functional acceptance. There are no embedded customer credentials, private company workbooks, or financial exports in this repository.
 
 ## Anna's workflow
 
@@ -17,11 +17,15 @@ Real natural-language interpretation requires a capable, configured model. Fully
 ## What the code implements
 
 - Evolving workbook inventory, immutable snapshots and content fingerprints; no fixed company, branch, annexure name or master layout.
-- AI-generated declarative operations, schema/field/reference checks, separate semantic review, explicit unresolved results.
+- An independent requirement inventory before task planning, exact original citations, quantitative boundary checks, separate semantic review, explicit unresolved results and lossless paged context.
 - Recursive source inventory and provenance, content-addressed snapshots, DuckDB record catalog and a precise distinction between unreadable evidence and absent values.
-- Decimal and independent rational arithmetic, an explicit subset of Excel formulas, cross-cell task graphs and cycle detection.
+- Multi-file unions, typed joins with cardinality checks, multiple grouped measures, HAVING, explicit duplicate policies and independent source-population reconciliation.
+- Source-grounded company, branch and calendar scope from fields, workbook preambles and directory metadata. Producer identity is distinct from a supplier/manufacturer column.
+- Decimal and independent rational arithmetic, calendar month arithmetic, typed ranges, supported lookup/date/criteria functions, cross-cell task graphs and bounded dependency repair.
 - Concurrent branch execution, independently scheduled worker processes, hard task deadlines, progress, cancellation and SQLite restart checkpoints.
 - Initial execution plus **at most three repairs** per task. Stop immediately on verified success; no unverified upstream defaults.
+- Output ownership, geometry, precision and applicable dropdown checks before receipt acceptance; final-gate rejection retains immutable receipt history and the same logical attempt counter.
+- Unresolved current outputs are cleared, existing formulas lose stale caches, and explanations plus evidence navigation are written into the workbook. Independent saved-package verification rejects a writer that leaves old values behind.
 - Native WPF interface with model configuration, history, run detail, diagnostics and update controls.
 - OpenAI Chat-compatible, OpenAI Responses, Anthropic Messages, Gemini generateContent and Ollama adapters. Compatible endpoints cover many other providers without audit-engine changes. New API protocols require an adapter update.
 - Explicit offline/local/online network policies, Windows DPAPI credential storage, no telemetry/online activation.
@@ -35,9 +39,9 @@ Structured readers: XLSX/XLSM/XLTX/XLTM, CSV, TSV, JSON arrays, JSONL. TXT, DOCX
 
 Formulas: explicit safe arithmetic and documented supported functions. Unsupported Excel functions, VBA, external links, data-model formulas or unresolved references stay preserved and unresolved; no stale Excel cache is accepted as a fresh calculation. Excel itself stores numbers with finite precision, so the exact decimal evidence remains in the accountability record and incompatible writes are rejected.
 
-Simple inline-list dropdown constraints are inventoried and checked against final cell values. Invalid outputs and their dependents remain unresolved; an invalid preserved input prevents acceptance of results based on that template. Formula-based or custom validation, validation prompts and other instruction-bearing content outside the supported cell model—including comments, drawings/text boxes and header/footer text—are preserved and explicitly marked unsupported. Such features prevent a clean VERIFIED outcome. Ordinary visual formatting is preserved.
+Inline-list dropdown constraints are inventoried and checked against final cell values. Pending or failed output selections do not invalidate independent tasks. An invalid preserved input remains a template issue. Comments, supported text boxes, validation prompts and header/footer text are extracted; unresolved unanchored instructions, custom/formula-based validation and unsupported package features are identified explicitly. Existing worksheet structure and ordinary visual formatting are preserved.
 
-Grouped aggregate publication is outside this release's supported output contract. Its planner reports that requirement explicitly instead of certifying a partial grouped table. The audit deadline supervises admitted runs; operating-system file checks before admission can still wait on an unavailable filesystem.
+Grouped aggregates publish to their declared rectangular output area and participate in cross-cell calculations. Filesystem validation, copying, indexing, model calls, task execution and report writing all run inside the whole-audit watchdog.
 
 Source table detection is inspectable and can be ambiguous for irregular worksheets. A model's confidence cannot replace a source reference, an executable computation or a reconciliation check.
 
@@ -75,6 +79,6 @@ Installed source evidence and reports stay on the user's machine. Selecting an a
 
 ## Product contract
 
-The binding [requirements](docs/specs/requirements.md) replace the earlier Vx-engine assumptions. The supplied real-world workbook is an example, never a permanent schema. “One installation” includes managed maintenance; it is not a promise that an unchanged binary will run for a century. “No business limits” does not remove resource, file-format or inference capability limits.
+The binding [requirements](docs/specs/requirements.md) and corrective [original acceptance contract](docs/specs/original-acceptance.md) replace the earlier Vx-engine assumptions. The supplied real-world workbook is an example, never a permanent schema. “One installation” includes managed maintenance; it is not a promise that an unchanged binary will run for a century. “No business limits” does not remove resource, file-format or inference capability limits.
 
 All code contributions must follow [AGENTS.md](AGENTS.md). Project owner: **Girish Nallan Chakravathy**.

@@ -31,7 +31,7 @@ class SharedBudget:
     def _connect(self):
         return sqlite3.connect(str(self.path), timeout=30)
 
-    def reserve(self, prompt, output_tokens):
+    def reserve(self, prompt, output_tokens, *, attempt_key=None, attempt_limit=None):
         if (
             not isinstance(prompt, str)
             or type(output_tokens) is not int
@@ -42,6 +42,14 @@ class SharedBudget:
         if cost >= 1 << 63:
             raise ProviderError("The token reservation exceeds the run budget.")
         with closing(self._connect()) as db, db:
+            if attempt_key is not None:
+                if not isinstance(attempt_key, str) or type(attempt_limit) is not int or attempt_limit < 0:
+                    raise ProviderError("Invalid attempt request budget.")
+                db.execute("CREATE TABLE IF NOT EXISTS model_attempt_calls(id TEXT PRIMARY KEY, calls INTEGER NOT NULL)")
+                db.execute("INSERT OR IGNORE INTO model_attempt_calls VALUES(?,0)", (attempt_key,))
+                if not db.execute("UPDATE model_attempt_calls SET calls=calls+1 WHERE id=? AND calls<?",
+                                  (attempt_key, attempt_limit)).rowcount:
+                    raise ProviderError("This attempt's tool budget is exhausted.")
             changed = db.execute(
                 """UPDATE model_budget SET calls=calls+1,tokens=tokens+?
                                  WHERE id=1 AND calls<max_calls AND max_tokens-tokens>=?""",

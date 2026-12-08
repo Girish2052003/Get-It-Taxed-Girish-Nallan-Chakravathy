@@ -1,0 +1,495 @@
+"""Finite declarative relations, catalog population checks and physical column binding."""
+
+import unicodedata
+from dataclasses import dataclass, field
+
+from .contracts import PlanError, fingerprint, named, require, valid_citation_location
+from .expressions import inspect_expression
+
+TYPES = {"decimal", "text", "date", "exact"}
+MODES = {"inner", "left", "full", "semi", "anti"}
+COUNTS = {"one_to_one", "one_to_many", "many_to_one", "many_to_many"}
+
+
+class RelationError(PlanError):
+    def __init__(self, category, message):
+        super().__init__(message)
+        self.category = category
+
+
+def demand(condition, category, message):
+    if not condition:
+        raise RelationError(category, message)
+
+
+def _mapping(value):
+    return isinstance(value, dict) and bool(value) and all(named(k) and named(v) for k, v in value.items())
+
+
+def _check_node(node):
+    require(isinstance(node, dict), "A relation must be an object")
+    kind = node.get("type")
+    if kind in ("source", "family"):
+        key = "table_id" if kind == "source" else "family_id"
+        allowed = {"type", key, "fields", "scope_fields", "scope_evidence", "date_format", "detail_key"}
+        if kind == "family":
+            allowed.add("member_label")
+            if "member_label" in node:
+                label = node["member_label"]
+                require(
+                    isinstance(label, dict)
+                    and set(label) == {"kind", "value"}
+                    and label["kind"] in ("header", "sheet", "preamble", "native_name")
+                    and named(label["value"]),
+                    "Invalid family member label",
+                )
+        require(
+            set(node) <= allowed and named(node.get(key)),
+            "Source relation requires one catalog identity and recognized bindings",
+        )
+        if "fields" in node:
+            require(_mapping(node["fields"]), "Invalid logical-to-physical field map")
+        if "detail_key" in node:
+            rule = node["detail_key"]
+            require(
+                isinstance(rule, dict) and set(rule) == {"fields", "exclude_roles", "requirement"},
+                "Invalid detail-key rule",
+            )
+            fields, roles, ref = rule["fields"], rule["exclude_roles"], rule["requirement"]
+            require(
+                isinstance(fields, list)
+                and fields
+                and all(named(v) for v in fields)
+                and len(set(fields)) == len(fields)
+                and isinstance(roles, list)
+                and roles
+                and all(r in {"ambiguous_section", "ambiguous_header", "ambiguous_summary"} for r in roles)
+                and isinstance(ref, dict)
+                and named(ref.get("sheet"))
+                and named(ref.get("text"))
+                and valid_citation_location(ref),
+                "A detail-key rule requires named logical fields, structural roles and an actual requirement citation",
+            )
+        if "scope_fields" in node:
+            fields = node["scope_fields"]
+            require(
+                isinstance(fields, dict)
+                and all(k in ("branch", "company", "date") and named(v) for k, v in fields.items()),
+                "Invalid relation scope mapping",
+            )
+        if "scope_evidence" in node:
+            from .source_scope import validate_scope_evidence
+
+            validate_scope_evidence(node["scope_evidence"])
+        if "date_format" in node:
+            require(named(node["date_format"]), "Invalid source date format")
+    elif kind == "union":
+        require(
+            set(node) <= {"type", "inputs", "types"}
+            and isinstance(node.get("inputs"), list)
+            and node["inputs"],
+            "A union requires an explicit list of inputs",
+        )
+        types = node.get("types", {})
+        require(
+            isinstance(types, dict) and all(named(k) and v in TYPES for k, v in types.items()),
+            "Invalid union type map",
+        )
+        for child in node["inputs"]:
+            _check_node(child)
+    elif kind == "join":
+        require(
+            set(node) == {"type", "left", "right", "how", "on", "cardinality"},
+            "A join needs two relations, its mode, cardinality and typed keys",
+        )
+        require(node["how"] in MODES and node["cardinality"] in COUNTS, "Invalid join mode or cardinality")
+        keys = node["on"]
+        require(
+            isinstance(keys, list)
+            and keys
+            and all(
+                isinstance(k, dict)
+                and set(k) == {"left", "right", "type"}
+                and named(k["left"])
+                and named(k["right"])
+                and k["type"] in TYPES
+                for k in keys
+            ),
+            "A join requires explicit typed key pairs",
+        )
+        _check_node(node["left"])
+        _check_node(node["right"])
+    else:
+        raise PlanError("Unknown relation type")
+
+
+def validate_relation_spec(op):
+    require(("relation" in op) != ("table_id" in op), "Specify exactly one table_id or relation")
+    if "relation" in op:
+        _check_node(op["relation"])
+    else:
+        require(named(op["table_id"]), "Missing source table identity")
+    unique = op.get("deduplicate_by", [])
+    require(
+        isinstance(unique, list)
+        and all(named(f) for f in unique)
+        and len(unique) == len(set(unique))
+        and not (unique and op.get("deduplicate")),
+        "Invalid or conflicting duplicate policies",
+    )
+    measures = op.get("measures", [])
+    if "measures" in op:
+        require(
+            isinstance(measures, list)
+            and measures
+            and op.get("group_by")
+            and "aggregate" not in op
+            and "field" not in op
+            and all(
+                isinstance(m, dict)
+                and set(m) <= {"heading", "aggregate", "field"}
+                and named(m.get("heading"))
+                and m.get("aggregate") in ("sum", "count", "min", "max", "average")
+                and (m["aggregate"] == "count" or named(m.get("field")))
+                for m in measures
+            ),
+            "Named measures require grouped source reductions and unique headings",
+        )
+        names = [m["heading"] for m in measures]
+        require(
+            len(names) == len(set(names)) and not (set(names) & {*op["group_by"], "$aggregate"}),
+            "Measure names overlap a group field or another measure",
+        )
+    having = op.get("having", [])
+    require(
+        isinstance(having, list)
+        and all(
+            isinstance(f, dict)
+            and set(f) <= {"field", "op", "value", "value_type"}
+            and f.get("field")
+            in [*([m["heading"] for m in measures] if measures else ["$aggregate"]), *op.get("group_by", [])]
+            and f.get("op") in ("eq", "ne", "gt", "ge", "lt", "le", "in", "contains")
+            and "value" in f
+            for f in having
+        )
+        and (not having or op.get("group_by")),
+        "Invalid aggregate group filter",
+    )
+    exclusions = op.get("population_exclusions", [])
+    require(isinstance(exclusions, list), "Invalid population exclusions")
+    for item in exclusions:
+        require(
+            isinstance(item, dict)
+            and (("table_id" in item) != ("family_id" in item))
+            and named(item.get("table_id") or item.get("family_id")),
+            "Population exclusion needs one catalog selector",
+        )
+        selector = "table_id" if "table_id" in item else "family_id"
+        if item.get("reason") == "different_dataset":
+            require(
+                set(item) == {selector, "reason", "requirement", "selected", "candidate"},
+                "Dataset exclusion needs the requirement citation and both source labels",
+            )
+            for key in ("selected", "candidate"):
+                label = item[key]
+                allowed = {"kind", "value", "table_id", "term"} if key == "selected" else {"kind", "value"}
+                require(
+                    isinstance(label, dict)
+                    and set(label) <= allowed
+                    and {"kind", "value"} <= set(label)
+                    and (key != "selected" or named(label.get("table_id")))
+                    and ("term" not in label or named(label["term"]))
+                    and label["kind"] in ("header", "sheet", "native_name", "preamble")
+                    and named(label["value"]),
+                    "Invalid source classification citation",
+                )
+            ref = item["requirement"]
+        else:
+            require(set(item) == {"table_id", "sheet", "cell", "text"}, "Unsupported source exclusion")
+            ref = item
+        require(
+            isinstance(ref, dict)
+            and named(ref.get("sheet"))
+            and valid_citation_location(ref)
+            and named(ref.get("text")),
+            "Population exclusions require an exact template citation",
+        )
+
+
+def _name(value):
+    return " ".join(unicodedata.normalize("NFKC", value).casefold().split())
+
+
+def schema_family_id(table):
+    return fingerprint(
+        [
+            table.get("metadata", {}).get("record_type", "table"),
+            sorted(_name(name) for name in table["columns"]),
+        ]
+    )
+
+
+@dataclass
+class Node:
+    kind: str
+    spec: dict
+    columns: list
+    children: list = field(default_factory=list)
+    table: dict = field(default_factory=dict)
+    mapping: dict = field(default_factory=dict)
+    scope_fields: dict = field(default_factory=dict)
+
+
+def leaves(node):
+    if node.kind == "source":
+        yield node
+    else:
+        for child in node.children:
+            yield from leaves(child)
+
+
+def _unite(spec, children):
+    cols = children[0].columns
+    demand(
+        all(set(c.columns) == set(cols) for c in children),
+        "ambiguous",
+        "Union inputs require the same logical fields; map renamed headings explicitly",
+    )
+    demand(set(spec.get("types", {})) <= set(cols), "missing", "Union type specifies an unavailable field")
+    ids = [{leaf.table["id"] for leaf in leaves(child)} for child in children]
+    demand(
+        sum(map(len, ids)) == len(set.union(*ids)), "ambiguous", "Union repeats a physical input population"
+    )
+    return Node("union", spec, cols, children)
+
+
+def _build(spec, tables, scope_fields):
+    kind = spec["type"]
+    if kind == "family":
+        members = [table for table in tables.values() if schema_family_id(table) == spec["family_id"]]
+        if "member_label" in spec:
+            label = spec["member_label"]
+            members = [table for table in members if label["value"] in source_labels(table, label["kind"])]
+        demand(members, "missing", "Source schema family has no matching catalog members")
+        columns = spec.get("fields") or {c: c for c in members[0]["columns"]}
+        children = []
+        for table in members:
+            physical = {_name(c): c for c in table["columns"]}
+            demand(
+                len(physical) == len(table["columns"])
+                and all(_name(c) in physical for c in columns.values()),
+                "ambiguous",
+                "Schema family contains an ambiguous or missing field binding",
+            )
+            child = {k: v for k, v in spec.items() if k not in ("type", "family_id", "member_label")}
+            child.update(
+                type="source",
+                table_id=table["id"],
+                fields={k: physical[_name(v)] for k, v in columns.items()},
+            )
+            children.append(_build(child, tables, scope_fields))
+        return _unite(spec, children)
+    if kind == "source":
+        table = tables.get(spec["table_id"])
+        demand(table is not None, "missing", "Selected source table is unavailable")
+        demand(
+            table.get("metadata", {}).get("record_type", "table") == "table",
+            "unsupported",
+            "Text extraction cannot establish a structured data population",
+        )
+        demand(
+            not table.get("metadata", {}).get("ambiguous_structure_count")
+            or spec.get("detail_key")
+            or spec.get("scope_evidence"),
+            "ambiguous",
+            "Source structure contains unresolved detail or summary rows",
+        )
+        mapping = spec.get("fields") or {c: c for c in table["columns"]}
+        demand(
+            set(mapping.values()) <= set(table["columns"]),
+            "missing",
+            "Mapped physical source field does not exist",
+        )
+        demand(
+            set(spec.get("detail_key", {}).get("fields", [])) <= set(mapping),
+            "missing",
+            "Detail key field is absent from the source mapping",
+        )
+        bindings = spec.get("scope_fields", scope_fields)
+        demand(
+            set(bindings).isdisjoint(spec.get("scope_evidence", {})),
+            "ambiguous",
+            "Scope dimension has two competing bindings",
+        )
+        demand(set(bindings.values()) <= set(mapping), "missing", "Source scope field is unavailable")
+        return Node(kind, spec, list(mapping), table=table, mapping=mapping, scope_fields=bindings)
+    if kind == "union":
+        return _unite(spec, [_build(child, tables, scope_fields) for child in spec["inputs"]])
+    left, right = (_build(spec[side], tables, scope_fields) for side in ("left", "right"))
+    for key in spec["on"]:
+        demand(key["left"] in left.columns and key["right"] in right.columns, "missing", "Missing join key")
+    cols = left.columns
+    if spec["how"] not in ("semi", "anti"):
+        demand(
+            set(cols).isdisjoint(right.columns),
+            "ambiguous",
+            "Name overlapping join fields explicitly on each side",
+        )
+        cols = [*cols, *right.columns]
+    return Node(kind, spec, cols, [left, right])
+
+
+def _used_fields(op):
+    used = set(op.get("group_by", [])) | set(op.get("deduplicate_by", []))
+    used.update(f["field"] for f in op.get("filters", []))
+    used.update(m["field"] for m in op.get("measures", []) if m.get("field"))
+    if op.get("field"):
+        used.add(op["field"])
+    for col in op.get("columns", []):
+        if "field" in col:
+            used.add(col["field"])
+        if "expression" in col:
+            used.update(
+                set(inspect_expression(col["expression"])["variables"]) - op.get("constants", {}).keys()
+            )
+    return used
+
+
+def source_labels(table, kind):
+    if kind == "header":
+        return table["columns"]
+    if kind == "preamble":
+        return [
+            v for row in table["metadata"].get("preamble", []) for v in row["values"] if isinstance(v, str)
+        ]
+    return [table["sheet"] if kind == "sheet" else table["metadata"].get("native_name")]
+
+
+def excluded_members(rule, tables):
+    if "table_id" in rule:
+        members = [table for table in tables if table["id"] == rule["table_id"]]
+    else:
+        label = rule["candidate"]
+        members = [
+            table
+            for table in tables
+            if schema_family_id(table) == rule["family_id"]
+            and label["value"] in source_labels(table, label["kind"])
+        ]
+    demand(members, "missing", "Population exclusion references an unavailable source")
+    return members
+
+
+def _coverage(root, tables, used, op):
+    selected = list(leaves(root))
+    allowed = {
+        t["id"] for r in op.get("population_exclusions", []) for t in excluded_members(r, tables.values())
+    }
+    ids = {n.table["id"] for n in selected}
+    demand(
+        allowed.isdisjoint(ids) and allowed <= tables.keys(),
+        "ambiguous",
+        "Population exclusions must identify distinct, unselected catalog members",
+    )
+    omitted = set()
+    # Group by physical signatures. Complexity depends on distinct source schemas,
+    # not the product of the selected and catalog partition counts.
+    signatures = set()
+    for leaf in selected:
+        physical = frozenset(_name(f) for f in leaf.table["columns"])
+        required = used.intersection(leaf.mapping) | set(leaf.scope_fields.values())
+        required_physical = frozenset(_name(leaf.mapping[f]) for f in required)
+        native = leaf.table.get("metadata", {}).get("native_name")
+        signatures.add((physical, required_physical, leaf.table["path"] if native else None, native))
+    for other in tables.values():
+        if (
+            other["id"] in ids
+            or other["id"] in allowed
+            or other.get("metadata", {}).get("record_type", "table") != "table"
+        ):
+            continue
+        physical = {_name(f) for f in other["columns"]}
+        for all_fields, required, path, native in signatures:
+            # Distinct named Excel tables in the same workbook are native dataset
+            # boundaries. Identical layouts still require partition reconciliation.
+            distinct_native = path == other["path"] and other.get("metadata", {}).get("native_name") not in (
+                None,
+                native,
+            )
+            # A strong overlap can indicate a renamed/additive schema revision.
+            # Equal width alone cannot establish that two disjoint datasets belong together.
+            shared = len(all_fields & physical)
+            possible_rename = (
+                shared > 0
+                and abs(len(all_fields) - len(physical)) <= 1
+                and shared >= max(len(all_fields), len(physical)) - 1
+            )
+            if all_fields <= physical or (
+                not distinct_native and (possible_rename or (required and required <= physical))
+            ):
+                omitted.add(other["id"])
+                break
+    if omitted:
+        issue = RelationError(
+            "ambiguous",
+            f"Unaccounted compatible source partitions ({len(omitted)}): " + ", ".join(sorted(omitted)[:10]),
+        )
+        issue.candidate_ids = sorted(omitted)
+        raise issue
+
+
+def compile_query(op, inventory, *, check_fields=True):
+    validate_relation_spec(op)
+    tables = {t["id"]: t for t in inventory["tables"]}
+    demand(
+        len(tables) == len(inventory["tables"]),
+        "input_integrity",
+        "Catalog contains duplicate table identities",
+    )
+    if "files" in inventory:
+        declared = {i for f in inventory["files"] for i in f.get("table_ids", [])}
+        demand(
+            declared == set(tables),
+            "input_integrity",
+            "Catalog membership differs from the indexed file manifest",
+        )
+    spec = op["relation"] if "relation" in op else {"type": "source", "table_id": op["table_id"]}
+    root = _build(spec, tables, op.get("scope_fields", {}))
+    used = _used_fields(op)
+    if check_fields:
+        demand(
+            used <= set(root.columns),
+            "missing",
+            "Mapped source column is absent: " + ", ".join(sorted(used - set(root.columns))),
+        )
+    _coverage(root, tables, used, op)
+    return root
+
+
+def validate_query_schema(op, inventory):
+    return compile_query(op, inventory).columns
+
+
+def query_scope_bindings(op, inventory):
+    """Expand physical scope bindings in catalog order, including all family members."""
+    return [
+        (leaf.table, {k: leaf.mapping[v] for k, v in leaf.scope_fields.items()})
+        for leaf in leaves(compile_query(op, inventory))
+    ]
+
+
+def query_scope_inputs(op, inventory):
+    from .source_scope import metadata_scope
+
+    result = []
+    for leaf in leaves(compile_query(op, inventory)):
+        dims, _ = metadata_scope(leaf.table, leaf.spec.get("scope_evidence", {}))
+        result.append(
+            {
+                "table": leaf.table,
+                "scope_fields": {k: leaf.mapping[v] for k, v in leaf.scope_fields.items()},
+                "date_format": leaf.spec.get("date_format", op.get("date_format")),
+                "scope_values": dims,
+            }
+        )
+    return result

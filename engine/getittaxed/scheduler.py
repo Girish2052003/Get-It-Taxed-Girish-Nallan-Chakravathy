@@ -9,7 +9,7 @@ from collections import defaultdict, deque
 from multiprocessing.connection import wait
 from pathlib import Path
 
-from .contracts import PlanError, canonical, empty_table_result, fingerprint, graph_issues, positive_number, valid_checks, valid_result, validate_plan
+from .contracts import PlanError, canonical, empty_table_result, fingerprint, graph_issues, positive_number, valid_checks, valid_result, validate_plan, query_is_tabular
 
 
 def _failure(category, reason, evidence=None):
@@ -41,7 +41,7 @@ def _attempt(task, context, execute_task, verify_task):
         return _failure("verification_failed", "Computed result lacks the required value, writes or evidence")
     target = (task["sheet"].casefold(), task["target"].upper())
     effective_kind = result.get("effective_task", task).get("kind") if task["kind"] == "unresolved" else task["kind"]
-    empty_table = effective_kind == "table" and empty_table_result(result)
+    empty_table = query_is_tabular(result.get("effective_task", task)["operation"]) and empty_table_result(result)
     if not empty_table and not any((w["sheet"].casefold(), w["cell"].upper()) == target for w in result["writes"]):
         return _failure("verification_failed", "Result omits its declared output target")
     verify_context = json.loads(context_wire)
@@ -54,6 +54,12 @@ def _attempt(task, context, execute_task, verify_task):
     if not valid_checks(verification):
         return _failure("verification_failed", verification.get("reason") or "Independent checks did not pass",
                         verification.get("evidence"))
+    from .publication import receipt_issues
+    publication_issues = receipt_issues(task, result, json.loads(context_wire))
+    if publication_issues:
+        return _failure(publication_issues[0]["category"], publication_issues[0]["reason"],
+                        {"publication_checks": publication_issues, "computed_evidence": result["evidence"]})
+    verification["checks"].append({"name": "committed_output_publication", "passed": True})
     return {"result": result, "verification": verification}
 
 
@@ -207,7 +213,7 @@ def _schedule(ledger, run, branch, plan, context, policy, logical, temp, execute
                 attempts[k] = ledger.claim(run, branch, logical[k], limit)
                 tool_budget = min(task.get("max_tool_calls", policy["max_tool_calls"]), policy["max_tool_calls"])
                 local = {**context, "template_sha256": plan["template_sha256"], "upstream": {d: results[d] for d in task["depends_on"]}, "attempt_number": attempts[k],
-                         "previous_failure": last.get(k), "max_tool_calls": tool_budget}
+                         "available_upstream": results, "previous_failure": last.get(k), "max_tool_calls": tool_budget}
                 timeout = min(task.get("timeout_seconds", policy["task_timeout_seconds"]), policy["task_timeout_seconds"])
                 serial += 1
                 path = Path(temp) / f"{serial}.json"

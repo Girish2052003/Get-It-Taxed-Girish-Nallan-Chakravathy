@@ -40,6 +40,11 @@ public partial class MainWindow
         bool enabled = ready && !closing;
         StartAuditButton.IsEnabled = enabled && !startingRun && !TrackedAuditActive;
         StartDemoButton.IsEnabled = enabled && !startingRun && !TrackedAuditActive;
+        bool modelSampleReady = HasSavedAuditRoles();
+        StartModelSampleButton.IsEnabled = enabled && !startingRun && !TrackedAuditActive && !savingSettings && !runningModelProbe && modelSampleReady;
+        ModelSampleHint.Text = modelSampleReady
+            ? "Use the saved model roles and request budget to interpret synthetic data. The saved branch reports are checked against known results."
+            : "Add profiles in AI providers and save the planner, verifier and repair selections in Runtime settings.";
         RefreshHistoryButton.IsEnabled = enabled && !loadingHistory;
         RefreshAuditButton.IsEnabled = enabled && activeRunId is not null;
         OpenActiveOutputButton.IsEnabled = activeRun.Text("output_dir").Length > 0;
@@ -114,6 +119,9 @@ public partial class MainWindow
     private async void StartDemo_Click(object sender, RoutedEventArgs args) =>
         await ExecuteUiAsync(() => StartRunAsync("demo.start"), StartDemoButton);
 
+    private async void StartModelSample_Click(object sender, RoutedEventArgs args) =>
+        await ExecuteUiAsync(() => StartRunAsync("models.acceptance.start"), StartModelSampleButton);
+
     private Task StartAuditAsync()
     {
         string template = TemplatePath.Text;
@@ -173,9 +181,15 @@ public partial class MainWindow
                 ["status"] = "queued",
                 ["output_dir"] = response.Text("output_dir", parameters.Text("output_dir")),
                 ["demonstration"] = method == "demo.start",
+                ["model_acceptance"] = method == "models.acceptance.start",
             };
             RenderActiveRun();
-            ShowNotice(method == "demo.start" ? "Sample audit started." : "Audit started.");
+            ShowNotice(method switch
+            {
+                "models.acceptance.start" => "Configured-model sample started.",
+                "demo.start" => "Offline sample audit started.",
+                _ => "Audit started.",
+            });
             await RefreshRunAsync(runId);
         }
         finally
@@ -318,7 +332,8 @@ public partial class MainWindow
         string status = activeRun.Text("status");
         JsonNode? progress = activeRun?["progress"];
         JsonNode? summary = activeRun?["summary"];
-        ActiveRunTitle.Text = activeRun.Flag("demonstration") ? "Sample audit" : "Current run";
+        ActiveRunTitle.Text = activeRun.Flag("model_acceptance") ? "Configured-model sample" :
+            activeRun.Flag("demonstration") ? "Offline sample audit" : "Current run";
         ActiveRunStatus.Text = JsonFields.Label(status);
         string message = progress.Text("message", activeRun.Text("message"));
         if (string.IsNullOrWhiteSpace(message))
@@ -333,6 +348,10 @@ public partial class MainWindow
                 "failed" => "The audit could not finish. Open run history for details.",
                 _ => "Waiting for progress from the audit engine.",
             };
+        }
+        if (activeRun.Flag("model_acceptance") && status == "verified")
+        {
+            message = "Both saved branch reports match the independently expected synthetic results.";
         }
         ActiveRunMessage.Text = message;
         int total = progress.Number("total");
@@ -382,7 +401,11 @@ public partial class MainWindow
         }
         var summary = run["summary"];
         string templateName = PathName(run.Text("template_path"));
-        if (run.Flag("demonstration"))
+        if (run.Flag("model_acceptance"))
+        {
+            templateName = "Configured-model sample";
+        }
+        else if (run.Flag("demonstration"))
         {
             templateName = "Sample · " + templateName;
         }
@@ -417,7 +440,8 @@ public partial class MainWindow
         HistoryDetailsTitle.Text = $"{PathName(record.Text("template_path"))} · {JsonFields.Label(record.Text("status"))}";
         HistoryDetailsSummary.Text = string.Join(Environment.NewLine, new[]
         {
-            record.Flag("demonstration") ? "Sample audit using synthetic data." : "",
+            record.Flag("model_acceptance") ? "Configured-model acceptance sample using synthetic data." :
+                record.Flag("demonstration") ? "Offline sample audit using synthetic data." : "",
             FormatCounts(record["summary"]),
             record["progress"].Text("message", record.Text("message")),
             record.Text("run_id"),

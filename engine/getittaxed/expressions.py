@@ -5,6 +5,9 @@ from fractions import Fraction
 from math import gcd
 import re
 
+from . import formula_functions as fx
+from . import calendar_math
+
 
 class ExpressionError(ValueError):
     pass
@@ -16,11 +19,11 @@ _TOKEN = re.compile(
     r"(?P<space>\s+)|(?P<number>" + _NUM + r")|"
     r"(?P<field>\[[^\[\]\r\n]+\])|(?P<string>\"(?:[^\"]|\"\")*\")|"
     r"(?P<excel>(?:'(?:[^']|'')+'|[A-Za-z_][A-Za-z0-9_.]*)!\$?[A-Za-z]{1,3}\$?[1-9][0-9]*)|"
-    r"(?P<name>\$?[A-Za-z_][A-Za-z0-9_.$]*)|(?P<op><=|>=|<>|!=|==|[()+*/^=<>,-])"
+    r"(?P<name>\$?[A-Za-z_][A-Za-z0-9_.$]*)|(?P<op><=|>=|<>|!=|==|[()+*/^&=<>,-])"
 )
 _BP = {"=": 10, "==": 10, "!=": 10, "<>": 10, "<": 10, ">": 10, "<=": 10, ">=": 10,
-       "+": 20, "-": 20, "*": 30, "/": 30, "^": 50}
-_FUNCTIONS = {"SUM", "MIN", "MAX", "ABS", "ROUND", "IF"}
+       "&": 15, "+": 20, "-": 20, "*": 30, "/": 30, "^": 50}
+_FUNCTIONS = fx.EXTRA | {"ABS", "ROUND", "IF"}
 _MODES = {"half_even", "half_up", "down"}
 _MAX_BITS = 4096
 
@@ -72,7 +75,7 @@ class _Parser:
             left = ("variable", token[1:-1])
         elif kind in ("name", "excel"):
             if self.items[self.index][1] == "(":
-                function = token.upper()
+                function = token.upper().removeprefix("_XLFN.")
                 if function not in _FUNCTIONS:
                     raise ExpressionError(f"Unsupported function {token}")
                 self.take()
@@ -213,11 +216,42 @@ class _Ratio:
 
 
 class _Evaluator:
-    def __init__(self, variables, independent):
+    def __init__(self, variables, independent, date_system="1900", excel=False):
         if not isinstance(variables, dict):
             raise ExpressionError("Variables must be a mapping")
         self.variables = variables
         self.independent = independent
+        if date_system not in ("1900", "1904"):
+            raise ExpressionError("Unknown workbook date system")
+        self.date_system = date_system
+        self.excel = excel
+
+    def finish(self, value, rounding=None):
+        calculate = _finish_independent if self.independent else _finish
+        return calculate(value.numerator, value.denominator, rounding)
+
+    def bind(self, value):
+        if isinstance(value, fx.Area):
+            rows = value.rows
+            if (not rows or not rows[0] or len(rows) * len(rows[0]) > 100000
+                    or any(len(row) != len(rows[0]) for row in rows)):
+                raise ExpressionError("Expected a bounded rectangular formula range")
+            return fx.Area(tuple(tuple(self.bind(v) for v in row) for row in rows))
+        if isinstance(value, fx.Scalar):
+            if value.kind in ("s", "str", "inlineStr", "text") and isinstance(value.value, str):
+                return value.value
+            if value.kind in ("b", "boolean") and isinstance(value.value, bool):
+                return value.value
+            if value.kind == "d":
+                raw = re.sub(r"T00:00:00(?:\.0+)?$", "", value.value)
+                day = calendar_math.iso_day(raw)
+                return self.number(calendar_math.date_serial(day, self.date_system, self.independent))
+            if value.kind in ("number", "decimal", "n"):
+                return self.number(value.value)
+            raise ExpressionError("Unsupported or missing workbook input type")
+        if isinstance(value, bool) or (isinstance(value, str) and not _NUMERIC.fullmatch(value)):
+            return value
+        return self.number(value)
 
     def number(self, value):
         dec = _decimal(value)
@@ -252,6 +286,8 @@ class _Evaluator:
             raise ExpressionError("Arithmetic requires numeric operands")
 
     def compare(self, a, b):
+        if isinstance(a, fx.Area) or isinstance(b, fx.Area):
+            raise ExpressionError("Comparison requires scalar operands")
         if isinstance(a, (Fraction, _Ratio)):
             self.numbers([a, b])
             if self.independent:
@@ -259,6 +295,8 @@ class _Evaluator:
                 return (delta > 0) - (delta < 0)
         elif type(a) is not type(b):
             raise ExpressionError("Comparison requires compatible operand types")
+        elif self.excel and isinstance(a, str):
+            a, b = a.casefold(), b.casefold()
         return (a > b) - (a < b)
 
     def visit(self, node, depth=0):
@@ -273,10 +311,7 @@ class _Evaluator:
         if kind == "variable":
             if value not in self.variables:
                 raise ExpressionError(f"Unknown variable {value}")
-            v = self.variables[value]
-            if isinstance(v, bool) or (isinstance(v, str) and not _NUMERIC.fullmatch(v)):
-                return v
-            return self.number(v)
+            return self.bind(self.variables[value])
         if kind == "unary":
             number = child(node[2])
             self.numbers([number])
@@ -285,6 +320,8 @@ class _Evaluator:
             a, b = child(node[2]), child(node[3])
             if value in ("+", "-", "*", "/", "^"):
                 return self.arithmetic(value, a, b)
+            if value == "&":
+                return _bounded_text(fx.scalar_text(self, a) + fx.scalar_text(self, b))
             cmp = self.compare(a, b)
             return {"=": cmp == 0, "==": cmp == 0, "!=": cmp != 0, "<>": cmp != 0,
                     "<": cmp < 0, "<=": cmp <= 0, ">": cmp > 0, ">=": cmp >= 0}[value]
@@ -297,20 +334,14 @@ class _Evaluator:
                 raise ExpressionError("IF condition must be Boolean")
             return child(args[1] if cond else args[2])
         values = [child(n) for n in args]
+        if value in fx.EXTRA:
+            try:
+                return _bounded_text(fx.apply(self, value, values))
+            except (ValueError, OverflowError) as exc:
+                raise ExpressionError(str(exc)) from exc
         self.numbers(values)
         if not values:
             raise ExpressionError(f"{value} requires arguments")
-        if value == "SUM":
-            out = values[0]
-            for v in values[1:]:
-                out = self.arithmetic("+", out, v)
-            return out
-        if value in ("MIN", "MAX"):
-            out = values[0]
-            for v in values[1:]:
-                if self.compare(v, out) == (-1 if value == "MIN" else 1):
-                    out = v
-            return out
         if value == "ABS" and len(values) == 1:
             v = values[0]
             return self.arithmetic("-", self.number(0), v) if v.numerator < 0 else v
@@ -321,26 +352,34 @@ class _Evaluator:
         raise ExpressionError(f"Invalid arguments for {value}")
 
 
-def _evaluate(expression, variables, rounding, independent):
+def _bounded_text(value):
+    if isinstance(value, str) and len(value.encode("utf-16-le")) // 2 > 32767:
+        raise ExpressionError("Formula text exceeds Excel cell capacity")
+    return value
+
+
+def _evaluate(expression, variables, rounding, independent, date_system):
     parser = _Parser(expression)
     tree = parser.parse()
     if parser.items[parser.index][0] != "end":
         raise ExpressionError("Unexpected trailing tokens")
-    result = _Evaluator(variables, independent).visit(tree)
+    result = _Evaluator(variables, independent, date_system, parser.excel).visit(tree)
+    if isinstance(result, fx.Area):
+        raise ExpressionError("A rectangular result needs explicit scalar selection")
     if isinstance(result, (Fraction, _Ratio)):
         finish = _finish_independent if independent else _finish
         return finish(result.numerator, result.denominator, rounding)
     return result
 
 
-def evaluate(expression, variables, *, rounding=None):
+def evaluate(expression, variables, *, rounding=None, date_system="1900"):
     """Evaluate an exact expression; nonterminating decimal results require rounding."""
-    return _evaluate(expression, variables, rounding, False)
+    return _evaluate(expression, variables, rounding, False, date_system)
 
 
-def evaluate_independent(expression, variables, *, rounding=None):
+def evaluate_independent(expression, variables, *, rounding=None, date_system="1900"):
     """Recalculate with independent rational arithmetic and a shared validated grammar."""
-    return _evaluate(expression, variables, rounding, True)
+    return _evaluate(expression, variables, rounding, True, date_system)
 
 
 def inspect_expression(expression):
@@ -354,7 +393,7 @@ def inspect_expression(expression):
     pending = [parser.parse()]
     if parser.items[parser.index][0] != "end":
         raise ExpressionError("Unexpected trailing tokens")
-    variables, numbers, strings = set(), [], []
+    variables, numbers, strings, functions = set(), [], [], set()
     while pending:
         node = pending.pop()
         if node[0] == "variable":
@@ -368,5 +407,6 @@ def inspect_expression(expression):
         elif node[0] in ("unary", "binary"):
             pending.extend(node[2:])
         elif node[0] == "call":
+            functions.add(node[1])
             pending.extend(node[2])
-    return {"variables": variables, "numbers": numbers, "strings": strings}
+    return {"variables": variables, "numbers": numbers, "strings": strings, "functions": functions}

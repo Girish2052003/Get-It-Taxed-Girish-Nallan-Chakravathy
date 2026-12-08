@@ -1,0 +1,334 @@
+"""Checked Excel functions over typed scalar bindings and rectangular references."""
+from dataclasses import dataclass
+from datetime import date
+import re
+
+from . import calendar_math as dates
+
+AGGREGATES = {"SUM", "PRODUCT", "AVERAGE", "COUNT", "COUNTA", "MIN", "MAX"}
+CRITERIA = {"COUNTIF", "COUNTIFS", "SUMIF", "SUMIFS"}
+LOOKUPS = {"INDEX", "MATCH", "VLOOKUP", "HLOOKUP", "XLOOKUP"}
+RANGE_FUNCTIONS = AGGREGATES | CRITERIA | LOOKUPS | {"AND", "OR"}
+EXTRA = RANGE_FUNCTIONS | {"NOT", "DATE", "EDATE", "EOMONTH", "YEAR", "MONTH", "DAY", "DAYS",
+                           "LOWER", "UPPER", "LEN", "TRIM", "LEFT", "RIGHT", "MID", "EXACT", "CONCATENATE"}
+
+
+@dataclass(frozen=True)
+class Scalar:
+    kind: str
+    value: object
+
+
+@dataclass(frozen=True)
+class Area:
+    rows: tuple
+
+
+def _integer(value):
+    if isinstance(value, bool) or getattr(value, "denominator", None) != 1:
+        raise ValueError("Formula requires an integer operand")
+    return value.numerator
+
+
+def _matrix(value):
+    return value.rows if isinstance(value, Area) else ((value,),)
+
+
+def _flat(value):
+    return [cell for row in _matrix(value) for cell in row]
+
+
+def _arity(name, args, lo, hi=None):
+    if not lo <= len(args) <= (lo if hi is None else hi):
+        raise ValueError(f"Incorrect number of arguments for {name}")
+
+
+def _text(value):
+    if not isinstance(value, str):
+        raise ValueError("Text function requires a text argument")
+    return value
+
+
+def scalar_text(ev, value):
+    if isinstance(value, str):
+        return value
+    if isinstance(value, bool):
+        return "TRUE" if value else "FALSE"
+    ev.numbers([value])
+    dec = ev.finish(value)
+    # Excel's implicit General conversion of long/fractional values depends on
+    # display precision. Only canonical decimal spellings are supported here.
+    text = format(dec, "f")
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    if len(text.lstrip("-")) > 11 or (dec and dec.adjusted() < -4):
+        raise ValueError("Explicit number formatting is required for this concatenation")
+    return text
+
+
+def _key(value):
+    if isinstance(value, str):
+        return ("text", value.casefold())
+    if isinstance(value, bool):
+        return ("boolean", value)
+    if hasattr(value, "numerator"):
+        return ("number", value.numerator, value.denominator)
+    raise ValueError("Expected an exact scalar lookup key")
+
+
+def _aggregate(ev, name, args):
+    if not args:
+        raise ValueError(f"{name} requires a value or range")
+    values = []
+    total_cells = 0
+    for arg in args:
+        cells = _flat(arg)
+        total_cells += len(cells)
+        if isinstance(arg, Area):
+            values.extend(v for v in cells if hasattr(v, "denominator") and type(v) is not bool)
+        elif name != "COUNTA":
+            ev.numbers(cells)
+            values.extend(cells)
+    if name in {"COUNT", "COUNTA"}:
+        return ev.number(len(values) if name == "COUNT" else total_cells)
+    if not values:
+        raise ValueError(f"{name} requires at least one verified numeric cell")
+    if name in {"MIN", "MAX"}:
+        best = values[0]
+        for v in values[1:]:
+            if ev.compare(v, best) == (-1 if name == "MIN" else 1):
+                best = v
+        return best
+    op = "*" if name == "PRODUCT" else "+"
+    acc = values[0]
+    for v in values[1:]:
+        acc = ev.arithmetic(op, acc, v)
+    return ev.arithmetic("/", acc, ev.number(len(values))) if name == "AVERAGE" else acc
+
+
+def _criterion(ev, criterion):
+    if not isinstance(criterion, str):
+        if type(criterion) is bool:
+            return lambda item: type(item) is bool and item == criterion
+        criterion = ev.finish(criterion).to_eng_string()
+    match = re.fullmatch(r"(<>|>=|<=|=|<|>)?(.*)", criterion, re.DOTALL)
+    operator, operand = match.groups()
+    operator = operator or "="
+    if not operand:
+        raise ValueError("Blank criteria need explicit verified blank semantics")
+    try:
+        value = ev.number(operand)
+    except ValueError:
+        value = operand.casefold()
+    if isinstance(value, str) and any(c in value for c in "*?~"):
+        if (operator not in {"=", "<>"} or "?" in value or "~" in value or "*" in value.strip("*")):
+            raise ValueError("Only leading/trailing asterisk text criteria are supported")
+        pattern = value.strip("*")
+
+        def wildcard(item):
+            if not isinstance(item, str):
+                if operator == "<>":
+                    raise ValueError("Mixed-type inequality criteria are unsupported")
+                return False
+            text = item.casefold()
+            if value.startswith("*") and value.endswith("*"):
+                hit = pattern in text
+            elif value.startswith("*"):
+                hit = text.endswith(pattern)
+            else:
+                hit = text.startswith(pattern)
+            return hit if operator == "=" else not hit
+        return wildcard
+
+    def matches(item):
+        if isinstance(value, str):
+            if not isinstance(item, str):
+                if operator != "=":
+                    raise ValueError("Mixed-type inequality criteria are unsupported")
+                return False
+            compared = ev.compare(item.casefold(), value)
+        else:
+            if isinstance(item, (bool, str)):
+                if operator != "=":
+                    raise ValueError("Mixed-type inequality criteria are unsupported")
+                if isinstance(item, str) and re.fullmatch(r"[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[Ee][+-]?[0-9]+)?", item):
+                    raise ValueError("Numeric-looking text in numeric criteria requires explicit normalization")
+                return False
+            compared = ev.compare(item, value)
+        return {"=": compared == 0, "<>": compared != 0, "<": compared < 0, ">": compared > 0,
+                "<=": compared <= 0, ">=": compared >= 0}[operator]
+    return matches
+
+
+def _criteria(ev, name, args):
+    if name == "SUMIF":
+        _arity(name, args, 2, 3)
+        sum_range = args[-1] if len(args) == 3 else args[0]
+        pairs = args[:2]
+    elif name == "SUMIFS":
+        sum_range, pairs = args[0] if args else None, args[1:]
+    else:
+        sum_range, pairs = None, args
+        if name == "COUNTIF":
+            _arity(name, args, 2)
+    if not pairs or len(pairs) % 2:
+        raise ValueError("Criteria require range/criterion pairs")
+    first = _matrix(pairs[0])
+    shape = len(first), len(first[0])
+    ranges = []
+    for arg in pairs[::2] + ([sum_range] if sum_range is not None else []):
+        matrix = _matrix(arg)
+        if (len(matrix), len(matrix[0])) != shape:
+            raise ValueError("Criteria ranges must have identical rectangular shapes")
+        ranges.append(_flat(arg))
+    checks = [_criterion(ev, arg) for arg in pairs[1::2]]
+    size = shape[0] * shape[1]
+    if ev.independent:
+        passing = set(range(size))
+        for column, check in zip(ranges, checks):
+            passing.intersection_update(i for i, val in enumerate(column) if check(val))
+        selected = sorted(passing)
+    else:
+        selected = [i for i in range(size) if all(check(column[i]) for column, check in zip(ranges, checks))]
+    if sum_range is None:
+        return ev.number(len(selected))
+    total = ev.number(0)
+    for index in selected:
+        value = ranges[-1][index]
+        if not isinstance(value, (str, bool)):
+            total = ev.arithmetic("+", total, value)
+    return total
+
+
+def _vector(value):
+    matrix = _matrix(value)
+    if len(matrix) != 1 and len(matrix[0]) != 1:
+        raise ValueError("Lookup requires a single row or column")
+    return _flat(value)
+
+
+def _lookup(ev, name, args):
+    if name == "INDEX":
+        _arity(name, args, 2, 3)
+        matrix = _matrix(args[0])
+        row = _integer(args[1])
+        col = _integer(args[2]) if len(args) == 3 else 1
+        if len(args) == 2 and len(matrix) > 1 and len(matrix[0]) > 1:
+            raise ValueError("A rectangular INDEX needs an explicit row and column")
+        if len(args) == 2 and len(matrix) == 1:
+            row, col = 1, row
+        if not (1 <= row <= len(matrix) and 1 <= col <= len(matrix[0])):
+            raise ValueError("INDEX is outside the verified range")
+        return matrix[row-1][col-1]
+    if name in {"VLOOKUP", "HLOOKUP"}:
+        _arity(name, args, 4)
+        if args[3] is not False and (type(args[3]) is bool or _integer(args[3]) != 0):
+            raise ValueError("Lookup supports explicit exact matching only")
+        matrix = _matrix(args[1])
+        if name == "HLOOKUP":
+            matrix = list(zip(*matrix))
+        col = _integer(args[2]) - 1
+        if not 0 <= col < len(matrix[0]):
+            raise ValueError("Lookup return index outside verified range")
+        keys = [r[0] for r in matrix]
+        returned = [r[col] for r in matrix]
+    else:
+        _arity(name, args, 3, 4 if name == "XLOOKUP" else 3)
+        keys = _vector(args[1])
+        returned = _vector(args[2]) if name == "XLOOKUP" else None
+        if name == "MATCH" and _integer(args[2]) != 0:
+            raise ValueError("MATCH supports explicit exact matching only")
+        if returned is not None and (len(keys) != len(returned) or len(_matrix(args[1])) != len(_matrix(args[2]))):
+            raise ValueError("Lookup and return ranges differ in length")
+    if name != "XLOOKUP" and isinstance(args[0], str) and any(c in args[0] for c in "*?~"):
+        raise ValueError("Wildcard lookup keys are unsupported")
+    wanted = _key(args[0])
+    if ev.independent:
+        positions = [i for i, v in enumerate(keys) if _key(v) == wanted]
+        index = min(positions, default=None)
+    else:
+        index = next((i for i, k in enumerate(keys) if _key(k) == wanted), None)
+    if index is None:
+        if name == "XLOOKUP" and len(args) == 4:
+            return args[3]
+        raise ValueError("Exact lookup has no matching value")
+    return ev.number(index + 1) if name == "MATCH" else returned[index]
+
+
+def _day(ev, value):
+    if isinstance(value, str):
+        return dates.iso_day(value)
+    return dates.serial_date(_integer(value), ev.date_system, ev.independent)
+
+
+def _calendar(ev, name, args):
+    if name == "DATE":
+        _arity(name, args, 3)
+        year, month, day = map(_integer, args)
+        if not 0 <= year <= 9999:
+            raise ValueError("DATE year is outside supported calendar")
+        year += 1900 if year < 1900 else 0
+        delta, month = divmod(month-1, 12)
+        first = date(year + delta, month + 1, 1)
+        serial = dates.date_serial(first, ev.date_system, ev.independent) + day - 1
+        dates.serial_date(serial, ev.date_system, ev.independent)
+        return ev.number(serial)
+    if name in {"YEAR", "MONTH", "DAY"}:
+        _arity(name, args, 1)
+        return ev.number(getattr(_day(ev, args[0]), name.lower()))
+    _arity(name, args, 2)
+    start = _day(ev, args[0])
+    if name == "DAYS":
+        return ev.number(dates.date_serial(start, ev.date_system, ev.independent)
+                         - dates.date_serial(_day(ev, args[1]), ev.date_system, ev.independent))
+    bound = {"base": "period_start", "months": _integer(args[1]), "end_of_month": name == "EOMONTH"}
+    end = dates.resolve_date_bound(bound, {"period_start": start.isoformat()}, independent=ev.independent)
+    return ev.number(dates.date_serial(dates.iso_day(end), ev.date_system, ev.independent))
+
+
+def apply(ev, name, args):
+    if name in AGGREGATES:
+        return _aggregate(ev, name, args)
+    if name in CRITERIA:
+        return _criteria(ev, name, args)
+    if name in LOOKUPS:
+        return _lookup(ev, name, args)
+    if name in {"DATE", "YEAR", "MONTH", "DAY", "EDATE", "EOMONTH", "DAYS"}:
+        return _calendar(ev, name, args)
+    if name in {"AND", "OR", "NOT"}:
+        if name == "NOT":
+            _arity(name, args, 1)
+        values = [v for a in args for v in _flat(a)]
+        if not values or any(type(v) is not bool for v in values):
+            raise ValueError(f"{name} requires Boolean values")
+        return (not values[0]) if name == "NOT" else (all(values) if name == "AND" else any(values))
+    if name == "CONCATENATE":
+        if not args:
+            raise ValueError("CONCATENATE requires arguments")
+        return "".join(scalar_text(ev, v) for v in args)
+    if name == "EXACT":
+        _arity(name, args, 2)
+        return _text(args[0]) == _text(args[1])
+    if name in {"LEFT", "RIGHT", "MID"}:
+        _arity(name, args, 3 if name == "MID" else 1, 3 if name == "MID" else 2)
+        text = _text(args[0])
+        count = _integer(args[-1]) if len(args) > 1 else 1
+        if count < 0:
+            raise ValueError("Text length must be nonnegative")
+        if name == "MID":
+            start = _integer(args[1]) - 1
+            if start < 0:
+                raise ValueError("MID position must be positive")
+            return text[start:start + count]
+        return text[:count] if name == "LEFT" else text[max(0, len(text)-count):]
+    _arity(name, args, 1)
+    text = _text(args[0])
+    if name == "LOWER":
+        return text.lower()
+    if name == "UPPER":
+        return text.upper()
+    if name == "LEN":
+        return ev.number(len(text))
+    if name == "TRIM":
+        return " ".join(x for x in text.split(" ") if x)
+    raise ValueError(f"Unsupported function {name}")

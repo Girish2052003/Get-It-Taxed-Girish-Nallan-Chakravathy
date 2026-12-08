@@ -23,7 +23,7 @@ from pathlib import Path
 
 from . import __version__
 from .config import SettingsStore, atomic_json, redact
-from .contracts import PlanError, empty_table_result, fingerprint, validate_plan
+from .contracts import PlanError, empty_table_result, fingerprint, validate_plan, query_is_tabular, query_output_width
 from .workers import execute_task, verify_task
 from .ledger import Ledger
 from .planning import PlanningPaused, TemplatePlanner, all_cells, attach_formula_dependencies, complete_coverage, structural_plan_check
@@ -34,6 +34,8 @@ from .sources import index_sources, iter_records, verify_inventory_integrity
 from .updates import UpdateManager, sha256_file
 from .workbooks import inspect_template, precision_issues, validation_issues, write_report
 from .execution import build_cell_input_policy, date_value, final_formula_issues
+from .requirements import requirement_gate_issues, validate_requirement_mapping
+from .relations import query_scope_bindings
 
 
 def now():
@@ -75,9 +77,51 @@ def discover_scopes(plan, inventory, issues=None):
     company_identities = set()
     reported = set()
     tables = {t["id"]: t for t in inventory["tables"]}
-    queries = [t["operation"] for t in plan["tasks"] if t["kind"] in {"aggregate", "table", "lookup"}]
+    queries = []
+    seen_queries = set()
+    for task in plan["tasks"]:
+        if task["kind"] not in {"aggregate", "table", "lookup"}:
+            continue
+        operation = task["operation"]
+        try:
+            from .relations import query_scope_inputs
+            inputs = query_scope_inputs(operation, inventory)
+        except (ValueError, KeyError) as exc:
+            if issues is not None:
+                issues.append({"category": "scope_ambiguous", "task_id": task["id"], "reason": str(exc)})
+            continue
+        for item in inputs:
+            query = {"table_id": item["table"]["id"], "scope_fields": item["scope_fields"],
+                     "date_format": item.get("date_format", operation.get("date_format")),
+                     "scope_values": item.get("scope_values", {})}
+            ident = fingerprint(query)
+            if ident not in seen_queries:
+                queries.append(query)
+                seen_queries.add(ident)
+    def scoped_value(record, operation, dimension):
+        field = operation.get("scope_fields", {}).get(dimension)
+        return record["values"].get(field) if field else operation.get("scope_values", {}).get(dimension)
+    def scope_records(operation, scope):
+        constants = operation.get("scope_values", {})
+        # A validated empty export can still identify its producer and branch.
+        # Constant metadata never needs a subtotal row to establish that scope.
+        if constants.get("company") and constants.get("branch") and (constants.get("date") or not (scope.get("period_start") or scope.get("period_end"))):
+            yield {"row":None,"values":{},"evidence":{"scope_metadata":True}}
+            return
+        for record in iter_records(inventory, operation["table_id"]):
+            if not record.get("evidence", {}).get("row_role", "").startswith("ambiguous_"):
+                yield record
     def applicable(record, operation, scope):
-        verdict = _in_period(record["values"], operation.get("scope_fields", {}), scope, operation.get("date_format"))
+        if operation.get("scope_values", {}).get("date"):
+            from .relations import metadata_period_matches
+            try:
+                verdict = metadata_period_matches(operation["scope_values"]["date"], scope)
+            except ValueError:
+                verdict = None
+            if verdict is True and operation.get("scope_fields", {}).get("date"):
+                verdict = _in_period(record["values"], operation["scope_fields"], scope, operation.get("date_format"))
+        else:
+            verdict = _in_period(record["values"], operation.get("scope_fields", {}), scope, operation.get("date_format"))
         identity = (operation["table_id"], record.get("row"), operation.get("scope_fields", {}).get("date"))
         if verdict is None and issues is not None and identity not in reported:
             reported.add(identity)
@@ -98,11 +142,11 @@ def discover_scopes(plan, inventory, issues=None):
         if not scope.get("company"):
             found = {}
             for operation in queries:
-                field = operation.get("scope_fields", {}).get("company")
+                field = operation.get("scope_fields", {}).get("company") or operation.get("scope_values", {}).get("company")
                 if field and operation.get("table_id") in tables:
-                    for record in iter_records(inventory, operation["table_id"]):
-                        if applicable(record, operation, scope) and record["values"].get(field) not in (None, ""):
-                            value = str(record["values"][field]).strip()
+                    for record in scope_records(operation, scope):
+                        if applicable(record, operation, scope) and scoped_value(record, operation, "company") not in (None, ""):
+                            value = str(scoped_value(record, operation, "company")).strip()
                             found.setdefault(_identity(value), value)
             if found:
                 company_names = [found[key] for key in sorted(found)]
@@ -124,17 +168,17 @@ def discover_scopes(plan, inventory, issues=None):
                 allowed = {_identity(v) for v in [company_name, *current.get("aliases", [])] if v}
                 for operation in queries:
                     fields = operation.get("scope_fields", {})
-                    field = fields.get("branch")
+                    field = fields.get("branch") or operation.get("scope_values", {}).get("branch")
                     if not field or operation.get("table_id") not in tables:
                         continue
-                    for record in iter_records(inventory, operation["table_id"]):
+                    for record in scope_records(operation, current):
                         values = record["values"]
-                        if allowed and (not fields.get("company") or _identity(values.get(fields["company"], "")) not in allowed):
+                        if allowed and _identity(scoped_value(record, operation, "company") or "") not in allowed:
                             continue
                         if not applicable(record, operation, current):
                             continue
-                        if values.get(field) not in (None, ""):
-                            raw = str(values[field]).strip()
+                        if scoped_value(record, operation, "branch") not in (None, ""):
+                            raw = str(scoped_value(record, operation, "branch")).strip()
                             value = inverse.get(_identity(raw), raw)
                             found.setdefault(_identity(value), value)
                 branches = [found[key] for key in sorted(found)]
@@ -146,7 +190,7 @@ def discover_scopes(plan, inventory, issues=None):
     return expanded
 
 
-def final_accountability(plan, template, outcome):
+def final_accountability(plan, template, outcome, *, provisional_task=None):
     """Publish only owned, compatible receipts; quarantine failures and descendants."""
     from openpyxl.utils.cell import range_boundaries
 
@@ -156,6 +200,33 @@ def final_accountability(plan, template, outcome):
     tasks = {task["id"]: task for task in plan["tasks"]}
     classifications = {(c["sheet"], c["cell"]): c for c in plan["cells"]}
     bad, owners = set(), {}
+    effective_tasks = {task["id"]: results.get(task["id"], {}).get("effective_task", task) for task in plan["tasks"]}
+    effective_cells = [({**cell, "kind": "output"} if cell["kind"] == "unresolved"
+                        and cell.get("task_id") in results and results[cell["task_id"]].get("repair_receipt")
+                        and effective_tasks[cell["task_id"]]["kind"] != "unresolved" else cell) for cell in plan["cells"]]
+    effective_plan = {**plan, "tasks": list(effective_tasks.values()), "cells": effective_cells}
+    issues.extend(requirement_gate_issues(effective_plan, template))
+    # A bad planner classification cannot erase an independently inventoried
+    # output. Keep the missing requirement visible in the cell ledger and clear
+    # its historical value even if the planner called it an intentional blank.
+    from .requirements import task_satisfies_requirement, validate_requirement_manifest
+    try:
+        validate_requirement_manifest(plan.get("requirement_manifest"), template)
+    except (ValueError, KeyError, TypeError):
+        pass
+    else:
+        for req in plan["requirement_manifest"]["requirements"]:
+            key = req["sheet"], req["target"]
+            entry = classifications.get(key, {})
+            owner = effective_tasks.get(entry.get("task_id"))
+            if entry.get("kind") in {"static", "blank", None} or not task_satisfies_requirement(owner, req):
+                if entry.get("task_id") in results:
+                    bad.add(entry["task_id"])
+                    issues.append({"task_id": entry["task_id"], "category": "requirement_mismatch",
+                                   "reason": "The computed receipt does not satisfy its independently inventoried requirement."})
+                classifications[key] = {"sheet": key[0], "cell": key[1], "kind": "unresolved",
+                                        **({"task_id": entry["task_id"]} if entry.get("task_id") else {}),
+                                        "reason": "The independent requirement inventory requests " + req["metric"] + "; its planned owner or original citations are missing or inconsistent."}
 
     def reject(task_id, category, reason, **location):
         bad.add(task_id)
@@ -164,6 +235,9 @@ def final_accountability(plan, template, outcome):
     def effective_kind(task_id):
         result = results[task_id]
         return result.get("effective_task", tasks[task_id])["kind"]
+
+    def tabular(task_id):
+        return query_is_tabular(results[task_id].get("effective_task", tasks[task_id])["operation"])
 
     for task_id, result in results.items():
         task = tasks[task_id]
@@ -180,15 +254,15 @@ def final_accountability(plan, template, outcome):
             if classification and (classification.get("task_id") != task_id or
                                    classification["kind"] not in {"output", "formula", "observation"} and not repaired_unresolved):
                 reject(task_id, "output_ownership", f"Write to {key[0]}!{key[1]} conflicts with its declared cell purpose or owner.")
-            if kind != "table" and key != (task["sheet"], task["target"]):
+            if not tabular(task_id) and key != (task["sheet"], task["target"]):
                 reject(task_id, "output_ownership", "A scalar task attempted to write outside its declared target.")
-            if classification is None and (kind != "table" or key in originals):
+            if classification is None and (not tabular(task_id) or key in originals):
                 reject(task_id, "output_ownership", f"No explicit owner authorizes {key[0]}!{key[1]}.")
-            if kind == "table":
+            if tabular(task_id):
                 effective = result.get("effective_task", task)
                 ac, ar, _, _ = range_boundaries(task["target"])
                 wc, wr, _, _ = range_boundaries(write["cell"])
-                if write["sheet"] != task["sheet"] or wr < ar or not ac <= wc < ac + len(effective["operation"].get("columns", [])):
+                if write["sheet"] != task["sheet"] or wr < ar or not ac <= wc < ac + query_output_width(effective["operation"]):
                     reject(task_id, "output_ownership", "A table write lies outside its declared columns and data origin.")
             if originals.get(key, {}).get("formula") and write["kind"] != "formula":
                 reject(task_id, "formula_integrity", f"An output would replace the formula at {key[0]}!{key[1]}.")
@@ -199,7 +273,7 @@ def final_accountability(plan, template, outcome):
     cleared = set()
     for key, cell in classifications.items():
         task_id = cell.get("task_id")
-        if task_id not in results or task_id in bad or effective_kind(task_id) != "table" or key in owners:
+        if task_id not in results or task_id in bad or not tabular(task_id) or key in owners:
             continue
         if cell["kind"] != "output" or originals.get(key, {}).get("formula"):
             continue
@@ -216,7 +290,8 @@ def final_accountability(plan, template, outcome):
         while changed:
             changed = False
             for task_id, task in tasks.items():
-                if task_id in results and task_id not in bad and set(task["depends_on"]) & bad:
+                effective = results.get(task_id, {}).get("effective_task", task)
+                if task_id in results and task_id not in bad and set(effective["depends_on"]) & bad:
                     reject(task_id, "dependency_blocked", "A required upstream result failed the final output gate.")
                     changed = True
         for task_id in bad:
@@ -233,6 +308,16 @@ def final_accountability(plan, template, outcome):
                         for write in result.get("writes", [])}
         for issue in validation_issues(template["path"], proposed):
             owner = final_owners.get((issue["sheet"], issue["cell"]))
+            planned_owner = classifications.get((issue["sheet"], issue["cell"]), {}).get("task_id")
+            if provisional_task and planned_owner and planned_owner != provisional_task and planned_owner not in results:
+                # This is a pending output, not a preserved selection. Its owner
+                # will validate the populated value in its own bounded attempt.
+                continue
+            if owner is None and planned_owner:
+                # A failed output remains that task's issue. It cannot turn into
+                # an invalid preserved input that poisons independent receipts.
+                issues.append({**issue,"task_id":planned_owner})
+                continue
             details = {key: value for key, value in issue.items() if key not in {"category", "reason", "task_id"}}
             if owner is not None:
                 reject(owner, issue["category"], issue["reason"], **details)
@@ -260,13 +345,13 @@ def final_accountability(plan, template, outcome):
     failure_evidence_refs = {issue.get("task_id"): (index, issue) for index, issue in enumerate(outcome["issues"])
                              if issue.get("evidence")}
     entries = []
-    for cell in plan["cells"]:
+    for cell in classifications.values():
         key, kind = (cell["sheet"], cell["cell"]), cell["kind"]
         entry = dict(cell)
         if key in occupied:
             identity = occupied[key]
             result = results[identity]
-            is_empty = effective_kind(identity) == "table" and result.get("outcome") == "no_matching_records"
+            is_empty = tabular(identity) and result.get("outcome") == "no_matching_records"
             entry.update({"status": "no_matching_records" if is_empty else "verified", "task_id": identity,
                           "evidence_ref": "tasks.results."+identity+".evidence"})
             if key in cleared:
@@ -281,6 +366,10 @@ def final_accountability(plan, template, outcome):
                 # Preserve the user's formula, but never display its historical
                 # cached number as the value of an unresolved current audit.
                 writes.append({"sheet": key[0], "cell": key[1], "kind": "formula", "value": originals[key]["formula"]})
+            elif not cell.get("classification_unknown"):
+                # The template can contain last year's figures. An unresolved
+                # current output must never display those figures as evidence.
+                writes.append({"sheet": key[0], "cell": key[1], "kind": "value", "value": None})
             issue = issue_by_task.get(cell.get("task_id"))
             entry["reason"] = issue["reason"] if issue else cell.get("reason", "Requested cell has no verified result.")
             if cell.get("task_id") in failure_evidence_refs:
@@ -363,21 +452,21 @@ class Application:
         self._update(run_id, progress=data)
         self.emit({"event": "progress", "run_id": run_id, "data": data})
 
-    def start(self, params):
+    def start(self, params, *, authored_requirements=None, model_acceptance=False):
         with self.lock:
             if self.active:
                 raise ValueError("An audit is already active. Finish or cancel it first.")
-        template, source = Path(params["template_path"]).resolve(), Path(params["source_path"]).resolve()
-        if not template.is_file() or template.suffix.lower() not in {".xlsx", ".xlsm", ".xltx"}:
-            raise ValueError("Choose a readable Excel master template.")
-        if not source.is_dir():
-            raise ValueError("Choose the source evidence folder.")
-        output = Path(params["output_dir"]).resolve()
+        # Network-share stat/resolve calls can block indefinitely. The host only
+        # checks lexical paths; all filesystem I/O is inside the watchdog below.
+        template, source = (Path(os.path.abspath(params[key])) for key in ("template_path", "source_path"))
+        if template.suffix.lower() not in {".xlsx", ".xlsm", ".xltx"}:
+            raise ValueError("Choose an Excel master template.")
+        output = Path(os.path.abspath(params["output_dir"]))
         if output == source or source in output.parents or output == template:
             raise ValueError("Choose an output folder outside SOURCE so generated reports cannot become input evidence.")
         settings = self.store.get()
         # A plan file is a developer/import feature, never a hidden automatic fallback.
-        plan_file = Path(params["plan_path"]).resolve() if params.get("plan_path") else None
+        plan_file = Path(os.path.abspath(params["plan_path"])) if params.get("plan_path") else None
         if not plan_file:
             gateway = ProviderGateway(settings, self.store.credentials)
             for role in ("planner", "verifier", "repair"):
@@ -390,9 +479,15 @@ class Application:
         record = {"run_id": identity, "status": "queued", "created_at": now(), "template_path": str(template),
                   "source_path": str(source), "snapshot_path": str(snapshot), "output_dir": str(out),
                   "settings": settings, "reports": [], "issues": [], "summary": {}, "progress": {"message": "Queued"},
-                  "demonstration": bool(params.get("demonstration", False)), "engine_version": __version__,
+                  "demonstration": bool(params.get("demonstration", False)), "model_acceptance":bool(model_acceptance), "engine_version": __version__,
                   "snapshot_sha256": None, "imported_plan_path": str(plan_file) if plan_file else None, "elapsed_seconds": 0}
         atomic_json(directory / "run.json", record)
+        # This internal argument is used by the bundled demonstration and
+        # explicitly authored integration fixtures, never accepted over JSON RPC.
+        if authored_requirements is not None:
+            atomic_json(directory / "requirement-manifest.json", authored_requirements)
+            self._update(identity, requirements_origin="independently_authored",
+                         requirement_manifest_sha256=sha256_file(directory / "requirement-manifest.json"))
         self._launch(identity)
         return {"run_id": identity}
 
@@ -516,6 +611,14 @@ class Application:
         settings, output = record["settings"], Path(record["output_dir"])
         privacy = _network_policy(settings, self.store.get())
         try:
+            if not record.get("snapshot_sha256") or not (directory / "source-inventory.json").exists():
+                template_source = Path(record["template_path"]).resolve()
+                source_directory = Path(record["source_path"]).resolve()
+                destination = output.resolve()
+                if (not record.get("snapshot_sha256") and not template_source.is_file()) or (not (directory / "source-inventory.json").exists() and not source_directory.is_dir()):
+                    raise PlanError("The selected master template or SOURCE folder is not readable.")
+                if destination == source_directory or source_directory in destination.parents or destination == template_source:
+                    raise PlanError("Choose an output folder outside SOURCE and outside the template path.")
             if not record.get("snapshot_sha256"):
                 # All byte copying/hashing lives inside the supervised process.
                 # An interrupted uncommitted copy can safely be replaced; no
@@ -550,6 +653,8 @@ class Application:
             if commitment and any(commitment.get(key) != value for key, value in current_commitment.items()):
                 raise PlanError("The retained template or source inventory failed the run's input integrity commitment.")
             verify_inventory_integrity(inventory)
+            from .relations import verify_catalog
+            catalog_commitment = verify_catalog(inventory)
             if not commitment:
                 commitment = current_commitment
                 atomic_json(commitment_path, commitment)
@@ -580,6 +685,25 @@ class Application:
                             raise PlanError("The imported plan's table contract is ambiguous.")
                         task["operation"]["table_id"] = matching[0]["id"]
                 attach_formula_dependencies(plan, template)
+                requirement_file = directory / "requirement-manifest.json"
+                if record.get("requirements_origin") == "independently_authored":
+                    if sha256_file(requirement_file) != record["requirement_manifest_sha256"]:
+                        raise PlanError("The independent authored requirements changed.")
+                    manifest = json.loads(requirement_file.read_text(encoding="utf-8"))
+                elif settings.get("roles", {}).get("planner") and settings.get("roles", {}).get("verifier"):
+                    budget = SharedBudget(directory / "model-budget.sqlite", settings["max_tool_calls"], settings["max_tokens_per_run"])
+                    gateway = ProviderGateway({**settings, **privacy}, self.store.credentials, budget=budget)
+                    planner = TemplatePlanner(gateway, directory, lambda data: self._progress(run_id, data), cancel)
+                    manifest, reviewed_scope, inventory_issues = planner.inventory_requirements(template)
+                    plan["scope"] = reviewed_scope
+                    plan["issues"].extend(i for i in inventory_issues if i not in plan["issues"])
+                else:
+                    from .requirements import make_manifest
+                    manifest = make_manifest(template, [], issues=[{"category": "requirement_provenance_unverified",
+                        "reason": "This imported plan has no independently inventoried requirements. Configure a planning and verification model to establish completeness."}])
+                plan["requirement_manifest"] = manifest
+                plan["issues"].extend(i for i in manifest["issues"] if i not in plan["issues"])
+                validate_requirement_mapping(plan, manifest, template)
                 structural_plan_check(plan, template, inventory)
                 atomic_json(plan_file, plan)
             else:
@@ -596,6 +720,9 @@ class Application:
                     plan = {"version": 1, "template_sha256": template["sha256"], "scope": {}, "cells": [], "tasks": [],
                             "issues": [{"category": "interpretation_unresolved", "reason": str(exc)}]}
                     complete_coverage(plan, template)
+                    for cell in plan["cells"]:
+                        if not cell.get("task_id"):
+                            cell["classification_unknown"] = True
                 atomic_json(plan_file, plan)
             if not commitment.get("plan_sha256"):
                 commitment["plan_sha256"] = sha256_file(plan_file)
@@ -609,6 +736,9 @@ class Application:
             else:
                 atomic_json(policy_path, policy)
             policy_receipt = {"path": str(policy_path), "sha256": sha256_file(policy_path)}
+            publication_path = directory / "publication-policy.json"
+            atomic_json(publication_path, {"plan": plan, "template": template})
+            publication_policy = {"path": str(publication_path), "sha256": sha256_file(publication_path)}
             discovery_issues = []
             scopes = discover_scopes(plan, inventory, discovery_issues)
             self._update(run_id, status="running")
@@ -625,7 +755,7 @@ class Application:
             if inventory.get("errors"):
                 run_issues.extend({"category": "source_processing", "reason": str(error)} for error in inventory["errors"])
             for file in inventory["files"]:
-                if file.get("status") not in {"indexed", "ok", "cached"}:
+                if file.get("status") not in {"indexed", "ok", "cached", "non_source"}:
                     run_issues.append({"category": "source_processing", "reason": f"{file['path']}: {file.get('status')}: {file.get('error', '')}"})
             # Immutable during concurrent branch work; sibling outcomes cannot
             # change another report's filename/status depending on finish order.
@@ -635,22 +765,48 @@ class Application:
                 name = f"{index+1:03d}-" + safe_name(scope.get("company")) + "-" + safe_name(scope.get("branch") or "All")
                 context = {"inventory": inventory, "scope": scope, "template_path": record["snapshot_path"], "run_dir": str(directory),
                            "data_dir": str(self.data_dir), "settings": {**settings, "max_workers": task_workers}, "network_policy": privacy,
-                           "cell_input_policy": policy_receipt}
-                outcome = run_tasks(self.ledger, run_id, plan, context, execute_task=execute_task, verify_task=verify_task,
-                                    branch_key=branch_key, cancel=cancel, emit=lambda data: self._progress(run_id, {**data, "branch": scope.get("branch"), "company": scope.get("company")}))
-                entries, writes, issues, summary = final_accountability(plan, template, outcome)
+                           "cell_input_policy": policy_receipt, "publication_policy": publication_policy,
+                           "verified_catalog_sha256": catalog_commitment}
+                # Final-gate failures revoke acceptance while retaining immutable
+                # receipt history. The same scheduler resumes the same counters;
+                # independent accepted tasks are never executed again.
+                for gate_round in range(4):
+                    outcome = run_tasks(self.ledger, run_id, plan, context, execute_task=execute_task, verify_task=verify_task,
+                                        branch_key=branch_key, cancel=cancel, emit=lambda data: self._progress(run_id, {**data, "branch": scope.get("branch"), "company": scope.get("company")}))
+                    entries, writes, issues, summary = final_accountability(plan, template, outcome)
+                    rejected = {issue["task_id"]: issue for issue in issues if issue.get("task_id") in outcome["results"]}
+                    if not rejected or cancel.is_set():
+                        break
+                    changed = self.ledger.reject_publication(run_id, branch_key, list(rejected.values()))
+                    if not changed or gate_round == 3:
+                        break
+                    self._progress(run_id, {"branch": scope.get("branch"), "message": "Rechecking failed final-publication tasks within their remaining repair budget."})
                 # Partial must be visible from the filename even before reading its ledger.
                 clean = outcome["status"] == "verified" and not issues and not global_issues and summary["required_cells"] > 0
                 status = "verified" if clean else "partial"
                 extension = Path(record["snapshot_path"]).suffix.lower()
-                report_path = output / (name + ("-VERIFIED" if clean else "-PARTIAL") + extension)
+                report_path = output / (name + ("-MODEL-SAMPLE" if record.get("model_acceptance") else "-VERIFIED" if clean else "-PARTIAL") + extension)
                 verify_inventory_integrity(inventory)
                 if sha256_file(record["snapshot_path"]) != commitment["template_sha256"] or sha256_file(inventory_file) != commitment["inventory_file_sha256"] or sha256_file(plan_file) != commitment["plan_sha256"] or sha256_file(policy_path) != policy_receipt["sha256"]:
                     raise PlanError("A retained audit input changed before report commit.")
-                structure = write_report(record["snapshot_path"], str(report_path), writes)
+                evidence_file = name + "-evidence.html"
+                annotations = []
+                for entry in entries:
+                    if entry["status"] in {"verified", "no_matching_records", "unresolved"}:
+                        anchor = fingerprint(entry.get("task_id") or [entry["sheet"], entry["cell"]])[:24]
+                        message = entry["status"].upper() + ": " + entry.get("reason", "Verified against the retained evidence and independent calculation checks.")
+                        annotations.append({"sheet": entry["sheet"], "cell": entry["cell"], "text": message,
+                                            "hyperlink": evidence_file + "#" + anchor})
+                structure = self._publish_workbook(run_id, branch_key, record["snapshot_path"], report_path, writes,
+                                                   annotations, settings.get("repair_limit", 3) + 1)
+                if record.get("model_acceptance"):
+                    from .model_acceptance import check_saved_branch
+                    issues.extend(check_saved_branch(scope, report_path, entries))
+                    status = "partial" if issues or not clean else "verified"
                 formatting = [{"sheet": sh["name"], "range": value, "status": "preserved", "reason": "Original row/column formatting preserved by package patching."} for sh in template["sheets"] for value in sh.get("formatted_ranges", [])]
                 atomic_json(output / (name + "-accountability.json"), {"status": status, "scope": scope, "cells": entries, "formatting_ranges": formatting,
                            "issues": issues, "summary": summary, "tasks": outcome, "structure": structure})
+                self._write_evidence_index(output / evidence_file, name + "-accountability.json", plan, outcome, entries, inventory)
                 return {"report": str(report_path), "scope": scope, "summary": summary, "issues": issues, "index": index,
                         "status": status, "attempts": outcome["attempts"], "structure": structure}
             with ThreadPoolExecutor(max_workers=branch_workers) as pool:
@@ -669,6 +825,9 @@ class Application:
                     self._update(run_id, reports=sorted(reports), completed_branches=sorted(branch_summaries, key=lambda value: value["index"]))
             branch_summaries.sort(key=lambda result: result["index"])
             all_issues = [*global_issues, *(issue for branch in branch_summaries for issue in branch["issues"])]
+            if record.get("model_acceptance"):
+                from .model_acceptance import check_sample_scopes
+                all_issues.extend(check_sample_scopes(branch_summaries))
             summary = {key: sum(branch["summary"].get(key, 0) for branch in branch_summaries) for key in
                        ("accounted_cells", "verified_cells", "unresolved_cells", "preserved_cells", "required_cells", "no_matching_cells")}
             summary["branches"] = len(branch_summaries)
@@ -680,7 +839,8 @@ class Application:
             status = "cancelled" if cancel.is_set() else "partial" if all_issues or summary["unresolved_cells"] else "verified"
             manifest = {"run_id": run_id, "status": status, "engine_version": __version__, "template_sha256": template["sha256"],
                         "source_sha256": inventory["sha256"], "summary": summary, "reports": sorted(reports), "branches": branch_summaries,
-                        "issues": all_issues, "model_configuration": redact(settings), "finished_at": now(), "demonstration": record["demonstration"]}
+                        "issues": all_issues, "model_configuration": redact(settings), "finished_at": now(), "demonstration": record["demonstration"],
+                        "model_acceptance":record.get("model_acceptance",False)}
             atomic_json(output / "run-manifest.json", manifest)
             atomic_json(output / "source-inventory.json", inventory)
             atomic_json(output / "audit-plan.json", plan)
@@ -701,6 +861,84 @@ class Application:
         finally:
             with self.lock:
                 self.active.pop(run_id, None)
+
+    def _publish_workbook(self, run_id, branch_key, template, destination, writes, annotations, limit):
+        # A revised partial report has new content, but its branch's publication
+        # counter never resets. Cell tasks keep their own unchanged counters.
+        identity = branch_key + ":workbook"
+        content_sha256 = fingerprint({"writes": writes, "annotations": annotations})
+        state = self.ledger.publication_state(run_id, identity)
+        if state["state"] == "verified":
+            receipt = json.loads(state["receipt"])
+            if receipt.get("content_sha256") == content_sha256:
+                if Path(destination).is_file() and sha256_file(destination) == receipt["sha256"]:
+                    return receipt["structure"]
+                raise PlanError("The published workbook changed after verification; its original receipt is retained.")
+            self.ledger.reopen_publication(run_id, identity, content_sha256)
+            state = self.ledger.publication_state(run_id, identity)
+        while state["attempts"] < min(4, limit):
+            attempt = self.ledger.claim_publication(run_id, identity, limit)
+            try:
+                if attempt >= 2:
+                    inspect_template(template)  # Reopen source package rather than reusing a workbook object.
+                staging = Path(destination).with_name(Path(destination).stem + f"-attempt-{attempt}" + Path(destination).suffix)
+                structure = write_report(template, str(staging), writes, annotations=annotations)
+                from .publication import verify_saved_report
+                saved_checks = verify_saved_report(template, staging, writes, annotations)
+                structure["independent_saved_checks"] = saved_checks
+                if attempt >= 3:
+                    with zipfile.ZipFile(staging) as package:
+                        if package.testzip() is not None:
+                            raise PlanError("Reconstructed workbook archive failed its CRC check.")
+                if attempt == 4:
+                    checked = inspect_template(str(staging))
+                    actual = all_cells(checked)
+                    for write in writes:
+                        cell = actual.get((write["sheet"], write["cell"]), {})
+                        if write["kind"] == "formula" and cell.get("formula") != write["value"]:
+                            raise PlanError("Independent publication reconstruction changed a formula.")
+                os.replace(staging, destination)
+                structure["path"] = str(destination)
+                self.ledger.complete_publication(run_id, identity, attempt,
+                    receipt={"sha256": sha256_file(destination), "structure": structure,"content_sha256":content_sha256})
+                return structure
+            except Exception as exc:
+                self.ledger.complete_publication(run_id, identity, attempt, reason=str(exc))
+                state = self.ledger.publication_state(run_id, identity)
+        raise PlanError("Workbook publication exhausted its initial attempt and permitted repairs: " + str(state.get("reason")))
+
+    @staticmethod
+    def _write_evidence_index(path, accountability, plan, outcome, entries, inventory):
+        esc = html.escape
+        sections = []
+        for task in plan["tasks"]:
+            result = outcome["results"].get(task["id"])
+            failures = [i for i in outcome["issues"] if i.get("task_id") == task["id"]]
+            evidence = result.get("evidence", {}) if result else {}
+            # Row-level details remain lossless in the adjacent JSON ledger;
+            # the human index stays usable even for a million-row population.
+            brief = {k: v for k,v in evidence.items() if k not in {"selected_rows", "rows", "groups", "lineage", "population"}}
+            summary = json.dumps(brief, ensure_ascii=False, indent=2)
+            if len(summary) > 16000:
+                summary = "Detailed evidence is retained in the linked accountability JSON. " + str({k:len(v) for k,v in evidence.items() if isinstance(v,list)})
+            problems = [e for e in entries if e.get("task_id") == task["id"] and e["status"] == "unresolved"]
+            input_ids = {i["id"] for i in evidence.get("inputs", [])}
+            if evidence.get("table_id"):
+                input_ids.add(evidence["table_id"])
+            source_links = []
+            for source in inventory["files"]:
+                if input_ids.intersection(source.get("table_ids", [])) and source.get("snapshot_path"):
+                    uri = Path(source["snapshot_path"]).as_uri()
+                    source_links.append(f'<li><a href="{esc(uri,quote=True)}">{esc(source["path"])}</a> — SHA-256 {esc(source["sha256"])}</li>')
+            sections.append(f'<section id="{fingerprint(task["id"])[:24]}"><h2>{esc(task["sheet"])}!{esc(task["target"])}</h2>'
+                            f'<p>{"UNRESOLVED" if problems or not result else "VERIFIED"}</p><ul>{"".join(source_links)}</ul><pre>{esc(json.dumps(failures or problems, ensure_ascii=False, indent=2) if problems or failures else summary)}</pre></section>')
+        for entry in entries:
+            if entry["status"] == "unresolved" and not entry.get("task_id"):
+                anchor = fingerprint([entry["sheet"], entry["cell"]])[:24]
+                sections.append(f'<section id="{anchor}"><h2>{esc(entry["sheet"])}!{esc(entry["cell"])}</h2><p>UNRESOLVED: {esc(entry["reason"])}</p></section>')
+        page = '<!doctype html><meta charset="utf-8"><title>Get It Taxed — Evidence</title><style>body{font:16px system-ui;max-width:1000px;margin:auto;padding:2rem}pre{white-space:pre-wrap;overflow-wrap:anywhere}section{border-top:1px solid #ccc;padding:1rem 0}</style>'
+        page += f'<h1>Audit evidence and unresolved requirements</h1><p><a href="{esc(accountability,quote=True)}">Complete cell and row evidence ledger</a></p>' + ''.join(sections)
+        path.write_text(page, encoding="utf-8")
 
     def _write_summary(self, output, manifest):
         esc = html.escape
@@ -747,7 +985,11 @@ class Application:
         if method == "demo.start":
             from .demo import create_demo
             paths = create_demo(self.data_dir / "examples")
-            return self.start({**paths, "demonstration": True})
+            manifest = json.loads(Path(paths["plan_path"]).read_text(encoding="utf-8"))["requirement_manifest"]
+            return self.start({**paths, "demonstration": True}, authored_requirements=manifest)
+        if method == "models.acceptance.start":
+            from .model_acceptance import start_sample
+            return start_sample(self)
         if method == "diagnostics.export":
             path = Path(params["output_path"]).resolve()
             if path.exists():

@@ -19,8 +19,9 @@ from openpyxl.utils.cell import get_column_letter
 from openpyxl.utils.datetime import CALENDAR_MAC_1904, CALENDAR_WINDOWS_1900, from_excel
 
 from . import workbooks as wb
+from .source_grid import grid_tables as _grid_tables
 
-INDEX_VERSION = "v6"
+INDEX_VERSION = "v9"
 FORMATS = {
     ".xlsx",
     ".xlsm",
@@ -45,81 +46,6 @@ def _exists(value):
     return value is not None and value != ""
 
 
-def _grid_tables(rows, sheet, fmt):
-    """Infer a candidate heading from the modal record width in a leading sample.
-
-    Consider each row's observed width, including leading blank header cells, and expose
-    source preamble verbatim. Reject wider subsequent records instead of discarding data.
-    """
-    rows = (
-        r
-        for r in rows
-        if any(_exists(v) for v in r[1]) or r[2].get("unavailable_cells")
-    )
-    sample = list(itertools.islice(rows, 16))
-    if not sample:
-        return
-    widths = [len(v) for _, v, _ in sample]
-    # Prefer the earliest fully labelled candidate of the modal multi-column layout.
-    typical = max(set(widths), key=lambda w: (widths.count(w), w))
-    i = next(
-        (
-            i
-            for i, (_, v, _) in enumerate(sample)
-            if len(v) >= typical and (sum(_exists(x) for x in v) >= min(typical, 2))
-        ),
-        0,
-    )
-    rn, values, _ = sample[i]
-    columns, synthetic, seen = [], [], set()
-    for pos, val in enumerate(values, 1):
-        name = str(val).strip() if _exists(val) else ""
-        if not name or name in seen:
-            name = f"Column {get_column_letter(pos)}"
-            while name in seen or name in values:
-                name += "_"
-            synthetic.append(name)
-        seen.add(name)
-        columns.append(name)
-    meta = {
-        "format": fmt,
-        "record_type": "table",
-        "header_row": rn,
-        "column_positions": dict(zip(columns, range(1, len(columns) + 1))),
-        "header_values": values,
-        "generated_headings": synthetic,
-        "preamble": [{"row": n, "values": v} for n, v, _ in sample[:i]],
-    }
-
-    def records():
-        for n, vals, extra in itertools.chain(sample[i + 1 :], rows):
-            unavailable = extra.get("unavailable_cells", {})
-            if unavailable:
-                extra["unavailable_fields"] = {
-                    columns[wb.coordinates(loc)[1] - 1]: {
-                        "cell": loc,
-                        "category": "unsupported"
-                        if value.startswith("=")
-                        else "processing_failure",
-                        "detail": value,
-                    }
-                    for loc, value in unavailable.items()
-                    if wb.coordinates(loc)[1] <= len(columns)
-                }
-            if len(vals) > len(columns):
-                raise ValueError(f"Row {n} extends beyond detected header row {rn}")
-            yield (
-                n,
-                {
-                    key: (vals[j] if j < len(vals) else None)
-                    for j, key in enumerate(columns)
-                },
-                extra,
-            )
-
-    yield sheet, columns, meta, records()
-
-
 def _csv_tables(path, fmt):
     with open(path, "r", encoding="utf-8-sig", newline="") as source:
         reader = csv.reader(
@@ -137,7 +63,24 @@ def _csv_tables(path, fmt):
         yield from _grid_tables(rows(), None, fmt[1:])
 
 
-def _worksheet_rows(package, part, strings, date_styles, epoch):
+def _merged_headers(package, part):
+    """Stream physical horizontal merges without keeping a worksheet tree."""
+    result = {}
+    with package.open(part) as stream:
+        for _, node in ET.iterparse(stream, events=("end",), tag=(wb.tag("row"), wb.tag("mergeCell")),
+                                    resolve_entities=False, no_network=True, load_dtd=False):
+            if node.tag == wb.tag("mergeCell"):
+                ref = node.get("ref")
+                r1, c1, r2, c2 = wb.bounds(ref)
+                if r1 == r2 and c1 != c2:
+                    result.setdefault(r1, []).append(ref)
+            node.clear()
+            while node.getprevious() is not None:
+                del node.getparent()[0]
+    return result
+
+
+def _worksheet_rows(package, part, strings, date_styles, epoch, merged=None):
     with package.open(part) as stream:
         for _, row in ET.iterparse(
             stream,
@@ -171,11 +114,10 @@ def _worksheet_rows(package, part, strings, date_styles, epoch):
             row.clear()
             while row.getprevious() is not None:
                 del row.getparent()[0]
-            yield (
-                rn,
-                vals,
-                {"unavailable_cells": unavailable} if unavailable else {},
-            )
+            info = {"unavailable_cells": unavailable} if unavailable else {}
+            if merged and rn in merged:
+                info["horizontal_merges"] = merged[rn]
+            yield rn, vals, info
 
 
 def _xlsx_tables(path, fmt):
@@ -224,7 +166,9 @@ def _xlsx_tables(path, fmt):
                 if rel == "table"
             ]
             if not native:
-                yield from _grid_tables(sheet_rows(), name, fmt[1:])
+                merged = _merged_headers(package, part)
+                rows = _worksheet_rows(package, part, strings, date_styles, epoch, merged)
+                yield from _grid_tables(rows, name, fmt[1:])
                 continue
             for tbl in native:
                 r1, c1, r2, c2 = wb.bounds(tbl.get("ref"))
@@ -244,6 +188,8 @@ def _xlsx_tables(path, fmt):
                 meta = {
                     "format": fmt[1:],
                     "record_type": "table",
+                    "structural_counts": {},
+                    "ambiguous_structure_count": 0,
                     "native_name": tbl.get("displayName"),
                     "native_range": tbl.get("ref"),
                     "header_row": r1 if header_count else None,
@@ -255,7 +201,7 @@ def _xlsx_tables(path, fmt):
                     for row, vals, extra in sheet_rows():
                         if row < r1 + header_count:
                             continue
-                        if row > r2 - totals:
+                        if row > r2:
                             break
                         record = {
                             h: vals[c - 1] if c <= len(vals) else None
@@ -273,13 +219,11 @@ def _xlsx_tables(path, fmt):
                                     "detail": value,
                                 }
                         if any(_exists(v) for v in record.values()) or unavailable:
-                            yield (
-                                row,
-                                record,
-                                {"unavailable_fields": unavailable}
-                                if unavailable
-                                else {},
-                            )
+                            evidence = {"unavailable_fields": unavailable} if unavailable else {}
+                            if row > r2 - totals:
+                                evidence.update(row_role="declared_total", role_reason="Native Excel table totalsRowCount")
+                                meta["structural_counts"]["declared_total"] = 1
+                            yield row, record, evidence
 
                 yield name, headings, meta, records()
 
@@ -423,17 +367,27 @@ def _build_index(snapshot, fmt, target):
             db.execute(
                 "CREATE TABLE records (table_no INTEGER, row_no BIGINT, payload VARCHAR, location VARCHAR)"
             )
+            db.execute("CREATE TABLE structural AS SELECT * FROM records WHERE FALSE")
             db.execute("CREATE TABLE catalog (table_no INTEGER, details VARCHAR)")
             for n, (sheet, columns, meta, records) in enumerate(_tables(snapshot, fmt)):
                 count = 0
                 while chunk := list(itertools.islice(records, 2048)):
-                    payload = [encoded(v) for _, v, _ in chunk]
-                    loc = [encoded(loc) for _, _, loc in chunk]
-                    db.execute(
-                        "INSERT INTO records SELECT ?, unnest(?::BIGINT[]), unnest(?::VARCHAR[]), unnest(?::VARCHAR[])",
-                        [n, [r for r, _, _ in chunk], payload, loc],
-                    )
-                    count += len(chunk)
+                    body, structural = [], []
+                    for row_no, values, evidence in chunk:
+                        item = (row_no, encoded(values), encoded(evidence))
+                        role = evidence.get("row_role", "detail")
+                        if role != "detail":
+                            structural.append(item)
+                        if role == "detail" or role.startswith("ambiguous_"):
+                            body.append(item)
+                    for relation, batch in (("records", body), ("structural", structural)):
+                        if batch:
+                            numbers, payload, loc = zip(*batch)
+                            db.execute(
+                                f"INSERT INTO {relation} SELECT ?, unnest(?::BIGINT[]), unnest(?::VARCHAR[]), unnest(?::VARCHAR[])",
+                                [n, list(numbers), list(payload), list(loc)],
+                            )
+                    count += len(body)
                 if len(columns) != len(set(columns)):
                     raise ValueError("Ambiguous column names")
                 info = {
@@ -478,6 +432,25 @@ def _snapshot(path, cache):
         return sha, target
     finally:
         name.unlink(missing_ok=True)
+
+
+def _office_owner_record(name, snapshot):
+    """Excel's fixed owner record: length + 54 ANSI bytes, WCHAR length + 54 WCHARs."""
+    if not name.startswith("~$") or not name.lower().endswith((".xlsx", ".xlsm", ".xltx", ".xltm")):
+        return False
+    if snapshot.stat().st_size != 165:
+        return False
+    raw = snapshot.read_bytes()
+    length = raw[0]
+    if not 1 <= length <= 54 or int.from_bytes(raw[55:57], "little") != length:
+        return False
+    if raw[1+length:55] != b" " * (54-length) or raw[57+2*length:] != b" \x00" * (54-length):
+        return False
+    try:
+        display = raw[57:57+2*length].decode("utf-16le")
+        return display.isprintable() and raw[1:1+length].decode("cp1252") == display
+    except UnicodeError:
+        return False
 
 
 def index_sources(root, cache_dir, emit=None):
@@ -531,7 +504,9 @@ def index_sources(root, cache_dir, emit=None):
                     raise ValueError("Source is not a regular local file")
                 sha, snapshot = _snapshot(path, cache)
                 entry.update(sha256=sha, snapshot_path=str(snapshot))
-                if fmt not in FORMATS:
+                if _office_owner_record(name, snapshot):
+                    entry.update(status="non_source", reason="Office owner metadata")
+                elif fmt not in FORMATS:
                     entry.update(
                         status="unsupported",
                         error=f"Unsupported format {fmt or '(no extension)'}",
@@ -593,11 +568,12 @@ def index_sources(root, cache_dir, emit=None):
                 )
     fingerprint = hashlib.sha256(
         encoded(
-            [[(f["path"], f["sha256"], f["status"]) for f in files], errors]
+            [INDEX_VERSION, [(f["path"], f["sha256"], f["status"]) for f in files], errors]
         ).encode()
     ).hexdigest()
     return {
         "root": str(folder),
+        "index_version": INDEX_VERSION,
         "sha256": fingerprint,
         "files": files,
         "tables": tables,
@@ -606,20 +582,31 @@ def index_sources(root, cache_dir, emit=None):
 
 
 def iter_records(inventory, table_id):
+    yield from _indexed_records(inventory, table_id, "records")
+
+
+def iter_structural_records(inventory, table_id):
+    """Actual source row, values, role and reason for every classified non-detail row."""
+    yield from _indexed_records(inventory, table_id, "structural")
+
+
+def _indexed_records(inventory, table_id, relation):
     table = next((t for t in inventory["tables"] if t["id"] == table_id), None)
     if not table:
         raise KeyError(f"Unknown source table {table_id}")
+    if relation == "structural" and not table.get("metadata", {}).get("structural_counts"):
+        return
     db = duckdb.connect(table["data_path"], read_only=True, config={"threads": 1})
     try:
         query = db.execute(
-            "SELECT row_no,payload,location FROM records WHERE table_no=? ORDER BY row_no",
+            f"SELECT row_no,payload,location FROM {relation} WHERE table_no=? ORDER BY row_no",
             [table["table_no"]],
         )
         while batch := query.fetchmany(2048):
             for row, values, extra in batch:
                 yield {
                     "row": row,
-                    "values": json.loads(values),
+                    "values": {**dict.fromkeys(table["columns"]), **json.loads(values)},
                     "evidence": {
                         "path": table["path"],
                         "sheet": table["sheet"],
@@ -642,6 +629,7 @@ def verify_inventory_integrity(inventory):
     """
     files = inventory.get("files", [])
     expected_inventory = hashlib.sha256(encoded([
+        *([inventory["index_version"]] if "index_version" in inventory else []),
         [(f["path"], f.get("sha256"), f["status"]) for f in files],
         inventory.get("errors", []),
     ]).encode()).hexdigest()

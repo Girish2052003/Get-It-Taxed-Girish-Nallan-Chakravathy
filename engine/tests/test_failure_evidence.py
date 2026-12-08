@@ -74,7 +74,7 @@ class FailureEvidenceTests(unittest.TestCase):
         classifications = [{"sheet": "Summary", "cell": "B1", "kind": "output", "task_id": "total", "reason": "Total net"}]
         template = {"path": "unused-no-verified-formula", "sha256": self.plan["template_sha256"], "sheets": [{"name": "Summary", "cells": []}]}
         cells, writes, _, _ = final_accountability({**self.plan, "cells": classifications}, template, out)
-        self.assertEqual(writes, [])
+        self.assertEqual(writes, [{"sheet": "Summary", "cell": "B1", "kind": "value", "value": None}])
         self.assertEqual(cells[0]["status"], "unresolved")
         self.assertEqual(cells[0]["evidence_ref"], "tasks.issues[0].evidence")
         self.assertEqual(cells[0]["evidence_attempt"], 4)

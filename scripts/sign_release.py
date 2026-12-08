@@ -18,6 +18,26 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 from getittaxed.updates import UpdateManager, canonical, sha256_file
 
 
+def write_signed_archive(root, manifest, signature, output):
+    """Byte-reproducible across publisher and CI; no private key needed here."""
+    with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_STORED, allowZip64=True) as archive:
+        def entry(name, source=None, value=None):
+            info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+            info.create_system = 0
+            info.external_attr = 0o600 << 16
+            with archive.open(info, "w", force_zip64=True) as dest:
+                if source is not None:
+                    with source.open("rb") as handle:
+                        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                            dest.write(chunk)
+                else:
+                    dest.write(value)
+        entry("manifest.json", value=canonical(manifest))
+        entry("signature.ed25519", value=signature.encode("ascii"))
+        for name in sorted(manifest["files"]):
+            entry(name, source=root / name)
+
+
 def sign_release(root: Path, key_file: Path, output: Path, *, download_url: str = "", feed: Path | None = None):
     root, key_file, output = root.resolve(), key_file.resolve(), output.resolve()
     if key_file.is_relative_to(root):
@@ -40,11 +60,7 @@ def sign_release(root: Path, key_file: Path, output: Path, *, download_url: str 
     os.close(fd)
     temporary = Path(temporary_name)
     try:
-        with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
-            archive.writestr("manifest.json", canonical(manifest))
-            archive.writestr("signature.ed25519", signature)
-            for name in sorted(actual):
-                archive.write(root / name, name)
+        write_signed_archive(root, manifest, signature, temporary)
         with tempfile.TemporaryDirectory() as inspection:
             UpdateManager(inspection, {"updates": {"trusted_public_key": public}}).inspect(temporary)
         os.replace(temporary, output)

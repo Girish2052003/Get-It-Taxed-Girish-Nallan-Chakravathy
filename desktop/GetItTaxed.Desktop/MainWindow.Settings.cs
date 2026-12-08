@@ -160,6 +160,13 @@ public partial class MainWindow
         };
     }
 
+    private bool HasSavedAuditRoles()
+    {
+        JsonNode? roles = settings["roles"];
+        var profiles = settings["profiles"].Entries().Select(profile => profile.Text("id")).ToHashSet(StringComparer.Ordinal);
+        return new[] { "planner", "verifier", "repair" }.All(role => profiles.Contains(roles.Text(role)) && roles.Text(role).Length > 0);
+    }
+
     private void NetworkMode_Changed(object sender, SelectionChangedEventArgs args)
     {
         if (AllowRemoteAi is null || NetworkHint is null)

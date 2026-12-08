@@ -13,13 +13,14 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 PROTOCOLS = {"openai_chat", "openai_responses", "anthropic", "gemini", "ollama"}
+STABLE_UPDATE_FEED = "https://raw.githubusercontent.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/main/updates/stable.json"
 DEFAULTS = {
     "version": 1, "network_mode": "offline", "allow_remote_ai": False,
     "max_workers": max(1, min(4, os.cpu_count() or 1)),
     "task_timeout_seconds": 120, "run_timeout_seconds": 7200,
     "max_tool_calls": 100, "max_tokens_per_run": 1000000,
     "profiles": [], "roles": {},
-    "updates": {"manifest_url": "", "trusted_public_key": "", "auto_check": False},
+    "updates": {"manifest_url": STABLE_UPDATE_FEED, "trusted_public_key": "", "auto_check": False},
 }
 
 
@@ -115,6 +116,10 @@ class SettingsStore:
         settings = copy.deepcopy(DEFAULTS)
         if self.path.exists():
             settings.update(json.loads(self.path.read_text(encoding="utf-8")))
+        updates = {**DEFAULTS["updates"], **settings.get("updates", {})}
+        if not updates.get("manifest_url") and not updates.get("feed_configured"):
+            updates["manifest_url"] = STABLE_UPDATE_FEED
+        settings["updates"] = updates
         for profile in settings["profiles"]:
             profile.pop("api_key", None)
             profile["has_api_key"] = bool(self.credentials.get(profile["id"]))
@@ -124,6 +129,7 @@ class SettingsStore:
         previous_ids = {profile["id"] for profile in self.get().get("profiles", [])}
         settings = copy.deepcopy(DEFAULTS)
         settings.update(copy.deepcopy(data))
+        settings["updates"] = {**DEFAULTS["updates"], **settings.get("updates", {}), "feed_configured": True}
         if settings.get("version") != 1:
             raise ConfigurationError("Unsupported settings version.")
         if settings["network_mode"] not in {"offline", "local", "online"}:

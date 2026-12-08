@@ -1,11 +1,12 @@
 """Spawn-safe task workers for bounded operation repair and deterministic verification."""
 
+import json
 import sqlite3
 from contextlib import closing
 from pathlib import Path
 
 from . import execution, expressions
-from .config import CredentialStore
+from .config import CredentialStore, atomic_json
 from .contracts import KINDS, PlanError, canonical, fingerprint
 from .planning import (
     PLAN_LANGUAGE,
@@ -14,7 +15,8 @@ from .planning import (
     all_cells,
     structural_plan_check,
 )
-from .providers import ProviderError, ProviderGateway
+from .providers import ProviderError, ProviderGateway, ProviderUnavailable
+from .repair_context import RepairDocuments, _fits_inline, paged_request, value_digest
 from .shared_budget import SharedBudget
 from .workbooks import inspect_template
 
@@ -32,18 +34,22 @@ _SCHEMA = {
 }
 _QUERY = {
     "table_id",
+    "relation",
+    "population_exclusions",
     "filters",
     "scope_fields",
     "date_format",
     "include_headers",
     "group_by",
     "deduplicate",
+    "deduplicate_by",
+    "having",
     "rounding",
     "constants",
     "constant_refs",
 }
 _KEYS = {
-    "aggregate": _QUERY | {"aggregate", "field", "heading"},
+    "aggregate": _QUERY | {"aggregate", "field", "heading", "measures"},
     "lookup": _QUERY | {"field", "value_type"},
     "table": _QUERY | {"columns"},
     "expression": {
@@ -71,22 +77,23 @@ def _require(condition, reason):
 class _AttemptBudget:
     """Charge the durable limit immediately before every actual gateway request."""
 
-    def __init__(self, context):
+    def __init__(self, context, task):
         settings = _config(context)
         self.shared = SharedBudget(
             Path(context["run_dir"]) / "model-budget.sqlite",
             settings.get("max_tool_calls", 100),
             settings.get("max_tokens_per_run", 1000000),
         )
-        self.remaining = context.get(
-            "max_tool_calls", settings.get("max_tool_calls", 100)
-        )
+        self.remaining = context.get("max_tool_calls", settings.get("max_tool_calls", 100))
         self.charged = 0
+        self.key = fingerprint(
+            [context["scope"], task["sheet"].casefold(), task["target"].upper(), context["attempt_number"]]
+        )
 
     def reserve(self, prompt, output_tokens):
         if self.charged >= self.remaining:
             raise ProviderError("This attempt's tool budget is exhausted.")
-        cost = self.shared.reserve(prompt, output_tokens)
+        cost = self.shared.reserve(prompt, output_tokens, attempt_key=self.key, attempt_limit=self.remaining)
         self.charged += 1
         return cost
 
@@ -113,29 +120,34 @@ def _fields_in(expression):
 
 def _check_effective(original, operation, context, template):
     _require(
-        isinstance(operation, dict)
-        and len(canonical(operation).encode("utf-8")) <= 65536,
+        isinstance(operation, dict) and len(canonical(operation).encode("utf-8")) <= 65536,
         "Repair operation is malformed or too large.",
     )
     kind = operation.get("type")
     _require(
-        isinstance(kind, str)
-        and kind in KINDS
-        and (kind == original["kind"] or original["kind"] == "unresolved"),
+        isinstance(kind, str) and kind in KINDS and (kind == original["kind"] or original["kind"] == "unresolved"),
         "Repair changes the declared operation kind.",
     )
     _require(
         set(operation) <= (_KEYS[kind] | {"type"}),
         "Repair contains an unsupported operation property.",
     )
-    effective = {**original, "kind": kind, "operation": operation}
-    stored = all_cells(template).get(
-        (original["sheet"], original["target"].upper()), {}
+    available = {**context.get("available_upstream", {}), **context.get("upstream", {})}
+    selected = {v["task"] if isinstance(v, dict) else v for v in operation.get("variables", {}).values()}
+    _require(
+        selected <= set(original["depends_on"]) | set(available),
+        "Repair may bind only declared dependencies or already verified results.",
     )
+    effective = {
+        **original,
+        "kind": kind,
+        "operation": operation,
+        "depends_on": sorted(set(original["depends_on"]) | selected),
+    }
+    stored = all_cells(template).get((original["sheet"], original["target"].upper()), {})
     formula = stored.get("formula")
     _require(
-        not formula
-        or (kind == "expression" and operation.get("excel_formula") == formula),
+        not formula or (kind == "expression" and operation.get("excel_formula") == formula),
         "Repair would replace a stored workbook formula.",
     )
     _require(
@@ -151,18 +163,40 @@ def _check_effective(original, operation, context, template):
         "tasks": [effective],
         "issues": [],
     }
-    structural_plan_check(plan, template, context["inventory"], require_coverage=False,
-                          cell_policy=execution.load_cell_input_policy(context))
+    structural_plan_check(
+        plan,
+        template,
+        context["inventory"],
+        require_coverage=False,
+        cell_policy=execution.load_cell_input_policy(context),
+    )
+    if context.get("publication_policy"):
+        from .publication import checked_json
+        from .requirements import validate_requirement_mapping
+
+        committed = checked_json(context["publication_policy"])["plan"]
+        candidate_cells = [
+            (
+                {**c, "kind": "output"}
+                if c.get("task_id") == original["id"] and c["kind"] == "unresolved" and kind != "unresolved"
+                else c
+            )
+            for c in committed["cells"]
+        ]
+        validate_requirement_mapping(
+            {
+                **committed,
+                "cells": candidate_cells,
+                "tasks": [effective if t["id"] == original["id"] else t for t in committed["tasks"]],
+            },
+            committed["requirement_manifest"],
+            template,
+        )
     if kind in ("aggregate", "table", "lookup"):
-        table = next(
-            t
-            for t in context["inventory"]["tables"]
-            if t["id"] == operation["table_id"]
-        )
-        fields = set(table["columns"])
-        _require(
-            set(operation.get("group_by", [])) <= fields, "Unknown grouping column."
-        )
+        from .relations import query_scope_inputs, validate_query_schema
+
+        fields = set(validate_query_schema(operation, context["inventory"]))
+        _require(set(operation.get("group_by", [])) <= fields, "Unknown grouping column.")
         for projection in operation.get("columns", []):
             if projection.get("expression"):
                 _require(
@@ -173,16 +207,18 @@ def _check_effective(original, operation, context, template):
         required = {d for d in ("company", "branch") if scope.get(d)}
         if scope.get("period_start") or scope.get("period_end"):
             required.add("date")
-        _require(
-            required <= set(operation.get("scope_fields", {})),
-            "Repair omits an active audit scope mapping.",
-        )
+        for item in query_scope_inputs(operation, context["inventory"]):
+            _require(
+                required <= set(item["scope_fields"]) | set(item.get("scope_values", {})),
+                "Repair omits an active audit scope mapping.",
+            )
     return effective
 
 
 def _receipt(original, effective, context, template, mode):
     attempt = context["attempt_number"]
     roles = _config(context).get("roles", {})
+    upstream = {**context.get("available_upstream", {}), **context.get("upstream", {})}
     return {
         "attempt": attempt,
         "phase": _PHASE[attempt],
@@ -190,6 +226,7 @@ def _receipt(original, effective, context, template, mode):
         "original_sha256": fingerprint(original),
         "effective_sha256": fingerprint(effective),
         "scope_sha256": fingerprint(context["scope"]),
+        "dependency_sha256": {ident: value_digest(upstream[ident]) for ident in effective.get("depends_on", [])},
         "template_sha256": template["sha256"],
         "inventory_sha256": context["inventory"]["sha256"],
         "repair_profile": str(roles.get("repair") or "")[:160],
@@ -206,33 +243,47 @@ def _approval(context, receipt, *, record=False):
     with closing(sqlite3.connect(str(path), timeout=30)) as db, db:
         if record:
             db.execute("CREATE TABLE IF NOT EXISTS approved(digest TEXT PRIMARY KEY)")
-            db.execute(
-                "INSERT OR IGNORE INTO approved VALUES(?)", (fingerprint(receipt),)
-            )
+            db.execute("INSERT OR IGNORE INTO approved VALUES(?)", (fingerprint(receipt),))
             return True
-        return (
-            db.execute(
-                "SELECT 1 FROM approved WHERE digest=?", (fingerprint(receipt),)
-            ).fetchone()
-            is not None
-        )
+        return db.execute("SELECT 1 FROM approved WHERE digest=?", (fingerprint(receipt),)).fetchone() is not None
 
 
-def _prompt(task, context):
-    return {
-        "attempt": context["attempt_number"],
-        "phase": _PHASE[context["attempt_number"]],
-        "requirement_refs": task["requirement_refs"],
-        "target": [task["sheet"], task["target"]],
-        "original_operation": task["operation"],
-        "dependencies": task["depends_on"],
-        "scope": context["scope"],
-        "previous_failure": context.get("previous_failure"),
-        "tables": [
-            {k: t.get(k) for k in ("id", "path", "sheet", "columns", "row_count")}
-            for t in context["inventory"]["tables"]
-        ],
+def _session(task, context, template, documents):
+    roles = _config(context).get("roles", {})
+    identity = fingerprint(
+        [
+            task,
+            context["scope"],
+            template["sha256"],
+            context["inventory"]["sha256"],
+            roles,
+            _config(context).get("profiles", []),
+            context.get("publication_policy"),
+        ]
+    )
+    path = Path(context["run_dir"]) / "repair-checkpoints" / (identity + ".json")
+    attempt = context["attempt_number"]
+    saved = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    interrupted = (context.get("previous_failure") or {}).get("category") in {
+        "repair_provider_unavailable",
+        "interrupted",
+        "cancelled",
+        "timeout",
     }
+    if saved.get("attempt") != attempt and not interrupted:
+        saved = {}
+    if saved.get("stage") == "failed":
+        saved = {}
+    pins = dict(saved.get("bound_upstream", {}))
+    for role in ("repair", "verifier"):
+        pins.update(saved.get(role, {}).get("upstream_inputs", {}))
+    if any(
+        ident not in documents.upstream or value_digest(documents.upstream[ident]) != digest
+        for ident, digest in pins.items()
+    ):
+        saved = {}
+    saved["attempt"] = attempt
+    return saved, lambda: atomic_json(path, saved)
 
 
 def _fail(reason, calls=0, category="repair_failed"):
@@ -263,79 +314,107 @@ def execute_task(task, context):
             "mode": "deterministic_reinspection",
         }
         if result.get("status") != "computed":
-            result["reason"] = (
-                f"Deterministic reinspection: {result.get('reason') or 'Unresolved'}"[
-                    :1200
-                ]
-            )
+            result["reason"] = f"Deterministic reinspection: {result.get('reason') or 'Unresolved'}"[:1200]
         return result
     budget = None
+    state, save = {}, None
     try:
         _require(
             roles.get("verifier") and context.get("data_dir"),
             "Model repair requires a configured verifier and credential store.",
         )
-        _require(
-            context.get("max_tool_calls", _config(context).get("max_tool_calls", 100))
-            >= 2,
-            "Repair and semantic review require two available tool calls.",
-        )
-        _require(
-            task.get("requirement_refs"), "Repair requires cited template instructions."
-        )
-        budget = _AttemptBudget(context)
+        _require(task.get("requirement_refs"), "Repair requires cited template instructions.")
+        budget = _AttemptBudget(context, task)
         gateway = ProviderGateway(
             {**_config(context), **context.get("network_policy", {})},
             CredentialStore(Path(context["data_dir"]) / "credentials.dpapi"),
             budget=budget,
         )
         template = inspect_template(context["template_path"])
-        prompt = _prompt(task, context)
+        documents = RepairDocuments(task, context)
+        state, save = _session(task, context, template, documents)
+        minimum = 0 if state.get("approval") else 1 if state.get("proposal") else 2
+        _require(
+            context.get("max_tool_calls", _config(context).get("max_tool_calls", 100)) >= minimum,
+            "Repair and semantic review require two available tool calls for a new proposal.",
+        )
+        prompt = {**documents.input, "attempt": attempt, "phase": _PHASE[attempt]}
         instruction = (
             "Return only one proposed replacement declarative operation. Keep every cited requirement, the "
-            "output target, original dependencies, existing formulas and exact scope. Keep the executable "
+            "output target, existing formulas and exact scope. Variable bindings may use another listed already verified task; never bind an unverified result. Keep the executable "
             "operation type unless the original task was unresolved. Use only identified source fields. "
-            "If the repair lacks evidence, keep the result unresolved. "
-            + _STRATEGY[attempt]
+            "If the repair lacks evidence, keep the result unresolved. " + _STRATEGY[attempt]
         )
-        proposal = gateway.request_json(
-            "repair",
-            SECURITY + PLAN_LANGUAGE + instruction,
-            prompt,
-            _SCHEMA,
-            name="repair_operation",
-        )
+        proposal = state.get("proposal")
+        if proposal is None:
+            proposal = paged_request(
+                gateway,
+                "repair",
+                SECURITY + PLAN_LANGUAGE + instruction,
+                prompt,
+                _SCHEMA,
+                documents,
+                state.setdefault("repair", {}),
+                save,
+                "repair_operation",
+            )
         _require(
-            isinstance(proposal, dict) and set(proposal) == {"operation"},
-            "Repair must contain only an operation.",
+            isinstance(proposal, dict) and set(proposal) == {"operation"}, "Repair must contain only an operation."
         )
         effective = _check_effective(task, proposal["operation"], context, template)
-        review = gateway.request_json(
-            "verifier",
-            SECURITY + "Independently check the replacement against the cited original "
-            "requirement and original scope. Reject changed thresholds, invented values, invalid "
-            "field equivalences, duplicate handling changes, unchecked literals and ambiguous mappings. "
-            "Require a defensible link between every change and the source schema.",
-            {**prompt, "proposed_operation": effective["operation"]},
-            REVIEW_SCHEMA,
-            name="review_repair",
-        )
-        _require(
-            review.get("accepted") is True and review.get("issues") == [],
-            "Independent semantic review rejected the repair.",
-        )
+        pins = {ident: value_digest(documents.upstream[ident]) for ident in effective["depends_on"]}
+        state.update(proposal=proposal, bound_upstream=pins, stage="review")
+        save()
         receipt = _receipt(task, effective, context, template, "model_reviewed")
+        approval = state.get("approval")
+        reused = False
+        if isinstance(approval, dict) and approval.get("attempt") in _PHASE:
+            old_ctx = {**context, "attempt_number": approval["attempt"]}
+            reused = approval == _receipt(task, effective, old_ctx, template, "model_reviewed") and _approval(
+                context, approval
+            )
+        if not reused:
+            operation = effective["operation"]
+            review_prompt = {**prompt, "proposed_operation": operation}
+            if not _fits_inline(operation):
+                doc = "repair:proposed-operation"
+                documents.values[doc] = operation
+                documents.required.append(doc)
+                review_prompt["proposed_operation"] = {"document": doc, "first_page": 1}
+            review = paged_request(
+                gateway,
+                "verifier",
+                SECURITY + "Independently check the replacement against the cited original "
+                "requirement and original scope. Reject changed thresholds, invented values, invalid field equivalences, duplicate handling changes, "
+                "unchecked literals and ambiguous mappings. Require a defensible link between every change and the source schema.",
+                review_prompt,
+                REVIEW_SCHEMA,
+                documents,
+                state.setdefault("verifier", {}),
+                save,
+                "review_repair",
+            )
+            _require(
+                review.get("accepted") is True and review.get("issues") == [],
+                "Independent semantic review rejected the repair.",
+            )
         _approval(context, receipt, record=True)
-        result = execution.execute_task(effective, context)
+        state.update(approval=receipt, stage="approved")
+        save()
+        upstream = {**context.get("available_upstream", {}), **context.get("upstream", {})}
+        repaired_context = {**context, "upstream": {dep: upstream[dep] for dep in effective["depends_on"]}}
+        result = execution.execute_task(effective, repaired_context)
         result.update(effective_task=effective, repair_receipt=receipt)
         if result.get("status") != "computed":
-            result["reason"] = (
-                f"Reviewed {_PHASE[attempt]} operation: {result.get('reason') or 'Unresolved'}"[
-                    :1200
-                ]
-            )
+            result["reason"] = f"Reviewed {_PHASE[attempt]} operation: {result.get('reason') or 'Unresolved'}"[
+                :1200
+            ]
         result["tool_calls"] = budget.charged + result.get("tool_calls", 0)
         return result
+    except ProviderUnavailable as exc:
+        if save is not None:
+            save()
+        return _fail(f"{_PHASE[attempt]}: {exc}", budget.charged if budget else 0, "repair_provider_unavailable")
     except (
         ValueError,
         KeyError,
@@ -344,6 +423,9 @@ def execute_task(task, context):
         RuntimeError,
         sqlite3.Error,
     ) as exc:
+        if save is not None:
+            state["stage"] = "failed"
+            save()
         return _fail(f"{_PHASE[attempt]}: {exc}", budget.charged if budget else 0)
 
 
@@ -364,9 +446,7 @@ def verify_task(task, result, context):
         if _config(context).get("roles", {}).get("repair"):
             template = inspect_template(context["template_path"])
             rebuilt = _check_effective(task, effective["operation"], context, template)
-            _require(
-                effective == rebuilt, "Immutable task fields changed during repair."
-            )
+            _require(effective == rebuilt, "Immutable task fields changed during repair.")
             expected = _receipt(task, effective, context, template, "model_reviewed")
             _require(
                 receipt == expected and _approval(context, expected),
@@ -384,7 +464,9 @@ def verify_task(task, result, context):
                 "Unreviewed operation change.",
             )
             check = "unchanged_operation_reinspected"
-        verified = execution.verify_task(effective, result, context)
+        upstream = {**context.get("available_upstream", {}), **context.get("upstream", {})}
+        repaired_context = {**context, "upstream": {dep: upstream[dep] for dep in effective["depends_on"]}}
+        verified = execution.verify_task(effective, result, repaired_context)
         verified.setdefault("checks", []).append({"name": check, "passed": True})
         return verified
     except (

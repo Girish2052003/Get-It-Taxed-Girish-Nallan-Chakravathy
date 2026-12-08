@@ -234,8 +234,6 @@ def inline_list_validation(node):
     """Recognize a literal dropdown without additional natural-language rules."""
     if node.tag != tag("dataValidation") or node.get("type") != "list":
         return None
-    if any(node.get(key) for key in ("prompt", "promptTitle", "error", "errorTitle")):
-        return None
     formulas = node.findall(tag("formula1"))
     if len(formulas) != 1 or len(node) != 1 or formulas[0].attrib:
         return None
@@ -263,7 +261,10 @@ def inline_list_validation(node):
 
 
 def inspect_template(path):
+    from .workbook_instructions import related_instructions
+
     path = Path(path).resolve()
+    understood = set()
     sheets, refs, unsupported = [], [], []
     with zipfile.ZipFile(path) as package:
         root, links, layout = package_layout(package)
@@ -280,32 +281,56 @@ def inspect_template(path):
                 "referenced_ranges": [],
                 "formatted_ranges": [],
                 "data_validations": [],
+                "instructions": [],
             }
             sheets.append(sheet)
             if kind != "worksheet":
                 unsupported.append({"sheet": name, "feature": kind})
                 continue
             tree = xml(package, part)
+            understood.update(related_instructions(package, part, sheet))
+
+            def record(kind, text, area=None):
+                if not text or not text.strip():
+                    return
+                item = {"kind": kind, "text": text, "part": part}
+                if area:
+                    try:
+                        r1, c1, _, _ = bounds(area.split()[0].replace("$", "").upper())
+                    except ValueError:
+                        pass
+                    else:
+                        item.update(cell=address(r1, c1), range=area)
+                sheet["instructions"].append(item)
+
             for node in tree.iter():
                 local = ET.QName(node).localname if isinstance(node.tag, str) else ""
                 feature = None
                 if local == "headerFooter" and any(text.strip() for text in node.itertext()):
-                    feature = "header_footer_text"
+                    for field in node:
+                        record("header_footer", "".join(field.itertext()))
                 elif local == "dataValidation":
+                    for kind, attr in (("validation_prompt", "prompt"), ("validation_error", "error")):
+                        record(kind, "\n".join(t for t in (node.get(attr + "Title"), node.get(attr)) if t), node.get("sqref"))
                     supported = inline_list_validation(node)
                     if supported is not None:
                         sheet["data_validations"].append(supported)
                     elif (node.get("type") not in (None, "none")
-                          or any(node.get(key) for key in ("prompt", "promptTitle", "error", "errorTitle"))
                           or any(text.strip() for text in node.itertext())):
                         feature = "validation_instructions_or_constraints"
                 elif local == "hyperlink" and node.get("tooltip"):
-                    feature = "hyperlink_tooltip"
+                    record("hyperlink_tooltip", node.get("tooltip"), node.get("ref"))
                 if feature:
                     unsupported.append({"sheet": name, "feature": feature, "part": part,
                                         "location": node.get("sqref") or node.get("ref") or local,
                                         "sha256": hashlib.sha256(ET.tostring(node)).hexdigest(),
                                         "reason": "This non-cell instruction or constraint is preserved but not interpreted by the current cell planner."})
+            for instruction in sheet["instructions"]:
+                if not instruction.get("cell"):
+                    unsupported.append({"sheet": name, "feature": "unanchored_instruction",
+                                        "part": instruction["part"], "location": instruction["kind"],
+                                        "sha256": hashlib.sha256(instruction["text"].encode()).hexdigest(),
+                                        "reason": "The text is extracted, but no worksheet cell anchor is available for an audit citation."})
             dim = tree.find(tag("dimension"))
             sheet["dimensions"] = dim.get("ref") if dim is not None else None
             sheet["merged_ranges"] = [m.get("ref") for m in tree.iter(tag("mergeCell"))]
@@ -406,11 +431,14 @@ def inspect_template(path):
                 unsupported.append({"feature": "defined_name_semantics", "name": defined["name"],
                                     "local_sheet_id": defined["local_sheet_id"],
                                     "reason": "Named definitions are retained in metadata but are not interpreted as independent audit instructions."})
+    props = root.find(tag("workbookPr"))
+    epoch = "1904" if props is not None and props.get("date1904") in ("1", "true") else "1900"
     return {
         "path": str(path),
         "sha256": digest_file(path),
         "sheets": sheets,
-        "metadata": {"unsupported": unsupported, "defined_names": names_data},
+        "metadata": {"unsupported": [f for f in unsupported if f.get("part") not in understood or f.get("feature") == "unanchored_instruction"],
+                     "defined_names": names_data, "date_system": epoch},
     }
 
 
@@ -448,10 +476,8 @@ def patch_sheet(tree, writes, warnings):
         if any(
             a <= rn <= c and b <= cn <= d and (a, b) != (rn, cn)
             for a, b, c, d in merges
-        ):
+        ) and not (w["kind"] == "value" and w["value"] is None):
             raise ValueError(f"Cannot write non-anchor merged cell {loc}")
-        if any(a <= rn <= c and b <= cn <= d for a, b, c, d in reserved):
-            raise ValueError(f"Cannot overwrite array/shared formula range {loc}")
         if rn not in rows:
             row = ET.Element(tag("row"), r=str(rn))
             next_index = bisect_right(original_rows, rn)
@@ -477,12 +503,14 @@ def patch_sheet(tree, writes, warnings):
             else:
                 row.append(node)
         previous_formula = node.find(tag("f"))
+        if any(a <= rn <= c and b <= cn <= d for a, b, c, d in reserved):
+            clear_cache = (previous_formula is not None and w["kind"] == "formula"
+                           and w["value"] == "=" + (previous_formula.text or "") and "cached_value" not in w)
+            clear_value = previous_formula is None and w["kind"] == "value" and w["value"] is None
+            if not (clear_cache or clear_value):
+                raise ValueError(f"Cannot overwrite array/shared formula range {loc}")
         if previous_formula is not None and w["kind"] != "formula":
             raise ValueError(f"Cannot replace existing formula with a scalar at {loc}")
-        if w.get("_annotation") and any(
-            node.find(tag(k)) is not None for k in ("v", "f", "is")
-        ):
-            raise ValueError(f"Annotation target {loc} is occupied")
         for child in list(node):
             if child.tag in (tag("f"), tag("v"), tag("is")):
                 node.remove(child)
@@ -492,12 +520,14 @@ def patch_sheet(tree, writes, warnings):
             if (
                 not isinstance(value, str)
                 or not value.startswith("=")
-                or len(value) < 2
+                or (len(value) < 2 and (previous_formula is None or not previous_formula.attrib))
             ):
                 raise ValueError(
                     "Formula requires a leading equals sign and expression"
                 )
-            new = ET.Element(tag("f"))
+            if previous_formula is not None and value != "=" + (previous_formula.text or ""):
+                raise ValueError(f"Cannot change existing formula at {loc}")
+            new = ET.Element(tag("f"), dict(previous_formula.attrib) if previous_formula is not None else {})
             new.text = value[1:]
         elif value is None:
             # Only the caller's explicit owned-output clear reaches this branch.
@@ -669,20 +699,10 @@ def write_report(template_path, output_path, writes, annotations=None):
     source, target = Path(template_path).resolve(), Path(output_path).resolve()
     if source == target or (target.exists() and os.path.samefile(source, target)):
         raise ValueError("Report must have a separate output path")
-    groups, seen, warnings = {}, set(), []
-    for write in [
-        *writes,
-        *[
-            {
-                "sheet": a["sheet"],
-                "cell": a["cell"],
-                "value": a["text"],
-                "kind": "value",
-                "_annotation": True,
-            }
-            for a in (annotations or [])
-        ],
-    ]:
+    from .workbook_notes import NoteParts
+
+    groups, note_groups, seen, annotated, warnings = {}, {}, set(), set(), []
+    for write in writes:
         key = (write["sheet"], write["cell"])
         coordinates(key[1])
         if key in seen:
@@ -691,6 +711,13 @@ def write_report(template_path, output_path, writes, annotations=None):
         if write["kind"] not in ("value", "formula"):
             raise ValueError("Invalid write kind")
         groups.setdefault(key[0], []).append(write)
+    for note in annotations or ():
+        key = (note["sheet"], note["cell"])
+        coordinates(key[1])
+        if key in annotated:
+            raise ValueError(f"Conflicting annotations at {key}")
+        annotated.add(key)
+        note_groups.setdefault(key[0], []).append(note)
     target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target.parent) as temp:
         snapshot = Path(temp) / "original"
@@ -698,31 +725,30 @@ def write_report(template_path, output_path, writes, annotations=None):
         shutil.copyfile(source, snapshot)
         with zipfile.ZipFile(snapshot) as package:
             _, _, layout = package_layout(package)
-            parts = {
-                p: groups[n]
-                for n, _, k, p in layout
-                if n in groups and k == "worksheet"
-            }
-            if len(parts) != len(groups):
-                raise ValueError("Unknown or non-worksheet output sheet")
+            changes = NoteParts(package)
+            sheets = {n: p for n, _, k, p in layout if k == "worksheet"}
+            for sheet in sorted(groups.keys() | note_groups.keys()):
+                if sheet not in sheets:
+                    raise ValueError("Unknown or non-worksheet output sheet")
+                part = sheets[sheet]
+                tree = xml(package, part)
+                if sheet in groups:
+                    patch_sheet(tree, groups[sheet], warnings)
+                if sheet in note_groups:
+                    changes.annotate(tree, sheet, part, note_groups[sheet], warnings)
+                changes.changed[part] = tree
             with zipfile.ZipFile(staged, "w", allowZip64=True) as out:
                 out.comment = package.comment
                 for item in package.infolist():
-                    if item.filename in parts:
-                        tree = xml(package, item.filename)
-                        patch_sheet(tree, parts[item.filename], warnings)
-                        out.writestr(
-                            item,
-                            ET.tostring(tree, encoding="UTF-8", xml_declaration=True),
-                        )
+                    if item.filename in changes.changed:
+                        tree = changes.changed.pop(item.filename)
+                        out.writestr(item, ET.tostring(tree, encoding="UTF-8", xml_declaration=True))
                     else:
-                        with (
-                            package.open(item) as src,
-                            out.open(
-                                item, "w", force_zip64=item.file_size >= 2**31
-                            ) as dst,
-                        ):
+                        with package.open(item) as src, out.open(item, "w", force_zip64=item.file_size >= 2**31) as dst:
                             shutil.copyfileobj(src, dst)
+                for name, tree in changes.changed.items():
+                    out.writestr(name, ET.tostring(tree, encoding="UTF-8", xml_declaration=True),
+                                 compress_type=zipfile.ZIP_DEFLATED)
         with zipfile.ZipFile(staged) as report:
             if report.testzip():
                 raise ValueError("Corrupt report package")
@@ -737,5 +763,6 @@ def write_report(template_path, output_path, writes, annotations=None):
         "sha256": report_hash,
         "template_sha256": original_hash,
         "writes": len(seen),
+        "annotations": len(annotated),
         "warnings": warnings,
     }

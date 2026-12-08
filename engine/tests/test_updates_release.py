@@ -28,7 +28,7 @@ class ReleaseUpdateTests(unittest.TestCase):
     def package(self, *, omit=None, extras=None):
         payload = {name: ("synthetic " + name).encode() for name in REQUIRED_RELEASE_FILES if name != omit}
         payload.update(extras or {})
-        manifest = {"version": "0.2.0", "platform": "win-x64", "files": {name: hashlib.sha256(data).hexdigest() for name, data in payload.items()}}
+        manifest = {"version": "9.0.0", "platform": "win-x64", "files": {name: hashlib.sha256(data).hexdigest() for name, data in payload.items()}}
         path = self.root / "update.gitu"
         with zipfile.ZipFile(path, "w") as archive:
             archive.writestr("manifest.json", canonical(manifest))

@@ -1,0 +1,221 @@
+"""Lossless workbook geometry and locally paged planning documents."""
+
+import json
+from collections import defaultdict
+
+from openpyxl.utils.cell import coordinate_to_tuple, get_column_letter
+
+from .contracts import PlanError, canonical, fingerprint
+from .requirements import instruction_id
+
+PAGE_BYTES = 11000
+REQUEST_BYTES = 65536
+
+
+def wire_size(value):
+    return len(json.dumps(value, ensure_ascii=False, default=str).encode("utf-8"))
+
+
+def pack(records, limit=PAGE_BYTES):
+    """Page by serialized bytes, preserving every record in order."""
+    page, size = [], 2
+    for record in records:
+        n = wire_size(record) + 2
+        if n + 2 > limit:
+            raise PlanError("An individual planning record exceeds the page budget.")
+        if page and size + n > limit:
+            yield page
+            page, size = [], 2
+        page.append(record)
+        size += n
+    if page:
+        yield page
+
+
+def fragments(record, limit):
+    """Split an oversized record losslessly, including a maximal-length Excel string."""
+    if wire_size(record) + 4 <= limit:
+        yield record
+        return
+    encoded = canonical(record)
+    ident = fingerprint(record)
+    i = 0
+    while i < len(encoded):
+        end = min(i + max(1, (limit - 512) // 8), len(encoded))
+        yield {"json_fragment": encoded[i:end], "record_id": ident, "offset": i, "final": end == len(encoded)}
+        i = end
+
+
+def _areas(cells):
+    """Merge horizontal runs, then vertically adjoining runs of equal width."""
+    rows = defaultdict(list)
+    for row, col in cells:
+        rows[row].append(col)
+    rectangles, active, previous = [], {}, None
+    for row in sorted(rows):
+        if previous != row - 1:
+            rectangles.extend(active.values())
+            active = {}
+        intervals = []
+        for col in sorted(rows[row]):
+            if intervals and intervals[-1][1] == col - 1:
+                intervals[-1][1] = col
+            else:
+                intervals.append([col, col])
+        current = {}
+        for first, last in intervals:
+            item = active.pop((first, last), [first, row, last, row])
+            item[3] = row
+            current[first, last] = item
+        rectangles.extend(active.values())
+        active, previous = current, row
+    rectangles.extend(active.values())
+    for c1, r1, c2, r2 in rectangles:
+        start = f"{get_column_letter(c1)}{r1}"
+        yield start if (c1, r1) == (c2, r2) else f"{start}:{get_column_letter(c2)}{r2}"
+
+
+def sheet_records(sheet):
+    """Nonempty cells retain exact values/formulas. Geometry retains all original attributes."""
+    blanks = defaultdict(list)
+    yield {
+        "layout": {
+            k: v
+            for k, v in sheet.items()
+            if k
+            not in {
+                "cells",
+                "formatted_ranges",
+                "referenced_ranges",
+                "merged_ranges",
+                "symbolic_ranges",
+                "data_validations",
+                "instructions",
+            }
+        }
+    }
+    for cell in sheet.get("cells", []):
+        if cell.get("value") not in (None, "") or cell.get("formula"):
+            yield {"cell": cell}
+        else:
+            attrs = canonical({k: v for k, v in cell.items() if k != "address"})
+            blanks[attrs].append(coordinate_to_tuple(cell["address"]))
+    for attrs, coords in blanks.items():
+        areas = list(_areas(coords))
+        for page in pack(areas, PAGE_BYTES // 2):
+            yield {"blank_areas": page, "attributes": json.loads(attrs)}
+    formatted_rows = defaultdict(list)
+    for entry in sheet.get("formatted_ranges", []):
+        if "row" in entry:
+            formatted_rows[canonical({k: v for k, v in entry.items() if k != "row"})].append(entry["row"])
+        else:
+            yield {"formatted_ranges": entry}
+    for attrs, rows in formatted_rows.items():
+        for area in _areas((row, 1) for row in rows):
+            yield {"formatted_rows": area.replace("A", ""), "attributes": json.loads(attrs)}
+    for key in ("merged_ranges", "referenced_ranges", "symbolic_ranges", "data_validations", "instructions"):
+        for record in sheet.get(key, []):
+            if key == "instructions":
+                record = {**record, "instruction_id": instruction_id(record)}
+            yield {key: record}
+
+
+class PlanningDocuments:
+    def __init__(self, template, inventory, limit=PAGE_BYTES, *, lazy_table_details=False):
+        self.limit = limit
+        self.docs = {}
+        self.lazy_tables = {}
+        self.workbook = []
+        self.table_count = len(inventory.get("tables", []))
+        for sheet in template["sheets"]:
+            self.add("sheet:" + sheet["name"], sheet_records(sheet))
+            self.workbook.append({"name": sheet["name"], "pages": len(self.docs["sheet:" + sheet["name"]])})
+        self.add("workbook-index", self.workbook)
+        self.add(
+            "workbook-metadata",
+            (
+                {"key": k, "value": v}
+                for k, values in template.get("metadata", {}).items()
+                for v in (values if isinstance(values, list) else [values])
+            ),
+        )
+        self.add(
+            "source-files", ({k: v for k, v in f.items() if k != "data_path"} for f in inventory.get("files", []))
+        )
+        self.add("source-errors", inventory.get("errors", []))
+        families = defaultdict(list)
+        if self.table_count:
+            from .relations import schema_family_id
+
+            for table in inventory["tables"]:
+                families[schema_family_id(table)].append(table)
+        descriptors = []
+        for ident, members in sorted(families.items()):
+            # Physical spelling/order can vary inside a normalized schema family.
+            # Every original column and every member is retrievable.
+            for table in members:
+                if lazy_table_details:
+                    self.lazy_tables["table:" + table["id"]] = table
+                else:
+                    self._add_table("table:" + table["id"], table)
+            self.add(
+                "family:" + ident,
+                (
+                    {
+                        "id": t["id"],
+                        "path": t.get("path"),
+                        "sheet": t.get("sheet"),
+                        "row_count": t.get("row_count"),
+                    }
+                    for t in members
+                ),
+            )
+            descriptor = {"family_id": ident, "columns": members[0]["columns"], "members": len(members)}
+            if len(members) == 1:
+                descriptor["table_id"] = members[0]["id"]
+            descriptors.append(descriptor)
+        self.add("source-families", descriptors)
+
+    def add(self, name, records):
+        def flatten():
+            for record in records:
+                parts = list(fragments(record, self.limit))
+                if len(parts) > 1:
+                    ident = "record:" + parts[0]["record_id"]
+                    self.docs[ident] = list(pack(parts, self.limit))
+                yield from parts
+
+        self.docs[name] = list(pack(flatten(), self.limit)) or [[]]
+
+    def _add_table(self, name, table):
+        self.add(name, ({"key": k, "value": v} for k, v in table.items() if k != "data_path"))
+
+    def read(self, name, page=1):
+        if name in self.lazy_tables:
+            self._add_table(name, self.lazy_tables.pop(name))
+        if name not in self.docs or type(page) is not int or not 1 <= page <= len(self.docs[name]):
+            raise PlanError("Unknown planning document or page.")
+        return {
+            "document": name,
+            "page": page,
+            "pages": len(self.docs[name]),
+            "entries": self.docs[name][page - 1],
+        }
+
+    def directory(self, name):
+        first = self.read(name)
+        if first["pages"] == 1 and wire_size(first) <= PAGE_BYTES // 4:
+            return first
+        return {"document": name, "pages": first["pages"], "inline": False}
+
+    def sources(self):
+        return {"family_index": self.directory("source-families"), "table_count": self.table_count}
+
+    def workbook_pages(self):
+        # Pack small worksheets together, partition large ones, preserve source sheet/page ownership.
+        pieces = (
+            {"name": sheet["name"], **self.read("sheet:" + sheet["name"], i)}
+            for sheet in self.workbook
+            for i in range(1, sheet["pages"] + 1)
+        )
+        yield from pack(pieces, self.limit * 2 + 1024)

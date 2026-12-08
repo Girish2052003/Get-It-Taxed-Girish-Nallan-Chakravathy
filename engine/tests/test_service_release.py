@@ -67,17 +67,30 @@ def planner_server(plan):
                 return
             if "proposal" in data:
                 answer = {"accepted": True, "issues": []}
-            elif "workbook" in data["input"]:
-                answer = {"scope": plan["scope"], "issues": []}
+            elif data["input"]["phase"] == "inventory":
+                # These are independently authored fixture expectations. They do
+                # not come from the task proposal or its classifications.
+                declarations = [("Selected transactions", "A3", "table", "A1"),
+                                ("Summary", "B1", "count", "A1"), ("Summary", "B2", "sum", "A2"),
+                                ("Summary", "B4", "observation", "A4")]
+                rules = "Scope and instructions"
+                answer = {"scope": {**plan["scope"], "metadata": {
+                    "requirement_refs": [{"sheet":rules,"cell":"B2"}],
+                    "period_refs": [{"sheet":rules,"cell":"B3"}]}}, "requirements": [
+                    {"sheet":s, "target":t, "metric":m, "description":f"Compute the requested {m}.",
+                     "refs":[{"sheet":s,"cell":c},{"sheet":rules,"cell":"B4"}]}
+                    for s,t,m,c in declarations], "issues":[]}
             else:
-                worksheet = data["input"]["worksheet"]["name"]
-                answer = {"cells": [copy.deepcopy(c) for c in plan["cells"] if c["sheet"] == worksheet],
-                          "tasks": [copy.deepcopy(t) for t in plan["tasks"] if t["sheet"] == worksheet], "issues": []}
-                tables = data["input"]["sources"]["tables"]
+                requirements = data["input"]["requirements"]
+                assigned = {r["sheet"] + "!" + r["target"]: r for r in requirements}
+                answer = {"cells": [copy.deepcopy(c) for c in plan["cells"] if c.get("task_id") in assigned],
+                          "tasks": [copy.deepcopy(t) for t in plan["tasks"] if t["id"] in assigned], "issues": []}
+                families = data["input"]["sources"]["family_index"]["entries"]
                 for task in answer["tasks"]:
+                    task["requirement_refs"] = assigned[task["id"]]["refs"]
                     if task["operation"].get("table_id") == "@synthetic-transactions":
                         expected = set(task["operation"].pop("expected_columns"))
-                        task["operation"]["table_id"] = next(t["id"] for t in tables if expected <= set(t["columns"]))
+                        task["operation"]["table_id"] = next(f["table_id"] for f in families if expected <= set(f["columns"]))
             wire = json.dumps({"choices": [{"message": {"content": json.dumps(answer)}}]}).encode()
             try:
                 self.send_response(200)
@@ -172,6 +185,9 @@ class ServiceReleaseTests(unittest.TestCase):
                 entry["task_id"] = "T"
             cells.append(entry)
         plan = {"version": 1, "template_sha256": snapshot["sha256"], "scope": {}, "cells": cells, "tasks": [task], "issues": []}
+        from getittaxed.requirements import make_manifest
+        plan["requirement_manifest"] = make_manifest(snapshot, [{"sheet": "Audit", "target": "B2", "metric": "table",
+            "description": "Copy the requested X and Y evidence columns.", "refs": [{"sheet":"Audit","cell":"A1","text":sheet["A1"].value}]}])
         plan_path = root / "plan.json"
         plan_path.write_text(json.dumps(plan))
         return {"template_path": str(template_path), "source_path": str(source), "output_dir": str(root / "Reports"), "plan_path": str(plan_path)}, plan, snapshot, inventory
@@ -182,7 +198,7 @@ class ServiceReleaseTests(unittest.TestCase):
         formula = next(t for t in plan["tasks"] if t["target"] == "E2")
         self.assertIn("T", formula["depends_on"])
         self.assertEqual(formula["operation"]["variables"]["v0"], {"task": "T", "sheet": "Audit", "cell": "C2"})
-        run = self.app.start(paths)["run_id"]
+        run = self.app.start(paths, authored_requirements=plan["requirement_manifest"])["run_id"]
         record = wait_for(self.app, run)
         self.assertEqual(record["status"], "verified", record["issues"])
         book = load_workbook(record["reports"][0], data_only=True)
@@ -193,8 +209,8 @@ class ServiceReleaseTests(unittest.TestCase):
         book.close()
 
     def test_zero_match_table_clears_previous_values_and_records_owned_absence(self):
-        paths, _, _, _ = self.fixture(empty=True)
-        run = self.app.start(paths)["run_id"]
+        paths, plan, _, _ = self.fixture(empty=True)
+        run = self.app.start(paths, authored_requirements=plan["requirement_manifest"])["run_id"]
         record = wait_for(self.app, run)
         self.assertEqual(record["status"], "verified", record["issues"])
         book = load_workbook(record["reports"][0], data_only=True)
@@ -216,10 +232,10 @@ class ServiceReleaseTests(unittest.TestCase):
         self.assertEqual(record["status"], "verified", record["issues"])
         self.assertEqual(record["summary"]["branches"], 2)
         self.assertEqual(record["summary"]["repairs"], 0)
-        self.assertEqual(len(state["requests"]), 8)
+        self.assertEqual(len(state["requests"]), 4)
         checkpoint = json.loads((self.app._run_path(run) / "planning-checkpoints.json").read_text())
-        self.assertIn("scope:audit", checkpoint)
-        self.assertIn("sheet:Scope and instructions", checkpoint)
+        self.assertIn("inventory:page:1", checkpoint)
+        self.assertIn("plan:page:1", checkpoint)
         self.assertEqual({value["attempts"] for value in checkpoint.values()}, {1})
         totals = set()
         for report in record["reports"]:
@@ -244,8 +260,8 @@ class ServiceReleaseTests(unittest.TestCase):
             record = wait_for(self.app, run)
         self.assertEqual(record["status"], "verified", record["issues"])
         checkpoint = json.loads((self.app._run_path(run) / "planning-checkpoints.json").read_text())
-        self.assertEqual(checkpoint["scope:audit"]["attempts"], 1)
-        self.assertEqual(len(state["requests"]), 9)
+        self.assertEqual(checkpoint["inventory:page:1"]["attempts"], 1)
+        self.assertEqual(len(state["requests"]), 5)
 
     def test_cancellation_of_blocking_model_call_is_bounded_and_resumable(self):
         paths = create_demo(self.root / "cancel-demo")
@@ -269,7 +285,7 @@ class ServiceReleaseTests(unittest.TestCase):
             record = wait_for(self.app, run)
         self.assertEqual(record["status"], "verified", record["issues"])
         checkpoint = json.loads((self.app._run_path(run) / "planning-checkpoints.json").read_text())
-        self.assertEqual(checkpoint["scope:audit"]["attempts"], 1)
+        self.assertEqual(checkpoint["inventory:page:1"]["attempts"], 1)
 
     def test_total_deadline_covers_indexing_and_more_branches_than_workers(self):
         for target in (slow_copy_worker, slow_index_worker, slow_branch_worker):
@@ -278,7 +294,7 @@ class ServiceReleaseTests(unittest.TestCase):
                 self.app.store.save({**DEFAULTS, "max_workers": 1, "run_timeout_seconds": 1.8})
                 self.app._process_target = target
                 start = time.monotonic()
-                run = self.app.start(paths)["run_id"]
+                run = self.app.start(paths, authored_requirements=json.loads(Path(paths["plan_path"]).read_text())["requirement_manifest"])["run_id"]
                 record = wait_for(self.app, run, 8)
                 self.assertLess(time.monotonic()-start, 4)
                 self.assertEqual(record["status"], "failed", record["issues"])
@@ -290,9 +306,9 @@ class ServiceReleaseTests(unittest.TestCase):
                 self.assertLess(again["elapsed_seconds"], 1.9)
 
     def test_resume_rehashes_retained_evidence_before_reusing_verified_receipts(self):
-        paths, _, _, _ = self.fixture()
+        paths, plan, _, _ = self.fixture()
         with patch.object(self.app, "_launch", lambda run: None):
-            run = self.app.start(paths)["run_id"]
+            run = self.app.start(paths, authored_requirements=plan["requirement_manifest"])["run_id"]
         with patch.object(service, "write_report", side_effect=RuntimeError("Simulated report failure")):
             self.app._run(run, threading.Event())
         self.assertEqual(self.app.record(run)["status"], "partial")
@@ -325,16 +341,16 @@ class ServiceReleaseTests(unittest.TestCase):
             with self.subTest(delay_failed=delay_failed):
                 paths = create_demo(self.root / f"siblings-{delay_failed}")
                 with patch.object(self.app, "_launch", lambda run: None):
-                    run = self.app.start(paths)["run_id"]
+                    run = self.app.start(paths, authored_requirements=json.loads(Path(paths["plan_path"]).read_text())["requirement_manifest"])["run_id"]
                 original = service.write_report
-                def sometimes_fails(template, target, writes):
+                def sometimes_fails(template, target, writes, **kwargs):
                     if "East" in str(target):
                         if delay_failed:
                             time.sleep(.5)
                         raise RuntimeError("Synthetic branch publication failure")
                     if not delay_failed:
                         time.sleep(.5)
-                    return original(template, target, writes)
+                    return original(template, target, writes, **kwargs)
                 with patch.object(service, "write_report", sometimes_fails):
                     self.app._run(run, threading.Event())
                 record = self.app.record(run)
@@ -384,7 +400,7 @@ class ServiceReleaseTests(unittest.TestCase):
         plan = json.loads(Path(paths["plan_path"]).read_text())
         plan["tasks"][0]["operation"]["table_id"] = inventory["tables"][0]["id"]
         Path(paths["plan_path"]).write_text(json.dumps(plan))
-        run = self.app.start(paths)["run_id"]
+        run = self.app.start(paths, authored_requirements=plan["requirement_manifest"])["run_id"]
         record = wait_for(self.app, run)
         self.assertEqual(record["status"], "partial", record["issues"])
         self.assertEqual(record["summary"]["verified_cells"], 0)
@@ -397,7 +413,9 @@ class ServiceReleaseTests(unittest.TestCase):
         receipt = {"status": "computed", "value": [["changed"]], "evidence": {"matching_records": 1},
                    "writes": [{"sheet": "Audit", "cell": "A1", "kind": "value", "value": "changed"}]}
         entries, writes, issues, summary = final_accountability(plan, template, {"results": {"T": receipt}, "issues": []})
-        self.assertEqual(writes, [{"sheet": "Audit", "cell": "E2", "kind": "formula", "value": "=C2*2"}])
+        self.assertEqual(writes, [{"sheet": "Audit", "cell": "B2", "kind": "value", "value": None},
+                                  {"sheet": "Audit", "cell": "C2", "kind": "value", "value": None},
+                                  {"sheet": "Audit", "cell": "E2", "kind": "formula", "value": "=C2*2"}])
         self.assertFalse(any(write["cell"] == "A1" for write in writes))
         self.assertTrue(any(i["category"] == "output_ownership" for i in issues))
         self.assertEqual(next(c for c in entries if c["cell"] == "A1")["status"], "preserved")
@@ -480,8 +498,12 @@ class ServiceReleaseTests(unittest.TestCase):
                                   {"sheet": "Audit", "cell": "C2", "kind": "output", "task_id": "Audit!C2", "reason": "Current source total"},
                                   {"sheet": "Audit", "cell": "E2", "kind": "output", "task_id": "Audit!E2", "reason": "Copy current total"}]}
                 plan_path = self.root / (variant + ".json")
+                from getittaxed.requirements import make_manifest
+                manifest = make_manifest(template, [
+                    {"sheet":"Audit","target":"C2","metric":"sum","description":"Current invoice total","refs":requirement},
+                    {"sheet":"Audit","target":"E2","metric":"expression","description":"Copy current total","refs":task["requirement_refs"]}])
                 plan_path.write_text(json.dumps(plan))
-                run = self.app.start({"template_path": str(template_path), "source_path": str(source), "output_dir": str(self.root / "Reports"), "plan_path": str(plan_path)})["run_id"]
+                run = self.app.start({"template_path": str(template_path), "source_path": str(source), "output_dir": str(self.root / "Reports"), "plan_path": str(plan_path)}, authored_requirements=manifest)["run_id"]
                 record = wait_for(self.app, run)
                 self.assertEqual(record["status"], "failed", record["issues"])
                 self.assertEqual(record["reports"], [])
@@ -519,8 +541,11 @@ class ServiceReleaseTests(unittest.TestCase):
         plan["template_sha256"] = inspect_template(paths["template_path"])["sha256"]
         plan["tasks"][0]["operation"]["filters"] = [{"field": "X", "op": "gt", "value": "1"}]
         plan["tasks"][0]["requirement_refs"] = [{"sheet": "Audit", "cell": "C2", "text": instruction}]
+        from getittaxed.requirements import make_manifest
+        plan["requirement_manifest"] = make_manifest(inspect_template(paths["template_path"]), [{"sheet":"Audit", "target":"B2", "metric":"table",
+            "description":"Copy requested source rows", "refs":[{"sheet":"Audit","cell":"C2","text":instruction}]}])
         Path(paths["plan_path"]).write_text(json.dumps(plan))
-        run = self.app.start(paths)["run_id"]
+        run = self.app.start(paths, authored_requirements=plan["requirement_manifest"])["run_id"]
         record = wait_for(self.app, run)
         self.assertEqual(record["status"], "verified", record["issues"])
         book = load_workbook(record["reports"][0], data_only=True)

@@ -118,12 +118,20 @@
                             </StackPanel>
                         </Border>
                         <Border Style="{StaticResource Card}">
-                            <DockPanel>
-                                <Button x:Name="StartDemoButton" DockPanel.Dock="Right" Content="Try a sample audit"
-                                        IsEnabled="False" Click="StartDemo_Click" Margin="14,0,0,0" VerticalAlignment="Center" />
-                                <TextBlock Text="The sample uses synthetic data and runs without a model or API key."
-                                           Style="{StaticResource Hint}" VerticalAlignment="Center" />
-                            </DockPanel>
+                            <StackPanel>
+                                <TextBlock Text="Sample audits" Style="{StaticResource CardTitle}" />
+                                <DockPanel Margin="0,10,0,0">
+                                    <Button x:Name="StartDemoButton" DockPanel.Dock="Right" Content="Run offline sample"
+                                            IsEnabled="False" Click="StartDemo_Click" Margin="14,0,0,0" VerticalAlignment="Center" />
+                                    <TextBlock Text="Run synthetic data with a prepared audit plan."
+                                               Style="{StaticResource Hint}" VerticalAlignment="Center" />
+                                </DockPanel>
+                                <DockPanel Margin="0,12,0,0">
+                                    <Button x:Name="StartModelSampleButton" DockPanel.Dock="Right" Content="Test configured models"
+                                            IsEnabled="False" Click="StartModelSample_Click" Margin="14,0,0,0" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="ModelSampleHint" TextWrapping="Wrap" Style="{StaticResource Hint}" VerticalAlignment="Center" />
+                                </DockPanel>
+                            </StackPanel>
                         </Border>
                     </StackPanel>
 
