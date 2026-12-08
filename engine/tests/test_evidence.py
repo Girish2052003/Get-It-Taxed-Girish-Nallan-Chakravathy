@@ -55,6 +55,7 @@ class EvidenceTests(unittest.TestCase):
         inventory = sources.index_sources(self.folder, self.cache)
         table = next(t for t in inventory["tables"] if t["path"] == name)
         self.ctx = {"inventory": inventory, "scope": self.scope, "upstream": {}}
+        self.set_requirement("Select records with Gross greater than 100.")
         self.op = {
             "table_id": table["id"],
             "aggregate": "sum",
@@ -64,6 +65,16 @@ class EvidenceTests(unittest.TestCase):
         }
         return dest, table
 
+    def set_requirement(self, text):
+        """Real user-authored fixture input, separate from the proposed operation."""
+        book = Workbook()
+        book.active.title = "Results"
+        book.active["A1"] = text
+        path = self.base / "fixture-template.xlsx"
+        book.save(path)
+        self.ctx["template_path"] = str(path)
+        self.requirement_refs = [{"sheet": "Results", "cell": "A1", "text": text}]
+
     def task(self, kind="aggregate", op=None):
         return {
             "id": "measure",
@@ -72,6 +83,7 @@ class EvidenceTests(unittest.TestCase):
             "target": "C2",
             "depends_on": [],
             "operation": self.op if op is None else op,
+            "requirement_refs": getattr(self, "requirement_refs", []),
         }
 
     def computed(self, task):
@@ -131,6 +143,7 @@ class EvidenceTests(unittest.TestCase):
 
     def test_lookup_and_projection_preserve_identifiers_and_exact_products(self):
         self.transaction_file()
+        self.set_requirement("Select Serial 0007 and multiply Gross by 2.")
         self.op["filters"] = [{"field": "Serial", "op": "eq", "value": "0007"}]
         self.op["field"] = "Serial"
         self.assertEqual("0007", self.computed(self.task("lookup"))["value"])
@@ -156,6 +169,8 @@ class EvidenceTests(unittest.TestCase):
         self.assertFalse(bad["writes"])
         self.op["scope_fields"]["branch"] = "Unit"
         self.op["filters"][0]["value"] = "999999"
+        task_text = "Select records with Gross greater than 999999."
+        self.set_requirement(task_text)
         self.assertEqual(
             "missing", execution.execute_task(self.task(), self.ctx)["category"]
         )
@@ -360,6 +375,7 @@ class EvidenceTests(unittest.TestCase):
 
     def test_dependency_selectors_observations_and_unresolved(self):
         self.transaction_file()
+        self.set_requirement("Select Gross greater than 100. Add 3 to the verified amount.")
         base = self.computed(self.task())
         self.ctx["upstream"] = {"measure": base}
         op = {
@@ -375,8 +391,9 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual("Verified amount 202.5", self.computed(task)["value"])
         op["text"] = "Unbound amount 600"
         self.assertEqual(
-            "unsupported", execution.execute_task(task, self.ctx)["category"]
+            "ungrounded_requirement", execution.execute_task(task, self.ctx)["category"]
         )
+        op["text"] = "Verified amount {a}"
         del self.ctx["upstream"]["measure"]
         self.assertEqual(
             "dependency_blocked", execution.execute_task(task, self.ctx)["category"]
@@ -486,6 +503,7 @@ class EvidenceTests(unittest.TestCase):
 
     def test_known_empty_table_and_unobserved_scope(self):
         self.transaction_file()
+        self.set_requirement("Select records with Gross greater than 1000000.")
         self.op["filters"][0]["value"] = "1000000"
         self.op.update(
             columns=[{"heading": "Total", "field": "Gross"}], include_headers=False
@@ -503,6 +521,7 @@ class EvidenceTests(unittest.TestCase):
 
     def test_verifier_independently_reconstructs_table_geometry(self):
         self.transaction_file()
+        self.set_requirement("Select records with Gross greater than 100 and multiply Gross by 2.")
         self.op["columns"] = [
             {"heading": "ID", "field": "Serial"},
             {"heading": "Gross", "expression": "[Gross] * 2"},

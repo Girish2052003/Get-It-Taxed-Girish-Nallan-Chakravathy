@@ -164,12 +164,79 @@ def bounds(area):
     return min(r1, r2), min(c1, c2), max(r1, r2), max(c1, c2)
 
 
+def uninterpreted_parts(package):
+    """List instruction-bearing package content outside the supported cell model.
+
+    Keeping bytes intact does not establish that their requirements were understood.
+    These specific feature families therefore prevent a clean audit verdict; normal
+    style, font, theme, print-layout and document bookkeeping parts are not flagged.
+    """
+    features, related = [], {}
+    types = {
+        "comments": "cell_comments", "threadedComment": "threaded_comments",
+        "threadedComments": "threaded_comments", "drawing": "drawing_or_textbox",
+        "vmlDrawing": "drawing_or_textbox", "chart": "chart_content", "chartEx": "chart_content",
+        "customXml": "custom_xml", "custom-properties": "custom_document_properties",
+        "oleObject": "embedded_object", "package": "embedded_object",
+        "control": "interactive_control", "ctrlProp": "interactive_control",
+        "vbaProject": "workbook_macro", "externalLink": "external_data_definition",
+        "connections": "external_data_definition", "queryTable": "external_data_definition",
+    }
+    # Relationship types carry meaning even if an OOXML producer uses unfamiliar
+    # part filenames. The path checks below also expose retained orphan features.
+    for relation_part in package.namelist():
+        if not relation_part.endswith(".rels"):
+            continue
+        folder = posixpath.dirname(posixpath.dirname(relation_part))
+        for link in xml(package, relation_part):
+            feature = types.get(link.get("Type", "").rsplit("/", 1)[-1])
+            if not feature or link.get("TargetMode") == "External":
+                continue
+            target = link.get("Target", "")
+            resolved = target.lstrip("/") if target.startswith("/") else posixpath.normpath(posixpath.join(folder, target))
+            related[resolved] = feature
+    for part in package.namelist():
+        path = part.casefold()
+        if "/_rels/" in path or path.endswith("/"):
+            continue
+        feature = related.get(part)
+        if feature:
+            pass
+        elif path.startswith("customxml/"):
+            feature = "custom_xml"
+        elif path == "docprops/custom.xml":
+            feature = "custom_document_properties"
+        elif path.startswith("xl/threadedcomments/"):
+            feature = "threaded_comments"
+        elif path.startswith("xl/comments/") or re.fullmatch(r"xl/comments[0-9]+\.xml", path):
+            feature = "cell_comments"
+        elif path.startswith("xl/drawings/"):
+            feature = "drawing_or_textbox"
+        elif path.startswith("xl/charts/"):
+            feature = "chart_content"
+        elif path.startswith("xl/embeddings/"):
+            feature = "embedded_object"
+        elif path.startswith("xl/activex/") or path.startswith("xl/ctrlprops/"):
+            feature = "interactive_control"
+        elif path.endswith("/vbaproject.bin"):
+            feature = "workbook_macro"
+        elif path.startswith("xl/externallinks/") or path.startswith("xl/querytables/") or path == "xl/connections.xml":
+            feature = "external_data_definition"
+        if feature:
+            with package.open(part) as stream:
+                sha = hashlib.file_digest(stream, "sha256").hexdigest()
+            features.append({"feature": feature, "part": part, "sha256": sha,
+                             "reason": "Preserved package content is not interpreted as audit requirements by the current cell planner."})
+    return features
+
+
 def inspect_template(path):
     path = Path(path).resolve()
     sheets, refs, unsupported = [], [], []
     with zipfile.ZipFile(path) as package:
         root, links, layout = package_layout(package)
         strings = shared_strings(package, links)
+        unsupported.extend(uninterpreted_parts(package))
         for name, state, kind, part in layout:
             sheet = {
                 "name": name,
@@ -186,6 +253,23 @@ def inspect_template(path):
                 unsupported.append({"sheet": name, "feature": kind})
                 continue
             tree = xml(package, part)
+            for node in tree.iter():
+                local = ET.QName(node).localname if isinstance(node.tag, str) else ""
+                feature = None
+                if local == "headerFooter" and any(text.strip() for text in node.itertext()):
+                    feature = "header_footer_text"
+                elif local == "dataValidation" and (
+                    any(node.get(key) for key in ("prompt", "promptTitle", "error", "errorTitle"))
+                    or any(text.strip() for text in node.itertext())
+                ):
+                    feature = "validation_instructions_or_constraints"
+                elif local == "hyperlink" and node.get("tooltip"):
+                    feature = "hyperlink_tooltip"
+                if feature:
+                    unsupported.append({"sheet": name, "feature": feature, "part": part,
+                                        "location": node.get("sqref") or node.get("ref") or local,
+                                        "sha256": hashlib.sha256(ET.tostring(node)).hexdigest(),
+                                        "reason": "This non-cell instruction or constraint is preserved but not interpreted by the current cell planner."})
             dim = tree.find(tag("dimension"))
             sheet["dimensions"] = dim.get("ref") if dim is not None else None
             sheet["merged_ranges"] = [m.get("ref") for m in tree.iter(tag("mergeCell"))]
@@ -281,6 +365,11 @@ def inspect_template(path):
             }
             for n in root.iter(tag("definedName"))
         ]
+        for defined in names_data:
+            if not (defined["name"] or "").startswith("_xlnm."):
+                unsupported.append({"feature": "defined_name_semantics", "name": defined["name"],
+                                    "local_sheet_id": defined["local_sheet_id"],
+                                    "reason": "Named definitions are retained in metadata but are not interpreted as independent audit instructions."})
     return {
         "path": str(path),
         "sha256": digest_file(path),
@@ -374,6 +463,10 @@ def patch_sheet(tree, writes, warnings):
                 )
             new = ET.Element(tag("f"))
             new.text = value[1:]
+        elif value is None:
+            # Only the caller's explicit owned-output clear reaches this branch.
+            # Retain the cell/style while removing its previous value or text.
+            new = None
         elif isinstance(value, bool):
             node.set("t", "b")
             new = ET.Element(tag("v"))
@@ -406,7 +499,8 @@ def patch_sheet(tree, writes, warnings):
                 text.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
         else:
             raise ValueError(f"Invalid output value at {loc}")
-        node.insert(0, new)
+        if new is not None:
+            node.insert(0, new)
         if w["kind"] == "formula" and "cached_value" in w:
             cached = w["cached_value"]
             kind = w.get("value_type")
@@ -445,6 +539,32 @@ def patch_sheet(tree, writes, warnings):
             ]
     if extent:
         dimension.set("ref", f"{address(*extent[:2])}:{address(*extent[2:])}")
+
+
+def precision_issues(writes):
+    """Report Excel representation limitations before deciding the report status."""
+    result = []
+    for write in writes:
+        if write.get("kind") == "formula":
+            value = write.get("cached_value")
+            numeric = write.get("value_type") in ("decimal", "number")
+        else:
+            value = write.get("value")
+            numeric = write.get("value_type") in ("decimal", "number") or type(value) in (Decimal, int)
+        if not numeric or value is None:
+            continue
+        try:
+            dec = Decimal(str(value))
+            if not dec.is_finite() or (dec and not -307 <= dec.adjusted() <= 307):
+                reason = "The exact number is outside the supported Excel numeric range."
+            elif len("".join(map(str, dec.as_tuple().digits)).rstrip("0")) > 15:
+                reason = "The exact value exceeds Excel's 15 significant decimal digits; its displayed/reopened value cannot be certified exact."
+            else:
+                continue
+        except (ValueError, ArithmeticError):
+            reason = "The output is not an exact supported decimal value."
+        result.append({"sheet": write["sheet"], "cell": write["cell"], "category": "excel_precision", "reason": reason, "exact": str(value)})
+    return result
 
 
 def write_report(template_path, output_path, writes, annotations=None):

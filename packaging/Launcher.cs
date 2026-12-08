@@ -1,0 +1,251 @@
+// Stable Windows launcher. Compiled with the Windows .NET Framework compiler;
+// deliberately lives outside the replaceable app directory and has no audit dependencies.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+
+internal static class Launcher
+{
+    private static readonly string Root = AppDomain.CurrentDomain.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
+    private static readonly string App = Path.Combine(Root, "app");
+    private static readonly string Journal = Path.Combine(Root, "update-transaction.json");
+    private static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 32 * 1024 * 1024 };
+
+    [STAThread]
+    private static int Main(string[] args)
+    {
+        bool quiet = args.Contains("--no-launch") || args.Contains("--recover-only");
+        bool silentErrors = quiet || args.Contains("--smoke-test") || args.Contains("--integration-test");
+        bool activation = args.Contains("--activate");
+        try
+        {
+            using (FileStream updateLock = Lock())
+            {
+                if (activation)
+                {
+                    try { Activate(); }
+                    catch (Exception exception)
+                    {
+                        Log("Update failed: " + exception.GetType().Name + ": " + exception.Message);
+                        Recover();
+                        if (!quiet) StartDesktop(new string[0], false);
+                        return 1;
+                    }
+                }
+                else Recover();
+            }
+            if (quiet) return 0;
+            return StartDesktop(args.Where(a => a != "--activate").ToArray(),
+                args.Contains("--smoke-test") || args.Contains("--integration-test"));
+        }
+        catch (Exception exception)
+        {
+            Log("Launch failed: " + exception.GetType().Name + ": " + exception.Message);
+            if (!silentErrors) MessageBox.Show("Get It Taxed could not start or restore its previous installation. Run the installer again to repair the application. Your audit files remain in their separate data folder.",
+                "Get It Taxed", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return 2;
+        }
+    }
+
+    private static FileStream Lock()
+    {
+        DateTime deadline = DateTime.UtcNow.AddSeconds(150);
+        while (true)
+        {
+            try { return new FileStream(Path.Combine(Root, "update.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
+            catch (IOException) { if (DateTime.UtcNow >= deadline) throw; Thread.Sleep(150); }
+        }
+    }
+
+    private static Dictionary<string, object> ReadJournal()
+    {
+        if (new FileInfo(Journal).Length > 1024 * 1024) throw new InvalidDataException("Oversized update journal.");
+        Dictionary<string, object> value = Json.Deserialize<Dictionary<string, object>>(File.ReadAllText(Journal, Encoding.UTF8));
+        if (Convert.ToInt32(value["protocol"]) != 1) throw new InvalidDataException("Unsupported launcher protocol.");
+        string operation = Convert.ToString(value["operation"]);
+        if (operation != "install" && operation != "rollback") throw new InvalidDataException("Unknown update operation.");
+        string expectedIncoming = operation == "install" ? ".update-staging/app" : "rollback";
+        string expectedBackup = operation == "install" ? "rollback" : "rollback-failed";
+        if (Convert.ToString(value["incoming"]) != expectedIncoming || Convert.ToString(value["backup"]) != expectedBackup)
+            throw new InvalidDataException("Update paths are not recognized.");
+        string state = Convert.ToString(value["state"]);
+        if (!new[] { "prepared", "move_old", "move_new", "testing", "committed" }.Contains(state))
+            throw new InvalidDataException("Update state is not recognized.");
+        return value;
+    }
+
+    private static void SaveJournal(Dictionary<string, object> value, string state)
+    {
+        value["state"] = state;
+        string temporary = Journal + ".tmp";
+        byte[] bytes = Encoding.UTF8.GetBytes(Json.Serialize(value));
+        using (FileStream file = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None))
+        { file.Write(bytes, 0, bytes.Length); file.Flush(true); }
+        if (File.Exists(Journal)) File.Replace(temporary, Journal, null);
+        else File.Move(temporary, Journal);
+    }
+
+    private static void WaitForOwners(Dictionary<string, object> journal)
+    {
+        var ids = ((System.Collections.IEnumerable)journal["wait_pids"]).Cast<object>().Select(Convert.ToInt32).Distinct().ToArray();
+        DateTime deadline = DateTime.UtcNow.AddSeconds(90);
+        while (ids.Any(IsAlive))
+        {
+            if (DateTime.UtcNow >= deadline) throw new IOException("The audit app did not close; update cancelled.");
+            Thread.Sleep(150);
+        }
+    }
+
+    private static bool IsAlive(int id)
+    {
+        try { using (Process process = Process.GetProcessById(id)) return !process.HasExited; }
+        catch (ArgumentException) { return false; }
+    }
+
+    private static string Hash(string path)
+    {
+        using (SHA256 hash = SHA256.Create())
+        using (FileStream file = File.OpenRead(path))
+            return BitConverter.ToString(hash.ComputeHash(file)).Replace("-", "").ToLowerInvariant();
+    }
+
+    private static void VerifyFiles(string directory, string manifestHash)
+    {
+        string manifestFile = Path.Combine(directory, "installed-release.json");
+        if (!File.Exists(manifestFile) || Hash(manifestFile) != manifestHash) throw new InvalidDataException("The staged release manifest changed.");
+        if (new FileInfo(manifestFile).Length > 16 * 1024 * 1024) throw new InvalidDataException("Oversized release manifest.");
+        var manifest = Json.Deserialize<Dictionary<string, object>>(File.ReadAllText(manifestFile, Encoding.UTF8));
+        var files = (Dictionary<string, object>)manifest["files"];
+        string[] required = { "app/GetItTaxed.Desktop.exe", "app/GetItTaxed.Desktop.dll", "app/GetItTaxed.Desktop.runtimeconfig.json",
+            "app/engine/python.exe", "app/engine/python312.dll", "app/engine/python312.zip", "app/engine/python312._pth",
+            "app/engine/getittaxed/__init__.py", "app/engine/getittaxed/__main__.py", "app/engine/getittaxed/service.py" };
+        if (required.Any(path => !files.ContainsKey(path))) throw new InvalidDataException("The release is missing required application components.");
+        string prefix = Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        if ((File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0)
+            throw new InvalidDataException("A release directory cannot be a filesystem link.");
+        var expected = new HashSet<string>(files.Keys, StringComparer.OrdinalIgnoreCase);
+        if (expected.Contains("app/installed-release.json")) throw new InvalidDataException("The local release receipt cannot be a signed application file.");
+        var directories = new Stack<string>();
+        directories.Push(directory);
+        while (directories.Count > 0)
+        {
+            foreach (string entry in Directory.EnumerateFileSystemEntries(directories.Pop()))
+            {
+                FileAttributes attributes = File.GetAttributes(entry);
+                if ((attributes & FileAttributes.ReparsePoint) != 0) throw new InvalidDataException("A release contains a filesystem link.");
+                if ((attributes & FileAttributes.Directory) != 0) { directories.Push(entry); continue; }
+                string relative = Path.GetFullPath(entry).Substring(prefix.Length).Replace(Path.DirectorySeparatorChar, '/');
+                if (relative != "installed-release.json" && !expected.Contains("app/" + relative))
+                    throw new InvalidDataException("The release contains an unlisted application file.");
+            }
+        }
+        foreach (var item in files)
+        {
+            if (!item.Key.StartsWith("app/", StringComparison.Ordinal) || item.Key.Contains("\\") || item.Key.Contains(":"))
+                throw new InvalidDataException("Unsafe release path.");
+            string path = Path.GetFullPath(Path.Combine(directory, item.Key.Substring(4).Replace('/', Path.DirectorySeparatorChar)));
+            if (!path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) || !File.Exists(path) || Hash(path) != Convert.ToString(item.Value))
+                throw new InvalidDataException("The staged release content changed.");
+        }
+    }
+
+    private static void Activate()
+    {
+        if (!File.Exists(Journal)) throw new InvalidDataException("No prepared update was found.");
+        var journal = ReadJournal();
+        if (Convert.ToString(journal["state"]) != "prepared") { Recover(); throw new InvalidDataException("An interrupted update was restored; prepare the update again."); }
+        WaitForOwners(journal);
+        string incoming = Path.Combine(Root, Convert.ToString(journal["incoming"]).Replace('/', Path.DirectorySeparatorChar));
+        string backup = Path.Combine(Root, Convert.ToString(journal["backup"]));
+        string manifestHash = Convert.ToString(journal["manifest_sha256"]);
+        VerifyFiles(incoming, manifestHash);
+        if (!Directory.Exists(App)) throw new DirectoryNotFoundException("The current application is missing.");
+        VerifyFiles(App, Convert.ToString(journal["previous_manifest_sha256"]));
+        // A crash before move_old leaves app intact. Afterwards recovery always chooses backup.
+        if (Directory.Exists(backup)) Directory.Delete(backup, true);
+        SaveJournal(journal, "move_old");
+        Directory.Move(App, backup);
+        SaveJournal(journal, "move_new");
+        Directory.Move(incoming, App);
+        SaveJournal(journal, "testing");
+        VerifyFiles(App, manifestHash);
+        if (StartDesktop(new[] { "--smoke-test" }, true) != 0) throw new InvalidDataException("The new desktop could not initialize its private audit engine.");
+        SaveJournal(journal, "committed");
+        File.Delete(Journal);
+        Log("Update committed after desktop/private-engine health verification.");
+    }
+
+    private static void Recover()
+    {
+        if (!File.Exists(Journal)) return;
+        var journal = ReadJournal();
+        string state = Convert.ToString(journal["state"]);
+        string backup = Path.Combine(Root, Convert.ToString(journal["backup"]));
+        if (state == "committed")
+        {
+            if (!Directory.Exists(App)) throw new DirectoryNotFoundException("The committed application is missing.");
+            File.Delete(Journal);
+            return;
+        }
+        // Prepared means no rename happened; an older rollback directory may still exist.
+        if (state != "prepared" && Directory.Exists(backup))
+        {
+            VerifyFiles(backup, Convert.ToString(journal["previous_manifest_sha256"]));
+            string failed = Path.Combine(Root, ".failed-update");
+            if (Directory.Exists(failed)) Directory.Delete(failed, true);
+            if (Directory.Exists(App)) Directory.Move(App, failed);
+            Directory.Move(backup, App);
+            Log("An interrupted or unsuccessful update was rolled back.");
+        }
+        if (!Directory.Exists(App)) throw new DirectoryNotFoundException("There is no complete application to recover.");
+        File.Delete(Journal);
+    }
+
+    private static string Quote(string value)
+    {
+        // Windows CommandLineToArgvW quoting, including trailing slashes before the quote.
+        var text = new StringBuilder("\"");
+        int slashes = 0;
+        foreach (char character in value)
+        {
+            if (character == '\\') { slashes++; continue; }
+            if (character == '"') { text.Append('\\', slashes * 2 + 1); text.Append('"'); }
+            else { text.Append('\\', slashes); text.Append(character); }
+            slashes = 0;
+        }
+        text.Append('\\', slashes * 2); text.Append('"');
+        return text.ToString();
+    }
+
+    private static int StartDesktop(string[] arguments, bool wait)
+    {
+        var start = new ProcessStartInfo(Path.Combine(App, "GetItTaxed.Desktop.exe"), string.Join(" ", arguments.Select(Quote)))
+        { UseShellExecute = false, WorkingDirectory = App };
+        using (Process process = Process.Start(start))
+        {
+            if (!wait) return 0;
+            if (!process.WaitForExit(arguments.Contains("--integration-test") ? 240000 : 60000))
+            {
+                // /T also ends the private engine and its workers, so rollback can move their files.
+                string taskkill = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "taskkill.exe");
+                using (Process killer = Process.Start(new ProcessStartInfo(taskkill, "/PID " + process.Id + " /T /F") { UseShellExecute = false, CreateNoWindow = true }))
+                    killer.WaitForExit(10000);
+                throw new TimeoutException("The application health probe did not finish.");
+            }
+            return process.ExitCode;
+        }
+    }
+
+    private static void Log(string value)
+    {
+        try { File.AppendAllText(Path.Combine(Root, "update-recovery.log"), DateTime.UtcNow.ToString("o") + " " + value + Environment.NewLine); }
+        catch (IOException) { }
+    }
+}

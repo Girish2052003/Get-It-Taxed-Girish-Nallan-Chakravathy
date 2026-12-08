@@ -207,6 +207,110 @@ OPS = {
 }
 
 
+_CITED_NUMBER = re.compile(
+    r"(?<![\w.])([+-]?(?:(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]{1,2}(?:,[0-9]{2})+,[0-9]{3}|[0-9]+)(?:\.[0-9]*)?|\.[0-9]+)(?:[Ee][+-]?[0-9]+)?)(?![\w.])"
+)
+
+
+def _template_cells(context=None, template_cells=None):
+    if template_cells is not None:
+        return template_cells
+    need(
+        context and context.get("template_path"),
+        "ungrounded_requirement",
+        "Numeric literals require the actual template snapshot and cited instructions",
+    )
+    snapshot = inspect_template(context["template_path"])
+    return {(s["name"], c["address"]): c for s in snapshot["sheets"] for c in s["cells"]}
+
+
+def _validated_constants(op, cells):
+    constants = op.get("constants", {})
+    refs = op.get("constant_refs", [])
+    need(isinstance(constants, dict) and isinstance(refs, list), "ambiguous", "Invalid constant bindings")
+    need(
+        len(refs) == len(constants)
+        and all(isinstance(r, dict) and "name" in r for r in refs)
+        and {r["name"] for r in refs} == set(constants),
+        "ungrounded_requirement",
+        "Each named constant needs one actual template reference",
+    )
+    for ref in refs:
+        static = cells.get((ref.get("sheet"), str(ref.get("cell", "")).upper()), {})
+        name = ref["name"]
+        need(
+            static.get("formula") is None
+            and static.get("data_type") == "n"
+            and static.get("value") is not None
+            and number(static["value"]) == number(ref.get("value")) == number(constants[name]),
+            "ungrounded_requirement",
+            f"Constant {name} differs from its actual numeric template cell",
+        )
+    return constants
+
+
+def validate_task_grounding(task, context=None, *, template_cells=None):
+    """Reject generated amounts/thresholds lacking actual template provenance.
+
+    A requirement citation is checked against the snapshot before its literal values
+    can be used. Existing Excel formulas supply their own user-authored constants;
+    generated arithmetic may use only cited numbers or checked named constants.
+    Mere arithmetic agreement is never evidence of the origin of a number.
+    """
+    op, kind = task["operation"], task["kind"]
+    if kind == "unresolved":
+        return
+    if kind == "expression" and "excel_formula" in op:
+        cells = _template_cells(context, template_cells)
+        stored = cells.get((task["sheet"], task["target"].upper()), {})
+        need(stored.get("formula") == op["excel_formula"], "contradictory", "Requested formula differs from template")
+        return
+    literal_values, used = [], set()
+    if kind == "expression":
+        info = expressions.inspect_expression(op["expression"])
+        used.update(info["variables"])
+        literal_values.extend(info["numbers"])
+        for text in info["strings"]:
+            literal_values.extend(m.group(1).replace(",", "") for m in _CITED_NUMBER.finditer(text))
+        declared = set(op.get("variables", {})) | set(op.get("constants", {}))
+        need(used == declared, "ungrounded_requirement", "Expression bindings must all be used and every input must be bound")
+        need(used or literal_values, "ungrounded_requirement", "An expression needs a traced input or cited numeric literal")
+    elif kind == "observation":
+        used = {name for _, name, _, _ in string.Formatter().parse(op["text"]) if name is not None}
+        need(
+            used == (set(op.get("variables", {})) | set(op.get("constants", {}))),
+            "ungrounded_requirement", "Observation bindings must all be used",
+        )
+    elif kind == "table":
+        for column in op.get("columns", []):
+            if column.get("expression"):
+                info = expressions.inspect_expression(column["expression"])
+                used.update(info["variables"])
+                literal_values.extend(info["numbers"])
+                for text in info["strings"]:
+                    literal_values.extend(m.group(1).replace(",", "") for m in _CITED_NUMBER.finditer(text))
+        need(set(op.get("constants", {})) <= used, "ungrounded_requirement", "Every projection constant must be used")
+    # Exact/text identity filters may contain numeric-looking identifiers. Only
+    # predicates explicitly interpreted numerically are financial literals here.
+    for clause in op.get("filters", []):
+        mode = clause.get("value_type", "decimal" if clause["op"] in {"gt", "ge", "lt", "le"} else "exact")
+        if mode in {"decimal", "number"}:
+            value = clause["value"]
+            literal_values.extend(value if clause["op"] == "in" else [value])
+    if not literal_values and not op.get("constants") and not op.get("constant_refs"):
+        return
+    cells = _template_cells(context, template_cells)
+    constants = _validated_constants(op, cells)
+    permitted = {number(value) for value in constants.values()}
+    for ref in task.get("requirement_refs", []):
+        source = cells.get((ref.get("sheet"), str(ref.get("cell", "")).upper()), {})
+        actual = source.get("formula") if source.get("formula") else source.get("value")
+        need(actual is not None and str(actual) == ref.get("text"), "ungrounded_requirement", "A numeric requirement citation differs from the actual template")
+        permitted.update(number(m.group(1).replace(",", "")) for m in _CITED_NUMBER.finditer(str(actual)))
+    for literal in literal_values:
+        need(number(literal) in permitted, "ungrounded_requirement", f"Numeric literal {literal!r} has no matching value in cited template instructions or constant references")
+
+
 def choose(rows, clauses, op):
     selected, excluded, seen = [], defaultdict(list), set()
     for row in rows:
@@ -387,27 +491,7 @@ def resolved_variables(task, context):
     op = task["operation"]
     constants = op.get("constants", {})
     if constants:
-        refs = op.get("constant_refs", [])
-        snapshot = inspect_template(context["template_path"])
-        cells = {
-            (s["name"], c["address"]): c for s in snapshot["sheets"] for c in s["cells"]
-        }
-        need(
-            len(refs) == len(constants) and {r["name"] for r in refs} == set(constants),
-            "contradictory",
-            "Each constant needs one template reference",
-        )
-        for ref in refs:
-            static = cells.get((ref["sheet"], ref["cell"].upper()), {})
-            name = ref["name"]
-            need(
-                static.get("formula") is None
-                and static.get("data_type") == "n"
-                and static.get("value") == ref["value"] == constants[name],
-                "contradictory",
-                f"Constant {name} differs from template",
-            )
-            variables[name] = constants[name]
+        variables.update(_validated_constants(op, _template_cells(context)))
     for name, selector in op.get("variables", {}).items():
         need(
             name not in variables,
@@ -679,7 +763,7 @@ def table_output(task, op, rows, evaluator):
                 require_value(row, col["field"])
                 if col.get("field")
                 else evaluator(
-                    col["expression"], row["values"], rounding=op.get("rounding")
+                    col["expression"], {**row["values"], **op.get("constants", {})}, rounding=op.get("rounding")
                 )
             )
             kind = col.get("value_type")
@@ -785,7 +869,7 @@ def rebuild_query_writes(task, op, selected):
                         not col.get("field"), "ambiguous", "Multiple column definitions"
                     )
                     value = expressions.evaluate_independent(
-                        col["expression"], rec["values"], rounding=op.get("rounding")
+                        col["expression"], {**rec["values"], **op.get("constants", {})}, rounding=op.get("rounding")
                     )
                 else:
                     value = require_value(rec, col["field"])
@@ -844,6 +928,7 @@ def execute_task(task, context):
         op = task["operation"]
         kind = task["kind"]
         scope = context.get("scope", {})
+        validate_task_grounding(task, context)
         if kind == "unresolved":
             raise EvidenceError(
                 op.get("category", "missing"),
@@ -876,6 +961,7 @@ def execute_task(task, context):
                 f"Unsupported operation {kind}",
             )
             table = table_for(op, context)
+            need(not (set(op.get("constants", {})) & set(table["columns"])), "ambiguous", "Projection constants cannot replace source fields")
             clauses = predicates(op, scope)
             rows, excluded = choose(
                 iter_records(context["inventory"], table["id"]), clauses, op
@@ -925,6 +1011,8 @@ def verify_task(task, result, context):
         check("computed", result.get("status") == "computed")
         op = task["operation"]
         scope = context.get("scope", {})
+        validate_task_grounding(task, context)
+        check("template_numeric_provenance", True)
         if task["kind"] == "expression" and "excel_formula" in op:
             expected, writes, evidence = formula_result(
                 task, context, expressions.evaluate_independent
@@ -949,6 +1037,7 @@ def verify_task(task, result, context):
             check("verified_dependency_lineage", result["evidence"] == evidence)
         else:
             table = table_for(op, context)
+            need(not (set(op.get("constants", {})) & set(table["columns"])), "ambiguous", "Projection constants cannot replace source fields")
             source = next(
                 f for f in context["inventory"]["files"] if f["path"] == table["path"]
             )
@@ -1025,3 +1114,54 @@ def verify_task(task, result, context):
         }
     except Exception as exc:
         return {"passed": False, "checks": checks, "reason": str(exc)}
+
+
+def final_formula_issues(template_path, results, tasks):
+    """Recalculate accepted formula caches against the *complete* proposed workbook.
+
+    This deliberately disregards the planner's dependency list. A correctly checked
+    task can still be stale when another accepted table writes a non-anchor operand.
+    The independent arithmetic path sees every authorized final write and therefore
+    exposes missed graph edges before the workbook can be certified.
+    """
+    issues = []
+    task_map = {t["id"]: t for t in tasks}
+    receipts = {}
+    for task_id, raw in results.items():
+        receipt = raw.get("result", raw) if isinstance(raw, dict) else {}
+        if receipt.get("status") in ("computed", "verified"):
+            receipts[task_id] = receipt
+    all_writes = [w for result in receipts.values() for w in result.get("writes", [])]
+    global_result = {"status": "computed", "writes": all_writes, "value": "final workbook"}
+    for task_id, receipt in receipts.items():
+        task = receipt.get("effective_task") or task_map.get(task_id)
+        if not task:
+            continue
+        formula_writes = [w for w in receipt.get("writes", []) if w.get("kind") == "formula"]
+        for actual in formula_writes:
+            try:
+                final_task = {
+                    **task,
+                    "sheet": actual["sheet"],
+                    "target": actual["cell"],
+                    "depends_on": ["__final_workbook__"],
+                    "operation": {"excel_formula": actual["value"], **({"rounding": task["operation"]["rounding"]} if task["operation"].get("rounding") else {})},
+                }
+                expected, expected_writes, _ = formula_result(
+                    final_task,
+                    {"template_path": str(template_path), "upstream": {"__final_workbook__": global_result}},
+                    expressions.evaluate_independent,
+                )
+                cached = actual.get("cached_value")
+                expected_type = expected_writes[0]["value_type"]
+                if expected_type == "decimal":
+                    same = cached is not None and number(cached) == number(expected)
+                else:
+                    same = type(cached) is type(expected) and cached == expected
+                need(same and actual.get("value_type") == expected_type, "final_formula_mismatch", f"Cached formula value {cached!r} differs from final workbook calculation {expected!r}")
+            except Exception as exc:
+                issues.append({
+                    "task_id": task_id, "sheet": actual["sheet"], "cell": actual["cell"],
+                    "category": "final_formula_mismatch", "reason": str(exc),
+                })
+    return issues

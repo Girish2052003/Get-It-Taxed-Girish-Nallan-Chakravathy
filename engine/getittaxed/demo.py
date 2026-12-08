@@ -73,6 +73,9 @@ def create_demo(directory):
          "operation": {"type": "observation", "text": "{count} transactions met the threshold; their net value is {amount}.", "variables": {"count": "Summary!B1", "amount": "Summary!B2"}}},
     ]
     targets = {(t["sheet"], t["target"]): t["id"] for t in tasks}
+    # This projected row is an output region, including its non-anchor cells.
+    for cell in ("B3", "C3"):
+        targets[("Selected transactions", cell)] = "Selected transactions!A3"
     cells = []
     for sheet in inspected["sheets"]:
         for cell in sheet["cells"]:

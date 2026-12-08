@@ -1,0 +1,419 @@
+"""Release regressions through the service, actual workers and saved workbooks."""
+import copy
+import json
+import shutil
+import threading
+import time
+import tempfile
+import unittest
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from unittest.mock import patch
+
+from openpyxl import Workbook, load_workbook
+
+import getittaxed.service as service
+from getittaxed.config import DEFAULTS
+from getittaxed.contracts import PlanError
+from getittaxed.demo import create_demo
+from getittaxed.planning import TemplatePlanner, attach_formula_dependencies, structural_plan_check
+from getittaxed.service import Application, discover_scopes, final_accountability
+from getittaxed.sources import index_sources
+from getittaxed.workbooks import inspect_template
+
+
+def wait_for(app, run_id, timeout=30):
+    until = time.monotonic() + timeout
+    while run_id in app.active and time.monotonic() < until:
+        time.sleep(.025)
+    if run_id in app.active:
+        app.cancel(run_id)
+        raise AssertionError("Audit supervisor failed to settle within the test deadline")
+    return app.record(run_id)
+
+
+def model_settings(port, **overrides):
+    settings = copy.deepcopy(DEFAULTS)
+    settings.update(overrides)
+    settings["profiles"] = [{"id": "test-local", "name": "Deterministic local test", "protocol": "openai_chat",
+                             "base_url": f"http://127.0.0.1:{port}/v1", "model": "fixture-model", "max_output_tokens": 8192,
+                             "capabilities": {"structured_output": False, "reasoning_efforts": []}}]
+    settings["roles"] = {role: "test-local" for role in ("planner", "verifier", "repair")}
+    return settings
+
+
+@contextmanager
+def planner_server(plan):
+    state = {"requests": [], "fail_next": False, "blocked": False, "entered": threading.Event(), "release": threading.Event()}
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            data = json.loads(body["messages"][-1]["content"])
+            state["requests"].append(data)
+            state["entered"].set()
+            if state["blocked"]:
+                state["release"].wait(15)
+            if state["fail_next"]:
+                state["fail_next"] = False
+                self.send_response(503)
+                self.end_headers()
+                return
+            if "proposal" in data:
+                answer = {"accepted": True, "issues": []}
+            elif "workbook" in data["input"]:
+                answer = {"scope": plan["scope"], "issues": []}
+            else:
+                worksheet = data["input"]["worksheet"]["name"]
+                answer = {"cells": [copy.deepcopy(c) for c in plan["cells"] if c["sheet"] == worksheet],
+                          "tasks": [copy.deepcopy(t) for t in plan["tasks"] if t["sheet"] == worksheet], "issues": []}
+                tables = data["input"]["sources"]["tables"]
+                for task in answer["tasks"]:
+                    if task["operation"].get("table_id") == "@synthetic-transactions":
+                        expected = set(task["operation"].pop("expected_columns"))
+                        task["operation"]["table_id"] = next(t["id"] for t in tables if expected <= set(t["columns"]))
+            wire = json.dumps({"choices": [{"message": {"content": json.dumps(answer)}}]}).encode()
+            try:
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(wire)))
+                self.end_headers()
+                self.wfile.write(wire)
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.daemon_threads = True
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield server.server_port, state
+    finally:
+        state["release"].set()
+        server.shutdown()
+        server.server_close()
+        thread.join(2)
+
+
+def slow_index_worker(data_dir, run_id, cancel, events):
+    original = service.index_sources
+    def delayed(*args, **kwargs):
+        time.sleep(10)
+        return original(*args, **kwargs)
+    with patch.object(service, "index_sources", delayed):
+        service._run_process(data_dir, run_id, cancel, events)
+
+
+def slow_copy_worker(data_dir, run_id, cancel, events):
+    original = service.shutil.copyfile
+    def delayed(*args, **kwargs):
+        time.sleep(10)
+        return original(*args, **kwargs)
+    with patch.object(service.shutil, "copyfile", delayed):
+        service._run_process(data_dir, run_id, cancel, events)
+
+
+def slow_branch_worker(data_dir, run_id, cancel, events):
+    original = service.run_tasks
+    def delayed(*args, **kwargs):
+        time.sleep(1)
+        return original(*args, **kwargs)
+    with patch.object(service, "run_tasks", delayed):
+        service._run_process(data_dir, run_id, cancel, events)
+
+
+class ServiceReleaseTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.app = Application(self.root / "app")
+        self.addCleanup(self.app.shutdown)
+
+    def fixture(self, *, empty=False, stale_tail=False):
+        root = self.root / "fixture"
+        root.mkdir()
+        source = root / "SOURCE"
+        source.mkdir()
+        (source / "records.csv").write_text("X,Y\n2,4\n", encoding="utf-8")
+        book = Workbook()
+        sheet = book.active
+        sheet.title = "Audit"
+        sheet["A1"] = "Write source values in B2:C2 and double C2 in E2. Select X > 9 when no records are expected." if empty else "Write source values in B2:C2 and double C2 in E2."
+        sheet["B2"] = 777 if empty else 0
+        sheet["C2"] = 777 if empty else 0
+        if not empty:
+            sheet["E2"] = "=C2*2"
+        if stale_tail:
+            sheet["B3"] = 777
+            sheet["C3"] = 777
+        template_path = root / "template.xlsx"
+        book.save(template_path)
+        snapshot = inspect_template(template_path)
+        inventory = index_sources(source, root / "initial-index")
+        task = {"id": "T", "sheet": "Audit", "target": "B2", "kind": "table", "depends_on": [],
+                "operation": {"type": "table", "table_id": inventory["tables"][0]["id"], "include_headers": False,
+                              "columns": [{"heading": field, "field": field, "value_type": "decimal"} for field in ("X", "Y")]},
+                "requirement_refs": [{"sheet": "Audit", "cell": "A1", "text": sheet["A1"].value}]}
+        if empty:
+            task["operation"]["filters"] = [{"field": "X", "op": "gt", "value": "9"}]
+        cells = []
+        for cell in snapshot["sheets"][0]["cells"]:
+            address = cell["address"]
+            kind = "static" if address == "A1" else "unresolved" if cell.get("formula") else "output"
+            entry = {"sheet": "Audit", "cell": address, "kind": kind, "reason": "Fixture requirement"}
+            if kind == "output":
+                entry["task_id"] = "T"
+            cells.append(entry)
+        plan = {"version": 1, "template_sha256": snapshot["sha256"], "scope": {}, "cells": cells, "tasks": [task], "issues": []}
+        plan_path = root / "plan.json"
+        plan_path.write_text(json.dumps(plan))
+        return {"template_path": str(template_path), "source_path": str(source), "output_dir": str(root / "Reports"), "plan_path": str(plan_path)}, plan, snapshot, inventory
+
+    def test_table_nonanchor_formula_and_shorter_output_are_published_consistently(self):
+        paths, plan, snapshot, _ = self.fixture(stale_tail=True)
+        attach_formula_dependencies(plan, snapshot)
+        formula = next(t for t in plan["tasks"] if t["target"] == "E2")
+        self.assertIn("T", formula["depends_on"])
+        self.assertEqual(formula["operation"]["variables"]["v0"], {"task": "T", "sheet": "Audit", "cell": "C2"})
+        run = self.app.start(paths)["run_id"]
+        record = wait_for(self.app, run)
+        self.assertEqual(record["status"], "verified", record["issues"])
+        book = load_workbook(record["reports"][0], data_only=True)
+        self.assertEqual(book["Audit"]["C2"].value, 4)
+        self.assertEqual(book["Audit"]["E2"].value, 8)
+        self.assertIsNone(book["Audit"]["B3"].value)
+        self.assertIsNone(book["Audit"]["C3"].value)
+        book.close()
+
+    def test_zero_match_table_clears_previous_values_and_records_owned_absence(self):
+        paths, _, _, _ = self.fixture(empty=True)
+        run = self.app.start(paths)["run_id"]
+        record = wait_for(self.app, run)
+        self.assertEqual(record["status"], "verified", record["issues"])
+        book = load_workbook(record["reports"][0], data_only=True)
+        self.assertIsNone(book["Audit"]["B2"].value)
+        self.assertIsNone(book["Audit"]["C2"].value)
+        book.close()
+        accountability = json.loads(next(Path(record["output_dir"]).glob("*-accountability.json")).read_text())
+        entries = {c["cell"]: c for c in accountability["cells"]}
+        self.assertEqual(entries["B2"]["status"], "no_matching_records")
+        self.assertEqual(entries["C2"]["task_id"], "T")
+
+    def test_normal_model_path_uses_cross_sheet_requirements_and_namespaced_checkpoints(self):
+        paths = create_demo(self.root / "model-demo")
+        plan = json.loads(Path(paths.pop("plan_path")).read_text())
+        with planner_server(plan) as (port, state):
+            self.app.store.save(model_settings(port))
+            run = self.app.start(paths)["run_id"]
+            record = wait_for(self.app, run)
+        self.assertEqual(record["status"], "verified", record["issues"])
+        self.assertEqual(record["summary"]["branches"], 2)
+        self.assertEqual(record["summary"]["repairs"], 0)
+        self.assertEqual(len(state["requests"]), 8)
+        checkpoint = json.loads((self.app._run_path(run) / "planning-checkpoints.json").read_text())
+        self.assertIn("scope:audit", checkpoint)
+        self.assertIn("sheet:Scope and instructions", checkpoint)
+        self.assertEqual({value["attempts"] for value in checkpoint.values()}, {1})
+        totals = set()
+        for report in record["reports"]:
+            book = load_workbook(report, data_only=True)
+            totals.add(str(book["Summary"]["B2"].value))
+            self.assertEqual(book["Summary"]["B1"].value, 2)
+            book.close()
+        self.assertEqual(totals, {"300.3", "550.55"})
+
+    def test_unavailable_planning_pauses_and_resumes_same_attempt(self):
+        paths = create_demo(self.root / "unavailable-demo")
+        plan = json.loads(Path(paths.pop("plan_path")).read_text())
+        with planner_server(plan) as (port, state):
+            state["fail_next"] = True
+            self.app.store.save(model_settings(port))
+            run = self.app.start(paths)["run_id"]
+            record = wait_for(self.app, run)
+            self.assertEqual(record["status"], "waiting", record["issues"])
+            self.assertFalse((self.app._run_path(run) / "plan.json").exists())
+            self.assertEqual(len(state["requests"]), 1)
+            self.app.resume(run)
+            record = wait_for(self.app, run)
+        self.assertEqual(record["status"], "verified", record["issues"])
+        checkpoint = json.loads((self.app._run_path(run) / "planning-checkpoints.json").read_text())
+        self.assertEqual(checkpoint["scope:audit"]["attempts"], 1)
+        self.assertEqual(len(state["requests"]), 9)
+
+    def test_cancellation_of_blocking_model_call_is_bounded_and_resumable(self):
+        paths = create_demo(self.root / "cancel-demo")
+        plan = json.loads(Path(paths.pop("plan_path")).read_text())
+        with planner_server(plan) as (port, state):
+            state["blocked"] = True
+            self.app.store.save(model_settings(port))
+            run = self.app.start(paths)["run_id"]
+            self.assertTrue(state["entered"].wait(10))
+            start = time.monotonic()
+            self.app.cancel(run)
+            record = wait_for(self.app, run, 5)
+            self.assertLess(time.monotonic()-start, 3)
+            self.assertEqual(record["status"], "cancelled")
+            self.assertFalse((self.app._run_path(run) / "plan.json").exists())
+            state["blocked"] = False
+            state["release"].set()
+            # Resume must depend on retained evidence, not mutable originals.
+            shutil.rmtree(paths["source_path"])
+            self.app.resume(run)
+            record = wait_for(self.app, run)
+        self.assertEqual(record["status"], "verified", record["issues"])
+        checkpoint = json.loads((self.app._run_path(run) / "planning-checkpoints.json").read_text())
+        self.assertEqual(checkpoint["scope:audit"]["attempts"], 1)
+
+    def test_total_deadline_covers_indexing_and_more_branches_than_workers(self):
+        for target in (slow_copy_worker, slow_index_worker, slow_branch_worker):
+            with self.subTest(target=target.__name__):
+                paths = create_demo(self.root / target.__name__)
+                self.app.store.save({**DEFAULTS, "max_workers": 1, "run_timeout_seconds": 1.8})
+                self.app._process_target = target
+                start = time.monotonic()
+                run = self.app.start(paths)["run_id"]
+                record = wait_for(self.app, run, 8)
+                self.assertLess(time.monotonic()-start, 4)
+                self.assertEqual(record["status"], "failed", record["issues"])
+                self.assertIn("timeout", {issue["category"] for issue in record["issues"]})
+                self.assertGreaterEqual(record["elapsed_seconds"], 1.8)
+                self.app.resume(run)
+                again = wait_for(self.app, run)
+                self.assertEqual(again["status"], "failed")
+                self.assertLess(again["elapsed_seconds"], 1.9)
+
+    def test_resume_rehashes_retained_evidence_before_reusing_verified_receipts(self):
+        paths, _, _, _ = self.fixture()
+        with patch.object(self.app, "_launch", lambda run: None):
+            run = self.app.start(paths)["run_id"]
+        with patch.object(service, "write_report", side_effect=RuntimeError("Simulated report failure")):
+            self.app._run(run, threading.Event())
+        self.assertEqual(self.app.record(run)["status"], "partial")
+        inventory = json.loads((self.app._run_path(run) / "source-inventory.json").read_text())
+        Path(inventory["files"][0]["snapshot_path"]).write_text("Storage corruption")
+        self.app.resume(run)
+        record = wait_for(self.app, run)
+        self.assertEqual(record["status"], "failed", record["issues"])
+        self.assertIn("integrity", record["issues"][0]["reason"])
+        self.assertEqual(record["reports"], [])
+
+    def test_resume_applies_current_offline_policy_to_new_requests(self):
+        paths = create_demo(self.root / "privacy-demo")
+        paths.pop("plan_path")
+        settings = model_settings(1, network_mode="online", allow_remote_ai=True)
+        settings["profiles"][0]["base_url"] = "https://model.example.invalid/v1"
+        self.app.store.save(settings)
+        with patch.object(self.app, "_launch", lambda run: None):
+            run = self.app.start(paths)["run_id"]
+        self.app._update(run, status="cancelled")
+        self.app.store.save({**settings, "network_mode": "offline", "allow_remote_ai": False})
+        self.app.resume(run)
+        record = wait_for(self.app, run)
+        self.assertEqual(record["status"], "waiting", record["issues"])
+        self.assertIn("offline", record["issues"][0]["reason"].lower())
+        self.assertFalse((self.app._run_path(run) / "plan.json").exists())
+
+    def test_branch_failure_does_not_change_healthy_sibling_or_hide_manifest(self):
+        for delay_failed in (False, True):
+            with self.subTest(delay_failed=delay_failed):
+                paths = create_demo(self.root / f"siblings-{delay_failed}")
+                with patch.object(self.app, "_launch", lambda run: None):
+                    run = self.app.start(paths)["run_id"]
+                original = service.write_report
+                def sometimes_fails(template, target, writes):
+                    if "East" in str(target):
+                        if delay_failed:
+                            time.sleep(.5)
+                        raise RuntimeError("Synthetic branch publication failure")
+                    if not delay_failed:
+                        time.sleep(.5)
+                    return original(template, target, writes)
+                with patch.object(service, "write_report", sometimes_fails):
+                    self.app._run(run, threading.Event())
+                record = self.app.record(run)
+                self.assertEqual(record["status"], "partial", record["issues"])
+                self.assertEqual(len(record["reports"]), 1)
+                self.assertIn("West-VERIFIED", record["reports"][0])
+                manifest = json.loads((Path(record["output_dir"]) / "run-manifest.json").read_text())
+                self.assertEqual(len(manifest["branches"]), 2)
+                self.assertEqual([b["status"] for b in manifest["branches"]], ["failed", "verified"])
+
+    def test_scope_discovery_excludes_other_periods_and_normalizes_branches(self):
+        paths = create_demo(self.root / "scope-demo")
+        plan = json.loads(Path(paths["plan_path"]).read_text())
+        csv_path = next(Path(paths["source_path"]).rglob("*.csv"))
+        with csv_path.open("a", encoding="utf-8") as handle:
+            handle.write("Example Trading,Old only,2025-05-01,OLD,50,5.00\n")
+            handle.write("Example Trading, east ,2026-05-01,CASE,50,5.00\n")
+            handle.write("Example Trading,Unknown date,not-a-date,UNKNOWN,50,5.00\n")
+        inventory = index_sources(paths["source_path"], self.root / "scope-index")
+        for task in plan["tasks"]:
+            if task["operation"].get("table_id"):
+                task["operation"]["table_id"] = inventory["tables"][0]["id"]
+        issues = []
+        scopes = discover_scopes(plan, inventory, issues)
+        self.assertEqual([s["branch"] for s in scopes], ["East", "West"])
+        self.assertEqual([issue["category"] for issue in issues], ["scope_ambiguous"])
+        alternate = self.root / "date-format"
+        alternate.mkdir()
+        (alternate / "records.csv").write_text("Company,Branch,Date,Transaction,Quantity,Amount\nExample Trading,North,15/05/2026,N-1,50,5.00\n")
+        alternate_inventory = index_sources(alternate, self.root / "date-format-index")
+        alternate_plan = copy.deepcopy(plan)
+        for task in alternate_plan["tasks"]:
+            if task["operation"].get("table_id"):
+                task["operation"]["table_id"] = alternate_inventory["tables"][0]["id"]
+                task["operation"]["date_format"] = "%d/%m/%Y"
+        self.assertEqual([scope["branch"] for scope in discover_scopes(alternate_plan, alternate_inventory)], ["North"])
+        plan["scope"]["companies"] = [{"company": "Example Trading"}, {"company": "example trading"}]
+        with self.assertRaisesRegex(PlanError, "overlapping"):
+            discover_scopes(plan, inventory)
+
+    def test_precision_failure_never_promotes_a_published_cell_to_verified(self):
+        paths, _, _, _ = self.fixture()
+        (Path(paths["source_path"]) / "records.csv").write_text("X,Y\n12345678901234567,4\n")
+        # Source identities are content-addressed, so update the declarative
+        # source mapping after changing the test evidence.
+        inventory = index_sources(paths["source_path"], self.root / "precision-index")
+        plan = json.loads(Path(paths["plan_path"]).read_text())
+        plan["tasks"][0]["operation"]["table_id"] = inventory["tables"][0]["id"]
+        Path(paths["plan_path"]).write_text(json.dumps(plan))
+        run = self.app.start(paths)["run_id"]
+        record = wait_for(self.app, run)
+        self.assertEqual(record["status"], "partial", record["issues"])
+        self.assertEqual(record["summary"]["verified_cells"], 0)
+        self.assertIn("excel_precision", {issue["category"] for issue in record["issues"]})
+        accountability = json.loads(next(Path(record["output_dir"]).glob("*-accountability.json")).read_text())
+        self.assertEqual(next(c for c in accountability["cells"] if c["cell"] == "B2")["status"], "unresolved")
+
+    def test_final_gate_rejects_writes_to_intentionally_preserved_cells(self):
+        _, plan, template, _ = self.fixture()
+        receipt = {"status": "computed", "value": [["changed"]], "evidence": {"matching_records": 1},
+                   "writes": [{"sheet": "Audit", "cell": "A1", "kind": "value", "value": "changed"}]}
+        entries, writes, issues, summary = final_accountability(plan, template, {"results": {"T": receipt}, "issues": []})
+        self.assertEqual(writes, [])
+        self.assertTrue(any(i["category"] == "output_ownership" for i in issues))
+        self.assertEqual(next(c for c in entries if c["cell"] == "A1")["status"], "preserved")
+        self.assertEqual(summary["verified_cells"], 0)
+
+    def test_ui_backpressure_cannot_disable_the_audit_deadline(self):
+        paths = create_demo(self.root / "slow-ui")
+        self.app.store.save({**DEFAULTS, "run_timeout_seconds": 1.8})
+        self.app._process_target = slow_index_worker
+        blocked = threading.Event()
+        self.app.emit = lambda event: blocked.wait(8)
+        try:
+            run = self.app.start(paths)["run_id"]
+            record = wait_for(self.app, run, 5)
+            self.assertEqual(record["status"], "failed")
+            self.assertIn("timeout", {issue["category"] for issue in record["issues"]})
+        finally:
+            blocked.set()
+
+
+if __name__ == "__main__":
+    unittest.main()

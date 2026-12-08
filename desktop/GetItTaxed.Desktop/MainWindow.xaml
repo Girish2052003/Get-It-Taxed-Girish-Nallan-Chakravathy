@@ -294,6 +294,10 @@
                                                 <CheckBox x:Name="SupportsStructuredOutput" Content="Supports structured output" />
                                                 <CheckBox x:Name="SupportsVision" Content="Supports vision" />
                                             </WrapPanel>
+                                            <TextBlock Text="Output limit field (Chat Completions only)" Style="{StaticResource FieldLabel}" />
+                                            <ComboBox x:Name="ProfileTokenField" DisplayMemberPath="Label" SelectedValuePath="Value"
+                                                      AutomationProperties.Name="Chat Completions output limit field" />
+                                            <TextBlock Text="Choose the field documented by your model provider." Style="{StaticResource Hint}" Margin="0,4,0,0" />
                                             <TextBlock Text="Additional request fields (JSON object)" Style="{StaticResource FieldLabel}" />
                                             <TextBox x:Name="ProfileExtra" MinHeight="65" MaxHeight="160"
                                                      AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"

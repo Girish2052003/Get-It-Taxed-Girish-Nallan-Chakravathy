@@ -6,29 +6,34 @@ import csv
 import hashlib
 import html
 import json
+import multiprocessing as mp
 import os
+import queue
 import re
 import shutil
 import threading
+import time
 import traceback
 import uuid
 import zipfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+from multiprocessing.connection import wait
 from pathlib import Path
 
 from . import __version__
 from .config import SettingsStore, atomic_json, redact
-from .contracts import PlanError
+from .contracts import PlanError, empty_table_result, fingerprint, validate_plan
 from .workers import execute_task, verify_task
 from .ledger import Ledger
-from .planning import TemplatePlanner, all_cells, attach_formula_dependencies, complete_coverage, structural_plan_check
-from .providers import Budget, ProviderGateway
+from .planning import PlanningPaused, TemplatePlanner, all_cells, attach_formula_dependencies, complete_coverage, structural_plan_check
+from .providers import ProviderGateway, ProviderUnavailable
 from .shared_budget import SharedBudget
 from .scheduler import run_tasks
-from .sources import index_sources, iter_records
+from .sources import index_sources, iter_records, verify_inventory_integrity
 from .updates import UpdateManager, sha256_file
-from .workbooks import inspect_template, write_report
+from .workbooks import inspect_template, precision_issues, write_report
+from .execution import date_value, final_formula_issues
 
 
 def now():
@@ -42,33 +47,81 @@ def safe_name(value):
     return name
 
 
-def discover_scopes(plan, inventory):
+def _identity(value):
+    return str(value).strip().casefold()
+
+
+def _in_period(values, fields, scope, date_format=None):
+    start, end = scope.get("period_start"), scope.get("period_end")
+    if not start and not end:
+        return True
+    field = fields.get("date")
+    if not field:
+        return None
+    value = values.get(field)
+    try:
+        observed = date_value(value, date_format)
+    except (TypeError, ValueError):
+        return None
+    return (not start or observed >= date.fromisoformat(start)) and (not end or observed <= date.fromisoformat(end))
+
+
+def discover_scopes(plan, inventory, issues=None):
     base = plan["scope"]
     companies = base.get("companies") or [base]
+    if not isinstance(companies, list) or not all(isinstance(value, dict) for value in companies):
+        raise PlanError("Company scope definitions must be a list of scope objects.")
     expanded = []
+    company_identities = set()
+    reported = set()
     tables = {t["id"]: t for t in inventory["tables"]}
     queries = [t["operation"] for t in plan["tasks"] if t["kind"] in {"aggregate", "table", "lookup"}]
+    def applicable(record, operation, scope):
+        verdict = _in_period(record["values"], operation.get("scope_fields", {}), scope, operation.get("date_format"))
+        identity = (operation["table_id"], record.get("row"), operation.get("scope_fields", {}).get("date"))
+        if verdict is None and issues is not None and identity not in reported:
+            reported.add(identity)
+            issues.append({"category": "scope_ambiguous", "table_id": operation["table_id"], "row": record.get("row"),
+                           "reason": f"The sample-period membership of source row {record.get('row')} cannot be established from the mapped date field {identity[2]!r}. The row was not silently classified as outside scope."})
+        return verdict is True
     for company in companies:
         scope = {**base, **company}
         scope.pop("companies", None)
+        validate_plan({**plan, "scope": scope})
+        if scope.get("company"):
+            aliases = {_identity(value) for value in [scope["company"], *scope.get("aliases", [])]}
+            if company_identities & aliases:
+                raise PlanError("Company definitions contain overlapping identities or aliases; the intended scope is ambiguous.")
+            company_identities.update(aliases)
         # A supplied explicit company scope is never broadened based on discovered names.
         company_names = [scope.get("company")]
         if not scope.get("company"):
-            found = set()
+            found = {}
             for operation in queries:
                 field = operation.get("scope_fields", {}).get("company")
                 if field and operation.get("table_id") in tables:
                     for record in iter_records(inventory, operation["table_id"]):
-                        if record["values"].get(field) not in (None, ""):
-                            found.add(str(record["values"][field]))
+                        if applicable(record, operation, scope) and record["values"].get(field) not in (None, ""):
+                            value = str(record["values"][field]).strip()
+                            found.setdefault(_identity(value), value)
             if found:
-                company_names = sorted(found)
+                company_names = [found[key] for key in sorted(found)]
         for company_name in company_names:
             current = {**scope, "company": company_name}
             branches = list(current.get("branches") or [])
+            alias_map = current.get("metadata", {}).get("branch_aliases", {})
+            if not isinstance(alias_map, dict) or any(not isinstance(vals, list) or not all(isinstance(v, str) for v in vals) for vals in alias_map.values()):
+                raise PlanError("Branch aliases must map branch names to lists of names.")
+            inverse = {}
+            for canonical, aliases in alias_map.items():
+                for alias in [canonical, *aliases]:
+                    normalized = _identity(alias)
+                    if normalized in inverse and _identity(inverse[normalized]) != _identity(canonical):
+                        raise PlanError("A branch alias identifies more than one branch.")
+                    inverse[normalized] = canonical
             if not branches:
-                found = set()
-                allowed = {str(v).strip().casefold() for v in [company_name, *current.get("aliases", [])] if v}
+                found = {}
+                allowed = {_identity(v) for v in [company_name, *current.get("aliases", [])] if v}
                 for operation in queries:
                     fields = operation.get("scope_fields", {})
                     field = fields.get("branch")
@@ -76,52 +129,130 @@ def discover_scopes(plan, inventory):
                         continue
                     for record in iter_records(inventory, operation["table_id"]):
                         values = record["values"]
-                        if allowed and fields.get("company") and str(values.get(fields["company"], "")).strip().casefold() not in allowed:
+                        if allowed and (not fields.get("company") or _identity(values.get(fields["company"], "")) not in allowed):
+                            continue
+                        if not applicable(record, operation, current):
                             continue
                         if values.get(field) not in (None, ""):
-                            found.add(str(values[field]))
-                alias_map = current.get("metadata", {}).get("branch_aliases", {})
-                inverse = {str(v).strip().casefold(): k for k, vals in alias_map.items() for v in vals}
-                branches = sorted({inverse.get(v.strip().casefold(), v) for v in found})
+                            raw = str(values[field]).strip()
+                            value = inverse.get(_identity(raw), raw)
+                            found.setdefault(_identity(value), value)
+                branches = [found[key] for key in sorted(found)]
+            else:
+                branches = list({_identity(inverse.get(_identity(v), v)): inverse.get(_identity(v), v) for v in branches}.values())
             for branch in branches or [None]:
-                aliases = current.get("metadata", {}).get("branch_aliases", {}).get(branch, [])
+                aliases = alias_map.get(branch, [])
                 expanded.append({**current, "branches": [branch] if branch else [], "branch": branch, "branch_aliases": aliases})
     return expanded
 
 
 def final_accountability(plan, template, outcome):
+    """Publish only owned, compatible receipts; quarantine failures and descendants."""
+    from openpyxl.utils.cell import range_boundaries
+
     originals = all_cells(template)
-    results = outcome["results"]
+    results = copy.deepcopy(outcome["results"])
     issues = copy.deepcopy(outcome["issues"])
-    issue_by_task = {i.get("task_id"): i for i in issues}
-    entries, writes, occupied = [], [], {}
-    for task in plan["tasks"]:
-        if task["id"] not in results:
-            continue
-        for write in results[task["id"]].get("writes", []):
-            key = (write["sheet"], write["cell"])
-            if key in occupied:
-                raise PlanError(f"Multiple verified tasks attempted to write {key[0]}!{key[1]}. Report not committed.")
-            occupied[key] = task["id"]
-            writes.append(write)
+    tasks = {task["id"]: task for task in plan["tasks"]}
     classifications = {(c["sheet"], c["cell"]): c for c in plan["cells"]}
-    for key, task_id in occupied.items():
-        classification = classifications.get(key)
-        original = originals.get(key)
-        if classification and classification["kind"] in {"static", "blank"} and original and original.get("value") not in (None, ""):
-            raise PlanError(f"A task would overwrite preserved template content at {key[0]}!{key[1]}.")
+    bad, owners = set(), {}
+
+    def reject(task_id, category, reason, **location):
+        bad.add(task_id)
+        issues.append({"task_id": task_id, "category": category, "reason": reason, **location})
+
+    def effective_kind(task_id):
+        result = results[task_id]
+        return result.get("effective_task", tasks[task_id])["kind"]
+
+    for task_id, result in results.items():
+        task = tasks[task_id]
+        kind = effective_kind(task_id)
+        for write in result.get("writes", []):
+            key = (write["sheet"], write["cell"])
+            if key in owners and owners[key] != task_id:
+                reject(task_id, "output_conflict", f"Another task owns the same output {key[0]}!{key[1]}.")
+                reject(owners[key], "output_conflict", f"Another task owns the same output {key[0]}!{key[1]}.")
+            owners[key] = task_id
+            classification = classifications.get(key)
+            repaired_unresolved = (classification and classification["kind"] == "unresolved"
+                                   and classification.get("task_id") == task_id and result.get("repair_receipt"))
+            if classification and (classification.get("task_id") != task_id or
+                                   classification["kind"] not in {"output", "formula", "observation"} and not repaired_unresolved):
+                reject(task_id, "output_ownership", f"Write to {key[0]}!{key[1]} conflicts with its declared cell purpose or owner.")
+            if kind != "table" and key != (task["sheet"], task["target"]):
+                reject(task_id, "output_ownership", "A scalar task attempted to write outside its declared target.")
+            if classification is None and (kind != "table" or key in originals):
+                reject(task_id, "output_ownership", f"No explicit owner authorizes {key[0]}!{key[1]}.")
+            if kind == "table":
+                effective = result.get("effective_task", task)
+                ac, ar, _, _ = range_boundaries(task["target"])
+                wc, wr, _, _ = range_boundaries(write["cell"])
+                if write["sheet"] != task["sheet"] or wr < ar or not ac <= wc < ac + len(effective["operation"].get("columns", [])):
+                    reject(task_id, "output_ownership", "A table write lies outside its declared columns and data origin.")
+            if originals.get(key, {}).get("formula") and write["kind"] != "formula":
+                reject(task_id, "formula_integrity", f"An output would replace the formula at {key[0]}!{key[1]}.")
+
+    # An explicitly owned prior output cannot survive an empty/shorter result.
+    # Clearing is restricted to that table's declared data cells and appears in
+    # the accountability artifact just like a populated value.
+    cleared = set()
+    for key, cell in classifications.items():
+        task_id = cell.get("task_id")
+        if task_id not in results or task_id in bad or effective_kind(task_id) != "table" or key in owners:
+            continue
+        if cell["kind"] != "output" or originals.get(key, {}).get("formula"):
+            continue
+        result = results[task_id]
+        if not result.get("writes") and not empty_table_result(result):
+            reject(task_id, "verification_failed", "A table without writes lacks an independently verified empty-result receipt.")
+            continue
+        result["writes"].append({"sheet": key[0], "cell": key[1], "kind": "value", "value": None})
+        owners[key] = task_id
+        cleared.add(key)
+
+    def remove_bad():
+        changed = True
+        while changed:
+            changed = False
+            for task_id, task in tasks.items():
+                if task_id in results and task_id not in bad and set(task["depends_on"]) & bad:
+                    reject(task_id, "dependency_blocked", "A required upstream result failed the final output gate.")
+                    changed = True
+        for task_id in bad:
+            results.pop(task_id, None)
+
+    for task_id, result in results.items():
+        for issue in precision_issues(result.get("writes", [])):
+            reject(task_id, issue["category"], issue["reason"],
+                   **{k: issue[k] for k in ("sheet", "cell", "exact") if k in issue})
+    remove_bad()
+    for issue in final_formula_issues(template["path"], results, plan["tasks"]):
+        reject(issue["task_id"], issue["category"], issue["reason"],
+               **{k: issue[k] for k in ("sheet", "cell") if k in issue})
+    remove_bad()
+    writes, occupied = [], {}
+    for task_id, result in results.items():
+        for write in result.get("writes", []):
+            occupied[(write["sheet"], write["cell"])] = task_id
+            writes.append(write)
+    issue_by_task = {i.get("task_id"): i for i in issues}
+    entries = []
     for cell in plan["cells"]:
         key, kind = (cell["sheet"], cell["cell"]), cell["kind"]
         entry = dict(cell)
         if key in occupied:
             identity = occupied[key]
-            entry.update({"status": "verified", "task_id": identity, "evidence_ref": "tasks.results."+identity+".evidence"})
-            if kind in {"static", "blank"}:
+            result = results[identity]
+            is_empty = effective_kind(identity) == "table" and result.get("outcome") == "no_matching_records"
+            entry.update({"status": "no_matching_records" if is_empty else "verified", "task_id": identity,
+                          "evidence_ref": "tasks.results."+identity+".evidence"})
+            if key in cleared:
+                entry["reason"] = "The complete verified table population has no record at this owned output position; the prior cell value was cleared."
+            if kind == "unresolved":
                 entry["kind"] = "output"
         elif kind in {"static", "blank"}:
             entry["status"] = "preserved" if kind == "static" else "intentionally_blank"
-        elif kind == "output" and cell.get("task_id") in results and results[cell["task_id"]].get("evidence", {}).get("matching_records") == 0:
-            entry.update({"status": "no_matching_records", "evidence_ref": "tasks.results."+cell["task_id"]+".evidence"})
         else:
             entry["status"] = "unresolved"
             issue = issue_by_task.get(cell.get("task_id"))
@@ -142,8 +273,26 @@ def final_accountability(plan, template, outcome):
     return entries, writes, issues, summary
 
 
+def _network_policy(original, current):
+    levels = {"offline": 0, "local": 1, "online": 2}
+    mode = min((original.get("network_mode", "offline"), current.get("network_mode", "offline")), key=lambda v: levels.get(v, 0))
+    return {"network_mode": mode, "allow_remote_ai": bool(original.get("allow_remote_ai") and current.get("allow_remote_ai"))}
+
+
+def _run_process(data_dir, run_id, cancel, events):
+    """Killable boundary covering parsing, model I/O, execution and report writing."""
+    parent = mp.parent_process()
+    if parent is not None:
+        def watch_parent():
+            wait([parent.sentinel])
+            os._exit(3)
+        threading.Thread(target=watch_parent, daemon=True).start()
+    app = Application(data_dir, emit=events.put, recover=False)
+    app._run(run_id, cancel)
+
+
 class Application:
-    def __init__(self, data_dir, emit=None):
+    def __init__(self, data_dir, emit=None, *, recover=True):
         self.data_dir = Path(data_dir).resolve()
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.store = SettingsStore(self.data_dir)
@@ -152,9 +301,13 @@ class Application:
         self.lock = threading.RLock()
         self.state_lock = threading.RLock()
         self.ledger = Ledger(self.data_dir / "audit.db")
-        for path in (self.data_dir / "runs").glob("*/run.json"):
+        for path in (self.data_dir / "runs").glob("*/run.json") if recover else ():
             record = json.loads(path.read_text(encoding="utf-8"))
-            if record.get("status") in {"queued", "indexing", "planning", "running"}:
+            if record.get("status") in {"queued", "indexing", "planning", "running"} or (record.get("invocation_started_at") and record.get("status") != "verified"):
+                if record.get("invocation_started_at"):
+                    spent = max(0, (datetime.now(timezone.utc) - datetime.fromisoformat(record["invocation_started_at"])).total_seconds())
+                    record["elapsed_seconds"] = float(record.get("elapsed_seconds", 0)) + min(spent, float(record.get("invocation_budget_seconds", spent)))
+                    record["invocation_started_at"] = None
                 record["status"] = "interrupted"
                 record["progress"] = {"message": "Previous execution stopped. Resume uses saved evidence and remaining repair budgets."}
                 atomic_json(path, record)
@@ -203,15 +356,12 @@ class Application:
         directory = self._run_path(identity)
         directory.mkdir(parents=True)
         snapshot = directory / ("template" + template.suffix.lower())
-        shutil.copy2(template, snapshot)
-        if plan_file:
-            shutil.copy2(plan_file, directory / "imported-plan.json")
         out = output / (datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + identity[:8])
-        out.mkdir(parents=True)
         record = {"run_id": identity, "status": "queued", "created_at": now(), "template_path": str(template),
                   "source_path": str(source), "snapshot_path": str(snapshot), "output_dir": str(out),
                   "settings": settings, "reports": [], "issues": [], "summary": {}, "progress": {"message": "Queued"},
-                  "demonstration": bool(params.get("demonstration", False)), "engine_version": __version__}
+                  "demonstration": bool(params.get("demonstration", False)), "engine_version": __version__,
+                  "snapshot_sha256": None, "imported_plan_path": str(plan_file) if plan_file else None, "elapsed_seconds": 0}
         atomic_json(directory / "run.json", record)
         self._launch(identity)
         return {"run_id": identity}
@@ -220,10 +370,103 @@ class Application:
         with self.lock:
             if self.active:
                 raise ValueError("An audit is already active. Its branches and tasks execute concurrently; finish it before starting another run.")
-            cancel = threading.Event()
-            thread = threading.Thread(target=self._run, args=(run_id, cancel), daemon=True, name="audit-run")
+            ctx = mp.get_context("spawn")
+            cancel = ctx.Event()
+            thread = threading.Thread(target=self._supervise, args=(run_id, cancel), daemon=True, name="audit-supervisor")
             self.active[run_id] = (cancel, thread)
             thread.start()
+
+    def _supervise(self, run_id, cancel):
+        record = self.record(run_id)
+        elapsed = float(record.get("elapsed_seconds", 0))
+        remaining = max(0, float(record["settings"]["run_timeout_seconds"]) - elapsed)
+        started = time.monotonic()
+        ctx = mp.get_context("spawn")
+        events = ctx.Queue()
+        notifications = queue.Queue(maxsize=256)
+        notifications_done = threading.Event()
+        def publish_events():
+            while not notifications_done.is_set() or not notifications.empty():
+                try:
+                    event = notifications.get(timeout=.1)
+                except queue.Empty:
+                    continue
+                try:
+                    self.emit(event)
+                except Exception:
+                    pass
+        def notify(event):
+            # UI output backpressure must not stop the process watchdog. The
+            # authoritative progress/results remain in run.json for polling.
+            try:
+                notifications.put_nowait(event)
+            except queue.Full:
+                pass
+        threading.Thread(target=publish_events, daemon=True, name="audit-notifications").start()
+        process = ctx.Process(target=getattr(self, "_process_target", _run_process), args=(str(self.data_dir), run_id, cancel, events), name="audit-invocation")
+        reason = None
+        cancelled_at = None
+        try:
+            if remaining <= 0:
+                reason = "deadline"
+                return
+            self._update(run_id, status="queued", invocation_started_at=now(), invocation_budget_seconds=remaining)
+            process.start()
+            while process.is_alive():
+                try:
+                    event = events.get(timeout=.05)
+                    notify(event)
+                except queue.Empty:
+                    pass
+                if time.monotonic() - started >= remaining:
+                    reason = "deadline"
+                    cancel.set()
+                    break
+                if cancel.is_set():
+                    if cancelled_at is None:
+                        cancelled_at = time.monotonic()
+                    if time.monotonic() - cancelled_at >= .75:
+                        reason = "cancelled"
+                        break
+            if process.is_alive():
+                process.terminate()
+                process.join(.5)
+            if process.is_alive():
+                process.kill()
+            process.join()
+            while True:
+                try:
+                    notify(events.get_nowait())
+                except queue.Empty:
+                    break
+            if not reason and process.exitcode and self.record(run_id)["status"] not in {"failed", "cancelled", "partial", "verified", "waiting"}:
+                reason = "interrupted"
+        except Exception as exc:
+            reason = "interrupted"
+            self._update(run_id, issues=[{"category": "processing_failure", "reason": str(exc)}])
+        finally:
+            if process.pid is not None:
+                if process.is_alive():
+                    process.kill()
+                    process.join()
+                process.close()
+            events.close()
+            events.join_thread()
+            changes = {"elapsed_seconds": elapsed + min(remaining, time.monotonic()-started), "invocation_started_at": None}
+            if reason:
+                message = {"deadline": "The whole-audit execution deadline was reached. Completed checkpoints are retained; this run has no execution time remaining.",
+                           "cancelled": "Audit cancelled. Completed checkpoints and remaining repair budgets are retained.",
+                           "interrupted": "The audit worker stopped unexpectedly; completed checkpoints are retained."}[reason]
+                previous = self.record(run_id)
+                changes.update(status="cancelled" if reason == "cancelled" else "failed" if reason == "deadline" else "interrupted",
+                               issues=[*previous.get("issues", []), {"category": "timeout" if reason == "deadline" else reason, "reason": message}],
+                               progress={"message": message})
+            self._update(run_id, **changes)
+            with self.lock:
+                self.active.pop(run_id, None)
+            if reason:
+                notify({"event": "run.completed", "run_id": run_id, "data": self.record(run_id)})
+            notifications_done.set()
 
     def cancel(self, run_id):
         with self.lock:
@@ -241,7 +484,27 @@ class Application:
     def _run(self, run_id, cancel):
         directory, record = self._run_path(run_id), self.record(run_id)
         settings, output = record["settings"], Path(record["output_dir"])
+        privacy = _network_policy(settings, self.store.get())
         try:
+            if not record.get("snapshot_sha256"):
+                # All byte copying/hashing lives inside the supervised process.
+                # An interrupted uncommitted copy can safely be replaced; no
+                # interpretation or task may run until its hash is committed.
+                self._update(run_id, status="indexing", progress={"message": "Retaining the selected template snapshot."})
+                staging = Path(record["snapshot_path"] + ".part")
+                shutil.copyfile(record["template_path"], staging)
+                digest = sha256_file(staging)
+                os.replace(staging, record["snapshot_path"])
+                record = self._update(run_id, snapshot_sha256=digest)
+            if record.get("imported_plan_path") and not record.get("imported_plan_sha256"):
+                staging = directory / "imported-plan.part"
+                shutil.copyfile(record["imported_plan_path"], staging)
+                digest = sha256_file(staging)
+                os.replace(staging, directory / "imported-plan.json")
+                record = self._update(run_id, imported_plan_sha256=digest)
+            output.mkdir(parents=True, exist_ok=True)
+            if sha256_file(record["snapshot_path"]) != record.get("snapshot_sha256"):
+                raise PlanError("The retained template snapshot failed its original SHA-256 integrity commitment. Start a new run from authoritative inputs.")
             template = inspect_template(record["snapshot_path"])
             atomic_json(directory / "template-inventory.json", template)
             inventory_file = directory / "source-inventory.json"
@@ -251,19 +514,38 @@ class Application:
                 self._update(run_id, status="indexing")
                 inventory = index_sources(record["source_path"], str(directory / "evidence"), lambda data: self._progress(run_id, data))
                 atomic_json(inventory_file, inventory)
+            commitment_path = directory / "input-commitment.json"
+            commitment = json.loads(commitment_path.read_text(encoding="utf-8")) if commitment_path.exists() else {}
+            current_commitment = {"template_sha256": template["sha256"], "inventory_file_sha256": sha256_file(inventory_file)}
+            if commitment and any(commitment.get(key) != value for key, value in current_commitment.items()):
+                raise PlanError("The retained template or source inventory failed the run's input integrity commitment.")
+            verify_inventory_integrity(inventory)
+            if not commitment:
+                commitment = current_commitment
+                atomic_json(commitment_path, commitment)
             if cancel.is_set():
                 self._update(run_id, status="cancelled")
                 self.emit({"event": "run.completed", "run_id": run_id, "data": self.record(run_id)})
                 return
             plan_file = directory / "plan.json"
+            if plan_file.exists() and not commitment.get("plan_sha256"):
+                # The previous worker stopped between atomic plan write and
+                # commitment. No task runs before that second step. Recompile
+                # from accepted checkpoints without resetting attempt counters.
+                os.replace(plan_file, directory / "uncommitted-plan.json")
             if plan_file.exists():
+                if not commitment.get("plan_sha256") or sha256_file(plan_file) != commitment["plan_sha256"]:
+                    raise PlanError("The retained execution plan failed its input integrity commitment.")
                 plan = json.loads(plan_file.read_text(encoding="utf-8"))
             elif (directory / "imported-plan.json").exists():
+                if sha256_file(directory / "imported-plan.json") != record.get("imported_plan_sha256"):
+                    raise PlanError("The retained imported plan failed its original SHA-256 integrity commitment.")
                 plan = json.loads((directory / "imported-plan.json").read_text(encoding="utf-8"))
                 # Synthetic/imported plans bind source tables by header set, not private filenames.
                 for task in plan["tasks"]:
                     if task["operation"].get("table_id") == "@synthetic-transactions":
-                        matching = [table for table in inventory["tables"] if set(task["operation"].pop("expected_columns", [])) <= set(table["columns"])]
+                        expected_columns = set(task["operation"].pop("expected_columns", []))
+                        matching = [table for table in inventory["tables"] if expected_columns <= set(table["columns"])]
                         if len(matching) != 1:
                             raise PlanError("The imported plan's table contract is ambiguous.")
                         task["operation"]["table_id"] = matching[0]["id"]
@@ -274,59 +556,80 @@ class Application:
                 self._update(run_id, status="planning")
                 budget_path = directory / "model-budget.json"
                 budget = SharedBudget(directory / "model-budget.sqlite", settings["max_tool_calls"], settings["max_tokens_per_run"])
-                gateway = ProviderGateway(settings, self.store.credentials, budget=budget, on_request=lambda value: atomic_json(budget_path, value))
+                gateway = ProviderGateway({**settings, **privacy}, self.store.credentials, budget=budget, on_request=lambda value: atomic_json(budget_path, value))
                 planner = TemplatePlanner(gateway, directory, lambda data: self._progress(run_id, data), cancel)
                 try:
                     plan = planner.build(template, inventory)
-                except Exception as exc:
+                except (ProviderUnavailable, PlanningPaused):
+                    raise
+                except PlanError as exc:
                     plan = {"version": 1, "template_sha256": template["sha256"], "scope": {}, "cells": [], "tasks": [],
                             "issues": [{"category": "interpretation_unresolved", "reason": str(exc)}]}
                     complete_coverage(plan, template)
                 atomic_json(plan_file, plan)
+            if not commitment.get("plan_sha256"):
+                commitment["plan_sha256"] = sha256_file(plan_file)
+                atomic_json(commitment_path, commitment)
             structural_plan_check(plan, template, inventory)
-            scopes = discover_scopes(plan, inventory)
+            discovery_issues = []
+            scopes = discover_scopes(plan, inventory, discovery_issues)
             self._update(run_id, status="running")
             budget = max(1, settings["max_workers"])
             branch_workers = min(budget, max(1, len(scopes)))
             task_workers = max(1, budget // branch_workers)
-            reports, branch_summaries, all_issues = [], [], copy.deepcopy(plan["issues"])
+            reports, branch_summaries, run_issues = [], [], [*copy.deepcopy(plan["issues"]), *discovery_issues]
             for unsupported in template.get("metadata", {}).get("unsupported", []):
-                all_issues.append({"category": "template_feature_unsupported", "reason": str(unsupported)})
+                run_issues.append({"category": "template_feature_unsupported", "reason": str(unsupported)})
             for sheet in template["sheets"]:
                 for symbolic in sheet.get("symbolic_ranges", []):
-                    all_issues.append({"category": "range_requires_review", "sheet": sheet["name"],
+                    run_issues.append({"category": "range_requires_review", "sheet": sheet["name"],
                                        "reason": "A large workbook reference is represented symbolically and requires explicit supported evaluation: " + str(symbolic)})
             if inventory.get("errors"):
-                all_issues.extend({"category": "source_processing", "reason": str(error)} for error in inventory["errors"])
+                run_issues.extend({"category": "source_processing", "reason": str(error)} for error in inventory["errors"])
             for file in inventory["files"]:
                 if file.get("status") not in {"indexed", "ok", "cached"}:
-                    all_issues.append({"category": "source_processing", "reason": f"{file['path']}: {file.get('status')}: {file.get('error', '')}"})
+                    run_issues.append({"category": "source_processing", "reason": f"{file['path']}: {file.get('status')}: {file.get('error', '')}"})
+            # Immutable during concurrent branch work; sibling outcomes cannot
+            # change another report's filename/status depending on finish order.
+            global_issues = copy.deepcopy(run_issues)
             def branch_run(index, scope):
                 branch_key = json.dumps([scope.get("company"), scope.get("branch")], ensure_ascii=False)
                 name = f"{index+1:03d}-" + safe_name(scope.get("company")) + "-" + safe_name(scope.get("branch") or "All")
                 context = {"inventory": inventory, "scope": scope, "template_path": record["snapshot_path"], "run_dir": str(directory),
-                           "data_dir": str(self.data_dir), "settings": {**settings, "max_workers": task_workers}}
+                           "data_dir": str(self.data_dir), "settings": {**settings, "max_workers": task_workers}, "network_policy": privacy}
                 outcome = run_tasks(self.ledger, run_id, plan, context, execute_task=execute_task, verify_task=verify_task,
                                     branch_key=branch_key, cancel=cancel, emit=lambda data: self._progress(run_id, {**data, "branch": scope.get("branch"), "company": scope.get("company")}))
                 entries, writes, issues, summary = final_accountability(plan, template, outcome)
                 # Partial must be visible from the filename even before reading its ledger.
-                clean = outcome["status"] == "verified" and not issues and not all_issues and summary["required_cells"] > 0
+                clean = outcome["status"] == "verified" and not issues and not global_issues and summary["required_cells"] > 0
                 status = "verified" if clean else "partial"
                 extension = Path(record["snapshot_path"]).suffix.lower()
                 report_path = output / (name + ("-VERIFIED" if clean else "-PARTIAL") + extension)
+                verify_inventory_integrity(inventory)
+                if sha256_file(record["snapshot_path"]) != commitment["template_sha256"] or sha256_file(inventory_file) != commitment["inventory_file_sha256"] or sha256_file(plan_file) != commitment["plan_sha256"]:
+                    raise PlanError("A retained audit input changed before report commit.")
                 structure = write_report(record["snapshot_path"], str(report_path), writes)
                 formatting = [{"sheet": sh["name"], "range": value, "status": "preserved", "reason": "Original row/column formatting preserved by package patching."} for sh in template["sheets"] for value in sh.get("formatted_ranges", [])]
                 atomic_json(output / (name + "-accountability.json"), {"status": status, "scope": scope, "cells": entries, "formatting_ranges": formatting,
                            "issues": issues, "summary": summary, "tasks": outcome, "structure": structure})
-                return {"report": str(report_path), "scope": scope, "summary": summary, "issues": issues,
+                return {"report": str(report_path), "scope": scope, "summary": summary, "issues": issues, "index": index,
                         "status": status, "attempts": outcome["attempts"], "structure": structure}
             with ThreadPoolExecutor(max_workers=branch_workers) as pool:
-                futures = [pool.submit(branch_run, index, scope) for index, scope in enumerate(scopes)]
+                futures = {pool.submit(branch_run, index, scope): (index, scope) for index, scope in enumerate(scopes)}
                 for future in as_completed(futures):
-                    result = future.result()
-                    reports.append(result["report"])
+                    try:
+                        result = future.result()
+                    except Exception as exc:
+                        index, scope = futures[future]
+                        result = {"index": index, "scope": scope, "report": None, "status": "failed", "summary": {}, "attempts": {},
+                                  "issues": [{"category": "branch_processing_failure", "reason": str(exc), "company": scope.get("company"), "branch": scope.get("branch")}]}
+                    if result["report"]:
+                        reports.append(result["report"])
                     branch_summaries.append(result)
-                    all_issues.extend(result["issues"])
+                    # Durable publications survive cancellation of a later branch.
+                    self._update(run_id, reports=sorted(reports), completed_branches=sorted(branch_summaries, key=lambda value: value["index"]))
+            branch_summaries.sort(key=lambda result: result["index"])
+            all_issues = [*global_issues, *(issue for branch in branch_summaries for issue in branch["issues"])]
             summary = {key: sum(branch["summary"].get(key, 0) for branch in branch_summaries) for key in
                        ("accounted_cells", "verified_cells", "unresolved_cells", "preserved_cells", "required_cells", "no_matching_cells")}
             summary["branches"] = len(branch_summaries)
@@ -345,6 +648,11 @@ class Application:
             self._write_summary(output, manifest)
             self._update(run_id, status=status, reports=sorted(reports), summary=summary, issues=all_issues,
                          progress={"message": "Verified audit complete." if status == "verified" else "Run completed with explicit unresolved items.", "completed": len(plan["tasks"]), "total": len(plan["tasks"])})
+            self.emit({"event": "run.completed", "run_id": run_id, "data": self.record(run_id)})
+        except ProviderUnavailable as exc:
+            self._update(run_id, status="cancelled" if cancel.is_set() else "waiting",
+                         issues=[{"category": "planning_waiting", "reason": str(exc)}],
+                         progress={"message": "Planning is paused. Completed checkpoints are retained. " + str(exc)})
             self.emit({"event": "run.completed", "run_id": run_id, "data": self.record(run_id)})
         except Exception as exc:
             self._update(run_id, status="cancelled" if cancel.is_set() else "failed", issues=[{"category": "processing_failure", "reason": str(exc)}], progress={"message": str(exc)})

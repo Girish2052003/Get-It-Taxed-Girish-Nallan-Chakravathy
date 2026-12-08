@@ -13,7 +13,7 @@ from openpyxl.utils.cell import range_boundaries, get_column_letter
 
 from .config import atomic_json
 from .contracts import PlanError, validate_plan
-from .providers import ProviderError
+from .providers import ProviderError, ProviderUnavailable
 from .sources import iter_records
 
 SCOPE_SCHEMA = {"type": "object", "required": ["scope", "issues"], "properties": {
@@ -108,7 +108,8 @@ def canonicalize_tasks(proposal):
             cell["task_id"] = mappings.get(cell["task_id"], cell["task_id"])
 
 
-def structural_plan_check(plan, template, inventory, *, require_coverage=True):
+def structural_plan_check(plan, template, inventory, *, require_coverage=True, coverage_sheets=None):
+    from .execution import validate_task_grounding
     validate_plan(plan)
     if plan["template_sha256"] != template["sha256"]:
         raise PlanError("The plan belongs to a different template snapshot.")
@@ -134,12 +135,17 @@ def structural_plan_check(plan, template, inventory, *, require_coverage=True):
             raise PlanError("Every executable task must cite a template requirement.")
         for reference in task["requirement_refs"]:
             source = original.get((reference["sheet"], reference["cell"]))
-            if not source or str(source.get("value") or source.get("formula") or "") != reference["text"]:
+            actual = source.get("formula") if source and source.get("formula") else source.get("value") if source else None
+            if not source or ("" if actual is None else str(actual)) != reference["text"]:
                 raise PlanError("A task cited a requirement that does not match the actual template.")
         for mapping in operation.get("variables", {}).values():
             source_id = mapping.get("task") if isinstance(mapping, dict) else mapping
             if source_id not in task["depends_on"]:
                 raise PlanError("Every computed variable must have a declared dependency.")
+        try:
+            validate_task_grounding(task, template_cells=original)
+        except ValueError as exc:
+            raise PlanError(str(exc)) from exc
     covered = {(cell["sheet"], cell["cell"]): cell for cell in plan["cells"]}
     for key, cell in covered.items():
         if cell["kind"] in {"output", "formula", "observation"} and cell.get("task_id") not in tasks:
@@ -148,8 +154,18 @@ def structural_plan_check(plan, template, inventory, *, require_coverage=True):
             raise PlanError("Existing formulas must be evaluated or explicitly unresolved.")
         if cell["kind"] == "blank" and original.get(key, {}).get("value") not in (None, ""):
             raise PlanError("A populated cell cannot be classified as intentionally blank.")
-    if require_coverage and set(original) - set(covered):
-        raise PlanError(f"{len(set(original)-set(covered))} template cells were omitted from the plan.")
+    required = {key for key in original if coverage_sheets is None or key[0] in coverage_sheets}
+    if require_coverage and required - set(covered):
+        raise PlanError(f"{len(required-set(covered))} template cells were omitted from the plan.")
+
+
+class PlanningPaused(ProviderUnavailable):
+    """An unavailable/cancelled phase remains resumable, never a completed plan."""
+
+
+def _cancelled(cancel):
+    if cancel is not None and cancel.is_set():
+        raise PlanningPaused("Planning cancelled. Completed checkpoints and remaining attempts are preserved.")
 
 
 class TemplatePlanner:
@@ -167,35 +183,50 @@ class TemplatePlanner:
             raise PlanError("Planning inputs changed during this run. Start a new run.")
         if state.get("accepted"):
             return state["value"]
-        while state["attempts"] < 4:
-            if self.cancel and self.cancel.is_set():
-                raise ProviderError("Planning cancelled.")
-            state["attempts"] += 1
+        while state["attempts"] < 4 or state.get("in_flight"):
+            _cancelled(self.cancel)
+            # A transport interruption resumes the same semantic attempt. The
+            # request/token ledger still counts every actual outbound request.
+            if not state.get("in_flight"):
+                state["attempts"] += 1
+                state["in_flight"] = True
             atomic_json(self.state_path, self.state)
             self.emit({"message": f"Interpreting {identity} (execution {state['attempts']} of at most 4)", "completed": 0, "total": 0})
             try:
                 payload = {"input": data, "previous_failure": state.get("failure"), "attempt": state["attempts"]}
-                proposal = self.gateway.request_json("planner", SECURITY + system, payload, schema)
-                if checker:
-                    checker(proposal)
+                proposal = state.get("proposal")
+                if proposal is None:
+                    proposal = self.gateway.request_json("planner", SECURITY + system, payload, schema)
+                    _cancelled(self.cancel)
+                    if checker:
+                        checker(proposal)
+                    state["proposal"] = proposal
+                    atomic_json(self.state_path, self.state)
                 review = self.gateway.request_json("verifier", SECURITY + "Independently assess the proposal against the original requirements and evidence. "
                      "A valid format or model agreement is not sufficient. Reject invented requirements, skipped outputs, unsupported joins, wrong periods, duplicate rules, company/branch mixing, or threshold changes. "
                      "Report exact discrepancies. Existing static headings must not become data outputs. Return accepted only if the proposal is defensible within the supplied evidence.",
                      {"requirements_and_evidence": data, "proposal": proposal, "contract": system}, REVIEW_SCHEMA)
+                _cancelled(self.cancel)
                 if not review["accepted"] or review["issues"]:
-                    raise ProviderError("Independent semantic review: " + json.dumps(review["issues"], ensure_ascii=False))
-                state.update({"accepted": True, "value": proposal})
+                    raise PlanError("Independent semantic review: " + json.dumps(review["issues"], ensure_ascii=False))
+                state.update({"accepted": True, "value": proposal, "in_flight": False})
                 atomic_json(self.state_path, self.state)
                 return proposal
-            except (ProviderError, PlanError, ConfigurationError, ValueError) as exc:
+            except (ProviderUnavailable, ConfigurationError) as exc:
+                state["waiting_reason"] = str(exc)
+                atomic_json(self.state_path, self.state)
+                raise PlanningPaused(str(exc)) from exc
+            except (ProviderError, PlanError, ValueError) as exc:
                 state["failure"] = str(exc)
+                state["in_flight"] = False
+                state.pop("proposal", None)
                 atomic_json(self.state_path, self.state)
         raise PlanError(f"{identity} remains unresolved after three repairs: {state.get('failure', 'unknown failure')}")
 
     def build(self, template, inventory):
         catalog = catalog_description(inventory)
         populated = [{"sheet": sheet["name"], "cells": [cell for cell in sheet["cells"] if cell.get("value") not in (None, "") or cell.get("formula")]} for sheet in template["sheets"]]
-        scope_result = self._checked_request("audit scope", """Extract scope from the ENTIRE workbook and source schema. Settings can occur anywhere.
+        scope_result = self._checked_request("scope:audit", """Extract scope from the ENTIRE workbook and source schema. Settings can occur anywhere.
 Return scope {company:string|null, aliases:[], branches:[], period_start:ISO|null,period_end:ISO|null,metadata:{}} and issues.
 An empty branches list means discover applicable branches from mapped source fields. Company identity and date intent must be evidence-backed; no inferred financial default.
 If the workbook explicitly asks multiple companies, use scope.companies [{company,aliases,branches,period_start,period_end,metadata}].
@@ -213,15 +244,17 @@ Include exact scope requirement references and branch aliases in metadata. Confl
                     raise PlanError("A worksheet plan may only own targets in its worksheet.")
                 # References to tasks on other sheets are resolved after whole-workbook compilation.
                 combined = {**plan, "cells": proposal["cells"], "tasks": proposal["tasks"], "issues": []}
-                structural_plan_check(combined, {**template, "sheets": [sheet]}, inventory)
+                structural_plan_check(combined, template, inventory, coverage_sheets={sheet["name"]})
             try:
-                partial = self._checked_request(sheet["name"], PLAN_LANGUAGE,
+                partial = self._checked_request("sheet:" + sheet["name"], PLAN_LANGUAGE,
                    {"scope": plan["scope"], "worksheet": sheet, "workbook_overview": overview, "sources": catalog,
                     "existing_task_targets": [{k: t[k] for k in ("id", "sheet", "target")} for t in plan["tasks"]]}, SHEET_SCHEMA, check)
                 plan["cells"].extend(partial["cells"])
                 plan["tasks"].extend(partial["tasks"])
                 plan["issues"].extend(partial["issues"])
-            except (PlanError, ProviderError, ConfigurationError) as exc:
+            except (ProviderUnavailable, ConfigurationError):
+                raise
+            except (PlanError, ProviderError) as exc:
                 plan["issues"].append({"category": "interpretation_unresolved", "sheet": sheet["name"], "reason": str(exc)})
                 plan["cells"].extend({"sheet": sheet["name"], "cell": cell["address"], "kind": "unresolved", "reason": str(exc)} for cell in sheet["cells"])
         attach_formula_dependencies(plan, template)
@@ -233,16 +266,27 @@ def attach_formula_dependencies(plan, template):
     """Translate existing basic Excel formulas; unsupported functions stay explicit."""
     originals = all_cells(template)
     tasks_by_cell = {(task["sheet"], task["target"]): task for task in plan["tasks"]}
+    tasks_by_id = {task["id"]: task for task in plan["tasks"]}
     classified = {(cell["sheet"], cell["cell"]): cell for cell in plan["cells"]}
+    # Ownership is a cell relationship, not merely a task-anchor relationship.
+    for location, entry in classified.items():
+        owner = tasks_by_id.get(entry.get("task_id"))
+        if owner and entry["kind"] in {"output", "formula", "observation"}:
+            previous = tasks_by_cell.get(location)
+            if previous and previous["id"] != owner["id"]:
+                raise PlanError(f"Conflicting output owners at {location[0]}!{location[1]}.")
+            tasks_by_cell[location] = owner
     # Allocate all formula tasks first so forward references and cycles are visible.
     for key, cell in originals.items():
         if not cell.get("formula"):
             continue
         task = tasks_by_cell.get(key)
+        if task is not None and (task["sheet"], task["target"]) != key:
+            raise PlanError(f"A table output would overwrite the existing formula at {key[0]}!{key[1]}.")
         if task is None:
             identity = key[0]+"!"+key[1]
             task = {"id": identity, "sheet": key[0], "target": key[1], "kind": "expression", "depends_on": [], "operation": {"type": "expression"},
-                    "requirement_refs": [{"sheet": key[0], "cell": key[1], "text": str(cell.get("value") or cell["formula"])}]}
+                    "requirement_refs": [{"sheet": key[0], "cell": key[1], "text": cell["formula"]}]}
             plan["tasks"].append(task)
             tasks_by_cell[key] = task
         entry = classified.get(key)
@@ -254,7 +298,7 @@ def attach_formula_dependencies(plan, template):
         task = tasks_by_cell[key]
         raw = cell["formula"]
         formula = raw if raw.startswith("=") else "=" + raw
-        pieces, variables, dependencies = [], {}, set()
+        pieces, variables, dependencies = [], {}, set(task.get("depends_on", []))
         try:
             for token in Tokenizer(formula).items:
                 if token.type == "OPERAND" and token.subtype == "RANGE":
@@ -272,9 +316,24 @@ def attach_formula_dependencies(plan, template):
                         for col in range(c1, c2+1):
                             location = (name, f"{get_column_letter(col)}{row}")
                             upstream = tasks_by_cell.get(location)
+                            if upstream is None:
+                                # A table can grow beyond its anchor. Conservatively
+                                # wait for all possible owners in its column band;
+                                # the actual verified write set selects the operand.
+                                candidates = []
+                                for candidate in plan["tasks"]:
+                                    if candidate["kind"] != "table" or candidate["sheet"] != name:
+                                        continue
+                                    ac, ar, _, _ = range_boundaries(candidate["target"])
+                                    width = len(candidate["operation"].get("columns", []))
+                                    if row >= ar and ac <= col < ac + width:
+                                        candidates.append(candidate)
+                                if len(candidates) > 1:
+                                    raise ValueError(f"Ambiguous potential table ownership at {name}!{location[1]}.")
+                                upstream = candidates[0] if candidates else None
                             if upstream:
                                 variable = "v" + str(len(variables))
-                                variables[variable] = upstream["id"]
+                                variables[variable] = {"task": upstream["id"], "sheet": name, "cell": location[1]}
                                 dependencies.add(upstream["id"])
                                 items.append(variable)
                             else:

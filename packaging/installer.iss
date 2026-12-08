@@ -27,8 +27,9 @@ RestartApplications=no
 Name: desktopicon; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"; Flags: checkedonce
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}\app"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SourceDir}\..\GetItTaxed.Launcher.exe"; DestDir: "{app}"; Flags: ignoreversion
 [Icons]
-Name: "{group}\Get It Taxed"; Filename: "{app}\app\GetItTaxed.Desktop.exe"; WorkingDir: "{app}\app"
-Name: "{autodesktop}\Get It Taxed"; Filename: "{app}\app\GetItTaxed.Desktop.exe"; WorkingDir: "{app}\app"; Tasks: desktopicon
+Name: "{group}\Get It Taxed"; Filename: "{app}\GetItTaxed.Launcher.exe"; WorkingDir: "{app}"; IconFilename: "{app}\app\GetItTaxed.Desktop.exe"
+Name: "{autodesktop}\Get It Taxed"; Filename: "{app}\GetItTaxed.Launcher.exe"; WorkingDir: "{app}"; IconFilename: "{app}\app\GetItTaxed.Desktop.exe"; Tasks: desktopicon
 [Run]
-Filename: "{app}\app\GetItTaxed.Desktop.exe"; Description: "Open Get It Taxed"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\GetItTaxed.Launcher.exe"; Description: "Open Get It Taxed"; Flags: nowait postinstall skipifsilent

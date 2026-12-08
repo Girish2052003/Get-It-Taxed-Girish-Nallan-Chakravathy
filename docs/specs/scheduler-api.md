@@ -14,7 +14,9 @@ Outcome fields are status (verified, partial, cancelled or deadline), results (v
 
 Use `validate_plan(plan)` in `getittaxed.contracts`. It returns None or raises PlanError for malformed data. Graph defects become explicit issues for the affected tasks in run_tasks. Use `Ledger.events(run_id, branch_key=None)` to read public audit events. The branch key defaults to an empty string for single-branch callers. Reusing the same run and branch with a changed plan, template, inventory, scope or execution policy raises LedgerError. Start a fresh run for changed inputs. Recovery consumes previously claimed attempts, clears interrupted workers and reuses only verified receipts from a matching fingerprint.
 
-Settings max_workers, run_timeout_seconds, task_timeout_seconds, max_tool_calls and repair_limit control scheduling. repair_limit accepts 0 through 3. Task timeouts and tool limits can tighten their global ceilings. A new invocation after cancellation or deadline can resume incomplete tasks within the remaining attempt budget. Each invocation gets its configured time window. A per-branch OS lock prevents overlapping scheduler ownership.
+Settings max_workers, run_timeout_seconds, task_timeout_seconds, max_tool_calls and repair_limit control scheduling. repair_limit accepts 0 through 3. Task timeouts and tool limits can tighten their global ceilings. A per-branch OS lock prevents overlapping scheduler ownership.
+
+The standalone scheduler measures its own invocation window. The production `Application` additionally places the entire audit inside a supervised process, including input copying, indexing, model I/O, branch waves and reporting. That outer supervisor persists consumed run time and gives a resumed run only its remaining total time. Restarting or queueing another branch does not reset that application budget. A run with time remaining can resume interrupted tasks within its original attempt and model-reservation budgets; an exhausted run requires a new audit rather than an unlimited resume loop.
 
 ## Verification and arithmetic
 
@@ -35,3 +37,5 @@ A successful semantic review stores an approval digest bound to the task, operat
 Create `SharedBudget(run_directory / "model-budget.sqlite", max_calls, max_tokens)` for the planner gateway. All workers use the same path and limits. Each actual provider request reserves one call and the UTF-8 prompt bytes plus maximum output tokens in a single committed SQLite update. Reservations survive request failure and process death; a resumed run cannot increase the persisted limits. `snapshot()` reports calls and reserved_tokens. These are conservative reservations, not provider-reported usage.
 
 A verified table with a proven empty filtered population and headers disabled may return zero writes. It must carry an empty table value, the explicit no_matching_records outcome, integer matching_records equal to zero, empty selected_rows and independent population reconciliation.
+
+Before workbook publication, the service reconciles this receipt with every explicitly owned output cell. It emits authorized null writes to clear stale values and includes those clears in the independent final formula calculation. An empty receipt cannot certify a previous financial value left visible in the report.

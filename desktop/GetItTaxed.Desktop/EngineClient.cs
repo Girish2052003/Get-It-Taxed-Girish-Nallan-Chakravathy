@@ -44,10 +44,11 @@ internal sealed class EngineClient : IAsyncDisposable
         stderrReader = DrainStderrAsync();
     }
 
-    internal static EngineClient Start()
+    internal static EngineClient Start(string? dataDirectory = null, bool requireBundled = false)
     {
-        var (python, engineDirectory) = LocateEngine();
-        Directory.CreateDirectory(DataDirectory);
+        var (python, engineDirectory) = LocateEngine(requireBundled);
+        dataDirectory = dataDirectory is null ? DataDirectory : Path.GetFullPath(dataDirectory);
+        Directory.CreateDirectory(dataDirectory);
         var startInfo = new ProcessStartInfo(python)
         {
             WorkingDirectory = engineDirectory,
@@ -60,8 +61,7 @@ internal sealed class EngineClient : IAsyncDisposable
             UseShellExecute = false,
             CreateNoWindow = true,
         };
-        startInfo.Environment["PYTHONUTF8"] = "1";
-        foreach (string argument in new[] { "-u", "-m", "getittaxed", "host", "--data-dir", DataDirectory })
+        foreach (string argument in new[] { "-B", "-X", "utf8", "-u", "-m", "getittaxed", "host", "--data-dir", dataDirectory })
         {
             startInfo.ArgumentList.Add(argument);
         }
@@ -76,8 +76,18 @@ internal sealed class EngineClient : IAsyncDisposable
         }
     }
 
-    private static (string Python, string EngineDirectory) LocateEngine()
+    private static (string Python, string EngineDirectory) LocateEngine(bool requireBundled)
     {
+        if (requireBundled)
+        {
+            string directory = Path.Combine(AppContext.BaseDirectory, "engine");
+            string python = Path.Combine(directory, "python.exe");
+            if (!File.Exists(python) || !File.Exists(Path.Combine(directory, "getittaxed", "__main__.py")))
+            {
+                throw new EngineException("engine_missing", "The private engine for this installed version is missing.");
+            }
+            return (python, directory);
+        }
         var directories = new List<string>();
         for (var directory = new DirectoryInfo(AppContext.BaseDirectory);
              directory is not null;

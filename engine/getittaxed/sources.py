@@ -630,3 +630,53 @@ def iter_records(inventory, table_id):
                 }
     finally:
         db.close()
+
+
+def verify_inventory_integrity(inventory):
+    """Check every persisted evidence and index byte before receipt reuse or commit.
+
+    The application separately commits the inventory JSON itself. Original user
+    source files may change after a run begins; the run's retained snapshots may not.
+    Unsupported/text-only files are included because they belong to the inspected
+    population even when no executable table refers to them.
+    """
+    files = inventory.get("files", [])
+    expected_inventory = hashlib.sha256(encoded([
+        [(f["path"], f.get("sha256"), f["status"]) for f in files],
+        inventory.get("errors", []),
+    ]).encode()).hexdigest()
+    if expected_inventory != inventory.get("sha256"):
+        raise ValueError("Evidence inventory identity failed its recorded commitment")
+    by_path, checked = {}, {}
+
+    def verify(path, expected, label):
+        if not path or not expected:
+            raise ValueError(f"{label} is missing its path or recorded hash")
+        location = Path(path)
+        if location.is_symlink() or not location.is_file():
+            raise ValueError(f"{label} is not an available regular evidence file")
+        key = str(location.resolve())
+        if key not in checked:
+            checked[key] = wb.digest_file(location)
+        if checked[key] != expected:
+            raise ValueError(f"{label} failed its recorded SHA-256 integrity check")
+
+    for source in files:
+        if source["path"] in by_path:
+            raise ValueError("Evidence inventory contains duplicate source identities")
+        by_path[source["path"]] = source
+        if source.get("sha256") or source.get("snapshot_path"):
+            verify(source.get("snapshot_path"), source.get("sha256"), f"Source snapshot {source['path']}")
+        elif source.get("status") != "processing_failure":
+            raise ValueError(f"Source {source['path']} has no retained evidence snapshot")
+    table_ids = set()
+    for table in inventory.get("tables", []):
+        source = by_path.get(table.get("path"))
+        if (not source or source.get("sha256") != table.get("sha256")
+                or table.get("id") not in source.get("table_ids", [])
+                or table.get("id") in table_ids):
+            raise ValueError("A source table does not match the retained source inventory")
+        table_ids.add(table["id"])
+        verify(table.get("data_path"), table.get("index_sha256"), f"Source index {table['path']}")
+    if table_ids != {ident for source in files for ident in source.get("table_ids", [])}:
+        raise ValueError("Evidence inventory has missing table identities")

@@ -32,3 +32,9 @@ audit.start returns {run_id}; events progress {message,completed,total}, run.com
 ## Settings (version 1)
 {version:1,network_mode:offline|local|online,allow_remote_ai:false,max_workers:4,task_timeout_seconds:120,run_timeout_seconds:7200,max_tool_calls:100,max_tokens_per_run:1000000,profiles:[{id,name,protocol:openai_chat|openai_responses|anthropic|gemini|ollama,base_url,model,api_key?:input-only,has_api_key?:bool,reasoning_effort?:string,thinking_budget?:int,max_output_tokens:8192,temperature?:number,timeout_seconds:120,capabilities:{reasoning_efforts:[],structured_output:false,vision:false},extra_body:{}}],roles:{planner:profile_id,verifier:profile_id,repair:profile_id},updates:{manifest_url:'',trusted_public_key:'',auto_check:false}}
 Credentials are removed from settings output and saved via DPAPI separate store. User controls advanced fields; unrecognized protocol unsupported. No remote AI unless configured and authorized.
+
+## Provider availability and Chat completion limits
+
+`ProviderUnavailable` represents a transport, endpoint or configuration condition in which no usable semantic proposal arrived. Planning checkpoints preserve the in-flight attempt and any already checked proposal; resume continues that phase. Every actual outbound request still reserves from the durable call/token budget. Invalid model JSON, an invalid schema, an incorrect interpretation or failed evidence verification are semantic failures, distinct from provider unavailability.
+
+An OpenAI-compatible Chat profile may select `token_limit_parameter: "max_completion_tokens"` or `"max_tokens"`. The gateway sends exactly that field with the profile's `max_output_tokens` limit. It rejects attempts to override either token limit through arbitrary request fields. Other protocols use their own defined output-limit field. No provider or model fallback is implicit.

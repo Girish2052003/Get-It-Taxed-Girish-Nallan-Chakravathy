@@ -51,10 +51,10 @@ jobs:
       - name: Save tested deployment
         uses: actions/upload-artifact@v4
         with:
-          name: GetItTaxed-0.1.0-Windows-x64
+          name: GetItTaxed-Windows-x64
           path: |
-            artifacts/GetItTaxed-0.1.0-Setup.exe
-            artifacts/GetItTaxed-0.1.0-Windows-x64.zip
+            artifacts/GetItTaxed-*-Setup.exe
+            artifacts/GetItTaxed-*-Windows-x64.zip
             artifacts/bundled-demo-log.jsonl
           retention-days: 30
       - name: Save build evidence
@@ -64,5 +64,36 @@ jobs:
           name: Windows-validation-evidence
           path: |
             artifacts/windows-demo/**/run-manifest.json
+            artifacts/installed-demo/**/run-manifest.json
             artifacts/bundled-demo-log.jsonl
+            artifacts/update-validation.json
           if-no-files-found: ignore
+  release:
+    needs: [engine, windows]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: GetItTaxed-Windows-x64
+          path: release-files
+      - name: Publish the tested version once
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_COMMIT: ${{ github.sha }}
+        run: |
+          version=$(PYTHONPATH=engine python -c 'from getittaxed import __version__; print(__version__)')
+          tag="v$version"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag already exists; published binaries are immutable."
+            exit 0
+          fi
+          cp docs/FIRST-START.md release-files/FIRST-START.md
+          cp docs/RELEASE-VALIDATION.md release-files/RELEASE-VALIDATION.md
+          cd release-files
+          sha256sum GetItTaxed-*-Setup.exe GetItTaxed-*-Windows-x64.zip > SHA256SUMS.txt
+          gh release create "$tag" --target "$RELEASE_COMMIT" --title "Get It Taxed $version" --notes-file ../docs/RELEASE-NOTES.md GetItTaxed-*-Setup.exe GetItTaxed-*-Windows-x64.zip FIRST-START.md RELEASE-VALIDATION.md SHA256SUMS.txt

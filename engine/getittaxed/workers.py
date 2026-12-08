@@ -39,6 +39,8 @@ _QUERY = {
     "group_by",
     "deduplicate",
     "rounding",
+    "constants",
+    "constant_refs",
 }
 _KEYS = {
     "aggregate": _QUERY | {"aggregate", "field", "heading"},
@@ -163,7 +165,7 @@ def _check_effective(original, operation, context, template):
         for projection in operation.get("columns", []):
             if projection.get("expression"):
                 _require(
-                    _fields_in(projection["expression"]) <= fields,
+                    _fields_in(projection["expression"]) <= fields | set(operation.get("constants", {})),
                     "Unknown field in a projection.",
                 )
         scope = context["scope"]
@@ -282,7 +284,7 @@ def execute_task(task, context):
         )
         budget = _AttemptBudget(context)
         gateway = ProviderGateway(
-            _config(context),
+            {**_config(context), **context.get("network_policy", {})},
             CredentialStore(Path(context["data_dir"]) / "credentials.dpapi"),
             budget=budget,
         )

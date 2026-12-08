@@ -173,7 +173,10 @@ class ProviderGateway:
         strict = profile.get("capabilities", {}).get("structured_output", False)
         if protocol == "openai_chat":
             url = base + "/chat/completions"
-            body = {"model": profile["model"], "messages": messages, "max_completion_tokens": limit, "stream": False}
+            limit_field = profile.get("token_limit_parameter", "max_completion_tokens")
+            if limit_field not in {"max_completion_tokens", "max_tokens"}:
+                raise ProviderError("Choose a supported Chat Completions output limit field.")
+            body = {"model": profile["model"], "messages": messages, limit_field: limit, "stream": False}
             if strict:
                 body["response_format"] = {"type": "json_schema", "json_schema": {"name": name, "strict": False, "schema": schema}}
         elif protocol == "openai_responses":

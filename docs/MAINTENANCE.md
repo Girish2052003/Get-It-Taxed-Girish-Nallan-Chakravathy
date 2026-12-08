@@ -31,3 +31,25 @@ Use the application's opt-in diagnostics export. It intentionally excludes sourc
 ## Windows publisher identity
 
 Ed25519 update authenticity and a Windows-trusted Authenticode certificate serve different purposes. The current build pipeline does not have a CA-issued code-signing certificate. Add protected certificate-based signing in the publisher's secure build environment before claiming a Windows-verified publisher. Do not instruct users to disable security software.
+
+## First publisher handoff
+
+The separate `GetItTaxed-Publisher-Key-Backup.zip` is for Girish only. Keep it private and keep an offline backup. It contains the private key matching the public key bundled in this first release. It must not be sent with Anna's installer, committed, or uploaded as a public release asset.
+
+The repository's main-branch release workflow waits for both engine tests and native Windows packaging checks, then publishes each version once. It does not replace already published binary assets. Increment `engine/getittaxed/__init__.py` for a new release; the Windows build takes its version from that file and rejects a conflicting explicit version.
+
+After downloading and unpacking the tested portable release, use the publisher-only signing tool:
+
+```powershell
+python scripts/sign_release.py C:\Releases\GetItTaxed `
+  --key-file D:\Private\get-it-taxed-release-key.pem `
+  --output C:\Releases\GetItTaxed-0.2.0.gitu `
+  --download-url https://your-publisher-host/GetItTaxed-0.2.0.gitu `
+  --feed C:\Releases\stable.json
+```
+
+The example URL is a placeholder for a host you control. Publish the exact package at that URL and publish `stable.json`; set the feed's actual HTTPS address in the application. The signer checks the build manifest, the embedded public key and every application byte before signing. It prints only package metadata and hashes. The private key never goes into the generated package or feed. Validate the downloaded package before announcing it.
+
+An ordinary signed application update replaces the `app` directory. The small startup/recovery launcher lives outside that directory. A launcher protocol upgrade requires a tested new installer, which is an intentional compatibility boundary. Windows-native update regression checks exercise healthy activation, rollback, broken engine startup, changed staged files and recovery after interrupted directory moves.
+
+Version 0.1.0 does not ship a configured public update feed. Signed offline package import works immediately; online update distribution becomes available when the publisher supplies a signed feed and hosts its corresponding update packages. This is separate from the public installer/portable download release.

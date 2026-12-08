@@ -201,27 +201,23 @@ public partial class MainWindow
             RenderUpdateResponse(response);
             return;
         }
-        string script = response.Text("activation_script");
+        string launcher = response.Text("activation_executable");
         var appDirectory = new DirectoryInfo(AppContext.BaseDirectory);
         string? installDirectory = appDirectory.Parent?.FullName;
-        if (!string.Equals(appDirectory.Name, "app", StringComparison.OrdinalIgnoreCase) || installDirectory is null || script.Length == 0 ||
-            !string.Equals(Path.GetFullPath(script), Path.Combine(installDirectory, "activate-update.ps1"),
-                StringComparison.OrdinalIgnoreCase) || !File.Exists(script))
+        if (!string.Equals(appDirectory.Name, "app", StringComparison.OrdinalIgnoreCase) || installDirectory is null || launcher.Length == 0 ||
+            !string.Equals(Path.GetFullPath(launcher), Path.Combine(installDirectory, "GetItTaxed.Launcher.exe"),
+                StringComparison.OrdinalIgnoreCase) || !File.Exists(launcher))
         {
             throw new EngineException("update_activation", "The engine did not provide a valid installed update activator.");
         }
 
-        string powershell = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
-        var activation = new ProcessStartInfo(powershell)
+        var activation = new ProcessStartInfo(launcher)
         {
             WorkingDirectory = installDirectory,
             UseShellExecute = false,
             CreateNoWindow = true,
         };
-        foreach (string argument in new[] { "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script })
-        {
-            activation.ArgumentList.Add(argument);
-        }
+        activation.ArgumentList.Add("--activate");
         await StopEngineAsync();
         try
         {

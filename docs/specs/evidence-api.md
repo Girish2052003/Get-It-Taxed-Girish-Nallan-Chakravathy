@@ -10,6 +10,8 @@ All locations in workbooks are one-based. Addresses use Excel A1 notation. All f
 
 Each table descriptor includes an ID derived from relative source path, source hash, and table ordinal. `data_path`, `index_sha256`, and `table_no` locate the read-only indexed records. A rename or content change gives a new ID. Source and database hashes are checked during query verification. The local run directory, snapshots and inventory must remain under the user's access control.
 
+`sources.verify_inventory_integrity(inventory)` rehashes every retained source snapshot and every distinct DuckDB index, checks source/table membership and the recorded inventory identity, and raises `ValueError` on mismatch or disappearance. The service calls it before receipt reuse and final publication and separately commits the complete inventory, plan and template metadata. It checks the run's retained inputs; a later change to the user's original source folder does not alter an already captured run.
+
 `sources.iter_records(inventory, table_id)` streams indexed records with `row`, `values` and `evidence`. Provenance includes the relative source path, SHA-256, sheet/table collection name where applicable, and original row. `metadata.column_positions` and `header_row` map headings to native spreadsheet coordinates. CSV provenance includes the end line of a quoted multiline record. An extracted document row carries its page, paragraph or line number.
 
 | Format | Population and limits |
@@ -35,11 +37,17 @@ Each table descriptor includes an ID derived from relative source path, source h
 
 Query evidence records source and table identity, column positions, the exact operation, active scope, selected source row numbers, excluded rows by predicate or deduplication, and population counts. Verification performs a separate column-by-column selection pass, reconciles the complete population, independently constructs output cell geometry and projections, and checks aggregates using scaled-integer arithmetic and an independent decimal evaluator. A valid arithmetic check cannot establish that a natural-language instruction was interpreted correctly.
 
+`execution.validate_task_grounding(task, context=None, *, template_cells=None)` checks numeric literals in generated expressions, projection expressions and numeric predicates against actual cited template instructions or exact numeric constant references. Requirement text must equal the snapshot cell. The expression parser checks every arm of a conditional, and generated expression bindings must all be used. Western and Indian grouping commas retain the entire cited number, and signed literals retain their sign. An arbitrary literal such as `999` cannot become a verified amount merely because two arithmetic routines agree. Table constants cannot replace source-field names. The planner, execution pass, independent verification and repair path share this origin check; semantic correspondence between a correctly cited instruction and an operation is an additional review obligation.
+
+`execution.final_formula_issues(template_path, results, tasks)` independently recalculates accepted formula caches using the complete final write population, without trusting the planner's dependency list. It returns per-task `final_formula_mismatch` issues with `sheet`, `cell` and `reason`. This catches a table changing a non-anchor operand after a formula was checked against an old template placeholder. The service withholds affected tasks and their descendants.
+
 ## Report commit
 
 `workbooks.write_report(template_path, output_path, writes, annotations=None)` snapshots the original, patches only worksheets receiving writes, validates the OOXML package and atomically replaces the requested output. All other ZIP part contents are copied unchanged. The caller authorizes output cells against the reviewed plan and performs run-level coverage checks. The patcher independently rejects out-of-grid addresses, multiple writes to a cell, non-anchor merged cells, array/shared formula ranges, and scalar replacements for existing formulas. An optional annotation `{sheet, cell, text}` writes to an explicitly designated empty cell.
 
 Value writes default to text for strings. `value_type: decimal` writes a numeric Excel value. Formula writes can carry `cached_value` and `value_type` of `decimal`, `boolean`, or `text`. An `excel_precision` entry reports each numeric value exceeding Excel's 15 significant decimal digits. The receipt preserves its exact spelling. Output filenames must have the appropriate extension for the input workbook's OOXML content type.
+
+An explicit `kind: value, value: null` clears a cell's contents while preserving its style. The service may use this only for an owned table output with a verified population receipt, including stale rows after a shorter or empty selection. It may not erase unowned template content or an existing formula. `workbooks.precision_issues(writes)` exposes numeric representation limits before the service chooses its publication status; a correct exact receipt alone does not certify Excel's reopened value.
 
 ## Operational limits
 

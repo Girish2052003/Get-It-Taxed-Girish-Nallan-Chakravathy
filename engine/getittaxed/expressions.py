@@ -341,3 +341,32 @@ def evaluate(expression, variables, *, rounding=None):
 def evaluate_independent(expression, variables, *, rounding=None):
     """Recalculate with independent rational arithmetic and a shared validated grammar."""
     return _evaluate(expression, variables, rounding, True)
+
+
+def inspect_expression(expression):
+    """Return every referenced binding and literal, including unexecuted IF arms.
+
+    Provenance validation must use the evaluation grammar rather than a loose regex:
+    a number in a quoted field identifier is not an amount, and an unchosen branch
+    still belongs to the proposed operation.
+    """
+    parser = _Parser(expression)
+    pending = [parser.parse()]
+    if parser.items[parser.index][0] != "end":
+        raise ExpressionError("Unexpected trailing tokens")
+    variables, numbers, strings = set(), [], []
+    while pending:
+        node = pending.pop()
+        if node[0] == "variable":
+            variables.add(node[1])
+        elif node[0] == "number":
+            numbers.append(node[1])
+        elif node[0] == "string":
+            strings.append(node[1])
+        elif node[0] == "unary" and node[2][0] == "number":
+            numbers.append(("-" if node[1] == "-" else "") + node[2][1])
+        elif node[0] in ("unary", "binary"):
+            pending.extend(node[2:])
+        elif node[0] == "call":
+            pending.extend(node[2])
+    return {"variables": variables, "numbers": numbers, "strings": strings}

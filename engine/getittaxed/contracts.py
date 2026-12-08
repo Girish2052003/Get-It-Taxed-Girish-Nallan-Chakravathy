@@ -85,6 +85,13 @@ def valid_result(result):
 
 
 def _validate_operation(op, kind, deps, ident):
+    constants = op.get("constants", {})
+    refs = op.get("constant_refs", [])
+    require(isinstance(constants, dict) and all(named(k) and type(v) in (str, int) for k, v in constants.items()),
+            f"Invalid constant bindings for {ident}")
+    require(isinstance(refs, list) and all(isinstance(r, dict) and named(r.get("name")) and named(r.get("sheet"))
+            and address(r.get("cell")) and type(r.get("value")) in (str, int) for r in refs),
+            f"Invalid constant references for {ident}")
     if "rounding" in op and op["rounding"] is not None:
         rule = op["rounding"]
         require(isinstance(rule, dict) and type(rule.get("places")) is int and abs(rule["places"]) <= 100

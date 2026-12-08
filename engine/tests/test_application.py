@@ -21,7 +21,7 @@ from getittaxed.demo import create_demo
 from getittaxed.planning import complete_coverage, structural_plan_check
 from getittaxed.providers import Budget, ProviderError, ProviderGateway
 from getittaxed.service import Application
-from getittaxed.updates import UpdateError, UpdateManager, canonical
+from getittaxed.updates import REQUIRED_RELEASE_FILES, UpdateError, UpdateManager, canonical
 from getittaxed.workbooks import inspect_template
 
 
@@ -112,6 +112,25 @@ class ProviderTests(unittest.TestCase):
             gateway.test({**profile(), "base_url": "https://cloud.example/v1"})
         self.assertEqual(calls, [])
 
+    def test_explicit_blank_key_does_not_restore_saved_key(self):
+        class Credentials:
+            def get(self, identity):
+                return "saved-test-key"
+
+        calls = []
+        def transport(request):
+            calls.append(dict(request.headers))
+            if request.method == "GET":
+                return httpx.Response(200, json={"data": []})
+            return httpx.Response(200, json={"choices": [{"message": {"content": '{"ok":true}'}}]})
+
+        gateway = ProviderGateway(DEFAULTS, credentials=Credentials(), transport=httpx.MockTransport(transport))
+        gateway.test({**profile(), "api_key": ""})
+        gateway.list_models({**profile(), "api_key": ""})
+        self.assertTrue(all("authorization" not in headers for headers in calls))
+        gateway.test(profile())
+        self.assertEqual(calls[-1]["authorization"], "Bearer saved-test-key")
+
 
 class UpdateTests(unittest.TestCase):
     def setUp(self):
@@ -124,7 +143,7 @@ class UpdateTests(unittest.TestCase):
 
     def make_package(self, name="package.gitu", tamper=False, extra=None):
         data = b"synthetic-executable-for-signature-test"
-        files = {"app/GetItTaxed.Desktop.exe": hashlib.sha256(data).hexdigest()}
+        files = {name: hashlib.sha256(data).hexdigest() for name in REQUIRED_RELEASE_FILES}
         if extra: files[extra] = hashlib.sha256(data).hexdigest()
         manifest = {"version": "0.2.0", "platform": "win-x64", "min_engine_version": "0.1.0", "files": files}
         signature = base64.b64encode(self.key.sign(canonical(manifest))).decode()
@@ -143,11 +162,17 @@ class UpdateTests(unittest.TestCase):
         active = UpdateManager(self.root, self.settings, active=lambda: True, install_root=self.root)
         with self.assertRaises(UpdateError): active.install(self.make_package())
         (self.root / "installation" / "app").mkdir(parents=True)
-        (self.root / "installation" / "app" / "GetItTaxed.Desktop.exe").write_bytes(b"old")
+        (self.root / "installation" / "GetItTaxed.Launcher.exe").write_bytes(b"launcher")
+        for name in REQUIRED_RELEASE_FILES:
+            path = self.root / "installation" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"old")
         staged = manager.install(self.make_package())
         self.assertTrue(staged["restart_required"])
         self.assertEqual((self.root / "installation" / "app" / "GetItTaxed.Desktop.exe").read_bytes(), b"old")
-        self.assertTrue(Path(staged["activation_script"]).is_file())
+        self.assertTrue(Path(staged["activation_executable"]).is_file())
+        journal = json.loads((self.root / "installation" / "update-transaction.json").read_text())
+        self.assertEqual(journal["state"], "prepared")
 
     def test_different_signer_and_no_feed(self):
         wrong = Ed25519PrivateKey.generate().public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)

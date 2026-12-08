@@ -27,7 +27,7 @@ public partial class MainWindow
         status is "queued" or "indexing" or "planning" or "running";
 
     private static bool CanResumeStatus(string status) =>
-        status is "cancelled" or "interrupted" or "failed" or "partial";
+        status is "cancelled" or "interrupted" or "failed" or "partial" or "waiting";
 
     private bool TrackedAuditActive => IsActiveStatus(activeRun.Text("status")) || IsActiveStatus(historyRun.Text("status"));
 
@@ -329,6 +329,7 @@ public partial class MainWindow
                 "partial" => "The audit recorded unresolved items. Open run history for details.",
                 "cancelled" => "The audit was cancelled. Use Resume audit to continue from its saved checkpoints.",
                 "interrupted" => "The audit was interrupted. Use Resume audit to continue from its saved checkpoints.",
+                "waiting" => "The audit saved its progress while a model or connection was unavailable. Check its issue details, then use Resume audit.",
                 "failed" => "The audit could not finish. Open run history for details.",
                 _ => "Waiting for progress from the audit engine.",
             };

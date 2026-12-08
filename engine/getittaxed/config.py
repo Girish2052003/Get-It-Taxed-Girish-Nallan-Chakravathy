@@ -148,6 +148,8 @@ class SettingsStore:
             ids.add(identity)
             if profile.get("protocol") not in PROTOCOLS:
                 raise ConfigurationError("This API protocol is not installed. Choose a compatible protocol.")
+            if profile.get("token_limit_parameter", "max_completion_tokens") not in {"max_completion_tokens", "max_tokens"}:
+                raise ConfigurationError("Choose max_completion_tokens or max_tokens for the Chat Completions output limit field.")
             if not profile.get("model") or not profile.get("base_url"):
                 raise ConfigurationError("Each profile needs an endpoint and model identifier.")
             url = urlparse(profile["base_url"])

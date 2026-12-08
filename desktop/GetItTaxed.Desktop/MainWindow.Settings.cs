@@ -22,6 +22,7 @@ public partial class MainWindow
         internal string Endpoint { get; set; } = "";
         internal string Model { get; set; } = "";
         internal string Tokens { get; set; } = "8192";
+        internal string TokenField { get; set; } = "max_completion_tokens";
         internal string Timeout { get; set; } = "120";
         internal string Efforts { get; set; } = "";
         internal string Effort { get; set; } = "";
@@ -50,6 +51,7 @@ public partial class MainWindow
                 Endpoint = original.Text("base_url"),
                 Model = original.Text("model"),
                 Tokens = original.NumberText("max_output_tokens", "8192"),
+                TokenField = original.Text("token_limit_parameter", "max_completion_tokens"),
                 Timeout = original.NumberText("timeout_seconds", "120"),
                 Efforts = string.Join(", ", (capabilities as JsonObject)?["reasoning_efforts"].Entries()
                     .Select(entry => entry.TextValue()).Where(value => value.Length > 0) ?? []),
@@ -95,6 +97,11 @@ public partial class MainWindow
     private void InitializeSettings()
     {
         ProfileProtocol.ItemsSource = Protocols;
+        ProfileTokenField.ItemsSource = new Choice[]
+        {
+            new("max_completion_tokens", "max_completion_tokens"),
+            new("max_tokens", "max_tokens"),
+        };
         NetworkMode.ItemsSource = NetworkModes;
         SupportsThinking.Checked += CapabilitySelection_Changed;
         SupportsThinking.Unchecked += CapabilitySelection_Changed;
@@ -266,6 +273,7 @@ public partial class MainWindow
         profile.Endpoint = ProfileEndpoint.Text;
         profile.Model = ProfileModel.Text;
         profile.Tokens = ProfileTokens.Text;
+        profile.TokenField = ChoiceId(ProfileTokenField);
         profile.Timeout = ProfileTimeout.Text;
         profile.Efforts = SupportedEfforts.Text;
         profile.Effort = ChoiceId(ProfileEffort);
@@ -304,6 +312,7 @@ public partial class MainWindow
                 ProfileModel.ItemsSource = draft.Models;
                 ProfileModel.Text = draft.Model;
                 ProfileTokens.Text = draft.Tokens;
+                ProfileTokenField.SelectedValue = draft.TokenField;
                 ProfileTimeout.Text = draft.Timeout;
                 SupportedEfforts.Text = draft.Efforts;
                 RebuildEffortChoices(draft.Effort);
@@ -340,7 +349,7 @@ public partial class MainWindow
     private void RefreshCapabilityInputs()
     {
         if (EndpointHint is null || SupportsThinking is null || ProfileThinking is null
-            || ProfileTemperature is null || SupportsTemperature is null)
+            || ProfileTemperature is null || SupportsTemperature is null || ProfileTokenField is null)
         {
             return;
         }
@@ -355,6 +364,7 @@ public partial class MainWindow
         SupportsThinking.IsEnabled = HasThinkingBudget(protocol);
         ProfileThinking.IsEnabled = SupportsThinking.IsEnabled && SupportsThinking.IsChecked is true;
         ProfileTemperature.IsEnabled = SupportsTemperature.IsChecked is true;
+        ProfileTokenField.IsEnabled = protocol == "openai_chat";
     }
 
     private static bool HasThinkingBudget(string protocol) => protocol is "anthropic" or "gemini";
@@ -481,6 +491,8 @@ public partial class MainWindow
         }
         value["model"] = model;
         value["max_output_tokens"] = ReadInteger(profile.Tokens, $"{description} output token limit");
+        if (profile.Protocol == "openai_chat") value["token_limit_parameter"] = profile.TokenField;
+        else value.Remove("token_limit_parameter");
         value.Remove("reasoning_effort");
         value.Remove("thinking_budget");
         value.Remove("temperature");
