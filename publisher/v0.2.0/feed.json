@@ -1,0 +1,9 @@
+{
+  "release": {
+    "version": "0.2.0",
+    "sha256": "ca2ef4f90a8cd3c9643b88f37a482ac2f67c7eb14de6765b38b1983b4553c3df",
+    "download_url": "https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.2.0/GetItTaxed-0.2.0.gitu",
+    "release_notes": "Get It Taxed corrective release: source population reconciliation, independent requirement inventory, grouped output, calendar and formula support, bounded publication repair and signed online updates. See the acceptance evidence for validated scope."
+  },
+  "signature": "wBYm6yz9WiMX5fNB5HLTfioG+b3czX74//z2V8OxKcaq/gVt7XnmJhUcIE4snkr3rcXYPWnofAG+9WFcpdumAg=="
+}
