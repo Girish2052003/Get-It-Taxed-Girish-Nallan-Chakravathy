@@ -37,7 +37,7 @@ public partial class MainWindow
 
     private void RefreshAuditAvailability()
     {
-        bool enabled = ready && !closing;
+        bool enabled = ready && !closing && !memoryBusy;
         StartAuditButton.IsEnabled = enabled && !startingRun && !TrackedAuditActive;
         StartDemoButton.IsEnabled = enabled && !startingRun && !TrackedAuditActive;
         bool modelSampleReady = HasSavedAuditRoles();

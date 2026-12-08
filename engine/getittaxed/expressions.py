@@ -6,6 +6,7 @@ from math import gcd
 import re
 
 from . import formula_functions as fx
+from . import formula_extended as extended
 from . import calendar_math
 
 
@@ -19,11 +20,12 @@ _TOKEN = re.compile(
     r"(?P<space>\s+)|(?P<number>" + _NUM + r")|"
     r"(?P<field>\[[^\[\]\r\n]+\])|(?P<string>\"(?:[^\"]|\"\")*\")|"
     r"(?P<excel>(?:'(?:[^']|'')+'|[A-Za-z_][A-Za-z0-9_.]*)!\$?[A-Za-z]{1,3}\$?[1-9][0-9]*)|"
-    r"(?P<name>\$?[A-Za-z_][A-Za-z0-9_.$]*)|(?P<op><=|>=|<>|!=|==|[()+*/^&=<>,-])"
+    r"(?P<name>\$?[A-Za-z_][A-Za-z0-9_.$]*)|(?P<op><=|>=|<>|!=|==|[()+*/^&=<>,%\-])"
 )
 _BP = {"=": 10, "==": 10, "!=": 10, "<>": 10, "<": 10, ">": 10, "<=": 10, ">=": 10,
        "&": 15, "+": 20, "-": 20, "*": 30, "/": 30, "^": 50}
-_FUNCTIONS = fx.EXTRA | {"ABS", "ROUND", "IF"}
+_FUNCTIONS = fx.EXTRA | extended.FUNCTIONS | {"ABS", "ROUND", "IF"}
+fx.RANGE_FUNCTIONS.update(extended.RANGE_FUNCTIONS)
 _MODES = {"half_even", "half_up", "down"}
 _MAX_BITS = 4096
 
@@ -101,6 +103,12 @@ class _Parser:
             raise ExpressionError("Expected a value, variable or parenthesized expression")
         while True:
             op = self.items[self.index][1]
+            if op == "%" and self.excel:
+                if 70 < minimum:
+                    return left
+                self.take()
+                left = ("unary", "%", left)
+                continue
             power = _BP.get(op, -1)
             if power < minimum:
                 return left
@@ -238,6 +246,10 @@ class _Evaluator:
                 raise ExpressionError("Expected a bounded rectangular formula range")
             return fx.Area(tuple(tuple(self.bind(v) for v in row) for row in rows))
         if isinstance(value, fx.Scalar):
+            if value.kind == "blank" and value.value is None:
+                return fx.BLANK
+            if value.kind == "e" and value.value in {"#N/A", "#VALUE!", "#REF!", "#DIV/0!", "#NUM!", "#NAME?", "#NULL!"}:
+                raise fx.FormulaError(value.value, "Verified workbook error " + value.value)
             if value.kind in ("s", "str", "inlineStr", "text") and isinstance(value.value, str):
                 return value.value
             if value.kind in ("b", "boolean") and isinstance(value.value, bool):
@@ -260,11 +272,14 @@ class _Evaluator:
         return _Ratio.make(a, b) if self.independent else Fraction(a, b)
 
     def arithmetic(self, op, left, right):
+        if self.excel:
+            left = self.number(0) if isinstance(left, fx.Blank) else left
+            right = self.number(0) if isinstance(right, fx.Blank) else right
         self.numbers([left, right])
         if op == "^" and (right.denominator != 1 or abs(right.numerator) > 100):
             raise ExpressionError("Exponent must be an integer between -100 and 100")
         if (op == "/" and right.numerator == 0) or (op == "^" and left.numerator == 0 and right.numerator < 0):
-            raise ExpressionError("Division by zero")
+            raise fx.FormulaError("#DIV/0!", "Division by zero")
         if self.independent:
             return left.arithmetic(op, right)
         if op == "+":
@@ -315,6 +330,8 @@ class _Evaluator:
         if kind == "unary":
             number = child(node[2])
             self.numbers([number])
+            if value == '%':
+                return self.arithmetic('/', number, self.number(100))
             return number if value == "+" else self.arithmetic("-", self.number(0), number)
         if kind == "binary":
             a, b = child(node[2]), child(node[3])
@@ -333,10 +350,16 @@ class _Evaluator:
             if type(cond) is not bool:
                 raise ExpressionError("IF condition must be Boolean")
             return child(args[1] if cond else args[2])
+        if value in extended.LAZY:
+            return extended.lazy(self, value, args, child)
         values = [child(n) for n in args]
+        if value in extended.FUNCTIONS:
+            return _bounded_text(extended.apply(self, value, values))
         if value in fx.EXTRA:
             try:
                 return _bounded_text(fx.apply(self, value, values))
+            except fx.FormulaError:
+                raise
             except (ValueError, OverflowError) as exc:
                 raise ExpressionError(str(exc)) from exc
         self.numbers(values)
@@ -363,7 +386,12 @@ def _evaluate(expression, variables, rounding, independent, date_system):
     tree = parser.parse()
     if parser.items[parser.index][0] != "end":
         raise ExpressionError("Unexpected trailing tokens")
-    result = _Evaluator(variables, independent, date_system, parser.excel).visit(tree)
+    try:
+        result = _Evaluator(variables, independent, date_system, parser.excel).visit(tree)
+    except fx.FormulaError as exc:
+        raise ExpressionError(exc.code + ': ' + str(exc)) from exc
+    if isinstance(result, fx.Blank) and parser.excel:
+        return Decimal(0)
     if isinstance(result, fx.Area):
         raise ExpressionError("A rectangular result needs explicit scalar selection")
     if isinstance(result, (Fraction, _Ratio)):

@@ -15,11 +15,25 @@ New-Item -ItemType Directory -Force $out,$app,$engine | Out-Null
 $launcher = Join-Path $out 'package/GetItTaxed.Launcher.exe'
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 if (-not (Test-Path $compiler)) { throw 'The Windows startup compiler is unavailable on the build machine.' }
-& $compiler /nologo /target:winexe /platform:x64 /optimize+ /reference:System.Web.Extensions.dll /reference:System.Windows.Forms.dll "/out:$launcher" (Join-Path $PSScriptRoot 'Launcher.cs')
+$launcherIdentity = Join-Path $out 'Launcher.Version.cs'
+@"
+[assembly:System.Reflection.AssemblyTitle("Get It Taxed Launcher")]
+[assembly:System.Reflection.AssemblyProduct("Get It Taxed")]
+[assembly:System.Reflection.AssemblyVersion("$Version.0")]
+[assembly:System.Reflection.AssemblyFileVersion("$Version.0")]
+[assembly:System.Reflection.AssemblyInformationalVersion("$Version")]
+"@ | Set-Content -Encoding UTF8 $launcherIdentity
+& $compiler /nologo /target:winexe /platform:x64 /optimize+ /reference:System.Web.Extensions.dll /reference:System.Windows.Forms.dll "/out:$launcher" (Join-Path $PSScriptRoot 'Launcher.cs') $launcherIdentity
 if ($LASTEXITCODE -ne 0) { throw 'Stable Windows launcher compilation failed' }
 
 dotnet publish (Join-Path $root 'desktop/GetItTaxed.Desktop/GetItTaxed.Desktop.csproj') -c Release -r win-x64 --self-contained true -o $app -p:Version=$Version
 if ($LASTEXITCODE -ne 0) { throw 'Desktop publish failed' }
+foreach ($binary in @($launcher, (Join-Path $app 'GetItTaxed.Desktop.exe'))) {
+    $identity = (Get-Item $binary).VersionInfo
+    if ($identity.FileVersion -ne "$Version.0" -or $identity.ProductName -ne 'Get It Taxed') {
+        throw "Published executable identity differs from release $Version."
+    }
+}
 & (Join-Path $PSScriptRoot 'sign-authenticode.ps1') -Files @($launcher, (Join-Path $app 'GetItTaxed.Desktop.exe'))
 
 $pythonZip = Join-Path $out 'python-3.12.10-embed-amd64.zip'

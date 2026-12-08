@@ -2,7 +2,7 @@
 
 ## Install once
 
-On Windows x64, open `GetItTaxed-0.2.0-Setup.exe` and follow the installer. It installs for your Windows account and creates a Get It Taxed shortcut. Python and the .NET runtime are already included. You do not need a terminal, a development environment, or a separately installed Excel application for the supported calculations.
+On Windows x64, open `GetItTaxed-0.3.0-Setup.exe` and follow the installer. It installs for your Windows account and creates a Get It Taxed shortcut. Python and the .NET runtime are already included. You do not need a terminal, a development environment, or a separately installed Excel application for the supported calculations.
 
 This delivery is not signed with a Windows-trusted Authenticode certificate unless its build receipt explicitly records that verification. Check that the package came from Girish's repository or the deployment package he supplied. Publisher-authenticated software updates use a separate signature checked inside Get It Taxed. These are different trust mechanisms.
 
@@ -18,7 +18,7 @@ This confirms that the installed desktop can communicate with its private engine
 
 Open **Settings** and add a model profile. Choose the protocol supported by your provider, its API base endpoint and model identifier. Enter an API key only when that service needs one. The key field is masked; saved keys are encrypted for your Windows user.
 
-Use the model list and connection test where the endpoint supports them. Then assign profiles to the planner, verifier and repair roles. You can use one profile for all three roles, or choose different models. Calculation and source-verification code still check the data independently.
+Use the model catalogue and connection test where the endpoint supports them. Enable automatic catalogue refresh and choose its interval if desired. The capability panel reports supported, unsupported or unknown from actual endpoint metadata; a model name alone is not evidence. Custom metadata mappings and a declarative JSON/HTTP adapter are available for other compatible services. Then assign profiles to the planner, verifier and repair roles. You can use one profile for all three roles, or choose different models. Calculation and source-verification code still check the data independently.
 
 Set only reasoning options supported by that model. Providers do not all use the same reasoning levels. Advanced options and budgets are available in Settings; an unsupported option produces an explicit issue rather than silently switching providers.
 
@@ -28,11 +28,25 @@ Choose the appropriate network mode:
 
 | Mode | Intended configuration |
 |---|---|
-| Offline | A model service already running on the same computer, using a loopback endpoint. No external endpoint is permitted. |
+| Offline | A managed or existing model service on the same computer, using a loopback endpoint. No external endpoint is permitted. |
 | Local network | A model service on a reachable private network address. |
 | Online | An authorized remote provider or VPS over HTTPS. Remote AI processing must also be enabled before sending audit context. |
 
-A remote VPS requires a network connection. Offline interpretation needs local model software and downloaded model weights; these are not part of this installer. You can continue deterministic work with already available evidence and a checked plan, but the app cannot invent a new model interpretation when no configured model is reachable.
+A remote VPS requires a network connection. Offline interpretation needs local model software and model weights. Use the managed local-model controls to install the supported runtime from its official distribution or import its archive, then download a model in online mode or import a local GGUF. Choose its name yourself, start the runtime and create a profile for it. Downloads obey the selected network policy. Runtime archives and model weights are separate from this installer. You can continue deterministic work with already available evidence and a checked plan, but the app cannot invent a new model interpretation when no configured model is reachable.
+
+## Audit Memory & Learning
+
+Open the **Audit Memory & Learning** controls in Runtime settings. Learning is local to this application and continues to be available after provider changes and software updates.
+
+- Import a historical template, its source folder and completed reports, and state the company they belong to. Import creates reviewable candidates; approval is explicit.
+- Review learned entries, their provenance, trust and scope. Approve an applicable historical example, add a correction or invalidate an obsolete method. An approved historical report is a learning example; it is not automatically a same-period financial baseline.
+- Add an approved company field, scope or alias mapping when needed. Every later use must bind to actual current fields and current requirements.
+- Promote a reusable method to global scope only when it is appropriate. The promoted version removes company-specific labels and financial evidence.
+- Enable or disable retrieval and automatic learning. Export or back up the knowledge base, import a backup for review, or delete entries and their unreferenced retained artifacts. Imported trust is not automatically inherited.
+
+The five layers are working context, historical episodes, reusable methods, corrections and semantic mappings. Successful runs contribute methods only after retained input commitments, verified receipts and saved reports are checked. Demonstrations and configured-model samples do not automatically become client knowledge.
+
+The current template governs thresholds, periods and scope; current source evidence supplies amounts. A remembered method for a threshold of 25 must be rebound if the next template says 50. Historical answers do not become current calculations. Learning guidance is captured per audit for reproducibility; new approvals, corrections, disabling and invalidations affect new audits. Active audits keep their captured interpretation, inputs and remaining budgets.
 
 ## Start a real audit
 
@@ -52,11 +66,17 @@ Every new run reads and fingerprints the actual workbook. It does not assume tha
 
 A task that succeeds initially receives no repairs. A failing task receives at most three repair attempts after its first execution and stops when one succeeds. The attempts remain recorded after restart. Dependent calculations cannot use unverified values; independent tasks continue when possible.
 
-If a model is unavailable or the network policy blocks a pending request, the run waits explicitly. Configure a reachable endpoint or choose a new run with the intended configuration. Cancellation and elapsed resource budgets are respected; resume does not grant unlimited execution or reset repair counters.
+If a model is unavailable or the network policy blocks a pending request, the run waits explicitly. During an active audit, edit provider profiles or role assignments and choose **Apply models to current audit**. The app pauses the worker, records the change and resumes completed checkpoints. Consumed requests, elapsed time and repair attempts remain consumed; resource-limit fields stay fixed for that run. If a configuration switch was interrupted, reapply the desired model settings before using Resume. For an otherwise paused run, its saved configuration remains reproducible; start a new audit to use changed inputs or different execution limits. Cancellation and elapsed resource budgets are respected; resume does not grant unlimited execution or reset repair counters.
+
+## Compare against an accepted financial baseline
+
+History includes a full-workbook comparison control. Select a generated report and an accepted workbook for exactly the same company, branch and period. Enter and confirm that scope. The independent reader compares every stored cell, values, formula text and caches, relevant formatting, workbook structure and preserved advanced package parts. Its complete receipt lists differences.
+
+A different-period historical report cannot establish current-period correctness. A comparison cannot promote an unresolved audit to verified. A run that already passed its implemented checks still requires a genuine same-scope accepted baseline before this separate acceptance gate can pass.
 
 ## Maintain the application
 
-Girish can publish a tested update. Use **Updates** to check a configured signed feed, download a package or import an offline `.gitu` file. Finish or cancel an audit before installing. The app verifies the publisher signature and file hashes before activation. Settings, credentials and audit history are stored separately from replaceable program files.
+Girish can publish a tested update. Use **Updates** to check a configured signed feed, download a package or import an offline `.gitu` file. Finish or cancel an audit before installing. The app verifies the publisher signature and file hashes before activation. Settings, credentials, audit memory and audit history are stored separately from replaceable program files.
 
 Use rollback if an update needs to be reversed. Back up your reports and the application's data directory. On a replacement Windows account or computer, you may need to enter API keys again.
 
@@ -64,9 +84,9 @@ Use the opt-in diagnostics export when reporting a software problem. It excludes
 
 ## Supported boundaries in this release
 
-Structured sources include XLSX/XLSM/XLTX/XLTM, CSV/TSV, JSON arrays and JSONL. TXT, DOCX and text-based PDFs have limited readers. Scanned documents, legacy binary XLS, protected workbooks and proprietary formats need additional readers and are reported accordingly.
+Structured sources include XLSX/XLSM/XLTX/XLTM, CSV/TSV, streamed JSON arrays, JSONL, ODS and SpreadsheetML XML. TXT, DOCX and text-based PDFs have limited readers. Scanned documents, legacy binary XLS, protected workbooks and proprietary formats need additional readers and are reported accordingly.
 
-The safe expression engine implements exact arithmetic, comparisons, lazy conditionals, supported aggregate/range, lookup, criteria and date functions. Calendar calculations respect calendar months, leap years and explicit expiry-month interpretation. See the supported function contract in `docs/specs/calendar-formulas-publication.md`. Unsupported formulas, external links, VBA, data-model calculations and ambiguous dependencies remain explicit issues; their old cached values are not accepted as a fresh audit calculation.
+The safe expression engine implements exact arithmetic, comparisons, lazy conditionals, supported aggregate/range, lookup, criteria and date functions. Calendar calculations respect calendar months, leap years and explicit expiry-month interpretation. The expanded engine recognizes 102 function names in documented forms, named ranges/constants, structured table references and shared formulas. See `docs/specs/excel-compatibility-v3.md`. Unsupported formulas, external links, VBA, data-model calculations and ambiguous dependencies remain explicit issues; their old cached values are not accepted as a fresh audit calculation.
 
 Simple dropdowns containing an inline list of allowed values are supported. Their constraints are read on every run and checked against final values. A pending or failed output selection is kept separate from independent tasks. An invalid preserved selection must be resolved before dependent audit results can be accepted. Formula-based or custom validation requires additional support; validation prompt text is extracted as a requirement source.
 

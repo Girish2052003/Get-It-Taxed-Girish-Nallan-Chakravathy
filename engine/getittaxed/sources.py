@@ -3,6 +3,7 @@
 import csv
 import datetime as dt
 import hashlib
+import io
 import itertools
 import json
 import os
@@ -10,6 +11,7 @@ import posixpath
 import shutil
 import tempfile
 import zipfile
+from collections import OrderedDict
 from pathlib import Path
 
 import duckdb
@@ -21,7 +23,7 @@ from openpyxl.utils.datetime import CALENDAR_MAC_1904, CALENDAR_WINDOWS_1900, fr
 from . import workbooks as wb
 from .source_grid import grid_tables as _grid_tables
 
-INDEX_VERSION = "v9"
+INDEX_VERSION = "v10"
 FORMATS = {
     ".xlsx",
     ".xlsm",
@@ -35,6 +37,8 @@ FORMATS = {
     ".txt",
     ".pdf",
     ".docx",
+    ".ods",
+    ".xml",
 }
 
 
@@ -42,14 +46,72 @@ def encoded(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
 
 
+def inventory_fingerprint(files, errors, index_version=None):
+    """The versioned wire commitment without a second million-entry JSON copy."""
+    digest = hashlib.sha256()
+    digest.update(b"[")
+    if index_version is not None:
+        digest.update((encoded(index_version) + ",").encode())
+    digest.update(b"[")
+    for i, entry in enumerate(files):
+        if i:
+            digest.update(b",")
+        digest.update(encoded([entry["path"], entry.get("sha256"), entry["status"]]).encode())
+    digest.update(b"],")
+    digest.update(encoded(errors).encode())
+    digest.update(b"]")
+    return digest.hexdigest()
+
+
 def _exists(value):
     return value is not None and value != ""
 
 
+def _csv_delimiter(sample):
+    first = sample.splitlines()[0] if sample else ""
+    if first.startswith("sep=") and len(first) == 5 and first[-1] in ",;\t|":
+        return first[-1]
+    try:
+        return csv.Sniffer().sniff(sample, delimiters=",;\t|").delimiter
+    except csv.Error:
+        pass
+    # Export titles do not share the report body's column count. Infer from an
+    # actual textual heading and consistent body, preserving the title as a row.
+    # In particular, commas in semicolon-delimited decimal amounts are values.
+    candidates = []
+    for delimiter in ",;\t|":
+        try:
+            rows = list(csv.reader(io.StringIO(sample), delimiter=delimiter, strict=True))
+        except csv.Error:
+            continue
+        for i, row in enumerate(rows):
+            present = [v for v in row if v]
+            if len(present) < 2:
+                continue
+            if all(any(character.isalpha() for character in value) for value in present):
+                following = [value for value in rows[i + 1:] if any(value)]
+                if not following or any(len(value) == len(row) for value in following):
+                    candidates.append(delimiter)
+            break
+    if len(candidates) > 1:
+        raise ValueError("CSV delimiter is ambiguous. Supply an explicit sep= delimiter directive in the export.")
+    return candidates[0] if candidates else ","
+
+
 def _csv_tables(path, fmt):
-    with open(path, "r", encoding="utf-8-sig", newline="") as source:
+    with open(path, "rb") as binary:
+        prefix = binary.read(4)
+    encoding = (
+        "utf-32" if prefix.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff"))
+        else "utf-16" if prefix.startswith((b"\xff\xfe", b"\xfe\xff"))
+        else "utf-8-sig"
+    )
+    with open(path, "r", encoding=encoding, newline="") as source:
+        sample = source.read(65536)
+        source.seek(0)
+        delimiter = "\t" if fmt == ".tsv" else _csv_delimiter(sample)
         reader = csv.reader(
-            source, delimiter="\t" if fmt == ".tsv" else ",", strict=True
+            source, delimiter=delimiter, strict=True
         )
 
         def rows():
@@ -60,7 +122,34 @@ def _csv_tables(path, fmt):
                     return
                 yield start, row, {"line_end": reader.line_num}
 
-        yield from _grid_tables(rows(), None, fmt[1:])
+        for sheet, columns, meta, records in _grid_tables(rows(), None, fmt[1:]):
+            meta.update(encoding=encoding, delimiter=delimiter)
+            yield sheet, columns, meta, records
+
+
+def _outside_native_row(row, ranges):
+    """Retain every physical cell not owned by an explicit Excel Table."""
+    rn, values, evidence = row
+    values, evidence = list(values), dict(evidence)
+    covered = [(c1, c2) for r1, c1, r2, c2 in ranges if r1 <= rn <= r2]
+    for c1, c2 in covered:
+        for c in range(c1, min(c2, len(values)) + 1):
+            values[c - 1] = None
+    unavailable = {
+        cell: value for cell, value in evidence.get("unavailable_cells", {}).items()
+        if not any(c1 <= wb.coordinates(cell)[1] <= c2 for c1, c2 in covered)
+    }
+    evidence.pop("unavailable_cells", None)
+    if unavailable:
+        evidence["unavailable_cells"] = unavailable
+    if "horizontal_merges" in evidence:
+        evidence["horizontal_merges"] = [
+            ref for ref in evidence["horizontal_merges"]
+            if not any(wb.bounds(ref)[1] <= c2 and wb.bounds(ref)[3] >= c1 for c1, c2 in covered)
+        ]
+    while values and values[-1] is None:
+        values.pop()
+    return rn, values, evidence
 
 
 def _merged_headers(package, part):
@@ -82,6 +171,7 @@ def _merged_headers(package, part):
 
 def _worksheet_rows(package, part, strings, date_styles, epoch, merged=None):
     with package.open(part) as stream:
+        previous_row = 0
         for _, row in ET.iterparse(
             stream,
             events=("end",),
@@ -90,10 +180,17 @@ def _worksheet_rows(package, part, strings, date_styles, epoch, merged=None):
             no_network=True,
             load_dtd=False,
         ):
-            vals, unavailable = [], {}
+            rn = int(row.get("r"))
+            if not previous_row < rn <= 1048576:
+                raise ValueError("Source worksheet contains repeated, unordered or out-of-range rows")
+            previous_row = rn
+            vals, unavailable, previous_col = [], {}, 0
             for node in row.findall(wb.tag("c")):
                 c = wb.read_cell(node, strings)
                 n, col = wb.coordinates(c["address"])
+                if n != rn or col <= previous_col:
+                    raise ValueError("Source worksheet cell coordinate differs from its row or repeats an earlier column")
+                previous_col = col
                 val = c["value"]
                 if c["formula"] or c["data_type"] == "e":
                     unavailable[c["address"]] = c["formula"] or str(val)
@@ -110,7 +207,6 @@ def _worksheet_rows(package, part, strings, date_styles, epoch, merged=None):
                 if col > len(vals):
                     vals.extend([None] * (col - len(vals)))
                 vals[col - 1] = val
-            rn = int(row.get("r"))
             row.clear()
             while row.getprevious() is not None:
                 del row.getparent()[0]
@@ -170,6 +266,11 @@ def _xlsx_tables(path, fmt):
                 rows = _worksheet_rows(package, part, strings, date_styles, epoch, merged)
                 yield from _grid_tables(rows, name, fmt[1:])
                 continue
+            ranges = [wb.bounds(tbl.get("ref")) for tbl in native]
+            for i, (ar1, ac1, ar2, ac2) in enumerate(ranges):
+                if any(ar1 <= br2 and ar2 >= br1 and ac1 <= bc2 and ac2 >= bc1
+                       for br1, bc1, br2, bc2 in ranges[i + 1:]):
+                    raise ValueError("Overlapping native Excel tables duplicate source cells")
             for tbl in native:
                 r1, c1, r2, c2 = wb.bounds(tbl.get("ref"))
                 header_count = int(tbl.get("headerRowCount", "1"))
@@ -194,12 +295,17 @@ def _xlsx_tables(path, fmt):
                     "native_range": tbl.get("ref"),
                     "header_row": r1 if header_count else None,
                     "column_positions": dict(zip(headings, range(c1, c2 + 1))),
-                    "limitations": "Population uses the declared Excel table bounds. Cells outside named tables are preserved in the snapshot.",
+                    "preamble": [],
+                    "limitations": "Population uses declared Excel table bounds; populated cells outside all named tables are indexed separately.",
                 }
 
                 def records():
                     for row, vals, extra in sheet_rows():
                         if row < r1 + header_count:
+                            if row < r1:
+                                context_row, context_values, context_evidence = _outside_native_row((row, vals, extra), ranges)
+                                if any(_exists(value) for value in context_values) or context_evidence.get("unavailable_cells"):
+                                    meta["preamble"].append({"row": context_row, "values": context_values, **context_evidence})
                             continue
                         if row > r2:
                             break
@@ -226,9 +332,31 @@ def _xlsx_tables(path, fmt):
                             yield row, record, evidence
 
                 yield name, headings, meta, records()
+            # A named table does not turn the rest of the worksheet into an
+            # authorized exclusion. Mask only declared cells, leaving physical
+            # positions and unavailable formula locations intact.
+            merged = _merged_headers(package, part)
+            outside = (
+                _outside_native_row(row, ranges)
+                for row in _worksheet_rows(package, part, strings, date_styles, epoch, merged)
+            )
+            for sheet, columns, meta, records in _grid_tables(outside, name, fmt[1:]):
+                first = next(records, None)
+                # A sole title above all native ranges already exists verbatim
+                # in each native table's preamble. It is context, not a second
+                # empty transaction population. Every other residual stays.
+                context_only = (
+                    first is None and meta["header_row"] < min(r[0] for r in ranges)
+                    and sum(_exists(v) for v in meta["header_values"]) == 1
+                    and not meta.get("header_evidence", {}).get("unavailable_cells")
+                )
+                if context_only:
+                    continue
+                meta["outside_native_ranges"] = [tbl.get("ref") for tbl in native]
+                yield sheet, columns, meta, itertools.chain(() if first is None else (first,), records)
 
 
-def _load_json(text):
+def _json_decoder():
     def pairs(items):
         obj = {}
         for key, val in items:
@@ -240,13 +368,16 @@ def _load_json(text):
     def reject(s):
         raise ValueError(f"Invalid JSON number {s}")
 
-    return json.loads(
-        text,
+    return json.JSONDecoder(
         parse_float=str,
         parse_int=str,
         parse_constant=reject,
         object_pairs_hook=pairs,
     )
+
+
+def _load_json(text):
+    return _json_decoder().decode(text)
 
 
 def _json_tables(path, fmt):
@@ -284,6 +415,15 @@ def _json_tables(path, fmt):
                     if line.strip()
                 ),
             )
+            return
+        first = source.read(1)
+        while first and first in " \r\n\t":
+            first = source.read(1)
+        source.seek(0)
+        if first == "[":
+            from .source_json import iter_array
+
+            yield table(None, enumerate(iter_array(source, _json_decoder()), 1))
             return
         payload = _load_json(source.read())
         if (
@@ -354,6 +494,10 @@ def _tables(path, fmt):
         return _xlsx_tables(path, fmt)
     if fmt in {".json", ".jsonl", ".ndjson"}:
         return _json_tables(path, fmt)
+    if fmt in {".ods", ".xml"}:
+        from .source_interchange import interchange_tables
+
+        return interchange_tables(path, fmt)
     return _text_tables(path, fmt)
 
 
@@ -403,35 +547,53 @@ def _build_index(snapshot, fmt, target):
             os.replace(staged, target)
 
 
-def _snapshot(path, cache):
-    with tempfile.NamedTemporaryFile(dir=cache, delete=False) as tmp:
-        name = Path(tmp.name)
-        try:
-            with path.open("rb") as src:
-                before = os.fstat(src.fileno())
-                shutil.copyfileobj(src, tmp)
-                after = path.stat()
-                if (
-                    before.st_dev,
-                    before.st_ino,
-                    before.st_size,
-                    before.st_mtime_ns,
-                ) != (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns):
+def _stat_identity(value):
+    return value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns, value.st_ctime_ns
+
+
+def _snapshot(path, cache, verified=None):
+    # Hash each real source file, including equal-content copies. Only create a
+    # retained file for new content; duplicate paths still get distinct IDs.
+    with path.open("rb") as source:
+        before = _stat_identity(os.fstat(source.fileno()))
+        sha = hashlib.file_digest(source, "sha256").hexdigest()
+        if before != _stat_identity(path.stat()):
+            raise ValueError("Source file changed during snapshot")
+    previous = verified.get(sha) if verified is not None else None
+    target = previous[1] if previous else cache / (sha + ".source")
+    if target.is_symlink():
+        raise ValueError("Evidence snapshot is not a regular local file")
+    if target.exists():
+        stamp = _stat_identity(target.stat())
+        if not previous or stamp != previous[2]:
+            if wb.digest_file(target) != sha:
+                raise ValueError("Existing evidence snapshot failed integrity check")
+    else:
+        with tempfile.NamedTemporaryFile(dir=cache, delete=False) as staged:
+            name = Path(staged.name)
+            try:
+                with path.open("rb") as source:
+                    shutil.copyfileobj(source, staged)
+                staged.flush()
+                if before != _stat_identity(path.stat()) or wb.digest_file(name) != sha:
                     raise ValueError("Source file changed during snapshot")
-        except BaseException:
-            tmp.close()
-            name.unlink(missing_ok=True)
-            raise
-    try:
-        sha = wb.digest_file(name)
-        target = cache / (sha + ".source")
-        if not target.exists():
+            except BaseException:
+                staged.close()
+                name.unlink(missing_ok=True)
+                raise
+        try:
             os.replace(name, target)
-        elif wb.digest_file(target) != sha:
-            raise ValueError("Existing evidence snapshot failed integrity check")
-        return sha, target
-    finally:
-        name.unlink(missing_ok=True)
+        finally:
+            name.unlink(missing_ok=True)
+        stamp = _stat_identity(target.stat())
+    if verified is not None:
+        if previous:
+            sha = previous[0]
+        verified[sha] = (sha, target, stamp)
+        verified.move_to_end(sha)
+        if len(verified) > 1024:
+            verified.popitem(last=False)
+    return sha, target
 
 
 def _office_owner_record(name, snapshot):
@@ -462,6 +624,7 @@ def index_sources(root, cache_dir, emit=None):
     if not folder.is_dir():
         raise ValueError("Source root is not an accessible directory")
     files, tables, errors = [], [], []
+    verified_snapshots, descriptors = OrderedDict(), OrderedDict()
 
     def traversal_error(exc):
         errors.append(
@@ -502,7 +665,7 @@ def index_sources(root, cache_dir, emit=None):
             try:
                 if path.is_symlink() or not path.is_file():
                     raise ValueError("Source is not a regular local file")
-                sha, snapshot = _snapshot(path, cache)
+                sha, snapshot = _snapshot(path, cache, verified_snapshots)
                 entry.update(sha256=sha, snapshot_path=str(snapshot))
                 if _office_owner_record(name, snapshot):
                     entry.update(status="non_source", reason="Office owner metadata")
@@ -512,30 +675,32 @@ def index_sources(root, cache_dir, emit=None):
                         error=f"Unsupported format {fmt or '(no extension)'}",
                     )
                 else:
-                    target = cache / (
-                        sha + "-" + fmt[1:] + "-" + INDEX_VERSION + ".duckdb"
-                    )
-                    _build_index(snapshot, fmt, target)
-                    db = duckdb.connect(
-                        str(target), read_only=True, config={"threads": 1}
-                    )
-                    try:
-                        details = db.execute(
-                            "SELECT table_no,details FROM catalog ORDER BY table_no"
-                        ).fetchall()
-                    finally:
-                        db.close()
-                    index_digest = wb.digest_file(target)
+                    key = (sha, fmt)
+                    cached = descriptors.get(key)
+                    if cached is None:
+                        target = cache / (sha + "-" + fmt[1:] + "-" + INDEX_VERSION + ".duckdb")
+                        _build_index(snapshot, fmt, target)
+                        with duckdb.connect(str(target), read_only=True, config={"threads": 1}) as db:
+                            details = [(n, json.loads(description)) for n, description in db.execute(
+                                "SELECT table_no,details FROM catalog ORDER BY table_no"
+                            ).fetchall()]
+                        cached = (str(target), wb.digest_file(target), details)
+                        descriptors[key] = cached
+                        if len(descriptors) > 256:
+                            descriptors.popitem(last=False)
+                    else:
+                        descriptors.move_to_end(key)
+                    target_path, index_digest, details = cached
                     for n, description in details:
                         table_id = hashlib.sha256(
                             encoded([rel, sha, n]).encode()
                         ).hexdigest()
                         table = {
-                            **json.loads(description),
+                            **description,
                             "id": table_id,
                             "path": rel,
                             "sha256": sha,
-                            "data_path": str(target),
+                            "data_path": target_path,
                             "index_sha256": index_digest,
                             "table_no": n,
                         }
@@ -566,11 +731,7 @@ def index_sources(root, cache_dir, emit=None):
                         "completed": len(files),
                     }
                 )
-    fingerprint = hashlib.sha256(
-        encoded(
-            [INDEX_VERSION, [(f["path"], f["sha256"], f["status"]) for f in files], errors]
-        ).encode()
-    ).hexdigest()
+    fingerprint = inventory_fingerprint(files, errors, INDEX_VERSION)
     return {
         "root": str(folder),
         "index_version": INDEX_VERSION,
@@ -628,11 +789,7 @@ def verify_inventory_integrity(inventory):
     population even when no executable table refers to them.
     """
     files = inventory.get("files", [])
-    expected_inventory = hashlib.sha256(encoded([
-        *([inventory["index_version"]] if "index_version" in inventory else []),
-        [(f["path"], f.get("sha256"), f["status"]) for f in files],
-        inventory.get("errors", []),
-    ]).encode()).hexdigest()
+    expected_inventory = inventory_fingerprint(files, inventory.get("errors", []), inventory.get("index_version"))
     if expected_inventory != inventory.get("sha256"):
         raise ValueError("Evidence inventory identity failed its recorded commitment")
     by_path, checked = {}, {}
@@ -640,13 +797,15 @@ def verify_inventory_integrity(inventory):
     def verify(path, expected, label):
         if not path or not expected:
             raise ValueError(f"{label} is missing its path or recorded hash")
+        if path in checked:
+            if checked[path] != expected:
+                raise ValueError(f"{label} failed its recorded SHA-256 integrity check")
+            return
         location = Path(path)
         if location.is_symlink() or not location.is_file():
             raise ValueError(f"{label} is not an available regular evidence file")
-        key = str(location.resolve())
-        if key not in checked:
-            checked[key] = wb.digest_file(location)
-        if checked[key] != expected:
+        checked[path] = wb.digest_file(location)
+        if checked[path] != expected:
             raise ValueError(f"{label} failed its recorded SHA-256 integrity check")
 
     for source in files:

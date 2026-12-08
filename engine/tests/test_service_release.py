@@ -236,7 +236,7 @@ class ServiceReleaseTests(unittest.TestCase):
         self.assertEqual(record["status"], "verified", record["issues"])
         self.assertEqual(record["summary"]["branches"], 2)
         self.assertEqual(record["summary"]["repairs"], 0)
-        self.assertEqual(len(state["requests"]), 4)
+        self.assertEqual(len(state["requests"]), 5)
         checkpoint = json.loads((self.app._run_path(run) / "planning-checkpoints.json").read_text())
         self.assertIn("inventory:page:1", checkpoint)
         self.assertIn("plan:page:1", checkpoint)
@@ -265,7 +265,7 @@ class ServiceReleaseTests(unittest.TestCase):
         self.assertEqual(record["status"], "verified", record["issues"])
         checkpoint = json.loads((self.app._run_path(run) / "planning-checkpoints.json").read_text())
         self.assertEqual(checkpoint["inventory:page:1"]["attempts"], 1)
-        self.assertEqual(len(state["requests"]), 5)
+        self.assertEqual(len(state["requests"]), 6)
 
     def test_cancellation_of_blocking_model_call_is_bounded_and_resumable(self):
         paths = create_demo(self.root / "cancel-demo")

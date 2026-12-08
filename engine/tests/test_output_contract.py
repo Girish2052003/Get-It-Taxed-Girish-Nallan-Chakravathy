@@ -112,7 +112,7 @@ class OutputContract(unittest.TestCase):
                 gateway.proposed = []
 
             def request_json(gateway, role, system, body, schema):
-                if role == "verifier":
+                if "proposal" in body:
                     return {"accepted": True, "issues": []}
                 data = body["input"]
                 if data["phase"] == "inventory":

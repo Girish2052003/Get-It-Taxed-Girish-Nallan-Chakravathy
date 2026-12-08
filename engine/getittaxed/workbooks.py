@@ -14,6 +14,7 @@ from pathlib import Path
 from lxml import etree as ET
 from openpyxl.formula.tokenizer import Tokenizer, TokenizerError
 from openpyxl.utils.cell import column_index_from_string, get_column_letter
+from .workbook_references import resolve_formula_reference
 
 NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
@@ -133,7 +134,7 @@ def read_cell(cell, strings):
     }
 
 
-def formula_refs(formula, sheet):
+def formula_refs(formula, sheet, snapshot=None, cell=None):
     try:
         tokens = Tokenizer(formula).items
     except (TokenizerError, IndexError, ValueError):
@@ -143,6 +144,14 @@ def formula_refs(formula, sheet):
         if token.type != "OPERAND" or token.subtype != "RANGE":
             continue
         target = token.value
+        if snapshot is not None:
+            try:
+                resolved = resolve_formula_reference(snapshot, target, sheet, cell)
+                if 'range' in resolved:
+                    refs.append({'sheet': resolved['sheet'], 'range': resolved['range']})
+            except ValueError:
+                unknown.append(target)
+            continue
         name, sep, area = target.rpartition("!")
         name = name.strip("'").replace("''", "'") if sep else sheet
         area = area.replace("$", "").upper()
@@ -269,6 +278,9 @@ def inspect_template(path):
     with zipfile.ZipFile(path) as package:
         root, links, layout = package_layout(package)
         strings = shared_strings(package, links)
+        names_data = [{"name": n.get("name"), "text": n.text, "local_sheet_id": n.get("localSheetId")}
+                      for n in root.iter(tag("definedName"))]
+        tables_data = []
         unsupported.extend(uninterpreted_parts(package))
         for name, state, kind, part in layout:
             sheet = {
@@ -289,6 +301,21 @@ def inspect_template(path):
                 continue
             tree = xml(package, part)
             understood.update(related_instructions(package, part, sheet))
+            for table_kind, table_part in relationships(package, part).values() if posixpath.join(posixpath.dirname(part), '_rels', posixpath.basename(part) + '.rels') in package.namelist() else []:
+                if table_kind != 'table':
+                    continue
+                table_node = xml(package, table_part)
+                columns = [c.get('name') for c in table_node.findall('m:tableColumns/m:tableColumn', {'m': NS})]
+                table_area = table_node.get('ref', '')
+                top, left, bottom, right = bounds(table_area)
+                headers, totals = int(table_node.get('headerRowCount', '1')), int(table_node.get('totalsRowCount', '0'))
+                if (headers not in {0, 1} or totals not in {0, 1} or len(columns) != right-left+1
+                        or any(not c for c in columns) or len({c.casefold() for c in columns}) != len(columns)):
+                    raise ValueError('Table definition has inconsistent column or row geometry')
+                tables_data.append({'name': table_node.get('name') or table_node.get('displayName'),
+                                    'display_name': table_node.get('displayName') or table_node.get('name'),
+                                    'sheet': name, 'range': table_area, 'columns': columns,
+                                    'header_rows': headers, 'total_rows': totals, 'part': table_part})
 
             def record(kind, text, area=None):
                 if not text or not text.strip():
@@ -362,6 +389,21 @@ def inspect_template(path):
                             cell["unresolved_references"] = unknown
             for merged in sheet["merged_ranges"]:
                 bounds(merged)
+        # Names can refer forward to worksheets or tables later in the package.
+        # Resolve only after all definitions are inventoried.
+        from .workbook_references import expand_shared_formulas
+        reference_model = {'sheets': sheets, 'metadata': {'defined_names': names_data, 'tables': tables_data}}
+        refs = []
+        for sheet in sheets:
+            expand_shared_formulas(sheet)
+            for cell in sheet['cells']:
+                if cell.get('formula'):
+                    references, unknown = formula_refs(cell.get('formula_effective', cell['formula']), sheet['name'], reference_model, cell['address'])
+                    cell['references'] = references
+                    cell.pop('unresolved_references', None)
+                    if unknown:
+                        cell['unresolved_references'] = unknown
+                    refs.extend(references)
         names = {s["name"].casefold(): s for s in sheets}
         known = {s["name"]: {c["address"] for c in s["cells"]} for s in sheets}
         for ref in refs:
@@ -418,19 +460,14 @@ def inspect_template(path):
                                     }
                                 )
                                 already.add(loc)
-        names_data = [
-            {
-                "name": n.get("name"),
-                "text": n.text,
-                "local_sheet_id": n.get("localSheetId"),
-            }
-            for n in root.iter(tag("definedName"))
-        ]
         for defined in names_data:
             if not (defined["name"] or "").startswith("_xlnm."):
-                unsupported.append({"feature": "defined_name_semantics", "name": defined["name"],
-                                    "local_sheet_id": defined["local_sheet_id"],
-                                    "reason": "Named definitions are retained in metadata but are not interpreted as independent audit instructions."})
+                try:
+                    local = int(defined['local_sheet_id']) if defined['local_sheet_id'] is not None else 0
+                    resolve_formula_reference(reference_model, defined['name'], sheets[local]['name'])
+                except (ValueError, IndexError, TypeError) as exc:
+                    unsupported.append({"feature": "defined_name_semantics", "name": defined["name"],
+                                        "local_sheet_id": defined["local_sheet_id"], "reason": str(exc)})
     props = root.find(tag("workbookPr"))
     epoch = "1904" if props is not None and props.get("date1904") in ("1", "true") else "1900"
     return {
@@ -438,7 +475,7 @@ def inspect_template(path):
         "sha256": digest_file(path),
         "sheets": sheets,
         "metadata": {"unsupported": [f for f in unsupported if f.get("part") not in understood or f.get("feature") == "unanchored_instruction"],
-                     "defined_names": names_data, "date_system": epoch},
+                     "defined_names": names_data, "tables": tables_data, "date_system": epoch},
     }
 
 
@@ -467,7 +504,7 @@ def patch_sheet(tree, writes, warnings):
     original_rows = sorted(rows)
     previous_row = None
     merges = [bounds(m.get("ref")) for m in tree.iter(tag("mergeCell"))]
-    reserved = [bounds(f.get("ref")) for f in tree.iter(tag("f")) if f.get("ref")]
+    reserved = [(bounds(f.get("ref")), f.get('t'), f.get('si')) for f in tree.iter(tag("f")) if f.get("ref")]
     dimension = tree.find(tag("dimension"))
     extent = list(bounds(dimension.get("ref"))) if dimension is not None else None
     for w in sorted(writes, key=lambda x: coordinates(x["cell"])):
@@ -503,11 +540,17 @@ def patch_sheet(tree, writes, warnings):
             else:
                 row.append(node)
         previous_formula = node.find(tag("f"))
-        if any(a <= rn <= c and b <= cn <= d for a, b, c, d in reserved):
+        reservations = [(area, kind, ident) for area, kind, ident in reserved
+                        if area[0] <= rn <= area[2] and area[1] <= cn <= area[3]]
+        if reservations:
             clear_cache = (previous_formula is not None and w["kind"] == "formula"
                            and w["value"] == "=" + (previous_formula.text or "") and "cached_value" not in w)
             clear_value = previous_formula is None and w["kind"] == "value" and w["value"] is None
-            if not (clear_cache or clear_value):
+            shared_cache = (previous_formula is not None and w['kind'] == 'formula'
+                            and w['value'] == '=' + (previous_formula.text or '')
+                            and previous_formula.get('t') == 'shared'
+                            and all(kind == 'shared' and ident == previous_formula.get('si') for _, kind, ident in reservations))
+            if not (clear_cache or clear_value or shared_cache):
                 raise ValueError(f"Cannot overwrite array/shared formula range {loc}")
         if previous_formula is not None and w["kind"] != "formula":
             raise ValueError(f"Cannot replace existing formula with a scalar at {loc}")

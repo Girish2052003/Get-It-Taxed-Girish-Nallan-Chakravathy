@@ -264,6 +264,7 @@ def _session(task, context, template, documents):
             roles,
             _config(context).get("profiles", []),
             context.get("publication_policy"),
+            context.get("historical_learning"),
         ]
     )
     path = Path(context["run_dir"]) / "repair-checkpoints" / (identity + ".json")
@@ -344,6 +345,9 @@ def execute_task(task, context):
             "Repair and semantic review require two available tool calls for a new proposal.",
         )
         prompt = {**documents.input, "attempt": attempt, "phase": _PHASE[attempt]}
+        learning = context.get("historical_learning")
+        if learning and learning.get("enabled") and learning.get("hints"):
+            prompt["historical_learning"] = learning
         instruction = (
             "Return only one proposed replacement declarative operation. Keep every cited requirement, the "
             "output target, existing formulas and exact scope. Variable bindings may use another listed already verified task; never bind an unverified result. Keep the executable "

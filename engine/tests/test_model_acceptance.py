@@ -30,9 +30,9 @@ class ModelAcceptance(unittest.TestCase):
             self.app.store.save(fixtures.model_settings(port))
             started = self.app.dispatch("models.acceptance.start", {})
             record = fixtures.wait_for(self.app, started["run_id"])
-        self.assertEqual(len(state["requests"]), 4)
+        self.assertEqual(len(state["requests"]), 5)
         self.assertEqual(
-            [msg["input"]["phase"] for msg in state["requests"] if "input" in msg], ["inventory", "plan"]
+            [msg["input"]["phase"] for msg in state["requests"] if "input" in msg], ["inventory", "inventory", "plan"]
         )
         self.assertNotIn("expected-results.json", json.dumps(state["requests"]))
         self.assertIsNone(record["imported_plan_path"])

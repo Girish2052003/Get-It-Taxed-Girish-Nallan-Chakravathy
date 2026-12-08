@@ -123,11 +123,18 @@ def grid_tables(rows, sheet, fmt):
         return
     i = _heading(sample)
     rn, values, header_info = sample[i]
+    first_width = len(values)
+    has_heading = any(_label(value) for value in values)
+    if not has_heading:
+        # Numeric-only or formula-only cells are evidence, not column names.
+        # Use physical generated headings and retain the first source row.
+        i, rn, values, header_info = -1, None, [], {}
     columns, synthetic, seen = [], [], set()
     meta = {"format": fmt, "record_type": "table", "header_row": rn, "column_positions": {},
             "header_values": values, "generated_headings": synthetic, "preamble": [
-                {"row": n, "values": v, **extra} for n, v, extra in sample[:i]],
-            "header_inference": "Earliest plausible multi-column header in first 64 nonempty rows, with physical merged preamble and positional columns retained",
+                {"row": n, "values": v, **extra} for n, v, extra in (sample[:i] if has_heading else ())],
+            "header_inference": ("Earliest plausible multi-column header in first 64 nonempty rows, with physical merged preamble and positional columns retained"
+                                 if has_heading else "No textual heading found; generated physical column names retain every numeric or formula source row"),
             "header_evidence": header_info,
             "structural_counts": {}, "ambiguous_structure_count": 0}
     original_names = {str(v).strip() for v in values if _present(v)}
@@ -147,13 +154,13 @@ def grid_tables(rows, sheet, fmt):
             columns.append(name)
             meta["column_positions"][name] = pos
 
-    extend(len(values))
+    extend(len(values) if has_heading else first_width)
 
     def records():
         sums, group, counts = {}, {}, Counter()
         last_summary = set()
         section = None
-        preamble = {tuple(p[1]) for p in sample[:i]}
+        preamble = {tuple(p[1]) for p in sample[:i]} if has_heading else set()
         for n, vals, extra in itertools.chain(sample[i+1:], rows):
             extend(len(vals))
             unavailable = extra.get("unavailable_cells", {})
@@ -163,7 +170,7 @@ def grid_tables(rows, sheet, fmt):
                         "category": "unsupported" if value.startswith("=") else "processing_failure", "detail": value}
                     for loc, value in unavailable.items()}
             numeric = _numeric_fields(vals)
-            role, reason = _row_role(vals, extra, values, rn, preamble, numeric, sums, group, last_summary,
+            role, reason = _row_role(vals, extra, values, rn or 0, preamble, numeric, sums, group, last_summary,
                                      sheet is not None and bool(preamble))
             if (role == "detail" and len(vals) > len(values)
                     and sum(_label(v) for v in vals) >= 2 and all(_label(v) for v in vals if _present(v))):

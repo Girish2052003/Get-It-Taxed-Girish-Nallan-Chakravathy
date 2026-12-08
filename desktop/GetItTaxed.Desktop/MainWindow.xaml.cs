@@ -34,6 +34,9 @@ public partial class MainWindow : Window
             ["Diagnostics"] = DiagnosticsPage,
         };
         InitializeSettings();
+        InitializeLocalModels();
+        InitializeAcceptance();
+        InitializeMemory();
         RefreshAvailability();
         if (!smokeTest)
         {
@@ -226,6 +229,9 @@ public partial class MainWindow : Window
         RefreshAuditAvailability();
         RefreshSettingsAvailability();
         RefreshMaintenanceAvailability();
+        RefreshLocalModelsAvailability();
+        RefreshAcceptanceAvailability();
+        RefreshMemoryAvailability();
     }
 
     private async void Window_Closing(object? sender, CancelEventArgs args)

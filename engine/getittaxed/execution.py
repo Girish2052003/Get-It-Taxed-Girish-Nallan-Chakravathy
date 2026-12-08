@@ -252,21 +252,26 @@ def _input_key(sheet, cell):
 
 
 def build_cell_input_policy(plan, template):
-    """Keep only explicit, populated static inputs and compact output bands.
+    """Keep explicit preserved inputs, verified empty cells and output bands.
 
-    Formatting-only cells and the full accountability ledger do not enter this
-    execution policy. The application stores it once and workers receive a path
+    Required and unresolved outputs never enter the preserved-input lists.
+    The application stores this policy once and workers receive a path
     plus hash, avoiding a large copied classification ledger for every task.
     """
     originals = {(s["name"], c["address"]): c for s in template["sheets"] for c in s["cells"]}
     targets = {_input_key(t["sheet"], t["target"]) for t in plan["tasks"]}
-    static = []
+    targets.update(_input_key(c['sheet'], c['cell']) for c in plan['cells']
+                   if c['kind'] in {'output', 'observation', 'formula', 'unresolved'})
+    static, verified_blanks = [], []
     for cell in plan["cells"]:
         source = originals.get((cell["sheet"], cell["cell"]), {})
         key = _input_key(cell["sheet"], cell["cell"])
         if (cell["kind"] == "static" and not source.get("formula")
-                and source.get("value") not in (None, "") and key not in targets):
+                and source.get("value") is not None and key not in targets):
             static.append(key)
+        elif (cell['kind'] == 'blank' and source and not source.get('formula')
+              and source.get('value') is None and key not in targets):
+            verified_blanks.append(key)
     bands = []
     for task in plan["tasks"]:
         if query_is_tabular(task["operation"]):
@@ -274,6 +279,7 @@ def build_cell_input_policy(plan, template):
             bands.append({"sheet": task["sheet"].casefold(), "row": row, "column": col,
                           "width": query_output_width(task["operation"]), "task_id": task["id"]})
     return {"version": 1, "template_sha256": template["sha256"], "static_cells": sorted(set(static)),
+            "verified_blank_cells": sorted(set(verified_blanks)),
             "table_bands": bands, "written_cells": []}
 
 
@@ -295,7 +301,7 @@ def static_input_allowed(sheet, cell, policy):
         # information. The application always supplies its committed policy.
         return True
     key = _input_key(sheet, cell)
-    if key not in policy["static_cells"] or key in policy.get("written_cells", []):
+    if (key not in policy["static_cells"] and key not in policy.get('verified_blank_cells', [])) or key in policy.get("written_cells", []):
         return False
     row, col = coordinates(cell)
     return not any(b["sheet"] == str(sheet).casefold() and row >= b["row"]
@@ -729,9 +735,10 @@ def formula_result(task, context, evaluate):
         "Requested formula differs from template",
     )
     need(
-        not cell.get("formula_attributes"),
+        not cell.get("formula_attributes") or
+        (cell.get('formula_attributes', {}).get('t') == 'shared' and cell.get('formula_effective')),
         "unsupported",
-        "Shared, array, and special formula semantics require separate support",
+        "Array or unrecognized special formula semantics require separate support",
     )
     verified = {}
     for dep in task.get("depends_on", []):
@@ -773,7 +780,9 @@ def formula_result(task, context, evaluate):
     lineage_rows = []
     pieces = []
     stack = []
-    tokens = Tokenizer(raw).items
+    definitions = []
+    effective = cell.get('formula_effective', raw)
+    tokens = Tokenizer(effective).items
     for index, tok in enumerate(tokens):
         if tok.type == "WSPACE":
             # Whitespace between operands can mean reference intersection in Excel.
@@ -786,11 +795,17 @@ def formula_result(task, context, evaluate):
         if tok.type != "OPERAND" or tok.subtype != "RANGE":
             pieces.append(tok.value)
             continue
-        qualifier, sep, area = tok.value.rpartition("!")
-        if qualifier.startswith("'") and qualifier.endswith("'"):
-            qualifier = qualifier[1:-1].replace("''", "'")
-        sheet = qualifier if sep else task["sheet"]
-        area = area.replace("$", "").upper()
+        from .workbooks import resolve_formula_reference
+        reference = resolve_formula_reference(snapshot, tok.value, task['sheet'], task['target'])
+        for definition in reference.get('definitions', []):
+            if definition not in definitions:
+                definitions.append(definition)
+        if 'constant' in reference:
+            name = f'cell_{len(bindings)}'
+            bindings[name] = Scalar(reference['data_type'], reference['constant'])
+            pieces.append(name)
+            continue
+        sheet, area = reference['sheet'], reference['range']
         r1, c1, r2, c2 = bounds(area)
         if ":" in area:
             need(stack and stack[-1] in RANGE_FUNCTIONS, "unsupported",
@@ -805,14 +820,21 @@ def formula_result(task, context, evaluate):
                 key = (sheet.casefold(), where)
                 if key in verified:
                     val, dep, typ = verified[key]
-                    need(val is not None, "dependency_blocked", "Missing verified formula value")
+                    # A published null is an explicit verified empty cell. An
+                    # absent/unresolved dependency is rejected before this point.
+                    if val is None:
+                        typ = 'blank'
                 else:
                     need(static_input_allowed(sheet, where, policy), "dependency_blocked",
                          f"Formula input {sheet}!{where} is not an explicitly preserved static input and has no verified output value")
                     static = cells.get(key, {})
-                    need(static.get("value") is not None and not static.get("formula"), "dependency_blocked",
+                    need(static and not static.get("formula"), "dependency_blocked",
                          f"Missing verified formula input {sheet}!{where}")
                     val, typ, dep = static["value"], static.get("data_type"), None
+                    if val is None:
+                        need(policy is not None and _input_key(sheet, where) in policy.get('verified_blank_cells', []),
+                             'dependency_blocked', f'Empty input {sheet}!{where} is not independently classified as a preserved blank')
+                        typ = 'blank'
                 row.append(Scalar(typ, val))
                 lineage_rows.append({"sheet": sheet, "cell": where, "value": val, "upstream": dep, "type": typ})
             rows.append(tuple(row))
@@ -844,6 +866,8 @@ def formula_result(task, context, evaluate):
         writes,
         {
             "formula": raw,
+            **({'effective_formula': effective} if effective != raw else {}),
+            **({'defined_names': definitions} if definitions else {}),
             "references": lineage_rows,
             "scope": context.get("scope", {}),
             "template_sha256": snapshot["sha256"],

@@ -29,6 +29,8 @@ public partial class MainWindow
         internal string Thinking { get; set; } = "";
         internal string Temperature { get; set; } = "";
         internal string Extra { get; set; } = "{}";
+        internal string Adapter { get; set; } = DefaultJsonAdapter;
+        internal string Discovery { get; set; } = "{}";
         internal bool CanThink { get; set; }
         internal bool HasTemperature { get; set; }
         internal bool StructuredOutput { get; set; }
@@ -59,6 +61,8 @@ public partial class MainWindow
                 Thinking = thinking,
                 Temperature = temperature,
                 Extra = original["extra_body"]?.ToJsonString(JsonFields.Indented) ?? "{}",
+                Adapter = original["adapter"]?.ToJsonString(JsonFields.Indented) ?? DefaultJsonAdapter,
+                Discovery = original["discovery"]?.ToJsonString(JsonFields.Indented) ?? "{}",
                 CanThink = capabilities.Flag("thinking_budget") || thinking.Length > 0,
                 HasTemperature = capabilities.Flag("temperature") || temperature.Length > 0,
                 StructuredOutput = capabilities.Flag("structured_output"),
@@ -74,6 +78,7 @@ public partial class MainWindow
         new("anthropic", "Anthropic Messages"),
         new("gemini", "Google Gemini"),
         new("ollama", "Ollama"),
+        new("json_http", "Custom synchronous JSON API"),
     ];
     private static readonly Choice[] NetworkModes =
     [
@@ -108,6 +113,8 @@ public partial class MainWindow
         SupportsTemperature.Checked += CapabilitySelection_Changed;
         SupportsTemperature.Unchecked += CapabilitySelection_Changed;
         NetworkMode.SelectedValue = "offline";
+        InitializeJsonAdapter();
+        InitializeModelDiscovery();
         LoadProfile(null);
         RefreshRoleChoices("", "", "");
     }
@@ -117,6 +124,9 @@ public partial class MainWindow
         string? selectedProfile = currentProfile?.Id;
         DisposeCredentialDrafts();
         settings = (JsonObject)value.DeepClone();
+        if (autoCatalogue is not null) autoCatalogue.IsChecked = settings["model_discovery"]?["auto_refresh"]?.GetValue<bool>() ?? true;
+        if (autoCapabilities is not null) autoCapabilities.IsChecked = settings["model_discovery"]?["auto_capabilities"]?.GetValue<bool>() ?? true;
+        if (catalogueMinutes is not null) catalogueMinutes.Text = settings["model_discovery"].NumberText("refresh_minutes", "60");
         profileDrafts = settings["profiles"].Entries().OfType<JsonObject>().Select(ProfileDraft.FromSettings).ToList();
         CurrentNetworkMode = settings.Text("network_mode", "offline");
         AllowRemoteAi.IsChecked = CurrentNetworkMode == "online" && settings.Flag("allow_remote_ai");
@@ -130,6 +140,7 @@ public partial class MainWindow
         PublisherKey.Text = updateSettings.Text("trusted_public_key");
         RebuildProfileChoices(selectedProfile, settings["roles"]);
         RefreshSettingsAvailability();
+        QueueModelDiscovery();
     }
 
     private string CurrentNetworkMode
@@ -140,7 +151,7 @@ public partial class MainWindow
 
     private void RefreshSettingsAvailability()
     {
-        bool enabled = ready && !closing && !savingSettings;
+        bool enabled = ready && !closing && !savingSettings && !memoryBusy;
         AddProfileButton.IsEnabled = enabled && !runningModelProbe;
         RemoveProfileButton.IsEnabled = enabled && currentProfile is not null && !runningModelProbe;
         ProfilePicker.IsEnabled = enabled && !runningModelProbe;
@@ -150,6 +161,16 @@ public partial class MainWindow
         SaveProfilesButton.IsEnabled = enabled && !runningModelProbe;
         SaveEmptyProfilesButton.IsEnabled = enabled && !runningModelProbe;
         SaveRuntimeButton.IsEnabled = enabled && !runningModelProbe;
+        bool pendingSwitch = activeRun.Flag("configuration_update_pending") || historyRun.Flag("configuration_update_pending");
+        string saveLabel = TrackedAuditActive || pendingSwitch ? "Apply models to current audit" : "_Save settings";
+        SaveProfilesButton.Content = saveLabel;
+        SaveEmptyProfilesButton.Content = saveLabel;
+        SaveRuntimeButton.Content = saveLabel;
+        foreach (var control in new[] { MaxWorkers, TaskTimeout, RunTimeout, MaxToolCalls, MaxRunTokens })
+        {
+            control.IsEnabled = enabled && !TrackedAuditActive && !pendingSwitch;
+            control.ToolTip = TrackedAuditActive || pendingSwitch ? "This audit retains its execution limits and consumed budgets when models change." : null;
+        }
         RuntimePage.IsEnabled = enabled;
         string savedNetworkMode = settings.Text("network_mode", "offline");
         NetworkStatus.Text = !ready ? "" : savedNetworkMode switch
@@ -279,6 +300,9 @@ public partial class MainWindow
         profile.Protocol = ChoiceId(ProfileProtocol);
         profile.Endpoint = ProfileEndpoint.Text;
         profile.Model = ProfileModel.Text;
+        profile.Adapter = jsonAdapterText?.Text ?? DefaultJsonAdapter;
+        profile.Discovery = metadataMapping?.Text ?? "{}";
+        ResetCapabilitiesForChangedModel(profile);
         profile.Tokens = ProfileTokens.Text;
         profile.TokenField = ChoiceId(ProfileTokenField);
         profile.Timeout = ProfileTimeout.Text;
@@ -326,6 +350,8 @@ public partial class MainWindow
                 ProfileThinking.Text = draft.Thinking;
                 ProfileTemperature.Text = draft.Temperature;
                 ProfileExtra.Text = draft.Extra;
+                if (jsonAdapterText is not null) jsonAdapterText.Text = draft.Adapter;
+                if (metadataMapping is not null) metadataMapping.Text = draft.Discovery;
                 SupportsThinking.IsChecked = draft.CanThink;
                 SupportsTemperature.IsChecked = draft.HasTemperature;
                 SupportsStructuredOutput.IsChecked = draft.StructuredOutput;
@@ -366,15 +392,17 @@ public partial class MainWindow
             "ollama" => "Enter the server address, for example http://127.0.0.1:11434.",
             "gemini" => "Enter the API base URL up to the API version, before /models.",
             "anthropic" => "Enter the API base URL up to the API version, before /messages.",
+            "json_http" => "Enter the API base URL. Configure the relative inference path and response fields below.",
             _ => "Enter the API base URL, before /models, /chat/completions, or /responses.",
         };
         SupportsThinking.IsEnabled = HasThinkingBudget(protocol);
         ProfileThinking.IsEnabled = SupportsThinking.IsEnabled && SupportsThinking.IsChecked is true;
         ProfileTemperature.IsEnabled = SupportsTemperature.IsChecked is true;
         ProfileTokenField.IsEnabled = protocol == "openai_chat";
+        if (jsonAdapterPanel is not null) jsonAdapterPanel.Visibility = protocol == "json_http" ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private static bool HasThinkingBudget(string protocol) => protocol is "anthropic" or "gemini";
+    private static bool HasThinkingBudget(string protocol) => protocol is "anthropic" or "gemini" or "json_http";
 
     private void SupportedEfforts_Changed(object sender, TextChangedEventArgs args)
     {
@@ -412,7 +440,14 @@ public partial class MainWindow
         RefreshAvailability();
         try
         {
-            JsonObject response = await RequestAsync("settings.save", new JsonObject { ["settings"] = snapshot });
+            string? switchingRun = IsActiveStatus(activeRun.Text("status")) || activeRun.Flag("configuration_update_pending") ? activeRunId :
+                IsActiveStatus(historyRun.Text("status")) || historyRun.Flag("configuration_update_pending") ? historyRun.Text("run_id") : null;
+            var request = new JsonObject { ["settings"] = snapshot };
+            if (switchingRun is not null)
+            {
+                request["run_id"] = switchingRun;
+            }
+            JsonObject response = await RequestAsync(switchingRun is null ? "settings.save" : "audit.reconfigure", request);
             JsonObject? saved = response["settings"] as JsonObject;
             if (saved is null)
             {
@@ -427,7 +462,13 @@ public partial class MainWindow
             LoadSettings(saved);
             ManifestUrl.Text = manifestDraft;
             PublisherKey.Text = publisherKeyDraft;
-            ShowNotice("Settings saved.");
+            if (switchingRun is not null)
+            {
+                await RefreshRunAsync(switchingRun);
+            }
+            ShowNotice(switchingRun is null ? "Settings saved." : response.Flag("resumed")
+                ? "New models applied. The audit resumed with its completed work and remaining budgets."
+                : "The audit finished before the switch. New models are saved for the next audit.");
         }
         finally
         {
@@ -444,6 +485,12 @@ public partial class MainWindow
     {
         var next = (JsonObject)settings.DeepClone();
         next["version"] = 1;
+        next["model_discovery"] = new JsonObject
+        {
+            ["auto_refresh"] = autoCatalogue?.IsChecked is true,
+            ["auto_capabilities"] = autoCapabilities?.IsChecked is true,
+            ["refresh_minutes"] = ReadInteger(catalogueMinutes?.Text ?? "60", "Model catalogue refresh interval")
+        };
         next["network_mode"] = CurrentNetworkMode;
         next["allow_remote_ai"] = CurrentNetworkMode == "online" && AllowRemoteAi.IsChecked is true;
         next["max_workers"] = ReadInteger(MaxWorkers.Text, "Concurrent workers");
@@ -491,6 +538,26 @@ public partial class MainWindow
         value["timeout_seconds"] = ReadNumber(profile.Timeout, $"{description} request timeout", double.Epsilon, 4_000_000);
         value.Remove("has_api_key");
         value.Remove("api_key");
+        try
+        {
+            value["discovery"] = JsonNode.Parse(profile.Discovery) as JsonObject
+                ?? throw new UserInputException("The metadata mapping must be a JSON object.");
+        }
+        catch (JsonException) { throw new UserInputException("The metadata mapping contains invalid JSON."); }
+        if (profile.Protocol == "json_http")
+        {
+            try
+            {
+                value["adapter"] = JsonNode.Parse(profile.Adapter) as JsonObject
+                    ?? throw new UserInputException("The custom API mapping must be a JSON object.");
+                ValidateAdditionalFields(value["adapter"]!);
+            }
+            catch (JsonException)
+            {
+                throw new UserInputException("The custom API mapping contains invalid JSON.");
+            }
+        }
+        else value.Remove("adapter");
         if (!includeModelSettings)
         {
             AddCredentialInput(value, profile);
@@ -621,7 +688,7 @@ public partial class MainWindow
     }
 
     private async void DiscoverModels_Click(object sender, RoutedEventArgs args) =>
-        await ExecuteUiAsync(() => ProbeModelAsync(discover: true), DiscoverModelsButton);
+        await ExecuteUiAsync(() => DiscoverSelectedAsync(catalogue: true, probe: false), DiscoverModelsButton);
 
     private async void TestModel_Click(object sender, RoutedEventArgs args) =>
         await ExecuteUiAsync(() => ProbeModelAsync(discover: false), TestModelButton);
@@ -634,14 +701,16 @@ public partial class MainWindow
         }
         CaptureProfile();
         JsonObject request = BuildProfile(profile, includeModelSettings: !discover);
+        long expectedRevision = discoveryRevision;
         var timeout = TimeSpan.FromSeconds(request["timeout_seconds"]!.GetValue<double>() + 15);
         runningModelProbe = true;
         ModelStatus.Text = discover ? "Requesting model list…" : "Testing the model connection…";
         RefreshSettingsAvailability();
         try
         {
-            JsonObject response = await RequestAsync(discover ? "models.list" : "models.test",
-                new JsonObject { ["profile"] = request }, timeout);
+            JsonObject response = await RequestAsync(discover ? "models.catalog" : "models.test",
+                new JsonObject { ["profile"] = request, ["refresh"] = discover }, timeout);
+            if (currentProfile != profile || expectedRevision != discoveryRevision) return;
             if (discover)
             {
                 profile.Models = response["models"].Entries()
@@ -653,6 +722,7 @@ public partial class MainWindow
                 profile.ProbeStatus = profile.Models.Length == 0
                     ? "The endpoint returned no model IDs."
                     : $"Found {profile.Models.Length} model{(profile.Models.Length == 1 ? "" : "s")}. Choose an ID or enter one directly.";
+                if (response.Text("refresh_error").Length > 0) profile.ProbeStatus += " " + response.Text("refresh_error");
             }
             else
             {
@@ -672,6 +742,7 @@ public partial class MainWindow
         {
             request.Remove("api_key");
             runningModelProbe = false;
+            ResumePendingModelDiscovery();
         }
     }
 

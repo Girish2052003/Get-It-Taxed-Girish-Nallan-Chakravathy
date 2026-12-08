@@ -137,7 +137,8 @@ def paged_request(gateway, role, system, prompt, schema, documents, cursor, save
         "type": "object",
         "properties": {**schema["properties"], **READ_PROPS},
         "additionalProperties": False,
-        "anyOf": [{"required": schema["required"]}, {"required": ["read_documents"]}],
+        "anyOf": [schema, {"type": "object", "properties": READ_PROPS,
+                            "required": ["read_documents"], "additionalProperties": False}],
     }
     required = cursor.setdefault("required_next", {doc: 1 for doc in documents.required})
     while True:

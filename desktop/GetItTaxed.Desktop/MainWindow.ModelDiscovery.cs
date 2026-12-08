@@ -1,0 +1,276 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Media;
+using System.Windows.Threading;
+
+namespace GetItTaxed.Desktop;
+
+public partial class MainWindow
+{
+    private CheckBox? autoCatalogue;
+    private CheckBox? autoCapabilities;
+    private TextBox? catalogueMinutes;
+    private TextBox? metadataMapping;
+    private TextBlock? discoveryStatus;
+    private TextBlock? hardwareStatus;
+    private JsonObject? hardwareRecommendation;
+    private readonly DispatcherTimer catalogueTimer = new() { Interval = TimeSpan.FromMinutes(1) };
+    private DateTime lastCatalogueRefresh = DateTime.MinValue;
+    private bool discoveringMetadata;
+    private long discoveryRevision;
+    private bool pendingModelDiscovery;
+
+    private void InitializeModelDiscovery()
+    {
+        var panel = new StackPanel();
+        panel.Children.Add(new TextBlock { Text = "Model catalogue and capabilities", Style = (Style)FindResource("CardTitle") });
+        panel.Children.Add(new TextBlock
+        {
+            Text = "Refresh the models currently offered by your selected endpoint. Capabilities come from its metadata or an explicit synthetic probe. Unknown controls stay unknown; model names do not establish support. Save your connection policy before refreshing remote models.",
+            Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 5, 0, 8)
+        });
+        autoCatalogue = new CheckBox { Content = "Automatically refresh the selected provider catalogue", IsChecked = true };
+        autoCapabilities = new CheckBox { Content = "Discover confirmed capabilities when the selected model changes", IsChecked = true };
+        catalogueMinutes = new TextBox { Text = "60", Width = 90, HorizontalAlignment = HorizontalAlignment.Left };
+        panel.Children.Add(autoCatalogue); panel.Children.Add(autoCapabilities);
+        panel.Children.Add(LocalLabel("Refresh interval in minutes")); panel.Children.Add(catalogueMinutes);
+        var buttons = new WrapPanel();
+        AddDiscoveryButton(buttons, "Refresh catalogue", () => DiscoverSelectedAsync(catalogue: true, probe: false));
+        AddDiscoveryButton(buttons, "Read model capabilities", () => DiscoverSelectedAsync(catalogue: false, probe: false));
+        AddDiscoveryButton(buttons, "Probe JSON support", () => DiscoverSelectedAsync(catalogue: false, probe: true));
+        panel.Children.Add(buttons);
+        discoveryStatus = new TextBlock { TextWrapping = TextWrapping.Wrap, Style = (Style)FindResource("Hint"), Margin = new Thickness(0, 10, 0, 0) };
+        panel.Children.Add(discoveryStatus);
+        ProvidersPage.Children.Add(new Border { Style = (Style)FindResource("Card"), Child = panel });
+        var mapping = new StackPanel();
+        mapping.Children.Add(new TextBlock { Text = "Optional mapping for providers with a different metadata schema. Example: {\"metadata_path\":\"/models/{model}\",\"capability_fields\":{\"vision\":[\"supports\",\"vision\"]}}", Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap });
+        metadataMapping = new TextBox { Text = "{}", AcceptsReturn = true, MinHeight = 75, MaxHeight = 200,
+            FontFamily = new FontFamily("Consolas"), FontSize = 12, TextWrapping = TextWrapping.Wrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        mapping.Children.Add(metadataMapping);
+        ProfileEditor.Children.Add(new Expander { Header = "Custom model metadata mapping", Content = mapping, Margin = new Thickness(0, 10, 0, 0) });
+        ProfileEditor.AddHandler(TextBox.TextChangedEvent, new TextChangedEventHandler((_, _) => DiscoveryInputChanged()));
+        ProfileEditor.AddHandler(Selector.SelectionChangedEvent, new SelectionChangedEventHandler((_, _) => DiscoveryInputChanged()));
+        ProfileEditor.AddHandler(ToggleButton.CheckedEvent, new RoutedEventHandler((_, _) => DiscoveryInputChanged()));
+        ProfileEditor.AddHandler(ToggleButton.UncheckedEvent, new RoutedEventHandler((_, _) => DiscoveryInputChanged()));
+        ProfileKey.PasswordChanged += (_, _) => DiscoveryAccountChanged();
+        ClearProfileKey.Checked += (_, _) => DiscoveryAccountChanged();
+        ClearProfileKey.Unchecked += (_, _) => DiscoveryAccountChanged();
+        ProfilePicker.SelectionChanged += (_, _) => DiscoveryInputChanged();
+        catalogueTimer.Tick += async (_, _) =>
+        {
+            if (!ready || closing || currentPage != "Providers" || discoveringMetadata || runningModelProbe || autoCatalogue.IsChecked is not true || currentProfile is null) return;
+            if (!int.TryParse(catalogueMinutes.Text, out int minutes) || minutes < 1) return;
+            if ((DateTime.UtcNow - lastCatalogueRefresh).TotalMinutes < minutes) return;
+            await ExecuteUiAsync(() => DiscoverSelectedAsync(catalogue: true, probe: false, automatic: true));
+        };
+        catalogueTimer.Start();
+        Closed += (_, _) => catalogueTimer.Stop();
+        ProvidersPage.IsVisibleChanged += async (_, args) =>
+        {
+            if (args.NewValue is not true || !ready || closing || discoveringMetadata || runningModelProbe || currentProfile is null) return;
+            if (autoCatalogue.IsChecked is true)
+                await ExecuteUiAsync(() => DiscoverSelectedAsync(catalogue: true, probe: false, refresh: false, automatic: true));
+            if (autoCapabilities.IsChecked is true)
+                await ExecuteUiAsync(() => DiscoverSelectedAsync(catalogue: false, probe: false, refresh: false, automatic: true));
+        };
+        var hardware = new StackPanel();
+        hardware.Children.Add(new TextBlock { Text = "Worker recommendation", Style = (Style)FindResource("CardTitle") });
+        hardwareStatus = new TextBlock { Text = "Open this page while connected to measure available CPU and memory.", TextWrapping = TextWrapping.Wrap, Style = (Style)FindResource("Hint") };
+        hardware.Children.Add(hardwareStatus);
+        var hardwareButtons = new WrapPanel();
+        AddDiscoveryButton(hardwareButtons, "Measure hardware", RefreshHardwareRecommendationAsync);
+        AddDiscoveryButton(hardwareButtons, "Apply recommended workers", () =>
+        {
+            if (hardwareRecommendation is null) throw new UserInputException("Measure hardware first.");
+            MaxWorkers.Text = hardwareRecommendation.NumberText("recommended_workers", "1");
+            ShowNotice("Worker recommendation applied to the draft settings. Save to use it for new work.");
+            return Task.CompletedTask;
+        });
+        hardware.Children.Add(hardwareButtons);
+        RuntimePage.Children.Add(new Border { Style = (Style)FindResource("Card"), Child = hardware });
+        RuntimePage.IsVisibleChanged += async (_, args) =>
+        {
+            if (args.NewValue is true && ready && !closing)
+                await ExecuteUiAsync(RefreshHardwareRecommendationAsync);
+        };
+    }
+
+    private void AddDiscoveryButton(Panel panel, string text, Func<Task> action)
+    {
+        var button = new Button { Content = text, Margin = new Thickness(0, 8, 8, 0) };
+        button.Click += async (_, _) => await ExecuteUiAsync(action, button);
+        panel.Children.Add(button);
+    }
+
+    private async void QueueModelDiscovery()
+    {
+        if (loadingProfile || !ready || closing || autoCapabilities?.IsChecked is not true || currentProfile is null) return;
+        pendingModelDiscovery = true;
+        long revision = discoveryRevision;
+        await Task.Delay(350);
+        if (revision != discoveryRevision || !pendingModelDiscovery || loadingProfile || !ready || closing
+            || discoveringMetadata || runningModelProbe || currentProfile is null) return;
+        pendingModelDiscovery = false;
+        await ExecuteUiAsync(async () =>
+        {
+            // An unfinished draft (for example JSON still being typed) is not
+            // an automatic metadata request. Explicit Save/Refresh validates it.
+            try { await DiscoverSelectedAsync(catalogue: false, probe: false, refresh: false, automatic: true); }
+            catch (UserInputException) { }
+        });
+    }
+
+    private void DiscoveryInputChanged()
+    {
+        if (loadingProfile) return;
+        discoveryRevision++;
+        QueueModelDiscovery();
+    }
+
+    private void DiscoveryAccountChanged()
+    {
+        if (loadingProfile) return;
+        // Never keep a capability declaration bound to credentials that have
+        // changed. A revision guard avoids storing or comparing plaintext keys.
+        currentProfile?.Original.Remove("capability_identity");
+        DiscoveryInputChanged();
+    }
+
+    private void ResumePendingModelDiscovery()
+    {
+        if (pendingModelDiscovery && !closing) QueueModelDiscovery();
+    }
+
+    private async Task DiscoverSelectedAsync(bool catalogue, bool probe, bool refresh = true, bool automatic = false)
+    {
+        if (discoveringMetadata || runningModelProbe || currentProfile is not { } draft) return;
+        CaptureProfile();
+        // Account/endpoint edits stay drafts until saved or explicitly refreshed.
+        // Background discovery must not forward a previously saved key to a
+        // different host merely because the user is still editing a text box.
+        if (automatic && (draft.Key is not null || draft.ClearKey
+            || draft.Original.Text("base_url").TrimEnd('/') != draft.Endpoint.Trim().TrimEnd('/')
+            || draft.Original.Text("protocol") != draft.Protocol))
+        {
+            discoveryStatus!.Text = "Save the edited endpoint and key, or click Refresh, to use that connection for discovery.";
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(draft.Endpoint) || !catalogue && string.IsNullOrWhiteSpace(draft.Model)) return;
+        JsonObject profile = BuildProfile(draft, includeModelSettings: !catalogue);
+        string expectedModel = draft.Model, expectedEndpoint = draft.Endpoint, expectedProtocol = draft.Protocol;
+        long expectedRevision = discoveryRevision;
+        pendingModelDiscovery = false;
+        discoveringMetadata = true;
+        runningModelProbe = true;
+        RefreshAvailability();
+        try
+        {
+            JsonObject response = await RequestAsync(catalogue ? "models.catalog" : "models.capabilities", new JsonObject
+            {
+                ["profile"] = profile, ["refresh"] = refresh, ["probe"] = probe
+            }, TimeSpan.FromSeconds(Math.Max(60, profile["timeout_seconds"]?.GetValue<double>() ?? 120) + 10));
+            if (discoveryRevision != expectedRevision || currentProfile != draft || ProfileModel.Text != expectedModel || ProfileEndpoint.Text != expectedEndpoint || ChoiceId(ProfileProtocol) != expectedProtocol) return;
+            if (catalogue)
+            {
+                draft.Models = response["models"].Entries().Select(m => m.Text("id")).Where(m => m.Length > 0).Distinct().ToArray();
+                loadingProfile = true;
+                try { ProfileModel.ItemsSource = draft.Models; ProfileModel.Text = expectedModel; }
+                finally { loadingProfile = false; }
+                lastCatalogueRefresh = DateTime.UtcNow;
+                discoveryStatus!.Text = response.Flag("complete")
+                    ? $"{draft.Models.Length} models · {(response.Flag("cached") ? "cached" : "refreshed")} {response.Text("fetched_at")}"
+                    : "A complete model catalogue is not available. You can still enter the model identifier directly.";
+                if (response.Flag("stale")) discoveryStatus.Text += "\nThis catalogue is stale; a complete refresh has not succeeded.";
+                if (response.Text("refresh_error").Length > 0) discoveryStatus.Text += "\n" + response.Text("refresh_error");
+                ModelStatus.Text = discoveryStatus.Text;
+            }
+            else
+            {
+                loadingProfile = true;
+                try { ApplyDiscoveredCapabilities(draft, response); }
+                finally { loadingProfile = false; }
+                var evidence = response["evidence"] as JsonObject;
+                string[] facts = evidence?.Where(pair => pair.Value.Text("status") != "unknown")
+                    .Select(pair => $"{pair.Key}: {pair.Value.Text("status")} ({pair.Value.Text("source")})").ToArray() ?? [];
+                discoveryStatus!.Text = facts.Length == 0 ? "This endpoint did not provide confirmed model capabilities. Configure documented capabilities manually if needed." : string.Join("\n", facts);
+                if (response.Flag("stale")) discoveryStatus.Text += "\nCached capability evidence is stale; the last metadata refresh failed.";
+                foreach (string field in new[] { "metadata_error", "probe_error" })
+                    if (response.Text(field).Length > 0) discoveryStatus.Text += "\n" + response.Text(field);
+                if (probe) discoveryStatus.Text += "\nA synthetic JSON check tests one request. It does not certify audit interpretation.";
+            }
+        }
+        finally
+        {
+            profile.Remove("api_key");
+            discoveringMetadata = false;
+            runningModelProbe = false;
+            RefreshAvailability();
+            ResumePendingModelDiscovery();
+        }
+    }
+
+    private static string CapabilityIdentity(ProfileDraft draft) => JsonSerializer.Serialize(new[]
+        { draft.Protocol, draft.Endpoint.Trim().TrimEnd('/'), draft.Model.Trim(), draft.Discovery, draft.Protocol == "json_http" ? draft.Adapter : "" });
+
+    private void ClearDerivedCapability(JsonObject capabilities, string field)
+    {
+        capabilities.Remove(field);
+        if (field == "vision") SupportsVision.IsChecked = false;
+        if (field == "structured_output") SupportsStructuredOutput.IsChecked = false;
+        if (field == "temperature") { SupportsTemperature.IsChecked = false; ProfileTemperature.Text = ""; }
+        if (field == "thinking_budget") { SupportsThinking.IsChecked = false; ProfileThinking.Text = ""; }
+        if (field == "reasoning_efforts") { SupportedEfforts.Text = ""; RebuildEffortChoices(""); }
+    }
+
+    private void ResetCapabilitiesForChangedModel(ProfileDraft draft)
+    {
+        if (draft.Original["capability_evidence"] is not JsonObject previous
+            || draft.Original.Text("capability_identity") == CapabilityIdentity(draft)) return;
+        if (draft.Original["capabilities"] is JsonObject capabilities)
+            foreach (string field in previous.Where(pair => pair.Value.Text("status") != "unknown").Select(pair => pair.Key).ToArray())
+                ClearDerivedCapability(capabilities, field);
+        draft.Original.Remove("capability_evidence");
+        draft.Original.Remove("capability_identity");
+    }
+
+    private void ApplyDiscoveredCapabilities(ProfileDraft draft, JsonObject result)
+    {
+        if (result["capabilities"] is not JsonObject detected) return;
+        var capabilities = draft.Original["capabilities"] as JsonObject ?? new JsonObject();
+        if (draft.Original["capabilities"] is null) draft.Original["capabilities"] = capabilities;
+        // A successful fresh metadata response can withdraw an earlier declaration.
+        // Only previously discovered fields are reset; unrelated manual declarations stay available.
+        if (draft.Original["capability_evidence"] is JsonObject previous)
+        {
+            foreach (var field in previous.Where(pair => pair.Value.Text("status") != "unknown" && !detected.ContainsKey(pair.Key)).Select(pair => pair.Key).ToArray())
+                ClearDerivedCapability(capabilities, field);
+        }
+        foreach (var pair in detected) capabilities[pair.Key] = pair.Value?.DeepClone();
+        draft.Original["capability_identity"] = CapabilityIdentity(draft);
+        draft.Original["capability_evidence"] = result["evidence"]?.DeepClone();
+        if (detected.ContainsKey("vision")) SupportsVision.IsChecked = detected.Flag("vision");
+        if (detected.ContainsKey("structured_output")) SupportsStructuredOutput.IsChecked = detected.Flag("structured_output");
+        if (detected.ContainsKey("temperature")) SupportsTemperature.IsChecked = detected.Flag("temperature");
+        if (detected.ContainsKey("thinking_budget")) SupportsThinking.IsChecked = detected.Flag("thinking_budget");
+        if (detected["reasoning_efforts"] is JsonArray efforts) SupportedEfforts.Text = string.Join(", ", efforts.Select(x => x.TextValue()));
+        if (detected["max_output_tokens"] is JsonValue maximum && maximum.TryGetValue<long>(out long limit)
+            && long.TryParse(ProfileTokens.Text, out long current) && current > limit)
+            ProfileTokens.Text = limit.ToString(CultureInfo.InvariantCulture);
+        CaptureProfile();
+        RefreshCapabilityInputs();
+    }
+
+    private async Task RefreshHardwareRecommendationAsync()
+    {
+        if (!ready || closing) return;
+        hardwareRecommendation = await RequestAsync("runtime.recommendations");
+        hardwareStatus!.Text = $"Recommended concurrent workers: {hardwareRecommendation.NumberText("recommended_workers", "1")}\n"
+            + string.Join("\n", hardwareRecommendation["reasons"].Entries().Select(item => item.TextValue()));
+        foreach (var warning in hardwareRecommendation["warnings"].Entries()) hardwareStatus.Text += "\n" + warning.TextValue();
+        hardwareStatus.Text += "\nThis recommendation uses measured available CPU and memory, with stated resource assumptions. It does not claim GPU detection or change your saved worker limit.";
+    }
+}

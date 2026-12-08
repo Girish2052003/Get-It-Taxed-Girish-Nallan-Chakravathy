@@ -5,13 +5,25 @@ import json
 
 import duckdb
 
-from .contracts import fingerprint
+from .contracts import canonical
 from .relation_schema import demand
 from .sources import encoded, verify_inventory_integrity
 
 
 def catalog_commitment(inv):
-    return fingerprint([inv["tables"], inv["files"], inv["errors"], inv["sha256"]])
+    # Preserve the exact canonical wire digest while avoiding a second complete
+    # serialized catalog allocation (large inventories can exceed a gigabyte).
+    digest = hashlib.sha256(b"[")
+    for collection in (inv["tables"], inv["files"], inv["errors"]):
+        digest.update(b"[")
+        for i, item in enumerate(collection):
+            if i:
+                digest.update(b",")
+            digest.update(canonical(item).encode())
+        digest.update(b"],")
+    digest.update(canonical(inv["sha256"]).encode())
+    digest.update(b"]")
+    return digest.hexdigest()
 
 
 def verify_catalog(inventory):

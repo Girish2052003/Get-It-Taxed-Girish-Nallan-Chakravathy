@@ -1,4 +1,4 @@
-"""Native acceptance from the published 0.1.0 runtime to the signed current update."""
+"""Native acceptance from the selected published runtime to the signed current update."""
 import argparse
 import json
 import os
@@ -11,7 +11,10 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"engine"))
 from getittaxed import __version__
 from getittaxed.updates import sha256_file
 
-OLD_PORTABLE_SHA256 = "2378497ff93061673aa8108103114833f4f1f635fe5216f1241b66e9f28fdace"
+PUBLISHED_PORTABLES = {
+    "0.1.0": "2378497ff93061673aa8108103114833f4f1f635fe5216f1241b66e9f28fdace",
+    "0.2.0": "0cbeb891dc034ee08200b6cb324634718e2f0ddbc49d204b80ffe83dc82c3c96",
+}
 
 
 def main():
@@ -20,9 +23,11 @@ def main():
     parser.add_argument("update",type=Path)
     parser.add_argument("workspace",type=Path)
     parser.add_argument("evidence",type=Path)
+    parser.add_argument("--from-version", choices=sorted(PUBLISHED_PORTABLES), default="0.1.0")
     args=parser.parse_args()
+    old_hash = PUBLISHED_PORTABLES[args.from_version]
     if os.name != "nt":raise RuntimeError("This gate requires native Windows.")
-    if sha256_file(args.old_portable) != OLD_PORTABLE_SHA256:raise RuntimeError("Old public release bytes changed.")
+    if sha256_file(args.old_portable) != old_hash:raise RuntimeError("Old public release bytes changed.")
     root=args.workspace.resolve();root.mkdir(parents=True,exist_ok=False)
     with zipfile.ZipFile(args.old_portable) as package:package.extractall(root)
     python=root/"app/engine/python.exe"
@@ -40,7 +45,7 @@ def main():
     def version():return script("import json;from getittaxed import __version__;print(json.dumps(__version__))")
     def activate():
         subprocess.run([str(launcher),"--activate","--no-launch"],check=True,timeout=180)
-    assert version()=="0.1.0"
+    assert version()==args.from_version
     invoke("-m","getittaxed","demo","--data-dir",data)
     prepare = '''import json,sys
 from pathlib import Path
@@ -63,11 +68,23 @@ from getittaxed.updates import UpdateManager
 from getittaxed.config import SettingsStore
 print(json.dumps(UpdateManager(sys.argv[1],SettingsStore(sys.argv[1]).get()).install(sys.argv[2])))'''
     staged=script(install,data,args.update.resolve())
-    assert staged['version']==__version__ and version()=="0.1.0"
-    checks.append("Published 0.1.0 engine verified the real signed current update before staging")
+    assert staged['version']==__version__ and version()==args.from_version
+    checks.append(f"Published {args.from_version} engine verified the real signed current update before staging")
     activate();assert version()==__version__
     assert script(inspect_state,data)==before
     checks.append("Native activation preserved DPAPI credential, provider configuration, verified tasks and original attempt counts")
+    memory_seed = '''import json,sys
+from getittaxed.audit_memory import MemoryStore
+memory=MemoryStore(sys.argv[1])
+created=memory.dispatch('memory.add_mapping',{'company':'Synthetic Upgrade Company','mapping_kind':'field','logical':'Quantity','physical':'Units'})
+print(json.dumps(created))'''
+    script(memory_seed,data)
+    memory_fingerprint = '''import json,sys,hashlib
+from pathlib import Path
+root=Path(sys.argv[1])/'memory'
+print(json.dumps({str(p.relative_to(root)):hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(root.rglob('*')) if p.is_file()}))'''
+    retained_memory=script(memory_fingerprint,data)
+    assert retained_memory
     integration=root/"upgraded-desktop-audit"
     subprocess.run([str(launcher),"--integration-test",str(integration)],check=True,timeout=240)
     subprocess.run([sys.executable,str(Path(__file__).with_name('verify_demo.py')),str(integration)],check=True,timeout=30)
@@ -76,15 +93,18 @@ print(json.dumps(UpdateManager(sys.argv[1],SettingsStore(sys.argv[1]).get()).ins
 from getittaxed.updates import UpdateManager
 from getittaxed.config import SettingsStore
 print(json.dumps(UpdateManager(sys.argv[1],SettingsStore(sys.argv[1]).get()).rollback()))'''
-    script(rollback,data);activate();assert version()=="0.1.0"
+    script(rollback,data);activate();assert version()==args.from_version
     assert script(inspect_state,data)==before
+    assert script(memory_fingerprint,data)==retained_memory
     checks.append("Rollback reopened the original published runtime with user state intact")
     script(install,data,args.update.resolve());activate();assert version()==__version__
+    assert script(memory_fingerprint,data)==retained_memory
     checks.append("The same authenticated update safely activated again after rollback")
+    checks.append("Provider-independent approved audit knowledge survived rollback and re-upgrade byte-for-byte")
     args.evidence.parent.mkdir(parents=True,exist_ok=True)
-    args.evidence.write_text(json.dumps({'passed':True,'from_version':'0.1.0','to_version':__version__,
-        'old_portable_sha256':OLD_PORTABLE_SHA256,'update_sha256':sha256_file(args.update),'checks':checks},indent=2),encoding='utf-8')
-    print(json.dumps({'passed':True,'checks':len(checks),'from_version':'0.1.0','to_version':__version__}))
+    args.evidence.write_text(json.dumps({'passed':True,'from_version':args.from_version,'to_version':__version__,
+        'old_portable_sha256':old_hash,'update_sha256':sha256_file(args.update),'checks':checks},indent=2),encoding='utf-8')
+    print(json.dumps({'passed':True,'checks':len(checks),'from_version':args.from_version,'to_version':__version__}))
 
 
 if __name__=='__main__':main()

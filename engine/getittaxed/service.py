@@ -420,9 +420,17 @@ class Application:
         self.store = SettingsStore(self.data_dir)
         self.emit = emit or (lambda value: None)
         self.active = {}
+        self.reconfiguring = None
         self.lock = threading.RLock()
         self.state_lock = threading.RLock()
         self.ledger = Ledger(self.data_dir / "audit.db")
+        from .local_models import LocalModelManager
+        self.local_models = LocalModelManager(self.data_dir, self.store.get, emit=self.emit,
+                                               settings_saver=self.store.save)
+        from .model_catalog import ModelCatalog
+        self.model_catalog = ModelCatalog(self.data_dir, lambda: ProviderGateway(self.store.get(), self.store.credentials))
+        from .audit_memory import MemoryStore
+        self.memory = MemoryStore(self.data_dir)
         for path in (self.data_dir / "runs").glob("*/run.json") if recover else ():
             record = json.loads(path.read_text(encoding="utf-8"))
             if record.get("status") in {"queued", "indexing", "planning", "running"} or (record.get("invocation_started_at") and record.get("status") != "verified"):
@@ -433,6 +441,16 @@ class Application:
                 record["status"] = "interrupted"
                 record["progress"] = {"message": "Previous execution stopped. Resume uses saved evidence and remaining repair budgets."}
                 atomic_json(path, record)
+            journal_path = path.parent / "configuration-switch.json"
+            if journal_path.exists():
+                journal = json.loads(journal_path.read_text(encoding="utf-8"))
+                if journal.get("state") != "committed":
+                    # Credential and configuration files cannot commit in one
+                    # filesystem transaction. Never guess which secret survived
+                    # a crash. A new explicit apply validates the desired state.
+                    record.update(status="waiting", configuration_update_pending=True,
+                                  progress={"message": "A model switch was interrupted. Reapply the desired model settings before resuming; completed work and budgets are retained."})
+                    atomic_json(path, record)
 
     def _run_path(self, run_id):
         if not re.fullmatch(r"[a-f0-9]{32}", run_id or ""):
@@ -457,8 +475,10 @@ class Application:
 
     def start(self, params, *, authored_requirements=None, model_acceptance=False):
         with self.lock:
-            if self.active:
+            if self.active or self.reconfiguring:
                 raise ValueError("An audit is already active. Finish or cancel it first.")
+            if self.local_models.is_busy:
+                raise ValueError("Wait for local model provisioning to finish before starting an audit.")
         # Network-share stat/resolve calls can block indefinitely. The host only
         # checks lexical paths; all filesystem I/O is inside the watchdog below.
         template, source = (Path(os.path.abspath(params[key])) for key in ("template_path", "source_path"))
@@ -481,7 +501,8 @@ class Application:
         out = output / (datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + identity[:8])
         record = {"run_id": identity, "status": "queued", "created_at": now(), "template_path": str(template),
                   "source_path": str(source), "snapshot_path": str(snapshot), "output_dir": str(out),
-                  "settings": settings, "reports": [], "issues": [], "summary": {}, "progress": {"message": "Queued"},
+                  "settings": settings, "initial_execution_settings": copy.deepcopy(settings),
+                  "configuration_revisions": [], "reports": [], "issues": [], "summary": {}, "progress": {"message": "Queued"},
                   "demonstration": bool(params.get("demonstration", False)), "model_acceptance":bool(model_acceptance), "engine_version": __version__,
                   "snapshot_sha256": None, "imported_plan_path": str(plan_file) if plan_file else None, "elapsed_seconds": 0}
         atomic_json(directory / "run.json", record)
@@ -496,7 +517,7 @@ class Application:
 
     def _launch(self, run_id):
         with self.lock:
-            if self.active:
+            if self.active or self.reconfiguring:
                 raise ValueError("An audit is already active. Its branches and tasks execute concurrently; finish it before starting another run.")
             ctx = mp.get_context("spawn")
             cancel = ctx.Event()
@@ -533,12 +554,19 @@ class Application:
         threading.Thread(target=publish_events, daemon=True, name="audit-notifications").start()
         process = ctx.Process(target=getattr(self, "_process_target", _run_process), args=(str(self.data_dir), run_id, cancel, events), name="audit-invocation")
         reason = None
+        optional_learning_stopped = False
         cancelled_at = None
         try:
             if remaining <= 0:
                 reason = "deadline"
                 return
-            self._update(run_id, status="queued", invocation_started_at=now(), invocation_budget_seconds=remaining)
+            self._update(run_id, status="queued", invocation_started_at=now(), invocation_budget_seconds=remaining,
+                         execution_completed_monotonic=None)
+            self.local_models.ensure_for_settings(record["settings"], cancel=cancel,
+                                                   deadline_seconds=min(30, remaining))
+            if cancel.is_set() or time.monotonic() - started >= remaining:
+                reason = "cancelled" if cancel.is_set() else "deadline"
+                return
             process.start()
             while process.is_alive():
                 try:
@@ -547,14 +575,23 @@ class Application:
                 except queue.Empty:
                     pass
                 if time.monotonic() - started >= remaining:
-                    reason = "deadline"
+                    completed = self.record(run_id)
+                    committed_at = completed.get("execution_completed_monotonic")
+                    accepted_in_time = (completed.get("status") == "verified" and isinstance(committed_at, (int, float))
+                                        and started <= committed_at <= started + remaining)
+                    reason = None if accepted_in_time else "deadline"
+                    if accepted_in_time:
+                        optional_learning_stopped = True
+                        self._update(run_id, learning={"learned": False,
+                            "reason": "Optional historical learning exceeded the remaining invocation time. The already verified financial reports remain accepted."})
                     cancel.set()
                     break
                 if cancel.is_set():
                     if cancelled_at is None:
                         cancelled_at = time.monotonic()
                     if time.monotonic() - cancelled_at >= .75:
-                        reason = "cancelled"
+                        reason = None if self.record(run_id).get("status") == "verified" else "cancelled"
+                        optional_learning_stopped = reason is None
                         break
             if process.is_alive():
                 process.terminate()
@@ -570,8 +607,9 @@ class Application:
             if not reason and process.exitcode and self.record(run_id)["status"] not in {"failed", "cancelled", "partial", "verified", "waiting"}:
                 reason = "interrupted"
         except Exception as exc:
-            reason = "interrupted"
-            self._update(run_id, issues=[{"category": "processing_failure", "reason": str(exc)}])
+            reason = "cancelled" if cancel.is_set() else "deadline" if time.monotonic() - started >= remaining else "interrupted"
+            if reason == "interrupted":
+                self._update(run_id, issues=[{"category": "processing_failure", "reason": str(exc)}])
         finally:
             if process.pid is not None:
                 if process.is_alive():
@@ -592,7 +630,7 @@ class Application:
             self._update(run_id, **changes)
             with self.lock:
                 self.active.pop(run_id, None)
-            if reason:
+            if reason or optional_learning_stopped:
                 notify({"event": "run.completed", "run_id": run_id, "data": self.record(run_id)})
             notifications_done.set()
 
@@ -603,17 +641,86 @@ class Application:
         return {"run_id": run_id, "cancellation_requested": True}
 
     def resume(self, run_id):
+        if self.local_models.is_busy:
+            raise ValueError("Wait for local model provisioning to finish before resuming an audit.")
         record = self.record(run_id)
+        if record.get("configuration_update_pending"):
+            raise ValueError("An interrupted model switch must be resolved by reapplying the desired model settings before resuming.")
         if record["status"] == "verified":
             return {"run_id": run_id, "message": "This run is already verified; no repairs are needed."}
         self._launch(run_id)
         return {"run_id": run_id}
+
+    def reconfigure(self, run_id, requested):
+        """Pause at the supervised boundary, persist routing history and resume."""
+        from .runtime_configuration import make_revision, require_same_limits, validate_history
+        with self.lock:
+            if self.reconfiguring or self.local_models.is_busy:
+                raise ValueError("Wait for the current model operation to finish.")
+            record = self.record(run_id)
+            if run_id not in self.active and not record.get("configuration_update_pending"):
+                raise ValueError("Select the currently running audit to apply new models.")
+            if self.active and run_id not in self.active:
+                raise ValueError("Finish the other active audit before resolving this interrupted switch.")
+            validate_history(record)
+            # Validate BEFORE stopping a worker or writing credentials. Invalid
+            # profiles must not disturb correctly running financial work.
+            candidate = self.store.save(requested, validate_only=True)
+            require_same_limits(record["settings"], candidate)
+            gateway = ProviderGateway(candidate, self.store.credentials)
+            for role in ("planner", "verifier", "repair"):
+                gateway.role_profile(role)
+            self.reconfiguring = run_id
+            running = self.active.get(run_id)
+            thread = running[1] if running else None
+            if running:
+                running[0].set()
+        prepared = False
+        try:
+            # Never hold the ownership lock while the supervisor completes.
+            if thread is not None:
+                thread.join(35)
+            if thread is not None and thread.is_alive():
+                raise ValueError("The audit is still pausing. Its settings were not changed; retry after it stops.")
+            with self.lock:
+                record = self.record(run_id)
+                if record["status"] == "verified":
+                    saved = self.store.save(requested)
+                    return {"run_id": run_id, "resumed": False, "settings": saved,
+                            "message": "The audit finished before the switch; new models are saved for the next audit."}
+                journal = self._run_path(run_id) / "configuration-switch.json"
+                atomic_json(journal, {"state": "prepared", "requested_settings": candidate,
+                                      "before_sha256": fingerprint(record["settings"]), "prepared_at": now()})
+                prepared = True
+                self._update(run_id, configuration_update_pending=True)
+                saved = self.store.save(requested)
+                revision = make_revision(record, saved, now())
+                self._update(run_id, settings=saved,
+                             initial_execution_settings=record.get("initial_execution_settings", record["settings"]),
+                             configuration_revisions=[*record.get("configuration_revisions", []), revision],
+                             progress={"message": "Model settings changed; resuming saved work and remaining budgets."})
+                atomic_json(journal, {"state": "committed", "revision_sha256": revision["sha256"]})
+                self._update(run_id, configuration_update_pending=False)
+                prepared = False
+                self.reconfiguring = None
+                self._launch(run_id)
+            return {"run_id": run_id, "resumed": True, "settings": saved, "revision": revision["number"]}
+        except Exception:
+            if prepared:
+                self._update(run_id, status="waiting", configuration_update_pending=True,
+                             progress={"message": "The model switch did not finish. Reapply the desired model settings; completed work and spent budgets remain retained."})
+            raise
+        finally:
+            with self.lock:
+                self.reconfiguring = None
 
     def _run(self, run_id, cancel):
         directory, record = self._run_path(run_id), self.record(run_id)
         settings, output = record["settings"], Path(record["output_dir"])
         privacy = _network_policy(settings, self.store.get())
         try:
+            from .runtime_configuration import validate_history
+            execution_identity = validate_history(record)
             if not record.get("snapshot_sha256") or not (directory / "source-inventory.json").exists():
                 template_source = Path(record["template_path"]).resolve()
                 source_directory = Path(record["source_path"]).resolve()
@@ -661,6 +768,7 @@ class Application:
             if not commitment:
                 commitment = current_commitment
                 atomic_json(commitment_path, commitment)
+            self.memory.record_working(run_id, {}, template["sha256"], inventory["sha256"], phase="planning")
             if cancel.is_set():
                 self._update(run_id, status="cancelled")
                 self.emit({"event": "run.completed", "run_id": run_id, "data": self.record(run_id)})
@@ -696,7 +804,7 @@ class Application:
                 elif settings.get("roles", {}).get("planner") and settings.get("roles", {}).get("verifier"):
                     budget = SharedBudget(directory / "model-budget.sqlite", settings["max_tool_calls"], settings["max_tokens_per_run"])
                     gateway = ProviderGateway({**settings, **privacy}, self.store.credentials, budget=budget)
-                    planner = TemplatePlanner(gateway, directory, lambda data: self._progress(run_id, data), cancel)
+                    planner = TemplatePlanner(gateway, directory, lambda data: self._progress(run_id, data), cancel, memory_store=self.memory)
                     manifest, reviewed_scope, inventory_issues = planner.inventory_requirements(template)
                     plan["scope"] = reviewed_scope
                     plan["issues"].extend(i for i in inventory_issues if i not in plan["issues"])
@@ -714,7 +822,7 @@ class Application:
                 budget_path = directory / "model-budget.json"
                 budget = SharedBudget(directory / "model-budget.sqlite", settings["max_tool_calls"], settings["max_tokens_per_run"])
                 gateway = ProviderGateway({**settings, **privacy}, self.store.credentials, budget=budget, on_request=lambda value: atomic_json(budget_path, value))
-                planner = TemplatePlanner(gateway, directory, lambda data: self._progress(run_id, data), cancel)
+                planner = TemplatePlanner(gateway, directory, lambda data: self._progress(run_id, data), cancel, memory_store=self.memory)
                 try:
                     plan = planner.build(template, inventory)
                 except (ProviderUnavailable, PlanningPaused):
@@ -760,10 +868,15 @@ class Application:
             # change another report's filename/status depending on finish order.
             global_issues = copy.deepcopy(run_issues)
             def branch_run(index, scope):
+                from .learning_context import retained_guidance
+                learning = retained_guidance(self.memory, directory, template, inventory, scope, phase="repair")
+                self.memory.record_working(run_id, scope, template["sha256"], inventory["sha256"], phase="running")
                 branch_key = json.dumps([scope.get("company"), scope.get("branch")], ensure_ascii=False)
                 name = f"{index+1:03d}-" + safe_name(scope.get("company")) + "-" + safe_name(scope.get("branch") or "All")
                 context = {"inventory": inventory, "scope": scope, "template_path": record["snapshot_path"], "run_dir": str(directory),
                            "data_dir": str(self.data_dir), "settings": {**settings, "max_workers": task_workers}, "network_policy": privacy,
+                           "execution_identity_settings": {**execution_identity, "max_workers": task_workers},
+                           "historical_learning": learning,
                            "cell_input_policy": policy_receipt, "publication_policy": publication_policy,
                            "verified_catalog_sha256": catalog_commitment}
                 # Final-gate failures revoke acceptance while retaining immutable
@@ -839,13 +952,24 @@ class Application:
             manifest = {"run_id": run_id, "status": status, "engine_version": __version__, "template_sha256": template["sha256"],
                         "source_sha256": inventory["sha256"], "summary": summary, "reports": sorted(reports), "branches": branch_summaries,
                         "issues": all_issues, "model_configuration": redact(settings), "finished_at": now(), "demonstration": record["demonstration"],
-                        "model_acceptance":record.get("model_acceptance",False)}
+                        "model_acceptance":record.get("model_acceptance",False),
+                        "configuration_revisions": record.get("configuration_revisions", [])}
             atomic_json(output / "run-manifest.json", manifest)
             atomic_json(output / "source-inventory.json", inventory)
             atomic_json(output / "audit-plan.json", plan)
             self._write_summary(output, manifest)
             self._update(run_id, status=status, reports=sorted(reports), summary=summary, issues=all_issues,
                          progress={"message": "Verified audit complete." if status == "verified" else "Run completed with explicit unresolved items.", "completed": len(plan["tasks"]), "total": len(plan["tasks"])})
+            if status == "verified":
+                # Timestamp only after the financial completion record is
+                # durable. Slow publication must not borrow optional-learning
+                # treatment to cross the original execution deadline.
+                self._update(run_id, execution_completed_monotonic=time.monotonic())
+                try:
+                    learning_result = self.memory.learn_run(directory, self.record(run_id))
+                except Exception as exc:
+                    learning_result = {"learned": False, "reason": str(exc)}
+                self._update(run_id, learning=learning_result)
             self.emit({"event": "run.completed", "run_id": run_id, "data": self.record(run_id)})
         except ProviderUnavailable as exc:
             self._update(run_id, status="cancelled" if cancel.is_set() else "waiting",
@@ -963,23 +1087,51 @@ class Application:
                 writer.writerow({k: ("'"+str(v) if str(v).startswith(("=", "+", "-", "@")) else v) for k, v in issue.items()})
 
     def dispatch(self, method, params):
+        if method.startswith("memory."):
+            with self.lock:
+                if (self.active or self.reconfiguring) and method not in {"memory.status", "memory.list", "memory.get", "memory.export", "memory.backup"}:
+                    raise ValueError("Finish or cancel the current audit before changing its learning knowledge.")
+                return self.memory.dispatch(method, params)
+        if method.startswith("models.local."):
+            with self.lock:
+                if (self.active or self.reconfiguring) and method not in {"models.local.status", "models.local.cancel"}:
+                    raise ValueError("Wait for active audits to finish before changing managed inference.")
+                return self.local_models.dispatch(method, params)
+        if method == "acceptance.compare":
+            from .acceptance import compare_run
+            return compare_run(self, params)
         if method == "hello":
             return {"name": "Get It Taxed", "version": __version__, "protocol": 1}
         if method == "settings.get":
             return {"settings": self.store.get()}
         if method == "settings.save":
-            if self.active:
-                raise ValueError("Finish or cancel the current audit before changing execution settings.")
+            if self.active or self.reconfiguring or self.local_models.is_busy:
+                raise ValueError("Finish or cancel the current audit or model provisioning before changing execution settings.")
             return {"settings": self.store.save(params["settings"])}
         if method in {"models.list", "models.test"}:
             gateway = ProviderGateway(self.store.get(), self.store.credentials)
             return gateway.list_models(params["profile"]) if method.endswith("list") else gateway.test(params["profile"])
+        if method in {"models.catalog", "models.capabilities"}:
+            profile = params.get("profile")
+            if profile is None:
+                profile = next((p for p in self.store.get()["profiles"] if p["id"] == params.get("profile_id")), None)
+            if profile is None:
+                raise ValueError("Select a configured provider profile.")
+            if method == "models.catalog":
+                return self.model_catalog.catalog(profile, refresh=bool(params.get("refresh", False)))
+            return self.model_catalog.capabilities(profile, probe=bool(params.get("probe", False)),
+                                                   refresh=bool(params.get("refresh", False)))
+        if method == "runtime.recommendations":
+            from .hardware import recommend_workers
+            return recommend_workers(self.store.get())
         if method == "audit.start":
             return self.start(params)
         if method == "audit.cancel":
             return self.cancel(params["run_id"])
         if method == "audit.resume":
             return self.resume(params["run_id"])
+        if method == "audit.reconfigure":
+            return self.reconfigure(params["run_id"], params["settings"])
         if method in {"audit.status", "run.details"}:
             record = self.record(params["run_id"])
             return {key: value for key, value in record.items() if key != "settings"}
@@ -1006,7 +1158,9 @@ class Application:
                     "privacy": "No source paths, records, template contents, prompts, credentials, or issue text included."}, indent=2))
             return {"output_path": str(path)}
         if method.startswith("updates."):
-            updater = UpdateManager(self.data_dir, self.store.get(), active=lambda: bool(self.active))
+            if method in {"updates.install", "updates.rollback"} and self.local_models.is_busy:
+                raise ValueError("Finish or cancel model provisioning before replacing the application.")
+            updater = UpdateManager(self.data_dir, self.store.get(), active=lambda: bool(self.active or self.reconfiguring))
             if method == "updates.check":
                 return updater.check()
             if method == "updates.download":
@@ -1026,6 +1180,7 @@ class Application:
                 cancel.set()
         for _, thread in threads:
             thread.join(timeout=10)
+        self.local_models.close()
 
 
 def serve(data_dir):
@@ -1051,7 +1206,7 @@ def serve(data_dir):
                 request = json.loads(line)
                 if not isinstance(request, dict) or not isinstance(request.get("id"), str):
                     raise ValueError("Invalid application request.")
-                if request["method"] in {"models.list", "models.test", "updates.check", "updates.download", "updates.inspect"}:
+                if request["method"] in {"models.list", "models.test", "models.catalog", "models.capabilities", "updates.check", "updates.download", "updates.inspect", "acceptance.compare", "audit.reconfigure", "memory.import_history", "memory.export", "memory.backup", "memory.import", "memory.approve", "memory.delete"}:
                     slow_requests.submit(respond, request)
                 else:
                     respond(request)

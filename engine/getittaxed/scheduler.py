@@ -122,7 +122,7 @@ def run_tasks(ledger, run_id, plan, context, *, execute_task, verify_task, branc
         raise PlanError("Source inventory requires a SHA-256 digest")
     policy = _policy(context.get("settings", {}))
     signature = fingerprint({"version": 1, "plan": plan, "scope": context["scope"], "source": digest,
-                             "settings": context.get("settings", {})})
+                             "settings": context.get("execution_identity_settings", context.get("settings", {}))})
     logical = {t["id"]: canonical([t["sheet"].casefold(), t["target"].upper()]) for t in plan["tasks"]}
     with ledger.owner(run_id, branch_key):
         ledger.begin(run_id, branch_key, signature, logical)

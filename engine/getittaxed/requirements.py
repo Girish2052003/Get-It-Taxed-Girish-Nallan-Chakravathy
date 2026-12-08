@@ -58,11 +58,27 @@ def grounded_refs(refs, evidence):
 
 # A narrow, deterministic backstop for an explicit destination. Ordinary
 # prose, adjacent headings and scope language are interpreted by the blind pass.
-_COUNT_DESTINATION = re.compile(
-    r"(?:^|(?<=[.!?\n]))\s*(?:write|enter|report|record|display|show|put)\s+(?:the\s+)?(?:count|number)\s+of\b"
+_EXPLICIT_DESTINATION = re.compile(
+    r"(?:^|(?<=[.!?\n]))\s*(?:write|enter|report|record|display|show|put)\s+(?:the\s+)?"
+    r"(?P<metric>count|number|sum|total|average|mean|minimum|maximum)\s+of\b"
     r"[^.!?\n]{1,260}?\s+(?:in|into|at)\s+(?:cell\s+)?(\$?[A-Z]{1,3}\$?[1-9][0-9]{0,6})(?=\s*(?:[.!?]\s*|$))",
     re.IGNORECASE,
 )
+_EXPLICIT_METRICS = {"count": "count", "number": "count", "sum": "sum", "total": "sum",
+                     "average": "average", "mean": "average", "minimum": "min", "maximum": "max"}
+
+
+def _explicit_requirements(sheet, ref):
+    text = ref.get("text")
+    if not isinstance(text, str):
+        return
+    for match in _EXPLICIT_DESTINATION.finditer(text):
+        target = match.group(2).replace("$", "").upper()
+        if address(target):
+            metric = _EXPLICIT_METRICS[match.group("metric").casefold()]
+            yield {"sheet": sheet, "target": target, "metric": metric,
+                   "description": f"Compute the {metric} of the population in the cited instruction.",
+                   "refs": [ref]}
 
 
 def structural_requirements(template):
@@ -81,17 +97,11 @@ def structural_requirements(template):
                     "description": "Evaluate the existing worksheet formula.",
                     "refs": [ref],
                 }
-            elif isinstance(ref["text"], str):
-                for match in _COUNT_DESTINATION.finditer(ref["text"]):
-                    target = match.group(1).replace("$", "").upper()
-                    if address(target):
-                        yield {
-                            "sheet": sheet["name"],
-                            "target": target,
-                            "metric": "count",
-                            "description": "Count the population specified in the cited instruction.",
-                            "refs": [ref],
-                        }
+            else:
+                yield from _explicit_requirements(sheet["name"], ref)
+        for note in sheet.get("instructions", []):
+            yield from _explicit_requirements(sheet["name"], {
+                "sheet": sheet["name"], "instruction_id": instruction_id(note), "text": note.get("text")})
 
 
 _COMPARATORS = {

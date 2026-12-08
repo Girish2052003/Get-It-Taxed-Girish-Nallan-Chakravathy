@@ -9,6 +9,7 @@ from urllib.parse import quote
 import httpx
 
 from .config import ConfigurationError, check_endpoint
+from .json_adapter import extract_response, render_request, validate_adapter
 
 
 class ProviderError(RuntimeError):
@@ -55,6 +56,20 @@ def _validate_shape(value, schema, path="response"):
     """Strict subset of JSON Schema used by all our audit contracts."""
     if not schema:
         return
+    for operator in ("anyOf", "oneOf", "allOf"):
+        if operator not in schema:
+            continue
+        matched = 0
+        for alternative in schema[operator]:
+            try:
+                _validate_shape(value, alternative, path)
+                matched += 1
+            except ProviderError:
+                pass
+        if ((operator == "anyOf" and not matched) or
+            (operator == "oneOf" and matched != 1) or
+            (operator == "allOf" and matched != len(schema[operator]))):
+            raise ProviderError(f"{path} does not match the permitted response alternatives.")
     type_name = schema.get("type")
     types = {"object": dict, "array": list, "string": str, "integer": int,
              "number": (int, float), "boolean": bool, "null": type(None)}
@@ -81,6 +96,36 @@ def _validate_shape(value, schema, path="response"):
             _validate_shape(item, schema.get("items", {}), f"{path}[{index}]")
 
 
+def _portable_schema(schema):
+    """Distribute shared constraints into our required-only response alternatives.
+
+    Some grammar-constrained endpoints process anyOf before its sibling fields.
+    A branch consisting only of `required` then becomes unconstrained JSON. The
+    audit/read contract has a precise equivalent with all shared constraints in
+    each alternative; neither the accepted values nor local validation change.
+    Other, potentially interacting JSON Schema constructs are left untouched.
+    """
+    if isinstance(schema, list):
+        return [_portable_schema(item) for item in schema]
+    if not isinstance(schema, dict):
+        return copy.deepcopy(schema)
+    result = {key: _portable_schema(value) for key, value in schema.items()}
+    for operator in ("anyOf", "oneOf"):
+        alternatives = result.get(operator)
+        if (result.get("type") != "object" or not isinstance(alternatives, list) or not alternatives
+            or any(not isinstance(branch, dict) or set(branch) != {"required"} for branch in alternatives)
+            or any(other in result for other in ("allOf", "not", "$ref", "if", "then", "else"))):
+            continue
+        common = {key: value for key, value in result.items() if key != operator}
+        expanded = []
+        for branch in alternatives:
+            variant = copy.deepcopy(common)
+            variant["required"] = list(dict.fromkeys(common.get("required", []) + branch["required"]))
+            expanded.append(variant)
+        return {operator: expanded}
+    return result
+
+
 class ProviderGateway:
     def __init__(self, settings: dict, credentials=None, *, budget=None, transport=None, on_request=None):
         self.settings = settings
@@ -99,12 +144,15 @@ class ProviderGateway:
                 return result
         raise ProviderUnavailable(f"Configure a model for the {role} role in Settings.")
 
-    def _http(self, method, url, profile, body=None):
-        check_endpoint(url, self.settings)
+    def _http(self, method, url, profile, body=None, *, ai=True):
+        check_endpoint(url, self.settings, ai=ai)
         headers = {"Content-Type": "application/json", "Accept": "application/json"}
         secret = profile.get("api_key", "")
         if secret:
-            if profile["protocol"] == "anthropic":
+            if profile["protocol"] == "json_http":
+                adapter = validate_adapter(profile.get("adapter"))
+                headers[adapter.get("api_key_header", "Authorization")] = adapter.get("api_key_prefix", "Bearer ") + secret
+            elif profile["protocol"] == "anthropic":
                 headers["x-api-key"] = secret
             elif profile["protocol"] == "gemini":
                 headers["x-goog-api-key"] = secret
@@ -165,25 +213,32 @@ class ProviderGateway:
         base, protocol = profile["base_url"].rstrip("/"), profile["protocol"]
         if self.credentials and "api_key" not in profile:
             profile["api_key"] = self.credentials.get(profile.get("id", ""))
-        system = system + "\nReturn only a JSON value conforming to this schema:\n" + json.dumps(schema)
+        wire_schema = _portable_schema(schema)
+        system = system + "\nReturn only a JSON value conforming to this schema:\n" + json.dumps(wire_schema)
         if not isinstance(user, str):
             user = json.dumps(user, ensure_ascii=False, default=str)
         limit = int(profile.get("max_output_tokens", 8192))
         messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
         strict = profile.get("capabilities", {}).get("structured_output", False)
-        if protocol == "openai_chat":
+        if protocol == "json_http":
+            adapter = validate_adapter(profile.get("adapter"))
+            url = base + adapter["path"]
+            body = render_request(adapter, {"system": system, "user": user, "model": profile["model"],
+                "max_output_tokens": limit, "schema": wire_schema, "reasoning_effort": profile.get("reasoning_effort"),
+                "thinking_budget": profile.get("thinking_budget"), "temperature": profile.get("temperature")})
+        elif protocol == "openai_chat":
             url = base + "/chat/completions"
             limit_field = profile.get("token_limit_parameter", "max_completion_tokens")
             if limit_field not in {"max_completion_tokens", "max_tokens"}:
                 raise ProviderError("Choose a supported Chat Completions output limit field.")
             body = {"model": profile["model"], "messages": messages, limit_field: limit, "stream": False}
             if strict:
-                body["response_format"] = {"type": "json_schema", "json_schema": {"name": name, "strict": False, "schema": schema}}
+                body["response_format"] = {"type": "json_schema", "json_schema": {"name": name, "strict": False, "schema": wire_schema}}
         elif protocol == "openai_responses":
             url = base + "/responses"
             body = {"model": profile["model"], "instructions": system, "input": user, "max_output_tokens": limit, "store": False}
             if strict:
-                body["text"] = {"format": {"type": "json_schema", "name": name, "strict": False, "schema": schema}}
+                body["text"] = {"format": {"type": "json_schema", "name": name, "strict": False, "schema": wire_schema}}
         elif protocol == "anthropic":
             url = base + "/messages"
             body = {"model": profile["model"], "system": system, "messages": messages[1:], "max_tokens": limit}
@@ -193,15 +248,15 @@ class ProviderGateway:
                     "contents": [{"role": "user", "parts": [{"text": user}]}],
                     "generationConfig": {"maxOutputTokens": limit, "responseMimeType": "application/json"}}
             if strict:
-                body["generationConfig"]["responseJsonSchema"] = schema
+                body["generationConfig"]["responseJsonSchema"] = wire_schema
         elif protocol == "ollama":
             url = base + "/api/chat"
-            body = {"model": profile["model"], "messages": messages, "format": schema, "stream": False,
+            body = {"model": profile["model"], "messages": messages, "format": wire_schema, "stream": False,
                     "options": {"num_predict": limit}}
         else:
             raise ProviderError("This provider protocol needs a new application adapter.")
         temperature = profile.get("temperature")
-        if temperature is not None:
+        if temperature is not None and protocol != "json_http":
             if protocol == "gemini":
                 body["generationConfig"]["temperature"] = temperature
             elif protocol == "ollama":
@@ -210,6 +265,8 @@ class ProviderGateway:
                 body["temperature"] = temperature
         self._reasoning(profile, body)
         protected = {"messages", "input", "instructions", "system", "systemInstruction", "contents", "model", "tools", "tool_choice", "stream", "store", "max_tokens", "max_completion_tokens", "max_output_tokens", "response_format", "format", "text"}
+        if protocol == "json_http":
+            protected.update(body)
         for key, value in profile.get("extra_body", {}).items():
             if key in protected:
                 raise ProviderError(f"Advanced settings cannot override {key}.")
@@ -225,7 +282,9 @@ class ProviderGateway:
             self.on_request(self.budget.snapshot())
         response = self._http("POST", url, profile, body)
         try:
-            if protocol == "openai_chat":
+            if protocol == "json_http":
+                text = extract_response(response, adapter["response_path"])
+            elif protocol == "openai_chat":
                 text = response["choices"][0]["message"]["content"]
             elif protocol == "openai_responses":
                 text = "".join(part["text"] for output in response.get("output", []) for part in output.get("content", []) if part.get("type") == "output_text")
@@ -235,7 +294,12 @@ class ProviderGateway:
                 text = "".join(part.get("text", "") for part in response["candidates"][0]["content"]["parts"] if not part.get("thought"))
             else:
                 text = response["message"]["content"]
-            result = parse_json(text)
+            if isinstance(text, str):
+                result = parse_json(text)
+            elif protocol == "json_http" and isinstance(text, (dict, list)):
+                result = text
+            else:
+                raise ProviderError("The model answer is not JSON text or a JSON value.")
         except (KeyError, IndexError, TypeError) as exc:
             raise ProviderError("The model response did not contain a complete answer.") from exc
         _validate_shape(result, schema)
@@ -245,8 +309,23 @@ class ProviderGateway:
         profile = copy.deepcopy(profile)
         if self.credentials and "api_key" not in profile:
             profile["api_key"] = self.credentials.get(profile.get("id", ""))
+        if profile["protocol"] == "json_http":
+            adapter = validate_adapter(profile.get("adapter"))
+            if "models_path" not in adapter:
+                raise ProviderError("This custom API has no configured model inventory; enter its model identifier manually.")
+            data = self._http("GET", profile["base_url"].rstrip("/") + adapter["models_path"], profile, ai=False)
+            try:
+                rows = extract_response(data, adapter.get("models_response_path", []))
+                if not isinstance(rows, list):
+                    raise TypeError()
+                ids = [extract_response(row, adapter.get("models_id_path", ["id"])) for row in rows]
+                if any(not isinstance(identity, str) for identity in ids):
+                    raise TypeError()
+                return {"models": [{"id": identity, "name": identity} for identity in ids]}
+            except (KeyError, IndexError, TypeError) as exc:
+                raise ProviderError("The custom model inventory does not match the configured JSON paths.") from exc
         suffix = "/api/tags" if profile["protocol"] == "ollama" else "/models"
-        data = self._http("GET", profile["base_url"].rstrip("/") + suffix, profile)
+        data = self._http("GET", profile["base_url"].rstrip("/") + suffix, profile, ai=False)
         records = data.get("data", data.get("models", []))
         return {"models": [{"id": row.get("id", row.get("name", "")), "name": row.get("display_name", row.get("displayName", row.get("name", row.get("id", ""))))} for row in records]}
 

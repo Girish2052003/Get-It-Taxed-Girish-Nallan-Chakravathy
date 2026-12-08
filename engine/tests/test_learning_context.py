@@ -1,0 +1,180 @@
+"""Optional learning must respect the completed audit and its original deadline."""
+import copy
+import json
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from openpyxl import load_workbook
+
+from getittaxed import service
+from getittaxed.audit_memory import MemoryStore
+from getittaxed.config import DEFAULTS
+from getittaxed.demo import create_demo
+from getittaxed.learning_context import retained_guidance
+from getittaxed.service import Application
+
+if __package__:
+    from . import test_service_release as fixtures
+else:
+    import test_service_release as fixtures
+
+
+def _slow_optional_learning_worker(data_dir, run_id, cancel, events):
+    def delayed(store, run_dir, record=None, **kwargs):
+        # Native calculation, independent verification and saved publication have
+        # already finished; only this optional learning operation is delayed.
+        Path(run_dir, "learning-entered.json").write_text(json.dumps({
+            "status": record["status"], "reports": record["reports"]}), encoding="utf-8")
+        time.sleep(30)
+        return {"learned": False, "reason": "Test delay completed"}
+
+    with patch.object(MemoryStore, "learn_run", delayed):
+        service._run_process(data_dir, run_id, cancel, events)
+
+
+def _late_financial_commit_worker(data_dir, run_id, cancel, events):
+    original = Application._update
+    directory = Path(data_dir) / "runs" / run_id
+    until = float((Path(data_dir) / "late-commit-clock").read_text())
+
+    def delayed_commit(app, identity, **changes):
+        late = changes.get("status") == "verified" and "summary" in changes
+        if late:
+            (directory / "financial-commit-entered").write_text("ready", encoding="ascii")
+            time.sleep(max(0, until - time.monotonic()))
+        result = original(app, identity, **changes)
+        if late:
+            (directory / "financial-commit-finished").write_text(result["status"], encoding="ascii")
+        return result
+
+    with patch.object(Application, "_update", delayed_commit):
+        _slow_optional_learning_worker(data_dir, run_id, cancel, events)
+
+
+class LearningContextTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.events = []
+        self.app = Application(self.root / "application", emit=self.events.append)
+        self.addCleanup(self.app.shutdown)
+
+    def begin(self, name, budget, target):
+        paths = create_demo(self.root / name)
+        plan = json.loads(Path(paths["plan_path"]).read_text())
+        settings = copy.deepcopy(DEFAULTS)
+        settings.update(run_timeout_seconds=budget, max_workers=2)
+        self.app.store.save(settings)
+        self.app._process_target = target
+        return self.app.start(paths, authored_requirements=plan["requirement_manifest"])["run_id"]
+
+    def completion(self, run_id):
+        until = time.monotonic() + 2
+        while time.monotonic() < until:
+            events = [event for event in self.events
+                      if event.get("event") == "run.completed" and event.get("run_id") == run_id]
+            if events:
+                return events[-1]
+            time.sleep(.025)
+        self.fail("The supervisor did not publish the final run.completed notification.")
+
+    def assert_actual_reports(self, record):
+        self.assertEqual("verified", record["status"], record["issues"])
+        self.assertEqual(2, len(record["reports"]))
+        values = set()
+        for path in record["reports"]:
+            book = load_workbook(path, data_only=True)
+            try:
+                self.assertEqual(2, book["Summary"]["B1"].value)
+                values.add(str(book["Summary"]["B2"].value))
+            finally:
+                book.close()
+        self.assertEqual({"300.3", "550.55"}, values)
+
+    def test_optional_learning_deadline_keeps_verified_reports_and_emits_completion(self):
+        run = self.begin("learning-deadline", 6, _slow_optional_learning_worker)
+        record = fixtures.wait_for(self.app, run, 12)
+        marker = self.app._run_path(run) / "learning-entered.json"
+        self.assertTrue(marker.exists(), "Financial work must finish before the delayed optional phase.")
+        self.assertEqual("verified", json.loads(marker.read_text())["status"])
+        self.assert_actual_reports(record)
+        self.assertFalse(record["learning"]["learned"])
+        self.assertIn("Optional", record["learning"]["reason"])
+        self.assertNotIn("timeout", {issue.get("category") for issue in record["issues"]})
+        self.assertEqual("verified", self.completion(run)["data"]["status"])
+
+    def test_cancel_during_optional_learning_keeps_completed_financial_receipts(self):
+        run = self.begin("learning-cancel", 15, _slow_optional_learning_worker)
+        marker = self.app._run_path(run) / "learning-entered.json"
+        until = time.monotonic() + 10
+        while not marker.exists() and time.monotonic() < until:
+            time.sleep(.025)
+        self.assertTrue(marker.exists())
+        self.app.cancel(run)
+        record = fixtures.wait_for(self.app, run, 5)
+        self.assert_actual_reports(record)
+        self.assertEqual("verified", self.completion(run)["data"]["status"])
+
+    def test_original_financial_deadline_still_fails_uncompleted_work(self):
+        run = self.begin("financial-deadline", 1.5, fixtures.slow_copy_worker)
+        record = fixtures.wait_for(self.app, run, 5)
+        self.assertEqual("failed", record["status"])
+        self.assertIn("timeout", {issue.get("category") for issue in record["issues"]})
+        self.assertFalse(record["reports"])
+        self.assertEqual("failed", self.completion(run)["data"]["status"])
+
+    def test_delayed_financial_commit_cannot_borrow_the_optional_learning_exception(self):
+        # Simulate both a slow durable write and a delayed watchdog observation.
+        # The result really verifies, but its commit happens AFTER the deadline;
+        # a timestamp captured before that write must not qualify as acceptance.
+        (self.app.data_dir / "late-commit-clock").write_text(str(time.monotonic() + 8), encoding="ascii")
+        original_record = self.app.record
+
+        def delayed_observation(identity):
+            directory = self.app._run_path(identity)
+            entered, finished = directory / "financial-commit-entered", directory / "financial-commit-finished"
+            if threading.current_thread().name == "audit-supervisor" and entered.exists() and not finished.exists():
+                until = time.monotonic() + 10
+                while not finished.exists() and time.monotonic() < until:
+                    time.sleep(.025)
+            return original_record(identity)
+
+        with patch.object(self.app, "record", side_effect=delayed_observation):
+            run = self.begin("late-financial-commit", 6, _late_financial_commit_worker)
+            record = fixtures.wait_for(self.app, run, 15)
+        finished = self.app._run_path(run) / "financial-commit-finished"
+        self.assertTrue(finished.exists(), "The injected late commit must actually occur.")
+        self.assertEqual("verified", finished.read_text())
+        self.assertEqual(2, len(record["reports"]))
+        self.assertEqual("failed", record["status"])
+        self.assertIn("timeout", {issue.get("category") for issue in record["issues"]})
+        self.assertEqual("failed", self.completion(run)["data"]["status"])
+
+    def test_current_run_guidance_is_pinned_and_new_audit_respects_disabled_memory(self):
+        # This is the explicit retention policy: edits apply to new audits;
+        # already captured context remains reproducible for a paused audit.
+        memory = self.app.memory
+        memory.add_mapping(company="Synthetic Alpha", mapping_kind="field",
+                           logical="Net amount", physical="Net Sales")
+        template = {"sha256": "a" * 64, "sheets": []}
+        inventory = {"sha256": "b" * 64, "tables": [{"columns": ["Net Sales"]}]}
+        scope = {"company": "Synthetic Alpha"}
+        current, future = self.root / "current-run", self.root / "future-run"
+        current.mkdir()
+        future.mkdir()
+        first = retained_guidance(memory, current, template, inventory, scope, phase="planning")
+        self.assertEqual(1, len(first["hints"]))
+        memory.configure(enabled=False)
+        self.assertEqual(first, retained_guidance(memory, current, template, inventory, scope, phase="planning"))
+        next_audit = retained_guidance(memory, future, template, inventory, scope, phase="planning")
+        self.assertFalse(next_audit["enabled"])
+        self.assertEqual([], next_audit["hints"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -69,17 +69,29 @@ jobs:
         with:
           name: authenticated-update
           path: tested
-      - name: Fetch original published portable release
+      - name: Fetch both previous published releases
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh release download v0.1.0 --pattern GetItTaxed-0.1.0-Windows-x64.zip --dir tested
+        run: |
+          foreach ($previous in @('0.1.0', '0.2.0')) {
+            gh release download "v$previous" --pattern "GetItTaxed-$previous-Windows-x64.zip" --dir tested
+            if ($LASTEXITCODE -ne 0) { throw "Could not fetch previous release $previous" }
+          }
       - name: Test real previous-version upgrade and rollback
         shell: pwsh
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
-        run: python scripts/verify_previous_upgrade.py tested/GetItTaxed-0.1.0-Windows-x64.zip "tested/GetItTaxed-$env:VERSION.gitu" previous-installation tested/previous-upgrade-validation.json
+        run: |
+          $results = @()
+          foreach ($previous in @('0.1.0', '0.2.0')) {
+            $receipt = "tested/upgrade-from-$previous.json"
+            python scripts/verify_previous_upgrade.py "tested/GetItTaxed-$previous-Windows-x64.zip" "tested/GetItTaxed-$env:VERSION.gitu" "previous-installation-$previous" $receipt --from-version $previous
+            if ($LASTEXITCODE -ne 0) { throw "Upgrade gate failed from $previous" }
+            $results += Get-Content $receipt -Raw | ConvertFrom-Json
+          }
+          @{ passed = $true; to_version = $env:VERSION; upgrades = $results } | ConvertTo-Json -Depth 20 | Set-Content tested/previous-upgrade-validation.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:

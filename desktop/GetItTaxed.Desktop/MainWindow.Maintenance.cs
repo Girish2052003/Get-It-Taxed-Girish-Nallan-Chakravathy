@@ -15,7 +15,7 @@ public partial class MainWindow
 
     private void RefreshMaintenanceAvailability()
     {
-        bool enabled = ready && !closing && !maintenanceBusy && !savingSettings;
+        bool enabled = ready && !closing && !maintenanceBusy && !savingSettings && !memoryBusy;
         SaveUpdateSettingsButton.IsEnabled = enabled && !runningModelProbe;
         ManifestUrl.IsEnabled = enabled;
         PublisherKey.IsEnabled = enabled;

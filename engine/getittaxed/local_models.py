@@ -1,0 +1,643 @@
+"""User-operated, managed Ollama provisioning. No audit data leaves this component.
+
+The runtime and weights are optional user-selected resources, never a cloud fallback.
+Downloads require online mode; an imported runtime and GGUF work without internet.
+Ollama API protocol: https://docs.ollama.com/api and ollama/ollama/docs/api.md.
+"""
+from __future__ import annotations
+
+import copy
+import hashlib
+import ipaddress
+import json
+import os
+import re
+import shutil
+import signal
+import socket
+import stat
+import struct
+import subprocess
+import tempfile
+import threading
+import time
+import uuid
+import zipfile
+from datetime import datetime, timezone
+from pathlib import Path, PurePosixPath
+from urllib.parse import urljoin, urlparse
+
+import httpx
+
+from .config import ConfigurationError, atomic_json, check_endpoint
+
+
+class LocalModelError(RuntimeError):
+    pass
+
+
+class ProvisioningCancelled(LocalModelError):
+    pass
+
+
+def _now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _model_name(value):
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}", value) or ".." in value:
+        raise LocalModelError("Enter a model name using letters, numbers, dots, dashes, slashes, and an optional tag.")
+    if value.lower().endswith(":cloud") or value.lower().endswith("-cloud"):
+        raise LocalModelError("Managed local models must run on this computer; cloud model names are not accepted.")
+    return value
+
+
+def _model_identity(value):
+    # Ollama's untagged name identifies its :latest tag. Registry host ports
+    # occur before the final slash and are not model tags.
+    value = str(value or "")
+    return value if ":" in value.rsplit("/", 1)[-1] else value + ":latest"
+
+
+def _digest(value, required=False):
+    value = str(value or "").lower().removeprefix("sha256:")
+    if (required or value) and not re.fullmatch(r"[0-9a-f]{64}", value):
+        raise LocalModelError("Enter the publisher's 64-character SHA-256 checksum.")
+    return value
+
+
+def _safe_zip_path(name):
+    if "\\" in name or "\x00" in name or ":" in name:
+        raise LocalModelError("Runtime archive contains an unsafe filename.")
+    path = PurePosixPath(name)
+    reserved = {"CON", "PRN", "AUX", "NUL", *("COM" + str(n) for n in range(1, 10)), *("LPT" + str(n) for n in range(1, 10))}
+    if path.is_absolute() or any(p in {".", ".."} or p.rstrip(" .") != p or p.split(".")[0].upper() in reserved for p in path.parts):
+        raise LocalModelError("Runtime archive contains an unsafe filename.")
+    return path
+
+
+class LocalModelManager:
+    """One managed runtime, isolated model storage, and a durable provisioning job.
+
+    Long operations run in one owned daemon thread and expose progress through status.
+    Reopening marks an interrupted job as interrupted; it never invents success.
+    A process is stopped only when its Popen handle belongs to this manager.
+    """
+    def __init__(self, data_dir, settings_getter, emit=None, settings_saver=None):
+        self.directory = Path(data_dir).resolve() / "local-models"
+        self.directory.mkdir(parents=True, exist_ok=True)
+        self.path = self.directory / "registry.json"
+        self.settings_getter, self.settings_saver = settings_getter, settings_saver
+        self.emit = emit or (lambda value: None)
+        self.lock = threading.RLock()
+        self.cancelled = threading.Event()
+        self.thread = None
+        self.process = None
+        self.runtime_log = None
+        self.closed = False
+        self._starting = False
+        self._audit_cancel = None
+        self._startup_deadline = None
+        self.state = {"version": 1, "endpoint": "http://127.0.0.1:11435", "runtime": None, "imports": [], "job": None}
+        if self.path.exists():
+            previous = json.loads(self.path.read_text(encoding="utf-8"))
+            if previous.get("version") != 1:
+                raise LocalModelError("This local-model registry belongs to an unsupported version.")
+            self.state.update(previous)
+        self._validate_endpoint(self.state["endpoint"])
+        if (self.state.get("job") or {}).get("state") == "running":
+            self.state["job"].update(state="interrupted", error="The application stopped before this operation completed.", finished_at=_now())
+            self._save()
+
+    @property
+    def is_busy(self):
+        with self.lock:
+            return self._starting or bool(self.thread and self.thread.is_alive())
+
+    def _save(self):
+        atomic_json(self.path, self.state)
+
+    @staticmethod
+    def _validate_endpoint(endpoint):
+        parsed = urlparse(endpoint)
+        try:
+            address = ipaddress.ip_address(parsed.hostname or "")
+            port = parsed.port
+        except ValueError as exc:
+            raise LocalModelError("Managed inference requires a numeric loopback address and port.") from exc
+        if not address.is_loopback or parsed.scheme != "http" or not port or parsed.path not in {"", "/"} or parsed.query or parsed.fragment or parsed.username or parsed.password:
+            raise LocalModelError("Managed inference requires an HTTP loopback endpoint with a port and no path or credentials.")
+        return parsed
+
+    def configure_endpoint(self, endpoint):
+        self._validate_endpoint(endpoint)
+        with self.lock:
+            if self.process and self.process.poll() is None:
+                raise LocalModelError("Stop the managed runtime before changing its endpoint.")
+            self.state["endpoint"] = endpoint.rstrip("/")
+            self._save()
+        return self.state["endpoint"]
+
+    def _check_cancel(self):
+        if self.cancelled.is_set() or self.closed or (self._audit_cancel is not None and self._audit_cancel.is_set()):
+            raise ProvisioningCancelled("Local-model operation cancelled.")
+        if self._startup_deadline is not None and time.monotonic() >= self._startup_deadline:
+            raise LocalModelError("Local inference startup exceeded its time budget.")
+
+    def _progress(self, message, **details):
+        with self.lock:
+            job = self.state.get("job")
+            if job and job["state"] == "running":
+                job["progress"] = {"message": message, **details}
+                # The durable checkpoint contains only management metadata, no prompts.
+                self._save()
+                self.emit({"event": "models.local.progress", "data": copy.deepcopy(job)})
+
+    def _hash_file(self, path):
+        digest = hashlib.sha256()
+        with Path(path).open("rb") as handle:
+            for block in iter(lambda: handle.read(1024 * 1024), b""):
+                self._check_cancel()
+                digest.update(block)
+        return digest.hexdigest()
+
+    def _online(self):
+        if self.settings_getter().get("network_mode", "offline") != "online":
+            raise LocalModelError("Online mode is required to download runtimes or models. Offline mode supports importing local files.")
+
+    def _http(self, method, suffix, *, body=None, content=None, headers=None, stream=False, timeout=30, cancellable=True):
+        """Fixed local endpoint, no redirects and no ambient proxy credentials."""
+        if cancellable:
+            self._check_cancel()
+            if self._startup_deadline is not None:
+                timeout = max(.01, min(timeout, self._startup_deadline - time.monotonic()))
+        url = self.state["endpoint"] + suffix
+        check_endpoint(url, self.settings_getter(), ai=False)
+        try:
+            with httpx.Client(timeout=httpx.Timeout(timeout, connect=min(3, timeout)), trust_env=False, follow_redirects=False) as client:
+                with client.stream(method, url, json=body, content=content, headers=headers) as response:
+                    if method == "HEAD" and response.status_code in {200, 404}:
+                        return {"exists": response.status_code == 200}
+                    if response.status_code >= 300:
+                        raise LocalModelError(f"Local model server returned HTTP {response.status_code}.")
+                    if stream:
+                        last = None
+                        for line in response.iter_lines():
+                            self._check_cancel()
+                            if not line:
+                                continue
+                            if len(line) > 1024 * 1024:
+                                raise LocalModelError("The local model progress response is too large.")
+                            last = json.loads(line)
+                            if last.get("error"):
+                                raise LocalModelError("Local model provisioning failed: " + str(last["error"])[:500])
+                            self._progress(str(last.get("status", "Working"))[:200], completed=last.get("completed"), total=last.get("total"))
+                        if not last or last.get("status") != "success":
+                            raise LocalModelError("The local model server did not confirm successful completion.")
+                        return last
+                    parts, total = [], 0
+                    for block in response.iter_bytes():
+                        if cancellable:
+                            self._check_cancel()
+                        total += len(block)
+                        if total > 8 * 1024 * 1024:
+                            raise LocalModelError("The local model response is too large.")
+                        parts.append(block)
+                    data = json.loads(b"".join(parts)) if total else {}
+                    if data.get("error"):
+                        raise LocalModelError("Local model server error: " + str(data["error"])[:500])
+                    return data
+        except (httpx.HTTPError, OSError, ValueError) as exc:
+            if isinstance(exc, LocalModelError):
+                raise
+            raise LocalModelError("The local model server is unavailable or returned invalid data. Start the runtime and retry.") from exc
+
+    def status(self, *, probe=True):
+        with self.lock:
+            result = copy.deepcopy(self.state)
+            result["managed_running"] = bool(self.process and self.process.poll() is None)
+        result["reachable"], result["models"] = False, []
+        if probe and not self.closed:
+            try:
+                result["server_version"] = self._http("GET", "/api/version", timeout=2, cancellable=False).get("version", "unknown")
+                result["models"] = self._http("GET", "/api/tags", timeout=2, cancellable=False).get("models", [])
+                result["reachable"] = True
+            except (LocalModelError, ConfigurationError):
+                pass
+        return result
+
+    def _download(self, url, path, expected, max_bytes=4 * 1024**3):
+        self._online()
+        expected = _digest(expected, required=True)
+        settings = self.settings_getter()
+        digest, total = hashlib.sha256(), 0
+        with httpx.Client(timeout=httpx.Timeout(30, connect=10), trust_env=False, follow_redirects=False) as client:
+            for _ in range(6):
+                self._check_cancel()
+                check_endpoint(url, settings, ai=False)
+                with client.stream("GET", url, headers={"Accept": "application/octet-stream", "User-Agent": "GetItTaxed-local-models"}) as response:
+                    if response.status_code in {301, 302, 303, 307, 308}:
+                        target = urljoin(url, response.headers.get("location", ""))
+                        if urlparse(target).scheme != "https" and urlparse(url).scheme == "https":
+                            raise LocalModelError("Runtime download refused an insecure redirect.")
+                        if target == url:
+                            raise LocalModelError("Runtime download returned an invalid redirect.")
+                        url = target
+                        continue
+                    if response.status_code != 200:
+                        raise LocalModelError(f"Runtime download returned HTTP {response.status_code}.")
+                    length = int(response.headers.get("content-length", "0"))
+                    if length > max_bytes:
+                        raise LocalModelError("The runtime archive exceeds the download size limit.")
+                    if shutil.disk_usage(path.parent).free < max(length, 256 * 1024**2):
+                        raise LocalModelError("There is insufficient free disk space for the runtime download.")
+                    last_notice = 0
+                    with path.open("xb") as handle:
+                        for block in response.iter_bytes(1024 * 1024):
+                            self._check_cancel()
+                            total += len(block)
+                            if total > max_bytes:
+                                raise LocalModelError("The runtime archive exceeds the download size limit.")
+                            digest.update(block)
+                            handle.write(block)
+                            if time.monotonic() - last_notice > .25:
+                                self._progress("Downloading inference runtime", completed=total, total=length or None)
+                                last_notice = time.monotonic()
+                    if digest.hexdigest() != expected:
+                        raise LocalModelError("Runtime SHA-256 does not match the publisher checksum; nothing was installed.")
+                    return
+            raise LocalModelError("Runtime download exceeded the redirect limit.")
+
+    def _install_archive(self, path, expected=None, origin="user import"):
+        self._check_cancel()
+        path = Path(path).resolve()
+        if not path.is_file() or path.suffix.lower() != ".zip":
+            raise LocalModelError("Select the standalone Ollama runtime ZIP archive.")
+        expected = _digest(expected)
+        digest = self._hash_file(path)
+        if expected and digest != expected:
+            raise LocalModelError("Runtime SHA-256 does not match the publisher checksum; nothing was installed.")
+        with self.lock:
+            if self.process and self.process.poll() is None:
+                raise LocalModelError("Stop the managed runtime before replacing it.")
+        runtime_root = self.directory / "runtimes"
+        runtime_root.mkdir(exist_ok=True)
+        staging = Path(tempfile.mkdtemp(prefix=".staging-", dir=runtime_root))
+        try:
+            receipt, seen, size = [], set(), 0
+            with zipfile.ZipFile(path) as archive:
+                for info in archive.infolist():
+                    self._check_cancel()
+                    relative = _safe_zip_path(info.filename)
+                    mode = info.external_attr >> 16
+                    if stat.S_ISLNK(mode):
+                        raise LocalModelError("Runtime archives cannot contain symbolic links.")
+                    if info.is_dir():
+                        continue
+                    key = str(relative).casefold()
+                    if key in seen:
+                        raise LocalModelError("Runtime archive contains duplicate paths.")
+                    seen.add(key)
+                    size += info.file_size
+                    if size > 16 * 1024**3 or info.file_size > 8 * 1024**3:
+                        raise LocalModelError("Runtime archive exceeds the extracted size limit.")
+                    if shutil.disk_usage(staging).free < info.file_size + 64 * 1024**2:
+                        raise LocalModelError("There is insufficient disk space to install this runtime.")
+                    target = staging.joinpath(*relative.parts)
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    checksum = hashlib.sha256()
+                    with archive.open(info) as source, target.open("xb") as destination:
+                        for block in iter(lambda: source.read(1024 * 1024), b""):
+                            self._check_cancel()
+                            checksum.update(block)
+                            destination.write(block)
+                    if os.name != "nt" and target.name == "ollama":
+                        target.chmod(0o700)
+                    receipt.append({"path": relative.as_posix(), "sha256": checksum.hexdigest(), "bytes": info.file_size})
+            executable_name = "ollama.exe" if os.name == "nt" else "ollama"
+            executables = [item["path"] for item in receipt if PurePosixPath(item["path"]).name == executable_name]
+            if len(executables) != 1:
+                raise LocalModelError(f"The archive must contain exactly one {executable_name} runtime.")
+            destination = runtime_root / (digest[:16] + "-" + uuid.uuid4().hex[:8])
+            os.replace(staging, destination)
+            runtime = {"kind": "ollama", "directory": str(destination), "executable": executables[0],
+                       "archive_sha256": digest, "publisher_checksum_supplied": bool(expected),
+                       "origin": origin, "installed_at": _now(), "files": receipt}
+            with self.lock:
+                self.state["runtime"] = runtime
+                self._save()
+            return {"runtime": runtime}
+        finally:
+            if staging.exists():
+                shutil.rmtree(staging)
+
+    def _download_runtime(self, params):
+        self._online()
+        with tempfile.TemporaryDirectory(prefix="download-", dir=self.directory) as temporary:
+            path = Path(temporary) / "runtime.zip"
+            self._download(params["url"], path, params.get("sha256"))
+            return self._install_archive(path, params["sha256"], origin="checksum-verified download")
+
+    def _official_runtime(self, params):
+        self._online()
+        if os.name != "nt":
+            raise LocalModelError("The integrated official installer currently targets Windows. Import a compatible standalone runtime ZIP on other systems.")
+        url = "https://api.github.com/repos/ollama/ollama/releases/latest"
+        check_endpoint(url, self.settings_getter(), ai=False)
+        with httpx.Client(timeout=30, trust_env=False, follow_redirects=False) as client:
+            response = client.get(url, headers={"Accept": "application/vnd.github+json", "User-Agent": "GetItTaxed-local-models"})
+            if response.status_code != 200 or len(response.content) > 4 * 1024**2:
+                raise LocalModelError("The official runtime release could not be checked. Import a verified ZIP instead.")
+            release = response.json()
+        wanted = "ollama-windows-amd64.zip"
+        assets = [asset for asset in release.get("assets", []) if asset.get("name") == wanted]
+        if len(assets) != 1:
+            raise LocalModelError("The official release has no unique Windows x64 runtime archive.")
+        asset = assets[0]
+        digest = _digest(asset.get("digest"), required=True)
+        download = asset.get("browser_download_url", "")
+        if not download.startswith("https://github.com/ollama/ollama/releases/download/"):
+            raise LocalModelError("The runtime download is not an official Ollama release asset.")
+        return self._download_runtime({"url": download, "sha256": digest})
+
+    def _start(self, params):
+        proposed_deadline = time.monotonic() + min(30, max(.1, float(params.get("deadline_seconds", 30))))
+        self._startup_deadline = min(self._startup_deadline, proposed_deadline) if self._startup_deadline is not None else proposed_deadline
+        if params.get("endpoint"):
+            self.configure_endpoint(params["endpoint"])
+        with self.lock:
+            if self.process and self.process.poll() is None:
+                return self.status()
+            runtime = copy.deepcopy(self.state.get("runtime"))
+        if not runtime:
+            raise LocalModelError("Install or import an inference runtime first.")
+        directory = Path(runtime["directory"]).resolve()
+        if not directory.is_relative_to((self.directory / "runtimes").resolve()):
+            raise LocalModelError("The runtime registry points outside managed storage.")
+        self._progress("Checking installed runtime integrity")
+        for item in runtime["files"]:
+            path = directory.joinpath(*_safe_zip_path(item["path"]).parts)
+            if path.is_symlink() or not path.resolve().is_relative_to(directory) or not path.is_file() or self._hash_file(path) != item["sha256"]:
+                raise LocalModelError("Installed runtime integrity check failed; import or install it again.")
+        executable = _safe_zip_path(runtime["executable"])
+        if executable.as_posix() not in {item["path"] for item in runtime["files"]}:
+            raise LocalModelError("The runtime executable is absent from its integrity receipt.")
+        parsed = self._validate_endpoint(self.state["endpoint"])
+        with socket.socket(socket.AF_INET6 if ":" in parsed.hostname else socket.AF_INET, socket.SOCK_STREAM) as probe:
+            probe.settimeout(.5)
+            if probe.connect_ex((parsed.hostname, parsed.port)) == 0:
+                raise LocalModelError("The managed model port is already in use. Choose another loopback port or stop that server.")
+        environment = os.environ.copy()
+        # Never pass cloud credentials or proxy settings to the managed inference child.
+        for key in list(environment):
+            if any(word in key.upper() for word in ("TOKEN", "API_KEY", "SECRET", "PASSWORD", "PROXY")):
+                environment.pop(key, None)
+        model_dir = self.directory / "models"
+        model_dir.mkdir(exist_ok=True)
+        environment.update(OLLAMA_HOST=parsed.netloc, OLLAMA_MODELS=str(model_dir), OLLAMA_NO_CLOUD="1",
+                           OLLAMA_ORIGINS="", OLLAMA_DEBUG="0")
+        self.runtime_log = (self.directory / "runtime.log").open("wb")
+        try:
+            self.process = subprocess.Popen([str(directory / runtime["executable"]), "serve"], cwd=directory,
+                env=environment, stdin=subprocess.DEVNULL, stdout=self.runtime_log, stderr=subprocess.STDOUT,
+                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0, start_new_session=os.name != "nt")
+        except OSError as exc:
+            self.runtime_log.close()
+            self.runtime_log = None
+            raise LocalModelError("The imported runtime could not start on this computer.") from exc
+        deadline = self._startup_deadline
+        try:
+            while time.monotonic() < deadline:
+                self._check_cancel()
+                if self.process.poll() is not None:
+                    raise LocalModelError("The inference runtime exited before becoming ready. Check runtime compatibility and available memory.")
+                try:
+                    self._http("GET", "/api/version", timeout=1)
+                    self._progress("Local inference runtime ready")
+                    return {"endpoint": self.state["endpoint"], "managed_running": True}
+                except LocalModelError:
+                    self.cancelled.wait(.1)
+            raise LocalModelError("The inference runtime did not become ready within 30 seconds.")
+        except Exception:
+            self.stop()
+            raise
+
+    def stop(self):
+        process = self.process
+        if process and process.poll() is None:
+            if os.name == "nt":
+                system_root = os.environ.get("SystemRoot", r"C:\Windows")
+                subprocess.run([str(Path(system_root) / "System32" / "taskkill.exe"), "/PID", str(process.pid), "/T", "/F"],
+                               capture_output=True, timeout=10, creationflags=subprocess.CREATE_NO_WINDOW)
+            else:
+                try:
+                    os.killpg(process.pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                if os.name != "nt":
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                process.kill()
+                process.wait(timeout=5)
+        self.process = None
+        if self.runtime_log:
+            self.runtime_log.close()
+            self.runtime_log = None
+        return self.status(probe=False)
+
+    def ensure_for_settings(self, settings, *, cancel=None, deadline_seconds=30):
+        """Parent-process startup before an audit, so the killable worker never owns inference."""
+        role_ids = set(settings.get("roles", {}).values())
+        profiles = [p for p in settings.get("profiles", []) if p.get("id") in role_ids and p.get("managed_local")]
+        if not profiles:
+            return {"required": False}
+        if any(p.get("base_url", "").rstrip("/") != self.state["endpoint"] or p.get("protocol") != "ollama" for p in profiles):
+            raise LocalModelError("A managed local profile no longer matches the managed inference endpoint.")
+        with self.lock:
+            if self.is_busy:
+                raise LocalModelError("Finish local model provisioning before starting an audit.")
+            self._starting = True
+            self._audit_cancel = cancel
+            self._startup_deadline = time.monotonic() + min(30, max(.1, float(deadline_seconds)))
+            self.cancelled.clear()
+        try:
+            if not self.process or self.process.poll() is not None:
+                self._start({"deadline_seconds": deadline_seconds})
+            models = self._http("GET", "/api/tags").get("models", [])
+            names = {_model_identity(m.get("name")) for m in models}
+            if any(_model_identity(p.get("model")) not in names for p in profiles):
+                raise LocalModelError("A configured local model is no longer installed. Import or download it again.")
+            return {"required": True, "ready": True, "endpoint": self.state["endpoint"]}
+        finally:
+            with self.lock:
+                self._starting = False
+                self._audit_cancel = None
+                self._startup_deadline = None
+
+    def _import_model(self, params):
+        model = _model_name(params.get("model"))
+        paths = params.get("paths") or [params.get("path")]
+        if not isinstance(paths, list) or not paths or any(not p for p in paths):
+            raise LocalModelError("Select one GGUF model or every shard of a split GGUF model.")
+        files, records = {}, []
+        for value in paths:
+            self._check_cancel()
+            path = Path(value).resolve()
+            if not path.is_file() or path.suffix.lower() != ".gguf":
+                raise LocalModelError("Local model import requires GGUF files.")
+            with path.open("rb") as source:
+                header = source.read(24)
+            if len(header) < 24 or header[:4] != b"GGUF" or struct.unpack("<I", header[4:8])[0] not in {2, 3}:
+                raise LocalModelError("The selected file is not a supported GGUF model container.")
+            if path.name in files:
+                raise LocalModelError("Split model files must have distinct filenames.")
+            digest = self._hash_file(path)
+            files[path.name] = "sha256:" + digest
+            records.append({"name": path.name, "sha256": digest, "bytes": path.stat().st_size})
+        # Validate all inputs before beginning the first upload.
+        for value, record in zip(paths, records):
+            suffix = "/api/blobs/sha256:" + record["sha256"]
+            if not self._http("HEAD", suffix)["exists"]:
+                self._progress("Importing local model", file=record["name"], total=record["bytes"])
+                with Path(value).resolve().open("rb") as source:
+                    def blocks():
+                        for block in iter(lambda: source.read(1024 * 1024), b""):
+                            self._check_cancel()
+                            yield block
+                    self._http("POST", suffix, content=blocks(), headers={"Content-Type": "application/octet-stream", "Content-Length": str(record["bytes"])}, timeout=120)
+        self._http("POST", "/api/create", body={"model": model, "files": files, "stream": True}, stream=True, timeout=120)
+        names = {m.get("name") for m in self._http("GET", "/api/tags").get("models", [])}
+        if model not in names and model + ":latest" not in names:
+            raise LocalModelError("The model server reported success but the imported model is not installed.")
+        receipt = {"model": model, "method": "gguf_import", "files": records, "installed_at": _now()}
+        with self.lock:
+            self.state["imports"] = [r for r in self.state["imports"] if r["model"] != model] + [receipt]
+            self._save()
+        return receipt
+
+    def _pull(self, params):
+        self._online()
+        model = _model_name(params.get("model"))
+        self._http("POST", "/api/pull", body={"model": model, "stream": True}, stream=True, timeout=60)
+        models = self._http("GET", "/api/tags").get("models", [])
+        matching = [m for m in models if m.get("name") in {model, model + ":latest"}]
+        if not matching:
+            raise LocalModelError("The model download did not appear in the installed model inventory.")
+        receipt = {"model": matching[0]["name"], "method": "ollama_pull", "digest": matching[0].get("digest"), "installed_at": _now()}
+        with self.lock:
+            self.state["imports"] = [r for r in self.state["imports"] if r["model"] != receipt["model"]] + [receipt]
+            self._save()
+        return receipt
+
+    def _delete(self, params):
+        model = _model_name(params.get("model"))
+        settings = self.settings_getter()
+        managed_port = urlparse(self.state["endpoint"]).port
+        def references_model(profile):
+            try:
+                endpoint = urlparse(profile.get("base_url", ""))
+                local = endpoint.hostname == "localhost" or ipaddress.ip_address(endpoint.hostname or "").is_loopback
+                return endpoint.scheme == "http" and endpoint.port == managed_port and local and _model_identity(profile.get("model")) == _model_identity(model)
+            except ValueError:
+                return False
+        if any(references_model(p) for p in settings.get("profiles", [])):
+            raise LocalModelError("Remove or change the model's provider profile before deleting its weights.")
+        self._http("DELETE", "/api/delete", body={"model": model})
+        if any(m.get("name") == model for m in self._http("GET", "/api/tags").get("models", [])):
+            raise LocalModelError("The model remains installed after the deletion request.")
+        with self.lock:
+            self.state["imports"] = [r for r in self.state["imports"] if r["model"] != model]
+            self._save()
+        return {"deleted": model}
+
+    def _use(self, params):
+        if self.settings_saver is None:
+            raise LocalModelError("This host cannot save model profiles.")
+        model = _model_name(params.get("model"))
+        installed = self._http("GET", "/api/tags").get("models", [])
+        if not any(m.get("name") == model for m in installed):
+            raise LocalModelError("Select an installed model before assigning audit roles.")
+        profile_id = "managed-" + hashlib.sha256((self.state["endpoint"] + "/" + model).encode()).hexdigest()[:16]
+        settings = self.settings_getter()
+        owned = bool(self.process and self.process.poll() is None)
+        profile = {"id": profile_id, "name": "Local · " + model, "protocol": "ollama", "model": model,
+                   "base_url": self.state["endpoint"], "managed_local": owned, "max_output_tokens": 8192, "timeout_seconds": 120,
+                   "capabilities": {"structured_output": True, "reasoning_efforts": []}, "extra_body": {}}
+        profiles = settings.get("profiles", [])
+        existing = next((p for p in profiles if p["id"] == profile_id), None)
+        if existing and all(existing.get(key) == profile.get(key) for key in ("protocol", "base_url", "model")):
+            # Keep deliberate tuning for the exact same model. A different endpoint,
+            # protocol, or model is not the selected installed model, even if its ID survived UI edits.
+            profile = {**existing, "managed_local": owned, "api_key": ""}
+        else:
+            profile["api_key"] = ""
+        settings["profiles"] = [profile if p["id"] == profile_id else p for p in profiles]
+        if existing is None:
+            settings["profiles"].append(profile)
+        settings["roles"] = {**settings.get("roles", {}), **{role: profile_id for role in ("planner", "verifier", "repair")}}
+        return {"settings": self.settings_saver(settings)}
+
+    def _run_job(self, action, params):
+        try:
+            operations = {"runtime.import": lambda p: self._install_archive(p["path"], p.get("sha256")),
+                          "runtime.download": self._download_runtime, "runtime.install": self._official_runtime,
+                          "start": self._start, "import": self._import_model, "pull": self._pull, "delete": self._delete}
+            result = operations[action](params)
+            self._check_cancel()
+            with self.lock:
+                self.state["job"].update(state="completed", result=result, finished_at=_now())
+                self._save()
+        except Exception as exc:
+            with self.lock:
+                self.state["job"].update(state="cancelled" if isinstance(exc, ProvisioningCancelled) else "failed",
+                                         error=str(exc) if isinstance(exc, (LocalModelError, ConfigurationError)) else "Local-model operation failed. Check the selected file, network and available disk space.",
+                                         finished_at=_now())
+                self._save()
+        finally:
+            self._startup_deadline = None
+
+    def dispatch(self, method, params):
+        if not method.startswith("models.local."):
+            raise LocalModelError("Unknown local-model operation.")
+        action = method.removeprefix("models.local.")
+        if action == "status":
+            return self.status()
+        if action == "cancel":
+            with self.lock:
+                pending = bool(self.thread and self.thread.is_alive())
+                if pending:
+                    self.cancelled.set()
+            return {"cancel_requested": pending}
+        if action == "stop":
+            self.cancelled.set()
+            return self.stop()
+        if action == "use":
+            if self.is_busy:
+                raise LocalModelError("Finish local model provisioning before assigning audit roles.")
+            return self._use(params)
+        if action not in {"runtime.import", "runtime.download", "runtime.install", "start", "import", "pull", "delete"}:
+            raise LocalModelError("Unknown local-model operation.")
+        with self.lock:
+            if self.closed:
+                raise LocalModelError("Local model manager is closed.")
+            if self.is_busy:
+                raise LocalModelError("Wait for the current local-model operation or cancel it first.")
+            self.cancelled.clear()
+            job_id = uuid.uuid4().hex
+            self.state["job"] = {"id": job_id, "action": action, "state": "running", "started_at": _now(), "progress": {"message": "Starting"}}
+            self._save()
+            self.thread = threading.Thread(target=self._run_job, args=(action, copy.deepcopy(params)), daemon=True, name="local-model-provisioning")
+            self.thread.start()
+        return {"job_id": job_id, "state": "running"}
+
+    def close(self):
+        self.cancelled.set()
+        self.closed = True
+        if self.thread and self.thread.is_alive():
+            self.thread.join(timeout=3)
+        self.stop()

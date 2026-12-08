@@ -12,7 +12,7 @@ import tempfile
 from pathlib import Path
 from urllib.parse import urlparse
 
-PROTOCOLS = {"openai_chat", "openai_responses", "anthropic", "gemini", "ollama"}
+PROTOCOLS = {"openai_chat", "openai_responses", "anthropic", "gemini", "ollama", "json_http"}
 STABLE_UPDATE_FEED = "https://raw.githubusercontent.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/main/updates/stable.json"
 DEFAULTS = {
     "version": 1, "network_mode": "offline", "allow_remote_ai": False,
@@ -20,6 +20,7 @@ DEFAULTS = {
     "task_timeout_seconds": 120, "run_timeout_seconds": 7200,
     "max_tool_calls": 100, "max_tokens_per_run": 1000000,
     "profiles": [], "roles": {},
+    "model_discovery": {"auto_refresh": True, "auto_capabilities": True, "refresh_minutes": 60},
     "updates": {"manifest_url": STABLE_UPDATE_FEED, "trusted_public_key": "", "auto_check": False},
 }
 
@@ -125,7 +126,7 @@ class SettingsStore:
             profile["has_api_key"] = bool(self.credentials.get(profile["id"]))
         return settings
 
-    def save(self, data: dict) -> dict:
+    def save(self, data: dict, *, validate_only: bool = False) -> dict:
         previous_ids = {profile["id"] for profile in self.get().get("profiles", [])}
         settings = copy.deepcopy(DEFAULTS)
         settings.update(copy.deepcopy(data))
@@ -144,6 +145,15 @@ class SettingsStore:
                 raise ConfigurationError(f"{field} must be between 1 second and 7 days.")
         if not isinstance(settings["allow_remote_ai"], bool):
             raise ConfigurationError("Remote AI consent must be true or false.")
+        if not isinstance(settings.get("model_discovery", {}), dict):
+            raise ConfigurationError("Model discovery settings must be a JSON object.")
+        discovery = {**DEFAULTS["model_discovery"], **settings.get("model_discovery", {})}
+        if not isinstance(discovery.get("auto_refresh"), bool) or not isinstance(discovery.get("auto_capabilities"), bool):
+            raise ConfigurationError("Model auto-refresh and capability discovery must be true or false.")
+        minutes = discovery.get("refresh_minutes")
+        if isinstance(minutes, bool) or not isinstance(minutes, int) or not 1 <= minutes <= 10080:
+            raise ConfigurationError("Model refresh interval must be between 1 minute and 7 days.")
+        settings["model_discovery"] = discovery
         profiles, ids, secrets = [], set(), {}
         for profile in settings.get("profiles", []):
             identity = profile.get("id", "")
@@ -154,6 +164,12 @@ class SettingsStore:
             ids.add(identity)
             if profile.get("protocol") not in PROTOCOLS:
                 raise ConfigurationError("This API protocol is not installed. Choose a compatible protocol.")
+            if profile.get("discovery") is not None:
+                from .model_catalog import validate_discovery
+                validate_discovery(profile["discovery"])
+            if profile.get("protocol") == "json_http":
+                from .json_adapter import validate_adapter
+                validate_adapter(profile.get("adapter"))
             if profile.get("token_limit_parameter", "max_completion_tokens") not in {"max_completion_tokens", "max_tokens"}:
                 raise ConfigurationError("Choose max_completion_tokens or max_tokens for the Chat Completions output limit field.")
             if not profile.get("model") or not profile.get("base_url"):
@@ -184,6 +200,11 @@ class SettingsStore:
                 raise ConfigurationError(f"The {role} role refers to a missing model profile.")
         settings["profiles"] = profiles
         json.dumps(settings, allow_nan=False)
+        if validate_only:
+            for profile in profiles:
+                identity = profile["id"]
+                profile["has_api_key"] = bool(secrets[identity] if identity in secrets else self.credentials.get(identity))
+            return settings
         for identity, secret in secrets.items():
             self.credentials.set(identity, secret)
         for identity in previous_ids - ids:

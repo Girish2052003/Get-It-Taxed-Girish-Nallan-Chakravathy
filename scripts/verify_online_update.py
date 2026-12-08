@@ -1,4 +1,4 @@
-"""Exercise the published online feed through the actual 0.1.0 Windows client."""
+"""Exercise the published online feed through the selected published Windows client."""
 
 import argparse
 import hashlib
@@ -9,7 +9,7 @@ import zipfile
 from pathlib import Path
 
 
-OLD_PORTABLE_SHA256 = "2378497ff93061673aa8108103114833f4f1f635fe5216f1241b66e9f28fdace"
+from verify_previous_upgrade import PUBLISHED_PORTABLES
 
 
 def sha256_file(path):
@@ -27,10 +27,12 @@ def main():
     parser.add_argument("feed")
     parser.add_argument("expected_version")
     parser.add_argument("evidence", type=Path)
+    parser.add_argument("--from-version", choices=sorted(PUBLISHED_PORTABLES), default="0.1.0")
     args = parser.parse_args()
+    old_hash = PUBLISHED_PORTABLES[args.from_version]
     if os.name != "nt":
         raise RuntimeError("The online delivery gate requires native Windows.")
-    if sha256_file(args.old_portable) != OLD_PORTABLE_SHA256:
+    if sha256_file(args.old_portable) != old_hash:
         raise RuntimeError("The original published portable bytes changed.")
     root = args.workspace.resolve()
     root.mkdir(parents=True, exist_ok=False)
@@ -43,7 +45,7 @@ def main():
 from pathlib import Path
 from getittaxed import __version__
 from getittaxed.updates import UpdateManager,sha256_file
-assert __version__ == '0.1.0'
+assert __version__ == sys.argv[4]
 settings={'network_mode':'online','allow_remote_ai':False,'updates':{'manifest_url':sys.argv[2]}}
 manager=UpdateManager(sys.argv[1],settings)
 feed=manager.check()
@@ -59,7 +61,7 @@ print(json.dumps({'passed':True,'client_version':__version__,'release_version':f
  'Client authenticated the package manifest and every application file before accepting the download']}))'''
     completed = subprocess.run(
         [str(root / "app/engine/python.exe"), "-B", "-c", program,
-         str(root / "online-data"), args.feed, args.expected_version],
+         str(root / "online-data"), args.feed, args.expected_version, args.from_version],
         capture_output=True, text=True, timeout=300,
     )
     if completed.returncode:
@@ -67,7 +69,7 @@ print(json.dumps({'passed':True,'client_version':__version__,'release_version':f
     result = json.loads(completed.stdout.strip().splitlines()[-1])
     if not result.get("passed"):
         raise RuntimeError("The original client did not verify online delivery.")
-    result["old_portable_sha256"] = OLD_PORTABLE_SHA256
+    result["old_portable_sha256"] = old_hash
     args.evidence.parent.mkdir(parents=True, exist_ok=True)
     args.evidence.write_text(json.dumps(result, indent=2), encoding="utf-8")
     print(json.dumps(result))

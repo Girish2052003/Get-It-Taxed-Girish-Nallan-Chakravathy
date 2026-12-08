@@ -48,9 +48,11 @@ def receipt_issues(task, result, context):
 def _geometry_issues(template, writes, task_id):
     """Match reserved rectangles against only the requested rows and columns."""
     requested = defaultdict(lambda: defaultdict(list))
+    requested_writes = {}
     for w in writes:
         r,c = wb.coordinates(w["cell"])
         requested[w["sheet"]][r].append(c)
+        requested_writes[w['sheet'], w['cell']] = w
     issues = []
     for sheet in template["sheets"]:
         name = sheet["name"]
@@ -60,12 +62,16 @@ def _geometry_issues(template, writes, task_id):
         rows = sorted(by_row)
         for cols in by_row.values():
             cols.sort()
-        restrictions = [(area, True) for area in sheet.get("merged_ranges", [])]
+        restrictions = [(area, True, None, None) for area in sheet.get("merged_ranges", [])]
+        formula_cells = {}
         for cell in sheet["cells"]:
+            if cell.get('formula_attributes', {}).get('t') == 'shared' and cell.get('formula_effective'):
+                formula_cells[cell['address']] = cell
             area = cell.get("formula_attributes", {}).get("ref")
             if area:
-                restrictions.append((area, False))
-        for area, merged in restrictions:
+                attributes = cell.get('formula_attributes', {})
+                restrictions.append((area, False, attributes.get('t'), attributes.get('si')))
+        for area, merged, formula_kind, group in restrictions:
             top, left, bottom, right = wb.bounds(area)
             for i in range(bisect_left(rows, top), bisect_right(rows, bottom)):
                 row = rows[i]
@@ -73,6 +79,15 @@ def _geometry_issues(template, writes, task_id):
                 for j in range(bisect_left(cols, left), bisect_right(cols, right)):
                     col = cols[j]
                     if merged and (row, col) == (top, left):
+                        continue
+                    loc = wb.address(row, col)
+                    original = formula_cells.get(loc)
+                    write = requested_writes.get((name, loc), {})
+                    if (not merged and formula_kind == 'shared' and original
+                            and original['formula_attributes'].get('si') == group and write.get('kind') == 'formula'
+                            and write.get('value') == original['formula']):
+                        # The definition stays byte-for-byte equivalent; this
+                        # write updates or removes only the verified cache.
                         continue
                     reason = ("Requested output is a non-anchor merged cell: " + name + "!" + wb.address(row,col)
                               if merged else "Requested output overlaps a shared or array formula range: " + area)

@@ -6,9 +6,9 @@ import re
 from . import calendar_math as dates
 
 AGGREGATES = {"SUM", "PRODUCT", "AVERAGE", "COUNT", "COUNTA", "MIN", "MAX"}
-CRITERIA = {"COUNTIF", "COUNTIFS", "SUMIF", "SUMIFS"}
+CRITERIA = {"COUNTIF", "COUNTIFS", "SUMIF", "SUMIFS", "AVERAGEIF", "AVERAGEIFS", "MINIFS", "MAXIFS"}
 LOOKUPS = {"INDEX", "MATCH", "VLOOKUP", "HLOOKUP", "XLOOKUP"}
-RANGE_FUNCTIONS = AGGREGATES | CRITERIA | LOOKUPS | {"AND", "OR"}
+RANGE_FUNCTIONS = AGGREGATES | CRITERIA | LOOKUPS | {"AND", "OR", "COUNTBLANK"}
 EXTRA = RANGE_FUNCTIONS | {"NOT", "DATE", "EDATE", "EOMONTH", "YEAR", "MONTH", "DAY", "DAYS",
                            "LOWER", "UPPER", "LEN", "TRIM", "LEFT", "RIGHT", "MID", "EXACT", "CONCATENATE"}
 
@@ -22,6 +22,21 @@ class Scalar:
 @dataclass(frozen=True)
 class Area:
     rows: tuple
+
+
+@dataclass(frozen=True)
+class Blank:
+    """An explicitly verified empty worksheet cell, never missing evidence."""
+
+
+BLANK = Blank()
+
+
+class FormulaError(ValueError):
+    """An Excel calculation error; unresolved evidence is a different error."""
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
 
 
 def _integer(value):
@@ -50,6 +65,8 @@ def _text(value):
 
 
 def scalar_text(ev, value):
+    if isinstance(value, Blank):
+        return ""
     if isinstance(value, str):
         return value
     if isinstance(value, bool):
@@ -83,16 +100,20 @@ def _aggregate(ev, name, args):
     total_cells = 0
     for arg in args:
         cells = _flat(arg)
-        total_cells += len(cells)
+        total_cells += sum(not isinstance(v, Blank) for v in cells)
         if isinstance(arg, Area):
             values.extend(v for v in cells if hasattr(v, "denominator") and type(v) is not bool)
+        elif isinstance(arg, Blank):
+            continue
         elif name != "COUNTA":
             ev.numbers(cells)
             values.extend(cells)
     if name in {"COUNT", "COUNTA"}:
         return ev.number(len(values) if name == "COUNT" else total_cells)
     if not values:
-        raise ValueError(f"{name} requires at least one verified numeric cell")
+        if name in {"SUM", "MIN", "MAX", "PRODUCT"}:
+            return ev.number(0)
+        raise FormulaError("#DIV/0!", f"{name} requires at least one verified numeric cell")
     if name in {"MIN", "MAX"}:
         best = values[0]
         for v in values[1:]:
@@ -115,7 +136,9 @@ def _criterion(ev, criterion):
     operator, operand = match.groups()
     operator = operator or "="
     if not operand:
-        raise ValueError("Blank criteria need explicit verified blank semantics")
+        if operator not in {"=", "<>"}:
+            raise ValueError("Blank criteria require equality or inequality")
+        return lambda item: (isinstance(item, Blank) or item == "") == (operator == "=")
     try:
         value = ev.number(operand)
     except ValueError:
@@ -141,6 +164,8 @@ def _criterion(ev, criterion):
         return wildcard
 
     def matches(item):
+        if isinstance(item, Blank):
+            item = "" if isinstance(value, str) else ev.number(0)
         if isinstance(value, str):
             if not isinstance(item, str):
                 if operator != "=":
@@ -161,11 +186,11 @@ def _criterion(ev, criterion):
 
 
 def _criteria(ev, name, args):
-    if name == "SUMIF":
+    if name in {"SUMIF", "AVERAGEIF"}:
         _arity(name, args, 2, 3)
         sum_range = args[-1] if len(args) == 3 else args[0]
         pairs = args[:2]
-    elif name == "SUMIFS":
+    elif name in {"SUMIFS", "AVERAGEIFS", "MINIFS", "MAXIFS"}:
         sum_range, pairs = args[0] if args else None, args[1:]
     else:
         sum_range, pairs = None, args
@@ -193,10 +218,26 @@ def _criteria(ev, name, args):
     if sum_range is None:
         return ev.number(len(selected))
     total = ev.number(0)
+    values = []
     for index in selected:
         value = ranges[-1][index]
-        if not isinstance(value, (str, bool)):
+        if name in {'MINIFS', 'MAXIFS'} and isinstance(value, Blank):
+            value = ev.number(0)
+        if hasattr(value, "denominator") and type(value) is not bool:
             total = ev.arithmetic("+", total, value)
+            values.append(value)
+    if name.startswith("AVERAGE"):
+        if not values:
+            raise FormulaError("#DIV/0!", "Conditional average has no numeric matches")
+        return ev.arithmetic("/", total, ev.number(len(values)))
+    if name in {"MINIFS", "MAXIFS"}:
+        if not values:
+            return ev.number(0)
+        best = values[0]
+        for value in values[1:]:
+            if ev.compare(value, best) == (-1 if name == "MINIFS" else 1):
+                best = value
+        return best
     return total
 
 
@@ -251,7 +292,7 @@ def _lookup(ev, name, args):
     if index is None:
         if name == "XLOOKUP" and len(args) == 4:
             return args[3]
-        raise ValueError("Exact lookup has no matching value")
+        raise FormulaError("#N/A", "Exact lookup has no matching value")
     return ev.number(index + 1) if name == "MATCH" else returned[index]
 
 
@@ -287,6 +328,9 @@ def _calendar(ev, name, args):
 
 
 def apply(ev, name, args):
+    if name == "COUNTBLANK":
+        _arity(name, args, 1)
+        return ev.number(sum(isinstance(v, Blank) or v == "" for v in _flat(args[0])))
     if name in AGGREGATES:
         return _aggregate(ev, name, args)
     if name in CRITERIA:

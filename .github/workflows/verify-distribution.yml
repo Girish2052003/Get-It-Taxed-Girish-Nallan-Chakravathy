@@ -21,19 +21,29 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Fetch the original published application
+      - name: Fetch both previous published applications
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh release download v0.1.0 --pattern GetItTaxed-0.1.0-Windows-x64.zip --dir tested
-      - name: Check and download through the original Windows update client
+        run: |
+          foreach ($previous in @('0.1.0', '0.2.0')) {
+            gh release download "v$previous" --pattern "GetItTaxed-$previous-Windows-x64.zip" --dir tested
+            if ($LASTEXITCODE -ne 0) { throw "Could not fetch previous release $previous" }
+          }
+      - name: Check and download through both previous Windows clients
         shell: pwsh
         run: |
           $version = (Get-Content publisher/current.json -Raw | ConvertFrom-Json).version
           $feed = 'https://raw.githubusercontent.com/${{ github.repository }}/main/updates/stable.json'
-          python scripts/verify_online_update.py tested/GetItTaxed-0.1.0-Windows-x64.zip online-installation $feed $version tested/online-update-validation.json
-          if ($LASTEXITCODE -ne 0) { throw 'Public online delivery failed its original-client gate.' }
+          $results = @()
+          foreach ($previous in @('0.1.0', '0.2.0')) {
+            $receipt = "tested/online-from-$previous.json"
+            python scripts/verify_online_update.py "tested/GetItTaxed-$previous-Windows-x64.zip" "online-installation-$previous" $feed $version $receipt --from-version $previous
+            if ($LASTEXITCODE -ne 0) { throw "Public online delivery failed from $previous" }
+            $results += Get-Content $receipt -Raw | ConvertFrom-Json
+          }
+          @{ passed = $true; release_version = $version; clients = $results } | ConvertTo-Json -Depth 20 | Set-Content tested/online-update-validation.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:

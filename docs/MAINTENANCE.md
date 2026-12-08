@@ -43,15 +43,21 @@ After downloading and unpacking the tested portable release, use the publisher-o
 ```powershell
 python scripts/sign_release.py C:\Releases\GetItTaxed `
   --key-file D:\Private\get-it-taxed-release-key.pem `
-  --output C:\Releases\GetItTaxed-0.2.0.gitu `
-  --download-url https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.2.0/GetItTaxed-0.2.0.gitu `
+  --output C:\Releases\GetItTaxed-0.3.0.gitu `
+  --download-url https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.3.0/GetItTaxed-0.3.0.gitu `
   --feed C:\Releases\stable.json
 ```
 
 The signer checks the build manifest, embedded public key and every application byte before signing. Its ZIP_STORED package uses fixed timestamps and ordering so hosted CI can reproduce exactly the same bytes from public signed metadata. It prints only package metadata and hashes. The private key never enters the package, feed, GitHub repository or hosted build.
 
-After signing, copy only `manifest.json`, `signature.ed25519` and the signed feed as `feed.json` into `publisher/v0.2.0/`. Set `publisher/current.json` to `{"version":"0.2.0"}`. The `publish-update.yml` workflow downloads the tested portable release, authenticates the metadata, reconstructs the package and verifies its signed download hash. A native Windows job then installs the actual update using the previously published 0.1.0 engine, checks the new desktop, retained DPAPI credential and task ledger, and tests rollback. Only after these gates pass does it upload the update asset and activate `updates/stable.json`.
+After signing, copy only `manifest.json`, `signature.ed25519` and the signed feed as `feed.json` into `publisher/v0.3.0/`. Set `publisher/current.json` to `{"version":"0.3.0"}`. The `publish-update.yml` workflow downloads the tested portable release, authenticates the metadata, reconstructs the package and verifies its signed download hash. A native Windows job then installs the actual update using the previously published 0.1.0 and 0.2.0 engines, checks the new desktop, retained DPAPI credential and task ledger, and tests rollback and re-upgrade from each version. Approved audit-memory bytes created after the upgrade must also survive rollback and re-upgrade. Only after these gates pass does it upload the update asset and activate `updates/stable.json`.
 
 An ordinary signed application update replaces the `app` directory. The small startup/recovery launcher lives outside that directory. A launcher protocol upgrade requires a tested new installer, which is an intentional compatibility boundary. Windows-native update regression checks exercise healthy activation, rollback, broken engine startup, changed staged files and recovery after interrupted directory moves.
 
-Version 0.2.0 defaults to `https://raw.githubusercontent.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/main/updates/stable.json`. Existing unset update sources migrate to that feed; an explicitly saved custom or blank source remains the user's choice. Network policy still applies and update checks do not silently enable internet access. On an existing 0.1.0 installation, import the signed 0.2.0 package or use the new installer. Online update distribution is operational only after the publisher workflow has actually published the matching package and activated the signed feed.
+Version 0.3.0 defaults to `https://raw.githubusercontent.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/main/updates/stable.json`. Existing unset update sources migrate to that feed; an explicitly saved custom or blank source remains the user's choice. Network policy still applies and update checks do not silently enable internet access. On an existing 0.1.0 installation, import the signed 0.3.0 package or use the new installer. Online update distribution is operational only after the publisher workflow has actually published the matching package and activated the signed feed.
+
+## Memory and model-runtime data
+
+Audit memory is stored under the private data directory in `memory/`, with a versioned SQLite database and content-addressed retained artifacts. Managed local inference lives in a separate private data directory, not in replaceable application files. Do not copy model weights, client memory exports or evidence snapshots into the public repository. Backups can contain confidential historical workbooks and require the same handling as those originals. Imported knowledge returns to pending approval rather than inheriting another installation's engine-verification label.
+
+An active model switch keeps the original execution limits, ledger identity and consumed budgets. Each sanitized configuration revision records its predecessor and content hash. The separate configuration-switch journal makes an interrupted credential/settings transaction visible and blocks ordinary resume until the desired configuration is explicitly reapplied. No credential values enter that revision history.

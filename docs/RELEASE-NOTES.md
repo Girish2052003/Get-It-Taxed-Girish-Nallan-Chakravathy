@@ -1,23 +1,36 @@
-# Get It Taxed 0.2.0
+# Get It Taxed 0.3.0
 
-This corrective release supersedes 0.1.0 with the same application and installer identity. It does not replace the old release assets. The original requirement contract remains binding; deployment success alone is not financial-audit acceptance.
+This feature and correctness release supersedes 0.2.0 while retaining the same Windows application, private data directory and authenticated update identity. Previously published release assets remain immutable. The original user stories remain the acceptance authority.
 
-## Functional corrections
+## Persistent audit knowledge
 
-- Multiple source files now participate in explicit unions, reviewed schema families and typed joins. Cardinality violations, omitted compatible partitions, contradictory scope and unaccounted source rows cannot be accepted as a complete population.
-- Company and branch scope can be established from cited export preambles and folder metadata. Source producer identity is not inferred blindly from a body column named Company.
-- An independent requirement inventory precedes executable planning. Required outputs cannot be reclassified as intentional blanks, have their metric changed, lose a requested column or lose their exact original citations. Reviewed requirements and independent tasks survive a later planning failure. Large worksheets and source catalogs use lossless compact geometry and paged retrieval.
-- Grouped and multiple-measure results are published as tables. Explicit duplicate handling, group filtering and downstream cell references are supported.
-- Calendar arithmetic uses calendar months, including month-end and leap-year behavior. More typed Excel range, date, lookup and criteria functions are evaluated deterministically and checked independently.
-- Task output geometry, financial precision and relevant validation constraints are checked before accepting receipts. A final-gate failure reuses the same logical four-attempt budget and preserves earlier receipt history.
-- Unresolved output scalars are cleared; unresolved formulas retain their formula but lose old cached results. Workbook notes explain the status and link to a navigable evidence record. The saved workbook is reopened and checked independently against every requested write and retained structure. Rejected candidates are removed from private staging; only a checked workbook is moved into its final report path.
-- The source reader handles short reports, preambles, empty results and later populated columns. Recognized Office owner artifacts are retained and explicitly classified. Summary and detail row reconciliation retains original row provenance.
-- Repair contexts are bounded and checkpointed. Filesystem admission is included in the process watchdog. Independent successful tasks are not rerun because another task failed.
-- **Test configured models** runs the saved model roles against a synthetic exercise and checks the resulting workbook with a separate known-answer oracle. A model connection test is distinct from this interpretation test.
-- The signed online update feed and public-metadata publishing pipeline accompany offline package import. Real previous-version upgrade testing checks retained configuration, DPAPI credentials, task counts, desktop operation and rollback.
+- A local, provider-independent knowledge base now stores working, episodic, procedural, corrective and semantic memory.
+- Historical templates, source folders and completed reports can be imported, inspected and explicitly approved. Imported knowledge does not inherit engine verification from another installation.
+- Completed real runs can contribute reusable methods only after checking retained inputs, independent task receipts, publication commitments and saved reports. Demonstrations and model samples are excluded from automatic client learning.
+- Reusable method shapes remove historical amounts, thresholds, periods, paths and source identities. Approved company-specific source mappings retain useful quoted labels and require fresh binding. Current template requirements and current evidence remain authoritative.
+- Settings provides review, correction, invalidation, company/global scope, explicit mappings, enable/disable, export, backup, import and deletion. Deidentified global promotion cannot carry company evidence or private lifecycle notes.
+- The current run captures its learning context for reproducibility. Changes to memory affect new audits. Optional learning failure cannot revoke financial reports that were already verified within the execution deadline.
 
-## Acceptance evidence and boundaries
+## Model freedom and operation
 
-See [release validation](RELEASE-VALIDATION.md) for the automated gates and separate private-data probes. Protocol test doubles are not live-provider acceptance. An accepted historical workbook from another period is useful for layout and calculation analysis, but its totals are not a matching oracle for different-period exports.
+- Managed local inference supports runtime download/import, integrity verification, owned process startup/shutdown, model download/import/list/delete and profile creation. Model selection remains the user's choice; no model weights or mandatory provider are built into the installer.
+- Model catalogues have a configurable refresh interval, caching and complete-page retrieval. An incomplete refresh retains the last complete catalogue and exposes the error.
+- Capability controls use actual provider metadata, custom metadata mappings or an explicit synthetic probe. Unknown capabilities are not guessed from a model name. A successful JSON probe is not a financial-audit acceptance result.
+- A declarative synchronous JSON/HTTP adapter maps request/response fields for compatible additional protocols without executing model-supplied code.
+- Active model changes pause and resume the same audit. Successful task receipts, original inputs, consumed budgets, elapsed time and repair limits survive. Revision history records the routing change; a crash during credential/settings persistence requires explicit reapplication before ordinary resume.
+- Hardware recommendations use measured CPU availability, physical memory and available container limits. The recommendation is editable and states its heuristic and missing measurements.
+- Structured response alternatives now match the local read/final-response contract, including grammar-based local inference endpoints.
 
-No arbitrary future natural-language instruction, unknown binary format or unsupported Excel/VBA feature is certified by this release. Such a requirement remains unresolved with its actual reason. A CA-issued Authenticode certificate and user-selected live model credentials are separate external inputs; neither is fabricated by the build.
+## Evidence, calculation and acceptance
+
+- Excel coverage expands from 38 to 102 recognized function names in documented supported forms. Named ranges/constants, structured table references and shared-formula dependencies are supported. Existing formula text is preserved while fresh cached values are checked.
+- A second independent requirement inventory receives the original workbook without seeing the first inventory's answer. Grounded requirements are reconciled before planning. Paged source-family coverage cannot silently discard earlier evidence.
+- Native Excel tables no longer hide other populated worksheet regions. Numeric-only residual data remains evidence; conflicting XML row/cell coordinates fail explicitly. UTF-16/BOM text, preamble-aware delimiter detection, streamed JSON arrays, ODS and SpreadsheetML XML are supported.
+- History includes a full-workbook baseline comparison. An independent OOXML reader compares stored cells, values, formula text/caches, relevant structure and formatting, and preserved advanced package parts. Company, branch and period must match; a partial audit cannot be promoted by comparison alone.
+- A measured one-million-file source benchmark and refreshed private source probes accompany the functional tests. Their scope and limitations are stated in release validation.
+
+## Deployment and acceptance boundaries
+
+The Windows installer, desktop, launcher and private engine carry version 0.3.0. Linux and native Windows regression/build gates precede release publication. The authenticated update pipeline checks actual upgrades, rollback and re-upgrade from both published 0.1.0 and 0.2.0 clients; it also checks preservation of approved memory and online delivery through both clients.
+
+Read [release validation](RELEASE-VALIDATION.md) and the [user-request matrix](USER-REQUESTS-0.3.0.md). Neither this release nor its test count guarantees interpretation of arbitrary future instructions, all proprietary formats or all Excel/VBA behavior. Full same-period professional acceptance requires actual current reports and an independently accepted matching baseline. A Windows-trusted Authenticode certificate remains a separate publisher dependency.

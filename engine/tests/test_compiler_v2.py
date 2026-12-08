@@ -129,7 +129,7 @@ class Compiler(unittest.TestCase):
 
         def respond(role, body):
             nonlocal count, interrupted
-            if role == "verifier":
+            if "proposal" in body:
                 if disconnect and (body["requirements_and_evidence"]["phase"] == "plan") and not interrupted:
                     interrupted = True
                     raise ProviderUnavailable("test endpoint unavailable")
@@ -305,7 +305,7 @@ class Compiler(unittest.TestCase):
         self.assertEqual(docs.read("table:t700")["entries"][-1], {"key": "metadata", "value": {"unit": "U700"}})
 
         def respond(role, data):
-            if role == "verifier":
+            if "proposal" in data:
                 return {"accepted": True, "issues": []}
             if "retrieved" not in data:
                 return {"read": {"document": "table:t700", "page": 1}, "notes": "Look for the source unit."}
@@ -365,7 +365,11 @@ class Compiler(unittest.TestCase):
         period = {"sheet": "Rules", "instruction_id": instruction_id(note)}
 
         def answer(role, body):
-            if role == "verifier":
+            page = body.get("retrieved", {})
+            if page and page["page"] < page["pages"]:
+                return {"read": {"document": page["document"], "page": page["page"] + 1},
+                        "notes": "Retain the original requirement and continue through all citation fragments."}
+            if "proposal" in body:
                 return {"accepted": True, "issues": []}
             data = body["input"]
             if data["phase"] == "inventory":
@@ -416,7 +420,7 @@ class Compiler(unittest.TestCase):
                 inventory = {"tables": [{"id": "data", "path": "synthetic", "columns": ["Measure"]}]}
 
                 def respond(role, body):
-                    if role == "verifier":
+                    if "proposal" in body:
                         return {"accepted": True, "issues": []}
                     data = body["input"]
                     if data["phase"] == "inventory":
@@ -511,7 +515,7 @@ class Compiler(unittest.TestCase):
         inventory = {"tables": [{"id": f"p{n}", "path": f"p{n}.csv", "columns": ["Units"]} for n in range(801)]}
 
         def answer(role, body):
-            if role == "verifier":
+            if "proposal" in body:
                 return {"accepted": True, "issues": []}
             data = body["input"]
             if data["phase"] == "inventory":
@@ -585,7 +589,7 @@ class Compiler(unittest.TestCase):
                 }
 
         def answer(role, data):
-            if role == "verifier":
+            if "proposal" in data:
                 return {"accepted": True, "issues": []}
             part = data["input"]
             if part["phase"] == "inventory":

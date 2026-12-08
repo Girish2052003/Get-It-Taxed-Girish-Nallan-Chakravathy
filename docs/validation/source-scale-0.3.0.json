@@ -1,0 +1,32 @@
+{
+  "physical_files": 1000000,
+  "content_groups": 16,
+  "rows_per_file": 2,
+  "measurement": "physical-file inventory, retained-source verification and indexed row accounting",
+  "excluded_from_measurement": [
+    "AI planning",
+    "million-task scheduling",
+    "financial report publication",
+    "Anna's hardware"
+  ],
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "python": "3.12.16",
+  "index_version": "v10",
+  "source_inventory_sha256": "cb21ffd1aaef5723933ae304a723319520850b99afb23b0ac13582dfa82f3a3e",
+  "physical_source_bytes": 33875000,
+  "retained_distinct_content": 16,
+  "generation_seconds": 15.576,
+  "index_seconds": 44.186,
+  "index_cpu_seconds": 43.297,
+  "index_files_per_second": 22631.75,
+  "catalog_verification_seconds": 15.108,
+  "independent_raw_check_seconds": 85.291,
+  "index_process_peak_rss_mb": 918.59,
+  "final_process_peak_rss_mb": 1218.84,
+  "raw_detail_records": 2000000,
+  "indexed_detail_records": 2000000,
+  "raw_decimal_sum": "170000.00",
+  "indexed_decimal_sum": "170000.00",
+  "extraction_errors": 0,
+  "passed": true
+}

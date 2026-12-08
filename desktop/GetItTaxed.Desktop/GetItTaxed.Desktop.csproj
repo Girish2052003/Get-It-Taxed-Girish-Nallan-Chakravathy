@@ -10,6 +10,7 @@
     <RootNamespace>GetItTaxed.Desktop</RootNamespace>
     <AssemblyTitle>Get It Taxed</AssemblyTitle>
     <Product>Get It Taxed</Product>
+    <Version>0.3.0</Version>
     <Description>Desktop audit workspace for Get It Taxed</Description>
   </PropertyGroup>
 </Project>

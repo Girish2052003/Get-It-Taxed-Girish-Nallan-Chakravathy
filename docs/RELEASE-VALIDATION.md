@@ -1,50 +1,76 @@
-# Get It Taxed 0.2.0 — release and original-goal acceptance
+# Get It Taxed 0.3.0 — implementation and acceptance evidence
 
-The original requirements remain the acceptance authority. This corrective release must pass the Linux suite, native Windows suite, installed desktop audit, independent saved-workbook oracle and update recovery gates on the exact released commit. Published `BUILD-RECEIPT.txt` identifies that commit and workflow; `SHA256SUMS.txt` identifies installer and portable bytes. A separate signed-update workflow validates actual upgrade from 0.1.0 before activating the online feed.
+The original requirements remain the authority. This release adds persistent learning, managed local models, dynamic discovery and active model switching while expanding source, formula and acceptance coverage. A successful build establishes deployment readiness for tested functionality; it does not certify every possible financial requirement.
 
-## Five reported correctness failures
+The published `BUILD-RECEIPT.txt` identifies the exact source commit and successful Linux/Windows workflow. `SHA256SUMS.txt` identifies installer and portable bytes. Signed-update and online-delivery receipts establish actual distribution separately. The [request matrix](USER-REQUESTS-0.3.0.md) maps the previous gaps and both newly requested features to implementation and explicit boundaries.
 
-| Reported failure | Executable correction | Evidence |
-|---|---|---|
-| A=100 plus B=200 incorrectly accepted as 100 | Candidate population reconciliation rejects an omitted compatible source; explicit union reconstructs both file populations independently | `test_relations.py`: actual indexed files, compound row identity, missing partition and changed catalog tests |
-| Required count classified as blank | Blind requirement inventory precedes plans; exact required targets, metrics, columns and citations must survive planning, repair and recovery | `test_compiler_v2.py`, `test_output_contract.py`, `test_planning_failure_recovery.py`: omitted count, dropped measure, altered comparator/field/citation and surviving independent task regressions |
-| Largest master worksheet exceeded default budget | Lossless blank geometry, paged instructions, source families and on-demand details; no silent truncation | Private master capacity test: 32 sheets, 68,643 cells, 14 requests, maximum 30,804 prompt bytes, 485,256 conservative units including reserved output capacity |
-| Groups computed but could not be published | Shared query shape/width contract, multiple measures, rectangular owned output, downstream cell selectors | `test_relations.py`, `test_service_release.py`, private source probes |
-| Unresolved scalar retained 777 | Clear current outputs, remove unresolved formula cache, explanatory note; independently reopen saved package and compare every requested write | `test_publication_integrity.py`, `test_saved_report_integrity.py`, `test_validation_gate.py`, `test_planning_failure_recovery.py` |
+## Functional verification
 
-Prompt-budget units above are conservative UTF-8 bytes plus reserved output units, not measured provider token usage. The private capacity test uses a deterministic provider double and synthetic operations; it does not claim that a real model correctly interpreted every private audit instruction.
+| Area | Functional code and independent check |
+|---|---|
+| Persistent learning | `audit_memory`, `audit_memory_patterns`, `learning_context`; actual historical import/approval, artifact integrity, company/global isolation, corrective lifecycle, import trust stripping, backup/delete and same-run context retention tests |
+| Current requirements outrank history | An actual two-branch audit at threshold 25 learns methods; a new template at threshold 50 with changed quantities/amounts produces the new branch totals 701.25 and 802.80. Planning receives bounded hints; blind inventory does not. No previous financial answer is a current input. |
+| Safe model switching | Real spawned task regression records physical executor entries: accepted count remains attempt 1 with byte-identical receipt; interrupted sum continues at attempt 2 with replacement-model repair/review. Cancelled requests remain charged. Invalid settings do not interrupt active work. |
+| Interrupted switch | Fault injection after credentials/settings save leaves an explicit pending journal. Reopening refuses ordinary resume until desired settings are reapplied. Altered revision history fails validation. |
+| Managed local inference | Runtime integrity/import/download, process ownership/start/stop/restart, interrupted operations, model list/pull/GGUF import/delete/profile selection; actual loopback HTTP and real subprocess tests on Linux and Windows |
+| Model discovery and extensions | Provider metadata and custom paths, unknown capability preservation, paginated catalogues, stale-cache protection on malformed/incomplete responses, offline policy, optional synthetic JSON probe, declarative HTTP adapter and exclusive structured-response schemas |
+| Hardware recommendations | Native memory/CPU/affinity measurements and available cgroup constraints; conservative editable heuristic; native Windows API observation in Windows CI |
+| Independent requirement completeness | Primary and blind-verifier inventories see original workbook pages separately; exact citations/metrics/columns/predicates and omitted explicit destinations are checked; required source pages retain context |
+| Excel expansion | 102 recognized function names in supported forms; typed blanks/errors, names/constants, structured table references, shared formulas, preserved original formula text and fresh cache validation |
+| Source completeness | Native-table residual regions including numeric-only evidence, malformed-coordinate rejection, BOM/delimiter/preamble handling, streamed JSON arrays, ODS and SpreadsheetML XML; independent record/population regressions |
+| Full-workbook baseline acceptance | Separate OOXML reader compares cells, numeric/text values, formula text/caches, date epoch, relevant formatting/structure and preserved advanced package parts. Different scopes, changed report bytes, missing caches and partial runs cannot pass. |
+| Optional learning isolation | Learning timeout/cancellation after durable in-time financial verification preserves reports and emits completion. Unfinished financial work or a financial commit after the original deadline still fails. |
+| Existing functionality | Original decimal, evidence, relational, publication, repair, privacy, configuration, updates and execution suites remain part of the full release gate; they were not replaced by feature demonstrations. |
 
-## Corrective original-goal map
+Tests using controlled protocol responses establish executable integration and deterministic invariants. They do not establish that a real model understands every template.
 
-| Goal | Functional implementation and validation | Remaining acceptance boundary |
-|---|---|---|
-| G01 source completeness | `relations`, `relation_schema`, `catalog_proof`, `source_scope`: unions, join cardinality, indexed membership, source-class and row-role exclusions with evidence, independent reconstruction | Semantic population attribution remains a reviewed interpretation; unreadable, contradictory or unresolved source classes prevent clean acceptance |
-| G02 requirement completeness | `requirements`, `planning`, `planning_recovery`: independent manifest, bound original citations, required metrics/predicates, ordered columns and measures, owner coverage, recovery of reviewed tasks, import provenance guard | No finite model pair proves every arbitrary natural-language requirement; unresolved interpretation is explicit |
-| G03 large templates | `planning_context`, checkpointed document requests, compact blank geometry; private master measured within default budget | A densely populated historical report is a different workload; resource budgets remain explicit |
-| G04 relational math | Typed union/join, exact duplicate policies, multiple grouped measures, group predicates, numeric and publication reconstruction | Untested arbitrary relational workloads are not certified by the fixtures |
-| G05 safe output | Task geometry/precision checks, stale-output clears, formula-cache clears, notes, primary/secondary hyperlinks, source evidence index and saved-package verification | Native Excel's interactive note/link UI differs by version; workbook structures and targets are checked directly |
-| G06 dates/formulas | Calendar month arithmetic, explicit period and expiry interpretation, typed ranges, supported arithmetic/date/lookup/criteria functions and independent evaluation | Full Excel/VBA/external-link/data-model compatibility is not implemented; unsupported formulas are preserved and unresolved |
-| G07 bounded execution | Per-logical-cell initial+three attempts, durable counter/history, precommit publication checks, controlled acceptance revocation, stable per-branch workbook publication budget, deadlines | A final permitted attempt interrupted by a provider failure is exhausted; no invisible fifth attempt |
-| G08 dynamic scope/template | Workbook-wide settings, exact aliases, source metadata scopes, renamed/moved settings and schema, added/removed sheets, changed thresholds, dependency repair | Arbitrary ambiguous changes still require evidence or interpretation resolution |
-| G09 scale | Actual private multi-file indexing, 64-file relational fixture, 117 sections/801 partitions, 701 distinct schemas, paged repair context tests | No benchmark establishes performance for millions of files on Anna's hardware |
-| G10 model choice | Five protocol adapters, model/reasoning/endpoint configuration, encrypted key storage, offline/LAN/online policies, protocol and interruption tests; desktop **Test configured models** uses the actual saved roles against a separate known-answer oracle | Live hosted-provider and user-local-model acceptance requires an authorized configured endpoint; no live credentials supplied in this release session |
-| G11 maintenance | Byte-reproducible signed update, default stable feed, offline import, native published 0.1.0 upgrade/rollback gate and retained state | Operational status must be established by the published feed and successful update workflow, not source presence alone |
-| G12 publisher trust | Optional certificate-store Authenticode signing, SHA-256/timestamp and Windows trust checks; pinned Ed25519 update authenticity retained | CA-issued certificate not supplied; do not claim a Windows-trusted publisher signature |
-| G13 real acceptance | Uploaded source archive inspected privately, snapshot/index integrity, representative calculations compared with independent raw OOXML reads; completed historical workbook inspected | Historical workbook and source exports refer to different audit periods; no complete matching-period accepted baseline or live-model full-template run established |
-| G14 formal closure | This original-goal map, component contracts, public workflow receipts and private acceptance records | Full original-goal acceptance cannot be marked closed while the explicit boundaries above remain |
+## Large-source benchmark
 
-## Native deployment gates
+The reproducible `scripts/benchmark_sources.py` harness created **1,000,000 physical CSV files** with **2,000,000 detail records**. The anonymous raw receipt is [source-scale-0.3.0.json](validation/source-scale-0.3.0.json).
 
-`build.yml` runs all automated tests on Linux and Windows. The Windows job builds a self-contained .NET desktop with its private Python runtime, installs the resulting executable, runs the installed WPF-to-engine audit, opens saved XLSX values with an independent oracle and exercises eight native activation/recovery cases.
+| Observation | Result |
+|---|---:|
+| Physical files | 1,000,000 |
+| Distinct repeated-content groups | 16 |
+| Detail records | 2,000,000 |
+| Source payload bytes | 33,875,000 |
+| Corpus generation | 15.576s |
+| Indexing | 44.186s |
+| Catalog verification | 15.108s |
+| Independent raw-file count/sum | 85.291s |
+| Indexing peak RSS | 918.59MiB |
+| Final process peak RSS | 1,218.84MiB |
+| Raw and indexed decimal sums | 170000.00 each |
+| Extraction errors | 0 |
 
-`publish-update.yml` reconstructs the signed update from the exact tested portable bytes and public signature only. It then uses the actual published 0.1.0 private engine to verify/stage the new archive, launches the real Windows recovery component, checks provider configuration, DPAPI credential and original task counters, runs the upgraded desktop audit, rolls back and upgrades again. Only then can it publish the update asset and stable feed. Publisher private keys and customer data never enter CI.
+This is a repeated-content CSV inventory benchmark on the measured Linux host. It does not benchmark one million distinct Excel workbooks, all AI planning, a million-task graph, complete report publication or Anna's own hardware. Distinct file identities and original record multiplicity are retained; cached parsing is not a license to discard legitimate records.
 
-## Private evidence handling
+## Actual master and source evidence
 
-Real source files and the completed reference workbook stay outside the Git repository and release packages. Private source-probe manifests identify selected files and exact original row coordinates; their independent oracle reads raw source package XML without the product's index or role labels. A passing representative probe establishes those particular populations and calculations. It cannot certify all annexures or substitute a different-period total as Anna's accepted baseline.
+The final private master envelope check covers **32 worksheets and 68,643 cells**. It passed with 20 controlled provider requests, a largest request of 36,716 UTF-8 bytes and 808,217 conservative budget units including reserved output capacity, within the configured default budget. These are byte-based reservation units, not measured provider token usage. The envelope check does not claim semantic interpretation by a live model.
 
-The private archive contains 183 inputs: 182 indexed workbooks and one signature-confirmed Office owner artifact. The final index records 778,757 body candidates with no extraction errors. Ambiguous source rows remain explicit. Eight representative probes across four branch folders matched 36,902 physical detail rows, 199 groups and 398 count/sum results against an independent raw-XML reader. These are declared population tests, not a live-model interpretation of the entire master template.
+The supplied private source archive contains 183 physical inputs: 182 workbooks and one signature-confirmed Office owner artifact. The new reader indexed the workbooks with zero extraction errors. Eight representative probes across four branch folders matched 36,902 physical detail records, 199 groups and 398 count/sum comparisons against a separate raw-worksheet-XML reader. Physical row membership, headings and numeric results matched. These are representative population checks, not all annexures.
 
-## Release decision
+Private inspection also found overlapping exports among candidate populations for annexure 11.2. Some populations were identical; another pair overlapped substantially. Annexure 12.2 requires reconciling differently structured sales/return populations for one branch. Blindly combining every candidate would not establish correct totals. The original source documents and private comparisons remain outside the repository.
 
-Installer readiness, functional regressions, representative source acceptance, live-model semantic acceptance and complete professional-audit acceptance are separate decisions. The release handoff must state which gates actually completed and link to their evidence. This document does not convert an unsupported feature into an implemented requirement or authorize an all-green completeness claim.
+## Live model and full professional acceptance
+
+The release includes a configurable live interpretation exercise and a complete actual-master execution path. Real local inference evaluation uses an explicitly configured test-only model and loopback endpoint, without a supplied plan or simulated provider responses. It is not a product default or an endorsement of that model for every audit. Each attempt retains its real outcome; protocol/grammar fixes do not rewrite failed attempts or reset a run's repair budget.
+
+Live connectivity is separate from semantic audit acceptance. A model may reach the endpoint and return valid JSON yet produce unsupported requirements, incorrect scope or incomplete source mappings. Such outcomes remain partial/unresolved. A real-model evaluation receipt must be read alongside the controlled integration tests.
+
+No confirmed accepted baseline for the same company, branches and H1 period was supplied. The older report is useful historical material, but its totals cannot be substituted for an accepted same-period oracle. The new comparator implements the acceptance path; the absence of that independent financial baseline remains an unclosed professional-acceptance milestone.
+
+## Native deployment and update gates
+
+`build.yml` runs the full engine suite on Linux and Windows. Windows packaging builds a self-contained .NET desktop and private Python runtime, verifies launcher/desktop file and product identities, builds the installer, installs it, runs the installed WPF-to-engine audit, checks saved XLSX values against an independent oracle and exercises eight native update/recovery cases.
+
+`publish-update.yml` reconstructs the signed update from the exact published portable bytes and public signature metadata. It tests actual published 0.1.0 and 0.2.0 engines authenticating and staging the new archive, native activation, preserved DPAPI credential/configuration/task counters, upgraded desktop execution, rollback and re-upgrade. Approved audit-memory bytes must survive rollback and re-upgrade. Only after these gates pass can the workflow publish the update asset and activate the stable feed.
+
+`verify-distribution.yml` uses both previous published Windows clients to authenticate the actual public feed, download its actual HTTPS asset and verify the signed manifest and every application byte. These receipts are attached to the release. They are separate from an offline update fixture.
+
+Publisher keys and private client data never enter CI. Ed25519 update authenticity is functional and distinct from Windows Authenticode. The optional Authenticode build path requires a CA-issued signing certificate; no such certificate was supplied for this work.
+
+## Release decision rules
+
+The release can be distributed after its implemented-feature, native deployment and authenticated-delivery gates pass. It must not be described as universal Excel/VBA support, universal future-template interpretation, verified behavior of every future model, or complete independent financial acceptance of all actual branch reports. Those limitations are visible in the application, request matrix and final handoff.
