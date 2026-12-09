@@ -7,7 +7,7 @@ name = "getittaxed"
 version = "0.3.0"
 description = "Template-driven, evidence-accountable audit execution"
 requires-python = ">=3.12"
-dependencies = ["duckdb==1.4.3", "openpyxl==3.1.5", "lxml==6.0.2", "pypdf==6.1.1", "cryptography==46.0.3", "httpx==0.28.1"]
+dependencies = ["duckdb==1.4.3", "openpyxl==3.1.5", "xlrd==2.0.2", "lxml==6.0.2", "pypdf==6.1.1", "cryptography==46.0.3", "httpx==0.28.1"]
 
 [project.scripts]
 getittaxed = "getittaxed.__main__:main"

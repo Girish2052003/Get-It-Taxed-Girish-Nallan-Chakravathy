@@ -142,6 +142,7 @@ public partial class MainWindow
         RunTimeout.Text = settings.NumberText("run_timeout_seconds", "7200");
         MaxToolCalls.Text = settings.NumberText("max_tool_calls", "100");
         MaxRunTokens.Text = settings.NumberText("max_tokens_per_run", "1000000");
+        PlanningPageBytes.Text = settings.NumberText("planning_page_bytes", "11000");
         var updateSettings = settings["updates"];
         ManifestUrl.Text = updateSettings.Text("manifest_url");
         PublisherKey.Text = updateSettings.Text("trusted_public_key");
@@ -175,7 +176,7 @@ public partial class MainWindow
         SaveProfilesButton.Content = saveLabel;
         SaveEmptyProfilesButton.Content = saveLabel;
         SaveRuntimeButton.Content = saveLabel;
-        foreach (var control in new[] { MaxWorkers, TaskTimeout, RunTimeout, MaxToolCalls, MaxRunTokens })
+        foreach (var control in new[] { MaxWorkers, TaskTimeout, RunTimeout, MaxToolCalls, MaxRunTokens, PlanningPageBytes })
         {
             control.IsEnabled = enabled && !TrackedAuditActive && !pendingSwitch;
             control.ToolTip = TrackedAuditActive || pendingSwitch ? "This audit retains its execution limits and consumed budgets when models change." : null;
@@ -553,6 +554,7 @@ public partial class MainWindow
         next["run_timeout_seconds"] = ReadNumber(RunTimeout.Text, "Run timeout", 1, 604800);
         next["max_tool_calls"] = ReadInteger(MaxToolCalls.Text, "Maximum tool calls");
         next["max_tokens_per_run"] = ReadInteger(MaxRunTokens.Text, "Tokens per run");
+        next["planning_page_bytes"] = ReadInteger(PlanningPageBytes.Text, "Evidence page size in bytes");
         var roles = next["roles"] as JsonObject ?? new JsonObject();
         roles["planner"] = ChoiceId(PlannerRole);
         roles["verifier"] = ChoiceId(VerifierRole);

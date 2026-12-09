@@ -150,6 +150,53 @@ class SourceGridTests(unittest.TestCase):
         self.assertEqual((4, "11", "declared_total"),
                          (extra[0]["row"], extra[0]["values"]["Value"], extra[0]["evidence"]["row_role"]))
 
+    def test_formula_backed_footer_with_additional_metadata_is_not_silent_detail(self):
+        book = Workbook()
+        for row in (["Export"], ["Transaction", "Description", "Amount", "Adjustment"],
+                    ["T1", "Total energy", 10, 2], ["T2", "Ordinary entry", 20, 3],
+                    ["Exported: 2026-03-31", "Total :", "=SUM(C3:C4)", "=SUM(D3:D4)"]):
+            book.active.append(row)
+        book.save(self.folder / "footer.xlsx")
+        result = self.index()
+        table = result["tables"][0]
+        rows = list(sources.iter_records(result, table["id"]))
+        self.assertEqual([3, 4, 5], [r["row"] for r in rows])
+        self.assertNotIn("row_role", rows[0]["evidence"])
+        self.assertEqual("ambiguous_summary", rows[-1]["evidence"].get("row_role"))
+        self.assertEqual(1, table["metadata"]["ambiguous_structure_count"])
+        self.assertEqual("Exported: 2026-03-31", rows[-1]["values"]["Transaction"])
+        self.assertEqual("=SUM(C3:C4)", rows[-1]["evidence"]["unavailable_cells"]["C5"])
+        retained = list(sources.iter_structural_records(result, table["id"]))
+        self.assertEqual([5], [r["row"] for r in retained])
+
+    def test_qualified_formula_footer_preserves_unreconciled_numeric_evidence(self):
+        book = Workbook()
+        for row in (["Export"], ["Item", "Quantity", "Amount"], ["A", 2, 10], ["B", 3, 20],
+                    ["Total sale:", 999, "=SUM(C3:C4)"]):
+            book.active.append(row)
+        book.save(self.folder / "qualified.xlsx")
+        result = self.index()
+        table = result["tables"][0]
+        rows = list(sources.iter_records(result, table["id"]))
+        self.assertEqual("ambiguous_summary", rows[-1]["evidence"].get("row_role"))
+        self.assertEqual("999", rows[-1]["values"]["Quantity"])
+        self.assertEqual(3, table["row_count"])
+
+    def test_total_named_transactions_with_partial_or_unrelated_formulas_remain_detail(self):
+        book = Workbook()
+        for row in (["Export"], ["Transaction", "Description", "Amount"],
+                    ["T1", "Total care", 10], ["T2", "Standard", 20],
+                    ["T3", "Total expense", "=SUM(C3:C3)"],
+                    ["T4", "Total expense", "=SUM(10,20)"],
+                    ["T5", "Totalitarian example", "=SUM(C3:C6)"]):
+            book.active.append(row)
+        book.save(self.folder / "transactions.xlsx")
+        result = self.index()
+        table = result["tables"][0]
+        rows = list(sources.iter_records(result, table["id"]))
+        self.assertEqual([3, 4, 5, 6, 7], [r["row"] for r in rows])
+        self.assertTrue(all("row_role" not in r["evidence"] for r in rows))
+
     def test_owner_metadata_has_both_ansi_and_unicode_signature_not_just_name(self):
         display = "Test User"
         padded = display.ljust(54)

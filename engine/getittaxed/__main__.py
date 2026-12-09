@@ -40,10 +40,16 @@ def main(argv=None):
         from .expressions import evaluate, evaluate_independent
         from .config import SettingsStore
         from . import __version__
-        import duckdb, lxml, openpyxl, pypdf, cryptography, httpx
+        import sqlite3, lxml, openpyxl, pypdf, cryptography, httpx
+        from .source_store import BACKEND
+        with sqlite3.connect(":memory:") as database:
+            database.execute("CREATE TABLE exact_text(value TEXT)")
+            database.execute("INSERT INTO exact_text VALUES(?)", ("12345678901234567890.01",))
+            assert database.execute("SELECT value FROM exact_text").fetchone()[0] == "12345678901234567890.01"
         assert str(evaluate("0.1+0.2", {})) == "0.3"
         assert evaluate("0.1+0.2", {}) == evaluate_independent("0.1+0.2", {})
-        print(json.dumps({"ok": True, "version": __version__, "checks": ["dependencies", "exact arithmetic", "independent evaluator"]}))
+        print(json.dumps({"ok": True, "version": __version__, "source_index_backend": BACKEND,
+                          "checks": ["dependencies", "source row-store text preservation", "exact arithmetic", "independent evaluator"]}))
         return 0
     from .service import Application
     app = Application(args.data_dir, lambda message: print(json.dumps(message, default=str), flush=True))

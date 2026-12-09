@@ -5,11 +5,12 @@ from collections import defaultdict
 
 from openpyxl.utils.cell import coordinate_to_tuple, get_column_letter
 
+from .config import DEFAULT_PLANNING_PAGE_BYTES
 from .contracts import PlanError, canonical, fingerprint
 from .requirements import instruction_id
 from .template_references import TemplateReferences
 
-PAGE_BYTES = 11000
+PAGE_BYTES = DEFAULT_PLANNING_PAGE_BYTES
 REQUEST_BYTES = 65536
 
 
@@ -211,7 +212,7 @@ class PlanningDocuments:
 
     def directory(self, name):
         first = self.read(name)
-        if first["pages"] == 1 and wire_size(first) <= PAGE_BYTES // 4:
+        if first["pages"] == 1 and wire_size(first) <= self.limit // 4:
             return first
         return {"document": name, "pages": first["pages"], "inline": False}
 

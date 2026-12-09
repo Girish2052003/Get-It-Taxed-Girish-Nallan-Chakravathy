@@ -11,6 +11,7 @@ from . import workbooks as wb
 
 _NUM = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[Ee][+-]?[0-9]+)?\Z")
 _TOTAL = re.compile(r"(?:grand\s+totals?|sub[ -]?totals?|totals?)\s*[:.]?\Z", re.I)
+_TOTAL_WORD = re.compile(r"(?:^|\W)(?:sub[ -]?)?totals?(?=\W|$)", re.I)
 _SUM_FORMULA = re.compile(r"=(?:SUM|SUBTOTAL|AGGREGATE)\s*\(", re.I)
 
 
@@ -77,6 +78,29 @@ def _preceding_sum(cell, formula, header_row):
                                 for r1, c1, r2, c2 in ranges)
 
 
+def _full_preceding_sum(cell, formula, header_row):
+    """Prove a plain SUM covers the entire preceding body column once.
+
+    This identifies a structural candidate, not an authorized exclusion. A
+    partial range or a literal expression can be a legitimate detail value.
+    """
+    match = re.fullmatch(r"=SUM\s*\(([^()]+)\)", formula, re.I)
+    if not match:
+        return False
+    row, col = wb.coordinates(cell)
+    try:
+        ranges = sorted(wb.bounds(arg.strip().replace("$", "").upper())
+                        for arg in match.group(1).split(","))
+    except ValueError:
+        return False
+    expected = header_row + 1
+    for r1, c1, r2, c2 in ranges:
+        if c1 != col or c2 != col or r1 != expected or r2 >= row:
+            return False
+        expected = r2 + 1
+    return bool(ranges) and expected == row
+
+
 def _row_role(values, extra, header, header_row, preamble, numeric, sums, group, last_summary, report_layout):
     present = {i: v for i, v in enumerate(values) if _present(v)}
     if len(present) >= 2 and values == header:
@@ -103,6 +127,15 @@ def _row_role(values, extra, header, header_row, preamble, numeric, sums, group,
         if merged and not unavailable and not numeric:
             return "section", "Merged total heading with no amount"
         return "ambiguous_summary", "Total label lacks an independently supported summary shape or matching detail sums"
+    if (checked_formulas
+            and any(isinstance(v, str) and _TOTAL_WORD.search(v) for v in present.values())
+            and all(_full_preceding_sum(cell, formula, header_row)
+                    for cell, formula in unavailable.items())):
+        # A report footer may combine total captions, dates, counts and amounts
+        # with different units from the body. Preserve every value and require
+        # a grounded structural decision rather than silently counting it as a
+        # transaction or assuming that every total-labelled row can be removed.
+        return "ambiguous_summary", "Total wording and SUM formulas cover the preceding body; additional labels or values require explicit structural classification"
     if not present and formulas and len(formulas) == len(unavailable):
         return "ambiguous_summary", "Unlabelled formula-only row may be an individual calculated detail or a summary"
     if len(present) == 1 and not unavailable and len(header) > 1:

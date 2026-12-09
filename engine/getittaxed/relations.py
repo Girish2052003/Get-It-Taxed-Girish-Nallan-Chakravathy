@@ -8,8 +8,6 @@ from collections import defaultdict
 from dataclasses import dataclass
 from operator import itemgetter
 
-import duckdb
-
 from . import execution as ev
 from .catalog_proof import catalog_commitment, verify_catalog
 from .contracts import canonical
@@ -33,6 +31,7 @@ from .source_scope import (
     require_interval_coverage,
 )
 from .sources import encoded, iter_records
+from .source_store import read_catalog
 from .workbooks import digest_file
 
 __all__ = [
@@ -155,14 +154,11 @@ def verify_table(table, files, checked):
         "input_integrity",
         "Source table identity differs from its path, hash or ordinal",
     )
-    key = (table["data_path"], table["table_no"])
+    key = (table["data_path"], table.get("index_backend"), table.get("index_member"), table["table_no"])
     if key not in checked:
-        with duckdb.connect(table["data_path"], read_only=True, config={"threads": 1}) as db:
-            records = db.execute(
-                "SELECT details FROM catalog WHERE table_no=?", [table["table_no"]]
-            ).fetchall()
+        records = [details for ordinal, details in read_catalog(table) if ordinal == table["table_no"]]
         demand(len(records) == 1, "input_integrity", "Index catalog lacks the expected table descriptor")
-        checked[key] = json.loads(records[0][0])
+        checked[key] = records[0]
     demand(
         all(table.get(k) == value for k, value in checked[key].items()),
         "input_integrity",

@@ -1,4 +1,4 @@
-"""Content-addressed, local evidence snapshots and a read-only DuckDB row catalog."""
+"""Local evidence snapshots and source-isolated, versioned row catalogs."""
 
 import csv
 import datetime as dt
@@ -15,7 +15,6 @@ import zipfile
 from collections import OrderedDict
 from pathlib import Path
 
-import duckdb
 from lxml import etree as ET
 from openpyxl.styles.numbers import BUILTIN_FORMATS, is_date_format
 from openpyxl.utils.cell import get_column_letter
@@ -23,9 +22,11 @@ from openpyxl.utils.datetime import CALENDAR_MAC_1904, CALENDAR_WINDOWS_1900, fr
 
 from . import workbooks as wb
 from .source_grid import grid_tables as _grid_tables
+from .source_store import ShardWriter, iter_rows
 
-INDEX_VERSION = "v10"
+INDEX_VERSION = "v12"
 FORMATS = {
+    ".xls",
     ".xlsx",
     ".xlsm",
     ".xltx",
@@ -491,6 +492,10 @@ def _text_tables(path, fmt):
 def _tables(path, fmt):
     if fmt in {".csv", ".tsv"}:
         return _csv_tables(path, fmt)
+    if fmt == ".xls":
+        from .source_binary import binary_tables
+
+        return binary_tables(path)
     if fmt in {".xlsx", ".xlsm", ".xltx", ".xltm"}:
         return _xlsx_tables(path, fmt)
     if fmt in {".json", ".jsonl", ".ndjson"}:
@@ -502,50 +507,8 @@ def _tables(path, fmt):
     return _text_tables(path, fmt)
 
 
-def _build_index(snapshot, fmt, target):
-    if target.exists():
-        return
-    with tempfile.TemporaryDirectory(dir=target.parent) as temp:
-        staged = Path(temp) / "rows.duckdb"
-        db = duckdb.connect(str(staged), config={"threads": 1})
-        try:
-            db.execute(
-                "CREATE TABLE records (table_no INTEGER, row_no BIGINT, payload VARCHAR, location VARCHAR)"
-            )
-            db.execute("CREATE TABLE structural AS SELECT * FROM records WHERE FALSE")
-            db.execute("CREATE TABLE catalog (table_no INTEGER, details VARCHAR)")
-            for n, (sheet, columns, meta, records) in enumerate(_tables(snapshot, fmt)):
-                count = 0
-                while chunk := list(itertools.islice(records, 2048)):
-                    body, structural = [], []
-                    for row_no, values, evidence in chunk:
-                        item = (row_no, encoded(values), encoded(evidence))
-                        role = evidence.get("row_role", "detail")
-                        if role != "detail":
-                            structural.append(item)
-                        if role == "detail" or role.startswith("ambiguous_"):
-                            body.append(item)
-                    for relation, batch in (("records", body), ("structural", structural)):
-                        if batch:
-                            numbers, payload, loc = zip(*batch)
-                            db.execute(
-                                f"INSERT INTO {relation} SELECT ?, unnest(?::BIGINT[]), unnest(?::VARCHAR[]), unnest(?::VARCHAR[])",
-                                [n, list(numbers), list(payload), list(loc)],
-                            )
-                    count += len(body)
-                if len(columns) != len(set(columns)):
-                    raise ValueError("Ambiguous column names")
-                info = {
-                    "sheet": sheet,
-                    "columns": columns,
-                    "metadata": meta,
-                    "row_count": count,
-                }
-                db.execute("INSERT INTO catalog VALUES (?,?)", [n, encoded(info)])
-        finally:
-            db.close()
-        if not target.exists():
-            os.replace(staged, target)
+def _build_index(snapshot, fmt, storage, sha):
+    return storage.add(sha, fmt, _tables(snapshot, fmt))
 
 
 def _stat_identity(value):
@@ -632,6 +595,20 @@ def _office_owner_record(name, snapshot):
 
 
 def index_sources(root, cache_dir, emit=None):
+    folder, cache = Path(root).resolve(), Path(cache_dir).resolve()
+    if folder == cache:
+        raise ValueError("Source and cache must be separate directories")
+    if not folder.is_dir():
+        raise ValueError("Source root is not an accessible directory")
+    cache.mkdir(parents=True, exist_ok=True)
+    # Returning inside the context still finalizes every pending descriptor
+    # before the caller can consume the inventory. Failed shard publication
+    # raises instead of returning tables with incomplete commitments.
+    with ShardWriter(cache, INDEX_VERSION) as storage:
+        return _index_sources(folder, cache, storage, emit)
+
+
+def _index_sources(root, cache_dir, storage, emit=None):
     folder = Path(root).resolve()
     cache = Path(cache_dir).resolve()
     cache.mkdir(parents=True, exist_ok=True)
@@ -694,19 +671,15 @@ def index_sources(root, cache_dir, emit=None):
                     key = (sha, fmt)
                     cached = descriptors.get(key)
                     if cached is None:
-                        target = cache / (sha + "-" + fmt[1:] + "-" + INDEX_VERSION + ".duckdb")
-                        _build_index(snapshot, fmt, target)
-                        with duckdb.connect(str(target), read_only=True, config={"threads": 1}) as db:
-                            details = [(n, json.loads(description)) for n, description in db.execute(
-                                "SELECT table_no,details FROM catalog ORDER BY table_no"
-                            ).fetchall()]
-                        cached = (str(target), wb.digest_file(target), details)
+                        cached = storage.find(sha, fmt)
+                        if cached is None:
+                            cached = _build_index(snapshot, fmt, storage, sha)
                         descriptors[key] = cached
                         if len(descriptors) > 256:
                             descriptors.popitem(last=False)
                     else:
                         descriptors.move_to_end(key)
-                    target_path, index_digest, details = cached
+                    details = cached.details
                     for n, description in details:
                         table_id = hashlib.sha256(
                             encoded([rel, sha, n]).encode()
@@ -716,10 +689,9 @@ def index_sources(root, cache_dir, emit=None):
                             "id": table_id,
                             "path": rel,
                             "sha256": sha,
-                            "data_path": target_path,
-                            "index_sha256": index_digest,
                             "table_no": n,
                         }
+                        cached.bind(table)
                         tables.append(table)
                         entry["table_ids"].append(table_id)
                     if not details:
@@ -729,7 +701,9 @@ def index_sources(root, cache_dir, emit=None):
                     elif fmt in {".pdf", ".docx", ".txt"}:
                         entry.update(status="text_only")
             except Exception as exc:
-                entry.update(status="processing_failure", error=str(exc))
+                from .source_binary import UnsupportedBinaryWorkbook
+                entry.update(status="unsupported" if isinstance(exc, UnsupportedBinaryWorkbook) else "processing_failure",
+                             error=str(exc))
             if entry["error"]:
                 errors.append(
                     {
@@ -773,27 +747,18 @@ def _indexed_records(inventory, table_id, relation):
         raise KeyError(f"Unknown source table {table_id}")
     if relation == "structural" and not table.get("metadata", {}).get("structural_counts"):
         return
-    db = duckdb.connect(table["data_path"], read_only=True, config={"threads": 1})
-    try:
-        query = db.execute(
-            f"SELECT row_no,payload,location FROM {relation} WHERE table_no=? ORDER BY row_no",
-            [table["table_no"]],
-        )
-        while batch := query.fetchmany(2048):
-            for row, values, extra in batch:
-                yield {
-                    "row": row,
-                    "values": {**dict.fromkeys(table["columns"]), **json.loads(values)},
-                    "evidence": {
-                        "path": table["path"],
-                        "sheet": table["sheet"],
-                        "row": row,
-                        "sha256": table["sha256"],
-                        **json.loads(extra),
-                    },
-                }
-    finally:
-        db.close()
+    for row, values, extra in iter_rows(table, relation):
+        yield {
+            "row": row,
+            "values": {**dict.fromkeys(table["columns"]), **json.loads(values)},
+            "evidence": {
+                "path": table["path"],
+                "sheet": table["sheet"],
+                "row": row,
+                "sha256": table["sha256"],
+                **json.loads(extra),
+            },
+        }
 
 
 def verify_inventory_integrity(inventory):

@@ -11,7 +11,7 @@ from openpyxl.formula.tokenizer import Tokenizer
 from openpyxl.utils.cell import get_column_letter, range_boundaries
 
 from .calendar_math import parse_period
-from .config import atomic_json
+from .config import atomic_json, planning_page_bytes
 from .contracts import (
     PlanError,
     fingerprint,
@@ -21,7 +21,6 @@ from .contracts import (
     validate_plan,
 )
 from .planning_context import (
-    PAGE_BYTES,
     REQUEST_BYTES,
     PlanningDocuments,
     pack,
@@ -247,7 +246,7 @@ class TemplatePlanner:
             notes = result.get("notes", "")
             if read == current and notes == cursor.get("notes", ""):
                 raise PlanError("Repeated retrieval of the same planning page without a decision.")
-            if wire_size(notes) > PAGE_BYTES // 2:
+            if wire_size(notes) > self.documents.limit // 2:
                 raise PlanError("Retrieval working notes exceed their byte budget.")
             cursor.update(read=read, notes=notes)
             atomic_json(self.state_path, self.state)
@@ -302,7 +301,7 @@ class TemplatePlanner:
         raise PlanError(f"{identity} remains unresolved after {max_attempts} attempts: {state.get('failure', 'unknown failure')}")
 
     def _prepare(self, template, inventory):
-        self.documents = PlanningDocuments(template, inventory)
+        self.documents = PlanningDocuments(template, inventory, planning_page_bytes(getattr(self.gateway, "settings", {})))
         self.evidence = evidence_index(template)
         self.input_identity = [template["sha256"], inventory.get("sha256") or fingerprint(inventory)]
 
@@ -389,9 +388,9 @@ class TemplatePlanner:
             targets.setdefault((req["sheet"], req["target"]), []).append(req)
         lookup = {r["id"]: r for r in manifest["requirements"]}
         self.documents.add("audit-scope", ({"key":k, "value":v} for k,v in scope.items()))
-        scope_context = scope if wire_size(scope) < PAGE_BYTES // 2 else self.documents.directory("audit-scope")
+        scope_context = scope if wire_size(scope) < self.documents.limit // 2 else self.documents.directory("audit-scope")
         grouped = [[self._short_requirement(r) for r in entries] for entries in targets.values()]
-        for i, groups in enumerate(pack(grouped), 1):
+        for i, groups in enumerate(pack(grouped, self.documents.limit), 1):
             compact = [entry for group in groups for entry in group]
             assigned = [lookup[entry["id"]] for entry in compact]
             pages = {r["sheet"] for r in compact}
@@ -498,7 +497,7 @@ class TemplatePlanner:
         # Retain exact citations as individually readable pages even when a
         # single target has more references than a provider response can echo.
         self.documents.add("requirement:" + req["id"], [{k:v for k,v in req.items() if k != "refs"}, *req["refs"]])
-        if wire_size(short) > PAGE_BYTES // 2 or any(wire_size(r) >= 1200 for r in req["refs"]):
+        if wire_size(short) > self.documents.limit // 2 or any(wire_size(r) >= 1200 for r in req["refs"]):
             short = {k:req[k] for k in ("id", "sheet", "target", "metric")}
             short.update(document="requirement:" + req["id"], reference_count=len(req["refs"]))
         return short
@@ -519,11 +518,11 @@ class TemplatePlanner:
         records = []
         for ident, (category, reason) in defects.items():
             entry = {"id":ident, "defect":reason, "task":"task:" + ident}
-            if wire_size(entry) > PAGE_BYTES // 2:
+            if wire_size(entry) > self.documents.limit // 2:
                 self.documents.add("defect:" + ident, [reason])
                 entry.update(defect=category, details="defect:" + ident)
             records.append(entry)
-        for n, batch in enumerate(pack(records), 1):
+        for n, batch in enumerate(pack(records, self.documents.limit), 1):
             bad = {x["id"] for x in batch}
             def repaired(proposal, bad=bad, tasks=tasks):
                 clone = {ident: copy.deepcopy(t) for ident, t in tasks.items()}

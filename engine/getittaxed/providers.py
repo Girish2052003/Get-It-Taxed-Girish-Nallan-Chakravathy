@@ -11,6 +11,7 @@ import httpx
 
 from .config import ConfigurationError, check_endpoint
 from .json_adapter import extract_response, render_request, validate_adapter
+from .prompt_encoding import prompt_json, prompt_schema
 
 
 class ProviderError(RuntimeError):
@@ -222,9 +223,9 @@ class ProviderGateway:
         if self.credentials and "api_key" not in profile:
             profile["api_key"] = self.credentials.get(profile.get("id", ""))
         wire_schema = _portable_schema(schema)
-        system = system + "\nReturn only a JSON value conforming to this schema:\n" + json.dumps(wire_schema)
+        system = system + "\nReturn only a JSON value conforming to this schema:\n" + prompt_json(prompt_schema(wire_schema))
         if not isinstance(user, str):
-            user = json.dumps(user, ensure_ascii=False, default=str)
+            user = prompt_json(user)
         limit = int(profile.get("max_output_tokens", 8192))
         messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
         strict = profile.get("capabilities", {}).get("structured_output", False)

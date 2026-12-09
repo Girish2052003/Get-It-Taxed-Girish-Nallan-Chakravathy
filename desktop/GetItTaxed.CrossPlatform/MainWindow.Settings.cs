@@ -40,6 +40,7 @@ public sealed partial class MainWindow
     private readonly CheckBox allowRemote = Check("Authorize this application to send audit instructions and evidence to my configured remote AI endpoints");
     private readonly CheckBox automaticWorkers = Check("Choose recommended workers automatically for each new audit", true);
     private readonly TextBox maxWorkers = Input("4"), taskTimeout = Input("120"), runTimeout = Input("7200"), maxCalls = Input("100"), maxRunTokens = Input("1000000");
+    private readonly TextBox planningPageBytes = Input("11000");
     private readonly TextBlock hardwareSummary = Hint("Measure hardware to see available resources and conservative worker guidance.");
     private readonly TextBox hardwareDetails = Readout();
     private JsonObject? hardwareRecommendation;
@@ -132,6 +133,7 @@ public sealed partial class MainWindow
         maxWorkers.Text = value.NumberText("max_workers", "4"); automaticWorkers.IsChecked = value.Text("worker_selection", "manual") == "automatic";
         taskTimeout.Text = value.NumberText("task_timeout_seconds", "120"); runTimeout.Text = value.NumberText("run_timeout_seconds", "7200");
         maxCalls.Text = value.NumberText("max_tool_calls", "100"); maxRunTokens.Text = value.NumberText("max_tokens_per_run", "1000000");
+        planningPageBytes.Text = value.NumberText("planning_page_bytes", "11000");
         autoCatalogue.IsChecked = value["model_discovery"]?["auto_refresh"]?.GetValue<bool>() ?? true;
         autoCapabilities.IsChecked = value["model_discovery"]?["auto_capabilities"]?.GetValue<bool>() ?? true;
         catalogueMinutes.Text = value["model_discovery"].NumberText("refresh_minutes", "60");
@@ -232,6 +234,7 @@ public sealed partial class MainWindow
         next["worker_selection"] = automaticWorkers.IsChecked is true ? "automatic" : "manual"; next["max_workers"] = Integer(maxWorkers, "Concurrent workers");
         next["task_timeout_seconds"] = Number(taskTimeout, "Task deadline", 1); next["run_timeout_seconds"] = Number(runTimeout, "Audit deadline", 1);
         next["max_tool_calls"] = Integer(maxCalls, "Maximum model calls"); next["max_tokens_per_run"] = Integer(maxRunTokens, "Audit token budget");
+        next["planning_page_bytes"] = Integer(planningPageBytes, "Evidence page size in bytes");
         next["model_discovery"] = new JsonObject { ["auto_refresh"] = autoCatalogue.IsChecked is true, ["auto_capabilities"] = autoCapabilities.IsChecked is true,
             ["refresh_minutes"] = Integer(catalogueMinutes, "Catalogue refresh interval") };
         next["roles"] = new JsonObject { ["planner"] = RoleId(plannerRole), ["verifier"] = RoleId(verifierRole), ["repair"] = RoleId(repairRole) };
@@ -414,6 +417,8 @@ public sealed partial class MainWindow
         var execution = Section(page, "Execution budgets"); execution.Children.Add(automaticWorkers);
         Field(execution, "Manual concurrent workers", maxWorkers); Field(execution, "Task deadline (seconds)", taskTimeout); Field(execution, "Whole-audit deadline (seconds)", runTimeout);
         Field(execution, "Maximum model/tool requests per audit", maxCalls); Field(execution, "Reserved token budget per audit", maxRunTokens);
+        Field(execution, "Evidence per model request (page bytes)", planningPageBytes);
+        execution.Children.Add(Hint("Smaller evidence pages reduce request load and need more model calls. Choose 2,048–22,000 bytes per page; instructions and other context also add to each request. Set this before starting a new audit; model switches retain the current audit's page layout."));
         Action(Row(execution), "Save providers and execution settings", SaveSettingsAsync, () => ready && !savingSettings && !localJobRunning && !discoveryBusy);
         var hardware = Section(page, "Available hardware"); hardware.Children.Add(hardwareSummary); var buttons = Row(hardware);
         Action(buttons, "Measure available resources", RefreshHardwareAsync);

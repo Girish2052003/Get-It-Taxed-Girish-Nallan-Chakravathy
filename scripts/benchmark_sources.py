@@ -101,7 +101,7 @@ def benchmark(workspace, file_count, groups, rows_per_file, reuse=False, progres
     del seen
     multiplicities, descriptors = Counter(), {}
     for table in inventory["tables"]:
-        key = (table["data_path"], table["table_no"])
+        key = (table["data_path"], table.get("index_backend"), table.get("index_member"), table["table_no"])
         multiplicities[key] += 1
         descriptors[key] = table
     indexed_rows, indexed_total = 0, decimal.Decimal(0)

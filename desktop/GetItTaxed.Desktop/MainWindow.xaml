@@ -390,8 +390,12 @@
                                         <TextBox x:Name="MaxRunTokens" AutomationProperties.Name="Maximum tokens per run" />
                                         <TextBlock Text="Run timeout (seconds)" Style="{StaticResource FieldLabel}" />
                                         <TextBox x:Name="RunTimeout" AutomationProperties.Name="Run timeout in seconds" />
+                                        <TextBlock Text="Evidence per model request (page bytes)" Style="{StaticResource FieldLabel}" />
+                                        <TextBox x:Name="PlanningPageBytes" AutomationProperties.Name="Evidence page size in bytes" />
                                     </StackPanel>
                                 </Grid>
+                                <TextBlock Text="Smaller evidence pages reduce request load and need more model calls. Choose 2,048–22,000 bytes per page; instructions and other context also add to each request. Set this before starting a new audit; model switches retain the current audit's page layout."
+                                           Style="{StaticResource Hint}" Margin="0,10,0,0" />
                                 <Button x:Name="SaveRuntimeButton" Content="_Save settings" Style="{StaticResource PrimaryButton}"
                                         Click="SaveSettings_Click" HorizontalAlignment="Left" Margin="0,17,0,0" />
                             </StackPanel>

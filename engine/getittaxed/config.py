@@ -15,6 +15,7 @@ from urllib.parse import urlparse
 
 PROTOCOLS = {"openai_chat", "openai_responses", "anthropic", "gemini", "ollama", "json_http"}
 STABLE_UPDATE_FEED = "https://raw.githubusercontent.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/main/updates/stable.json"
+DEFAULT_PLANNING_PAGE_BYTES = 11000
 DEFAULTS = {
     "version": 1, "network_mode": "offline", "allow_remote_ai": False,
     "max_workers": max(1, min(4, os.cpu_count() or 1)),
@@ -23,6 +24,7 @@ DEFAULTS = {
     "worker_selection": "manual",
     "task_timeout_seconds": 120, "run_timeout_seconds": 7200,
     "max_tool_calls": 100, "max_tokens_per_run": 1000000,
+    "planning_page_bytes": DEFAULT_PLANNING_PAGE_BYTES,
     "profiles": [], "roles": {},
     "model_discovery": {"auto_refresh": True, "auto_capabilities": True, "refresh_minutes": 60},
     "updates": {"manifest_url": STABLE_UPDATE_FEED, "trusted_public_key": "", "auto_check": False, "auto_download": False},
@@ -31,6 +33,14 @@ DEFAULTS = {
 
 class ConfigurationError(ValueError):
     pass
+
+
+def planning_page_bytes(settings):
+    """A captured evidence-page resource limit, not a model token estimate."""
+    value = settings.get("planning_page_bytes", DEFAULT_PLANNING_PAGE_BYTES)
+    if type(value) is not int or not 2048 <= value <= 22000:
+        raise ConfigurationError("Evidence page size must be a whole number between 2048 and 22000 bytes.")
+    return value
 
 
 def _replace_with_retry(source, destination, *, seconds=1.0):
@@ -239,6 +249,7 @@ class SettingsStore:
             value = settings[field]
             if isinstance(value, bool) or not isinstance(value, int) or value < 1:
                 raise ConfigurationError(f"{field} must be a positive whole number.")
+        settings["planning_page_bytes"] = planning_page_bytes(settings)
         for field in ("task_timeout_seconds", "run_timeout_seconds"):
             value = settings[field]
             if isinstance(value, bool) or not isinstance(value, (float, int)) or not 1 <= value <= 604800:

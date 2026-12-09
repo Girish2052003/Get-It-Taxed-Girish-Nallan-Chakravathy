@@ -134,7 +134,7 @@ Use the opt-in diagnostics export when reporting a software problem. It excludes
 
 ## Supported boundaries in this release
 
-Structured sources include XLSX/XLSM/XLTX/XLTM, CSV/TSV, streamed JSON arrays, JSONL, ODS and SpreadsheetML XML. TXT, DOCX and text-based PDFs have limited readers. Scanned documents, legacy binary XLS, protected workbooks and proprietary formats need additional readers and are reported accordingly.
+Structured sources include XLSX/XLSM/XLTX/XLTM, read-only Excel 97-2003 BIFF8 XLS constants, CSV/TSV, streamed JSON arrays, JSONL, ODS and SpreadsheetML XML. Binary XLS formula caches remain unavailable and macros do not execute. TXT, DOCX and text-based PDFs have limited readers. Scanned documents, older BIFF versions, protected workbooks and proprietary formats need additional readers and are reported accordingly.
 
 The safe expression engine implements exact arithmetic, comparisons, lazy conditionals, supported aggregate/range, lookup, criteria and date functions. Calendar calculations respect calendar months, leap years and explicit expiry-month interpretation. The expanded engine recognizes 102 function names in documented forms, named ranges/constants, structured table references and shared formulas. See `docs/specs/excel-compatibility-v3.md`. Unsupported formulas, external links, VBA, data-model calculations and ambiguous dependencies remain explicit issues; their old cached values are not accepted as a fresh audit calculation.
 

@@ -36,6 +36,8 @@ Credentials are input-only and saved through the native secure store, not return
 
 `SettingsStore.save(data, *, validate_only=False)` normalizes and validates a candidate without credential/filesystem writes when `validate_only=True`. A fresh interactive store opts into automatic workers; legacy/programmatic manual settings retain their choice. Automatic measurement applies when a new run commits its execution settings, not during resume or an active model switch.
 
+`planning_page_bytes:11000` is a captured whole-number resource setting in the range 2,048–22,000 bytes. It sizes lossless evidence pages for planning and repair; a complete request also contains instructions and other context. Both desktop Runtime settings pages read and write it. Smaller values require more retrieval calls. An absent value in a retained run means the original 11,000-byte layout, and model-routing revisions preserve that layout, accepted checkpoints and spent budgets. Users can select a different value for a new audit. The setting is not a token estimate or an automatic model capability claim.
+
 ## Provider availability and Chat completion limits
 
 `ProviderUnavailable` represents a transport, endpoint or configuration condition in which no usable semantic proposal arrived. Planning checkpoints preserve the in-flight attempt and any already checked proposal; resume continues that phase. Every actual outbound request still reserves from the durable call/token budget. Invalid model JSON, an invalid schema, an incorrect interpretation or failed evidence verification are semantic failures, distinct from provider unavailability.

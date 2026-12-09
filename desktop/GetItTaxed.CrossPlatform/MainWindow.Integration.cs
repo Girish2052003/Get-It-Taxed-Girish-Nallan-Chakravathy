@@ -32,6 +32,7 @@ public sealed partial class MainWindow
             networkMode.SelectedItem = "offline"; allowRemote.IsChecked = false;
             automaticWorkers.IsChecked = false; maxWorkers.Text = "2"; taskTimeout.Text = "90"; runTimeout.Text = "600";
             maxCalls.Text = "30"; maxRunTokens.Text = "200000";
+            planningPageBytes.Text = "4096";
             extraFields.Load(new JsonObject { ["top_p"] = 0.8, ["options"] = new JsonObject { ["repeat_penalty"] = 1.1, ["enabled"] = true }, ["stop"] = new JsonArray("END", "STOP") });
             foreach (var selector in new[] { plannerRole, verifierRole, repairRole })
                 selector.SelectedItem = selector.ItemsSource!.Cast<RoleItem>().Single(item => item.Id == profileId);
@@ -41,8 +42,10 @@ public sealed partial class MainWindow
             Require(profile.Text("token_limit_parameter") == "max_tokens" && profile.Number("max_output_tokens") == 1536 &&
                 profile.Number("timeout_seconds") == 17 && profile.Text("model") == "synthetic-uncontacted-model" &&
                 profile["extra_body"]?["options"]?.Flag("enabled") == true && profile["extra_body"]?["stop"] is JsonArray { Count: 2 } &&
-                persisted.Number("max_workers") == 2 && persisted["roles"].Text("repair") == profileId && !persisted.Flag("allow_remote_ai"), "Provider form values did not survive the actual settings-file round trip.");
+                persisted.Number("max_workers") == 2 && persisted.Number("planning_page_bytes") == 4096 && Text(planningPageBytes) == "4096" &&
+                persisted["roles"].Text("repair") == profileId && !persisted.Flag("allow_remote_ai"), "Provider form values did not survive the actual settings-file round trip.");
             evidence["provider_settings_file_round_trip"] = true;
+            evidence["evidence_page_control_round_trip"] = true;
 
             // Both buttons write complete settings objects. The second must
             // explicitly reject overlap rather than overwrite the first save.
@@ -70,6 +73,7 @@ public sealed partial class MainWindow
             Require(profileKey.Text == "synthetic-unsaved-credential" && profileName.Text == "Unsaved draft is retained", "Secure-storage status erased a provider draft.");
             profileKey.Text = ""; evidence["credential_status_preserves_draft"] = true;
             await RequestAsync("settings.save", new JsonObject { ["settings"] = original.DeepClone() }); LoadSettings(original);
+            Require(Text(planningPageBytes) == original.NumberText("planning_page_bytes", "11000"), "Evidence page size did not reload the saved audit configuration.");
 
             await NavigateAsync("Runtime");
             await InvokeBindingAsync("Use recommended worker count");
