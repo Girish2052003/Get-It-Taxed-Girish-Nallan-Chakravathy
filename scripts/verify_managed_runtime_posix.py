@@ -283,6 +283,7 @@ def verify(data_dir, evidence, timeout_seconds=1800, model_file=None):
             "archive_sha256", "archive_url", "release_tag", "publisher_checksum_supplied",
             "architecture", "platform", "architecture_validation", "preparation")}
         receipt["runtime"]["retained_files"] = len(runtime["files"])
+        receipt["runtime"]["release_lookup"] = runtime.get("release_lookup")
         checked("Official native archive downloaded, publisher SHA-256 verified and complete extracted population admitted")
         model_path = Path(model_file).resolve() if model_file is not None else data_dir / TEST_MODEL["filename"]
         receipt["model_weights_downloaded"] = model_file is None

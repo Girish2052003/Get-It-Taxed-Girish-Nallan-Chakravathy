@@ -1,0 +1,47 @@
+name: Diagnose native Windows model lifecycle
+on:
+  workflow_dispatch:
+  push:
+    branches: [diagnostics/managed-model]
+permissions:
+  contents: read
+concurrency:
+  group: native-model-diagnostics-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  model:
+    name: Actual native model (${{ matrix.architecture }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: x64
+            runner: windows-2022
+          - architecture: arm64
+            runner: windows-11-arm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: 3.12.10
+          architecture: ${{ matrix.architecture }}
+      - name: Install exact engine dependencies
+        run: python -m pip install -r engine/requirements.txt
+      - name: Check actual Windows process measurement
+        run: python -m unittest engine.tests.test_managed_runtime_windows_gate engine.tests.test_architecture -v
+        env:
+          PYTHONPATH: engine
+      - name: Exercise official native model and retained process evidence
+        shell: pwsh
+        run: |
+          python scripts/verify_managed_runtime.py --data-dir artifacts/managed-runtime-check --evidence artifacts/managed-runtime-validation.json
+          if ($LASTEXITCODE -ne 0) { throw 'Actual native model lifecycle did not pass.' }
+      - name: Preserve the actual outcome
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Native-model-diagnostic-${{ matrix.architecture }}
+          path: artifacts/managed-runtime-validation.json
+          if-no-files-found: warn

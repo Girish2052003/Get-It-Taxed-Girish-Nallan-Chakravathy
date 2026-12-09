@@ -54,17 +54,36 @@ jobs:
           with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
               f.write('version=' + version + '\n')
           PY
-      - name: Download all tested immutable native releases
+      - name: Download the exact source-bound native candidate
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ steps.release.outputs.version }}
         run: |
+          gh release download "v$VERSION" --pattern BUILD-RECEIPT.txt --pattern SHA256SUMS.txt --dir tested
           for system in Windows Linux macOS; do
             for architecture in x64 arm64; do
               gh release download "v$VERSION" --pattern "GetItTaxed-$VERSION-$system-$architecture.zip" --dir tested
             done
           done
+          python - <<'PY'
+          import hashlib, os, re, subprocess
+          from pathlib import Path
+          receipt = Path('tested/BUILD-RECEIPT.txt').read_text().splitlines()
+          commits = [line.removeprefix('Source commit: ') for line in receipt if line.startswith('Source commit: ')]
+          assert len(commits) == 1 and re.fullmatch(r'[0-9a-f]{40}', commits[0]), 'Candidate lacks one exact source commit.'
+          assert 'Version: ' + os.environ['VERSION'] in receipt, 'Candidate build version differs from publisher metadata.'
+          subprocess.run(['git', 'fetch', '--depth=1', 'origin', commits[0]], check=True)
+          subprocess.run(['git', 'diff', '--exit-code', commits[0], 'HEAD', '--', '.', ':!publisher', ':!updates'], check=True)
+          hashes = {}
+          for line in Path('tested/SHA256SUMS.txt').read_text().splitlines():
+              digest, name = line.split('  ', 1)
+              assert name not in hashes and re.fullmatch(r'[0-9a-f]{64}', digest), 'Invalid candidate hash list.'
+              hashes[name] = digest
+          for path in Path('tested').glob('GetItTaxed-*.zip'):
+              with path.open('rb') as stream:
+                  assert hashlib.file_digest(stream, 'sha256').hexdigest() == hashes[path.name], 'Candidate portable differs from its native build receipt.'
+          PY
       - name: Reconstruct and verify all six signed updates
         env:
           VERSION: ${{ steps.release.outputs.version }}
@@ -256,6 +275,21 @@ jobs:
               gh release upload "v$VERSION" "tested/$evidence"
             fi
           done
+      - name: Publish the authenticated and upgrade-tested draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          gh release edit "v$VERSION" --draft=false --prerelease=false --latest
+          gh release view "v$VERSION" --json isDraft,isPrerelease,tagName > tested/published-release.json
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          release = json.loads(Path('tested/published-release.json').read_text())
+          assert release['isDraft'] is False and release['isPrerelease'] is False
+          assert release['tagName'] == 'v' + os.environ['VERSION']
+          PY
       - name: Activate feed after published asset verification
         env:
           VERSION: ${{ needs.prepare.outputs.version }}

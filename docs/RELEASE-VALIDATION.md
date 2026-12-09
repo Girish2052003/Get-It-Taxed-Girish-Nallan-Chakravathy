@@ -4,6 +4,8 @@ The original requirements remain the authority. This candidate adds persistent l
 
 **Version 0.3.0 is not yet published; 0.2.0 remains the published release. The six-platform native and revised universal-installer gates remain open.** Release publication must attach `BUILD-RECEIPT.txt` identifying the exact source commit and successful workflow, and `SHA256SUMS.txt` identifying installer/portable bytes. Signed-update and online-delivery receipts establish actual distribution separately. The [request matrix](USER-REQUESTS-0.3.0.md) maps the previous gaps and subsequent user requests to implementation and explicit boundaries.
 
+The build workflow stages a draft after native and universal installation gates. Public release publication additionally requires actual 0.1.0/0.2.0 upgrade, rollback and re-upgrade tests against the signed candidate plus inspection by all six current native clients. The publisher checks the candidate's build hashes and source tree before reconstruction. The stable feed activates only after the draft becomes public. This ordering keeps a failed historical upgrade from first becoming visible after an immutable public release.
+
 ## Functional verification
 
 | Area | Functional code and independent check |

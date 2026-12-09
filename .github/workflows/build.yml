@@ -80,10 +80,12 @@ jobs:
         path: artifacts/managed-runtime-validation.json
         if-no-files-found: warn
     - name: Build, install, and test deployment
+      id: native-build
       if: ${{ !cancelled() && steps.dependencies.outcome == 'success' && steps.installer-choices.outcome == 'success' }}
       shell: pwsh
       run: ./packaging/build.ps1 -Architecture ${{ matrix.architecture }}
     - name: Save tested deployment
+      if: ${{ !cancelled() && steps.native-build.outcome == 'success' }}
       uses: actions/upload-artifact@v4
       with:
         name: GetItTaxed-Windows-${{ matrix.architecture }}
@@ -194,6 +196,7 @@ jobs:
         path: artifacts/managed-runtime-validation.json
         if-no-files-found: warn
     - name: Build, install, open native desktop and verify private-engine reports
+      id: native-build
       if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
       shell: bash
       run: |
@@ -203,6 +206,7 @@ jobs:
           python packaging/build-posix.py --platform '${{ matrix.platform }}' --output artifacts
         fi
     - name: Save tested native packages
+      if: ${{ !cancelled() && steps.native-build.outcome == 'success' }}
       uses: actions/upload-artifact@v4
       with:
         name: GetItTaxed-${{ matrix.platform }}
@@ -281,7 +285,7 @@ jobs:
             cp "native-evidence/POSIX-validation-evidence-$platform/$evidence.json" "release-files/$evidence-$platform.json"
           done
         done
-    - name: Publish the tested version once
+    - name: Stage the tested version as a source-bound draft
       env:
         GH_TOKEN: ${{ github.token }}
         GH_REPO: ${{ github.repository }}
@@ -290,8 +294,22 @@ jobs:
       run: |
         version=$(PYTHONPATH=engine python -c 'from getittaxed import __version__; print(__version__)')
         tag="v$version"
-        if gh release view "$tag" >/dev/null 2>&1; then
-          echo "Release $tag already exists; published binaries are immutable."
+        if gh release view "$tag" --json isDraft,targetCommitish > existing-release.json 2>/dev/null; then
+          if python -c 'import json,sys; sys.exit(0 if json.load(open("existing-release.json"))["isDraft"] else 1)'; then
+            gh release download "$tag" --pattern BUILD-RECEIPT.txt --dir existing-draft
+            python - <<'PY'
+        import json, os
+        from pathlib import Path
+        release = json.loads(Path('existing-release.json').read_text())
+        receipt = Path('existing-draft/BUILD-RECEIPT.txt').read_text().splitlines()
+        commit = os.environ['RELEASE_COMMIT']
+        assert release['targetCommitish'] == commit, 'Existing draft belongs to another source commit; do not silently reuse stale bytes.'
+        assert 'Source commit: ' + commit in receipt, 'Existing draft build receipt does not match this source.'
+        print('Retaining the exact existing draft for this source commit; authenticated upgrade gates still control publication.')
+        PY
+          else
+            echo "Release $tag already exists; published binaries are immutable."
+          fi
           exit 0
         fi
         cp docs/FIRST-START.md release-files/FIRST-START.md
@@ -315,10 +333,11 @@ jobs:
         from pathlib import Path
         assets = sorted(str(p) for p in Path('.').iterdir() if p.is_file() and (p.name.startswith('GetItTaxed-') or p.suffix == '.json' or p.name in {'FIRST-START.md', 'RELEASE-VALIDATION.md', 'SHA256SUMS.txt', 'BUILD-RECEIPT.txt'}))
         version = next(line.split(': ', 1)[1] for line in Path('BUILD-RECEIPT.txt').read_text().splitlines() if line.startswith('Version: '))
-        subprocess.run(['gh', 'release', 'create', 'v' + version, '--target', os.environ['RELEASE_COMMIT'], '--title', 'Get It Taxed ' + version, '--notes-file', '../docs/RELEASE-NOTES.md', *assets], check=True)
+        subprocess.run(['gh', 'release', 'create', 'v' + version, '--draft', '--target', os.environ['RELEASE_COMMIT'], '--title', 'Get It Taxed ' + version, '--notes-file', '../docs/RELEASE-NOTES.md', *assets], check=True)
         PY
   universal-build:
     name: Assemble universal installer
+    if: ${{ !cancelled() }}
     needs:
     - windows
     runs-on: windows-2022
@@ -407,6 +426,7 @@ jobs:
         if-no-files-found: warn
   universal-posix-build:
     name: Assemble universal ${{ matrix.label }} installers
+    if: ${{ !cancelled() }}
     needs:
     - posix
     runs-on: ${{ matrix.runner }}
@@ -545,5 +565,8 @@ jobs:
     branches:
     - main
     - build/**
+    paths-ignore:
+    - publisher/**
+    - updates/**
   pull_request: null
   workflow_dispatch: null

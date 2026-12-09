@@ -155,6 +155,7 @@ def verify(data_dir, evidence, timeout_seconds=1800, model_file=None):
             "archive_sha256", "archive_url", "release_tag", "publisher_checksum_supplied",
             "architecture", "platform", "architecture_validation", "preparation")}
         receipt["runtime"]["retained_files"] = len(runtime["files"])
+        receipt["runtime"]["release_lookup"] = runtime.get("release_lookup")
         checked("Official archive downloaded, publisher SHA-256 verified and native executable population admitted")
         model_path = Path(model_file).resolve() if model_file is not None else data_dir / TEST_MODEL["filename"]
         receipt["model_weights_downloaded"] = model_file is None
@@ -222,19 +223,32 @@ def verify(data_dir, evidence, timeout_seconds=1800, model_file=None):
         for child in descendant_processes(manager.process.pid):
             process = ObservedProcess(child["pid"], allow_cleanup_termination=True)
             admitted = False
+            child_observation = {"direct_server_child": child["parent_pid"] == manager.process.pid,
+                                 "admitted": False}
+            receipt.setdefault("child_process_observations", []).append(child_observation)
             try:
                 if process.created < server_handles[-1].created:
                     raise AssertionError("A child observation predates the owned server; PID reuse cannot prove runner identity.")
                 executable = process.image_path()
+                child_observation["image_name"] = executable.name
+                child_observation["inside_admitted_runtime"] = executable.is_relative_to(runtime_root)
+                windows_directory = Path(os.environ.get("SystemRoot", r"C:\Windows")).resolve()
+                if executable.is_relative_to(windows_directory):
+                    # Diagnostic classification only. An OS-looking filename
+                    # does not authenticate or admit this process.
+                    child_observation["windows_relative_path"] = executable.relative_to(windows_directory).as_posix()
+                measurement = process.measure(executable, observed)
+                child_observation["process"] = measurement
                 if not executable.is_relative_to(runtime_root):
                     raise AssertionError("The managed server spawned an unadmitted inference executable.")
                 relative = executable.relative_to(runtime_root).as_posix()
+                child_observation["runtime_relative_path"] = relative
                 record = files.get(relative.casefold())
-                measurement = process.measure(executable, observed)
                 if not record or measurement["executable_sha256"] != record["sha256"] or measurement["emulated"] is not False or measurement["process_arch"] != architecture:
                     raise AssertionError("The observed inference runner is not the authenticated native executable.")
                 runner_handles.append(process)
                 admitted = True
+                child_observation["admitted"] = True
                 runner_records.append({"executable": relative, **measurement})
             finally:
                 if not admitted:
@@ -289,6 +303,13 @@ def verify(data_dir, evidence, timeout_seconds=1800, model_file=None):
             except Exception as exc:
                 receipt.update(passed=False, cleanup_error=str(exc))
         try:
+            # taskkill can return before every terminating child has signalled
+            # its retained process handle. Observe the same bounded exit window
+            # on failed gates before diagnosing an orphan or emergency cleanup.
+            try:
+                require_exited([*server_handles, *runner_handles], "An observed runtime process during cleanup")
+            except AssertionError as exc:
+                receipt.update(passed=False, cleanup_error=str(exc))
             receipt["owned_servers_exited"] = all(process.poll() is not None for process in owned_servers)
             receipt["owned_runners_exited"] = all(not process.alive() for process in runner_handles)
             if not receipt["owned_servers_exited"] or not receipt["owned_runners_exited"]:

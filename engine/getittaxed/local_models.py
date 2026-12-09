@@ -10,6 +10,7 @@ import copy
 import hashlib
 import ipaddress
 import json
+import math
 import os
 import platform
 import re
@@ -25,6 +26,7 @@ import time
 import uuid
 import zipfile
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path, PurePosixPath
 from urllib.parse import urljoin, urlparse
 
@@ -41,6 +43,57 @@ class LocalModelError(RuntimeError):
 
 class ProvisioningCancelled(LocalModelError):
     pass
+
+
+_OFFICIAL_RELEASE_URL = "https://api.github.com/repos/ollama/ollama/releases/latest"
+_CATALOG_BYTES = 4 * 1024**2
+_CATALOG_ATTEMPTS = 3
+_CATALOG_SECONDS = 90
+
+
+def _catalog_retry_delay(status, headers, body, attempt):
+    """Honor GitHub's retry directives; an unknown long wait is not shortened.
+
+    https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api
+    Only idempotent public metadata reads use this policy, never model requests.
+    """
+    message = ""
+    if status == 403:
+        try:
+            value = json.loads(body)
+            message = str(value.get("message", ""))[:2000].casefold() if isinstance(value, dict) else ""
+        except (ValueError, UnicodeError):
+            pass
+    rate_limited = status == 429 or status == 403 and (
+        headers.get("x-ratelimit-remaining") == "0" or "retry-after" in headers or "rate limit" in message)
+    if status not in {408, 500, 502, 503, 504} and not rate_limited:
+        return None
+    minimums = []
+    if "retry-after" in headers:
+        raw = headers["retry-after"]
+        try:
+            if len(raw) > 100:
+                return None
+            if re.fullmatch(r"\d+(?:\.\d+)?", raw):
+                delay = float(raw)
+            else:
+                retry_time = parsedate_to_datetime(raw)
+                if retry_time.tzinfo is None:
+                    return None
+                delay = retry_time.timestamp() - time.time()
+            if not math.isfinite(delay):
+                return None
+            minimums.append(max(0, math.ceil(delay)))
+        except (ValueError, TypeError, OverflowError):
+            return None
+    if headers.get("x-ratelimit-remaining") == "0":
+        raw = headers.get("x-ratelimit-reset", "")
+        if not re.fullmatch(r"\d{1,20}", raw):
+            return None
+        minimums.append(max(0, math.ceil(int(raw) - time.time())))
+    if rate_limited and not minimums:
+        minimums.append(60 * 2 ** (attempt - 1))
+    return max(2 ** (attempt - 1), *minimums) if minimums else 2 ** (attempt - 1)
 
 
 def _now():
@@ -563,21 +616,96 @@ class LocalModelManager:
             version = platform.mac_ver()[0]
             if not version or not version.split(".")[0].isdigit() or int(version.split(".")[0]) < 14:
                 raise LocalModelError("The current official macOS Ollama runtime requires macOS 14 or newer. Import a verified compatible standalone version or configure another local endpoint.")
-        url = "https://api.github.com/repos/ollama/ollama/releases/latest"
-        check_endpoint(url, self.settings_getter(), ai=False)
-        with httpx.Client(timeout=30, trust_env=False, follow_redirects=False) as client:
-            response = client.get(url, headers={"Accept": "application/vnd.github+json", "User-Agent": "GetItTaxed-local-models"})
-            if response.status_code != 200 or len(response.content) > 4 * 1024**2:
-                raise LocalModelError("The official runtime release could not be checked. Import a verified runtime archive instead.")
-            release = response.json()
+        release, lookup = self._official_catalog()
         asset = _official_runtime_asset(release, host)
         result = self._download_runtime(asset)
         with self.lock:
             self.state["runtime"].update(origin="official Ollama release", archive_url=asset["url"],
-                                         release_tag=str(release.get("tag_name", ""))[:200])
+                                         release_tag=str(release.get("tag_name", ""))[:200], release_lookup=lookup)
             self._save()
             result["runtime"] = copy.deepcopy(self.state["runtime"])
         return result
+
+    def _official_catalog(self):
+        """Bounded, cancellable public release lookup with no alternate trust source."""
+        started = time.monotonic()
+        deadline = started + _CATALOG_SECONDS
+        attempts = []
+        for attempt in range(1, _CATALOG_ATTEMPTS + 1):
+            self._check_cancel()
+            self._online()
+            check_endpoint(_OFFICIAL_RELEASE_URL, self.settings_getter(), ai=False)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise LocalModelError("The official runtime release lookup reached its 90-second limit; no archive was installed.")
+            record = {"attempt": attempt}
+            attempts.append(record)
+            self._progress("Checking official runtime release metadata", release_lookup_attempts=copy.deepcopy(attempts))
+            timeout = min(30, remaining)
+            delay = None
+            try:
+                with httpx.Client(timeout=httpx.Timeout(timeout, connect=min(10, timeout)), trust_env=False, follow_redirects=False) as client:
+                    with client.stream("GET", _OFFICIAL_RELEASE_URL,
+                            headers={"Accept": "application/vnd.github+json", "User-Agent": "GetItTaxed-local-models"}) as response:
+                        record["http_status"] = response.status_code
+                        self._progress("Official runtime release response received", release_lookup_attempts=copy.deepcopy(attempts))
+                        length = response.headers.get("content-length")
+                        if length is not None and (not re.fullmatch(r"\d{1,20}", length) or int(length) > _CATALOG_BYTES):
+                            record["outcome"] = "invalid_or_excessive_declared_size"
+                            self._progress("Official release metadata size was rejected", release_lookup_attempts=copy.deepcopy(attempts))
+                            raise LocalModelError(f"Official runtime release HTTP {response.status_code} declared invalid metadata size or exceeded the 4 MiB limit; no archive was installed.")
+                        parts, total = [], 0
+                        # Do not request chunk aggregation: a slowly delivered
+                        # small response must expose each transport chunk to
+                        # cancellation/deadline checks before reaching 64 KiB.
+                        for block in response.iter_bytes():
+                            self._check_cancel()
+                            if time.monotonic() >= deadline:
+                                raise LocalModelError("The official runtime metadata read exceeded its 90-second budget.")
+                            total += len(block)
+                            if total > _CATALOG_BYTES:
+                                record.update(outcome="body_limit", received_bytes=total)
+                                self._progress("Official release metadata body was rejected", release_lookup_attempts=copy.deepcopy(attempts))
+                                raise LocalModelError(f"Official runtime release HTTP {response.status_code} exceeded the 4 MiB metadata limit; no archive was installed.")
+                            parts.append(block)
+                        body = b"".join(parts)
+                        record["received_bytes"] = total
+                        if response.status_code == 200:
+                            try:
+                                release = json.loads(body)
+                                if not isinstance(release, dict):
+                                    raise ValueError()
+                            except (ValueError, UnicodeError) as exc:
+                                record["outcome"] = "invalid_json_object"
+                                self._progress("Official release metadata was invalid", release_lookup_attempts=copy.deepcopy(attempts))
+                                raise LocalModelError("Official runtime release HTTP 200 returned invalid JSON metadata; no archive was installed.") from exc
+                            record["outcome"] = "accepted"
+                            self._progress("Official runtime release metadata checked", release_lookup_attempts=copy.deepcopy(attempts))
+                            return release, {"url": _OFFICIAL_RELEASE_URL, "attempts": attempts,
+                                             "fetched_at": _now(), "elapsed_seconds": round(time.monotonic() - started, 3)}
+                        record["outcome"] = "http_error"
+                        delay = _catalog_retry_delay(response.status_code, response.headers, body, attempt)
+                        failure = f"The official runtime release returned HTTP {response.status_code} on attempt {attempt}; no archive was installed."
+            except httpx.TransportError as exc:
+                # Do not place URLs, response bodies, headers or proxy/credential
+                # values in durable progress. The error class is sufficient.
+                record.update(outcome="transport_error", error_type=type(exc).__name__)
+                delay = 2 ** (attempt - 1)
+                failure = f"The official runtime release lookup failed with {type(exc).__name__} on attempt {attempt}; no archive was installed."
+            if delay is not None:
+                record["retry_after_seconds"] = delay
+            self._progress("Official runtime release lookup did not complete", release_lookup_attempts=copy.deepcopy(attempts))
+            if delay is None or attempt == _CATALOG_ATTEMPTS:
+                raise LocalModelError(failure)
+            if delay + 1 >= deadline - time.monotonic():
+                raise LocalModelError(failure + " The required retry delay exceeds this operation's time budget; retry later.")
+            self._progress("Waiting before retrying official release metadata", retry_seconds=delay,
+                           release_lookup_attempts=copy.deepcopy(attempts))
+            # The event wait returns promptly on cancellation. Online mode and
+            # endpoint policy are checked again before the next network call.
+            if self.cancelled.wait(delay):
+                self._check_cancel()
+        raise LocalModelError("The official runtime release lookup exhausted its request budget.")
 
     def _start(self, params):
         proposed_deadline = time.monotonic() + min(30, max(.1, float(params.get("deadline_seconds", 30))))
