@@ -6,7 +6,7 @@ import zipfile
 from pathlib import Path
 from decimal import Decimal
 
-from getittaxed.source_xlsb import UnsupportedXlsbWorkbook, xlsb_grids
+from getittaxed.source_xlsb import UnsupportedXlsbWorkbook, xlsb_grids, _elapsed_time
 
 
 def varint(number):
@@ -192,6 +192,62 @@ class Binary12ReaderTests(unittest.TestCase):
         body = row(0, 0, 1) + cell(2, 0, struct.pack("<I", raw)) + rk(1, 12345, True)
         package(self.path, [sheet(body)])
         self.assertEqual(["-2.5", "123.45"], self.grids()[0][2][0][1])
+
+    def test_excel_default_content_type_and_wrapped_row_metadata(self):
+        # External interoperability reproduction: an OPC default for .bin
+        # identifies the workbook, while worksheet/style parts have overrides.
+        wrapped = rec(37, struct.pack("<HHH", 1, 0x0e02, 0x8000))
+        wrapped += rec(1024, struct.pack("<H", 5)) + rec(38)
+        body = wrapped + row(0, 0, 1) + real(0, 44197, 2) + rk(1, 15)
+        body += wrapped + row(1, 0, 1) + real(0, 44198, 2) + rk(1, 16)
+        package(self.path, [sheet(body)])
+        with zipfile.ZipFile(self.path) as archive:
+            types = archive.read("[Content_Types].xml").decode()
+        types = types.replace('<Override PartName="/xl/workbook.bin"', '<Default Extension="bin"')
+        package(self.path, [sheet(body)], extra={"[Content_Types].xml": types})
+        rows = self.grids()[0][2]
+        self.assertEqual([["2021-01-01", "15.0"], ["2021-01-02", "16.0"]], [r[1] for r in rows])
+        self.assertEqual("44197.0", rows[0][2]["temporal_cells"]["A1"]["serial_days"])
+        # An explicit workbook override takes precedence over a valid default.
+        bad = types.replace("</Types>", '<Override PartName="/xl/workbook.bin" ContentType="application/xml"/></Types>')
+        package(self.path, [sheet(body)], extra={"[Content_Types].xml": bad})
+        with self.assertRaises(UnsupportedXlsbWorkbook):
+            self.grids()
+        repeated = types.replace("</Types>", '<Default Extension="BIN" ContentType="application/xml"/></Types>')
+        package(self.path, [sheet(body)], extra={"[Content_Types].xml": repeated})
+        with self.assertRaisesRegex(ValueError, "repeated BIFF12 content type"):
+            self.grids()
+
+    def test_alternate_metadata_cannot_conceal_a_real_cell(self):
+        start = rec(37, struct.pack("<HHH", 1, 0x0e02, 0x8000))
+        original = row(0, 0, 1) + real(0, 5)
+        variants = [start + real(1, 77) + rec(38), start + rec(1024, b"\x05\x00"),
+                    start + start + rec(1024, b"\x05\x00") + rec(38) + rec(38)]
+        for variant in variants:
+            with self.subTest(variant=variant):
+                package(self.path, [sheet(original + variant)])
+                with self.assertRaises((ValueError, UnsupportedXlsbWorkbook)):
+                    self.grids()
+        package(self.path, [sheet(original + rec(37, b"\x01\x00") + rec(38))])
+        with self.assertRaisesRegex(ValueError, "version list"):
+            self.grids()
+
+    def test_elapsed_time_uses_temporal_text_and_retains_stored_serial(self):
+        body = row(0, 0, 2) + real(0, 10.6320601851852, 2) + real(1, -1.5, 2) + real(2, 1, 2)
+        package(self.path, [sheet(body)])
+        with zipfile.ZipFile(self.path) as archive:
+            style = archive.read("xl/styles.bin")
+        style = style.replace(rec(44, struct.pack("<H", 164) + wide("yyyy-mm-dd")),
+                              rec(44, struct.pack("<H", 164) + wide("[hh]:mm:ss")))
+        package(self.path, [sheet(body)], extra={"xl/styles.bin": style})
+        _, _, rows = self.grids()[0]
+        self.assertEqual(["P10DT15H10M10S", "-P1DT12H", "P1DT0S"], rows[0][1])
+        self.assertEqual({"kind": "elapsed_time", "serial_days": "10.6320601851852",
+                          "number_format": "[hh]:mm:ss", "precision": "millisecond"},
+                         rows[0][2]["temporal_cells"]["A1"])
+        self.assertEqual("PT0S", _elapsed_time("0"))
+        self.assertEqual("PT0.864S", _elapsed_time("0.00001"))
+        self.assertEqual("-PT0.864S", _elapsed_time("-0.00001"))
 
     def test_compound_encrypted_input_not_misclassified_as_missing(self):
         self.path.write_bytes(bytes.fromhex("d0cf11e0a1b11ae1"))

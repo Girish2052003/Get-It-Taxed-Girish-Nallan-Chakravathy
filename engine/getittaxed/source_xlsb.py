@@ -9,7 +9,7 @@ import posixpath
 import re
 import struct
 import zipfile
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_EVEN, localcontext
 from urllib.parse import urlsplit
 
 from lxml import etree as ET
@@ -186,9 +186,32 @@ def _layout(package):
     types = _xml(package, "[Content_Types].xml")
     if types.tag != _CT + "Types":
         raise ValueError("Invalid BIFF12 content types")
-    matches = [n.get("ContentType", "").casefold() for n in types
-               if n.tag == _CT + "Override" and n.get("PartName") == "/" + workbook]
-    if matches != ["application/vnd.ms-excel.sheet.binary.macroenabled.main"]:
+    # OPC defaults describe file extensions; per-part overrides take priority.
+    # Never choose between duplicate declarations by order.
+    defaults, overrides = {}, {}
+    for node in types:
+        kind = node.get("ContentType", "").casefold()
+        if node.tag == _CT + "Default":
+            key = node.get("Extension", "").casefold()
+            target = defaults
+            if not key or any(c in key for c in ".\\/:?#"):
+                raise ValueError("Invalid BIFF12 default extension")
+        elif node.tag == _CT + "Override":
+            part = node.get("PartName", "")
+            key = part.casefold()
+            target = overrides
+            if not part.startswith("/") or posixpath.normpath(part) != part or part == "/":
+                raise ValueError("Invalid BIFF12 override part name")
+        else:
+            raise ValueError("Unknown BIFF12 content type declaration")
+        if not kind or key in target:
+            raise ValueError("Missing or repeated BIFF12 content type")
+        target[key] = kind
+
+    def content_type(part):
+        return overrides.get("/" + part.casefold(), defaults.get(posixpath.splitext(part)[1][1:].casefold()))
+
+    if content_type(workbook) != "application/vnd.ms-excel.sheet.binary.macroenabled.main":
         raise UnsupportedXlsbWorkbook("The package is not a recognized Excel binary workbook")
     links = _links(package, workbook)
     sheets, seen, ids, targets = [], set(), set(), set()
@@ -227,8 +250,13 @@ def _layout(package):
     if bundle != 2 or not sheets:
         raise ValueError("Missing BIFF12 worksheet declarations")
     declared = {p for t, p in links.values() if t == _DOC_REL + "worksheet"}
-    typed = {n.get("PartName", "").lstrip("/") for n in types
-             if n.tag == _CT + "Override" and n.get("ContentType", "").casefold() == "application/vnd.ms-excel.worksheet"}
+    typed = {part for part in names if not part.endswith("/")
+             and content_type(part) == "application/vnd.ms-excel.worksheet"}
+    # A missing overridden worksheet is also part of the promised population.
+    name_keys = {n.casefold() for n in names}
+    if any(kind == "application/vnd.ms-excel.worksheet" and key[1:] not in name_keys
+           for key, kind in overrides.items()):
+        raise ValueError("A declared BIFF12 worksheet part is missing")
     if targets != declared or typed != targets:
         raise ValueError("Unaccounted BIFF12 worksheet relationship")
     return sheets, epoch, links
@@ -280,6 +308,26 @@ def _number_formats(package, part):
     return [fmt for _, fmt in cells], formats
 
 
+def _elapsed_time(serial):
+    """Normalize elapsed Excel days to ISO duration text at millisecond precision.
+
+    The stored serial is retained separately. Text prevents a duration from
+    silently becoming a monetary amount or a fictitious calendar date.
+    """
+    with localcontext() as context:
+        context.prec = 400  # accommodates the complete finite binary64 range
+        milliseconds = int((Decimal(serial) * 86400000).to_integral_value(rounding=ROUND_HALF_EVEN))
+    sign = "-" if milliseconds < 0 else ""
+    days, remaining = divmod(abs(milliseconds), 86400000)
+    hours, remaining = divmod(remaining, 3600000)
+    minutes, remaining = divmod(remaining, 60000)
+    seconds, fraction = divmod(remaining, 1000)
+    second_text = str(seconds) + ((f".{fraction:03d}".rstrip("0")) if fraction else "")
+    return (sign + "P" + (f"{days}D" if days else "") + "T"
+            + (f"{hours}H" if hours else "") + (f"{minutes}M" if minutes else "")
+            + (second_text + "S" if seconds or fraction or not (hours or minutes) else ""))
+
+
 def _number(value, style, styles, formats, epoch1904):
     if not math.isfinite(value):
         raise ValueError("Non-finite BIFF12 source number")
@@ -288,8 +336,10 @@ def _number(value, style, styles, formats, epoch1904):
         raise UnsupportedXlsbWorkbook("Unknown BIFF12 number format; numeric/date meaning is not established")
     if any(is_date_format(section) for section in code.split(";")) and (";" in code or re.search(r"\[[<>=]", code)):
         raise UnsupportedXlsbWorkbook("Conditional or multi-section BIFF12 date format has ambiguous value semantics")
+    serial = format(Decimal(repr(value)), "f")
     if is_timedelta_format(code):
-        raise UnsupportedXlsbWorkbook("BIFF12 elapsed-time formatting is unsupported")
+        return _elapsed_time(serial), {"kind": "elapsed_time", "serial_days": serial,
+                                       "number_format": code, "precision": "millisecond"}
     if is_date_format(code):
         if not epoch1904 and 60 <= value < 61:
             raise UnsupportedXlsbWorkbook("The fictitious Excel 1900-02-29 date is not a real source date")
@@ -300,8 +350,10 @@ def _number(value, style, styles, formats, epoch1904):
             if not epoch1904:
                 raise UnsupportedXlsbWorkbook("Ambiguous sub-day serial in a BIFF12 1900 date format")
             stamp = dt.datetime.combine(CALENDAR_MAC_1904.date(), stamp)
-        return stamp.date().isoformat() if isinstance(stamp, dt.datetime) and stamp.time() == dt.time() else stamp.isoformat()
-    return format(Decimal(repr(value)), "f")
+        normalized = stamp.date().isoformat() if isinstance(stamp, dt.datetime) and stamp.time() == dt.time() else stamp.isoformat()
+        return normalized, {"kind": "calendar_or_time", "serial_days": serial,
+                            "number_format": code, "precision": "millisecond"}
+    return serial, None
 
 
 def _formula_payload(kind, data):
@@ -366,8 +418,27 @@ def _cell(kind, data, strings):
 
 def _sheet_records(package, part):
     """Validate complete worksheet boundaries and prohibit skipped cell records."""
-    state = 0
+    state, alternate = 0, None
     for kind, data in _part_records(package, part, 129, 130):
+        # Excel writers commonly wrap BrtRwDescent in BrtACBegin/End.
+        # Admit only this known formatting alternative; a cell or unknown
+        # record inside it must never vanish from the source population.
+        if alternate is not None:
+            if kind == 1024 and alternate == 0:
+                if len(data) != 2 or struct.unpack("<H", data)[0] > 255:
+                    raise ValueError("Invalid BIFF12 row descent")
+                alternate = 1
+            elif kind == 38 and alternate == 1 and not data:
+                alternate = None
+            else:
+                raise UnsupportedXlsbWorkbook("Unsupported or malformed BIFF12 row alternate content")
+            continue
+        if kind == 37 and state == 1:
+            count = struct.unpack_from("<H", data)[0] if len(data) >= 2 else 0
+            if not count or len(data) != 2 + 4 * count:
+                raise ValueError("Invalid BIFF12 alternate content version list")
+            alternate = 0
+            continue
         if kind == 145:
             if state or data:
                 raise ValueError("Repeated BIFF12 sheet data")
@@ -387,7 +458,7 @@ def _sheet_records(package, part):
         elif state == 1:
             raise UnsupportedXlsbWorkbook(f"Unsupported BIFF12 sheet-data record {kind}; no partial population admitted")
         yield kind, data
-    if state != 2:
+    if state != 2 or alternate is not None:
         raise ValueError("Missing BIFF12 sheet data boundaries")
 
 
@@ -421,9 +492,11 @@ def _sheet_info(package, part):
 
 def _sheet_rows(package, part, strings, styles, formats, epoch, merges):
     row, col, spans = -1, -1, []
-    values, unavailable = [], {}
+    values, unavailable, temporal = [], {}, {}
     def finish():
         info = {"unavailable_cells": unavailable} if unavailable else {}
+        if temporal:
+            info["temporal_cells"] = temporal
         if row in merges:
             info["horizontal_merges"] = merges[row]
         return row + 1, values, info
@@ -441,7 +514,7 @@ def _sheet_rows(package, part, strings, styles, formats, epoch, merges):
             if any(not (a <= b < 16384 and a // 1024 == b // 1024) or (i and spans[i-1][1] >= a)
                    for i, (a, b) in enumerate(spans)):
                 raise ValueError("Invalid BIFF12 row column spans")
-            row, col, values, unavailable = new, -1, [], {}
+            row, col, values, unavailable, temporal = new, -1, [], {}, {}
         elif kind in _CELLS:
             if row < 0 or len(data) < 8:
                 raise ValueError("BIFF12 cell without a valid row")
@@ -452,7 +525,9 @@ def _sheet_rows(package, part, strings, styles, formats, epoch, merges):
             col = new
             value, issue = _cell(kind, data[8:], strings)
             if kind in (2, 5):
-                value = _number(value, style, styles, formats, epoch)
+                value, temporal_info = _number(value, style, styles, formats, epoch)
+                if temporal_info:
+                    temporal[f"{get_column_letter(col+1)}{row+1}"] = temporal_info
             if value is not None or issue:
                 values.extend([None] * (col + 1 - len(values)))
                 values[col] = value
