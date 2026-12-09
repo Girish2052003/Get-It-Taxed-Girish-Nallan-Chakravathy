@@ -34,6 +34,48 @@ before the unchanged equality check. This later probe-only correction needs
 fresh native execution; the failed run is not an installed-desktop pass.
 [Compile follow-up](validation/native-probe-async-followup-0.4.1.json)
 
+That compilation correction passed compilation in `9f85825`, and the installed
+checks then exposed an actual recheck defect: unchanged task results could arrive
+in a different order, changing the publication digest and unnecessarily rewriting
+the workbook. Every uncompressed workbook part remained identical; archive entry
+timestamps changed. `4fcd64d` makes the retained plan's task order authoritative.
+The subsequent compatibility correction independently verifies an older saved
+workbook before reusing its original file, receipt and publication counter.
+It also preserves the legitimate partial-to-verified filename transition through
+the existing publication budget. Two-branch cross-version probes confirmed the
+original ten task receipts and both workbook byte streams stay unchanged, while
+the positive transition retains the earlier partial file and publishes the new
+verified file at attempt two.
+[Publication compatibility](validation/retained-publication-equivalence-0.4.1.json)
+
+A separate reviewed scheduler change releases obsolete verifier/context locals
+before reconstructing the next independent input. One paired, instrumented
+5,000-workbook v18 observation retained all 10,000 detail records and identical
+financial values, while sampled process-tree peak RSS fell from 624,676,864 to
+481,710,080 bytes (22.89%). Application times were 79.821 and 81.273 seconds;
+no speedup or larger-capacity claim is made. Full evidence and separate verifier
+inputs remain present.
+[Memory measurement and limits](validation/worker-memory-lifetime-0.4.1.json)
+
+Windows testing of `4fcd64d` exposed three further failure patterns. Actual
+Application reproductions established that an accepted folder alias could be
+mistaken for a later redirection; a manually authored legacy fixture also kept
+an aliased source root unlike the real indexer. A concurrent test observer used
+one shared append file even though its actual receipt and workbook checks had
+passed. The integrated `ac61a55` correction retains the admitted canonical
+output directory, authenticates older aliases against original report parents,
+normalizes those synthetic fixture paths and records concurrent test observations
+in separate exclusively created files. Original evidence checks and the bounded
+notice process remain in force. The earlier failed native jobs remain failures;
+the complete corrected combination requires its own Windows/Linux execution.
+
+The final local combination based on `ac61a554` completed **1,203 cases:
+1,186 passed, 17 explicit environment-specific skips, zero failures or errors**,
+in 287.373 seconds. All 345 captured source, test, desktop and packaging inputs
+were unchanged throughout. This includes the alias corrections, older-publication
+equivalence path, genuine partial-to-verified progression and scheduler memory
+change. [Exact combined local receipt](validation/engine-suite-publication-memory-0.4.1.json)
+
 [Exact local suite and version transition](validation/engine-suite-financial-integrity-0.4.1.json)
 · [Follow-up review](validation/financial-integrity-review-0.4.1.json)
 · [Header decisions](specs/source-header-decisions.md)

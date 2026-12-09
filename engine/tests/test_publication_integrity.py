@@ -183,6 +183,90 @@ class PublicationIntegrity(unittest.TestCase):
         self.assertEqual(saved["Report"]["B1"].value, 3)
         saved.close()
 
+    def test_legacy_write_and_note_order_reuses_original_bytes_receipt_and_budget(self):
+        app_dir = self.root / "app"
+        app = Application(app_dir)
+        destination = self.root / "report.xlsx"
+        writes = [*self.answer["writes"], *self.count["writes"]]
+        notes = [{"sheet": "Report", "cell": "B2", "text": "Checked response"},
+                 {"sheet": "Report", "cell": "B1", "text": "Checked count"}]
+        app._publish_workbook(self.run, self.branch, str(self.path), destination, writes, notes, 4)
+        original = destination.read_bytes()
+        state = app.ledger.publication_state(self.run, self.branch + ":workbook")
+        events = app.ledger.events(self.run)
+        with patch("getittaxed.service.write_report", wraps=write_report) as writer:
+            for _ in range(6):
+                Application(app_dir)._publish_workbook(self.run, self.branch, str(self.path),
+                    destination, list(reversed(writes)), list(reversed(notes)), 4)
+            writer.assert_not_called()
+        self.assertEqual(original, destination.read_bytes())
+        self.assertEqual(state, app.ledger.publication_state(self.run, self.branch + ":workbook"))
+        self.assertEqual(events, app.ledger.events(self.run))
+
+    def test_changed_content_cannot_bypass_original_saved_file_commitment(self):
+        app = Application(self.root / "app")
+        destination = self.publish(app, "3")
+        original = destination.read_bytes()
+        state = app.ledger.publication_state(self.run, self.branch + ":workbook")
+        destination.write_bytes(original + b"changed archive")
+        with patch("getittaxed.service.write_report", wraps=write_report) as writer:
+            with self.assertRaisesRegex(PlanError, "changed after verification"):
+                self.publish(app, "4")
+            writer.assert_not_called()
+        self.assertEqual(original + b"changed archive", destination.read_bytes())
+        self.assertEqual(state, app.ledger.publication_state(self.run, self.branch + ":workbook"))
+
+    def test_unavailable_legacy_saved_check_preserves_publication_for_retry(self):
+        app = Application(self.root / "app")
+        destination = self.publish(app, "3")
+        original = destination.read_bytes()
+        state = app.ledger.publication_state(self.run, self.branch + ":workbook")
+        with patch("getittaxed.publication.verify_saved_report", side_effect=PermissionError("Temporarily unreadable")), \
+             patch("getittaxed.service.write_report", wraps=write_report) as writer:
+            with self.assertRaisesRegex(PermissionError, "Temporarily unreadable"):
+                self.publish(app, "4")
+            writer.assert_not_called()
+        self.assertEqual(original, destination.read_bytes())
+        self.assertEqual(state, app.ledger.publication_state(self.run, self.branch + ":workbook"))
+
+    def test_genuine_partial_report_changes_keep_original_publication_limit(self):
+        app = Application(self.root / "app")
+        destination = self.publish(app, "3")
+        for value in ("4", "5", "6"):
+            self.publish(app, value)
+        state = app.ledger.publication_state(self.run, self.branch + ":workbook")
+        self.assertEqual((4, "verified"), (state["attempts"], state["state"]))
+        saved = load_workbook(destination, data_only=True)
+        self.assertEqual(6, saved["Report"]["B1"].value)
+        saved.close()
+        original = destination.read_bytes()
+        with self.assertRaisesRegex(PlanError, "exhausted"):
+            self.publish(app, "7")
+        self.assertEqual(original, destination.read_bytes())
+        self.assertEqual(4, app.ledger.publication_state(self.run, self.branch + ":workbook")["attempts"])
+
+    def test_partial_to_verified_filename_keeps_prior_file_and_original_budget(self):
+        app = Application(self.root / "app")
+        partial = self.root / "001-Audit-PARTIAL.xlsx"
+        verified = self.root / "001-Audit-VERIFIED.xlsx"
+        app._publish_workbook(self.run, self.branch, str(self.path), partial,
+                             self.result("B1", None, "decimal")["writes"], [], 4)
+        prior_bytes = partial.read_bytes()
+        prior = app.ledger.publication_state(self.run, self.branch + ":workbook")
+        result = app._publish_workbook(self.run, self.branch, str(self.path), verified,
+                                      self.count["writes"], [], 4)
+        self.assertEqual(str(verified), result["path"])
+        self.assertEqual(prior_bytes, partial.read_bytes())
+        current = app.ledger.publication_state(self.run, self.branch + ":workbook")
+        self.assertEqual((2, "verified"), (current["attempts"], current["state"]))
+        saved = load_workbook(verified, data_only=True)
+        self.assertEqual(3, saved["Report"]["B1"].value)
+        saved.close()
+        with closing(sqlite3.connect(app.ledger.path)) as db:
+            receipt, = db.execute("SELECT receipt FROM audit_publication_receipts WHERE run=? AND branch=? AND attempt=1",
+                                 (self.run, self.branch + ":workbook")).fetchone()
+        self.assertEqual(prior["receipt"], receipt)
+
     def test_revocation_retains_immutable_receipt_and_original_attempt_budget(self):
         path = self.root / "ledger.sqlite"
         ledger = Ledger(path)

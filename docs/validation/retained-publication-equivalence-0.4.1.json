@@ -1,0 +1,114 @@
+{
+  "schema_version": 1,
+  "kind": "completed_report_publication_order_and_legacy_equivalence",
+  "failed_native_commit": "9f858259e3f2c668c8e04a17d2f388d81b1d6218",
+  "failed_native_workflow": 48361868769,
+  "observed_failure": "Completed demo restored original input bytes and verified task receipts, but the publication order fingerprint changed and rewrote an original workbook. Uncompressed workbook parts were identical; generated ZIP entry timestamps changed.",
+  "new_to_new_correction_commit": "4fcd64d0bf21ef77a8a5b1437960dc376478c7f1",
+  "legacy_correction": "Authenticate the previous receipt against its actual recorded file inside the current report directory. Independently verify that entire file against current writes and annotations. Reuse an equivalent same-destination publication without changing bytes, receipts or attempts. A status-driven partial-to-verified filename change publishes through the same counter and preserves the earlier file. Unavailable inputs do not reopen publication.",
+  "source_sha256": {
+    "engine/getittaxed/service.py": "123772340bc200eb0747c618e8a79f6312a5c2fccbb4a30b9ea3deaba612680d",
+    "engine/getittaxed/scheduler.py": "871a05631a0cf4fc31856d0b3191bb2d872dc1986f2fb4b348145a3348ea4a2b",
+    "engine/tests/test_publication_integrity.py": "f41048c517a59397c257942c2b5f742755b691870b08e8c5326eb7a887d12aa9",
+    "engine/tests/test_worker_input_isolation.py": "4c40de658f662acc53271f9d91343bf35caf40635c12ae419cdfb8296e211997"
+  },
+  "focused_tests": {
+    "modules": [
+      "test_publication_integrity",
+      "test_completed_run_readmission",
+      "test_retained_receipt_readmission",
+      "test_worker_input_isolation"
+    ],
+    "tests_run": 38,
+    "failed": 0,
+    "skipped": 0,
+    "seconds": 46.983,
+    "log_sha256": "69e624a3498421b945851962bff9a8d998cf5c83a8b61e3ab5e68c4ffa91b790",
+    "three_targeted_cases_failed_before_fix": true,
+    "pre_fix_log_sha256": "2912e05598c97d41048caa8e148aa5261d57b771a6da9ac24ab27e4bfad36799",
+    "source_boundary": "First compatibility hunk only; subsequently amended to preserve partial-to-verified filename progression."
+  },
+  "independent_cross_version_demo": {
+    "old_commit": "fe0f3fa805b2b60bd47bd26770723dbdac17d6f8",
+    "candidate_source_manifest_sha256": "fa842afa57fc2b6e7f0394af7e8c98d7209989bc184c92be084744f369ea15d0",
+    "candidate_service_sha256": "8b70a264d321d6029f5d0adb4a2f0716c23bfaa8d8ece1adc8ac2b4a102f9c09",
+    "candidate_scheduler_sha256": "871a05631a0cf4fc31856d0b3191bb2d872dc1986f2fb4b348145a3348ea4a2b",
+    "source_snapshot_unchanged": true,
+    "application_status": "verified",
+    "branches": 2,
+    "tasks_per_branch": 5,
+    "original_non_plan_order_exercised": true,
+    "original_workbook_bytes_preserved": true,
+    "original_publication_attempts_preserved": [
+      1,
+      1
+    ],
+    "unchanged_tables": {
+      "audit_tasks": true,
+      "audit_receipts": true,
+      "audit_publication": true,
+      "audit_publication_receipts": true
+    },
+    "model_budget_created": false,
+    "probe_sha256": "83082e10a4abf725e4a58c75bbc9018a642ae47da1a926381f2dda244ce1fc9a",
+    "candidate_summary_sha256": "36cace7dbe37d6d2673cb03822cdc2101475847e0cd119da9fdb9299c29280e1",
+    "limitations": [
+      "Controlled synthetic demo; no actual H1 acceptance.",
+      "This proves original publication reuse when current full saved-file verification succeeds, and normal bounded publication of a genuinely revised status filename.",
+      "Native CI remains separate."
+    ]
+  },
+  "private_review_receipt_sha256": "ce27b48ac32003b7dcb626de02f13bbbdd4680f7cd7025811d0933384b7fe70f",
+  "native_acceptance": "Requires a fresh exact-source Windows/Linux workflow for the complete corrected candidate.",
+  "financial_acceptance": "Controlled synthetic correctness and persistence; not live-model or actual H1 financial acceptance.",
+  "amended_publication_tests": {
+    "tests_run": 11,
+    "failures": 0,
+    "skipped": 0,
+    "seconds": 0.266,
+    "log_sha256": "138ead25e0aefc46692f01a3a26e953bacd845e4f1bc0594bb488d9333f5df27",
+    "positive_filename_case_failed_before_amendment": true,
+    "pre_amendment_log_sha256": "267dd0ead9ac5c75bb388e616dd305b20ec1c8c769bb8b79ca9c240248d90f6d"
+  },
+  "partial_to_verified_progression": {
+    "method": "Actual publisher and independent saved-workbook checker on explicit synthetic unresolved/corrected writes, not live financial interpretation.",
+    "counterexample_first_fix": "partial-progress-first-fix/result.json",
+    "successful_final_fix": "partial-progress-final-fix/result.json",
+    "original_partial_bytes_preserved": true,
+    "original_publication_receipt_preserved": true,
+    "new_verified_destination_exists": true,
+    "attempts": [
+      1,
+      2
+    ],
+    "saved_values": [
+      null,
+      3
+    ],
+    "historical_publication_receipts": 2
+  },
+  "integrated_base_commit": "ac61a554fe7010b9b2baafb454fed758f04eea2a",
+  "independent_review": {
+    "finding": "No material correctness issue in the final legacy publication hunk. Genuine new filenames/changed notes publish under the existing counter; unreadable saved checks preserve history; duplicate requests cannot be admitted.",
+    "tests_run": 11,
+    "failures": 0,
+    "skipped": 0,
+    "seconds": 0.186,
+    "review_sha256": "91b92f8c4ecdb51f8f26477ead59bc103ddfaa10add54587c812e63f775bb388"
+  },
+  "cross_version_source_boundary": {
+    "tested_service_sha256": "8b70a264d321d6029f5d0adb4a2f0716c23bfaa8d8ece1adc8ac2b4a102f9c09",
+    "integrated_service_sha256": "123772340bc200eb0747c618e8a79f6312a5c2fccbb4a30b9ea3deaba612680d",
+    "preserved_publication_method_sha256": "ff90500d2e2aee4058fc7e622012ed971ce60e9e80742b25ebfcc53abbc4295d",
+    "adoption": "The exact reviewed publication method is unchanged. The later ac61 notice/path/observer/fixture corrections are adopted separately and require combined validation."
+  },
+  "integrated_path_alias_review": {
+    "commit": "ac61a554fe7010b9b2baafb454fed758f04eea2a",
+    "tests_run": 7,
+    "failed": 0,
+    "skipped": 0,
+    "seconds": 10.705,
+    "review_sha256": "52425c72a07aed2ac7c44803aaf02c8aeeb259b84ce74fdf7c02cabf9307ccc0",
+    "boundary": "Exact external source reviewed separately; canonical publication parents, selection identity rechecks, exclusive observer files and realistic historical fixture paths. Combined native outcome remains separate."
+  }
+}

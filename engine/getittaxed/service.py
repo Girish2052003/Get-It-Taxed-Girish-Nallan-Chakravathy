@@ -1591,10 +1591,38 @@ class Application:
         state = self.ledger.publication_state(run_id, identity)
         if state["state"] == "verified":
             receipt = json.loads(state["receipt"])
-            if receipt.get("content_sha256") == content_sha256:
-                if Path(destination).is_file() and sha256_file(destination) == receipt["sha256"]:
-                    return receipt["structure"]
+            target = Path(destination)
+            published = Path(receipt["structure"].get("path", destination))
+            if published.parent != target.parent:
+                raise PlanError("The retained publication path is outside the current report directory.")
+            if not published.is_file() or sha256_file(published) != receipt["sha256"]:
                 raise PlanError("The published workbook changed after verification; its original receipt is retained.")
+            if published == target and receipt.get("content_sha256") == content_sha256:
+                return receipt["structure"]
+            # Older receipts committed worker completion order. Independently
+            # prove that the original file already satisfies the current full
+            # publication request before treating a different digest as new
+            # content. Preserve its bytes, receipt and attempt counter on reuse.
+            from .publication import verify_saved_report
+            equivalent = False
+            try:
+                verify_saved_report(template, published, writes, annotations)
+            except PlanError:
+                # A genuinely revised partial report still uses the original
+                # durable publication budget. Unavailable inputs and other I/O
+                # failures propagate without reopening a verified publication.
+                pass
+            else:
+                equivalent = True
+            if recheck_output:
+                recheck_output()
+            if sha256_file(published) != receipt["sha256"]:
+                raise PlanError("The published workbook changed after verification; its original receipt is retained.")
+            if equivalent and published == target:
+                return receipt["structure"]
+            # A partial report can become verified under a new filename. Keep
+            # the authenticated prior file and publish the new destination with
+            # the same branch counter, even when its cell content is equivalent.
             self.ledger.reopen_publication(run_id, identity, content_sha256)
             state = self.ledger.publication_state(run_id, identity)
         while state["attempts"] < min(4, limit):

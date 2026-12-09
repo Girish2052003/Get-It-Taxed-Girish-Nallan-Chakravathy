@@ -38,8 +38,11 @@ rewrite current settings, or manufacture a new approval.
 
 Windows and Linux interfaces expose rechecking for completed audits. On an
 explicit recheck, earlier report paths move out of the current output list and
-into `historical_reports`. The original workbooks, accountability files,
-publication manifest and financial receipts remain unchanged.
+into `historical_reports`. Withdrawing current acceptance leaves the original
+workbooks, accountability files, publication manifest and financial receipts
+unchanged. Successful readmission can refresh current status, summary and
+accountability metadata; it does not rewrite an unchanged completed workbook or
+consume another publication attempt.
 
 `Report status.json` and `Audit Summary.html` state that these older files are
 historical until current verification readmits them. A history-only summary
@@ -57,7 +60,11 @@ available.
 Output status writes run in a separate process with a five-second bound. They
 require an existing absolute output directory, reject redirected directories
 and protected input paths, and recheck directory identity before atomic writes.
-They never create an output directory or follow a prior report path. If the
+An initial folder alias is retained as its admitted canonical directory when
+publication begins. Older retained aliases must resolve to the original report
+parent; the selected directory and canonical directory identities are checked
+again before writes. The notice never creates an output directory or opens an
+earlier report file. If the
 notice cannot be written, the run still withholds current links and records an
 explicit `report_status_unavailable` issue. A later recheck can retry the notice.
 
@@ -76,6 +83,17 @@ The desktop installation probes additionally reject a genuine synthetic
 recheck through the RPC error path, inspect the displayed report lists, restore
 the unchanged original fixture inventory and readmit the same workbook bytes.
 Native probe success must be established by the workflow for the final source.
+
+Independent worker completion order does not change a publication: final
+accountability uses the retained plan's task order while preserving each task's
+own cell and row sequence. An older publication may have committed a different
+completion order. Its file must still match its original byte hash; the complete
+saved-workbook checker must then prove that its values, formulas, notes, links,
+formats and preserved template parts satisfy the current request before the
+original publication can be reused. That compatibility check does not rewrite
+the old receipt or reset its counter. A genuinely revised partial report still
+uses the original publication limit. Temporarily unavailable inputs leave the
+existing publication available for a later check.
 
 These are implementation and persistence checks. They do not prove that a live
 model correctly understood an arbitrary audit or that an actual client report

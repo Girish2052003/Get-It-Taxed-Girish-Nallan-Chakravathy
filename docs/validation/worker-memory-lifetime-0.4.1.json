@@ -1,0 +1,119 @@
+{
+  "schema_version": 1,
+  "kind": "bounded_scheduler_memory_lifetime_observation",
+  "base_commit": "fe0f3fa805b2b60bd47bd26770723dbdac17d6f8",
+  "source_index_version": "v18",
+  "correction": "Release obsolete independently reconstructed verifier/context references before constructing the next publication input; preserve full independent inputs and returned aliases.",
+  "production_file": {
+    "path": "engine/getittaxed/scheduler.py",
+    "sha256": "871a05631a0cf4fc31856d0b3191bb2d872dc1986f2fb4b348145a3348ea4a2b",
+    "baseline_sha256": "009d3adbd2fd661701a03f66fd796b936fbd7c2d643466a02c484554e968d300"
+  },
+  "test_file": {
+    "path": "engine/tests/test_worker_input_isolation.py",
+    "sha256": "4c40de658f662acc53271f9d91343bf35caf40635c12ae419cdfb8296e211997",
+    "baseline_sha256": null
+  },
+  "measurement_code_identities": {
+    "baseline": {
+      "engine_version": "0.4.1",
+      "git_head": "fe0f3fa805b2b60bd47bd26770723dbdac17d6f8",
+      "engine_python_sources_sha256": "798fc5d8904e5344dc2e3aeba4b2d7f2473501275f881082dbf4b9740f28f684",
+      "benchmark_sha256": "8cc542417f3aa83932f855942d5f35b0859cbe100120f91c500e045ddec3d4d6"
+    },
+    "candidate": {
+      "engine_version": "0.4.1",
+      "git_head": "fe0f3fa805b2b60bd47bd26770723dbdac17d6f8",
+      "engine_python_sources_sha256": "81f239e8edc900d2296079fd3c2a4fc7d9ba5002006fa66ed5f2bd61e622bc9b",
+      "benchmark_sha256": "8cc542417f3aa83932f855942d5f35b0859cbe100120f91c500e045ddec3d4d6"
+    }
+  },
+  "measured_pair": {
+    "source_index_version": "v18",
+    "files_each": 5000,
+    "detail_records_each": 10000,
+    "model_requests_each": 0,
+    "workers": 1,
+    "verified_tasks_each": 3,
+    "attempts_per_task_each": 1,
+    "saved_values": {
+      "B2": "10000",
+      "B3": "500050",
+      "B4": "50.005"
+    },
+    "tree_peak_before_bytes": 624676864,
+    "tree_peak_after_bytes": 481710080,
+    "tree_peak_reduction_percent": 22.886518172698004,
+    "third_worker_peak_before_bytes": 401477632,
+    "third_worker_peak_after_bytes": 265412608,
+    "third_worker_peak_reduction_percent": 33.891059714131224,
+    "application_seconds_before": 79.821417,
+    "application_seconds_after": 81.273068
+  },
+  "population": {
+    "source_files_byte_identical": true,
+    "distinct_source_contents": 5000,
+    "source_population_manifest_sha256": "1ba307a5e587afe09d2874cce445cae027061ee17c99cc3cabf49867fd58ca38",
+    "aggregate_population_checks": {
+      "B2": {
+        "source_workbooks": 5000,
+        "selected_records": 10000,
+        "every_physical_detail_row_selected_once": true,
+        "excluded_records": 0,
+        "explicitly_excluded_heading_rows": 5000
+      },
+      "B3": {
+        "source_workbooks": 5000,
+        "selected_records": 10000,
+        "every_physical_detail_row_selected_once": true,
+        "excluded_records": 0,
+        "explicitly_excluded_heading_rows": 5000
+      }
+    }
+  },
+  "equivalence": {
+    "complete_durable_receipts_equal_except_original_template_hash": true,
+    "accountability_metadata_exceptions": [
+      "/structure/path",
+      "/structure/sha256",
+      "/structure/template_sha256",
+      "/tasks/results/Population audit!B4/evidence/template_sha256"
+    ],
+    "durable_receipt_exceptions": [
+      "/2/receipt/result/evidence/template_sha256"
+    ],
+    "template_parts": {
+      "parts": 9,
+      "changed_parts": [
+        "docProps/core.xml"
+      ],
+      "only_created_modified_timestamps_differ": true,
+      "all_worksheet_formula_style_comment_link_parts_identical": true
+    },
+    "saved_report_parts": {
+      "parts": 12,
+      "changed_parts": [
+        "docProps/core.xml"
+      ],
+      "only_created_modified_timestamps_differ": true,
+      "all_worksheet_formula_style_comment_link_parts_identical": true
+    },
+    "comparison_rule": "Every uncompressed ZIP part compared. Only docProps/core.xml differs; parse that XML and replace only created/modified element text before proving remaining XML equal. Formula receipt template_sha256 must equal each actual original template hash. No other financial receipt fields normalized."
+  },
+  "independent_review": {
+    "finding": "No material correctness or measurement-binding finding.",
+    "tests_passed": 37,
+    "skipped": 0,
+    "elapsed_seconds": 41.901,
+    "review_sha256": "1f39d49d49c726035bf2b7379ccc476e95802bd21e0e91cfb10727a9e7b28388",
+    "comparison_sha256": "94a3392830dd622f5c4fe64fb3f408808c0f540343b51e1c3a9b4fd1856e89a2",
+    "patch_sha256": "a378ee8bc30e338a8f500701d45b870222ea4b8aaa3e69250e3d19f357949b00"
+  },
+  "limits": [
+    "One paired instrumented synthetic observation on one Linux host; sampled RSS can miss brief peaks and can double-count shared pages.",
+    "No speed improvement is established. Source file caches, host contention and instrumentation can affect durations.",
+    "This patch does not make the entire evidence path streaming; final_accountability continues to deep-copy complete result evidence.",
+    "No new scale workload was launched by this reviewer. Existing raw retained sources, receipt databases, outputs and telemetry were independently checked.",
+    "No live AI, actual H1 acceptance, million-file capacity, arbitrary-template coverage or native Windows memory result is established."
+  ]
+}

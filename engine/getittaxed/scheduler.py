@@ -51,6 +51,10 @@ def _attempt(task, context, execute_task, verify_task):
     verify_context = json.loads(context_wire)
     verify_context["max_tool_calls"] -= calls
     verification = verify_task(json.loads(task_wire), json.loads(canonical(result)), verify_context)
+    # Do not keep a whole verifier input alive while reconstructing publication
+    # inputs. Any aliases intentionally returned by the verifier remain owned by
+    # its report; the next gate still receives its own independent JSON copy.
+    del verify_context
     if not isinstance(verification, dict):
         return _failure("verification_failed", "Verifier did not return a check report")
     if calls + _tool_count(verification) > context["max_tool_calls"]:
@@ -59,7 +63,10 @@ def _attempt(task, context, execute_task, verify_task):
         return _failure("verification_failed", verification.get("reason") or "Independent checks did not pass",
                         verification.get("evidence"))
     from .publication import receipt_issues
-    publication_issues = receipt_issues(task, result, json.loads(context_wire))
+    publication_context = json.loads(context_wire)
+    del context_wire
+    publication_issues = receipt_issues(task, result, publication_context)
+    del publication_context
     if publication_issues:
         return _failure(publication_issues[0]["category"], publication_issues[0]["reason"],
                         {"publication_checks": publication_issues, "computed_evidence": result["evidence"]})
@@ -93,6 +100,7 @@ def _readmit(task, result, context, verify_task):
             roles.pop("repair", None)
         verify_context["settings"] = {**settings, "roles": roles}
     verification = verify_task(json.loads(task_wire), json.loads(result_wire), verify_context)
+    del verify_context
     if not isinstance(verification, dict) or type(verification.get("passed")) is not bool:
         return _failure("retained_verification_incomplete", "Current verifier did not return a completed check report")
     if _tool_count(verification):
@@ -112,7 +120,10 @@ def _readmit(task, result, context, verify_task):
     if not valid_checks(verification):
         return _failure("retained_verification_incomplete", "Current verifier returned an incomplete or malformed check report")
     from .publication import receipt_issues
-    publication_issues = receipt_issues(json.loads(task_wire), json.loads(result_wire), json.loads(context_wire))
+    publication_context = json.loads(context_wire)
+    del context_wire
+    publication_issues = receipt_issues(json.loads(task_wire), json.loads(result_wire), publication_context)
+    del publication_context
     if publication_issues:
         return {**_failure(publication_issues[0]["category"], publication_issues[0]["reason"],
                            {"publication_checks": publication_issues, "computed_evidence": result["evidence"]}),
