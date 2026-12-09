@@ -54,6 +54,31 @@ def _regular(path):
     return path
 
 
+def publish_content(staged, target, digest):
+    """Publish a checked content file, accepting only an identical race winner.
+
+    Windows cannot replace a destination while another scan reads it. Two
+    successful scans may nevertheless publish exactly the same hash-named file.
+    Check that winner's regular-file type and full digest, rather than retrying
+    writes, closing another reader, or treating arbitrary access errors as hits.
+    """
+    staged, target = Path(staged), Path(target)
+
+    def checked_existing():
+        if _digest(_regular(target)) != digest:
+            raise ValueError("Concurrent source cache publication differs from its expected content hash")
+
+    if target.exists() or target.is_symlink():
+        checked_existing()
+        return
+    try:
+        os.replace(staged, target)
+    except OSError:
+        if not target.exists() and not target.is_symlink():
+            raise
+        checked_existing()
+
+
 def _sqlite_read(path):
     path = _regular(path)
     connection = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=30)
@@ -348,10 +373,7 @@ class ShardWriter:
             self.connection = None
             digest = _digest(self.staged)
             target = self.shards / (digest + ".sqlite3")
-            if target.exists() or target.is_symlink():
-                self._checked_file(target, digest)
-            else:
-                os.replace(self.staged, target)
+            publish_content(self.staged, target, digest)
             rows = [(entry.key, entry.source_sha256, entry.source_format, entry.index_version, target.name, digest)
                     for entry in self.pending.values()]
             self.lookup.execute("BEGIN IMMEDIATE")

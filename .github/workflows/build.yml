@@ -68,9 +68,19 @@ jobs:
       shell: pwsh
       run: ./packaging/test-installer-compile.ps1
     - name: Run Windows engine tests
-      run: python -m unittest discover -s engine/tests -v
+      shell: pwsh
+      run: |
+        python -m unittest discover -s engine/tests -v 2>&1 | Tee-Object -FilePath artifacts/windows-engine-regression.log
+        if ($LASTEXITCODE -ne 0) { throw 'Windows engine regression failed; the complete diagnostic log is retained.' }
       env:
         PYTHONPATH: engine
+    - name: Preserve Windows regression diagnostics before installation
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: Windows-regression-log-${{ matrix.architecture }}
+        path: artifacts/windows-engine-regression.log
+        if-no-files-found: warn
     - name: Exercise local runtime with measured controller and inference architectures
       if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
       env:

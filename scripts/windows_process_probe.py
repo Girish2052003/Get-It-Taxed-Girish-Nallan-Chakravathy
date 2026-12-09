@@ -236,7 +236,12 @@ def verify_console_host(process, host, measurement, *, timeout_seconds=30, obser
             or signature.get("signature_type") not in {"Authenticode", "Catalog"}):
         raise RuntimeError("The Windows console helper lacks a valid Windows operating-system signature.")
     try:
-        if _native_file_access(Path(signature["path"]), directory).resolve(strict=True) != expected:
+        # A WOW64 caller must retain Sysnative for actual file access. Resolving
+        # that access alias can produce a different spelling (or reintroduce
+        # System32 redirection), although the native verifier reports the exact
+        # canonical OS path. Bind both its canonical identity and actual file.
+        reported = Path(signature["path"])
+        if reported != expected or not _native_file_access(reported, directory).samefile(expected_access):
             raise ValueError("different image")
         encoded = signature["signer_certificate_der"]
         if not isinstance(encoded, str) or not 1 <= len(encoded) <= 32768:

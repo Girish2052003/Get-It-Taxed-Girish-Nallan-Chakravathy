@@ -378,6 +378,27 @@ class ConsoleHostTrustTests(unittest.TestCase):
             self.assertIn("not an inference runner", result["role"])
             self.assertTrue(process.alive())
 
+    def test_native_access_alias_keeps_exact_signature_path_and_file_identity(self):
+        # Model only the documented Sysnative access alias: a native process and
+        # verifier identify System32, but the WOW64 caller must open its alias.
+        alias = self.console.parent.parent / "Sysnative" / "conhost.exe"
+        alias.parent.mkdir()
+        os.link(self.console, alias)
+        self.assertNotEqual(alias.resolve(), self.console)
+        self.assertTrue(alias.samefile(self.console))
+        def access(path, directory=None):
+            return alias if Path(path) == self.console else Path(path)
+        with patch("scripts.windows_process_probe._native_file_access", side_effect=access), \
+                patch("scripts.windows_process_probe._console_signature", return_value=self.signature), \
+                ObservedProcess(11, allow_cleanup_termination=True) as process:
+            measurement = process.measure(self.console, self.host)
+            receipt = verify_console_host(process, self.host, measurement)
+            self.assertTrue(receipt["admitted"])
+            self.assertEqual(["Microsoft Corporation"], receipt["publisher_organizations"])
+            with patch("scripts.windows_process_probe._console_signature",
+                       return_value={**self.signature, "path": str(alias)}), self.assertRaisesRegex(RuntimeError, "publisher"):
+                verify_console_host(process, self.host, measurement)
+
     def test_identical_console_copy_or_other_system_executable_is_not_admitted(self):
         other = self.console.with_name("not-conhost.exe")
         other.write_bytes(self.console.read_bytes())

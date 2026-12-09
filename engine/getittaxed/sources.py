@@ -22,7 +22,7 @@ from openpyxl.utils.datetime import CALENDAR_MAC_1904, CALENDAR_WINDOWS_1900, fr
 
 from . import workbooks as wb
 from .source_grid import grid_tables as _grid_tables
-from .source_store import ShardWriter, iter_rows
+from .source_store import ShardWriter, iter_rows, publish_content
 
 INDEX_VERSION = "v12"
 FORMATS = {
@@ -561,7 +561,7 @@ def _snapshot(path, cache, verified=None):
                 name.unlink(missing_ok=True)
                 raise
         try:
-            os.replace(name, target)
+            publish_content(name, target, sha)
         finally:
             name.unlink(missing_ok=True)
         stamp = _stat_identity(target.stat())

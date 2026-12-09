@@ -9,12 +9,12 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
-from contextlib import redirect_stdout
+from contextlib import closing, redirect_stdout
 
 from getittaxed import sources
 from getittaxed.catalog_proof import verify_catalog
 from getittaxed.relations import verify_table
-from getittaxed.source_store import BACKEND, ShardWriter, member_key, read_catalog
+from getittaxed.source_store import BACKEND, ShardWriter, member_key, read_catalog, publish_content
 from getittaxed.workbooks import digest_file
 
 
@@ -125,7 +125,7 @@ class SourceRowStore(unittest.TestCase):
         self.assertEqual(len(inventory["tables"]), 1)
         self.assertEqual(inventory["tables"][0]["path"], "a.csv")
         self.assertEqual(inventory["errors"][0]["category"], "processing_failure")
-        with sqlite3.connect(inventory["tables"][0]["data_path"]) as db:
+        with closing(sqlite3.connect(inventory["tables"][0]["data_path"])) as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM members").fetchone()[0], 1)
         verify_catalog(inventory)
 
@@ -144,7 +144,7 @@ class SourceRowStore(unittest.TestCase):
         with patch.object(source_store.os, "replace", side_effect=fail_shard):
             with self.assertRaisesRegex(OSError, "shard publication failure"):
                 sources.index_sources(self.folder, self.cache)
-        with sqlite3.connect(self.cache / "source-index-locations.sqlite3") as db:
+        with closing(sqlite3.connect(self.cache / "source-index-locations.sqlite3")) as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM locations").fetchone()[0], 0)
         recovered = sources.index_sources(self.folder, self.cache)
         self.assertEqual(recovered["errors"], [])
@@ -188,6 +188,51 @@ class SourceRowStore(unittest.TestCase):
             self.assertEqual(len(inventory["tables"]), 6)
             verify_catalog(inventory)
         self.assertEqual(results[0]["sha256"], results[1]["sha256"])
+
+    def test_windows_publication_race_accepts_only_an_identical_completed_file(self):
+        staged = self.root / "staged"
+        target = self.root / "captured"
+        staged.write_bytes(b"Current exact evidence\n")
+        digest = digest_file(staged)
+        from getittaxed import source_store
+
+        def won(source, destination):
+            Path(destination).write_bytes(Path(source).read_bytes())
+            raise PermissionError("Synthetic Windows open-reader replacement denial")
+
+        with patch.object(source_store.os, "replace", side_effect=won):
+            publish_content(staged, target, digest)
+        self.assertEqual(target.read_bytes(), staged.read_bytes())
+        target.unlink()
+
+        def corrupted(source, destination):
+            Path(destination).write_bytes(b"Different evidence")
+            raise PermissionError("Synthetic Windows open-reader replacement denial")
+
+        with patch.object(source_store.os, "replace", side_effect=corrupted), self.assertRaisesRegex(ValueError, "content hash"):
+            publish_content(staged, target, digest)
+        self.assertEqual(b"Different evidence", target.read_bytes())
+        target.unlink()
+        with patch.object(source_store.os, "replace", side_effect=PermissionError("No winner")), self.assertRaisesRegex(PermissionError, "No winner"):
+            publish_content(staged, target, digest)
+
+    def test_source_scan_reconciles_a_snapshot_won_by_another_reader(self):
+        source = self.write("a.csv", "12.30")
+        from getittaxed import source_store
+        original = source_store.os.replace
+
+        def simultaneous(source_path, target_path):
+            if Path(target_path).suffix == ".source":
+                Path(target_path).write_bytes(Path(source_path).read_bytes())
+                raise PermissionError("Synthetic concurrent reader owns the exact published snapshot")
+            return original(source_path, target_path)
+
+        with patch.object(source_store.os, "replace", side_effect=simultaneous):
+            inventory = sources.index_sources(self.folder, self.cache)
+        self.assertEqual([], inventory["errors"])
+        self.assertEqual("12.30", self.records(inventory["tables"][0])[0]["values"]["Amount"])
+        self.assertEqual(digest_file(source), inventory["files"][0]["sha256"])
+        verify_catalog(inventory)
 
     def test_new_indexing_does_not_import_legacy_native_database(self):
         self.write("a.csv", "12.30")

@@ -102,6 +102,27 @@ class ReleaseSequenceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "provenance digest changed"):
             HISTORY.load_published_clients(registry)
 
+    def test_windows_checkout_retains_exact_published_provenance_and_signature_bytes(self):
+        # Exercise Git's actual checkout conversion with the repository's rules,
+        # rather than making hash verification accept normalized text.
+        def git(*args):
+            return subprocess.run(["git", "-C", str(self.root), *args], check=True,
+                                  capture_output=True, timeout=30)
+        git("init", "--quiet")
+        git("config", "core.autocrlf", "true")
+        (self.root / ".gitattributes").write_bytes((REPOSITORY / ".gitattributes").read_bytes())
+        values = {"publisher/v0.3.0/build-provenance.json": b'{\n  "synthetic": true\n}\n',
+                  "publisher/v0.3.0/manifest.sig": b"synthetic-exact-signature-input\n"}
+        for name, data in values.items():
+            target = self.root / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+        git("add", ".gitattributes", *values)
+        for name in values:
+            (self.root / name).unlink()
+        git("checkout-index", "--all", "--force")
+        self.assertEqual(values, {name: (self.root / name).read_bytes() for name in values})
+
     def multi_arch_fixture(self):
         self.fixture()
         metadata = self.root / "publisher/v0.4.0"
