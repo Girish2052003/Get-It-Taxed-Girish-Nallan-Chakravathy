@@ -1,0 +1,104 @@
+# Get It Taxed — remaining user requirements after 0.3.0
+
+Status: active implementation and acceptance work. This document does not declare
+unfinished work complete and does not replace the original user stories.
+
+## Instructions for this round
+
+The owner requested completion of the remaining red/yellow items in the supplied
+independent 0.3.0 assessment, while preserving the working application and its
+existing release, native installation, signed updates, model freedom, audit memory,
+parallel execution, verification and repair limits.
+
+The owner explicitly excludes Windows publisher certification, Apple Developer ID
+and notarization, and continuous ML model retraining from this round. Existing
+retrieval-based audit memory remains in scope. The owner also explicitly rejects
+enabling GitHub immutable-release protection. Do not enable it or introduce locks
+that prevent changing templates, sources, business rules or supported settings.
+Package signatures and reproducible audit evidence continue to check what actually
+ran; editing current inputs remains supported through a newly captured audit.
+
+No company, branch, annexure name, source filename, period, threshold, provider or
+model may become a fixed business rule. Recommendations must retain manual choice.
+Historical amounts are not current evidence. A smaller output or skipped source
+population cannot satisfy the original completeness requirement.
+
+## Preserved starting point
+
+- Application source: `62339d7e1fdfb9e3ba3ed5a9cc03dd307a9451dc`, released as 0.3.0.
+- Starting main: `4d8576e4df0fb93e7187e63a845629614732171f`.
+- Final released engine suite: 548 passing tests and 11 explicit skips; all 165
+  earlier passing Linux test identifiers retained.
+- Six native payloads, nine universal-installation cases and seven public-delivery
+  jobs passed. The stable release and signed feed remain available during this work.
+- Nine original live financial evaluations: six partial, three waiting, zero
+  complete; a separate same-run continuation also did not establish acceptance.
+- Actual private master: 32 worksheets, 68,643 inventoried cells; actual source
+  extraction: 182 workbooks, zero extraction errors. No completed actual branch
+  report was established by the previous live audit.
+- The owner has no accepted matching-period H1 baseline. Do not ask for it again,
+  substitute the older report, invent expected figures or attribute the entire
+  execution failure to that missing baseline.
+
+## Requirement-by-requirement work register
+
+Repeated entries in the pasted assessment are mapped to the same requirement.
+Historical red entries for the already completed six-platform migration are
+preserved as historical comparisons, not newly reopened defects.
+
+| ID | Requested outcome | Work and required evidence |
+|---|---|---|
+| F01 | Complete actual H1 audit and every branch report | Diagnose real model/engine failures, execute the current master and sources through the ordinary application pipeline, verify all intended outputs and retain unresolved evidence explicitly. |
+| F02 | Correct actual annexures including 11.2 and 12.2 | Independent source-population and calculation reconciliation, with no annexure-specific engine rules or copied historical answers. |
+| F03 | Live financial acceptance across configurable providers/models | Run an independently checked financial fixture through the selected real provider; preserve exact profile/model/resource evidence. An adapter, mock response or one JSON answer does not establish financial acceptance for every model. |
+| S01 | Discover every intended requirement and interpret changed instructions | Strengthen independent inventories, grounded references, current scope and lossless paging. Exercise changed wording/layout/thresholds. Finite tests cannot certify every future natural-language intention. |
+| S02 | Retrieve every applicable source record | Trace source roles, evidence families, scope, complete populations and structural exclusions; retain ambiguities rather than silently dropping data. |
+| X01 | Complete Excel/VBA/add-in and advanced workbook behavior | Inventory actual workbook features; implement concrete missing semantics and readers with independent results. Preserve unsupported features without accepting stale caches or executing untrusted code. Full compatibility remains open until its applicable behavior has evidence. |
+| X02 | Every source format | Extend real readers and inspectable unsupported-format handling. Future undocumented formats require a defined parser and evidence; a filename extension alone is not support. |
+| P01 | Windows x86 | Verify current .NET/private-Python/dependency feasibility, implement compatible payload and installer/update identity, and obtain accurately labelled execution evidence. |
+| P02 | Linux x86 | Establish an actual desktop/runtime/dependency stack and execution evidence; do not relabel an x64 build. |
+| P03 | ARM32 | Establish a compatible native runtime, private dependencies, desktop, packaging and actual execution scope. |
+| P04 | RISC-V | Establish a compatible runtime/dependency stack and actual deployment evidence; architecture detection is insufficient. |
+| P05 | ChromeOS native application | Distinguish a native application from a Linux-container or remote-browser deployment. Preserve that distinction in acceptance claims. |
+| P06 | Every OS/hardware combination and century-scale maintenance | Preserve extensibility and accurate prerequisites; establish finite supported targets individually. Unknown future operating systems or hardware cannot be certified by present tests. |
+| L01 | One million genuinely unique Excel workbooks | Generate unique physical workbooks, independently check content, measure cold/warm extraction, cache size, records, resource use and errors. The previous repeated-content CSV result cannot substitute. |
+| L02 | Complete million-file audit execution | Measure full scope/plan/execution/publication separately from indexing. Retain the workload, resource conditions and independently expected outputs. |
+| L03 | Performance on Anna's hardware | Provide reproducible hardware/benchmark measurements and execute on that hardware when it is available. Remote CI measurements are not that machine's acceptance. |
+| H01 | Comprehensive GPU performance validation | Use an actual selected inference backend/model and measured device execution; distinguish GPU enumeration, memory estimates and real accelerated inference. |
+| M01 | Demonstrated accuracy improvement from accumulated memory | Compare independently verified current audit outcomes with and without applicable approved knowledge, keeping current source/template authority. Do not introduce continuous retraining this round or promise inevitable long-term gains. |
+| A01 | Every future provider protocol and parameter | Preserve configurable profiles and declarative extensions; implement concrete new transport semantics when defined. Unknown future protocols cannot be tested today. |
+
+## First reproduced issues and measurements
+
+1. The restored actual master has no formula cells. Its failed live execution
+   stalled in requirement interpretation; additional formula functions alone
+   cannot resolve that first blocker.
+2. The existing first inventory request repeats schema material and uses verbose
+   JSON encoding. The retained local-model logs show expensive cold prefill.
+   Measure exact prompt tokens and latency before/after any lossless change;
+   retain full schema validation, evidence, independent review and run budgets.
+3. Source role detection admits some mixed-label aggregate footer rows as detail.
+   Recognize grounded structural evidence without broad text-only exclusion or
+   assuming that every footer value is the same measure as the detail records.
+4. The source cache creates one DuckDB file per distinct source content. A measured
+   1,000-unique-workbook baseline consumed 800,175,267 logical cache bytes for
+   2,000 detail records. Address the actual storage overhead before attempting a
+   million-unique-workbook measurement.
+
+## Working and release discipline
+
+- Preserve original failed runs and accumulated budgets; label new diagnostics
+  and new acceptance invocations separately. Never manufacture a successful live
+  result with an imported hand-authored plan.
+- Private workbooks, reports, model prompts, keys and credentials stay outside the
+  public repository. Commit synthetic reproductions and deidentified evidence.
+- Independent tests must assert observable behavior, complete relevant populations,
+  source lineage, exact financial values and saved workbook results.
+- New native support requires matching package identity, runtime/dependencies,
+  installed application, protected credentials, update/recovery and public delivery
+  evidence. Cross-compilation and emulation must be labelled as such.
+- Publish a new version only from the tested source; do not overwrite 0.3.0 assets
+  as a substitute for an upgrade. Do not enable GitHub immutable-release protection.
+- Report implemented, measured, unresolved and explicitly deferred requirements
+  separately. A red/yellow item becomes green only for the behavior actually
+  implemented and demonstrated.
