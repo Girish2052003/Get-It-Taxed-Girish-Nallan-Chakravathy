@@ -427,6 +427,13 @@ def _json_tables(path, fmt):
 
             yield table(None, enumerate(iter_array(source, _json_decoder()), 1))
             return
+        if first == "{":
+            from .source_json import has_named_arrays, iter_named_arrays
+
+            if has_named_arrays(source, _json_decoder()):
+                for name, rows in iter_named_arrays(source, _json_decoder()):
+                    yield table(name, enumerate(rows, 1))
+                return
         payload = _load_json(source.read())
         if (
             isinstance(payload, dict)
