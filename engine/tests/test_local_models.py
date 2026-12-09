@@ -118,6 +118,31 @@ class LocalModelTests(unittest.TestCase):
         self.addCleanup(reopened.close)
         self.assertEqual(reopened.status()["runtime"]["archive_sha256"], digest)
 
+    def test_external_archive_replacement_cannot_swap_hash_bound_runtime_bytes(self):
+        archive = self.archive("replaceable.zip")
+        original_digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        original_files = {}
+        with zipfile.ZipFile(archive) as source:
+            for name in source.namelist():
+                original_files[name] = source.read(name)
+        install_snapshot = self.manager._install_snapshot
+
+        def replace_external_then_install(snapshot, digest, expected, origin):
+            # Reproduce replacement at the validation/extraction boundary. The
+            # installed bytes must still come from the already admitted handle.
+            replacement = {name: content + b"unadmitted replacement" for name, content in original_files.items()}
+            self.archive("replaceable.zip", replacement)
+            return install_snapshot(snapshot, digest, expected, origin)
+
+        with patch.object(self.manager, "_install_snapshot", side_effect=replace_external_then_install):
+            result = self.run_job("runtime.import", {"path": str(archive), "sha256": original_digest})
+        self.assertEqual(result["state"], "completed", result)
+        runtime = self.manager.status()["runtime"]
+        self.assertEqual(runtime["archive_sha256"], original_digest)
+        self.assertNotEqual(hashlib.sha256(archive.read_bytes()).hexdigest(), original_digest)
+        for name, expected_bytes in original_files.items():
+            self.assertEqual((Path(runtime["directory"]) / name).read_bytes(), expected_bytes)
+
     def test_official_runtime_selection_uses_native_windows_architecture(self):
         release = {"assets": [{"name": name, "digest": "sha256:" + str(index) * 64,
                                "browser_download_url": "https://github.com/ollama/ollama/releases/download/test/" + name}

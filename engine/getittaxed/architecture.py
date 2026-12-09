@@ -54,6 +54,114 @@ def pe_architecture(source):
         return architecture
 
 
+def pe_imports(source):
+    """Read bounded direct/delayed PE imports without loading executable code.
+
+    Only import metadata is read, even for large GPU libraries. Malformed or
+    unsupported tables fail closed; an empty result is never a parsing fallback.
+    """
+    context = nullcontext(source) if hasattr(source, "read") else open(source, "rb")
+    with context as handle:
+        read_bytes = 0
+
+        def read_at(position, count):
+            nonlocal read_bytes
+            if position < 0 or position + count > 8 * 1024**3 or not 0 <= count <= 1024**2:
+                raise ArchitectureError("A PE import metadata read exceeds its bounds.")
+            read_bytes += count
+            if read_bytes > 8 * 1024**2:
+                raise ArchitectureError("PE import metadata exceeds its inspection budget.")
+            try:
+                handle.seek(position)
+                value = handle.read(count)
+            except (OSError, ValueError) as exc:
+                raise ArchitectureError("PE import metadata could not be read.") from exc
+            if len(value) != count:
+                raise ArchitectureError("A PE import header or table is truncated.")
+            return value
+
+        dos = read_at(0, 64)
+        if dos[:2] != b"MZ":
+            raise ArchitectureError("A PE import image has no DOS executable header.")
+        pe = struct.unpack_from("<I", dos, 60)[0]
+        if not 64 <= pe <= 1024**2:
+            raise ArchitectureError("A PE import image has an invalid header offset.")
+        coff = read_at(pe, 24)
+        if coff[:4] != b"PE\0\0":
+            raise ArchitectureError("A PE import image has no PE signature.")
+        machine, section_count = struct.unpack_from("<HH", coff, 4)
+        optional_size = struct.unpack_from("<H", coff, 20)[0]
+        if machine not in _PE_ARCHITECTURES or not 1 <= section_count <= 96 or not 96 <= optional_size <= 4096:
+            raise ArchitectureError("A PE import image has unsupported header bounds.")
+        optional = read_at(pe + 24, optional_size)
+        magic = struct.unpack_from("<H", optional)[0]
+        if magic != (0x10b if machine == 0x14c else 0x20b):
+            raise ArchitectureError("A PE import image has an incompatible optional header.")
+        directory_start = 96 if magic == 0x10b else 112
+        if optional_size < directory_start:
+            raise ArchitectureError("A PE import image has a truncated data directory.")
+        directory_count = struct.unpack_from("<I", optional, directory_start - 4)[0]
+        if directory_count > (optional_size - directory_start) // 8:
+            raise ArchitectureError("A PE data directory exceeds its optional header.")
+        headers_size = struct.unpack_from("<I", optional, 60)[0]
+        section_data = read_at(pe + 24 + optional_size, section_count * 40)
+        sections = [struct.unpack_from("<IIII", section_data, index * 40 + 8) for index in range(section_count)]
+
+        def location(rva, count=1):
+            if not 0 < rva <= 0xffffffff or rva + count > 0x100000000:
+                raise ArchitectureError("A PE import references an invalid address.")
+            candidates = []
+            if rva < headers_size and rva + count <= headers_size:
+                candidates.append((rva, headers_size - rva))
+            for virtual_size, virtual, raw_size, raw in sections:
+                displacement = rva - virtual
+                if 0 <= displacement < max(virtual_size, raw_size) and displacement + count <= raw_size:
+                    candidates.append((raw + displacement, raw_size - displacement))
+            if len(candidates) != 1:
+                raise ArchitectureError("A PE import points outside a unique stored region.")
+            return candidates[0]
+
+        def name(rva):
+            position, available = location(rva)
+            value = read_at(position, min(available, 4096))
+            end = value.find(b"\0")
+            if end <= 0:
+                raise ArchitectureError("A PE import library name is missing or unterminated.")
+            try:
+                text = value[:end].decode("ascii")
+            except UnicodeDecodeError as exc:
+                raise ArchitectureError("A PE import library name is invalid.") from exc
+            if any(ord(character) < 33 or character in "/\\:" for character in text):
+                raise ArchitectureError("A PE import library name contains an unsupported path.")
+            return text.lower()
+
+        imports = set()
+        for index, stride, name_index in ((1, 20, 3), (13, 32, 1)):
+            if index >= directory_count:
+                continue
+            rva, size = struct.unpack_from("<II", optional, directory_start + index * 8)
+            if not rva and not size:
+                continue
+            if not rva or not stride <= size <= stride * 4096:
+                raise ArchitectureError("A PE import table has an unsupported size.")
+            start, _ = location(rva, size)
+            table = read_at(start, size)
+            terminated = False
+            for offset in range(0, size - stride + 1, stride):
+                descriptor = struct.unpack_from("<" + "I" * (stride // 4), table, offset)
+                if not any(descriptor):
+                    terminated = True
+                    break
+                # Absolute-address delay imports cannot establish a dependable
+                # RVA without additional relocation semantics. Reject them.
+                if index == 13 and descriptor[0] != 1:
+                    raise ArchitectureError("Unsupported absolute-address PE delay imports.")
+                imports.add(name(descriptor[name_index]))
+            if not terminated:
+                raise ArchitectureError("A PE import table is unterminated.")
+        return sorted(imports)
+
+
 class _SystemInfo(ctypes.Structure):
     _fields_ = [("architecture", ctypes.c_ushort), ("reserved", ctypes.c_ushort),
                 ("page_size", ctypes.c_uint32), ("minimum_address", ctypes.c_void_p),

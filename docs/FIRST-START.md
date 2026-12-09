@@ -26,6 +26,8 @@ Use the model catalogue and connection test where the endpoint supports them. En
 
 Set only reasoning options supported by that model. Providers do not all use the same reasoning levels. Advanced options and budgets are available in Settings; an unsupported option produces an explicit issue rather than silently switching providers.
 
+New installations choose the recommended concurrent worker count automatically when each new audit starts. The Runtime settings show the detected hardware and refresh the recommendation while that page is open. Leave automatic selection enabled, apply the recommendation once, or choose your own worker count. Existing saved manual settings are retained. The selected count is recorded with the audit and stays fixed when it resumes or changes models.
+
 After saving your profiles and role assignments, choose **Test configured models** on the audit screen. This sends a synthetic two-branch exercise through your actual planner, verifier and repair configuration. A separate known-answer check evaluates the resulting workbook. A successful connection alone is not enough: this exercise also checks whether the selected models produce an executable interpretation. Its audit-history entry is labelled **MODEL-SAMPLE**, and failures include the actual issue. The sample contains no customer source data. Hosted models may charge their normal API fees.
 
 Choose the appropriate network mode:

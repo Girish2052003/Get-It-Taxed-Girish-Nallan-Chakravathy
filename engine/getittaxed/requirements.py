@@ -217,8 +217,11 @@ def _normalized(entries, template, evidence):
         if not isinstance(entry, dict):
             raise PlanError("Invalid independent requirement.")
         sheet, target, metric = entry.get("sheet"), entry.get("target"), entry.get("metric")
-        if not isinstance(sheet, str) or sheet not in names or not address(target) or target.upper() != target:
-            raise PlanError("An independent requirement has an unknown target.")
+        if not isinstance(sheet, str) or sheet not in names:
+            raise PlanError(f"Invalid requirement.sheet {str(sheet)[:120]!r}: use an exact worksheet name from the current workbook index.")
+        if not address(target) or target.upper() != target:
+            raise PlanError(f"Invalid requirement.target {str(target)[:120]!r}: use a bare uppercase A1-style cell coordinate within Excel bounds. "
+                            "Keep the worksheet name in sheet and cite the instruction or heading in refs; the target is its requested output location.")
         if (
             not isinstance(metric, str)
             or metric not in METRICS

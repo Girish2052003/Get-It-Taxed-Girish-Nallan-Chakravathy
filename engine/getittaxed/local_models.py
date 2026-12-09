@@ -30,7 +30,7 @@ from urllib.parse import urljoin, urlparse
 import httpx
 
 from .config import ConfigurationError, atomic_json, check_endpoint
-from .architecture import ArchitectureError, architecture_info, pe_architecture
+from .architecture import ArchitectureError, architecture_info, pe_architecture, pe_imports
 
 
 class LocalModelError(RuntimeError):
@@ -101,6 +101,57 @@ def _official_windows_asset(release, info=None):
     if not isinstance(download, str) or not download.startswith("https://github.com/ollama/ollama/releases/download/") or not download.endswith("/" + wanted):
         raise LocalModelError("The runtime download is not the matching official Ollama release asset.")
     return {"url": download, "sha256": digest, "architecture": native}
+
+
+# Reviewed publisher packaging anomaly, bound to the entire immutable archive
+# and exact foreign file. Unknown archives never inherit this exception.
+_REVIEWED_WINDOWS_RUNTIME_EXTRAS = {
+    "6cd6e85c7a18a6d18bd16e0396bb920c8edadbdeda35b8cb021b8c4eb05a5d66": {
+        "architecture": "arm64",
+        "source": "https://github.com/ollama/ollama/releases/download/v0.40.21/ollama-windows-arm64.zip",
+        "path": "lib/ollama/cuda_v13/vcruntime140_1.dll",
+        "sha256": "f54b66a5729a9e74e3f4a79dabcd399418d341774d0e0c7c2e07b0f07901ca29",
+        "foreign_architecture": "x64",
+    }
+}
+
+
+def _prepare_windows_runtime(directory, records, archive_sha256, info=None, check_cancel=None):
+    info = architecture_info() if info is None else info
+    reviewed = _REVIEWED_WINDOWS_RUNTIME_EXTRAS.get(archive_sha256)
+    result = {"removed_unused_foreign_files": []}
+    if info.get("system") != "Windows" or not reviewed or info.get("native_arch") != reviewed["architecture"]:
+        return result
+    directory = Path(directory)
+    target = directory.joinpath(*PurePosixPath(reviewed["path"]).parts)
+    matches = [record for record in records if record["path"] == reviewed["path"]]
+    if len(matches) != 1 or matches[0]["sha256"] != reviewed["sha256"]:
+        raise LocalModelError("The reviewed upstream runtime extra does not match its exact file receipt.")
+    with target.open("rb") as handle:
+        digest = hashlib.file_digest(handle, "sha256").hexdigest()
+    if digest != reviewed["sha256"] or pe_architecture(target) != reviewed["foreign_architecture"]:
+        raise LocalModelError("The reviewed upstream runtime extra has changed; nothing was removed.")
+    checked = 0
+    for record in records:
+        if check_cancel:
+            check_cancel()
+        relative = PurePosixPath(record["path"])
+        if relative.suffix.lower() not in {".exe", ".dll", ".pyd"}:
+            continue
+        try:
+            imports = pe_imports(directory.joinpath(*relative.parts))
+        except (ArchitectureError, OSError) as exc:
+            raise LocalModelError("Cannot establish complete direct and delayed runtime imports: " + relative.as_posix()) from exc
+        if relative.as_posix() != reviewed["path"] and target.name.lower() in imports:
+            raise LocalModelError("The reviewed foreign runtime extra is still imported; nothing was removed.")
+        checked += 1
+    target.unlink()
+    records.remove(matches[0])
+    result["removed_unused_foreign_files"].append({
+        **reviewed, "archive_sha256": archive_sha256, "native_import_tables_checked": checked,
+        "reason": "Exact reviewed upstream x64 extra; no bundled executable or library references it through direct or delayed imports."
+    })
+    return result
 
 
 def _validate_windows_runtime(directory, executable, records, info=None):
@@ -329,9 +380,30 @@ class LocalModelManager:
         if not path.is_file() or path.suffix.lower() != ".zip":
             raise LocalModelError("Select the standalone Ollama runtime ZIP archive.")
         expected = _digest(expected)
-        digest = self._hash_file(path)
-        if expected and digest != expected:
-            raise LocalModelError("Runtime SHA-256 does not match the publisher checksum; nothing was installed.")
+        # A user-selected path may be replaced or edited while it is being
+        # imported. Hash the bytes copied to an owned temporary handle, then
+        # extract from that same handle; never reopen the external path after
+        # checking its digest. TemporaryFile is private and unlinked/deleted on
+        # close, so a later pathname replacement cannot swap the admitted ZIP.
+        with tempfile.TemporaryFile(mode="w+b", prefix="runtime-snapshot-", dir=self.directory) as snapshot:
+            checksum, size = hashlib.sha256(), 0
+            with path.open("rb") as source:
+                for block in iter(lambda: source.read(1024 * 1024), b""):
+                    self._check_cancel()
+                    size += len(block)
+                    if size > 16 * 1024**3:
+                        raise LocalModelError("Runtime archive exceeds the 16 GiB import size limit.")
+                    if shutil.disk_usage(self.directory).free < len(block) + 64 * 1024**2:
+                        raise LocalModelError("There is insufficient disk space to snapshot this runtime safely.")
+                    snapshot.write(block)
+                    checksum.update(block)
+            digest = checksum.hexdigest()
+            if expected and digest != expected:
+                raise LocalModelError("Runtime SHA-256 does not match the publisher checksum; nothing was installed.")
+            snapshot.seek(0)
+            return self._install_snapshot(snapshot, digest, expected, origin)
+
+    def _install_snapshot(self, snapshot, digest, expected, origin):
         with self.lock:
             if self.process and self.process.poll() is None:
                 raise LocalModelError("Stop the managed runtime before replacing it.")
@@ -340,7 +412,7 @@ class LocalModelManager:
         staging = Path(tempfile.mkdtemp(prefix=".staging-", dir=runtime_root))
         try:
             receipt, seen, size = [], set(), 0
-            with zipfile.ZipFile(path) as archive:
+            with zipfile.ZipFile(snapshot) as archive:
                 for info in archive.infolist():
                     self._check_cancel()
                     relative = _safe_zip_path(info.filename)
@@ -374,13 +446,15 @@ class LocalModelManager:
             executables = [item["path"] for item in receipt if PurePosixPath(item["path"]).name == executable_name]
             if len(executables) != 1:
                 raise LocalModelError(f"The archive must contain exactly one {executable_name} runtime.")
+            preparation = _prepare_windows_runtime(staging, receipt, digest, host, self._check_cancel)
             architecture = _validate_windows_runtime(staging, executables[0], receipt, host)
             destination = runtime_root / (digest[:16] + "-" + uuid.uuid4().hex[:8])
             os.replace(staging, destination)
             runtime = {"kind": "ollama", "directory": str(destination), "executable": executables[0],
                        "archive_sha256": digest, "publisher_checksum_supplied": bool(expected),
                        "origin": origin, "installed_at": _now(), "files": receipt,
-                       "architecture": architecture["architecture"], "architecture_validation": architecture}
+                       "architecture": architecture["architecture"], "architecture_validation": architecture,
+                       "preparation": preparation}
             with self.lock:
                 self.state["runtime"] = runtime
                 self._save()
@@ -407,7 +481,14 @@ class LocalModelManager:
             if response.status_code != 200 or len(response.content) > 4 * 1024**2:
                 raise LocalModelError("The official runtime release could not be checked. Import a verified ZIP instead.")
             release = response.json()
-        return self._download_runtime(_official_windows_asset(release, host))
+        asset = _official_windows_asset(release, host)
+        result = self._download_runtime(asset)
+        with self.lock:
+            self.state["runtime"].update(origin="official Ollama release", archive_url=asset["url"],
+                                         release_tag=str(release.get("tag_name", ""))[:200])
+            self._save()
+            result["runtime"] = copy.deepcopy(self.state["runtime"])
+        return result
 
     def _start(self, params):
         proposed_deadline = time.monotonic() + min(30, max(.1, float(params.get("deadline_seconds", 30))))

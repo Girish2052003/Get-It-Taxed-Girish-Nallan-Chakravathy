@@ -22,7 +22,7 @@ This feature and correctness release supersedes 0.2.0 while retaining the same W
 - Capability controls use actual provider metadata, custom metadata mappings or an explicit synthetic probe. Unknown capabilities are not guessed from a model name. A successful JSON probe is not a financial-audit acceptance result.
 - A declarative synchronous JSON/HTTP adapter maps request/response fields for compatible additional protocols without executing model-supplied code.
 - Active model changes pause and resume the same audit. Successful task receipts, original inputs, consumed budgets, elapsed time and repair limits survive. Revision history records the routing change; a crash during credential/settings persistence requires explicit reapplication before ordinary resume.
-- Hardware recommendations use measured CPU availability, physical memory and available container limits. The recommendation is editable and states its heuristic and missing measurements.
+- Hardware recommendations use measured CPU availability, physical memory and available container limits. New installations automatically select recommended workers at the start of each new audit; existing manual preferences remain manual. The Settings page refreshes its measurements and permits an explicit manual choice. The captured worker count remains fixed through resume and active model switches, alongside the original repair, request and time budgets.
 - Structured response alternatives now match the local read/final-response contract, including grammar-based local inference endpoints.
 
 ## Evidence, calculation and acceptance

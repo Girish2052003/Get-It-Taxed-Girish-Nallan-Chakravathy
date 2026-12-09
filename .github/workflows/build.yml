@@ -44,6 +44,11 @@ jobs:
       run: python -m unittest discover -s engine/tests -v
       env:
         PYTHONPATH: engine
+    - name: Install and exercise official native model runtime
+      shell: pwsh
+      run: |
+        python scripts/verify_managed_runtime.py --data-dir artifacts/managed-runtime-check --evidence artifacts/managed-runtime-validation.json
+        if ($LASTEXITCODE -ne 0) { throw 'Official native runtime lifecycle acceptance failed.' }
     - name: Build, install, and test deployment
       shell: pwsh
       run: ./packaging/build.ps1 -Architecture ${{ matrix.architecture }}
@@ -74,6 +79,7 @@ jobs:
           artifacts/installed-native-architecture.json
           artifacts/runtime-preparation.json
           artifacts/python-dependency-install.json
+          artifacts/managed-runtime-validation.json
         if-no-files-found: ignore
     name: Windows (${{ matrix.architecture }})
     timeout-minutes: 45
@@ -106,6 +112,17 @@ jobs:
         pattern: Universal-installer-evidence-*
         path: release-files
         merge-multiple: true
+    - uses: actions/download-artifact@v4
+      with:
+        pattern: Windows-validation-evidence-*
+        path: native-evidence
+    - name: Retain native execution evidence
+      run: |
+        for architecture in x64 arm64; do
+          for evidence in native-architecture installed-native-architecture update-validation managed-runtime-validation runtime-preparation; do
+            cp "native-evidence/Windows-validation-evidence-$architecture/$evidence.json" "release-files/$evidence-$architecture.json"
+          done
+        done
     - name: Publish the tested version once
       env:
         GH_TOKEN: ${{ github.token }}
@@ -125,7 +142,7 @@ jobs:
         cp "GetItTaxed-$version-Setup.exe" GetItTaxed-Setup.exe
         sha256sum GetItTaxed-*-Setup.exe GetItTaxed-Setup.exe GetItTaxed-*-Windows-*.zip > SHA256SUMS.txt
         printf '%s\n' "Product: Get It Taxed" "Version: $version" "Source commit: $RELEASE_COMMIT" "Successful workflow: https://github.com/$GH_REPO/actions/runs/$RELEASE_RUN_ID" "Required jobs: engine (Linux), native Windows x64 and ARM64, universal installer x64/ARM64/manual x64-on-ARM64" "Native checks: installed launcher, WPF/private-engine audit, independent workbook oracle, ten update/recovery and architecture-rejection cases per native architecture" "Binary hashes: SHA256SUMS.txt" > BUILD-RECEIPT.txt
-        gh release create "$tag" --target "$RELEASE_COMMIT" --title "Get It Taxed $version" --notes-file ../docs/RELEASE-NOTES.md GetItTaxed-*-Setup.exe GetItTaxed-Setup.exe GetItTaxed-*-Windows-*.zip universal-*.json FIRST-START.md RELEASE-VALIDATION.md SHA256SUMS.txt BUILD-RECEIPT.txt
+        gh release create "$tag" --target "$RELEASE_COMMIT" --title "Get It Taxed $version" --notes-file ../docs/RELEASE-NOTES.md GetItTaxed-*-Setup.exe GetItTaxed-Setup.exe GetItTaxed-*-Windows-*.zip universal-*.json native-architecture-*.json installed-native-architecture-*.json update-validation-*.json managed-runtime-validation-*.json runtime-preparation-*.json FIRST-START.md RELEASE-VALIDATION.md SHA256SUMS.txt BUILD-RECEIPT.txt
   universal-build:
     name: Assemble universal installer
     needs:

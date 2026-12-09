@@ -105,3 +105,26 @@ The user explicitly added both requirements during implementation; neither repla
 - [x] Recommend worker counts using observed CPU/memory constraints with editable user control.
 - [x] Switch configured models in an active audit through a bounded pause and recorded configuration revision; preserve successful tasks, consumed budgets and repair counts.
 - [x] Run a real local model acceptance sample separately from deterministic protocol doubles; record exact model/runtime identity and outcome.
+
+## Accepted scope addition: native Windows architecture and automatic choices
+
+The user's two numbered architecture additions repeat the same installer requirement. They add to the earlier scope. Real-time recommendations and compatible manual choices must coexist with captured audit inputs, bounded repair and reproducible execution limits.
+
+### Task 8: Native Windows packages and universal installation
+
+- [x] Build matching x64 and ARM64 desktop, stable launcher, private Python and native dependencies; validate their actual machine identity and imports.
+- [x] Include the matching Microsoft C++ runtime locally and verify its publisher and architecture.
+- [x] Assemble both exact tested portables into one installer with automatic native selection and an explicit x64-on-ARM64 option.
+- [x] Retain legacy signed x64 update compatibility while selecting individually signed installed-platform entries for new clients.
+- [x] Reject foreign-platform updates, rollback payloads, unowned installation directories and unsupported processor architectures.
+- [ ] Pass native x64 and ARM64 engine, installed desktop and recovery gates for the final candidate.
+- [ ] Pass universal automatic installation on both native architectures and explicit x64 migration/execution on ARM64.
+- [ ] Publish immutable binaries, sign the exact two native payloads, test real older-client upgrades and verify public delivery on both native architectures.
+
+### Task 9: Automatic resource and local-runtime selection
+
+- [x] Select recommended workers for each new audit on new installations; retain existing manual preferences and allow an explicit override.
+- [x] Refresh hardware guidance in the actual desktop and keep a running audit's selected limits through model switches and resume.
+- [x] Select the managed model runtime from the measured native architecture and reject incompatible imported executable files.
+- [ ] Exercise the actual official managed runtime's download, installation, startup, health, restart and shutdown on both Windows architectures.
+- [ ] Preserve exact source/benchmark/model receipts and state failed or incomplete financial acceptance without converting it into a deployment claim.

@@ -54,7 +54,7 @@ This map follows the requested order: governing instructions, the previous relea
 | Continuous catalogue refresh | Timer in the actual desktop, configurable interval, cached data and explicit refresh errors under network policy. |
 | Local runtime installation/import | Integrity-checked official runtime download or local archive import, confined extraction, startup/shutdown/status and interruption handling. |
 | Local model download/import/list/delete/use | Model-management engine and UI; selected model profile created with a loopback endpoint. No fixed model identity. |
-| Hardware-aware worker suggestion | Measured CPU/memory/container limits, explicit reserve/per-worker heuristic, visible unknowns, editable recommendation. |
+| Hardware-aware worker suggestion and automatic selection | Measured CPU/memory/container limits, explicit reserve/per-worker heuristic and visible unknowns. New installations default to selecting the recommendation at each new audit; existing manual preferences remain unchanged. The running audit records and retains its selected worker count through model switches and resume. |
 | Model changes during active audit | Supervised pause, sanitized revision history, same run identity, preserved receipts and attempts, remaining shared budgets. Invalid settings do not cancel good work. |
 | Settings after interrupted switch | Pending transaction is visible; ordinary resume blocked until desired configuration is explicitly reapplied. |
 
@@ -94,6 +94,7 @@ This map follows the requested order: governing instructions, the previous relea
 | Optional compatible manual selection | Explicit x64-on-ARM64 choice with a mandatory emulated installed-audit and same-directory migration gate | No automatic emulation fallback; compatibility execution is never labelled native ARM64. |
 | Reinstall without mixed native libraries or lost audit data | Owned program-subtree replacement, obsolete-extension check, separate user-data sentinel and unowned-directory rejection | Architecture changes require the installer; ordinary updates/rollback retain the installed architecture. |
 | Clear unsupported-platform behavior | x86, ARM32, RISC-V, unknown architectures and incompatible manual choices are rejected | No claim of support for processors or Windows versions without an implemented and executed payload. |
+| Live guidance with Anna's own choices retained | Hardware guidance refreshes while its Settings page is open; model catalogues refresh on the selected interval. Anna can choose automatic worker selection, apply a recommendation once, or enter his own settings. | Current audit inputs and execution limits remain captured for reproducibility; an explicit model switch preserves successful work and spent budgets. |
 
 ## Items that cannot truthfully be marked universally green
 

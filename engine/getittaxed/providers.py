@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 import threading
 from urllib.parse import quote
 
@@ -60,16 +61,18 @@ def _validate_shape(value, schema, path="response"):
         if operator not in schema:
             continue
         matched = 0
+        failures = []
         for alternative in schema[operator]:
             try:
                 _validate_shape(value, alternative, path)
                 matched += 1
-            except ProviderError:
-                pass
+            except ProviderError as exc:
+                failures.append(str(exc))
         if ((operator == "anyOf" and not matched) or
             (operator == "oneOf" and matched != 1) or
             (operator == "allOf" and matched != len(schema[operator]))):
-            raise ProviderError(f"{path} does not match the permitted response alternatives.")
+            detail = " ".join(dict.fromkeys(failures))[:1500]
+            raise ProviderError(f"{path} does not match the permitted response alternatives." + (" " + detail if detail else ""))
     type_name = schema.get("type")
     types = {"object": dict, "array": list, "string": str, "integer": int,
              "number": (int, float), "boolean": bool, "null": type(None)}
@@ -81,6 +84,9 @@ def _validate_shape(value, schema, path="response"):
         raise ProviderError(f"{path} has an invalid type.")
     if "enum" in schema and value not in schema["enum"]:
         raise ProviderError(f"{path} is not an allowed value.")
+    if isinstance(value, str) and "pattern" in schema and re.search(schema["pattern"], value) is None:
+        detail = schema.get("description", "The value does not match the required string pattern.")
+        raise ProviderError(f"{path}: {detail}")
     if isinstance(value, dict):
         for key in schema.get("required", []):
             if key not in value:

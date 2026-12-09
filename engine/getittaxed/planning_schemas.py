@@ -6,6 +6,12 @@ financial meaning still pass the independent grounding and execution checks.
 
 TEXT = {"type": "string"}
 TEXTS = {"type": "array", "items": TEXT}
+# Syntax and worksheet bounds already enforced by contracts.address(). This
+# tells constrained decoders the same target type; it selects no output cells.
+CELL_COORDINATE = {"type": "string", "pattern": (
+    r"^(?:[A-Z]{1,2}|[A-W][A-Z]{2}|X[A-E][A-Z]|XF[A-D])"
+    r"(?:[1-9][0-9]{0,5}|10[0-3][0-9]{4}|104[0-7][0-9]{3}|1048[0-4][0-9]{2}|10485[0-6][0-9]|104857[0-6])$"),
+    "description": "Bare uppercase A1-style output cell coordinate within Excel worksheet bounds. Put the exact worksheet name in sheet; put headings, labels and source instructions in description/refs. No worksheet prefix, range, dollar signs or heading prose."}
 REFERENCE = {"type": "object", "properties": {
     "sheet": TEXT, "cell": TEXT, "instruction_id": TEXT, "text": TEXT},
     "required": ["sheet"], "additionalProperties": False,
@@ -25,7 +31,7 @@ SCOPE_FIELDS = {
 SCOPE = {"type": "object", "properties": {**SCOPE_FIELDS,
     "companies": {"type": "array", "minItems": 1, "items": {"type": "object", "properties": SCOPE_FIELDS}}}}
 REQUIREMENT = {"type": "object", "properties": {
-    "id": TEXT, "sheet": TEXT, "target": TEXT, "description": TEXT,
+    "id": TEXT, "sheet": TEXT, "target": CELL_COORDINATE, "description": TEXT,
     "metric": {"type": "string", "enum": ["count", "sum", "min", "max", "average", "table", "lookup", "expression", "observation", "output"]},
     "refs": REFERENCES,
     "predicates": {"type": "array", "items": {"type": "object", "properties": {
