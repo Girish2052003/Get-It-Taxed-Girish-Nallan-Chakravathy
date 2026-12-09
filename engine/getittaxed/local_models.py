@@ -488,6 +488,7 @@ class LocalModelManager:
         if not path.is_file():
             raise LocalModelError("Select a standalone Ollama runtime ZIP or TAR archive.")
         expected = _digest(expected)
+        self._progress("Creating and verifying the owned runtime archive snapshot")
         # A user-selected path may be replaced or edited while it is being
         # imported. Hash the bytes copied to an owned temporary handle, then
         # extract from that same handle; never reopen the external path after
@@ -520,6 +521,7 @@ class LocalModelManager:
         staging = Path(tempfile.mkdtemp(prefix=".staging-", dir=runtime_root))
         try:
             try:
+                self._progress("Extracting the verified runtime archive")
                 receipt = extract_runtime(snapshot, staging, _safe_zip_path, self._check_cancel)
             except RuntimeArchiveError as exc:
                 raise LocalModelError(str(exc)) from exc
@@ -528,6 +530,7 @@ class LocalModelManager:
             executables = [item["path"] for item in receipt if PurePosixPath(item["path"]).name == executable_name]
             if len(executables) != 1:
                 raise LocalModelError(f"The archive must contain exactly one {executable_name} runtime.")
+            self._progress("Checking native runtime files and loader dependencies")
             preparation = _prepare_windows_runtime(staging, receipt, digest, host, self._check_cancel)
             architecture = _validate_native_runtime(staging, executables[0], receipt, host, digest)
             destination = runtime_root / (digest[:16] + "-" + uuid.uuid4().hex[:8])
@@ -824,6 +827,7 @@ class LocalModelManager:
             with self.lock:
                 self.state["job"].update(state="cancelled" if isinstance(exc, ProvisioningCancelled) else "failed",
                                          error=str(exc) if isinstance(exc, (LocalModelError, ConfigurationError)) else "Local-model operation failed. Check the selected file, network and available disk space.",
+                                         error_type=type(exc).__name__[:80],
                                          finished_at=_now())
                 self._save()
         finally:

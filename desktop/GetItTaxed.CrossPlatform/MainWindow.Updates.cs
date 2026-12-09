@@ -104,10 +104,12 @@ public sealed partial class MainWindow
             string identity = result.Text("version") + "\n" + settings["updates"].Text("manifest_url");
             if (Idle && !localJobRunning && updateAvailable && settings["updates"].Flag("auto_download") && automaticDownloadIdentity != identity)
             {
-                automaticDownloadIdentity = identity;
                 var package = await RequestAsync("updates.download", timeout: TimeSpan.FromMinutes(30));
                 if (package.Text("package_path").Length == 0) throw new InvalidOperationException("The engine did not return the downloaded package.");
                 updatePackage.Text = package.Text("package_path"); await InspectUpdateAsync();
+                if (!string.Equals(inspectedPackage, Path.GetFullPath(package.Text("package_path")),
+                    OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) return;
+                automaticDownloadIdentity = identity;
                 ShowNotice("A signed update has been downloaded and inspected. Open Updates when you are ready to install and restart.");
             }
         }

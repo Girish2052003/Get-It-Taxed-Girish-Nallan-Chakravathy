@@ -185,7 +185,7 @@ class TemplatePlanner:
         self.cancel = cancel
         self.memory_store = memory_store
         self.state_path = self.run_dir / "planning-checkpoints.json"
-        self.state = json.loads(self.state_path.read_text()) if self.state_path.exists() else {}
+        self.state = json.loads(self.state_path.read_text(encoding="utf-8")) if self.state_path.exists() else {}
 
     def _ask(self, role, system, data, schema, state):
         from .providers import _validate_shape

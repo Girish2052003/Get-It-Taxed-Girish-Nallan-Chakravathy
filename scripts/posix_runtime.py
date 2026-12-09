@@ -22,8 +22,23 @@ from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "engine"))
-from getittaxed.architecture import architecture_info, binary_identity
+from getittaxed.architecture import ArchitectureError, architecture_info, binary_identity
 from getittaxed.paths import normalize_system_path
+
+
+# This exact pinned ARM64 archive retains the interpreter's linker input.
+# It is ELF ET_REL (not a loadable runtime component), installed by CPython's
+# build rules: https://github.com/python/cpython/blob/v3.12.10/Makefile.pre.in
+# Keep the removal content-bound; no other relocatable/native file is skipped.
+REVIEWED_BUILD_OBJECTS = {
+    "lib/python3.12/config-3.12-aarch64-linux-gnu/python.o": {
+        "platform": "linux-arm64",
+        "bytes": 4248,
+        "sha256": "e0c3089cf480f8cfd42ebce82e5c5625d75f33f8bd94020de21b606aed060761",
+        "archive_sha256": "e1f450b77b81a250411855bb5e5cbd0f0acbc9ad46b5ea97f224452831bb3276",
+        "reason": "CPython interpreter link input; installed private runtimes do not build or relink Python.",
+    },
+}
 
 
 def sha256(path):
@@ -184,7 +199,20 @@ def normalize_tree(root):
 def prune_build_tools(runtime):
     """The end user never installs Python dependencies or needs pip launchers."""
     runtime = Path(runtime)
-    removed = []
+    removed, reviewed = [], []
+    # Validate reviewed build inputs before removing any tooling. A changed
+    # vendor archive or object requires a new review rather than a broad .o
+    # exclusion, and unrelated ET_REL/foreign files still fail inspection.
+    for relative, expected in REVIEWED_BUILD_OBJECTS.items():
+        path = runtime / relative
+        if not path.exists() and not path.is_symlink():
+            continue
+        if (any(parent.is_symlink() for parent in (path, *path.parents))
+                or not path.is_file() or path.stat().st_size != expected["bytes"]
+                or runtime_metadata(expected["platform"])["sha256"] != expected["archive_sha256"]
+                or sha256(path) != expected["sha256"]):
+            raise ValueError("A reviewed CPython build-only object changed or is not an ordinary file: " + relative)
+        reviewed.append({"path": relative, **expected})
     site = runtime / "lib/python3.12/site-packages"
     for path in list(site.glob("pip*")) + list(site.glob("setuptools*")) + [site / "_distutils_hack", site / "distutils-precedence.pth", runtime / "lib/python3.12/ensurepip"]:
         if path.exists():
@@ -195,7 +223,10 @@ def prune_build_tools(runtime):
         path.unlink()
     for path in list(runtime.rglob("__pycache__")):
         shutil.rmtree(path)
-    return removed
+    for record in reviewed:
+        (runtime / record["path"]).unlink()
+        removed.append(record["path"])
+    return {"removed_paths": removed, "reviewed_build_objects": reviewed}
 
 
 def _managed_pe(path):
@@ -234,7 +265,10 @@ def verify_native_files(root, platform):
             continue
         if magic not in (b"\x7fELF", b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca", b"\xca\xfe\xba\xbf", b"\xbf\xba\xfe\xca"):
             continue
-        form, architectures = binary_identity(path)
+        try:
+            form, architectures = binary_identity(path)
+        except (ArchitectureError, OSError) as exc:
+            raise ValueError("Native component inspection failed for " + path.relative_to(root).as_posix() + ": " + str(exc)) from exc
         if form != expected_format or expected_arch not in architectures:
             raise ValueError("A native dependency does not support the release OS/processor: " + path.relative_to(root).as_posix())
         if form == "ELF":

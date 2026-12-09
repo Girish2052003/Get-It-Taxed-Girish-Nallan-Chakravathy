@@ -25,7 +25,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from getittaxed import __version__
 from getittaxed.architecture import architecture_info, native_payload_files
 from getittaxed.config import DEFAULTS, atomic_json
-from getittaxed.updates import UpdateManager, canonical, sha256_file
+from getittaxed.updates import UpdateError, UpdateManager, canonical, sha256_file
 from engine.tests.update_fixtures import release_payload
 
 
@@ -85,7 +85,7 @@ class PosixRecoveryLauncherTests(unittest.TestCase):
         (self.root / "user-data").mkdir()
         (self.root / "user-data/memory-sentinel.txt").write_text("approved memory remains separate")
 
-    def prepare(self, *, failure=False):
+    def package(self, *, failure=False):
         payload = {**self.payload, "app/release-proof.txt": b"updated application fixture"}
         if failure:
             payload["app/GetItTaxed.Desktop"] = self.executables[1]
@@ -100,7 +100,10 @@ class PosixRecoveryLauncherTests(unittest.TestCase):
                 info.create_system = 3
                 info.external_attr = (stat.S_IFREG | (0o755 if name in manifest["executable_files"] else 0o644)) << 16
                 archive.writestr(info, data)
-        self.manager.install(archive_path)
+        return archive_path
+
+    def prepare(self, *, failure=False):
+        self.manager.install(self.package(failure=failure))
         value = json.loads((self.root / "update-transaction.json").read_text())
         # Simulate owners having exited; no production wait or attempt policy is changed.
         value["wait_pids"] = []
@@ -124,6 +127,35 @@ class PosixRecoveryLauncherTests(unittest.TestCase):
         atomic_json(self.root / "update-transaction.json", value)
         self.launcher.activate()
         self.assert_restored()
+
+    def test_custom_publisher_can_be_inspected_but_cannot_stage_against_a_different_bootstrap_pin(self):
+        pinned = (self.root / "bootstrap/release-public-key.txt").read_bytes()
+        self.key = Ed25519PrivateKey.generate()
+        custom_public = base64.b64encode(self.key.public_key().public_bytes(
+            serialization.Encoding.Raw, serialization.PublicFormat.Raw)).decode()
+        self.manager.public_key = custom_public
+        package = self.package()
+        # An installed client can inspect a custom publisher without changing
+        # trust in its stable launcher. Offline publisher tooling can do so too.
+        self.assertTrue(self.manager.inspect(package)["verified"])
+        publisher = UpdateManager(self.root / "publisher-inspection",
+            {**DEFAULTS, "updates": {"trusted_public_key": custom_public}}, inspection_platform=self.platform)
+        self.assertTrue(publisher.inspect(package)["verified"])
+        # Model a first update: failure must not create a baseline snapshot,
+        # application stage, user-data backup or transaction journal.
+        (self.root / "app/installed-release.json").unlink()
+
+        def inventory():
+            return {path.relative_to(self.root).as_posix(): (sha256_file(path), stat.S_IMODE(path.stat().st_mode))
+                    for path in self.root.rglob("*") if path.is_file()}
+
+        before = inventory()
+        with self.assertRaisesRegex(UpdateError, "publisher.*installer|installer.*publisher"):
+            self.manager.install(package)
+        self.assertEqual(inventory(), before)
+        self.assertEqual((self.root / "bootstrap/release-public-key.txt").read_bytes(), pinned)
+        for relative in (".update-staging", "update-transaction.json", "user-data/update-backup", "app/installed-release.json"):
+            self.assertFalse((self.root / relative).exists(), relative)
 
     def test_failed_native_health_restores_previous_application(self):
         self.prepare(failure=True)

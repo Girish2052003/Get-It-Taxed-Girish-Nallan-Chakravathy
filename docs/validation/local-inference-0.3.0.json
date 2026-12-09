@@ -440,6 +440,64 @@
       "outcome_note": "Fresh bounded live synthetic evaluation of the corrected mutually exclusive citation-reference schema. The first three replies had valid response structure but were rejected by current-template grounding checks for company references or exact citation support. The fourth inventory request exceeded the configured 300-second timeout. The audit paused with that fourth attempt still in flight; no inventory page or report was accepted. This run was not resumed and does not establish financial acceptance.",
       "retained_first_inventory_request_fingerprint": "a3c771d871e7bd8d3b6da04fd119777cc0cea05a090fa83df0d73673d9691502",
       "retained_fingerprint_basis": "Copied from this run's retained planning checkpoint; not reconstructed using later prompt or schema code."
+    },
+    {
+      "test": "grounded-reference-16k",
+      "input_kind": "synthetic",
+      "started_at_utc": "2026-12-09T02:59:20.311536+00:00",
+      "status": "waiting",
+      "elapsed_seconds": 222.03,
+      "elapsed_seconds_basis": "Measured harness wall time, including runtime startup, connection check and application work.",
+      "charged_audit_elapsed_seconds": 208.46580944499874,
+      "run_engine_version": "0.3.0",
+      "configured_run_deadline_seconds": 1500,
+      "configured_model_request_timeout_seconds": 300,
+      "per_run_test_configuration_overrides": {
+        "context_size": 16384,
+        "max_output_tokens": 8192
+      },
+      "context_override_note": "This test used a 16,384-token runtime context after two separate 32,768-context startups failed. It changes no product default and does not reset any earlier audit.",
+      "source_inventory_items": 1,
+      "source_status_counts": {
+        "indexed": 1
+      },
+      "indexed_tables": 1,
+      "source_extraction_errors": 0,
+      "template_worksheets": 3,
+      "template_cells_inventoried": 27,
+      "published_report_count": 0,
+      "verified_cells": 0,
+      "unresolved_cells": null,
+      "requirement_inventory_completed": false,
+      "completed_verified_branches": 0,
+      "accepted_inventory_pages": 0,
+      "model_requests_reserved": 1,
+      "tokens_reserved": 25363,
+      "model_budget_source": "Cumulative SharedBudget SQLite row for the audit; the separate successful connection check is not included in that row.",
+      "token_accounting": "Conservative UTF-8 prompt bytes plus maximum output tokens; not measured token usage.",
+      "first_inventory_attempts_started": 1,
+      "first_inventory_attempt_in_flight": true,
+      "first_inventory_attempts_not_started": 3,
+      "maximum_inventory_attempts": 4,
+      "task_repairs_executed": 0,
+      "issue_categories": {
+        "planning_waiting": 1
+      },
+      "no_pre_authored_plan_supplied": true,
+      "no_authored_requirements_supplied": true,
+      "synthetic_known_answer_acceptance_enabled": true,
+      "matching_period_baseline_comparison_performed": false,
+      "financial_acceptance_passed": false,
+      "maximum_reported_child_rss_bytes": 3534450688,
+      "observed_server_exit_code": -9,
+      "observed_server_signal": "SIGKILL",
+      "server_termination_cause": "Not established; SIGKILL does not by itself prove an out-of-memory termination.",
+      "last_reported_prompt_tokens_processed": 4608,
+      "last_reported_prompt_progress_fraction": 0.93,
+      "connection_and_json_response_test": "passed",
+      "outcome_note": "Fresh bounded synthetic evaluation of the grounded-reference contract. The server passed the connection/JSON check, then was killed while processing the first inventory prompt. The application paused with its first inventory attempt in flight and its charged request retained. No inventory page, task receipt or report was accepted. No financial acceptance or out-of-memory diagnosis is claimed.",
+      "retained_first_inventory_request_fingerprint": "59b98c32d87d41aa575ab9ff143f3ba60e674c595c87e0a08a6d4957a35eb637",
+      "retained_fingerprint_basis": "Copied directly from this run's retained planning checkpoint; not reconstructed using later prompt or schema code."
     }
   ],
   "measurement_limits": [
@@ -451,5 +509,36 @@
     "The seventh run preserves its cumulative application-charged audit time separately from its final-resume harness wall time. The initial interrupted invocation has no finalized wall-time or peak-RSS harness measurement; recovery measurements do not reconstruct it."
   ],
   "post_live_schema_correction": "The first five results and their original fingerprints are unchanged. Nonempty-array grammar constraints were added afterward; the sixth release-platform-final run exercised them and remained partial. The seventh coordinate-contract-final run exercised explicit A1-coordinate instructions, retained its interruption/resume history and cumulative budgets, and also remained partial. Independent decoder testing established a mismatch in overlapping citation-reference alternatives; the correction makes those alternatives mutually exclusive and is not retroactively attributed to the seventh run. The eighth exclusive-reference-final run exercised the corrected contract: three structurally valid responses were rejected by grounding checks, then the fourth request timed out and the audit paused without an accepted inventory page or report. No successful live financial acceptance is claimed.",
-  "all_original_financial_acceptance_closed": false
+  "all_original_financial_acceptance_closed": false,
+  "operational_startup_failures": [
+    {
+      "test": "grounded-reference-startup-1",
+      "phase": "inference_server_startup",
+      "context_size": 32768,
+      "max_output_tokens": 8192,
+      "elapsed_seconds": 6.12,
+      "maximum_reported_child_rss_bytes": 3533766656,
+      "observed_server_exit_code": null,
+      "observed_server_signal": null,
+      "audit_started": false,
+      "financial_acceptance_passed": false,
+      "outcome": "Inference server exited before readiness; no financial audit began.",
+      "measurement_note": "The earlier driver did not retain the process exit code."
+    },
+    {
+      "test": "grounded-reference-startup-2",
+      "phase": "inference_server_startup",
+      "context_size": 32768,
+      "max_output_tokens": 8192,
+      "elapsed_seconds": 4.12,
+      "maximum_reported_child_rss_bytes": 3402821632,
+      "observed_server_exit_code": -9,
+      "observed_server_signal": "SIGKILL",
+      "audit_started": false,
+      "financial_acceptance_passed": false,
+      "outcome": "Inference server exited before readiness; no financial audit began.",
+      "measurement_note": "Exit -9 was observed; the termination cause was not established."
+    }
+  ],
+  "subsequent_evaluation_note": "The first eight run objects and fingerprints remain unchanged. The ninth grounded-reference-16k run observed server SIGKILL while prefilling its first inventory request; it remains waiting without accepted requirements or reports. Two earlier server-startup failures are recorded separately and are not counted as financial audits. Nine financial outcomes are six partial and three waiting; none establishes full professional acceptance."
 }

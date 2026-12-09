@@ -164,6 +164,7 @@ jobs:
         PYTHONPATH: engine
     - name: Verify real native credential persistence and locking
       if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+      timeout-minutes: 3
       run: python scripts/verify_native_credentials.py --report artifacts/native-credentials.json
     - name: Exercise official native local inference and model lifecycle
       if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
@@ -214,6 +215,7 @@ jobs:
     - windows
     - posix
     - universal-install
+    - universal-posix-install
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
@@ -228,6 +230,11 @@ jobs:
     - uses: actions/download-artifact@v4
       with:
         pattern: Universal-installer-evidence-*
+        path: release-files
+        merge-multiple: true
+    - uses: actions/download-artifact@v4
+      with:
+        pattern: Universal-POSIX-installer-evidence-*
         path: release-files
         merge-multiple: true
     - uses: actions/download-artifact@v4
@@ -267,6 +274,8 @@ jobs:
         cp docs/RELEASE-VALIDATION.md release-files/RELEASE-VALIDATION.md
         cd release-files
         cp "GetItTaxed-$version-Setup.exe" GetItTaxed-Setup.exe
+        cp "GetItTaxed-$version-Linux-Universal.deb" GetItTaxed-Linux.deb
+        cp "GetItTaxed-$version-macOS-Universal.pkg" GetItTaxed-macOS.pkg
         python - <<'PY'
         import hashlib
         from pathlib import Path
@@ -276,7 +285,7 @@ jobs:
                 with path.open('rb') as source:
                     output.write(hashlib.file_digest(source, 'sha256').hexdigest() + '  ' + path.name + '\n')
         PY
-        printf '%s\n' "Product: Get It Taxed" "Version: $version" "Source commit: $RELEASE_COMMIT" "Successful workflow: https://github.com/$GH_REPO/actions/runs/$RELEASE_RUN_ID" "Required jobs: engine, six native Windows/Linux/macOS targets, universal Windows installer x64/ARM64/manual x64-on-ARM64" "Native checks: installed desktop/private-engine audit, independent workbook oracle, secure credentials, local inference lifecycle, update/recovery and architecture rejection" "Binary hashes: SHA256SUMS.txt" > BUILD-RECEIPT.txt
+        printf '%s\n' "Product: Get It Taxed" "Version: $version" "Source commit: $RELEASE_COMMIT" "Successful workflow: https://github.com/$GH_REPO/actions/runs/$RELEASE_RUN_ID" "Required jobs: engine, six native Windows/Linux/macOS targets, universal Windows installer x64/ARM64/manual x64-on-ARM64, universal Linux deb/tar on x64/ARM64, universal macOS pkg on Intel/Apple Silicon" "Native checks: installed desktop/private-engine audit, independent workbook oracle, secure credentials, local inference lifecycle, update/recovery and architecture rejection" "Binary hashes: SHA256SUMS.txt" > BUILD-RECEIPT.txt
         python - <<'PY'
         import os, subprocess
         from pathlib import Path
@@ -371,6 +380,141 @@ jobs:
           tested/universal-${{ matrix.case }}-desktop-demo/desktop-integration.json
           tested/universal-${{ matrix.case }}-desktop-demo/desktop-health-failed.txt
           tested/universal-${{ matrix.case }}-desktop-demo/**/run-manifest.json
+        if-no-files-found: warn
+  universal-posix-build:
+    name: Assemble universal ${{ matrix.label }} installers
+    needs:
+    - posix
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - os: linux
+          label: Linux
+          runner: ubuntu-24.04
+        - os: osx
+          label: macOS
+          runner: macos-15
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - run: python -m pip install -r engine/requirements.txt
+    - uses: actions/download-artifact@v4
+      with:
+        name: GetItTaxed-${{ matrix.os }}-x64
+        path: tested/x64
+    - uses: actions/download-artifact@v4
+      with:
+        name: GetItTaxed-${{ matrix.os }}-arm64
+        path: tested/arm64
+    - uses: actions/download-artifact@v4
+      with:
+        name: POSIX-validation-evidence-${{ matrix.os }}-x64
+        path: tested/x64
+    - uses: actions/download-artifact@v4
+      with:
+        name: POSIX-validation-evidence-${{ matrix.os }}-arm64
+        path: tested/arm64
+    - name: Assemble exact tested native payloads
+      shell: bash
+      run: |
+        version=$(PYTHONPATH=engine python -c 'from getittaxed import __version__; print(__version__)')
+        python packaging/build-universal-posix.py --os '${{ matrix.os }}' --version "$version" --x64-portable "tested/x64/GetItTaxed-$version-${{ matrix.label }}-x64.zip" --arm64-portable "tested/arm64/GetItTaxed-$version-${{ matrix.label }}-arm64.zip" --output artifacts
+        cp artifacts/universal-posix-build.json 'artifacts/universal-posix-build-${{ matrix.os }}.json'
+    - uses: actions/upload-artifact@v4
+      with:
+        name: GetItTaxed-Universal-${{ matrix.os }}
+        path: |
+          artifacts/GetItTaxed-*-Universal.deb
+          artifacts/GetItTaxed-*-Universal.tar.gz
+          artifacts/GetItTaxed-*-Universal.pkg
+          artifacts/universal-posix-build-${{ matrix.os }}.json
+        if-no-files-found: error
+        retention-days: 30
+  universal-posix-install:
+    name: Universal installer (${{ matrix.case }})
+    needs:
+    - universal-posix-build
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - case: linux-x64-deb
+          os: linux
+          platform: linux-x64
+          label: Linux
+          form: deb
+          runner: ubuntu-24.04
+        - case: linux-arm64-deb
+          os: linux
+          platform: linux-arm64
+          label: Linux
+          form: deb
+          runner: ubuntu-24.04-arm
+        - case: linux-x64-tar
+          os: linux
+          platform: linux-x64
+          label: Linux
+          form: tar.gz
+          runner: ubuntu-24.04
+        - case: linux-arm64-tar
+          os: linux
+          platform: linux-arm64
+          label: Linux
+          form: tar.gz
+          runner: ubuntu-24.04-arm
+        - case: osx-x64-pkg
+          os: osx
+          platform: osx-x64
+          label: macOS
+          form: pkg
+          runner: macos-15-intel
+        - case: osx-arm64-pkg
+          os: osx
+          platform: osx-arm64
+          label: macOS
+          form: pkg
+          runner: macos-15
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Install native Linux desktop services
+      if: runner.os == 'Linux'
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y xvfb xauth libx11-6 libice6 libsm6 libfontconfig1 libglib2.0-0 libgl1 libicu74 libssl3 zlib1g gnome-keyring dbus-x11 binutils
+    - run: python -m pip install -r engine/requirements.txt
+    - uses: actions/download-artifact@v4
+      with:
+        name: GetItTaxed-Universal-${{ matrix.os }}
+        path: tested
+    - name: Install automatic native choice and verify actual desktop reports
+      shell: bash
+      run: |
+        version=$(PYTHONPATH=engine python -c 'from getittaxed import __version__; print(__version__)')
+        command=(python scripts/verify_universal_posix.py --platform '${{ matrix.platform }}' --installer "tested/GetItTaxed-$version-${{ matrix.label }}-Universal.${{ matrix.form }}" --build-receipt 'tested/universal-posix-build-${{ matrix.os }}.json' --report 'artifacts/universal-${{ matrix.case }}.json' --demo-output 'artifacts/universal-${{ matrix.case }}-demo')
+        if [ "$RUNNER_OS" = Linux ]; then
+          xvfb-run -a -s '-screen 0 1600x1000x24' "${command[@]}"
+        else
+          "${command[@]}"
+        fi
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: Universal-POSIX-installer-evidence-${{ matrix.case }}
+        path: |
+          artifacts/universal-${{ matrix.case }}.json
+          artifacts/universal-${{ matrix.case }}-demo/desktop-integration.json
+          artifacts/universal-${{ matrix.case }}-demo/desktop-health-failed.txt
+          artifacts/universal-${{ matrix.case }}-demo/**/run-manifest.json
         if-no-files-found: warn
 'on':
   push:

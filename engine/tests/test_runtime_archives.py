@@ -18,7 +18,7 @@ from getittaxed.local_models import (
     LocalModelError, _REVIEWED_DARWIN_ARCHIVE, _official_runtime_asset,
     _safe_zip_path, _validate_native_runtime,
 )
-from getittaxed.runtime_archives import RuntimeArchiveError, extract_runtime
+from getittaxed.runtime_archives import MAX_ZSTD_WINDOW_BYTES, RuntimeArchiveError, extract_runtime
 from getittaxed.runtime_macho import macho_dependencies, validate_macho_dependencies
 
 
@@ -98,6 +98,33 @@ class RuntimeArchiveTests(unittest.TestCase):
                 if os.name != "nt":
                     self.assertEqual((output / "lib/helper").stat().st_mode & 0o777, 0o700)
                     self.assertEqual((output / "lib/backend.so").stat().st_mode & 0o777, 0o600)
+
+    def test_real_zstandard_window_larger_than_128kib_is_decoded_with_bounded_bytes(self):
+        import zstandard
+        payload = b"unchanged-runtime-fixture" * 50000
+        raw = tar_fixture([("bin/ollama", "executable", elf_header("x64")),
+                           ("lib/ordinary-data", "file", payload)]).getvalue()
+        compressed = zstandard.ZstdCompressor(level=3, write_content_size=False).compress(raw)
+        window = zstandard.get_frame_parameters(compressed).window_size
+        self.assertGreater(window, 128 * 1024)
+        self.assertLessEqual(window, MAX_ZSTD_WINDOW_BYTES)
+        output, records = self.extract(io.BytesIO(compressed))
+        self.assertEqual((output / "lib/ordinary-data").read_bytes(), payload)
+        receipt = next(item for item in records if item["path"] == "lib/ordinary-data")
+        self.assertEqual(receipt["sha256"], hashlib.sha256(payload).hexdigest())
+
+    def test_zstandard_large_window_and_truncated_header_fail_before_extraction(self):
+        import zstandard
+        raw = tar_fixture([("bin/ollama", "executable", elf_header("x64"))]).getvalue()
+        compressed = bytearray(zstandard.ZstdCompressor(write_content_size=False).compress(raw))
+        self.assertEqual(compressed[4] & 0x20, 0)  # Window descriptor is present.
+        compressed[5] = (28 - 10) << 3  # Valid 256MiB window declaration.
+        self.assertGreater(zstandard.get_frame_parameters(compressed).window_size, MAX_ZSTD_WINDOW_BYTES)
+        with self.assertRaisesRegex(RuntimeArchiveError, "decoder window limit"):
+            self.extract(io.BytesIO(compressed))
+        with self.assertRaisesRegex(RuntimeArchiveError, "could not be decoded"):
+            self.extract(io.BytesIO(b"\x28\xb5\x2f\xfd"))
+        self.assertFalse(any(self.root.rglob("ollama")))
 
     def test_zip_preserves_helper_executable_intent_and_rejects_symbolic_links(self):
         archive = io.BytesIO()

@@ -1,7 +1,7 @@
 """Immutable public client identities and distribution sequencing, using only stdlib.
 
 Readiness checks do not authenticate a feed or prove network delivery. The actual
-published Windows clients perform those separate checks in verify_online_update.
+published clients perform those separate checks in the distribution jobs.
 """
 
 import argparse
@@ -13,6 +13,18 @@ from pathlib import Path
 PUBLISHED_PORTABLES = {
     "0.1.0": "2378497ff93061673aa8108103114833f4f1f635fe5216f1241b66e9f28fdace",
     "0.2.0": "0cbeb891dc034ee08200b6cb324634718e2f0ddbc49d204b80ffe83dc82c3c96",
+}
+
+# Keep this stdlib-only: the distribution readiness job runs before installing
+# engine dependencies. These directory names are part of the publisher layout,
+# including the legacy Windows names retained for earlier x64 clients.
+PLATFORM_DIRECTORIES = {
+    "win-x64": "x64",
+    "win-arm64": "arm64",
+    "linux-x64": "linux-x64",
+    "linux-arm64": "linux-arm64",
+    "osx-x64": "osx-x64",
+    "osx-arm64": "osx-arm64",
 }
 
 
@@ -43,14 +55,16 @@ def delivery_target(repository_root, expected_version=None):
     intended = json.loads((metadata / "feed.json").read_text(encoding="utf-8"))
     if intended["release"]["version"] != version:
         raise ValueError("Publisher target, package manifest and intended feed identify different versions.")
-    multi_arch = any((metadata / architecture).exists() for architecture in ("x64", "arm64")) or "releases" in intended
-    if multi_arch:
-        if set(intended.get("releases", {})) != {"win-x64", "win-arm64"}:
-            raise ValueError("The activated release requires both exact signed platform entries.")
-        for architecture in ("x64", "arm64"):
-            platform = "win-" + architecture
-            manifest = json.loads((metadata / architecture / "manifest.json").read_text(encoding="utf-8"))
-            platform_feed = json.loads((metadata / architecture / "feed.json").read_text(encoding="utf-8"))
+    multi_platform = any((metadata / directory).exists() for directory in PLATFORM_DIRECTORIES.values()) or "releases" in intended
+    if multi_platform:
+        if not isinstance(intended.get("releases"), dict) or set(intended["releases"]) != set(PLATFORM_DIRECTORIES):
+            raise ValueError("The activated release requires all six exact signed platform entries.")
+        for platform, directory in PLATFORM_DIRECTORIES.items():
+            platform_metadata = metadata / directory
+            if not platform_metadata.is_dir():
+                raise ValueError(f"Publisher platform {platform} is missing its required {directory} metadata directory.")
+            manifest = json.loads((platform_metadata / "manifest.json").read_text(encoding="utf-8"))
+            platform_feed = json.loads((platform_metadata / "feed.json").read_text(encoding="utf-8"))
             if manifest.get("version") != version or platform_feed["release"].get("version") != version:
                 raise ValueError("Publisher target, package manifest and intended feed identify different versions.")
             if manifest.get("platform") != platform or platform_feed["release"].get("platform") != platform:

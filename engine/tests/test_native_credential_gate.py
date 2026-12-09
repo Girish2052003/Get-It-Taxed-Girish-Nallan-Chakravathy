@@ -1,7 +1,8 @@
-"""GNOME gate wire/authentication checks; native OS persistence remains in CI."""
+"""Native gate protocol/UI-policy checks; real OS persistence remains in CI."""
 from __future__ import annotations
 
 from contextlib import ExitStack
+import ctypes
 from pathlib import Path
 import stat
 import struct
@@ -9,7 +10,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from scripts.verify_native_credentials import unlock_owned_gnome_keyring
+from scripts.verify_native_credentials import macos_fixture_without_optional_ui, unlock_owned_gnome_keyring
 
 
 class ControlChannel:
@@ -46,9 +47,55 @@ class ControlChannel:
 
 
 class NativeCredentialGateTests(unittest.TestCase):
+    def test_macos_optional_dialog_policy_is_scoped_and_restored_even_on_failure(self):
+        for original in (0, 1):
+            for fail in (False, True):
+                with self.subTest(original=original, fail=fail):
+                    states = []
+                    def get_state(pointer):
+                        ctypes.cast(pointer, ctypes.POINTER(ctypes.c_ubyte))[0] = original
+                        return 0
+                    def set_state(value):
+                        states.append(int(value))
+                        return 0
+                    api = SimpleNamespace(SecKeychainGetUserInteractionAllowed=get_state, SecKeychainSetUserInteractionAllowed=set_state)
+                    def check(status):
+                        self.assertEqual(status, 0)
+                    backend = SimpleNamespace(_load=lambda: None, _security=api, _check=check)
+                    try:
+                        with macos_fixture_without_optional_ui(backend):
+                            self.assertEqual(states, [0])
+                            if fail:
+                                raise RuntimeError("synthetic fixture failure")
+                    except RuntimeError as exc:
+                        self.assertTrue(fail)
+                        self.assertEqual(str(exc), "synthetic fixture failure")
+                    self.assertEqual(states, [0, original])
+                    self.assertEqual(api.SecKeychainGetUserInteractionAllowed.argtypes, [ctypes.POINTER(ctypes.c_ubyte)])
+                    self.assertEqual(api.SecKeychainSetUserInteractionAllowed.argtypes, [ctypes.c_ubyte])
+
+    def test_macos_cannot_continue_if_disabling_optional_dialogs_is_denied(self):
+        states = []
+        def get_state(pointer):
+            ctypes.cast(pointer, ctypes.POINTER(ctypes.c_ubyte))[0] = 1
+            return 0
+        def set_state(value):
+            states.append(int(value))
+            return -25308 if not value else 0
+        def check(status):
+            if status:
+                raise RuntimeError("Native interaction policy denied")
+        api = SimpleNamespace(SecKeychainGetUserInteractionAllowed=get_state, SecKeychainSetUserInteractionAllowed=set_state)
+        backend = SimpleNamespace(_load=lambda: None, _security=api, _check=check)
+        with self.assertRaisesRegex(RuntimeError, "policy denied"):
+            with macos_fixture_without_optional_ui(backend):
+                self.fail("Denied interaction policy cannot enter the keychain fixture.")
+        self.assertEqual(states, [0, 1])
+
     def run_unlock(self, channel, *, mode=stat.S_IFSOCK | 0o600, owner=719):
         with ExitStack() as context:
             context.enter_context(patch("scripts.verify_native_credentials.os.geteuid", return_value=719, create=True))
+            context.enter_context(patch("scripts.verify_native_credentials.socket.AF_UNIX", 1, create=True))
             context.enter_context(patch("scripts.verify_native_credentials.socket.SO_PEERCRED", 17, create=True))
             context.enter_context(patch("scripts.verify_native_credentials.socket.socket", return_value=channel))
             context.enter_context(patch.object(Path, "lstat", return_value=SimpleNamespace(st_mode=mode, st_uid=owner)))

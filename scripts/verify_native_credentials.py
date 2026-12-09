@@ -33,6 +33,34 @@ from getittaxed.config import DEFAULTS, SettingsStore
 from getittaxed.credential_backends import CredentialError, LinuxSecretService, MacOSKeychain
 
 
+def phase(message):
+    # Fixed stage labels only. Never print a password, key or keyring contents.
+    print(json.dumps({"credential_fixture_phase": message}), flush=True)
+
+
+@contextmanager
+def macos_fixture_without_optional_ui(backend):
+    """Disable optional Security.framework dialogs in this test process only.
+
+    This does not grant consent or unlock anything. Calls that require user
+    interaction must fail visibly; the real application keeps its OS prompts.
+    https://github.com/apple-oss-distributions/Security/blob/main/OSX/libsecurity_keychain/lib/SecKeychain.h
+    """
+    backend._load()
+    security = backend._security
+    security.SecKeychainGetUserInteractionAllowed.argtypes = [ctypes.POINTER(ctypes.c_ubyte)]
+    security.SecKeychainGetUserInteractionAllowed.restype = ctypes.c_int32
+    security.SecKeychainSetUserInteractionAllowed.argtypes = [ctypes.c_ubyte]
+    security.SecKeychainSetUserInteractionAllowed.restype = ctypes.c_int32
+    previous = ctypes.c_ubyte()
+    backend._check(security.SecKeychainGetUserInteractionAllowed(ctypes.byref(previous)))
+    try:
+        backend._check(security.SecKeychainSetUserInteractionAllowed(False))
+        yield
+    finally:
+        backend._check(security.SecKeychainSetUserInteractionAllowed(previous.value))
+
+
 def unlock_owned_gnome_keyring(control, password, daemon_pid):
     """Unlock only this gate's owned daemon, with its generated fixture password.
 
@@ -134,28 +162,44 @@ def native_fixture(root, daemon):
         for name in ("SecKeychainSetDefault", "SecKeychainLock", "SecKeychainDelete"):
             getattr(security, name).argtypes = [pointer]
             getattr(security, name).restype = ctypes.c_int32
-        previous, created = pointer(), pointer()
-        previous_status = security.SecKeychainCopyDefault(ctypes.byref(previous))
-        if previous_status not in (0, -25307):
-            backend._check(previous_status)
-        keychain_path = os.fsencode(root / "native-test.keychain-db")
-        password_buffer = ctypes.create_string_buffer(password)
-        try:
-            backend._check(security.SecKeychainCreate(keychain_path, len(password), password_buffer, False, None, ctypes.byref(created)))
-            backend._check(security.SecKeychainSetDefault(created))
-            def lock():
-                backend._check(security.SecKeychainLock(created))
-            def unlock():
-                backend._check(security.SecKeychainUnlock(created, len(password), password_buffer, True))
-            yield lock, unlock, {"service": "macOS Security.framework Keychain", "temporary_keychain": True,
-                                 "password_protected_test_collection": True}
-        finally:
-            if previous.value:
-                security.SecKeychainSetDefault(previous)
-                cf.CFRelease(previous)
-            if created.value:
-                security.SecKeychainDelete(created)
-                cf.CFRelease(created)
+        phase("macOS: disable optional dialogs for isolated test")
+        with macos_fixture_without_optional_ui(backend):
+            previous, created = pointer(), pointer()
+            phase("macOS: read original default keychain")
+            previous_status = security.SecKeychainCopyDefault(ctypes.byref(previous))
+            if previous_status not in (0, -25307):
+                backend._check(previous_status)
+            keychain_path = os.fsencode(root / "native-test.keychain-db")
+            password_buffer = ctypes.create_string_buffer(password)
+            try:
+                phase("macOS: create isolated password-protected keychain")
+                backend._check(security.SecKeychainCreate(keychain_path, len(password), password_buffer, False, None, ctypes.byref(created)))
+                phase("macOS: set isolated default keychain")
+                backend._check(security.SecKeychainSetDefault(created))
+                def lock():
+                    phase("macOS: lock isolated keychain")
+                    backend._check(security.SecKeychainLock(created))
+                def unlock():
+                    phase("macOS: explicitly unlock with generated fixture password")
+                    backend._check(security.SecKeychainUnlock(created, len(password), password_buffer, True))
+                yield lock, unlock, {"service": "macOS Security.framework Keychain", "temporary_keychain": True,
+                                     "password_protected_test_collection": True, "optional_interaction_disabled_in_test_process": True}
+            finally:
+                try:
+                    if previous.value:
+                        phase("macOS: restore original default keychain")
+                        try:
+                            backend._check(security.SecKeychainSetDefault(previous))
+                        finally:
+                            cf.CFRelease(previous)
+                finally:
+                    if created.value:
+                        phase("macOS: delete isolated keychain")
+                        try:
+                            backend._check(security.SecKeychainDelete(created))
+                        finally:
+                            cf.CFRelease(created)
+        phase("macOS: optional-interaction policy restored")
     else:
         raise RuntimeError("Use the native Windows DPAPI test on Windows; this isolated gate covers Linux/macOS.")
 
@@ -168,16 +212,20 @@ def perform(root, daemon):
         data = root / "app-data"
         store = SettingsStore(data)
         profile = {"id": "isolated-gate", "protocol": "openai_chat", "model": "synthetic-test", "base_url": "https://example.invalid/v1", "api_key": secret}
+        phase("save synthetic credential through SettingsStore")
         saved = store.save({**DEFAULTS, "profiles": [profile]})
         assert saved["profiles"][0]["credential_state"] == "present"
         assert saved["credential_storage"]["persistent"]
+        phase("read synthetic credential from a fresh store")
         assert SettingsStore(data).credentials.get("isolated-gate") == secret
+        phase("read synthetic credential in a separate process")
         child = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--read-hash", str(data)],
                                check=True, capture_output=True, text=True, timeout=15)
         assert child.stdout.strip() == hashlib.sha256(secret.encode()).hexdigest()
         other = SettingsStore(root / "other-app-data")
         assert other.credentials.get("isolated-gate") == ""
         lock()
+        phase("verify locked status and rejected secret access")
         locked = store.get()
         assert locked["credential_storage"]["locked"] is True
         assert locked["profiles"][0]["credential_state"] == "locked"
@@ -189,10 +237,12 @@ def perform(root, daemon):
         else:
             raise AssertionError("A locked OS keyring must not yield the credential.")
         unlock()
+        phase("verify unlocked retrieval")
         assert SettingsStore(data).credentials.get("isolated-gate") == secret
         for path in root.rglob("*"):
             if path.is_file() and not path.is_symlink():
                 assert secret.encode() not in path.read_bytes(), "A test secret was found in a regular file."
+        phase("delete synthetic credential in native store")
         store.credentials.set("isolated-gate", None)
         assert SettingsStore(data).credentials.get("isolated-gate") == ""
         assert not store.credentials.backend.contains("isolated-gate"), "Deletion must reach the native store."
@@ -218,7 +268,12 @@ def main():
         args.report.parent.mkdir(parents=True, exist_ok=True)
     if args.read_hash:
         os.environ.pop("GETITTAXED_DEVELOPMENT_CREDENTIALS", None)
-        secret = SettingsStore(args.read_hash).credentials.get("isolated-gate")
+        store = SettingsStore(args.read_hash)
+        if sys.platform == "darwin":
+            with macos_fixture_without_optional_ui(store.credentials.backend):
+                secret = store.credentials.get("isolated-gate")
+        else:
+            secret = store.credentials.get("isolated-gate")
         print(hashlib.sha256(secret.encode()).hexdigest())
         return
     if args.inside_session:

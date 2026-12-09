@@ -226,12 +226,21 @@ class TemplateReferenceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             planner = TemplatePlanner(Gateway(), directory)
             result = planner.inventory_requirements(source)
-            checkpoints = json.loads((Path(directory) / "planning-checkpoints.json").read_text())
+            checkpoints = json.loads((Path(directory) / "planning-checkpoints.json").read_text(encoding="utf-8"))
             self.assertEqual(checkpoints["inventory:page:1"]["attempts"], 2)
             self.assertEqual(checkpoints["inventory:blind:page:1"]["attempts"], 1)
             self.assertNotIn("ref_id", json.dumps(checkpoints["inventory:page:1"]["value"]))
             count = len(calls)
-            self.assertEqual(TemplatePlanner(Gateway(), directory).inventory_requirements(source), result)
+            original_read = Path.read_text
+            def legacy_windows_default(path, *args, **kwargs):
+                # Reproduce a non-UTF-8 Windows account locale on every host.
+                # The persisted UTF-8 checkpoint must retain exact Unicode
+                # worksheet identities and citations without another model call.
+                if not args and "encoding" not in kwargs:
+                    kwargs["encoding"] = "cp1252"
+                return original_read(path, *args, **kwargs)
+            with patch.object(Path, "read_text", legacy_windows_default):
+                self.assertEqual(TemplatePlanner(Gateway(), directory).inventory_requirements(source), result)
             self.assertEqual(len(calls), count)
 
     def test_unseen_id_exhaustion_does_not_reset_attempts_on_restart(self):
@@ -255,7 +264,7 @@ class TemplateReferenceTests(unittest.TestCase):
                 data = {"phase": "inventory", "workbook": [all_pages[0]]}
                 with self.assertRaisesRegex(PlanError, "unresolved after 4 attempts"):
                     planner._checked_request("inventory:page:1", INVENTORY_LANGUAGE, data, INVENTORY_SCHEMA)
-                state = json.loads((Path(directory) / "planning-checkpoints.json").read_text())["inventory:page:1"]
+                state = json.loads((Path(directory) / "planning-checkpoints.json").read_text(encoding="utf-8"))["inventory:page:1"]
                 self.assertEqual(state["attempts"], 4)
                 self.assertFalse(state["in_flight"])
                 self.assertNotIn("accepted", state)
@@ -294,13 +303,13 @@ class TemplateReferenceTests(unittest.TestCase):
                     lambda result: make_manifest(source, result["requirements"]), review_role=None)
             with self.assertRaises(PlanningPaused):
                 invoke()
-            paused = json.loads((Path(directory) / "planning-checkpoints.json").read_text())["inventory:page:1"]
+            paused = json.loads((Path(directory) / "planning-checkpoints.json").read_text(encoding="utf-8"))["inventory:page:1"]
             self.assertEqual(paused["attempts"], 1)
             self.assertTrue(paused["in_flight"])
             self.assertIn([last["document"], last["page"]], paused["planner_retrieval"]["delivered"])
             result = invoke()
             self.assertEqual(result["requirements"][0]["refs"][0]["text"], record["cell"]["value"])
-            completed = json.loads((Path(directory) / "planning-checkpoints.json").read_text())["inventory:page:1"]
+            completed = json.loads((Path(directory) / "planning-checkpoints.json").read_text(encoding="utf-8"))["inventory:page:1"]
             self.assertEqual(completed["attempts"], 1)
             self.assertTrue(completed["accepted"])
 

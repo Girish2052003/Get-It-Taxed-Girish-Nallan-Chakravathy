@@ -193,11 +193,12 @@ public partial class MainWindow
             string identity = result.Text("version") + "\n" + settings["updates"].Text("manifest_url");
             if (!AuditOwnsWorkspace && !localModelsBusy && pendingUpdateAvailable && settings["updates"].Flag("auto_download") && automaticDownloadIdentity != identity)
             {
-                automaticDownloadIdentity = identity;
                 JsonObject package = await RequestAsync("updates.download", timeout: TimeSpan.FromMinutes(30));
                 if (package.Text("package_path").Length == 0) throw new EngineException("update_response", "The engine did not return the downloaded package.");
                 UpdatePackagePath.Text = package.Text("package_path");
                 await InspectPackageAsync();
+                if (!string.Equals(inspectedPackage, Path.GetFullPath(package.Text("package_path")), StringComparison.OrdinalIgnoreCase)) return;
+                automaticDownloadIdentity = identity;
                 ShowNotice("A signed update is downloaded and inspected. Open Updates when you are ready to install and restart.");
             }
         }

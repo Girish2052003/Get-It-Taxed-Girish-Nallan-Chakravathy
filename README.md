@@ -1,12 +1,12 @@
 # Get It Taxed
 
-A Windows application for template-driven, evidence-accountable audit execution.
+A desktop application for template-driven, evidence-accountable audit execution on Windows, Linux and macOS.
 
-**Release identity: 0.3.0 — audit memory, model management and acceptance improvements.** Read [release validation](docs/RELEASE-VALIDATION.md) and the [original acceptance contract](docs/specs/original-acceptance.md) for implementation evidence and outstanding acceptance boundaries. Version 0.2.0 remains an immutable previous release. Deployment and full professional-audit acceptance are separate gates. There are no embedded customer credentials, private company workbooks, or financial exports in this repository.
+**Candidate identity: 0.3.0 — native platform packages, audit memory, model management and acceptance improvements. Version 0.2.0 remains the published release.** The six-platform implementation is undergoing native release acceptance; package names below describe the candidate outputs, not an already completed publication. Read [release validation](docs/RELEASE-VALIDATION.md) and the [original acceptance contract](docs/specs/original-acceptance.md) for evidence and outstanding boundaries. Deployment and full professional-audit acceptance are separate gates. There are no embedded customer credentials, private company workbooks, or financial exports in this repository.
 
 ## Anna's workflow
 
-1. Open the universal Windows Setup package and keep automatic architecture selection. The matching x64 or ARM64 application, private Python, .NET desktop runtime and native dependencies are included; no terminal or separate application-runtime installation is needed.
+1. Choose the universal installer for your operating system; its native selection chooses x64 or ARM64 without requiring you to identify the processor. The application includes its private Python, .NET desktop runtime and native engine dependencies. Linux also requires the desktop system libraries declared by its package. The candidate's native installed-selection gates must pass before these installers are published.
 2. Open **Get It Taxed**. Use **Try a sample audit** for a complete synthetic, offline demonstration that does not need an API key.
 3. Configure model profiles in Settings. Select an API protocol, endpoint, model, credentials and supported reasoning settings. Assign planner, verifier and repair roles explicitly. One profile may serve all roles.
 4. Select the current Excel master template, source folder, and an output directory outside the source folder. Start the audit.
@@ -14,11 +14,19 @@ A Windows application for template-driven, evidence-accountable audit execution.
 
 Real natural-language interpretation requires a capable, configured model. For fully offline inference, Settings can install or import a managed local runtime, download or import a model selected by the user, and start or stop it. An existing local server is also supported. Model weights are not embedded in the installer; the application does not choose a mandatory provider or silently substitute a cloud model.
 
-## Windows architectures
+## Implemented native targets
 
-`GetItTaxed-0.3.0-Setup.exe` is the universal installer; the release also provides the identical `GetItTaxed-Setup.exe` download alias. Automatic selection uses native x64 on x64 Windows and native ARM64 on ARM64 Windows. The native ARM64 startup component requires Windows 11 22H2 or newer with Windows .NET Framework 4.8.1. A separately enabled **x64 compatibility** choice on ARM64 runs through Windows emulation and requires its own installed-audit gate. It is never labelled native ARM64 execution or selected as an automatic fallback.
+| Operating system | Payload identifiers | Candidate installer outputs | Program location |
+|---|---|---|---|
+| Windows | `win-x64`, `win-arm64` | `GetItTaxed-0.3.0-Setup.exe`; dedicated `GetItTaxed-0.3.0-Windows-x64-Setup.exe` and `GetItTaxed-0.3.0-Windows-arm64-Setup.exe` | `%LOCALAPPDATA%\Programs\Get It Taxed` by default |
+| Linux | `linux-x64`, `linux-arm64` | `GetItTaxed-0.3.0-Linux-Universal.deb`; `GetItTaxed-0.3.0-Linux-Universal.tar.gz` alternative | `~/.local/opt/get-it-taxed`; the `.deb` supplies native seeds and creates the matching per-user copy on first launch |
+| macOS | `osx-x64`, `osx-arm64` | `GetItTaxed-0.3.0-macOS-Universal.pkg` | `~/Applications/Get It Taxed.app` |
 
-32-bit x86 Windows, ARM32, RISC-V and unrecognized Windows architectures are unsupported. Application updates remain on the installed architecture; an explicit installer reinstall changes architecture while preserving the separate audit-data directory. See [first start](docs/FIRST-START.md) and [native deployment evidence](docs/RELEASE-VALIDATION.md#native-deployment-and-update-gates). The revised architecture matrix is awaiting native execution for this candidate; earlier x64 results do not establish ARM64 or universal-installer acceptance.
+Every target also produces `GetItTaxed-0.3.0-{Windows|Linux|macOS}-{x64|arm64}.zip` for authenticated portable packaging and deployment checks. Per-architecture Linux `.deb`/`.tar.gz` and macOS `.pkg`/`.app.zip` packages are retained for target-specific validation. Universal Linux/macOS installers contain both native payloads and reject unknown or contradictory native identity; they do not offer a foreign-architecture fallback. Linux native CI targets Ubuntu 24.04 on both processors; other distributions must satisfy the measured GLIBC requirement and declared desktop libraries. The macOS application package requires macOS 14 or newer. These are six implemented targets, not a claim that every OS, distribution or processor has passed acceptance.
+
+The universal Windows installer also produces the identical `GetItTaxed-Setup.exe` download alias. Automatic selection uses native x64 on x64 Windows and native ARM64 on ARM64 Windows. Native ARM64 requires Windows 11 22H2 or newer with Windows .NET Framework 4.8.1. A separately enabled **x64 compatibility** choice on ARM64 requires its own installed-audit gate: the actual x64 desktop and Python run through Windows emulation even if the managed startup component is JIT-executed natively. This is never labelled native ARM64 application execution or selected as an automatic fallback.
+
+Native x86, ARM32, RISC-V, ChromeOS and unrecognized OS/architecture combinations are not implemented. Application updates retain the installed OS and architecture; the host processor cannot silently redirect an existing installation to another payload. See [first start](docs/FIRST-START.md) and [native deployment evidence](docs/RELEASE-VALIDATION.md#native-deployment-and-update-gates). Earlier Windows or Linux development results do not establish the pending six-platform installed-desktop acceptance.
 
 ## What the code implements
 
@@ -32,13 +40,13 @@ Real natural-language interpretation requires a capable, configured model. For f
 - Initial execution plus **at most three repairs** per task. Stop immediately on verified success; no unverified upstream defaults.
 - Output ownership, geometry, precision and applicable dropdown checks before receipt acceptance; final-gate rejection retains immutable receipt history and the same logical attempt counter.
 - Unresolved current outputs are cleared, existing formulas lose stale caches, and explanations plus evidence navigation are written into the workbook. Independent saved-package verification rejects a writer that leaves old values behind.
-- Native WPF interface with model configuration, managed local models, audit memory, full-workbook acceptance comparison, history, run detail, diagnostics and update controls.
+- Windows WPF and Linux/macOS Avalonia interfaces connected to the same private engine for model configuration, managed local models, audit memory, full-workbook acceptance comparison, history, run detail, diagnostics and updates.
 - Local, provider-independent working, episodic, procedural, corrective and semantic memory. Approved historical examples and verified completed runs contribute reusable methods and company-scoped mappings; current requirements and evidence always take priority.
 - Active model switching at a supervised pause, preserving accepted calculations, input snapshots, execution deadlines, consumed model budgets and original repair counters. Interrupted configuration changes require an explicit reapply before resume.
-- Cached and configurable model-catalogue refresh, metadata-based capability discovery, optional synthetic JSON probing and measured, editable hardware recommendations.
+- Cached and configurable model-catalogue refresh, metadata-based capability discovery and optional synthetic JSON probing. CPU/RAM worker guidance is separate from full CPU/RAM/storage/GPU observations and a conservative ranking of actual installed-model sizes; unknown telemetry and untested inference remain explicit. Manual model and worker choices remain available.
 - OpenAI Chat-compatible, OpenAI Responses, Anthropic Messages, Gemini generateContent and Ollama adapters. Compatible endpoints cover many other providers without audit-engine changes. A declarative JSON/HTTP adapter also maps compatible synchronous protocols without executable extensions; unsupported transport semantics still need a software adapter.
-- Explicit offline/local/online network policies, Windows DPAPI credential storage, no telemetry/online activation.
-- Signed update manifests/packages, hash checks, staged installation, rollback, private data preservation and offline package import.
+- Explicit offline/local/online network policies, Windows DPAPI, macOS Keychain and Linux Secret Service credential storage, with visible locked/unavailable states and no plaintext fallback or online activation.
+- Six-platform signed update feeds and packages, exact file/hash/mode verification, interrupted-download resume, staged activation, rollback, private data preservation and offline package import. Saved automatic check/download preferences obey online/idle policy; activation requires a separate install-and-restart action.
 
 The engine never executes model-written Python, SQL, shell commands or unrestricted tools. General computation primitives are implemented in code; company rules and template values are supplied by the actual audit inputs.
 
@@ -54,15 +62,23 @@ Grouped aggregates publish to their declared rectangular output area and partici
 
 Source table detection is inspectable and can be ambiguous for irregular worksheets. A model's confidence cannot replace a source reference, an executable computation or a reconciliation check.
 
+## Evidence is scoped to what actually ran
+
+The [nine recorded live financial-model evaluations](docs/validation/local-inference-0.3.0.json) did not establish successful financial acceptance: six remained partial and three waiting. The latest lost its inference server to SIGKILL during the first inventory request; the cause of that signal was not established. Two separate startup failures did not begin an audit and are recorded separately. The actual private-master attempt indexed 182 workbooks but published no branch reports, and no accepted same-period baseline was supplied. Later contract corrections preserve those outcomes.
+
+A separate [real Linux CPU model-management probe](docs/validation/managed-model-linux-native-runner-0.3.0.json) imported an official test-only GGUF, observed the actual native server and inference runner, completed one structured JSON request, and deleted/stopped the test resources. It used unchanged CPU files derived from a completely hash-verified official archive; it did not test the full GPU-inclusive distribution or financial reasoning. Avalonia's [headless form harness](desktop/GetItTaxed.CrossPlatform/README.md#executable-acceptance-and-boundaries) uses the real engine and synthetic reports, but explicitly does not establish native-window acceptance. Full native packages, secure-store behavior and installed GUI execution remain separate CI gates.
+
 ## Source layout
 
 | Directory | Responsibility |
 |---|---|
 | `desktop/GetItTaxed.Desktop` | Native C# / .NET 10 WPF application and private engine process |
+| `desktop/GetItTaxed.CrossPlatform` | Native Linux/macOS Avalonia desktop using the shared engine transport |
+| `desktop/GetItTaxed.CrossPlatform.Tests` | Headless form bindings exercised against an actual private engine; not native-window acceptance |
 | `engine/getittaxed` | Python orchestration, providers, template/source handling, exact computation, ledger and updates |
 | `engine/tests` | Synthetic kernel, evidence, integration, provider and security tests |
 | `docs/specs` | Binding requirements and versioned component interfaces |
-| `packaging` | Self-contained Windows build and per-user installer |
+| `packaging` | Native Windows/Linux/macOS builds, installers and independent startup/recovery components |
 | `scripts` | Independent output verification and publisher packaging tools |
 
 ## Development
@@ -78,13 +94,15 @@ python scripts/verify_demo.py artifacts/demo
 
 On Windows PowerShell use `$env:PYTHONPATH = 'engine'` before Python commands. `packaging/build.ps1 -Architecture x64|arm64` requires a matching native Windows/Python build host and produces that architecture's portable and installer. `packaging/build-universal.ps1` assembles both exact portables after their native build gates. `scripts/verify_installer_architecture.py` then checks automatic selection, reinstall/migration, actual launcher/engine architecture, the installed WPF audit and the independent workbook oracle. Developers need Inno Setup 6.3 or newer to compile the installer; Anna does not. Compile-only fixtures and cross-compilation never count as native execution acceptance.
 
+On matching Linux/macOS build hosts, `python packaging/build-posix.py --platform linux-x64|linux-arm64|osx-x64|osx-arm64` bundles the pinned private CPython runtime and native dependency wheels, publishes the self-contained Avalonia desktop, and runs its native install/audit/recovery gates. `--skip-desktop-tests` is preparation only and cannot satisfy release acceptance. See [hardware and managed runtimes](docs/specs/hardware-and-managed-runtimes.md) for the observation and provisioning contracts.
+
 ## Reproducibility and maintenance
 
 Run snapshots bind the template, evidence, plan, branch scope, original execution limits and captured learning guidance. Model-routing revisions are recorded in an integrity-checked history. Resuming the same audit reuses verified results and remaining repair budgets. Changed input belongs to a new run. Every run includes its engine version and source fingerprints.
 
-The publisher's **public verification key** is bundled. The private key must never be committed. Publisher signing is separate from Windows Authenticode: an internally authenticated update package does not imply a Windows-trusted installer certificate. See [maintenance guide](docs/MAINTENANCE.md).
+The publisher's **public verification key** is bundled. The private key must never be committed. Ed25519 update authentication is separate from Windows Authenticode and Apple Developer ID/notarization; an authenticated update does not establish either operating system's trusted publisher certification. See [maintenance guide](docs/MAINTENANCE.md).
 
-Installed source evidence and reports stay on the user's machine. Selecting an authorized remote AI endpoint sends the requested template/evidence context to that endpoint. Diagnostics export excludes source rows, client names, prompts and credentials. Local API keys are encrypted with Windows DPAPI; non-Windows development keys are memory-only.
+Installed source evidence and reports stay on the user's machine. Selecting an authorized remote AI endpoint sends the requested template/evidence context to that endpoint. Diagnostics export excludes source rows, client names, prompts and credentials. Production keys persist in the OS-protected store; a locked or missing service produces an explicit issue. Session-only credentials are restricted to an explicitly selected unpackaged developer fixture and are forbidden in release packages. Portable audit-memory export/import is separate from credentials and executable/model files; imported knowledge requires review and approval on the destination installation.
 
 ## Product contract
 

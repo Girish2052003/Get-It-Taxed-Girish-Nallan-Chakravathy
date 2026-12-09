@@ -336,9 +336,10 @@ class LocalModelTests(unittest.TestCase):
     def test_real_managed_process_binds_loopback_isolates_weights_and_stops(self):
         script = """#!{python}
 print('fixture: Python entered', flush=True)
-import json, os
+import json, os, socket
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from socketserver import TCPServer
 print('fixture: standard-library imports completed', flush=True)
 Path('launch-environment.json').write_text(json.dumps({{key: os.environ.get(key) for key in ('OLLAMA_HOST', 'OLLAMA_MODELS', 'OLLAMA_NO_CLOUD', 'PRIVATE_API_KEY')}}))
 class Handler(BaseHTTPRequestHandler):
@@ -351,8 +352,19 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 host, port = os.environ['OLLAMA_HOST'].rsplit(':', 1)
+class NumericLoopbackServer(HTTPServer):
+    def server_bind(self):
+        # HTTPServer adds an unbounded reverse-DNS lookup for its display name.
+        # This numeric-loopback fixture still binds/listens through the actual
+        # TCP server, and has no dependency on the runner's DNS configuration.
+        TCPServer.server_bind(self)
+        print('fixture: numeric loopback socket bound', flush=True)
+        self.server_name, self.server_port = self.server_address
+def reverse_dns_is_not_part_of_this_fixture(*_):
+    raise RuntimeError('The numeric loopback fixture must not consult reverse DNS.')
+socket.getfqdn = reverse_dns_is_not_part_of_this_fixture
 print('fixture: binding loopback HTTP server', flush=True)
-server = HTTPServer((host, int(port)), Handler)
+server = NumericLoopbackServer((host, int(port)), Handler)
 print('fixture: loopback HTTP server ready', flush=True)
 server.serve_forever()
 """.format(python=sys.executable)

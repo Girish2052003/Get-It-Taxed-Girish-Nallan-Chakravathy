@@ -75,13 +75,16 @@ class ReleaseSequenceTests(unittest.TestCase):
         metadata = self.root / "publisher/v0.3.0"
         (metadata / "manifest.json").unlink()
         envelopes = {}
-        for architecture in ("x64", "arm64"):
-            folder = metadata / architecture
+        # Keep this fixture independent of the implementation's platform map:
+        # the readiness gate must account for every actual release directory.
+        platforms = {"win-x64": "x64", "win-arm64": "arm64", "linux-x64": "linux-x64",
+                     "linux-arm64": "linux-arm64", "osx-x64": "osx-x64", "osx-arm64": "osx-arm64"}
+        for platform, directory in platforms.items():
+            folder = metadata / directory
             folder.mkdir()
-            platform = "win-" + architecture
-            release = {"version": "0.3.0", "platform": platform, "sha256": architecture * 16,
-                       "download_url": "https://publisher.example/" + architecture, "release_notes": "sequencing only"}
-            envelopes[platform] = {"release": release, "signature": "sequencing-" + architecture}
+            release = {"version": "0.3.0", "platform": platform, "sha256": platform * 8,
+                       "download_url": "https://publisher.example/" + platform, "release_notes": "sequencing only"}
+            envelopes[platform] = {"release": release, "signature": "sequencing-" + platform}
             (folder / "manifest.json").write_text(json.dumps({"version": "0.3.0", "platform": platform}))
             (folder / "feed.json").write_text(json.dumps(envelopes[platform]))
         combined = {"release": {key: envelopes["win-x64"]["release"][key] for key in ("version", "sha256", "download_url", "release_notes")},
@@ -90,28 +93,66 @@ class ReleaseSequenceTests(unittest.TestCase):
         (self.root / "updates/stable.json").write_text(json.dumps(combined))
         return metadata, combined
 
-    def test_multi_architecture_layout_requires_both_exact_platform_metadata_entries(self):
+    def test_six_platform_layout_requires_all_exact_platform_metadata_entries(self):
         metadata, combined = self.multi_arch_fixture()
         self.assertEqual(HISTORY.delivery_target(self.root, "0.3.0"), "0.3.0")
-        altered = json.loads((metadata / "arm64/feed.json").read_text())
+        # This is the first distribution job: no current engine or third-party
+        # package is installed yet, so the readiness command must remain stdlib.
+        command = subprocess.run(
+            [sys.executable, "-S", str(REPOSITORY / "scripts/published_release_history.py"),
+             "--repository-root", str(self.root), "--expected-version", "0.3.0"],
+            env=dict(os.environ, PYTHONPATH=""), cwd=self.root,
+            capture_output=True, text=True, timeout=30)
+        self.assertEqual(command.returncode, 0, command.stderr)
+        self.assertEqual(command.stdout.strip(), "0.3.0")
+        altered = json.loads((metadata / "osx-arm64/feed.json").read_text())
         altered["signature"] = "different-platform-commitment"
-        (metadata / "arm64/feed.json").write_text(json.dumps(altered))
+        (metadata / "osx-arm64/feed.json").write_text(json.dumps(altered))
         with self.assertRaisesRegex(ValueError, "committed signed platform"):
             HISTORY.delivery_target(self.root)
-        (metadata / "arm64/feed.json").write_text(json.dumps(combined["releases"]["win-arm64"]))
-        del combined["releases"]["win-arm64"]
-        (metadata / "feed.json").write_text(json.dumps(combined))
-        (self.root / "updates/stable.json").write_text(json.dumps(combined))
-        with self.assertRaisesRegex(ValueError, "both exact"):
-            HISTORY.delivery_target(self.root)
+        (metadata / "osx-arm64/feed.json").write_text(json.dumps(combined["releases"]["osx-arm64"]))
+        for platform in tuple(combined["releases"]):
+            with self.subTest(missing_platform=platform):
+                incomplete = json.loads(json.dumps(combined))
+                del incomplete["releases"][platform]
+                (metadata / "feed.json").write_text(json.dumps(incomplete))
+                (self.root / "updates/stable.json").write_text(json.dumps(incomplete))
+                with self.assertRaisesRegex(ValueError, "all six exact"):
+                    HISTORY.delivery_target(self.root)
 
-    def test_multi_architecture_readiness_rejects_mismatched_manifest_or_legacy_hash(self):
+    def test_six_platform_readiness_rejects_wrong_directory_platform_and_version(self):
         metadata, combined = self.multi_arch_fixture()
-        path = metadata / "arm64/manifest.json"
-        path.write_text(json.dumps({"version": "0.3.0", "platform": "win-x64"}))
-        with self.assertRaisesRegex(ValueError, "different architecture"):
+        folder = metadata / "linux-arm64"
+        misplaced = metadata / "linux-aarch64"
+        folder.rename(misplaced)
+        with self.assertRaisesRegex(ValueError, "linux-arm64.*directory"):
             HISTORY.delivery_target(self.root)
-        path.write_text(json.dumps({"version": "0.3.0", "platform": "win-arm64"}))
+        misplaced.rename(folder)
+        for filename in ("manifest.json", "feed.json"):
+            with self.subTest(filename=filename):
+                path = folder / filename
+                original = path.read_text()
+                altered = json.loads(original)
+                identity = altered if filename == "manifest.json" else altered["release"]
+                identity["platform"] = "osx-arm64"
+                path.write_text(json.dumps(altered))
+                with self.assertRaisesRegex(ValueError, "different architecture"):
+                    HISTORY.delivery_target(self.root)
+                identity["platform"] = "linux-arm64"
+                identity["version"] = "0.4.0"
+                path.write_text(json.dumps(altered))
+                with self.assertRaisesRegex(ValueError, "different versions"):
+                    HISTORY.delivery_target(self.root)
+                path.write_text(original)
+        self.assertEqual(HISTORY.delivery_target(self.root), "0.3.0")
+
+    def test_six_platform_readiness_preserves_the_exact_legacy_x64_release(self):
+        metadata, combined = self.multi_arch_fixture()
+        legacy = {key: combined["releases"]["win-x64"]["release"][key]
+                  for key in ("version", "sha256", "download_url", "release_notes")}
+        self.assertEqual(combined["release"], legacy)
+        self.assertNotIn("platform", combined["release"])
+        self.assertEqual(HISTORY.delivery_target(self.root), "0.3.0")
         combined["release"]["sha256"] = "different signed x64 commitment"
         (metadata / "feed.json").write_text(json.dumps(combined))
         (self.root / "updates/stable.json").write_text(json.dumps(combined))

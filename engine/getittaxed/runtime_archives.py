@@ -23,6 +23,7 @@ class RuntimeArchiveError(ValueError):
 MAX_BYTES = 16 * 1024 ** 3
 MAX_FILE_BYTES = 8 * 1024 ** 3
 MAX_ENTRIES = 100000
+MAX_ZSTD_WINDOW_BYTES = 128 * 1024 ** 2
 
 
 def _link_destination(member, target, *, hardlink):
@@ -48,6 +49,7 @@ def extract_runtime(snapshot, staging, safe_path, check_cancel):
     records, by_name, links, seen = [], {}, {}, {}
     size = 0
     header_count, metadata_bytes = 0, 0
+    decoding_errors = (tarfile.TarError, zipfile.BadZipFile, EOFError)
 
     class CheckedTarInfo(tarfile.TarInfo):
         def _proc_member(self, archive):
@@ -152,7 +154,17 @@ def extract_runtime(snapshot, staging, safe_path, check_cancel):
                         import zstandard
                     except ImportError as exc:
                         raise RuntimeArchiveError("This application is missing its bundled Zstandard archive decoder.") from exc
-                    stream = stack.enter_context(zstandard.ZstdDecompressor(max_window_size=128 * 1024).stream_reader(snapshot, closefd=False))
+                    decoding_errors += (zstandard.ZstdError,)
+                    # The pinned 0.26 C backend passes this value directly to
+                    # ZSTD_DCtx_setMaxWindowSize, in bytes. Older API prose says
+                    # KiB; using 128*1024 rejected ordinary >128KiB frames.
+                    # Keep an explicit 128MiB allocation bound for every frame.
+                    # https://github.com/indygreg/python-zstandard/blob/0.26.0/c-ext/decompressor.c
+                    frame = zstandard.get_frame_parameters(snapshot.read(18))
+                    snapshot.seek(0)
+                    if frame.window_size > MAX_ZSTD_WINDOW_BYTES:
+                        raise RuntimeArchiveError("The runtime Zstandard frame exceeds the 128 MiB decoder window limit.")
+                    stream = stack.enter_context(zstandard.ZstdDecompressor(max_window_size=MAX_ZSTD_WINDOW_BYTES).stream_reader(snapshot, closefd=False))
                 archive = stack.enter_context(tarfile.open(fileobj=stream, mode="r|*", tarinfo=CheckedTarInfo))
                 for entry in archive:
                     check_cancel()
@@ -193,6 +205,6 @@ def extract_runtime(snapshot, staging, safe_path, check_cancel):
             with staging.joinpath(*PurePosixPath(current).parts).open("rb") as source:
                 copy_file(safe_path(name), source, target["bytes"], 0o700 if target["executable"] else 0o600,
                           link={"target": link["original"], "resolved": current})
-    except (tarfile.TarError, zipfile.BadZipFile, EOFError) as exc:
-        raise RuntimeArchiveError("Select a valid standalone runtime ZIP, TAR, TAR.GZ/TGZ or TAR.ZST archive.") from exc
+    except decoding_errors as exc:
+        raise RuntimeArchiveError("The runtime ZIP/TAR/TAR.GZ/TGZ/TAR.ZST archive could not be decoded within its integrity and resource limits.") from exc
     return records

@@ -408,6 +408,29 @@ class UpdateManager:
             raise UpdateError("The stable startup component is missing or not executable. Repair the installation first.")
         return launcher
 
+    def _activation_publisher(self, root, target):
+        """POSIX activation must agree with the installer's fixed startup pin.
+
+        A custom inspection key does not authorize changing bootstrap trust.
+        Check this before any stage, baseline receipt or user-data snapshot is
+        created; the independent launcher still rechecks its own pin later.
+        """
+        if target.startswith("win-"):
+            return
+        pin = _ordinary_path(root / "bootstrap/release-public-key.txt", root)
+        try:
+            if not stat.S_ISREG(pin.lstat().st_mode) or pin.stat().st_size > 256:
+                raise ValueError("Invalid bootstrap publisher key file")
+            pinned = base64.b64decode(pin.read_text(encoding="ascii").strip(), validate=True)
+            selected = base64.b64decode(self.public_key, validate=True)
+            Ed25519PublicKey.from_public_bytes(pinned)
+            Ed25519PublicKey.from_public_bytes(selected)
+        except (OSError, ValueError, TypeError) as exc:
+            raise UpdateError("The stable startup publisher key is missing or invalid. Repair the installation before updating.") from exc
+        if selected != pinned:
+            raise UpdateError("The configured publisher key differs from the stable startup publisher key. "
+                              "Use the publisher's installer to migrate publisher keys; no update was staged.")
+
     def install(self, package_path):
         self._idle()
         info = self.inspect(package_path)
@@ -417,6 +440,7 @@ class UpdateManager:
         if info["manifest"]["platform"] != self._installed_platform(root):
             raise UpdateError("This package cannot change the installed application architecture. Use the native installer for migration.")
         self._launcher(root)
+        self._activation_publisher(root, info["platform"])
         if (root / "update-transaction.json").exists():
             raise UpdateError("An update is already prepared. Close and reopen Get It Taxed to finish recovery first.")
         staging = _ordinary_path(root / ".update-staging", root)

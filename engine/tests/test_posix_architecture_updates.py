@@ -170,6 +170,8 @@ class PosixUpdateTests(unittest.TestCase):
         launcher = root / "GetItTaxed"
         launcher.write_text("#!/bin/sh\nexit 1\n")
         launcher.chmod(0o755)
+        (root / "bootstrap").mkdir()
+        (root / "bootstrap/release-public-key.txt").write_text(self.public)
         return UpdateManager(self.root / "data", self.settings, install_root=root)
 
     def test_signed_posix_packages_stage_permissions_and_keep_publisher_proof(self):

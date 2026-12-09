@@ -228,6 +228,7 @@ def verify(data_dir, evidence, timeout_seconds=1800, model_file=None):
                 if manager.thread:
                     manager.thread.join(timeout=min(2, remaining()))
                 if state["state"] != "completed":
+                    receipt["failed_job"] = {key: state.get(key) for key in ("action", "state", "error", "error_type", "progress")}
                     raise RuntimeError("Managed " + action + " failed: " + state.get("error", state["state"]))
                 return state.get("result", {})
             threading.Event().wait(.2)
