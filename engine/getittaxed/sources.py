@@ -24,7 +24,7 @@ from . import workbooks as wb
 from .source_grid import grid_tables as _grid_tables
 from .source_store import ShardWriter, iter_rows, publish_content
 
-INDEX_VERSION = "v13"
+INDEX_VERSION = "v14-prefix-boundary"
 FORMATS = {
     ".xls",
     ".xlsx",

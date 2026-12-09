@@ -57,6 +57,20 @@ def _heading(sample):
     return 0
 
 
+def _uncertain_heading(sample, chosen):
+    """Retain mixed candidates even when heading inference falls back to a title."""
+    index = chosen
+    if sum(_present(value) for value in sample[index][1]) <= 1:
+        for later in range(index + 1, len(sample)):
+            if sum(_present(value) for value in sample[later][1]) >= 2:
+                index = later
+                break
+    row, values, evidence = sample[index]
+    if any(_label(value) for value in values) and any(_value_cell(value) for value in values):
+        return {"row": row, "values": values, **evidence}
+    return None
+
+
 def _numeric(value):
     if not isinstance(value, str) or not value or value[0] not in "+-.0123456789" or len(value) > 160:
         return None
@@ -171,12 +185,10 @@ def grid_tables(rows, sheet, fmt):
     rn, values, header_info = sample[i]
     first_width = len(values)
     has_heading = any(_label(value) for value in values)
-    uncertain_header = None
-    if has_heading and any(_value_cell(value) for value in values):
-        # An ordinary grid does not declare a header. A row such as an item
-        # identifier plus an amount can be the first transaction, so retaining
-        # it only as header metadata would silently shrink the audited body.
-        uncertain_header = {"row": rn, "values": values, **header_info}
+    uncertain_header = _uncertain_heading(sample, i)
+    if uncertain_header:
+        # Retain the candidate and any preceding uncertain sections instead
+        # of treating a title as a confirmed heading or a detail record.
         has_heading = False
     if not has_heading:
         # Numeric-only, formula-only and uncertain mixed-value cells remain
@@ -230,6 +242,8 @@ def grid_tables(rows, sheet, fmt):
                                      sheet is not None and bool(preamble))
             if uncertain_header and n == uncertain_header["row"]:
                 role, reason = "ambiguous_header", "Mixed text and values may be the first detail record or an undeclared header"
+            elif uncertain_header and n < uncertain_header["row"]:
+                role, reason = "ambiguous_section", "Possible preamble before an uncertain heading; original row retained"
             elif (role == "detail" and len(vals) > len(values)
                     and sum(_label(v) for v in vals) >= 2 and all(_label(v) for v in vals if _present(v))):
                 role, reason = "ambiguous_header", "A later wider text row could define a distinct source schema"

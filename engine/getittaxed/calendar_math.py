@@ -108,12 +108,12 @@ def parse_period(text):
             raise _Ambiguous("Period needs at least one stated year")
         crosses_year = (am, ad or 1) > (bm, bd or 31)
         ay, by = _year(a_year, b_year), _year(b_year, a_year)
-        # Compact adjacent endpoints can cross a century, just as an omitted
-        # year can cross New Year. Only an explicit four-digit endpoint anchors
-        # this inference; unrelated numbers and the computer's date do not.
-        if crosses_year and a_year == "99" and b_year is not None and len(b_year) == 4 and by % 100 == 0:
+        # Explicit adjacent 99-to-00 year tokens anchor a century rollover,
+        # independent of the endpoints' month/day order. The month-order
+        # heuristic below applies only when an endpoint omits its year.
+        if a_year == "99" and b_year is not None and len(b_year) == 4 and by % 100 == 0:
             ay = by - 1
-        if crosses_year and b_year == "00" and a_year is not None and len(a_year) == 4 and ay % 100 == 99:
+        if b_year == "00" and a_year is not None and len(a_year) == 4 and ay % 100 == 99:
             by = ay + 1
         if ay is None:
             ay = by - int(crosses_year)
