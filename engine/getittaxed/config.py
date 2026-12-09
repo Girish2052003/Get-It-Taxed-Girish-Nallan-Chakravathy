@@ -25,6 +25,7 @@ DEFAULTS = {
     "task_timeout_seconds": 120, "run_timeout_seconds": 7200,
     "max_tool_calls": 100, "max_tokens_per_run": 1000000,
     "planning_page_bytes": DEFAULT_PLANNING_PAGE_BYTES,
+    "planning_page_selection": "manual",
     "profiles": [], "roles": {},
     "model_discovery": {"auto_refresh": True, "auto_capabilities": True, "refresh_minutes": 60},
     "updates": {"manifest_url": STABLE_UPDATE_FEED, "trusted_public_key": "", "auto_check": False, "auto_download": False},
@@ -219,6 +220,7 @@ class SettingsStore:
             settings.update(json.loads(self.path.read_text(encoding="utf-8")))
         else:
             settings["worker_selection"] = "automatic"
+            settings["planning_page_selection"] = "automatic"
         updates = {**DEFAULTS["updates"], **settings.get("updates", {})}
         if not updates.get("manifest_url") and not updates.get("feed_configured"):
             updates["manifest_url"] = STABLE_UPDATE_FEED
@@ -250,6 +252,8 @@ class SettingsStore:
             if isinstance(value, bool) or not isinstance(value, int) or value < 1:
                 raise ConfigurationError(f"{field} must be a positive whole number.")
         settings["planning_page_bytes"] = planning_page_bytes(settings)
+        if settings.get("planning_page_selection") not in {"automatic", "manual"}:
+            raise ConfigurationError("Evidence page selection must be automatic or manual.")
         for field in ("task_timeout_seconds", "run_timeout_seconds"):
             value = settings[field]
             if isinstance(value, bool) or not isinstance(value, (float, int)) or not 1 <= value <= 604800:

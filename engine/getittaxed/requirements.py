@@ -5,6 +5,7 @@ from collections import defaultdict
 from decimal import Decimal, InvalidOperation
 
 from .contracts import PlanError, address, fingerprint
+from .percentages import percentage_literal, percentage_occurrences
 
 METRICS = {"count", "sum", "min", "max", "average", "table", "lookup", "expression", "observation", "output"}
 AGGREGATES = {"count", "sum", "min", "max", "average"}
@@ -121,12 +122,14 @@ def checked_predicates(raw, refs):
     for predicate in raw:
         if (
             not isinstance(predicate, dict)
-            or set(predicate) not in ({"op", "value"}, {"op", "value", "field"})
+            or not {"op", "value"} <= set(predicate) <= {"op", "value", "field", "value_type"}
             or predicate.get("op") not in _COMPARATORS
+            or predicate.get("value_type", "decimal") not in {"decimal", "percentage"}
         ):
             raise PlanError("Invalid independent numeric predicate.")
         try:
-            number = Decimal(str(predicate["value"]))
+            mode = predicate.get("value_type", "decimal")
+            number = percentage_literal(predicate["value"]) if mode == "percentage" else Decimal(str(predicate["value"]))
             if not number.is_finite():
                 raise InvalidOperation
         except (InvalidOperation, ValueError):
@@ -142,13 +145,16 @@ def checked_predicates(raw, refs):
         ]
         for ref in refs:
             text = ref["text"].casefold()
-            matches = [m for m in _NUMBER.finditer(text) if Decimal(m.group().replace(",", "")) == number]
-            if any(any(re.search(pattern, text[: m.start()]) for pattern in tokens) for m in matches):
+            positions = ([start for start, _, value in percentage_occurrences(text) if value == number]
+                         if mode == "percentage" else
+                         [m.start() for m in _NUMBER.finditer(text) if Decimal(m.group().replace(",", "")) == number])
+            if any(any(re.search(pattern, text[:start]) for pattern in tokens) for start in positions):
                 break
         else:
             raise PlanError("The cited original wording does not ground the numeric predicate and comparator.")
         checked.append(
-            {"op": predicate["op"], "value": str(predicate["value"]), **({"field": field} if field else {})}
+            {"op": predicate["op"], "value": str(predicate["value"]), **({"field": field} if field else {}),
+             **({"value_type": mode} if "value_type" in predicate else {})}
         )
     return checked
 
@@ -299,6 +305,11 @@ def _matches_predicate(clause, expected):
     if "field" in expected and str(clause.get("field", "")).casefold() != expected["field"].casefold():
         return False
     try:
+        if expected.get("value_type") == "percentage":
+            return (clause.get("value_type") == "percentage"
+                    and percentage_literal(clause.get("value")) == percentage_literal(expected["value"]))
+        if clause.get("value_type") == "percentage":
+            return False
         return Decimal(str(clause.get("value"))) == Decimal(expected["value"])
     except (InvalidOperation, ValueError):
         return False

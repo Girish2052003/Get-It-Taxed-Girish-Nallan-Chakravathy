@@ -143,6 +143,7 @@ public partial class MainWindow
         MaxToolCalls.Text = settings.NumberText("max_tool_calls", "100");
         MaxRunTokens.Text = settings.NumberText("max_tokens_per_run", "1000000");
         PlanningPageBytes.Text = settings.NumberText("planning_page_bytes", "11000");
+        AutomaticPlanningPages.IsChecked = settings.Text("planning_page_selection", "manual") == "automatic";
         var updateSettings = settings["updates"];
         ManifestUrl.Text = updateSettings.Text("manifest_url");
         PublisherKey.Text = updateSettings.Text("trusted_public_key");
@@ -186,6 +187,7 @@ public partial class MainWindow
             automaticWorkers.IsEnabled = enabled && !TrackedAuditActive && !pendingSwitch;
             MaxWorkers.IsEnabled = MaxWorkers.IsEnabled && automaticWorkers.IsChecked is not true;
         }
+        AutomaticPlanningPages.IsEnabled = enabled && !TrackedAuditActive && !pendingSwitch;
         if (recommendedWorkersButton is not null) recommendedWorkersButton.IsEnabled = CanRunIdleOperation && hardwareRecommendation is not null;
         RuntimePage.IsEnabled = enabled;
         string savedNetworkMode = settings.Text("network_mode", "offline");
@@ -555,6 +557,7 @@ public partial class MainWindow
         next["max_tool_calls"] = ReadInteger(MaxToolCalls.Text, "Maximum tool calls");
         next["max_tokens_per_run"] = ReadInteger(MaxRunTokens.Text, "Tokens per run");
         next["planning_page_bytes"] = ReadInteger(PlanningPageBytes.Text, "Evidence page size in bytes");
+        next["planning_page_selection"] = AutomaticPlanningPages.IsChecked is true ? "automatic" : "manual";
         var roles = next["roles"] as JsonObject ?? new JsonObject();
         roles["planner"] = ChoiceId(PlannerRole);
         roles["verifier"] = ChoiceId(VerifierRole);

@@ -122,8 +122,15 @@ public sealed partial class MainWindow
     {
         var summary = record["summary"];
         return $"{JsonFields.Label(record.Text("status", "unknown"))} · {summary.NumberText("verified_cells", "—")} verified cells · " +
-            $"{summary.NumberText("unresolved_cells", "—")} unresolved · {summary.NumberText("branches", "—")} branches · {summary.NumberText("repairs", "—")} repairs";
+            $"{summary.NumberText("unresolved_cells", "—")} unresolved · {summary.NumberText("branches", "—")} branches · {summary.NumberText("repairs", "—")} repairs" +
+            PlanningSelectionMessage(record);
     }
+    private static string PlanningSelectionMessage(JsonNode? record) => record?["planning_selection"].Text("status") switch
+    {
+        "measured" => "\nEvidence layout was measured against the selected models. Starting inventory requests fit their reported context limits.",
+        "unknown" => "\nAutomatic context measurement was unavailable. The audit retains the saved evidence-page setting.",
+        _ => ""
+    };
     private void RenderAudit()
     {
         auditStatus.Text = Summary(activeRun) + Environment.NewLine + activeRun["progress"].Text("message", activeRun.Text("message"));

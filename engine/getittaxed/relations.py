@@ -364,19 +364,27 @@ def _source(node, op, context, verify, trace, files, checked):
     dims, metadata = metadata_scope(table, node.spec.get("scope_evidence", {}))
     active, rejected = remaining_scope(context.get("scope", {}), dims)
     scoped = ev.predicates(source_operation, active, independent=verify)
+    context_fields = node.spec.get("context_fields")
+    section_context = None
+    if context_fields:
+        from .source_context import SectionContext
+
+        section_context = SectionContext(table, context_fields)
     mapped = []
     for record in iter_records({"tables": [table]}, table["id"]):
         missing = record["evidence"].get("unavailable_fields", {})
+        contextual, context_missing = section_context.resolve(record, verify=verify) if section_context else ({}, {})
         ref = [[table["id"], record["row"]]]
         mapped.append(
             {
                 "row": record["row"],
                 "refs": ref,
-                "values": {k: record["values"].get(v) for k, v in node.mapping.items()},
+                "values": {**{k: record["values"].get(v) for k, v in node.mapping.items()}, **contextual},
                 "evidence": {
                     "row_role": record["evidence"].get("row_role", "detail"),
                     "role_reason": record["evidence"].get("role_reason"),
-                    "unavailable_fields": {k: missing[v] for k, v in node.mapping.items() if v in missing},
+                    "unavailable_fields": {**{k: missing[v] for k, v in node.mapping.items() if v in missing},
+                                           **context_missing},
                 },
             }
         )
@@ -413,6 +421,7 @@ def _source(node, op, context, verify, trace, files, checked):
             "scope_evidence": metadata,
             "metadata_applies": rejected is None,
             "detail_key_exclusions": structural,
+            **({"context_evidence": section_context.receipt()} if section_context else {}),
         }
     )
     observed = not rejected and (bool(kept) or not scoped)
@@ -426,13 +435,14 @@ def _source(node, op, context, verify, trace, files, checked):
 def _join_row(left, right, left_cols, right_cols, how):
     if how in ("semi", "anti"):
         return {**left}
-    values, blank, unavailable, refs = {}, [], {}, []
+    values, blank, unavailable, refs, units = {}, [], {}, [], {}
     for row, columns in ((left, left_cols), (right, right_cols)):
         if row is None:
             values.update(dict.fromkeys(columns))
             blank.extend(columns)
         else:
             values.update(row["values"])
+            units.update(row.get("units", {}))
             blank.extend(row.get("outer_nulls", []))
             unavailable.update(row["evidence"].get("unavailable_fields", {}))
             refs.extend(row["refs"])
@@ -440,6 +450,7 @@ def _join_row(left, right, left_cols, right_cols, how):
         "values": values,
         "outer_nulls": blank,
         "refs": refs,
+        "units": units,
         "evidence": {"unavailable_fields": unavailable},
     }
 
@@ -453,6 +464,12 @@ def _joined(node, inputs, verify, trace, limit):
     )
     spec = node.spec
     how = spec["how"]
+    for key in spec["on"]:
+        left_units = {row.get("units", {}).get(key["left"]) for row in left}
+        right_units = {row.get("units", {}).get(key["right"]) for row in right}
+        demand(len(left_units) <= 1 and len(right_units) <= 1
+               and (not left_units or not right_units or left_units == right_units),
+               "ambiguous", "Join keys have incompatible or partly unknown percentage units")
     pairs = (reconstruct_pairs if verify else join_pairs)(left, right, spec, limit)
     matched_left = {i for i, _ in pairs}
     matched_right = {j for _, j in pairs}
@@ -527,10 +544,24 @@ def select_relation(op, context, *, verify=False, requirement_refs=()):
             for child in inputs:
                 require_interval_coverage(child.periods, context.get("scope", {}))
             return _joined(node, inputs, verify, trace, limit)
+        if node.kind in ("group", "project"):
+            from . import relation_stages
+
+            child = inputs[0]
+            if node.kind == "group":
+                reduce = relation_stages.reconstruct_groups if verify else relation_stages.group_rows
+                rows, receipt = reduce(child.rows, node.spec, context.get("scope", {}), limit)
+            else:
+                project = relation_stages.reconstruct_projection if verify else relation_stages.project_rows
+                rows, receipt = project(child.rows, node.spec, op.get("constants", {}), limit)
+            trace.setdefault("stages", []).append(receipt)
+            return Population(rows, child.observed, child.periods)
         combined = []
         for child in inputs:
             for row in child.rows:
                 for name, kind in node.spec.get("types", {}).items():
+                    demand(not row.get("units", {}).get(name) or kind in {"exact", "decimal"},
+                           "unsupported", "A typed percentage cannot be silently cast to text or date")
                     value = row["values"][name]
                     if value not in (None, ""):
                         row["values"][name] = _typed(ev.require_value(row, name), kind)

@@ -85,6 +85,8 @@ def _validate_shape(value, schema, path="response"):
         raise ProviderError(f"{path} has an invalid type.")
     if "enum" in schema and value not in schema["enum"]:
         raise ProviderError(f"{path} is not an allowed value.")
+    if isinstance(value, str) and "minLength" in schema and len(value) < schema["minLength"]:
+        raise ProviderError(f"{path} must contain at least {schema['minLength']} character(s).")
     if isinstance(value, str) and "pattern" in schema and re.search(schema["pattern"], value) is None:
         detail = schema.get("description", "The value does not match the required string pattern.")
         raise ProviderError(f"{path}: {detail}")
@@ -98,6 +100,8 @@ def _validate_shape(value, schema, path="response"):
                 raise ProviderError(f"{path}.{key} is not allowed.")
             if key in properties:
                 _validate_shape(item, properties[key], f"{path}.{key}")
+            elif isinstance(schema.get("additionalProperties"), dict):
+                _validate_shape(item, schema["additionalProperties"], f"{path}.{key}")
     if isinstance(value, list):
         if "minItems" in schema and len(value) < schema["minItems"]:
             raise ProviderError(f"{path} must contain at least {schema['minItems']} item(s).")
@@ -217,7 +221,12 @@ class ProviderGateway:
             if effort:
                 body["think"] = {"true": True, "false": False}.get(effort, effort)
 
-    def request_json(self, role, system, user, schema, *, name="audit_contract", profile=None):
+    def prepare_json_request(self, role, system, user, schema, *, name="audit_contract", profile=None):
+        """One request representation for generation and endpoint token counting.
+
+        This method does no I/O and spends no budget. The returned profile may
+        contain a credential; callers must never persist the prepared request.
+        """
         profile = copy.deepcopy(profile or self.role_profile(role))
         base, protocol = profile["base_url"].rstrip("/"), profile["protocol"]
         if self.credentials and "api_key" not in profile:
@@ -285,6 +294,15 @@ class ProviderGateway:
                 body[key].update(value)
             else:
                 body[key] = value
+        return {"url": url, "body": body, "profile": profile, "protocol": protocol,
+                "system": system, "user": user, "output_tokens": limit,
+                "response_path": adapter["response_path"] if protocol == "json_http" else None}
+
+    def request_json(self, role, system, user, schema, *, name="audit_contract", profile=None):
+        request = self.prepare_json_request(role, system, user, schema, name=name, profile=profile)
+        profile, protocol = request["profile"], request["protocol"]
+        url, body = request["url"], request["body"]
+        system, user, limit = request["system"], request["user"], request["output_tokens"]
         check_endpoint(url, self.settings)
         self.budget.reserve(system + user, limit)
         if self.on_request:
@@ -292,7 +310,7 @@ class ProviderGateway:
         response = self._http("POST", url, profile, body)
         try:
             if protocol == "json_http":
-                text = extract_response(response, adapter["response_path"])
+                text = extract_response(response, request["response_path"])
             elif protocol == "openai_chat":
                 text = response["choices"][0]["message"]["content"]
             elif protocol == "openai_responses":

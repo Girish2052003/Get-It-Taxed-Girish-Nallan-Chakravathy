@@ -378,7 +378,7 @@ public partial class MainWindow
         {
             message = "Both saved branch reports match the independently expected synthetic results.";
         }
-        ActiveRunMessage.Text = message;
+        ActiveRunMessage.Text = message + PlanningSelectionMessage(activeRun);
         int total = progress.Number("total");
         int completed = Math.Clamp(progress.Number("completed"), 0, Math.Max(total, 0));
         ActiveRunProgress.IsIndeterminate = IsActiveStatus(status) && total <= 0;
@@ -392,6 +392,13 @@ public partial class MainWindow
     }
 
     private string? SelectedHistoryId => (HistoryGrid.SelectedItem as HistoryRow)?.RunId;
+
+    private static string PlanningSelectionMessage(JsonNode? record) => record?["planning_selection"].Text("status") switch
+    {
+        "measured" => "\nEvidence layout was measured against the selected models. Starting inventory requests fit their reported context limits.",
+        "unknown" => "\nAutomatic context measurement was unavailable. The audit retains the saved evidence-page setting.",
+        _ => ""
+    };
 
     private async Task RefreshHistoryAsync()
     {
@@ -469,6 +476,7 @@ public partial class MainWindow
                 record.Flag("demonstration") ? "Offline sample audit using synthetic data." : "",
             FormatCounts(record["summary"]),
             record["progress"].Text("message", record.Text("message")),
+            PlanningSelectionMessage(record).Trim(),
             record.Text("run_id"),
         }.Where(line => !string.IsNullOrWhiteSpace(line)));
 

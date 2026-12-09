@@ -366,10 +366,12 @@ def verify_saved_report(template_path, report_path, writes, annotations):
     """Compare saved values, native hyperlink targets, notes and original OOXML against the template."""
     expected, notes = _parts_by_sheet(writes), _parts_by_sheet(annotations)
     requested = expected.keys() | notes.keys()
+    number_format_checks = []
     with zipfile.ZipFile(template_path) as original, zipfile.ZipFile(report_path) as saved:
         _check(saved.testzip() is None, "Corrupt ZIP member.")
         _, _, before_layout = wb.package_layout(original)
         _, links, layout = wb.package_layout(saved)
+        formats = wb.NumberFormatCatalog(saved, links, wb.xml)
         _check(before_layout == layout, "Worksheet order, name, visibility or part changed.")
         sheets = {name:part for name,_,kind,part in layout if kind == "worksheet"}
         _check(requested <= sheets.keys(), "A requested worksheet is absent.")
@@ -381,6 +383,20 @@ def verify_saved_report(template_path, report_path, writes, annotations):
             changed.add(part)
             _sheet_structure(before, after, expected[name], bool(notes[name]))
             cells = _sheet_values(name, before, after, expected[name], strings)
+            formatter = wb.WorksheetNumberFormats(after, formats)
+            old_cells = {node.get("r"): node for node in before.iter(wb.tag("c"))}
+            for loc, write in expected[name].items():
+                old = old_cells.get(loc)
+                formula = old.find(wb.tag("f")) if old is not None else None
+                original_formula = "=" + (formula.text or "") if formula is not None else None
+                node = cells.get(loc)
+                actual = wb.read_cell(node, strings) if node is not None else {"value": None}
+                saved_write = {**write, "cached_value" if write["kind"] == "formula" else "value": actual["value"]}
+                issue, observation = wb.check_write_format(saved_write, formatter.fields(loc),
+                                                          original_formula=original_formula, overrides=formatter.overrides)
+                _check(issue is None, f"Number format or percentage unit at {name}!{loc}: " + (issue["reason"] if issue else ""))
+                if observation:
+                    number_format_checks.append(observation)
             if notes[name]:
                 parts, types = _navigation(original,saved,part,before,after,cells,notes[name])
                 changed.update(parts)
@@ -392,4 +408,5 @@ def verify_saved_report(template_path, report_path, writes, annotations):
         _check(old <= new and new-old <= changed, "Original parts disappeared or unrelated parts were added.")
         for part in old - changed:
             _check(original.read(part) == saved.read(part), "Unrequested package part changed: " + part)
-    return {"writes":len(writes), "annotations":len(annotations), "original_parts_preserved":True}
+    return {"writes":len(writes), "annotations":len(annotations), "original_parts_preserved":True,
+            **({"number_format_checks": number_format_checks} if number_format_checks else {})}

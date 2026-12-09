@@ -4,6 +4,8 @@ Query tasks retain their `aggregate`, `lookup` and `table` kinds. Each operation
 
 | Relation | Required members | Result |
 | --- | --- | --- |
+| `group` | `type,input,group_by,measures` | Reduces the complete scoped input before a later join or projection. Named measures support `sum,count,min,max,average,single`. Optional input filters, explicit duplicate policy and rounding apply at this stage. |
+| `project` | `type,input,columns` | Produces explicitly named fields or safe arithmetic expressions from the preceding relation. Later groups, joins and outer filters can consume those values. Optional rounding is local to this stage. |
 | `source` | `type,table_id` | Source records in physical row order. Optional `fields` maps logical names to physical headings. Without a map all physical headings are available. |
 | `family` | `type,family_id` | Explicitly includes all indexed members of the named schema family in inventory order. Optional `member_label:{kind,value}` selects an exact source-class label. Coverage still checks excluded members. Optional `fields` resolves normalized headings independently of column order. |
 | `union` | `type,inputs` | Concatenates members in declaration order. Logical field sets must match. `types` maps logical columns to `exact`, `text`, `decimal` or `date`. Decimal casts keep exact values, text keeps leading zeros, dates become ISO days. Duplicate source populations in the same union are rejected. |
@@ -72,6 +74,55 @@ A date predicate accepts an ISO literal grounded in the template dates or a cale
 `group_by` on an aggregate produces one column per key followed by its reduction. Instead of `aggregate,field`, grouped operations may supply `measures:[{heading,aggregate,field?},…]`. `count` counts rows. `sum,min,max,average` use the actual operand field. The operation's explicit rounding policy applies to its reductions. `having` uses normal predicates on group keys, `$aggregate` for a single reduction, or named measure headings. Predicates compare the computed reduction after its declared rounding. The receipt lists each group's complete input-row identity list and inclusion verdict. Counts, projections and final geometry are independently reconstructed.
 
 Rows preserve duplicates unless `deduplicate:true` requests whole-record deduplication or `deduplicate_by:[fields…]` requests retaining the first selected row for each explicit key. Input order is deterministic. Removed identities remain in the receipt. An empty grouped or table body has `outcome:"no_matching_records"` and contains only requested headings. With headers disabled it has zero writes. `matching_records` counts selected source/relation rows, while a group's `output_records` counts published groups after HAVING. A verified empty result can therefore still have source matches.
+
+## Aggregation before a join
+
+A final grouped output cannot undo duplicated values caused by joining populations at different granularities. A `group` relation makes the reduction an explicit input to the join:
+
+```json
+{
+  "type": "group",
+  "input": {"type": "source", "table_id": "<current catalog ID>"},
+  "group_by": ["Product"],
+  "measures": [
+    {"heading": "Total", "aggregate": "sum", "field": "Amount"},
+    {"heading": "Records", "aggregate": "count"},
+    {"heading": "Stock", "aggregate": "single", "field": "Closing stock", "value_type": "decimal"}
+  ]
+}
+```
+
+Each group has at least one key and one named measure. Measures cannot overwrite keys or one another. `count` has no operand field; all other measures require one. Numeric reductions use exact decimal arithmetic. A repeating average requires an explicit `rounding:{places,mode}` at this stage. The outer operation's rounding does not silently alter an inner reduction. Empty inputs produce no groups; they do not manufacture a zero-valued group.
+
+`single` is a checked consistency assertion for a value repeated across detail rows. Every input must contain an available value, and all values must agree. It supports explicit `value_type:exact|text|decimal|date`, defaulting to exact comparison. Decimal `13` and `13.0` agree when decimal comparison is selected. Conflicting snapshots, missing values and unavailable formula cells fail. It does not choose a first, minimum or maximum value merely to hide disagreement.
+
+Optional `filters` use the ordinary predicate grammar on the group's input fields. `deduplicate:true` or `deduplicate_by:[fields]` applies to the selected logical input records before reduction only when explicitly declared. An outer operation's duplicate rule applies to its final relation and cannot retrospectively remove input records already summed. A plan must state the intended stage and retain the fields that define record identity. Whole-record deduplication rejects compared fields with unavailable formula/error values; two unknown values are not proof of equality. Ordinary physically blank values remain comparable. Explicit observed keys, or a preceding projection of the intended comparison fields, define a narrower comparison without claiming unknown values are equal.
+
+Group keys retain exact wire identity, including leading-zero text. Results follow first input occurrence order. The production implementation partitions by exact key tokens; the independent verifier sorts those tokens, reconstructs partitions, restores first occurrence order and recalculates measures using the independent arithmetic path. Every stage records all input identities, selected positions, exclusions, group membership, reduced values and output provenance. Each physical occurrence remains in lineage, including repeated occurrences introduced by an explicitly declared join.
+
+Group and project outputs obey `context.settings.relation_max_rows`, as joins do. Reducing a large input into fewer groups does not impose a new business limit on source files or records. Scope, deadlines and available memory still constrain execution.
+
+## Derived fields between relations
+
+A `project` node takes `input` and `columns:[{heading,field|expression,value_type?,nullable?,unit?}]`. Output headings must be unique. Expressions use the existing bounded arithmetic/formula grammar with the preceding input fields and the operation's checked template constants. They cannot reference another column being created by the same project node; use another explicit stage for that dependency. Constants cannot replace any input or intermediate field.
+
+`value_type` may be `exact`, `text`, `decimal` or `date`. Decimal values stay exact wire strings; the final table projection still declares `value_type:decimal` when publishing numeric workbook cells. `nullable:true` is allowed only on a direct field projection and only passes through a proven outer-join absence. A physically blank or unavailable source operand remains unresolved. Every source variable referenced by a derived expression must be available; the stage cannot conceal a missing operand in an unchosen expression branch. A zero denominator is an arithmetic error under the ordinary expression semantics, never an implicit zero ratio.
+
+Outer filters can compare a derived ratio or margin, and an outer table can publish those filtered records. All nested expression numbers, generated function text and numeric/date filter values pass the same original-template grounding as direct table calculations. Scope and compatible-population checks still reach every physical source below the transformations. Grouping or renaming cannot hide an omitted partition. The verifier reconstructs projection columns with the independent evaluator and compares the complete stage receipt as well as the final saved values.
+
+The synthetic `test_relation_stages` suite covers a one-item amount of 100 and two related rows of −20 and −10: reducing both inputs first yields 30%, while a raw join followed by summation would incorrectly yield 15%. The initial fixture explicitly supplies its percentage formula; separate tests use ordinary percent-bearing wording and the bounded unit contract below. The suite also checks conflicting repeated values, exact/repeating arithmetic, duplicate policies, cardinality, resource limits, missing/zero operands, nullable outer fields, tampered lineage, omitted populations and historical-method redaction. These are generic operations, with no company, report-family or annexure-specific selection rules.
+
+## Percentage quantities and comparison
+
+Numeric columns can declare `unit:"fraction"` or `unit:"percent_points"`. A fraction of `0.30` and percentage-point quantity `30` represent the same percentage. A direct field projection inherits a known unit; an explicit declaration cannot contradict it. Groups preserve consistent operand units, and conflicting or partly unknown units cannot be summed as though they were alike. Join-key unit compatibility and duplicate identity retain this distinction. Decimal precision and unit scale are separate concepts.
+
+A predicate with `value_type:"percentage"` requires an explicit percentage literal, for example `{"field":"Rate","op":"gt","value":"25%","value_type":"percentage"}`. It interprets that threshold as the exact fraction `0.25`, and requires an actual matching percentage in the task's cited template text. The same number in unrelated count wording is insufficient. `%`, `percent`, `percentage` and `per cent` suffixes are recognized. The left operand is an observed fraction, an explicit percentage string, or a known `percent_points` quantity converted by its unit. A plain untagged numeric left operand is interpreted as a fraction by this declared predicate; the planner must establish that field's current meaning.
+
+The safe audit-expression primitive `PERCENT_POINTS(numerator,denominator)` computes the exact ratio in percentage points. It requires a real percentage indication in the current template citations. It does not permit unrelated numeric literals, invent a denominator, supply missing values or catch a zero denominator. Repeating results require an explicit rounding policy when materialized as decimal values. Its arithmetic runs through the two existing independent exact evaluators. It is an audit-expression primitive, **not an Excel function**: an existing workbook formula `=PERCENT_POINTS(...)` remains unsupported.
+
+Known unit inference follows supported arithmetic and unit-preserving wrappers such as `ABS`, `ROUND` and `IF`; a point result cannot be relabelled as a fraction. A transformation whose percentage-unit meaning is not defined fails explicitly. This is a finite unit contract, not universal dimensional analysis.
+
+Filter before presentation rounding when a rounded ratio could cross a threshold. A derived Boolean such as `=[Returned]/[Sold]>25%` uses exact rational comparison before decimal materialization; the outer filter can select `true`, and a separate output column can apply its declared display precision. Tests distinguish values immediately above, exactly at and immediately below the threshold. Neither a native calculation oracle nor matching arithmetic removes the need to verify the current source-field meaning and complete population.
 
 ## Integration and verification
 

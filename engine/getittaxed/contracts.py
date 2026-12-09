@@ -107,6 +107,9 @@ def valid_result(result):
 
 
 def _validate_operation(op, kind, deps, ident):
+    from .percentages import checked_unit
+
+    checked_unit(op.get("unit"))
     constants = op.get("constants", {})
     refs = op.get("constant_refs", [])
     require(isinstance(constants, dict) and all(named(k) and type(v) in (str, int) for k, v in constants.items()),
@@ -152,6 +155,8 @@ def _validate_operation(op, kind, deps, ident):
             columns = op.get("columns")
             require(isinstance(columns, list) and columns and all(isinstance(c, dict) and named(c.get("heading")) and
                     (named(c.get("field")) != named(c.get("expression"))) for c in columns), f"Invalid table projection for {ident}")
+            for column in columns:
+                checked_unit(column.get("unit"))
 
 
 def validate_plan(plan):

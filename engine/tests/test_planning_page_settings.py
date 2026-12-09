@@ -71,7 +71,11 @@ class PlanningPageSettings(unittest.TestCase):
                   {"address": "C8", "value": None, "formula": "=A1+A2", "style": 2,
                    "kind": "formula", "data_type": "f"}]
         cells += [{"address": f"D{number}", "value": None, "formula": None,
-                   "style": 9, "kind": "blank", "data_type": "n"} for number in range(1, 18)]
+                   "style": 9, "kind": "blank", "data_type": "n", "number_format": "0.00%",
+                   "number_format_id": 10, "number_format_status": "resolved", "number_format_source": "cell"}
+                  for number in range(1, 18)]
+        cells[0].update(number_format="#,##0.00;[Red](#,##0.00)", number_format_id=164,
+                        number_format_status="resolved", number_format_source="column")
         sheets = [{"name": "Current wording Ω", "cells": cells, "state": "visible",
                    "merged_ranges": ["E1:F1"], "dimensions": "A1:F20",
                    "instructions": [{"kind": "comment", "cell": "A2", "text": "Preserve  two spaces\nand this instruction."}]}]

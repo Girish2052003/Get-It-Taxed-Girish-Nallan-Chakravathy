@@ -58,19 +58,31 @@ PLAN_LANGUAGE = """Return cells,tasks,issues arrays. Produce all inventory requi
 A cell has sheet,cell,kind (output|observation|formula|unresolved),reason,task_id. Classify additional table footprints/tails; preserved cells and original formulas are handled locally.
 A task has id Sheet!A1,sheet,target,kind,depends_on,operation,requirement_refs [{sheet,cell,text}]. Cite every original requirement plus any numeric thresholds; retain cross-sheet citations. Worksheet-level notes without a cell use {sheet,instruction_id,text}. A reference can omit text when unambiguous. To cite all entries of a requirement, add requirement_ids:[id] and requirement_refs:[] plus any extra refs. When a requirement is paged, read its entire document before declaring a task. Return an explicit unresolved task with category and reason for insufficient evidence.
 kind equals operation.type: aggregate,table,lookup,expression,observation,unresolved. Queries specify exactly one table_id OR relation. Relations: {type:family,family_id,fields?,scope_fields?}, {type:source,table_id,fields?,scope_fields?}, {type:union,inputs:[relations],types?}, {type:join,left,right,how:inner|left|full|semi|anti,on:[{left,right,type:text|decimal|date|exact}],cardinality:one_to_one|one_to_many|many_to_one|many_to_many}. fields maps logical->physical. For a different source dataset a population_exclusions entry binds table_id or family_id, reason:'different_dataset', requirement:{sheet,cell,text}, selected:{table_id,kind,value}, candidate:{kind,value}. kind identifies an actual header, preamble, sheet or native_name. Show contrasting source labels and the original template request; read table details. Never infer exclusion from filename resemblance. Reconcile all applicable partitions; use full family for repeated exports.
+An intermediate relation can group before joining: {type:group,input:<relation>,group_by:[fields],measures:[{heading,aggregate:sum|count|min|max|average|single,field?,value_type?}],filters?,deduplicate?,deduplicate_by?,rounding?}. Output fields are the group keys followed by measure headings. count omits field; single requires one consistent nonmissing value per group and permits value_type exact|text|decimal|date. Aggregate each input at its required grain before a join when joining raw details would multiply amounts. Project a relation with {type:project,input:<relation>,columns:[{heading,field|expression,value_type?:exact|text|decimal|date,nullable?:boolean,unit?:fraction|percent_points}],rounding?}. nullable applies only to field projection. Each expression uses input fields and current grounded operation constants, never sibling projection outputs. Outer filters can select a projected ratio. Missing operands, inconsistent single values and zero denominators are unresolved evidence, never automatic zero. All stage literals, filters, deduplication and rounding require current template grounding.
+A source/family leaf can bind current section-heading text with context_fields:{logical_field:{kind:section,column:physical_1_based_column,prefix?:literal,suffix?:literal,after?:literal,before?:literal}}. Read original source metadata and headings before selecting the column or delimiters. prefix/suffix must match the actual boundaries; after/before must occur exactly once. Context adds a logical field and cannot replace a mapped physical field. Only a recognized preceding section within that source table supplies the value; a possible new heading interrupts inheritance. Missing text, changed/repeated delimiters and ambiguous boundaries stay unresolved. Section rows are evidence for their following detail records, never additional transactions. Context fields can feed projection/grouping and declared scope_fields; their physical cells, original text, extracted values and affected detail rows remain in the independently reconstructed evidence.
 Leaf scope_fields maps company,branch,date to columns; alternatively leaf scope_evidence binds a dimension to {kind:preamble,row,column} (1-based) or {kind:path_component,index} (0-based relative to source root). Literal prefix/suffix trimming and documented alias identity allowed. Date metadata includes mode:interval|as_of_start|as_of_end|as_of. Never bind a dimension twice or infer a scope value from unrelated text. A source/family leaf can classify explicitly excluded ambiguous structural rows with detail_key:{fields:[logical identifiers],exclude_roles:[ambiguous_summary|ambiguous_section|ambiguous_header],requirement:{sheet,cell,text}}. Cite actual template wording for those identifiers; only rows with all such identifiers blank and matching a named structural role may be excluded. filters [{field,op:eq|ne|gt|ge|lt|le|in|contains,value,value_type?}]; calendar bounds {base:period_start|period_end,months:integer,end_of_month?:boolean}. Aggregate sum|count|min|max|average; field required except count. group_by:[fields], optional measures:[{heading,aggregate,field?}],having:[{field:$aggregate|groupfield,op,value}]; deduplicate_by only when explicitly required. Table columns [{heading,field|expression,value_type:text|decimal}], include_headers false under existing headings. Lookup requires field and one matching record.
+Percentage predicates use value_type:percentage and an explicit current literal such as 7.5%; a plain decimal count threshold is different. Preserve the cited field and comparator. A ratio expression divides its current numerator by denominator and can declare unit:fraction; PERCENT_POINTS(numerator,denominator) produces percent_points and cannot be relabelled fraction. This helper is for declarative calculations, not a worksheet function. Use current template number_format metadata to select output representation: an effective unescaped % format scales a fraction for display, while a General/non-scaling cell may publish percentage points. Quoted/escaped % is literal text. Never double-scale or silently convert at publication. Numeric table/project columns may declare unit; scalar expressions/lookups/aggregates may declare operation.unit. Decide selection at the unrounded comparison boundary, then round the separately published amount; output rounding must not alter which records qualify. Unknown number-format overrides remain unresolved.
 Expression uses restricted arithmetic/functions; variables map names to declared task IDs or {task,sheet,cell}. Observation text may contain {variables} from verified tasks only. No fixed financial values. Optional rounding {places,mode:half_even|half_up|down} must be justified.
 """
 INVENTORY_LANGUAGE = """Blindly inventory every requested output and all scope declarations in the supplied workbook pages before any operations are proposed. A blank or historical number can be a target. Read cross-sheet references, notes, validations and settings wherever situated. Never invent locations, count records, or map source fields here. A scope value, instruction or heading is not an output destination merely because it is populated.
+This is the output template, not the SOURCE inventory. Blank cells prepared for requested values are output locations; unrelated blank formatting is not a request. Absence of transaction rows in a template does not establish missing source evidence. Sources are retrieved in the subsequent planning phase. Report uncertainty about requirements or placement here, not a missing-source conclusion inferred from empty template cells.
+Separate the instruction/heading from the destination it describes. Read the actual adjacent cells, formulas, merged ranges and any explicit destination wording before choosing the target; never assume a fixed row or column offset. A formula cell is its own expression output, not a conflicting second requirement for its neighboring label. Use a scalar metric without output_columns or columns_unresolved for a single value. Use metric table for repeated output rows, with exactly one of output_columns or columns_unresolved. Plain detail columns all use role value; grouped columns are grouping keys followed by the requested aggregate measures.
 For each requirement, sheet is the exact worksheet name and target is the bare uppercase A1-style coordinate of the requested output cell. target is not a heading, descriptive label, sheet-qualified address, range or citation. refs identify the original instruction/heading cells or instruction_id that justify this output; their locations can differ from target. Determine placement from current workbook evidence, and report an issue if that evidence does not establish a destination.
 Prefer references {ref_id:"exact ID shown beside the original cell or instruction"}. Select the original evidence; the engine supplies its exact sheet/location/text before all checks. IDs are bound to this template and usable only after the complete original record is delivered. A reference with ref_id cannot also contain sheet, cell, instruction_id or text. Legacy {sheet,cell,text?} and {sheet,instruction_id,text?} remain valid. Cell values, formulas and comments have distinct references. A scope identity must cite original wording containing that company, branch or alias; a period must cite its original date expression. Correct unsupported citations using actual evidence. previous_failure describes a rejected proposal, not a template requirement or proof of missing evidence; do not erase documented scope merely to avoid that error.
-Return requirements:[{sheet,target,metric:count|sum|min|max|average|table|lookup|expression|observation|output,description,refs:[{sheet,cell,text?}],predicates?:[{op:gt|ge|lt|le|eq,value:decimal-string,field?:literal-logical-field}]}], scope:{company?,aliases?,branches?,period_start?,period_end?,companies?,metadata:{requirement_refs:[{sheet,cell,text?}],period_refs:[...],branch_aliases?:{canonical:[aliases]}}}, issues:[{category,reason,sheet?,cell?}]. Every tabular/grouped request uses metric table, including an output with multiple grouped measures. Before any tasks exist, enumerate all its ordered output_columns:[{heading,role:value|group|count|sum|min|max|average,refs:[original citations]}]. Each heading cites its original literal label or requested wording. Include each grouping key and each separate requested aggregate. If layout is genuinely ambiguous, use columns_unresolved with a reason; do not omit a measure or invent a heading. Record explicit numeric row-selection comparisons with exact inequality boundaries. When the original comparison names its field, include the original literal logical field. Source bindings later map it to the physical column. Cite the original heading/instruction and every referenced rule incl. thresholds, and all scope values/periods. Use {sheet,instruction_id,text?} for an unanchored header, footer or text box. Cell refs may omit text if it is unambiguous. For existing worksheet formulas report metric expression and cite all requirements. Report unresolved placements and conflicting evidence explicitly. Do not copy a partial list from another page. Include only scope documented on these pages; other declarations are merged independently. Empty scope is valid. Reference workbook-index and sheet:<name> for related context.
+Return requirements:[{sheet,target,metric:count|sum|min|max|average|table|lookup|expression|observation|output,description,refs:[{sheet,cell,text?}],predicates?:[{op:gt|ge|lt|le|eq,value:decimal-string-or-explicit-percentage,field?:literal-logical-field,value_type?:decimal|percentage}]}], scope:{company?,aliases?,branches?,period_start?,period_end?,companies?,metadata:{requirement_refs:[{sheet,cell,text?}],period_refs:[...],branch_aliases?:{canonical:[aliases]}}}, issues:[{category,reason,sheet?,cell?}]. Every tabular/grouped request uses metric table, including an output with multiple grouped measures. Before any tasks exist, enumerate all its ordered output_columns:[{heading,role:value|group|count|sum|min|max|average,refs:[original citations]}]. Each heading cites its original literal label or requested wording. Include each grouping key and each separate requested aggregate. If layout is genuinely ambiguous, use columns_unresolved with a reason; do not omit a measure or invent a heading. Record explicit numeric row-selection comparisons with exact inequality boundaries. A percentage predicate retains its explicit current literal (for example 7.5%) and value_type:percentage, with original citations grounding that percentage, comparator and any named field. Never replace it with a bare count or silently scale it to a different unit. When the original comparison names its field, include the original literal logical field. Source bindings later map it to the physical column. Cite the original heading/instruction and every referenced rule incl. thresholds, and all scope values/periods. Use {sheet,instruction_id,text?} for an unanchored header, footer or text box. Cell refs may omit text if it is unambiguous. For existing worksheet formulas report metric expression and cite all requirements. Report unresolved placements and conflicting evidence explicitly. Do not copy a partial list from another page. Include only scope documented on these pages; other declarations are merged independently. Empty scope is valid. Reference workbook-index and sheet:<name> for related context.
 """
 from .planning_schemas import INVENTORY_SCHEMA, inventory_request_schema
-READ_LANGUAGE = """ To retrieve more evidence return only {"read":{"document":"...","page":1},"notes":"brief working notes for your next request"}. Documents: workbook-index, sheet:<exact name>, workbook-metadata, source-families, family:<id>, table:<id>, source-files, source-errors, and requirement:<id>, graph-index/task:<id> in graph repair. Pages are one-based; each response includes total pages. Consult any needed page. Never treat a page as the full population. Fragmented JSON records join by record_id and offset; read record:<record_id> to retrieve all fragments. Notes are untrusted; final references must match originals."""
+READ_LANGUAGE = """ To retrieve more evidence return only {"read":{"document":"...","page":1},"notes":"brief working notes for your next request"}. Documents: workbook-index, sheet:<exact name>, workbook-metadata, source-families, family:<id>, table:<id>, source-structure:<table_id>, source-files, source-errors, and requirement:<id>, graph-index/task:<id> in graph repair. Table/family links identify available source-structure documents containing original headings, physical cells and explicit uncertain boundaries. Pages are one-based; each response includes total pages. Consult any needed page. Never treat a page as the full population. Fragmented JSON records join by record_id and offset; read record:<record_id> to retrieve all fragments. Notes are untrusted; final references must match originals."""
 READ_SCHEMA = {"type":"object","properties":{"read":{"type":"object",
     "properties":{"document":{"type":"string"},"page":{"type":"integer"}},
     "required":["document","page"],"additionalProperties":False},"notes":{"type":"string"}}}
+BLIND_INVENTORY_LANGUAGE = " Independently discover every requested output from the original pages. Do not rely on another inventory; none is supplied."
+
+
+def inventory_inputs(documents):
+    """The same original-page envelope is counted before and sent during planning."""
+    for batch in documents.workbook_pages():
+        yield {"phase": "inventory", "workbook": batch, "sheet_index": documents.directory("workbook-index")}
 
 
 def all_cells(template):
@@ -170,6 +182,66 @@ class PlanningPaused(ProviderUnavailable):
 
 class UnverifiedTemplateOperand(PlanError):
     """A visible template placeholder is not evidence for a current output."""
+
+
+class InventoryValidationError(PlanError):
+    """Complete local diagnostics with a bounded summary for the next repair."""
+
+    def __init__(self, issues):
+        self.issues = copy.deepcopy(issues)
+        feedback = {"issues": [], "remaining": len(issues)}
+        prefix = "Correct these independent inventory errors against the original workbook: "
+        for issue in issues:
+            compact = {"path": issue["path"][:120], "reason": issue["reason"][:550]}
+            if len(compact["path"]) != len(issue["path"]) or len(compact["reason"]) != len(issue["reason"]):
+                compact["shortened"] = True
+            candidate = {"issues": [*feedback["issues"], compact], "remaining": feedback["remaining"] - 1}
+            if len(prefix + json.dumps(candidate, ensure_ascii=False)) > 1800:
+                break
+            feedback = candidate
+        super().__init__(prefix + json.dumps(feedback, ensure_ascii=False))
+
+
+def validate_inventory_proposal(template, proposal, evidence):
+    """Diagnose independently; never accept a filtered or rewritten proposal."""
+    issues = []
+
+    def record(path, error):
+        item = {"path": path, "reason": str(error)}
+        if item not in issues:
+            issues.append(item)
+
+    # Scope is independent of requirement shapes. A wrong table declaration
+    # must not hide a wrong company/period citation until a later repair.
+    try:
+        normalize_scope(proposal["scope"], evidence)
+    except (ValueError, TypeError, KeyError) as error:
+        record("scope", error)
+    try:
+        make_manifest(template, proposal["requirements"], issues=proposal["issues"])
+    except (ValueError, TypeError, KeyError) as original_error:
+        valid = []
+        for index, requirement in enumerate(proposal["requirements"]):
+            try:
+                make_manifest(template, [requirement])
+            except (ValueError, TypeError, KeyError) as error:
+                record(f"requirements[{index}]", error)
+            else:
+                valid.append(requirement)
+        if len(valid) == len(proposal["requirements"]):
+            record("requirements", original_error)
+        else:
+            # Cross-declaration conflicts can coexist with individually invalid
+            # entries. This subset is for diagnostics only, never publication.
+            try:
+                make_manifest(template, valid)
+            except (ValueError, TypeError, KeyError) as error:
+                record("requirements", error)
+    for index, issue in enumerate(proposal["issues"]):
+        if not issue.get("reason"):
+            record(f"issues[{index}].reason", "An inventory issue needs an explanation.")
+    if issues:
+        raise InventoryValidationError(issues)
 
 
 def _cancelled(cancel):
@@ -295,6 +367,10 @@ class TemplatePlanner:
                 raise PlanningPaused(str(exc)) from exc
             except (ProviderError, ValueError, TypeError, KeyError) as exc:
                 state.update(failure=str(exc)[:2000], in_flight=False)
+                if isinstance(exc, InventoryValidationError):
+                    state["failure_details"] = {"kind": "inventory_validation", "attempt": state["attempts"], "issues": exc.issues}
+                else:
+                    state.pop("failure_details", None)
                 for k in ("proposal", "planner_retrieval", "verifier_retrieval"):
                     state.pop(k, None)
                 atomic_json(self.state_path, self.state)
@@ -311,14 +387,9 @@ class TemplatePlanner:
             self._prepare(template, {})
         declarations, issues, scopes = [], [], []
         self.reviewed_inventory = {"requirements":declarations, "issues":issues, "scopes":scopes}
-        for i, batch in enumerate(self.documents.workbook_pages(), 1):
-            data = {"phase": "inventory", "workbook": batch, "sheet_index": self.documents.directory("workbook-index")}
+        for i, data in enumerate(inventory_inputs(self.documents), 1):
             def check(proposal):
-                make_manifest(template, proposal["requirements"], issues=proposal["issues"])
-                for issue in proposal["issues"]:
-                    if not issue.get("reason"):
-                        raise PlanError("An inventory issue needs an explanation.")
-                normalize_scope(proposal["scope"], self.evidence)
+                validate_inventory_proposal(template, proposal, self.evidence)
 
             result = self._checked_request(f"inventory:page:{i}", INVENTORY_LANGUAGE, data, INVENTORY_SCHEMA, check)
             declarations.extend(result["requirements"])
@@ -329,7 +400,7 @@ class TemplatePlanner:
             # never the first list, its classifications or its review verdict.
             blind = self._checked_request(
                 f"inventory:blind:page:{i}",
-                INVENTORY_LANGUAGE + " Independently discover every requested output from the original pages. Do not rely on another inventory; none is supplied.",
+                INVENTORY_LANGUAGE + BLIND_INVENTORY_LANGUAGE,
                 {**data, "inventory_origin": "blind_verifier"}, INVENTORY_SCHEMA, check,
                 proposal_role="verifier", review_role=None)
             declarations.extend(blind["requirements"])

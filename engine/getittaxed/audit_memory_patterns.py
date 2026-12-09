@@ -21,7 +21,7 @@ SLOTS = {
     "current_requirement_citation", "current_schema_mapping",
 }
 KINDS = {"aggregate", "table", "lookup", "expression", "observation", "historical_template_pattern"}
-AGGREGATES = {"sum", "count", "min", "max", "average"}
+AGGREGATES = {"sum", "count", "min", "max", "average", "single"}
 OPS = {"+", "-", "*", "/", "^", "%", "&", "=", "==", "!=", "<>", "<", ">", "<=", ">="}
 CORRECTIONS = {
     "source_population", "scope_mapping", "threshold", "formula", "dependency",
@@ -70,7 +70,7 @@ def relation_shape(node):
     kind = node.get("type")
     if kind in {"source", "family"}:
         return {"relation": kind, "input": slot("current_source_table" if kind == "source" else "current_source_family"),
-                "fields": [slot("current_source_field") for _ in node.get("fields", {})],
+                "fields": [slot("current_source_field") for _ in [*node.get("fields", {}), *node.get("context_fields", {})]],
                 "scope": slot("current_scope")}
     if kind == "union":
         return {"relation": "union", "inputs": [relation_shape(child) for child in node.get("inputs", [])]}
@@ -79,6 +79,21 @@ def relation_shape(node):
                 "how": node.get("how") if node.get("how") in {"inner", "left", "full", "semi", "anti"} else "inner",
                 "keys": [slot("current_join_key") for _ in node.get("on", [])],
                 "cardinality": node.get("cardinality") if node.get("cardinality") in {"one_to_one", "one_to_many", "many_to_one", "many_to_many"} else "many_to_many"}
+    if kind == "group":
+        return {"relation": "group", "input": relation_shape(node.get("input")),
+                "grouping": [slot("current_source_field") for _ in node.get("group_by", [])],
+                "measures": [{"heading": slot("current_projection_heading"),
+                              "aggregate": m.get("aggregate") if m.get("aggregate") in AGGREGATES else "sum",
+                              **({"field": slot("current_source_field")} if "field" in m else {})}
+                             for m in node.get("measures", [])],
+                "filters": [{"field": slot("current_source_field"), "comparison": slot("current_comparison_operator"),
+                             "value": slot("current_requirement_literal")} for _ in node.get("filters", [])],
+                "deduplication": slot("current_deduplication_rule"), "rounding": slot("current_rounding")}
+    if kind == "project":
+        return {"relation": "project", "input": relation_shape(node.get("input")),
+                "projection": [{"heading": slot("current_projection_heading"),
+                                "value": expression_shape(c["expression"]) if "expression" in c else slot("current_source_field")}
+                               for c in node.get("columns", [])], "rounding": slot("current_rounding")}
     return slot("current_source_population")
 
 
@@ -157,7 +172,8 @@ def schema_pattern(tasks):
         if not isinstance(node, dict):
             return
         roles = sorted(key for key in node.get("scope_fields", {}) if key in {"company", "branch", "date"})
-        record = {"roles": roles, "field_slots": [slot("current_source_field") for _ in node.get("fields", {})]}
+        record = {"roles": roles, "field_slots": [slot("current_source_field")
+                  for _ in [*node.get("fields", {}), *node.get("context_fields", {})]]}
         if roles or record["field_slots"]:
             if record not in mappings:
                 mappings.append(record)
@@ -165,6 +181,7 @@ def schema_pattern(tasks):
             source(child)
         source(node.get("left"))
         source(node.get("right"))
+        source(node.get("input"))
 
     for task in tasks:
         source(task.get("operation", {}))
@@ -227,7 +244,7 @@ def semantic_labels(tasks, inventory):
         for logical, physical in fields.items():
             add("field", logical, physical, headers)
         for logical, physical in node.get("scope_fields", {}).items():
-            if logical in {"company", "branch", "date"}:
+            if logical in {"company", "branch", "date"} and physical not in node.get("context_fields", {}):
                 add("scope", logical, fields.get(physical, physical), headers)
         if table:
             for name in [node.get("field"), *node.get("group_by", [])]:
@@ -240,6 +257,7 @@ def semantic_labels(tasks, inventory):
             source(child)
         source(node.get("left"))
         source(node.get("right"))
+        source(node.get("input"))
 
     for task in tasks:
         source(task.get("operation", {}))
@@ -274,7 +292,7 @@ def validate_pattern(value, depth=0):
             "inputs", "left", "right", "how", "keys", "cardinality", "comparison", "formula_shapes", "mapping", "mapping_roles",
             "roles", "field_slots", "category", "method", "style", "disposition"}
     strings = SLOTS | KINDS | AGGREGATES | OPS | set(_FUNCTIONS) | CORRECTIONS | {
-        "source", "family", "union", "join", "inner", "left", "full", "semi", "anti",
+        "source", "family", "union", "join", "group", "project", "inner", "left", "full", "semi", "anti",
         "one_to_one", "one_to_many", "many_to_one", "many_to_many", "company", "branch", "date", "previous_attempt_failed",
     }
     if isinstance(value, dict):

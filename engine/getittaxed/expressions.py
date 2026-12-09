@@ -24,7 +24,7 @@ _TOKEN = re.compile(
 )
 _BP = {"=": 10, "==": 10, "!=": 10, "<>": 10, "<": 10, ">": 10, "<=": 10, ">=": 10,
        "&": 15, "+": 20, "-": 20, "*": 30, "/": 30, "^": 50}
-_FUNCTIONS = fx.EXTRA | extended.FUNCTIONS | {"ABS", "ROUND", "IF"}
+_FUNCTIONS = fx.EXTRA | extended.FUNCTIONS | {"ABS", "ROUND", "IF", "PERCENT_POINTS"}
 fx.RANGE_FUNCTIONS.update(extended.RANGE_FUNCTIONS)
 _MODES = {"half_even", "half_up", "down"}
 _MAX_BITS = 4096
@@ -343,6 +343,13 @@ class _Evaluator:
             return {"=": cmp == 0, "==": cmp == 0, "!=": cmp != 0, "<>": cmp != 0,
                     "<": cmp < 0, "<=": cmp <= 0, ">": cmp > 0, ">=": cmp >= 0}[value]
         args = node[2]
+        if value == "PERCENT_POINTS":
+            if self.excel:
+                raise ExpressionError("PERCENT_POINTS is an audit-expression primitive, not an Excel function")
+            if len(args) != 2:
+                raise ExpressionError("PERCENT_POINTS requires a numerator and denominator")
+            numerator, denominator = child(args[0]), child(args[1])
+            return self.arithmetic("*", self.arithmetic("/", numerator, denominator), self.number(100))
         if value == "IF":
             if len(args) != 3:
                 raise ExpressionError("IF requires condition, true value and false value")

@@ -85,6 +85,7 @@ class FormulaTests(unittest.TestCase):
             ('=SUMIFS(money,labels,"*k",money,">1.5")', Decimal("2.2")),
             ('=COUNTIFS(money,">1",money,"<4")', Decimal(3)),
             ('=COUNTIF(labels,"Q")', Decimal(1)),
+            ('=SUMIF(labels,"?k",money)', Decimal(0)),
             ('=AVERAGE(money)', Decimal("3.575")),
             ('=PRODUCT(1.2,3.4)', Decimal("4.08")),
             ('=COUNT(table)+COUNTA(table)', Decimal(12)),
@@ -108,7 +109,7 @@ class FormulaTests(unittest.TestCase):
     def test_unknowns_types_shapes_and_unsupported_excel_forms(self):
         for formula in ('=SUM(missing)', '=INDEX(table,2)', '=VLOOKUP("K",table,2,TRUE)',
                         '=MATCH("K",labels,1)', '=COUNTIFS(labels,"k",table,">2")',
-                        '=SUMIF(labels,"?k",money)', '=SUM(money*2)', '=DAY(60)',
+                        '=SUMIF(labels,">?k",money)', '=SUM(money*2)', '=DAY(60)',
                         '=XLOOKUP("absent",labels,money)', '=AVERAGE("three")',
                         '=SUM(1,2)+LEFT("007",2)', '=NOT(3)', '=DAYS(3.2,2)'):
             with self.subTest(formula=formula):

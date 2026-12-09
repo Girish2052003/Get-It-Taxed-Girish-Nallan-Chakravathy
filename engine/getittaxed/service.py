@@ -33,7 +33,7 @@ from .shared_budget import SharedBudget
 from .scheduler import run_tasks
 from .sources import index_sources, iter_records, verify_inventory_integrity
 from .updates import UpdateManager, sha256_file
-from .workbooks import inspect_template, precision_issues, validation_issues, write_report
+from .workbooks import inspect_template, number_format_issues, precision_issues, validation_issues, write_report
 from .execution import build_cell_input_policy, date_value, final_formula_issues
 from .requirements import requirement_gate_issues, validate_requirement_mapping
 from .relations import query_scope_bindings
@@ -95,6 +95,8 @@ def discover_scopes(plan, inventory, issues=None):
             query = {"table_id": item["table"]["id"], "scope_fields": item["scope_fields"],
                      "date_format": item.get("date_format", operation.get("date_format")),
                      "scope_values": item.get("scope_values", {})}
+            if item.get("context_fields"):
+                query.update(fields=item["fields"], context_fields=item["context_fields"])
             ident = fingerprint(query)
             if ident not in seen_queries:
                 queries.append(query)
@@ -109,8 +111,26 @@ def discover_scopes(plan, inventory, issues=None):
         if constants.get("company") and constants.get("branch") and (constants.get("date") or not (scope.get("period_start") or scope.get("period_end"))):
             yield {"row":None,"values":{},"evidence":{"scope_metadata":True}}
             return
+        section_context = None
+        if operation.get("context_fields"):
+            from .source_context import SectionContext
+
+            section_context = SectionContext(tables[operation["table_id"]], operation["context_fields"])
         for record in iter_records(inventory, operation["table_id"]):
             if not record.get("evidence", {}).get("row_role", "").startswith("ambiguous_"):
+                if section_context is not None:
+                    contextual, unavailable = section_context.resolve(record)
+                    mapped = {key: record["values"].get(field) for key, field in operation["fields"].items()}
+                    for dimension, field in operation.get("scope_fields", {}).items():
+                        identity = ("context", operation["table_id"], record["row"], dimension, field)
+                        if field in unavailable and issues is not None and identity not in reported:
+                            reported.add(identity)
+                            issues.append({"category": "scope_ambiguous", "table_id": operation["table_id"],
+                                           "row": record["row"], "dimension": dimension, "field": field,
+                                           "reason": f"The source section cannot establish {dimension} for row {record['row']}: "
+                                                     + unavailable[field]["detail"]})
+                    record = {**record, "values": {**mapped, **contextual},
+                              "evidence": {**record["evidence"], "context_unavailable": unavailable}}
                 yield record
     def applicable(record, operation, scope):
         if operation.get("scope_values", {}).get("date"):
@@ -303,7 +323,12 @@ def final_accountability(plan, template, outcome, *, provisional_task=None):
     for task_id, result in results.items():
         for issue in precision_issues(result.get("writes", [])):
             reject(task_id, issue["category"], issue["reason"],
-                   **{k: issue[k] for k in ("sheet", "cell", "exact") if k in issue})
+                   **{k: value for k, value in issue.items() if k not in {"category", "reason", "task_id"}})
+    proposed_writes = [write for result in results.values() for write in result.get("writes", [])]
+    for issue in number_format_issues(template, proposed_writes):
+        owner = owners[(issue["sheet"], issue["cell"])]
+        reject(owner, issue["category"], issue["reason"],
+               **{k: value for k, value in issue.items() if k not in {"category", "reason", "task_id"}})
     remove_bad()
     if any(sheet.get("data_validations") for sheet in template["sheets"]):
         proposed = [write for result in results.values() for write in result.get("writes", [])]
@@ -821,6 +846,22 @@ class Application:
             if not commitment:
                 commitment = current_commitment
                 atomic_json(commitment_path, commitment)
+            # Choose the initial evidence layout before any planning identity
+            # exists. Model changes and resume reuse the committed choice; they
+            # never reset a phase, attempt counter or consumed model budget.
+            if (commitment.get("planning_selection_sha256") or
+                settings.get("planning_page_selection", "manual") == "automatic"
+                and record.get("requirements_origin") != "independently_authored"
+                and all(settings.get("roles", {}).get(role) for role in ("planner", "verifier"))):
+                from .planning_selection import retained_planning_selection
+                selection_budget = SharedBudget(directory / "model-budget.sqlite", settings["max_tool_calls"], settings["max_tokens_per_run"])
+                selection_gateway = ProviderGateway({**settings, **privacy}, self.store.credentials, budget=selection_budget,
+                    on_request=lambda value: atomic_json(directory / "model-budget.json", value))
+                selection = retained_planning_selection(selection_gateway, template, directory, commitment,
+                    cancel=cancel, emit=lambda data: self._progress(run_id, data))
+                settings = {**settings, "planning_page_bytes": selection["selected_page_bytes"]}
+                execution_identity = {**execution_identity, "planning_page_bytes": selection["selected_page_bytes"]}
+                record = self._update(run_id, planning_selection=selection)
             self.memory.record_working(run_id, {}, template["sha256"], inventory["sha256"], phase="planning")
             if cancel.is_set():
                 self._update(run_id, status="cancelled")
@@ -1006,6 +1047,7 @@ class Application:
                         "source_sha256": inventory["sha256"], "summary": summary, "reports": sorted(reports), "branches": branch_summaries,
                         "issues": all_issues, "model_configuration": redact(settings), "finished_at": now(), "demonstration": record["demonstration"],
                         "model_acceptance":record.get("model_acceptance",False),
+                        "planning_selection": record.get("planning_selection"),
                         "configuration_revisions": record.get("configuration_revisions", [])}
             atomic_json(output / "run-manifest.json", manifest)
             atomic_json(output / "source-inventory.json", inventory)

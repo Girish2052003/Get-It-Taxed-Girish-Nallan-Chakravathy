@@ -119,7 +119,7 @@ def _fits_inline(value, limit=1600):
     return True
 
 
-READ = """To consult local evidence return only {read_documents:[{document,page}], notes?:short working notes}; pages are one-based. Returned entries use JSON paths and object/array sizes; oversized values use ordered JSON fragments. A page reports pages or has_more. Read source-families, family:<id>, table:<id>, source-files, source-errors, verified-targets and the exact document IDs in the request or returned indexes. Target lists, verified values and evidence are paged individually. Never treat a page as the complete audit population. For a required document, read all of its pages. Return the final requested schema when evidenced."""
+READ = """To consult local evidence return only {read_documents:[{document,page}], notes?:short working notes}; pages are one-based. Returned entries use JSON paths and object/array sizes; oversized values use ordered JSON fragments. A page reports pages or has_more. Read source-families, family:<id>, table:<id>, source-structure:<table_id>, source-files, source-errors, verified-targets and the exact document IDs in the request or returned indexes. Source-structure links expose original heading cells and explicitly uncertain rows before section binding. Target lists, verified values and evidence are paged individually. Never treat a page as the complete audit population. For a required document, read all of its pages. Return the final requested schema when evidenced."""
 READ_PROPS = {
     "read_documents": {
         "type": "array",

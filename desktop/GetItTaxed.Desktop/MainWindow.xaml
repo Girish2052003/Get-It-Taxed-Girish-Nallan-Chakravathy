@@ -371,6 +371,7 @@
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
                                 <TextBlock Text="Resource limits" Style="{StaticResource CardTitle}" />
+                                <CheckBox x:Name="AutomaticPlanningPages" Content="Automatically fit evidence to model context when supported" Margin="0,0,0,12" />
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
@@ -394,7 +395,7 @@
                                         <TextBox x:Name="PlanningPageBytes" AutomationProperties.Name="Evidence page size in bytes" />
                                     </StackPanel>
                                 </Grid>
-                                <TextBlock Text="Smaller evidence pages reduce request load and need more model calls. Choose 2,048–22,000 bytes per page; instructions and other context also add to each request. Set this before starting a new audit; model switches retain the current audit's page layout."
+                                <TextBlock Text="Automatic mode measures the starting inventory requests with the selected provider's token-counting API and can reduce the page size. Measurement uses this audit's request budget and network policy. If unavailable, the saved value remains the fallback. Manual override: 2,048–22,000 bytes. Smaller pages need more calls. Set this before a new audit; resume and model switches retain its layout."
                                            Style="{StaticResource Hint}" Margin="0,10,0,0" />
                                 <Button x:Name="SaveRuntimeButton" Content="_Save settings" Style="{StaticResource PrimaryButton}"
                                         Click="SaveSettings_Click" HorizontalAlignment="Left" Margin="0,17,0,0" />
