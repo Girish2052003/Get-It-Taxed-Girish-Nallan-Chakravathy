@@ -11,15 +11,22 @@ class ReferenceSchemaTests(unittest.TestCase):
         wire = _portable_schema(REFERENCE)
         both = {"sheet": "Future worksheet", "cell": "F23", "instruction_id": "current-note"}
         branches = wire["oneOf"]
-        self.assertEqual(len(branches), 2)
+        self.assertEqual(len(branches), 3)
+        self.assertEqual({frozenset(branch["properties"]) for branch in branches}, {
+            frozenset({"sheet", "cell", "text"}),
+            frozenset({"sheet", "instruction_id", "text"}),
+            frozenset({"ref_id"}),
+        })
         for branch in branches:
             with self.subTest(branch=branch):
                 with self.assertRaises(ProviderError):
                     _validate_shape(both, branch)
                 with self.assertRaises(ProviderError):
                     _validate_shape({"sheet": "Future worksheet"}, branch)
-        for locator in ("cell", "instruction_id"):
-            reference = {"sheet": "Future worksheet", locator: "F23" if locator == "cell" else "current-note"}
+        references = [{"sheet": "Future worksheet", locator: "F23" if locator == "cell" else "current-note"}
+                      for locator in ("cell", "instruction_id")]
+        references.append({"ref_id": "r_" + "A" * 22})
+        for reference in references:
             matches = 0
             for branch in branches:
                 try:
@@ -28,6 +35,13 @@ class ReferenceSchemaTests(unittest.TestCase):
                 except ProviderError:
                     pass
             self.assertEqual(matches, 1)
+        # A handle selects one immutable original record. The added alternative
+        # cannot accept location or wording overrides alongside that selection.
+        for key in ("sheet", "cell", "instruction_id", "text", "unexpected"):
+            mixed = {"ref_id": "r_" + "A" * 22, key: "override"}
+            for contract in (REFERENCE, wire, *branches):
+                with self.subTest(extra=key, contract=contract), self.assertRaises(ProviderError):
+                    _validate_shape(mixed, contract)
 
     def test_explicit_branches_preserve_all_existing_reference_constraints(self):
         previous = {"type": "object", "properties": {

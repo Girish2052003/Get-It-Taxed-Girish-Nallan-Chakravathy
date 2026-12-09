@@ -14,10 +14,13 @@ public partial class MainWindow
     private CheckBox? autoCatalogue;
     private CheckBox? autoCapabilities;
     private TextBox? catalogueMinutes;
-    private TextBox? metadataMapping;
+    private ProviderFieldsEditor? metadataFields;
     private TextBlock? discoveryStatus;
     private TextBlock? hardwareStatus;
+    private TextBox? hardwareDetails;
+    private JsonObject? measuredHardware;
     private CheckBox? automaticWorkers;
+    private Button? recommendedWorkersButton;
     private JsonObject? hardwareRecommendation;
     private bool measuringHardware;
     private readonly DispatcherTimer hardwareTimer = new() { Interval = TimeSpan.FromSeconds(30) };
@@ -54,10 +57,10 @@ public partial class MainWindow
         panel.Children.Add(discoveryStatus);
         ProvidersPage.Children.Add(new Border { Style = (Style)FindResource("Card"), Child = panel });
         var mapping = new StackPanel();
-        mapping.Children.Add(new TextBlock { Text = "Optional mapping for providers with a different metadata schema. Example: {\"metadata_path\":\"/models/{model}\",\"capability_fields\":{\"vision\":[\"supports\",\"vision\"]}}", Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap });
-        metadataMapping = new TextBox { Text = "{}", AcceptsReturn = true, MinHeight = 75, MaxHeight = 200,
-            FontFamily = new FontFamily("Consolas"), FontSize = 12, TextWrapping = TextWrapping.Wrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-        mapping.Children.Add(metadataMapping);
+        mapping.Children.Add(new TextBlock { Text = "Optional field mappings for providers with a different metadata format. Add a text field for metadata_path, and an object named capability_fields containing lists of field names. Use your provider's documented names; credentials belong in the secure API key field.", Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap });
+        metadataFields = new ProviderFieldsEditor();
+        metadataFields.Changed += DiscoveryInputChanged;
+        mapping.Children.Add(metadataFields);
         ProfileEditor.Children.Add(new Expander { Header = "Custom model metadata mapping", Content = mapping, Margin = new Thickness(0, 10, 0, 0) });
         ProfileEditor.AddHandler(TextBox.TextChangedEvent, new TextChangedEventHandler((_, _) => DiscoveryInputChanged()));
         ProfileEditor.AddHandler(Selector.SelectionChangedEvent, new SelectionChangedEventHandler((_, _) => DiscoveryInputChanged()));
@@ -68,7 +71,7 @@ public partial class MainWindow
         ClearProfileKey.Unchecked += (_, _) => DiscoveryAccountChanged();
         catalogueTimer.Tick += async (_, _) =>
         {
-            if (!ready || closing || currentPage != "Providers" || discoveringMetadata || runningModelProbe || !AutomaticCatalogueEnabled || currentProfile is not { } draft) return;
+            if (!ready || closing || savingSettings || currentPage != "Providers" || discoveringMetadata || runningModelProbe || !AutomaticCatalogueEnabled || currentProfile is not { } draft) return;
             if (!int.TryParse(settings["model_discovery"].NumberText("refresh_minutes", "60"), out int minutes) || minutes < 1) return;
             if (draft.CatalogueConnection == CatalogueIdentity(draft)
                 && (DateTime.UtcNow - draft.CatalogueReadAtUtc).TotalMinutes < minutes) return;
@@ -88,18 +91,11 @@ public partial class MainWindow
         hardware.Children.Add(automaticWorkers);
         hardwareStatus = new TextBlock { Text = "Open this page while connected to measure available CPU and memory.", TextWrapping = TextWrapping.Wrap, Style = (Style)FindResource("Hint") };
         hardware.Children.Add(hardwareStatus);
+        hardwareDetails = new TextBox { IsReadOnly = true, TextWrapping = TextWrapping.Wrap, AcceptsReturn = true, MaxHeight = 260, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        hardware.Children.Add(new Expander { Header = "CPU, memory, GPU, storage and acceleration measurements", Content = hardwareDetails });
         var hardwareButtons = new WrapPanel();
         AddDiscoveryButton(hardwareButtons, "Measure hardware", RefreshHardwareRecommendationAsync);
-        AddDiscoveryButton(hardwareButtons, "Apply recommended workers", () =>
-        {
-            if (TrackedAuditActive || activeRun.Flag("configuration_update_pending") || historyRun.Flag("configuration_update_pending"))
-                throw new UserInputException("The current audit keeps its recorded worker limit. Apply a new worker choice after it finishes.");
-            if (hardwareRecommendation is null) throw new UserInputException("Measure hardware first.");
-            automaticWorkers.IsChecked = false;
-            MaxWorkers.Text = hardwareRecommendation.NumberText("recommended_workers", "1");
-            ShowNotice("Worker recommendation applied to the draft settings. Save to use it for new work.");
-            return Task.CompletedTask;
-        });
+        recommendedWorkersButton = AddDiscoveryButton(hardwareButtons, "Apply recommended workers", () => { ApplyRecommendedWorkers(); return Task.CompletedTask; });
         hardware.Children.Add(hardwareButtons);
         RuntimePage.Children.Add(new Border { Style = (Style)FindResource("Card"), Child = hardware });
         RuntimePage.IsVisibleChanged += async (_, args) =>
@@ -116,16 +112,26 @@ public partial class MainWindow
         Closed += (_, _) => hardwareTimer.Stop();
     }
 
-    private void AddDiscoveryButton(Panel panel, string text, Func<Task> action)
+    private void ApplyRecommendedWorkers()
+    {
+        RequireIdleOperation();
+        if (hardwareRecommendation is null) throw new UserInputException("Measure hardware first.");
+        automaticWorkers!.IsChecked = false;
+        MaxWorkers.Text = hardwareRecommendation.NumberText("recommended_workers", "1");
+        ShowNotice("Worker recommendation applied to the draft settings. Save to use it for new work.");
+    }
+
+    private Button AddDiscoveryButton(Panel panel, string text, Func<Task> action)
     {
         var button = new Button { Content = text, Margin = new Thickness(0, 8, 8, 0) };
         button.Click += async (_, _) => await ExecuteUiAsync(action, button);
         panel.Children.Add(button);
+        return button;
     }
 
     private async void QueueModelDiscovery(bool catalogue = false)
     {
-        if (loadingProfile || !ready || closing || currentProfile is null) return;
+        if (loadingProfile || savingSettings || !ready || closing || currentProfile is null) return;
         if (autoCapabilities?.IsChecked is true) pendingModelDiscovery = true;
         // Visibility changes before Navigate_Checked commits currentPage.
         if (catalogue && ProvidersPage.IsVisible && AutomaticCatalogueEnabled) pendingCatalogueDiscovery = true;
@@ -133,7 +139,7 @@ public partial class MainWindow
         long revision = discoveryRevision;
         await Task.Delay(350);
         if (revision != discoveryRevision || (!pendingModelDiscovery && !pendingCatalogueDiscovery) || loadingProfile || !ready || closing
-            || discoveringMetadata || runningModelProbe || currentProfile is null) return;
+            || savingSettings || discoveringMetadata || runningModelProbe || currentProfile is null) return;
         var draft = currentProfile;
         bool readCatalogue = pendingCatalogueDiscovery && currentPage == "Providers" && AutomaticCatalogueEnabled;
         bool readCapabilities = pendingModelDiscovery && autoCapabilities?.IsChecked is true;
@@ -181,7 +187,7 @@ public partial class MainWindow
 
     private async Task DiscoverSelectedAsync(bool catalogue, bool probe, bool refresh = true, bool automatic = false)
     {
-        if (discoveringMetadata || runningModelProbe || currentProfile is not { } draft) return;
+        if (savingSettings || discoveringMetadata || runningModelProbe || currentProfile is not { } draft) return;
         if (automatic && catalogue && !AutomaticCatalogueEnabled) return;
         CaptureProfile();
         // Account/endpoint edits stay drafts until saved or explicitly refreshed.
@@ -330,9 +336,18 @@ public partial class MainWindow
         try
         {
             hardwareRecommendation = await RequestAsync("runtime.recommendations");
+            measuredHardware = await RequestAsync("hardware.discover", timeout: TimeSpan.FromMinutes(2));
             hardwareStatus!.Text = $"Recommended concurrent workers: {hardwareRecommendation.NumberText("recommended_workers", "1")}\n"
                 + string.Join("\n", hardwareRecommendation["reasons"].Entries().Select(item => item.TextValue()));
             foreach (var warning in hardwareRecommendation["warnings"].Entries()) hardwareStatus.Text += "\n" + warning.TextValue();
+            hardwareStatus.Text += $"\nCPU: {measuredHardware["cpu"].Text("name", "unknown")} · available cores {measuredHardware["cpu"].NumberText("available_cores", "unknown")}";
+            hardwareStatus.Text += $"\nMemory: {FormatHardwareBytes(measuredHardware["memory"]?["available_bytes"])} available / {FormatHardwareBytes(measuredHardware["memory"]?["total_bytes"])} total";
+            hardwareStatus.Text += $"\nStorage: {FormatHardwareBytes(measuredHardware["storage"]?["available_bytes"])} available";
+            var devices = measuredHardware["gpu"]?["devices"].Entries().Select(device => device.Text("name", "Unknown device")
+                + (device.Flag("unified_memory") ? " (shared system memory)" : " · " + FormatHardwareBytes(device["memory_total_bytes"]))).ToArray() ?? [];
+            hardwareStatus.Text += "\nGPU: " + (devices.Length == 0 ? measuredHardware["gpu"].Text("status", "unknown") : string.Join("; ", devices));
+            hardwareStatus.Text += "\nDetected acceleration is a hardware observation; successful inference is not established by detection.";
+            hardwareDetails!.Text = measuredHardware.ToJsonString(JsonFields.Indented);
             var platform = hardwareRecommendation["platform"];
             if (platform is not null)
             {
@@ -343,5 +358,11 @@ public partial class MainWindow
             hardwareStatus.Text += "\nMeasurements refresh every 30 seconds while this page is open. Automatic mode measures again before each new audit. Current and resumed audits retain their recorded limits. Turn automatic mode off to choose your own worker count.";
         }
         finally { measuringHardware = false; }
+    }
+
+    private static string FormatHardwareBytes(JsonNode? value)
+    {
+        if (value is not JsonValue number || !number.TryGetValue<double>(out double bytes) || !double.IsFinite(bytes) || bytes < 0) return "unknown";
+        return bytes >= 1073741824 ? $"{bytes / 1073741824:0.##} GiB" : bytes >= 1048576 ? $"{bytes / 1048576:0.##} MiB" : $"{bytes:0} bytes";
     }
 }

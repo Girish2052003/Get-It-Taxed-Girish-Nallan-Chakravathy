@@ -13,6 +13,7 @@ public partial class MainWindow
     private JsonObject? activeRun;
     private JsonObject? historyRun;
     private long activeEventRevision;
+    private long activeRequestRevision;
     private long historyDetailsRevision;
     private bool startingRun;
     private bool loadingHistory;
@@ -24,12 +25,24 @@ public partial class MainWindow
     private sealed record IssueRow(string Category, string Location, string Reason);
 
     private static bool IsActiveStatus(string status) =>
-        status is "queued" or "indexing" or "planning" or "running";
+        status is "queued" or "indexing" or "planning" or "running" or "reporting" or "started";
+
+    internal static bool RunIsBusy(JsonObject? run) => IsActiveStatus(run.Text("status")) || run.Flag("invocation_active");
 
     private static bool CanResumeStatus(string status) =>
         status is "cancelled" or "interrupted" or "failed" or "partial" or "waiting";
 
-    private bool TrackedAuditActive => IsActiveStatus(activeRun.Text("status")) || IsActiveStatus(historyRun.Text("status"));
+    private bool TrackedAuditActive => RunIsBusy(activeRun) || RunIsBusy(historyRun);
+    private bool AuditOwnsWorkspace => startingRun || changingRuns.Count > 0 || TrackedAuditActive
+        || activeRun.Flag("configuration_update_pending") || historyRun.Flag("configuration_update_pending");
+    private bool CanRunIdleOperation => ready && !closing && !AuditOwnsWorkspace && !savingSettings && !memoryBusy
+        && !localModelsBusy && !maintenanceBusy && !runningModelProbe;
+
+    private void RequireIdleOperation()
+    {
+        if (!CanRunIdleOperation)
+            throw new UserInputException("Wait for the current audit or background operation to finish. You can change the current audit's model roles in AI providers and apply them without resetting its progress or budgets.");
+    }
 
     private static JsonObject RunParams(string runId) => new() { ["run_id"] = runId };
 
@@ -38,10 +51,10 @@ public partial class MainWindow
     private void RefreshAuditAvailability()
     {
         bool enabled = ready && !closing && !memoryBusy;
-        StartAuditButton.IsEnabled = enabled && !startingRun && !TrackedAuditActive;
-        StartDemoButton.IsEnabled = enabled && !startingRun && !TrackedAuditActive;
+        StartAuditButton.IsEnabled = CanRunIdleOperation;
+        StartDemoButton.IsEnabled = CanRunIdleOperation;
         bool modelSampleReady = HasSavedAuditRoles();
-        StartModelSampleButton.IsEnabled = enabled && !startingRun && !TrackedAuditActive && !savingSettings && !runningModelProbe && modelSampleReady;
+        StartModelSampleButton.IsEnabled = CanRunIdleOperation && modelSampleReady;
         ModelSampleHint.Text = modelSampleReady
             ? "Use the saved model roles and request budget to interpret synthetic data. The saved branch reports are checked against known results."
             : "Add profiles in AI providers and save the planner, verifier and repair selections in Runtime settings.";
@@ -52,14 +65,14 @@ public partial class MainWindow
 
         bool activeMutable = enabled && activeRunId is not null && !changingRuns.Contains(activeRunId);
         string activeStatus = activeRun.Text("status");
-        CancelAuditButton.IsEnabled = activeMutable && IsActiveStatus(activeStatus);
-        ResumeAuditButton.IsEnabled = activeMutable && CanResumeStatus(activeStatus);
+        CancelAuditButton.IsEnabled = activeMutable && RunIsBusy(activeRun);
+        ResumeAuditButton.IsEnabled = activeMutable && CanRunIdleOperation && CanResumeStatus(activeStatus);
 
         string historyId = historyRun.Text("run_id");
         bool historyMutable = enabled && historyId.Length > 0 && !changingRuns.Contains(historyId);
         string historyStatus = historyRun.Text("status");
-        HistoryCancelButton.IsEnabled = historyMutable && IsActiveStatus(historyStatus);
-        HistoryResumeButton.IsEnabled = historyMutable && CanResumeStatus(historyStatus);
+        HistoryCancelButton.IsEnabled = historyMutable && RunIsBusy(historyRun);
+        HistoryResumeButton.IsEnabled = historyMutable && CanRunIdleOperation && CanResumeStatus(historyStatus);
     }
 
     private async void BrowseTemplate_Click(object sender, RoutedEventArgs args) =>
@@ -159,12 +172,10 @@ public partial class MainWindow
 
     private async Task StartRunAsync(string method, Func<Task<JsonObject>>? getParameters = null)
     {
-        if (startingRun || TrackedAuditActive)
-        {
-            return;
-        }
+        RequireIdleOperation();
         startingRun = true;
-        RefreshAuditAvailability();
+        activeRequestRevision++;
+        RefreshAvailability();
         try
         {
             JsonObject? parameters = getParameters is null ? null : await getParameters();
@@ -179,6 +190,7 @@ public partial class MainWindow
             {
                 ["run_id"] = runId,
                 ["status"] = "queued",
+                ["invocation_active"] = true,
                 ["output_dir"] = response.Text("output_dir", parameters.Text("output_dir")),
                 ["demonstration"] = method == "demo.start",
                 ["model_acceptance"] = method == "models.acceptance.start",
@@ -195,6 +207,7 @@ public partial class MainWindow
         finally
         {
             startingRun = false;
+            RefreshAvailability();
         }
     }
 
@@ -218,11 +231,12 @@ public partial class MainWindow
 
     private async Task ChangeRunAsync(string action, string? runId)
     {
+        if (action == "audit.resume") RequireIdleOperation();
         if (runId is null || !changingRuns.Add(runId))
         {
             return;
         }
-        RefreshAuditAvailability();
+        RefreshAvailability();
         try
         {
             await RequestAsync(action, RunParams(runId));
@@ -233,8 +247,10 @@ public partial class MainWindow
                     activeRun = historyRun.Text("run_id") == runId ? (JsonObject)historyRun!.DeepClone() : RunParams(runId);
                 }
                 activeRunId = runId;
+                activeRequestRevision++;
                 activeRun ??= RunParams(runId);
                 activeRun["status"] = "queued";
+                activeRun["invocation_active"] = true;
                 activeRun.Remove("progress");
                 RenderActiveRun();
             }
@@ -248,6 +264,7 @@ public partial class MainWindow
         finally
         {
             changingRuns.Remove(runId);
+            RefreshAvailability();
         }
     }
 
@@ -258,9 +275,12 @@ public partial class MainWindow
             return;
         }
         long revision = activeEventRevision;
+        long request = ++activeRequestRevision;
+        var client = engine;
         JsonObject snapshot = await RequestAsync("audit.status", RunParams(runId));
         snapshot["run_id"] ??= runId;
-        if (activeRunId == runId && (revision == activeEventRevision || !IsActiveStatus(snapshot.Text("status"))))
+        if (!ReferenceEquals(client, engine) || request != activeRequestRevision) return;
+        if (activeRunId == runId && revision == activeEventRevision)
         {
             activeRun = snapshot;
             RenderActiveRun();
@@ -317,6 +337,10 @@ public partial class MainWindow
                     activeRun["status"] = "cancelled";
                 }
                 activeRun.Remove("progress");
+                // A report-completed event can precede optional learning and
+                // process cleanup. Only audit.status releases invocation ownership.
+                activeRun["invocation_active"] = true;
+                if (ready) _ = ExecuteUiAsync(() => RefreshRunAsync(runId));
             }
             RenderActiveRun();
         }
@@ -335,6 +359,7 @@ public partial class MainWindow
         ActiveRunTitle.Text = activeRun.Flag("model_acceptance") ? "Configured-model sample" :
             activeRun.Flag("demonstration") ? "Offline sample audit" : "Current run";
         ActiveRunStatus.Text = JsonFields.Label(status);
+        if (activeRun.Flag("invocation_active") && !IsActiveStatus(status)) ActiveRunStatus.Text += " · finishing background work";
         string message = progress.Text("message", activeRun.Text("message"));
         if (string.IsNullOrWhiteSpace(message))
         {

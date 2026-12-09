@@ -52,12 +52,14 @@ jobs:
       shell: pwsh
       run: ./packaging/check-crt.ps1 -Architecture ${{ matrix.architecture }} -EvidencePath artifacts/crt-preflight.json
     - name: Install build dependencies
+      id: dependencies
       run: python -m pip install -r engine/requirements.txt
     - name: Ensure installer compiler
       shell: pwsh
       run: |
         if (-not (Test-Path 'C:/Program Files (x86)/Inno Setup 6/ISCC.exe')) { choco install innosetup -y --no-progress }
     - name: Compile all installer architecture choices
+      id: installer-choices
       shell: pwsh
       run: ./packaging/test-installer-compile.ps1
     - name: Run Windows engine tests
@@ -65,11 +67,13 @@ jobs:
       env:
         PYTHONPATH: engine
     - name: Install and exercise official native model runtime
+      if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
       shell: pwsh
       run: |
         python scripts/verify_managed_runtime.py --data-dir artifacts/managed-runtime-check --evidence artifacts/managed-runtime-validation.json
         if ($LASTEXITCODE -ne 0) { throw 'Official native runtime lifecycle acceptance failed.' }
     - name: Build, install, and test deployment
+      if: ${{ !cancelled() && steps.dependencies.outcome == 'success' && steps.installer-choices.outcome == 'success' }}
       shell: pwsh
       run: ./packaging/build.ps1 -Architecture ${{ matrix.architecture }}
     - name: Save tested deployment
@@ -152,16 +156,20 @@ jobs:
         sudo apt-get update
         sudo apt-get install -y xvfb xauth libx11-6 libice6 libsm6 libfontconfig1 libglib2.0-0 libgl1 libicu74 libssl3 zlib1g gnome-keyring dbus-x11 binutils
     - name: Install native build dependencies
+      id: dependencies
       run: python -m pip install -r engine/requirements.txt
     - name: Run native engine and recovery regression tests
       run: python -m unittest discover -s engine/tests -v
       env:
         PYTHONPATH: engine
     - name: Verify real native credential persistence and locking
+      if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
       run: python scripts/verify_native_credentials.py --report artifacts/native-credentials.json
     - name: Exercise official native local inference and model lifecycle
+      if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
       run: python scripts/verify_managed_runtime_posix.py --data-dir artifacts/managed-runtime-check --evidence artifacts/managed-runtime-validation.json
     - name: Build, install, open native desktop and verify private-engine reports
+      if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
       shell: bash
       run: |
         if [ "$RUNNER_OS" = Linux ]; then

@@ -71,7 +71,7 @@ public partial class MainWindow
 
     private void RefreshAcceptanceAvailability()
     {
-        acceptanceCompare.IsEnabled = ready && !closing && !comparingAcceptance && !TrackedAuditActive
+        acceptanceCompare.IsEnabled = CanRunIdleOperation && !comparingAcceptance
                                       && ReportsList.SelectedItem is ReportRow;
     }
 

@@ -20,6 +20,15 @@ public partial class MainWindow
     private Button? localCancelButton;
     private Button? localRefreshButton;
     private bool localModelsBusy;
+    private bool readingLocalRecommendations;
+    private ComboBox? localRecommendations;
+    private TextBlock? localRecommendationSummary;
+    private TextBox? localRecommendationDetails;
+    private readonly List<Button> localReadButtons = [];
+    private sealed record LocalModelSuggestion(string Id, string Label)
+    {
+        public override string ToString() => Label;
+    }
 
     private void InitializeLocalModels()
     {
@@ -37,21 +46,14 @@ public partial class MainWindow
         AddLocalButton(runtimeButtons, "Install official native Ollama runtime", async () => await LocalJobAsync("runtime.install", new()));
         AddLocalButton(runtimeButtons, "Import runtime ZIP", ImportLocalRuntimeAsync);
         AddLocalButton(runtimeButtons, "Start runtime", async () => await LocalJobAsync("start", new JsonObject { ["endpoint"] = localEndpoint!.Text.Trim() }));
-        AddLocalButton(runtimeButtons, "Stop runtime", async () => { await RequestAsync("models.local.stop"); await RefreshLocalModelsAsync(); });
+        AddLocalButton(runtimeButtons, "Stop runtime", StopLocalRuntimeAsync);
         localRefreshButton = AddLocalButton(runtimeButtons, "Refresh", RefreshLocalModelsAsync, mutation: false);
         localModelsPanel.Children.Add(runtimeButtons);
         localModelsPanel.Children.Add(LocalLabel("Installed models"));
         localInstalledModels = new ComboBox { MinWidth = 250, HorizontalAlignment = HorizontalAlignment.Stretch };
         localModelsPanel.Children.Add(localInstalledModels);
         var modelButtons = new WrapPanel();
-        AddLocalButton(modelButtons, "Use for all agent roles", async () =>
-        {
-            string model = SelectedLocalModel();
-            await SaveSettingsAsync();
-            var response = await RequestAsync("models.local.use", new JsonObject { ["model"] = model });
-            if (response["settings"] is JsonObject saved) LoadSettings(saved);
-            ShowNotice("Local model assigned. Run ‘Test configured models’ to check audit interpretation before using client data.");
-        });
+        AddLocalButton(modelButtons, "Use for all agent roles", UseLocalModelAsync);
         AddLocalButton(modelButtons, "Delete selected model", async () =>
         {
             string model = SelectedLocalModel();
@@ -60,6 +62,23 @@ public partial class MainWindow
                 await LocalJobAsync("delete", new JsonObject { ["model"] = model });
         });
         localModelsPanel.Children.Add(modelButtons);
+        localModelsPanel.Children.Add(new TextBlock
+        {
+            Text = "Choose any installed model above to override a suggestion. Assigning or changing managed inference is available while idle. During an audit, select an existing provider profile for each role and use Apply models to current audit; its completed work and remaining budgets are retained.",
+            Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 10)
+        });
+        localModelsPanel.Children.Add(new TextBlock { Text = "Measured model recommendations", Style = (Style)FindResource("FieldLabel") });
+        localRecommendationSummary = new TextBlock { Text = "Measure this computer and its installed models to see available choices. Recommendations never assign a model automatically.", TextWrapping = TextWrapping.Wrap, Style = (Style)FindResource("Hint") };
+        localModelsPanel.Children.Add(localRecommendationSummary);
+        localRecommendations = new ComboBox { MinWidth = 250 };
+        localModelsPanel.Children.Add(localRecommendations);
+        var recommendations = new WrapPanel();
+        var measure = AddLocalButton(recommendations, "Measure and rank installed models", RefreshLocalModelRecommendationsAsync, mutation: false);
+        localReadButtons.Add(measure);
+        AddLocalButton(recommendations, "Select this recommendation", SelectLocalRecommendationAsync, mutation: false);
+        localModelsPanel.Children.Add(recommendations);
+        localRecommendationDetails = new TextBox { IsReadOnly = true, TextWrapping = TextWrapping.Wrap, AcceptsReturn = true, MaxHeight = 260, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        localModelsPanel.Children.Add(new Expander { Header = "Measurements, assumptions and model fit details", Content = localRecommendationDetails });
         localModelsPanel.Children.Add(LocalLabel("Model name for download or GGUF import"));
         localModelName = new TextBox { ToolTip = "Enter the model identifier from its publisher, or choose a name for your imported GGUF model." };
         localModelsPanel.Children.Add(localModelName);
@@ -100,7 +119,11 @@ public partial class MainWindow
     private Button AddLocalButton(Panel panel, string label, Func<Task> action, bool mutation = true)
     {
         var button = new Button { Content = label, Margin = new Thickness(0, 8, 8, 0) };
-        button.Click += async (_, _) => await ExecuteUiAsync(action, button);
+        button.Click += async (_, _) => await ExecuteUiAsync(async () =>
+        {
+            if (mutation) RequireIdleOperation();
+            await action();
+        }, button);
         panel.Children.Add(button);
         if (mutation) localMutationButtons.Add(button);
         return button;
@@ -109,9 +132,10 @@ public partial class MainWindow
     private void RefreshLocalModelsAvailability()
     {
         bool available = ready && !closing && !savingSettings && !runningModelProbe;
-        foreach (var button in localMutationButtons) button.IsEnabled = available && !localModelsBusy;
+        foreach (var button in localMutationButtons) button.IsEnabled = CanRunIdleOperation;
+        foreach (var button in localReadButtons) button.IsEnabled = available && !readingLocalRecommendations && !localModelsBusy;
         if (localRefreshButton is not null) localRefreshButton.IsEnabled = available && !localModelsBusy;
-        if (localCancelButton is not null) localCancelButton.IsEnabled = available && localModelsBusy;
+        if (localCancelButton is not null) localCancelButton.IsEnabled = ready && !closing && localModelsBusy;
     }
 
     private string SelectedLocalModel() => localInstalledModels?.SelectedItem as string
@@ -121,6 +145,68 @@ public partial class MainWindow
     {
         JsonObject status = await RequestAsync("models.local.status");
         ApplyLocalModelsStatus(status);
+    }
+
+    private async Task UseLocalModelAsync()
+    {
+        RequireIdleOperation();
+        string model = SelectedLocalModel();
+        await WithSettingsWriteAsync(async () =>
+        {
+            await SaveSettingsCoreAsync();
+            var result = await RequestAsync("models.local.use", new JsonObject { ["model"] = model });
+            if (result["settings"] is JsonObject saved) LoadSettingsPreservingUpdateDraft(saved);
+            else throw new EngineException("settings_response", "The engine did not confirm the saved local-model roles.");
+        });
+        ShowNotice("Local model assigned. Run ‘Test configured models’ to check audit interpretation before using client data.");
+    }
+
+    private async Task StopLocalRuntimeAsync()
+    {
+        RequireIdleOperation();
+        localModelsBusy = true; RefreshAvailability();
+        try { await RequestAsync("models.local.stop"); await RefreshLocalModelsAsync(); }
+        finally { localModelsBusy = false; RefreshAvailability(); }
+    }
+
+    private async Task RefreshLocalModelRecommendationsAsync()
+    {
+        if (readingLocalRecommendations) return;
+        readingLocalRecommendations = true; RefreshLocalModelsAvailability();
+        try
+        {
+            await RefreshLocalModelsAsync();
+            var result = await RequestAsync("models.local.recommendations", timeout: TimeSpan.FromMinutes(2));
+            ApplyLocalModelRecommendations(result);
+        }
+        finally { readingLocalRecommendations = false; RefreshLocalModelsAvailability(); }
+    }
+
+    private void ApplyLocalModelRecommendations(JsonObject result)
+    {
+        if (localRecommendations is null || localRecommendationSummary is null || localRecommendationDetails is null) return;
+        var choices = result["candidates"].Entries().Select(item => new LocalModelSuggestion(item.Text("id"),
+            $"{item.Text("id")} · {JsonFields.Label(item.Text("assessment"))} · {FormatHardwareBytes(item["size_bytes"])} weights · estimated memory {FormatHardwareBytes(item["estimated_memory_bytes"])}")).ToArray();
+        string? selected = (localRecommendations.SelectedItem as LocalModelSuggestion)?.Id;
+        localRecommendations.ItemsSource = choices;
+        localRecommendations.SelectedItem = choices.FirstOrDefault(item => item.Id == selected)
+            ?? choices.FirstOrDefault(item => item.Id == result.Text("recommended_model"));
+        localRecommendationSummary.Text = result.Text("recommended_model").Length == 0
+            ? "No measured fit can currently be recommended. You can select an installed model manually."
+            : "Suggested from current measurements: " + result.Text("recommended_model");
+        localRecommendationSummary.Text += "\nFit is an estimate. Model compatibility and financial-audit quality are not established by this ranking. No settings were changed.";
+        localRecommendationDetails.Text = result.ToJsonString(JsonFields.Indented);
+    }
+
+    private async Task SelectLocalRecommendationAsync()
+    {
+        if (localRecommendations?.SelectedItem is not LocalModelSuggestion selected)
+            throw new UserInputException("Measure the installed models and choose a recommendation first.");
+        await RefreshLocalModelsAsync();
+        if (localInstalledModels?.ItemsSource is not IEnumerable<string> installed || !installed.Contains(selected.Id, StringComparer.Ordinal))
+            throw new UserInputException("That model is no longer in the runtime's installed list. Refresh the recommendations or choose another model.");
+        localInstalledModels.SelectedItem = selected.Id;
+        ShowNotice("Recommendation selected. Review it, then use ‘Use for all agent roles’ while idle. You can still choose any other installed model.");
     }
 
     private void ApplyLocalModelsStatus(JsonObject status)
@@ -158,9 +244,9 @@ public partial class MainWindow
 
     private async Task LocalJobAsync(string action, JsonObject parameters)
     {
-        if (localModelsBusy) return;
+        RequireIdleOperation();
         localModelsBusy = true;
-        RefreshLocalModelsAvailability();
+        RefreshAvailability();
         try
         {
             JsonObject started = await RequestAsync("models.local." + action, parameters);
@@ -183,7 +269,7 @@ public partial class MainWindow
         finally
         {
             localModelsBusy = false;
-            RefreshLocalModelsAvailability();
+            RefreshAvailability();
         }
     }
 
@@ -218,7 +304,7 @@ public partial class MainWindow
           "response_path": ["text"]
         }
         """;
-    private TextBox? jsonAdapterText;
+    private ProviderFieldsEditor? jsonAdapterFields;
     private StackPanel? jsonAdapterPanel;
 
     private void InitializeJsonAdapter()
@@ -230,13 +316,10 @@ public partial class MainWindow
             Text = "Map the provider's JSON fields to inputs such as system, user, model and max_output_tokens. This supports new JSON APIs without executing scripts. Keep credentials in the secure API key field.",
             Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap
         });
-        jsonAdapterText = new TextBox
-        {
-            Text = DefaultJsonAdapter, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap,
-            FontFamily = new FontFamily("Consolas"), FontSize = 12, MinHeight = 180, MaxHeight = 300,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto
-        };
-        jsonAdapterPanel.Children.Add(jsonAdapterText);
+        jsonAdapterFields = new ProviderFieldsEditor(bindings: true);
+        jsonAdapterFields.Load(JsonNode.Parse(DefaultJsonAdapter));
+        jsonAdapterFields.Changed += DiscoveryInputChanged;
+        jsonAdapterPanel.Children.Add(jsonAdapterFields);
         ProfileEditor.Children.Add(jsonAdapterPanel);
     }
 }

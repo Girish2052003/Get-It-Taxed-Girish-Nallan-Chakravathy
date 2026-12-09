@@ -100,6 +100,8 @@ public partial class MainWindow
     private bool changingProfileChoices;
     private bool savingSettings;
     private bool runningModelProbe;
+    private readonly ProviderFieldsEditor extraFields = new();
+    private readonly SemaphoreSlim settingsWriteGate = new(1, 1);
 
     private void InitializeSettings()
     {
@@ -115,6 +117,8 @@ public partial class MainWindow
         SupportsTemperature.Checked += CapabilitySelection_Changed;
         SupportsTemperature.Unchecked += CapabilitySelection_Changed;
         NetworkMode.SelectedValue = "offline";
+        ExtraFieldsHost.Content = extraFields;
+        extraFields.Changed += DiscoveryInputChanged;
         InitializeJsonAdapter();
         InitializeModelDiscovery();
         LoadProfile(null);
@@ -141,6 +145,8 @@ public partial class MainWindow
         var updateSettings = settings["updates"];
         ManifestUrl.Text = updateSettings.Text("manifest_url");
         PublisherKey.Text = updateSettings.Text("trusted_public_key");
+        AutomaticUpdateCheck.IsChecked = updateSettings.Flag("auto_check");
+        AutomaticUpdateDownload.IsChecked = updateSettings.Flag("auto_download");
         RebuildProfileChoices(selectedProfile, settings["roles"]);
         RefreshSettingsAvailability();
         QueueModelDiscovery();
@@ -154,7 +160,7 @@ public partial class MainWindow
 
     private void RefreshSettingsAvailability()
     {
-        bool enabled = ready && !closing && !savingSettings && !memoryBusy;
+        bool enabled = ready && !closing && !savingSettings && !memoryBusy && !maintenanceBusy && !localModelsBusy && !startingRun && changingRuns.Count == 0;
         AddProfileButton.IsEnabled = enabled && !runningModelProbe;
         RemoveProfileButton.IsEnabled = enabled && currentProfile is not null && !runningModelProbe;
         ProfilePicker.IsEnabled = enabled && !runningModelProbe;
@@ -179,6 +185,7 @@ public partial class MainWindow
             automaticWorkers.IsEnabled = enabled && !TrackedAuditActive && !pendingSwitch;
             MaxWorkers.IsEnabled = MaxWorkers.IsEnabled && automaticWorkers.IsChecked is not true;
         }
+        if (recommendedWorkersButton is not null) recommendedWorkersButton.IsEnabled = CanRunIdleOperation && hardwareRecommendation is not null;
         RuntimePage.IsEnabled = enabled;
         string savedNetworkMode = settings.Text("network_mode", "offline");
         NetworkStatus.Text = !ready ? "" : savedNetworkMode switch
@@ -262,13 +269,24 @@ public partial class MainWindow
             return;
         }
         string selectedId = ChoiceId(ProfilePicker);
-        CaptureProfile();
-        RebuildProfileChoices(selectedId);
+        try
+        {
+            CaptureProfile();
+            RebuildProfileChoices(selectedId);
+        }
+        catch (UserInputException exception)
+        {
+            changingProfileChoices = true;
+            try { ProfilePicker.SelectedValue = currentProfile?.Id; }
+            finally { changingProfileChoices = false; }
+            ShowNotice(UserMessage(exception), error: true);
+        }
     }
 
     private void AddProfile_Click(object sender, RoutedEventArgs args)
     {
-        CaptureProfile();
+        try { CaptureProfile(); }
+        catch (UserInputException exception) { ShowNotice(UserMessage(exception), error: true); return; }
         var profile = new ProfileDraft
         {
             Original = new JsonObject { ["id"] = Guid.NewGuid().ToString("N") },
@@ -308,8 +326,8 @@ public partial class MainWindow
         profile.Protocol = ChoiceId(ProfileProtocol);
         profile.Endpoint = ProfileEndpoint.Text;
         profile.Model = ProfileModel.Text;
-        profile.Adapter = jsonAdapterText?.Text ?? DefaultJsonAdapter;
-        profile.Discovery = metadataMapping?.Text ?? "{}";
+        profile.Adapter = ReadProviderFields(jsonAdapterFields, "Custom API mapping", DefaultJsonAdapter);
+        profile.Discovery = ReadProviderFields(metadataFields, "Model metadata mapping");
         ResetCapabilitiesForChangedModel(profile);
         profile.Tokens = ProfileTokens.Text;
         profile.TokenField = ChoiceId(ProfileTokenField);
@@ -318,7 +336,7 @@ public partial class MainWindow
         profile.Effort = ChoiceId(ProfileEffort);
         profile.Thinking = ProfileThinking.Text;
         profile.Temperature = ProfileTemperature.Text;
-        profile.Extra = ProfileExtra.Text;
+        profile.Extra = ReadProviderFields(extraFields, "Additional request fields");
         profile.CanThink = SupportsThinking.IsChecked is true;
         profile.HasTemperature = SupportsTemperature.IsChecked is true;
         profile.StructuredOutput = SupportsStructuredOutput.IsChecked is true;
@@ -357,9 +375,9 @@ public partial class MainWindow
                 RebuildEffortChoices(draft.Effort);
                 ProfileThinking.Text = draft.Thinking;
                 ProfileTemperature.Text = draft.Temperature;
-                ProfileExtra.Text = draft.Extra;
-                if (jsonAdapterText is not null) jsonAdapterText.Text = draft.Adapter;
-                if (metadataMapping is not null) metadataMapping.Text = draft.Discovery;
+                extraFields.Load(JsonNode.Parse(draft.Extra));
+                jsonAdapterFields?.Load(JsonNode.Parse(draft.Adapter));
+                metadataFields?.Load(JsonNode.Parse(draft.Discovery));
                 SupportsThinking.IsChecked = draft.CanThink;
                 SupportsTemperature.IsChecked = draft.HasTemperature;
                 SupportsStructuredOutput.IsChecked = draft.StructuredOutput;
@@ -437,21 +455,38 @@ public partial class MainWindow
     private async void SaveSettings_Click(object sender, RoutedEventArgs args) =>
         await ExecuteUiAsync(SaveSettingsAsync, sender as Button);
 
-    private async Task SaveSettingsAsync()
+    private Task SaveSettingsAsync() => WithSettingsWriteAsync(SaveSettingsCoreAsync);
+
+    private async Task WithSettingsWriteAsync(Func<Task> operation)
     {
-        if (savingSettings || runningModelProbe)
-        {
-            return;
-        }
-        CaptureProfile();
-        JsonObject snapshot = BuildSettings();
+        if (!await settingsWriteGate.WaitAsync(0)) throw new UserInputException("A settings save is already in progress. Wait for it to finish before saving again.");
         savingSettings = true;
         ProvidersPage.IsEnabled = false;
         RefreshAvailability();
         try
         {
-            string? switchingRun = IsActiveStatus(activeRun.Text("status")) || activeRun.Flag("configuration_update_pending") ? activeRunId :
-                IsActiveStatus(historyRun.Text("status")) || historyRun.Flag("configuration_update_pending") ? historyRun.Text("run_id") : null;
+            if (runningModelProbe || maintenanceBusy || memoryBusy || localModelsBusy || startingRun || changingRuns.Count > 0)
+                throw new UserInputException("Wait for the current model, maintenance, memory or audit-start operation before saving settings.");
+            await operation();
+        }
+        finally
+        {
+            savingSettings = false;
+            ProvidersPage.IsEnabled = true;
+            settingsWriteGate.Release();
+            RefreshAvailability();
+            QueueModelDiscovery(catalogue: currentPage == "Providers");
+        }
+    }
+
+    private async Task SaveSettingsCoreAsync()
+    {
+        CaptureProfile();
+        JsonObject snapshot = BuildSettings();
+        try
+        {
+            string? switchingRun = RunIsBusy(activeRun) || activeRun.Flag("configuration_update_pending") ? activeRunId :
+                RunIsBusy(historyRun) || historyRun.Flag("configuration_update_pending") ? historyRun.Text("run_id") : null;
             var request = new JsonObject { ["settings"] = snapshot };
             if (switchingRun is not null)
             {
@@ -467,11 +502,7 @@ public partial class MainWindow
             {
                 throw new EngineException("settings_response", "Settings were sent, but the audit engine did not provide the saved settings.");
             }
-            string manifestDraft = ManifestUrl.Text;
-            string publisherKeyDraft = PublisherKey.Text;
-            LoadSettings(saved);
-            ManifestUrl.Text = manifestDraft;
-            PublisherKey.Text = publisherKeyDraft;
+            LoadSettingsPreservingUpdateDraft(saved);
             if (switchingRun is not null)
             {
                 await RefreshRunAsync(switchingRun);
@@ -486,9 +517,22 @@ public partial class MainWindow
             {
                 profile.Remove("api_key");
             }
-            savingSettings = false;
-            ProvidersPage.IsEnabled = true;
         }
+    }
+
+    private void LoadSettingsPreservingUpdateDraft(JsonObject saved)
+    {
+        string manifest = ManifestUrl.Text, key = PublisherKey.Text;
+        bool autoCheck = AutomaticUpdateCheck.IsChecked is true, autoDownload = AutomaticUpdateDownload.IsChecked is true;
+        LoadSettings(saved);
+        ManifestUrl.Text = manifest; PublisherKey.Text = key;
+        AutomaticUpdateCheck.IsChecked = autoCheck; AutomaticUpdateDownload.IsChecked = autoDownload;
+    }
+
+    private static string ReadProviderFields(ProviderFieldsEditor? editor, string label, string fallback = "{}")
+    {
+        try { return editor?.Read().ToJsonString() ?? fallback; }
+        catch (InvalidOperationException exception) { throw new UserInputException(label + ": " + exception.Message); }
     }
 
     private JsonObject BuildSettings()
@@ -745,6 +789,7 @@ public partial class MainWindow
         }
         catch (EngineException exception)
         {
+            if (currentProfile != profile || expectedRevision != discoveryRevision) return;
             profile.ProbeStatus = UserMessage(exception);
             ModelStatus.Text = profile.ProbeStatus;
             throw;

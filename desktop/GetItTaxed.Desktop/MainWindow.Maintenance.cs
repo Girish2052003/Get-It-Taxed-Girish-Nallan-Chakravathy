@@ -3,6 +3,7 @@ using System.IO;
 using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Threading;
 using Microsoft.Win32;
 
 namespace GetItTaxed.Desktop;
@@ -12,13 +13,27 @@ public partial class MainWindow
     private bool maintenanceBusy;
     private bool pendingUpdateAvailable;
     private string? inspectedPackage;
+    private long updateInspectionRevision;
+    private DateTime lastUpdateCheckUtc = DateTime.MinValue;
+    private string automaticDownloadIdentity = "";
+    private readonly DispatcherTimer updateTimer = new() { Interval = TimeSpan.FromMinutes(1) };
+
+    private void InitializeMaintenance()
+    {
+        if (installationProbe) return;
+        updateTimer.Tick += async (_, _) => await MaybeCheckUpdatesAsync();
+        updateTimer.Start();
+        Closed += (_, _) => updateTimer.Stop();
+    }
 
     private void RefreshMaintenanceAvailability()
     {
-        bool enabled = ready && !closing && !maintenanceBusy && !savingSettings && !memoryBusy;
+        bool enabled = CanRunIdleOperation;
         SaveUpdateSettingsButton.IsEnabled = enabled && !runningModelProbe;
         ManifestUrl.IsEnabled = enabled;
         PublisherKey.IsEnabled = enabled;
+        AutomaticUpdateCheck.IsEnabled = enabled;
+        AutomaticUpdateDownload.IsEnabled = enabled;
         CheckUpdatesButton.IsEnabled = enabled;
         DownloadUpdateButton.IsEnabled = enabled && pendingUpdateAvailable;
         ImportUpdateButton.IsEnabled = enabled;
@@ -26,25 +41,25 @@ public partial class MainWindow
         InspectUpdateButton.IsEnabled = enabled && !string.IsNullOrWhiteSpace(UpdatePackagePath.Text);
         InstallUpdateButton.IsEnabled = enabled && inspectedPackage is not null;
         RollbackButton.IsEnabled = enabled;
-        ExportDiagnosticsButton.IsEnabled = enabled;
+        ExportDiagnosticsButton.IsEnabled = ready && !closing && !maintenanceBusy;
     }
 
     private void ResetUpdateInspection()
     {
         pendingUpdateAvailable = false;
         inspectedPackage = null;
+        updateInspectionRevision++;
         UpdateStatus.Text = "";
         UpdateDetails.Visibility = Visibility.Collapsed;
         RefreshMaintenanceAvailability();
     }
 
     private async void SaveUpdateSource_Click(object sender, RoutedEventArgs args) =>
-        await ExecuteUiAsync(async () =>
+        await ExecuteUiAsync(SaveUpdateSourceAsync, SaveUpdateSettingsButton);
+
+    private Task SaveUpdateSourceAsync() => WithSettingsWriteAsync(async () =>
         {
-            if (maintenanceBusy || savingSettings)
-            {
-                return;
-            }
+            if (AuditOwnsWorkspace) throw new UserInputException("Finish or cancel the active audit before changing its update source.");
             string manifest = ManifestUrl.Text.Trim();
             if (manifest.Length > 0)
             {
@@ -54,30 +69,27 @@ public partial class MainWindow
             var update = snapshot["updates"] as JsonObject ?? new JsonObject();
             update["manifest_url"] = manifest;
             update["trusted_public_key"] = PublisherKey.Text.Trim();
+            update["auto_check"] = AutomaticUpdateCheck.IsChecked is true;
+            update["auto_download"] = AutomaticUpdateDownload.IsChecked is true;
             if (snapshot["updates"] is null)
             {
                 snapshot["updates"] = update;
             }
-            savingSettings = true;
-            RefreshAvailability();
-            try
-            {
-                JsonObject reply = await RequestAsync("settings.save", new JsonObject { ["settings"] = snapshot });
-                settings["updates"] = reply["settings"]?["updates"]?.DeepClone() ?? update.DeepClone();
-                ManifestUrl.Text = settings["updates"].Text("manifest_url");
-                PublisherKey.Text = settings["updates"].Text("trusted_public_key");
-                ResetUpdateInspection();
-                ShowNotice("Update source saved.");
-            }
-            finally
-            {
-                savingSettings = false;
-            }
-        }, SaveUpdateSettingsButton);
+            JsonObject reply = await RequestAsync("settings.save", new JsonObject { ["settings"] = snapshot });
+            settings["updates"] = reply["settings"]?["updates"]?.DeepClone() ?? update.DeepClone();
+            ManifestUrl.Text = settings["updates"].Text("manifest_url");
+            PublisherKey.Text = settings["updates"].Text("trusted_public_key");
+            AutomaticUpdateCheck.IsChecked = settings["updates"].Flag("auto_check");
+            AutomaticUpdateDownload.IsChecked = settings["updates"].Flag("auto_download");
+            lastUpdateCheckUtc = DateTime.MinValue; automaticDownloadIdentity = "";
+            ResetUpdateInspection();
+            ShowNotice("Update source and automatic preferences saved. Provider drafts remain available for their separate Save action.");
+        });
 
     private void UpdatePackage_Changed(object sender, TextChangedEventArgs args)
     {
         inspectedPackage = null;
+        updateInspectionRevision++;
         if (UpdateStatus is not null && UpdateDetails is not null)
         {
             UpdateStatus.Text = "";
@@ -135,9 +147,15 @@ public partial class MainWindow
     private async Task InspectPackageAsync()
     {
         inspectedPackage = null;
+        long revision = updateInspectionRevision;
         string path = RequireFile(UpdatePackagePath.Text, "Choose an existing update package.");
         JsonObject response = await RequestAsync("updates.inspect", new JsonObject { ["package_path"] = path },
             TimeSpan.FromMinutes(10));
+        if (revision != updateInspectionRevision || !string.Equals(Path.GetFullPath(UpdatePackagePath.Text.Trim()), path, StringComparison.OrdinalIgnoreCase))
+        {
+            UpdateStatus.Text = "The package selection changed during inspection. Inspect the selected package again before installing.";
+            return;
+        }
         if (response.Flag("verified") && response.Flag("compatible"))
         {
             inspectedPackage = path;
@@ -154,10 +172,40 @@ public partial class MainWindow
         string notes = response.Text("release_notes");
         UpdateDetails.Text = string.Join(Environment.NewLine, new[]
         {
+            $"Platform: {response.Text("platform", response["manifest"].Text("platform", response["release"].Text("platform", "see verified manifest")))}",
+            $"Signature verified: {(response.Flag("verified") ? "yes" : "see inspection outcome")} · Compatible: {(response.Flag("compatible") ? "yes" : "see inspection outcome")}",
             files.Length > 0 ? $"Verified files: {files}" : "",
             notes,
         }.Where(line => line.Length > 0));
         UpdateDetails.Visibility = UpdateDetails.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private async Task MaybeCheckUpdatesAsync()
+    {
+        if (!CanRunIdleOperation || settings.Text("network_mode") != "online" || !settings["updates"].Flag("auto_check")
+            || DateTime.UtcNow - lastUpdateCheckUtc < TimeSpan.FromHours(6)) return;
+        lastUpdateCheckUtc = DateTime.UtcNow;
+        maintenanceBusy = true; RefreshAvailability();
+        try
+        {
+            JsonObject result = await RequestAsync("updates.check");
+            pendingUpdateAvailable = result.Flag("available"); RenderUpdateResponse(result);
+            string identity = result.Text("version") + "\n" + settings["updates"].Text("manifest_url");
+            if (!AuditOwnsWorkspace && !localModelsBusy && pendingUpdateAvailable && settings["updates"].Flag("auto_download") && automaticDownloadIdentity != identity)
+            {
+                automaticDownloadIdentity = identity;
+                JsonObject package = await RequestAsync("updates.download", timeout: TimeSpan.FromMinutes(30));
+                if (package.Text("package_path").Length == 0) throw new EngineException("update_response", "The engine did not return the downloaded package.");
+                UpdatePackagePath.Text = package.Text("package_path");
+                await InspectPackageAsync();
+                ShowNotice("A signed update is downloaded and inspected. Open Updates when you are ready to install and restart.");
+            }
+        }
+        catch (Exception exception) when (IsUiException(exception))
+        {
+            UpdateStatus.Text = "Automatic update check: " + UserMessage(exception);
+        }
+        finally { maintenanceBusy = false; RefreshAvailability(); }
     }
 
     private async void InstallUpdate_Click(object sender, RoutedEventArgs args) =>
@@ -237,14 +285,11 @@ public partial class MainWindow
 
     private async Task RunMaintenanceAsync(string message, Func<Task> operation)
     {
-        if (maintenanceBusy)
-        {
-            return;
-        }
+        RequireIdleOperation();
         maintenanceBusy = true;
         UpdateStatus.Text = message;
         UpdateDetails.Visibility = Visibility.Collapsed;
-        RefreshMaintenanceAvailability();
+        RefreshAvailability();
         try
         {
             await operation();
@@ -257,6 +302,7 @@ public partial class MainWindow
         finally
         {
             maintenanceBusy = false;
+            RefreshAvailability();
         }
     }
 

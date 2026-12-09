@@ -335,20 +335,26 @@ class LocalModelTests(unittest.TestCase):
 
     def test_real_managed_process_binds_loopback_isolates_weights_and_stops(self):
         script = """#!{python}
+print('fixture: Python entered', flush=True)
 import json, os
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, HTTPServer
+print('fixture: standard-library imports completed', flush=True)
 Path('launch-environment.json').write_text(json.dumps({{key: os.environ.get(key) for key in ('OLLAMA_HOST', 'OLLAMA_MODELS', 'OLLAMA_NO_CLOUD', 'PRIVATE_API_KEY')}}))
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_): pass
     def do_GET(self):
+        print('fixture: HTTP request received', flush=True)
         data = json.dumps({{'version': 'process-fixture'}} if self.path == '/api/version' else {{'models': [{{'name': 'fixture-model:latest'}}]}}).encode()
         self.send_response(200)
         self.send_header('Content-Length', str(len(data)))
         self.end_headers()
         self.wfile.write(data)
 host, port = os.environ['OLLAMA_HOST'].rsplit(':', 1)
-HTTPServer((host, int(port)), Handler).serve_forever()
+print('fixture: binding loopback HTTP server', flush=True)
+server = HTTPServer((host, int(port)), Handler)
+print('fixture: loopback HTTP server ready', flush=True)
+server.serve_forever()
 """.format(python=sys.executable)
         if os.name == "nt":
             native = architecture_info()["native_arch"]
@@ -444,7 +450,12 @@ class RuntimeFixture {
         # Observe the existing production 30-second startup deadline to its
         # terminal state; a shorter fixture deadline hides the real OS error.
         started = self.run_job("start", {"endpoint": f"http://127.0.0.1:{port}"}, wait_seconds=35)
-        self.assertEqual(started["state"], "completed", started)
+        # This archive is an explicitly synthetic fixture. Its bounded stage
+        # markers contain no user data. Keep them on terminal startup failure,
+        # before TemporaryDirectory cleanup removes the native runner evidence.
+        runtime_log = self.manager.directory / "runtime.log"
+        diagnostic = runtime_log.read_text(errors="replace")[-4000:] if runtime_log.is_file() else "No fixture runtime log"
+        self.assertEqual(started["state"], "completed", {"job": started, "fixture_runtime_log": diagnostic})
         state = self.manager.status()
         self.assertTrue(state["managed_running"])
         self.assertTrue(state["reachable"])

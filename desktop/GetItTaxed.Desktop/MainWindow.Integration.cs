@@ -1,0 +1,202 @@
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Text.Json.Nodes;
+using System.Windows;
+using System.Windows.Controls;
+
+namespace GetItTaxed.Desktop;
+
+public partial class MainWindow
+{
+    // This explicit installed-application probe uses the displayed production
+    // window and its real private engine. It never substitutes financial values
+    // or treats the controlled HTTP error as successful model inference.
+    internal async Task<JsonObject> ExerciseControlBindingsAsync(EngineClient client, JsonObject demonstration, string dataDirectory)
+    {
+        if (!installationProbe || !demonstration.Flag("demonstration") || demonstration.Text("status") != "verified" || RunIsBusy(demonstration))
+            throw new InvalidOperationException("Windows form checks require a completed synthetic demonstration in the explicit installation probe.");
+        engine = client; ready = true; activeRunId = demonstration.Text("run_id"); activeRun = (JsonObject)demonstration.DeepClone();
+        var original = (JsonObject)((await RequestAsync("settings.get"))["settings"]?.DeepClone()
+            ?? throw new InvalidOperationException("The form probe could not read its isolated settings."));
+        var evidence = new JsonObject
+        {
+            ["synthetic_only"] = true, ["displayed_native_wpf_window"] = IsVisible,
+            ["real_private_engine"] = true, ["model_inference_tested"] = false,
+            ["signed_update_activation_tested_by_forms"] = false,
+        };
+        try
+        {
+            LoadSettings(original);
+            autoCatalogue!.IsChecked = false; autoCapabilities!.IsChecked = false;
+            ProvidersNavigation.IsChecked = true;
+            BindingRequire(ProvidersPage.IsVisible, "The actual provider navigation did not open its native controls.");
+            AddProfile_Click(AddProfileButton, new RoutedEventArgs());
+            string id = currentProfile!.Id;
+            ProfileName.Text = "Synthetic Windows profile"; ProfileProtocol.SelectedValue = "openai_chat";
+            ProfileEndpoint.Text = "http://127.0.0.1:9/v1"; ProfileModel.Text = "synthetic-uncontacted-model";
+            ProfileTokens.Text = "1536"; ProfileTokenField.SelectedValue = "max_tokens"; ProfileTimeout.Text = "17";
+            CurrentNetworkMode = "offline"; AllowRemoteAi.IsChecked = false;
+            automaticWorkers!.IsChecked = false; MaxWorkers.Text = "2";
+            TaskTimeout.Text = "90"; RunTimeout.Text = "600"; MaxToolCalls.Text = "30"; MaxRunTokens.Text = "200000";
+            var extension = new JsonObject
+            {
+                ["top_p"] = .8,
+                ["options"] = new JsonObject { ["enabled"] = true, ["repeat_penalty"] = 1.1, ["optional"] = null },
+                ["stop"] = new JsonArray("END", "STOP")
+            };
+            extraFields.Load(extension);
+            foreach (var selector in new[] { PlannerRole, VerifierRole, RepairRole }) selector.SelectedValue = id;
+            await SaveSettingsAsync();
+            var persisted = JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(dataDirectory, "settings.json")))!;
+            var profile = persisted["profiles"].Entries().Single(item => item.Text("id") == id);
+            BindingRequire(profile.Text("token_limit_parameter") == "max_tokens" && profile.Number("max_output_tokens") == 1536
+                && profile.Number("timeout_seconds") == 17 && profile.Text("model") == "synthetic-uncontacted-model"
+                && JsonNode.DeepEquals(profile["extra_body"], extension) && persisted.Number("max_workers") == 2
+                && persisted["roles"].Text("planner") == id && persisted["roles"].Text("repair") == id,
+                "Windows provider form values did not survive the settings-file round trip.");
+            evidence["provider_settings_file_round_trip"] = true;
+
+            Task saving = SaveSettingsAsync();
+            bool concurrentRejected = false;
+            try { await SaveUpdateSourceAsync(); }
+            catch (UserInputException exception) when (exception.Message.Contains("save is already in progress", StringComparison.Ordinal)) { concurrentRejected = true; }
+            await saving;
+            BindingRequire(concurrentRejected, "Concurrent full-settings writes were not rejected.");
+            evidence["concurrent_settings_write_rejected"] = true;
+
+            ProfileProtocol.SelectedValue = "json_http";
+            metadataFields!.Load(new JsonObject
+            {
+                ["metadata_path"] = "/models/{model}",
+                ["capability_fields"] = new JsonObject { ["vision"] = new JsonArray("supports", "vision") }
+            });
+            await SaveSettingsAsync();
+            persisted = JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(dataDirectory, "settings.json")))!;
+            profile = persisted["profiles"].Entries().Single(item => item.Text("id") == id);
+            BindingRequire(profile.Text("protocol") == "json_http" && profile["adapter"]?["request"]?["system"].Text("$input") == "system"
+                && profile["adapter"]?["request"]?["max_new_tokens"].Text("$input") == "max_output_tokens"
+                && profile["discovery"].Text("metadata_path") == "/models/{model}" && profile["token_limit_parameter"] is null,
+                "Typed custom-provider and metadata controls lost their current-request bindings.");
+            evidence["typed_adapter_and_metadata_round_trip"] = true;
+
+            // Raw JSON remains an explicit expert choice. Leaving invalid JSON
+            // must not silently replace the previously edited typed fields.
+            var rawChoice = extraFields.Children.OfType<CheckBox>().Single();
+            var rawInput = extraFields.Children.OfType<TextBox>().Single();
+            rawChoice.IsChecked = true; rawInput.Text = "{invalid";
+            bool rejectedRaw = false;
+            try { extraFields.Read(); } catch (InvalidOperationException) { rejectedRaw = true; }
+            BindingRequire(rejectedRaw, "Invalid advanced JSON was accepted.");
+            rawInput.Text = extension.ToJsonString(); rawChoice.IsChecked = false;
+            BindingRequire(JsonNode.DeepEquals(extraFields.Read(), extension), "Switching editor modes changed nulls, booleans, arrays or numerical fields.");
+            evidence["typed_and_optional_json_modes_preserve_values"] = true;
+
+            UpdatesNavigation.IsChecked = true;
+            BindingRequire(UpdatesPage.IsVisible, "The update preference controls were not displayed.");
+            AutomaticUpdateCheck.IsChecked = true; AutomaticUpdateDownload.IsChecked = true;
+            string draftName = "Unsaved provider draft retained"; ProfileName.Text = draftName;
+            await SaveUpdateSourceAsync();
+            persisted = JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(dataDirectory, "settings.json")))!;
+            BindingRequire(persisted["updates"].Flag("auto_check") && persisted["updates"].Flag("auto_download") && ProfileName.Text == draftName,
+                "Update preference saving lost its values or overwrote the provider draft.");
+            DateTime previousCheck = lastUpdateCheckUtc;
+            await MaybeCheckUpdatesAsync();
+            BindingRequire(lastUpdateCheckUtc == previousCheck, "An automatic update check ran while offline.");
+            evidence["update_preferences_round_trip_and_offline_gate"] = true;
+
+            // A terminal report still owned by its invocation must keep idle
+            // mutations unavailable. This is an explicit control-state fixture,
+            // separate from the completed real audit and its unchanged ledger.
+            activeRun = (JsonObject)demonstration.DeepClone(); activeRun["invocation_active"] = true;
+            RefreshAvailability();
+            BindingRequire(!StartAuditButton.IsEnabled && !StartDemoButton.IsEnabled && !ResumeAuditButton.IsEnabled
+                && localMutationButtons.All(button => !button.IsEnabled) && memoryButtons.All(button => !button.IsEnabled)
+                && !InstallUpdateButton.IsEnabled && !RollbackButton.IsEnabled && !SaveUpdateSettingsButton.IsEnabled
+                && !MaxWorkers.IsEnabled && SaveProfilesButton.IsEnabled,
+                "The terminal-but-owned audit snapshot enabled an idle-only mutation or disabled safe model reconfiguration.");
+            settings["network_mode"] = "online";
+            await MaybeCheckUpdatesAsync();
+            BindingRequire(lastUpdateCheckUtc == previousCheck, "Automatic update checking ignored active invocation ownership.");
+            bool startBlocked = false;
+            try { await StartRunAsync("demo.start"); } catch (UserInputException) { startBlocked = true; }
+            BindingRequire(startBlocked, "A second audit start bypassed the ownership guard.");
+            activeRun = (JsonObject)demonstration.DeepClone(); settings["network_mode"] = "offline"; RefreshAvailability();
+            evidence["terminal_invocation_control_snapshot_guards"] = true;
+
+            RuntimeNavigation.IsChecked = true;
+            using (var hardwareDeadline = new CancellationTokenSource(TimeSpan.FromMinutes(2)))
+                while (measuringHardware) await Task.Delay(50, hardwareDeadline.Token);
+            if (measuredHardware is null) await RefreshHardwareRecommendationAsync();
+            BindingRequire(measuredHardware is not null && measuredHardware["cpu"] is JsonObject
+                && measuredHardware["gpu"] is JsonObject && hardwareDetails!.Text.Length > 0,
+                "The hardware discovery route did not reach the Windows controls.");
+            ApplyRecommendedWorkers();
+            BindingRequire(MaxWorkers.Text == hardwareRecommendation!.NumberText("recommended_workers") && automaticWorkers.IsChecked is false,
+                "The measured worker recommendation did not reach the manual worker controls.");
+            evidence["measured_hardware_and_worker_binding"] = true;
+            ProvidersNavigation.IsChecked = true;
+            await RefreshLocalModelRecommendationsAsync();
+            BindingRequire(localRecommendationDetails!.Text.Length > 0, "The local model recommendation result was not rendered.");
+            evidence["measured_local_model_recommendation_read"] = true;
+            evidence["model_weights_installation_or_assignment_tested_by_forms"] = false;
+
+            ProfileProtocol.SelectedValue = "openai_chat"; ProfileModel.Text = "synthetic-old-model"; ProfileTimeout.Text = "10";
+            await VerifyStaleFailedProbeAsync();
+            evidence["stale_failed_model_test_discarded"] = true;
+            return evidence;
+        }
+        finally
+        {
+            activeRun = (JsonObject)demonstration.DeepClone();
+            await client.RequestAsync("settings.save", new JsonObject { ["settings"] = original.DeepClone() });
+            LoadSettings(original); ready = false; engine = null;
+        }
+    }
+
+    private async Task VerifyStaleFailedProbeAsync()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var accepted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task server = ServeFailureAsync();
+        ProfileEndpoint.Text = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/v1";
+        Task probe = ProbeModelAsync(discover: false);
+        try
+        {
+            await accepted.Task.WaitAsync(timeout.Token);
+            ProfileModel.Text = "synthetic-replacement-model";
+            ModelStatus.Text = "Current replacement model has not been tested.";
+            release.TrySetResult();
+            await probe.WaitAsync(timeout.Token); await server.WaitAsync(timeout.Token);
+            BindingRequire(ModelStatus.Text == "Current replacement model has not been tested.", "A failed old request was displayed against an edited model.");
+        }
+        finally
+        {
+            release.TrySetResult(); timeout.Cancel(); listener.Stop();
+            try { await server; } catch (Exception exception) when (exception is OperationCanceledException or SocketException or IOException) { }
+        }
+
+        async Task ServeFailureAsync()
+        {
+            using var connection = await listener.AcceptTcpClientAsync(timeout.Token);
+            await using var stream = connection.GetStream();
+            using var reader = new StreamReader(stream, Encoding.UTF8, leaveOpen: true);
+            string? line;
+            do { line = await reader.ReadLineAsync(timeout.Token); } while (!string.IsNullOrEmpty(line));
+            accepted.TrySetResult();
+            await release.Task.WaitAsync(timeout.Token);
+            byte[] body = Encoding.UTF8.GetBytes("{\"error\":{\"message\":\"Synthetic old request failed\"}}");
+            byte[] headers = Encoding.ASCII.GetBytes($"HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n");
+            await stream.WriteAsync(headers, timeout.Token); await stream.WriteAsync(body, timeout.Token); await stream.FlushAsync(timeout.Token);
+        }
+    }
+
+    private static void BindingRequire(bool condition, string message)
+    {
+        if (!condition) throw new InvalidOperationException(message);
+    }
+}

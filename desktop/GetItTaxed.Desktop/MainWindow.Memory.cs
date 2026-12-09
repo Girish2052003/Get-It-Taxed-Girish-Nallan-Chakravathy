@@ -203,6 +203,7 @@ public partial class MainWindow
         var button = new Button { Content = label, Margin = new Thickness(0, 3, 7, 3) };
         button.Click += async (_, _) => await ExecuteUiAsync(async () =>
         {
+            RequireIdleOperation();
             memoryBusy = true;
             RefreshAvailability();
             try { await action(); }
@@ -226,7 +227,7 @@ public partial class MainWindow
     private void RefreshMemoryAvailability()
     {
         if (!memoryInitialized) return;
-        bool available = ready && !closing && !memoryBusy && !TrackedAuditActive;
+        bool available = CanRunIdleOperation;
         foreach (var button in memoryButtons) button.IsEnabled = available;
         var row = memoryEntries.SelectedItem as MemoryRow;
         if (memoryPreviousButton is not null) memoryPreviousButton.IsEnabled = available && memoryOffset > 0;

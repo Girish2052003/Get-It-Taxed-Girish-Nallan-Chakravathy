@@ -89,12 +89,13 @@ public partial class App : Application
                         if (deadline.Elapsed > TimeSpan.FromMinutes(3)) throw new TimeoutException("The installed audit demonstration timed out.");
                         await Task.Delay(150);
                         run = await client.RequestAsync("audit.status", new JsonObject { ["run_id"] = runId });
-                    } while (run.Text("status") is "queued" or "running" or "planning" or "indexing" or "reporting" or "started");
+                    } while (GetItTaxed.Desktop.MainWindow.RunIsBusy(run));
                     if (run.Text("status") != "verified" || run["summary"].Number("repairs") != 0 || run["summary"].Number("branches") != 2)
                     {
                         throw new InvalidOperationException("The installed desktop audit did not produce two verified branches without repairs.");
                     }
                     evidence["audit"] = run.DeepClone();
+                    evidence["windows_form_bindings"] = await ((MainWindow)MainWindow!).ExerciseControlBindingsAsync(client, run, outputDirectory);
                 }
                 await File.WriteAllTextAsync(Path.Combine(outputDirectory, "desktop-integration.json"), evidence.ToJsonString(new() { WriteIndented = true }));
             }

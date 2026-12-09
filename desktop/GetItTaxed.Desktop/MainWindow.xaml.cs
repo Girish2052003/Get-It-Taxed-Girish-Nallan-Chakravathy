@@ -16,6 +16,9 @@ public partial class MainWindow : Window
     private bool closing;
     private bool shutdownComplete;
     private string currentPage = "Audit";
+    private readonly bool installationProbe;
+    private readonly System.Windows.Threading.DispatcherTimer workspaceTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private bool pollingWorkspace;
 
     public MainWindow() : this(false)
     {
@@ -23,6 +26,7 @@ public partial class MainWindow : Window
 
     internal MainWindow(bool smokeTest)
     {
+        installationProbe = smokeTest;
         InitializeComponent();
         pages = new()
         {
@@ -37,11 +41,15 @@ public partial class MainWindow : Window
         InitializeLocalModels();
         InitializeAcceptance();
         InitializeMemory();
+        InitializeMaintenance();
         RefreshAvailability();
         if (!smokeTest)
         {
             Loaded += Window_Loaded;
             Closing += Window_Closing;
+            workspaceTimer.Tick += async (_, _) => await PollWorkspaceAsync();
+            workspaceTimer.Start();
+            Closed += (_, _) => workspaceTimer.Stop();
         }
     }
 
@@ -60,6 +68,7 @@ public partial class MainWindow : Window
             return;
         }
         connecting = true;
+        activeRequestRevision++;
         ready = false;
         ConnectionStatus.Text = "Starting audit engine…";
         ReconnectButton.Visibility = Visibility.Collapsed;
@@ -118,6 +127,7 @@ public partial class MainWindow : Window
             {
                 await ExecuteUiAsync(() => RefreshHistoryAsync());
             }
+            _ = MaybeCheckUpdatesAsync();
         }
         catch (Exception exception) when (IsUiException(exception))
         {
@@ -135,6 +145,19 @@ public partial class MainWindow : Window
         {
             connecting = false;
         }
+    }
+
+    private async Task PollWorkspaceAsync()
+    {
+        if (!ready || closing || pollingWorkspace) return;
+        pollingWorkspace = true;
+        try
+        {
+            if (activeRunId is not null && RunIsBusy(activeRun)) await RefreshRunAsync(activeRunId);
+            else if (historyRun is not null && RunIsBusy(historyRun)) await LoadHistoryDetailsAsync(historyRun.Text("run_id"));
+        }
+        catch (Exception exception) when (IsUiException(exception)) { if (!closing) ShowNotice(UserMessage(exception), error: true); }
+        finally { pollingWorkspace = false; }
     }
 
     private void SetDisconnected(string message)
