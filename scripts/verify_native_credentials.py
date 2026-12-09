@@ -107,6 +107,58 @@ def unlock_owned_gnome_keyring(control, password, daemon_pid):
             raise RuntimeError("The isolated keyring rejected its fixture password.")
 
 
+def secret_service_owner():
+    """Ask the private bus for its current owner without activating the service.
+
+    Calling a Secret Service method before our foreground keyring owns the name
+    allows D-Bus to start a second keyring daemon in the same XDG directory.
+    Query only the bus daemon until the intended process owns the service.
+    """
+    import re
+    executable = shutil.which("dbus-send")
+    if not executable:
+        raise RuntimeError("The isolated credential gate requires dbus-send.")
+    try:
+        result = subprocess.run(
+            [executable, "--session", "--dest=org.freedesktop.DBus",
+             "--type=method_call", "--print-reply", "--reply-timeout=1000",
+             "/org/freedesktop/DBus", "org.freedesktop.DBus.GetConnectionUnixProcessID",
+             "string:org.freedesktop.secrets"],
+            capture_output=True, text=True, timeout=2, check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return None
+    if result.returncode:
+        # NameHasNoOwner is expected until the foreground daemon registers.
+        if "org.freedesktop.DBus.Error.NameHasNoOwner" in result.stderr:
+            return None
+        if "org.freedesktop.DBus.Error.TimedOut" in result.stderr or "org.freedesktop.DBus.Error.NoReply" in result.stderr:
+            return None
+        raise RuntimeError("The isolated D-Bus ownership query failed.")
+    matches = re.findall(r"^\s*uint32\s+(\d+)\s*$", result.stdout, re.MULTILINE)
+    if len(matches) != 1 or int(matches[0]) <= 0:
+        raise RuntimeError("The isolated D-Bus returned invalid ownership metadata.")
+    return int(matches[0])
+
+
+def wait_for_owned_keyring(process, backend, timeout=30):
+    """Wait for real ownership and persistent collection readiness."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise RuntimeError("The isolated keyring daemon exited before readiness.")
+        owner = secret_service_owner()
+        if owner is not None:
+            if owner != process.pid:
+                raise RuntimeError("The isolated Secret Service is owned by an unexpected process.")
+            if backend.status()["available"]:
+                if process.poll() is not None or secret_service_owner() != process.pid:
+                    raise RuntimeError("The isolated keyring ownership changed during readiness.")
+                return
+        time.sleep(0.1)
+    raise RuntimeError("The owned isolated keyring did not become ready.")
+
+
 @contextmanager
 def native_fixture(root, daemon):
     password = secrets.token_bytes(32).hex().encode()
@@ -125,15 +177,7 @@ def native_fixture(root, daemon):
         process.stdin.close()
         backend = LinuxSecretService("native-storage-gate")
         try:
-            deadline = time.monotonic() + 15
-            while time.monotonic() < deadline:
-                if process.poll() is not None:
-                    raise RuntimeError("The isolated keyring daemon exited before readiness.")
-                if backend.status()["available"]:
-                    break
-                time.sleep(0.1)
-            else:
-                raise RuntimeError("The isolated keyring did not become ready.")
+            wait_for_owned_keyring(process, backend)
             def lock():
                 with backend._collection() as collection:
                     collection.lock()
