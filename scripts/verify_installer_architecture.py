@@ -282,6 +282,16 @@ def verify_installer(setup, destination, evidence, architecture, expected_platfo
     logs.mkdir(exist_ok=True)
     checks = []
 
+    def checked(arguments, **kwargs):
+        try:
+            return run_checked(arguments, **kwargs)
+        finally:
+            # Preserve the launcher's own failure explanation even when a child
+            # architecture or desktop probe exits before its success receipt.
+            recovery = destination / "update-recovery.log"
+            if recovery.is_file():
+                shutil.copyfile(recovery, logs / "installed-update-recovery.log")
+
     def install(choice, target, label, succeeds=True):
         log = logs / (label + ".log")
         result = subprocess.run([str(setup), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-",
@@ -297,7 +307,7 @@ def verify_installer(setup, destination, evidence, architecture, expected_platfo
     installed_population(destination, first_platform)
     checks.append("Initial installation exactly matches its selected portable population")
     if emulated:
-        run_checked([sys.executable, Path(__file__).with_name("windows_runtime.py"), "verify",
+        checked([sys.executable, Path(__file__).with_name("windows_runtime.py"), "verify",
                      "--architecture", native, "--root", destination, "--evidence", logs / "before-migration.json"])
     # Old native extensions must not survive either repair or architecture
     # migration. An unrelated file at the program ROOT must remain untouched.
@@ -320,7 +330,7 @@ def verify_installer(setup, destination, evidence, architecture, expected_platfo
             migration_data = candidate
             if migration_data.resolve().is_relative_to(destination.resolve()):
                 raise AssertionError("Migration data must be outside the program installation")
-            run_checked([destination / "app/engine/python.exe", "-B", "-m", "getittaxed",
+            checked([destination / "app/engine/python.exe", "-B", "-m", "getittaxed",
                          "demo", "--data-dir", migration_data], timeout=240, cwd=destination)
             seeded = migration_engine_script(destination, MIGRATION_SEED, migration_data)
             before = migration_engine_script(destination, MIGRATION_INSPECT, migration_data, seeded["memory_id"])
@@ -344,7 +354,7 @@ def verify_installer(setup, destination, evidence, architecture, expected_platfo
                            "--architecture", expected_arch, "--root", destination, "--evidence", runtime_evidence]
         if emulated:
             runtime_command.append("--allow-emulation")
-        run_checked(runtime_command, timeout=180)
+        checked(runtime_command, timeout=180)
         runtime = json.loads(runtime_evidence.read_text(encoding="utf-8"))
         if not runtime.get("passed") or runtime.get("native_execution") != (not emulated):
             raise AssertionError("Runtime architecture evidence mislabeled native/emulated execution")
@@ -370,16 +380,22 @@ def verify_installer(setup, destination, evidence, architecture, expected_platfo
             checks.append("Migrated x64 engine decrypted the original DPAPI credential and reused identical settings, task history and approved memory")
         engine = destination / "app/engine/python.exe"
         launcher = destination / "GetItTaxed.Launcher.exe"
-        run_checked([engine, "-B", "-m", "getittaxed", "self-test"], cwd=destination)
-        run_checked([launcher, "--smoke-test"], timeout=90, cwd=destination)
+        checked([engine, "-B", "-m", "getittaxed", "self-test"], cwd=destination)
+        checked([launcher, "--smoke-test"], timeout=90, cwd=destination)
         demo = evidence.parent / (evidence.stem + "-desktop-demo")
         if demo.exists():
             raise ValueError("Desktop oracle output must be a new isolated directory")
-        run_checked([launcher, "--integration-test", demo], timeout=300, cwd=destination)
-        run_checked([sys.executable, Path(__file__).with_name("verify_demo.py"), demo], timeout=90)
+        checked([launcher, "--integration-test", demo], timeout=300, cwd=destination)
+        checked([sys.executable, Path(__file__).with_name("verify_demo.py"), demo], timeout=90)
         desktop = json.loads((demo / "desktop-integration.json").read_text(encoding="utf-8"))
         if desktop.get("desktop_version") != manifest["version"] or not desktop.get("private_engine_handshake"):
             raise AssertionError("Installed desktop/private engine identity or handshake failed")
+        desktop_architecture = desktop.get("desktop_architecture", {})
+        desktop_mode = windows_runtime.require_execution(desktop_architecture, expected_arch, emulated)
+        if desktop_architecture.get("native_arch") != native or desktop_architecture.get("payload_platform") != expected_platform:
+            raise AssertionError("The running desktop differs from the selected installation and native Windows host")
+        if desktop_mode != runtime["execution_mode"]:
+            raise AssertionError("The actual desktop and private Python did not execute in the same application architecture mode")
         checks.append("Installed WPF-to-engine audit produced both branch reports accepted by independent XLSX oracle")
 
         rejected = ["x86", "arm32", "riscv64", "unrecognized"]
@@ -414,6 +430,7 @@ def verify_installer(setup, destination, evidence, architecture, expected_platfo
               "architecture_migration_user_data": migration_proof,
               "launcher_sha256": sha256_file(launcher), "checks": checks,
               "engine": runtime["engine"], "launcher": runtime["launcher"],
+              "launcher_execution_mode": runtime["launcher_execution_mode"], "desktop_architecture": desktop_architecture,
               "desktop_private_engine_handshake": True, "independent_xlsx_oracle": True}
     evidence.write_text(json.dumps(result, indent=2, sort_keys=True), encoding="utf-8")
     return result

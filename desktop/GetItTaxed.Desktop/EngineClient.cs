@@ -34,8 +34,21 @@ internal sealed class EngineClient : IAsyncDisposable
     internal event Action<EngineEvent>? EventReceived;
     internal event Action<string>? Disconnected;
 
-    internal static string DataDirectory { get; } = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GetItTaxed");
+    internal static string DataDirectory { get; } = DefaultDataDirectory();
+
+    private static string DefaultDataDirectory()
+    {
+        if (OperatingSystem.IsWindows())
+            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GetItTaxed");
+        string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (OperatingSystem.IsMacOS()) return Path.Combine(home, "Library", "Application Support", "GetItTaxed");
+        string? xdg = Environment.GetEnvironmentVariable("XDG_DATA_HOME");
+        return Path.Combine(!string.IsNullOrWhiteSpace(xdg) && Path.IsPathRooted(xdg) ? xdg : Path.Combine(home, ".local", "share"), "GetItTaxed");
+    }
+
+    private static string BundledInterpreter(string directory) => OperatingSystem.IsWindows()
+        ? Path.Combine(directory, "python.exe")
+        : Path.Combine(directory, "runtime", "bin", "python3.12");
 
     private EngineClient(Process process)
     {
@@ -81,7 +94,7 @@ internal sealed class EngineClient : IAsyncDisposable
         if (requireBundled)
         {
             string directory = Path.Combine(AppContext.BaseDirectory, "engine");
-            string python = Path.Combine(directory, "python.exe");
+            string python = BundledInterpreter(directory);
             if (!File.Exists(python) || !File.Exists(Path.Combine(directory, "getittaxed", "__main__.py")))
             {
                 throw new EngineException("engine_missing", "The private engine for this installed version is missing.");
@@ -112,7 +125,7 @@ internal sealed class EngineClient : IAsyncDisposable
 
         foreach (string directory in directories)
         {
-            string bundledPython = Path.Combine(directory, "python.exe");
+            string bundledPython = BundledInterpreter(directory);
             if (File.Exists(bundledPython) && File.Exists(Path.Combine(directory, "getittaxed", "__init__.py")))
             {
                 return (bundledPython, directory);

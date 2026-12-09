@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import struct
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -125,7 +126,7 @@ def pe_image(data):
             imports.add(string(descriptor[1]))
         if not terminated:
             raise ValueError("Unterminated portable executable delay-import table.")
-    portable_il = False
+    portable_il = managed_il = False
     clr_rva, clr_size = directory(14)
     if clr_rva:
         if clr_size < 72:
@@ -133,8 +134,9 @@ def pe_image(data):
         clr = offset(clr_rva, 72)
         flags, = unpack("<I", clr + 16)
         native_header, native_size = unpack("<II", clr + 64)
-        portable_il = (machine == 0x14C and bool(flags & 1) and not flags & (2 | 0x10 | 0x20000)
-                       and native_header == 0 and native_size == 0)
+        managed_il = (bool(flags & 1) and not flags & (2 | 0x10 | 0x20000)
+                      and native_header == 0 and native_size == 0)
+        portable_il = machine == 0x14C and managed_il
     entry_point, = unpack("<I", optional + 16)
     resource_rva, resource_size = directory(2)
     resource_only = (not clr_rva and entry_point == 0 and not has_executable_section and not imports
@@ -142,7 +144,7 @@ def pe_image(data):
     if resource_only:
         offset(resource_rva, resource_size)
     return {"machine": machine, "imports": sorted(imports),
-            "portable_il": portable_il, "resource_only": resource_only}
+            "portable_il": portable_il, "managed_il": managed_il, "resource_only": resource_only}
 
 
 def native_files(root):
@@ -253,6 +255,28 @@ def require_execution(observed, architecture, allow_emulation=False):
     return "native"
 
 
+def require_launcher_execution(observed, architecture, image, allow_emulation=False):
+    """Check deployed identity separately from the CLR's measured JIT process.
+
+    Native ARM64 .NET Framework execution of an x64 IL-only bootstrap is one
+    observed compatibility case, never native x64 application acceptance.
+    """
+    if image.get("machine") != MACHINES[architecture] or observed.get("launcher_pe_arch") != architecture:
+        raise ValueError("The deployed launcher PE differs from its declared payload architecture.")
+    if observed.get("launcher_managed_il") is not image.get("managed_il"):
+        raise ValueError("The running launcher's managed-IL claim differs from its deployed PE bytes.")
+    if (allow_emulation and architecture == "x64" and image.get("managed_il") is True
+            and observed.get("native_arch") == "arm64" and observed.get("process_arch") == "arm64"
+            and observed.get("emulated") is False and observed.get("source") == "IsWow64Process2"
+            and type(observed.get("runtime_major")) is int and observed["runtime_major"] == 4):
+        mode = "native_arm64_managed_bootstrap"
+    else:
+        mode = require_execution(observed, architecture, allow_emulation)
+    if observed.get("launcher_execution_mode") != mode:
+        raise ValueError("The launcher execution-mode claim differs from the independent measurement checks.")
+    return mode
+
+
 def verify_binary_population(root, architecture):
     root = Path(root)
     engine = root / "app/engine"
@@ -328,7 +352,7 @@ def run_json(arguments, root):
     return json.loads(completed.stdout.strip().splitlines()[-1])
 
 
-def verify_package_execution(root, architecture, allow_emulation=False):
+def verify_package_execution(root, architecture, allow_emulation=False, diagnostic_prefix=None):
     root = Path(root).resolve()
     host = native_process()
     if not allow_emulation:
@@ -337,25 +361,36 @@ def verify_package_execution(root, architecture, allow_emulation=False):
         raise ValueError("The Windows verification host has an unsupported native architecture.")
     binaries = verify_binary_population(root, architecture)
     engine = run_json([str(root / "app/engine/python.exe"), "-B", "-c", ENGINE_PROBE], root)
+    if diagnostic_prefix is not None:
+        diagnostic_prefix = Path(diagnostic_prefix)
+        diagnostic_prefix.parent.mkdir(parents=True, exist_ok=True)
+        diagnostic_prefix.with_name(diagnostic_prefix.name + "-engine.json").write_text(json.dumps(engine, indent=2), encoding="utf-8")
     with tempfile.TemporaryDirectory(prefix="getittaxed-architecture-") as temporary:
         diagnostic = Path(temporary) / "launcher.json"
-        subprocess.run([str(root / "GetItTaxed.Launcher.exe"), "--architecture", str(diagnostic)],
-                       cwd=root, capture_output=True, text=True, timeout=30, check=True)
+        try:
+            subprocess.run([str(root / "GetItTaxed.Launcher.exe"), "--architecture", str(diagnostic)],
+                           cwd=root, capture_output=True, text=True, timeout=30, check=True)
+        finally:
+            if diagnostic_prefix is not None:
+                if diagnostic.is_file():
+                    shutil.copyfile(diagnostic, diagnostic_prefix.with_name(diagnostic_prefix.name + "-launcher.json"))
+                recovery = root / "update-recovery.log"
+                if recovery.is_file():
+                    shutil.copyfile(recovery, diagnostic_prefix.with_name(diagnostic_prefix.name + "-update-recovery.log"))
         launcher = json.loads(diagnostic.read_text(encoding="utf-8-sig"))
-    modes = set()
+    mode = require_execution(engine, architecture, allow_emulation)
+    launcher_mode = require_launcher_execution(launcher, architecture,
+        pe_image((root / "GetItTaxed.Launcher.exe").read_bytes()), allow_emulation)
     for observed in (engine, launcher):
-        modes.add(require_execution(observed, architecture, allow_emulation))
         if observed.get("native_arch") != host["native_arch"]:
             raise ValueError("The payload process and verification host reported different native machines.")
         if observed.get("payload_platform") != "win-" + architecture:
             raise ValueError("A running process reported a different payload architecture.")
     if engine["python_version"] != runtime_metadata(architecture)["python_version"]:
         raise ValueError("Bundled Python version differs from the pinned runtime.")
-    if len(modes) != 1:
-        raise ValueError("The launcher and engine did not execute in the same architecture mode.")
-    mode = modes.pop()
     return {"schema": 1, "passed": True, "platform": "win-" + architecture,
             "native_execution": mode == "native", "execution_mode": mode,
+            "launcher_execution_mode": launcher_mode,
             "engine": engine, "launcher": launcher, "binaries": binaries}
 
 
@@ -397,7 +432,8 @@ def main():
     else:
         if not args.root:
             parser.error("verify requires --root pointing at a packaged or installed application")
-        result = verify_package_execution(args.root, args.architecture, args.allow_emulation)
+        result = verify_package_execution(args.root, args.architecture, args.allow_emulation,
+                                          args.evidence.with_suffix("") if args.evidence else None)
     if args.evidence:
         args.evidence.parent.mkdir(parents=True, exist_ok=True)
         args.evidence.write_text(json.dumps(result, indent=2, sort_keys=True), encoding="utf-8")

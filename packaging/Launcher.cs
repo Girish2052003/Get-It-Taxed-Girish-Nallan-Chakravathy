@@ -35,8 +35,21 @@ internal static class Launcher
                 if (args.Length != 2 || architectureArgument != 0 || string.IsNullOrWhiteSpace(args[1]))
                     throw new InvalidDataException("Use --architecture followed by a JSON output path.");
                 var architecture = ArchitectureSnapshot();
-                architecture["payload_platform"] = ValidatePayload(App, null);
-                File.WriteAllText(Path.GetFullPath(args[1]), Json.Serialize(architecture), new UTF8Encoding(false));
+                string diagnosticPath = Path.GetFullPath(args[1]);
+                try
+                {
+                    architecture["payload_platform"] = ValidatePayload(App, null);
+                    architecture["launcher_execution_mode"] = ValidateLauncherArchitecture(architecture, Convert.ToString(architecture["payload_platform"]));
+                    architecture["payload_validated"] = true;
+                }
+                catch (Exception exception)
+                {
+                    architecture["payload_validated"] = false;
+                    architecture["validation_error"] = exception.GetType().Name + ": " + exception.Message;
+                    File.WriteAllText(diagnosticPath, Json.Serialize(architecture), new UTF8Encoding(false));
+                    throw;
+                }
+                File.WriteAllText(diagnosticPath, Json.Serialize(architecture), new UTF8Encoding(false));
                 return 0;
             }
             using (FileStream updateLock = Lock())
@@ -121,10 +134,74 @@ internal static class Launcher
             using (Process current = Process.GetCurrentProcess()) process = PeArchitecture(current.MainModule.FileName);
             source = "GetNativeSystemInfo+process_PE";
         }
+        string deployedLauncher = typeof(Launcher).Assembly.Location;
         return new Dictionary<string, object> {
             { "system", "Windows" }, { "native_arch", native }, { "process_arch", process },
-            { "emulated", native == "unknown" || process == "unknown" ? (object)null : native != process }, { "source", source }
+            { "emulated", native == "unknown" || process == "unknown" ? (object)null : native != process }, { "source", source },
+            { "launcher_pe_arch", PeArchitecture(deployedLauncher) }, { "launcher_managed_il", IsManagedIl(deployedLauncher) },
+            { "runtime_major", Environment.Version.Major }, { "runtime_version", Environment.Version.ToString() }
         };
+    }
+
+    private static bool IsManagedIl(string path)
+    {
+        using (var stream = File.OpenRead(path))
+        using (var reader = new BinaryReader(stream))
+        {
+            stream.Position = 60;
+            uint pe = reader.ReadUInt32();
+            stream.Position = pe + 6;
+            ushort sections = reader.ReadUInt16();
+            stream.Position = pe + 20;
+            ushort optionalSize = reader.ReadUInt16();
+            long optional = pe + 24;
+            stream.Position = optional;
+            ushort magic = reader.ReadUInt16();
+            long directories = optional + (magic == 0x20b ? 112 : 96);
+            if (sections == 0 || sections > 96 || directories + 15 * 8 > optional + optionalSize || optional + optionalSize > stream.Length) return false;
+            stream.Position = directories - 4;
+            if (reader.ReadUInt32() <= 14) return false;
+            stream.Position = directories + 14 * 8;
+            uint rva = reader.ReadUInt32(), size = reader.ReadUInt32();
+            if (rva == 0 || size < 72) return false;
+            for (int index = 0; index < sections; index++)
+            {
+                long section = optional + optionalSize + index * 40;
+                if (section + 40 > stream.Length) return false;
+                stream.Position = section + 8;
+                uint virtualSize = reader.ReadUInt32(), virtualAddress = reader.ReadUInt32(), rawSize = reader.ReadUInt32(), raw = reader.ReadUInt32();
+                if (rva < virtualAddress || (ulong)rva - virtualAddress >= Math.Max(virtualSize, rawSize)) continue;
+                ulong displacement = (ulong)rva - virtualAddress;
+                if (displacement + 72 > rawSize || (ulong)raw + displacement + 72 > (ulong)stream.Length) return false;
+                stream.Position = (long)((ulong)raw + displacement + 16);
+                uint flags = reader.ReadUInt32();
+                stream.Position = (long)((ulong)raw + displacement + 64);
+                uint nativeHeader = reader.ReadUInt32(), nativeSize = reader.ReadUInt32();
+                return (flags & 1) != 0 && (flags & (2 | 0x10 | 0x20000)) == 0 && nativeHeader == 0 && nativeSize == 0;
+            }
+            return false;
+        }
+    }
+
+    private static string ValidateLauncherArchitecture(Dictionary<string, object> host, string platform)
+    {
+        string target = SupportedPlatform(platform).Substring(4);
+        if (Convert.ToString(host["launcher_pe_arch"]) != target)
+            throw new InvalidDataException("The stable launcher PE and application payload have different architectures. Run the matching installer.");
+        string native = Convert.ToString(host["native_arch"]), process = Convert.ToString(host["process_arch"]);
+        if (native != "x64" && native != "arm64") throw new InvalidDataException("The native operating system architecture is not supported.");
+        bool? emulated = host["emulated"] as bool?;
+        if (native == target && process == target && emulated == false) return "native";
+        if (target == "x64" && native == "arm64" && process == "x64" && emulated == true) return "emulated_compatibility";
+        // .NET Framework 4.8.1 on ARM64 can JIT an AMD64 IL-only executable
+        // into a native ARM64 process. This stable bootstrap still belongs to
+        // the x64 installation; its separately launched native apphost/Python
+        // remain x64 processes and are verified independently by release gates.
+        if (target == "x64" && native == "arm64" && process == "arm64" && emulated == false
+            && Convert.ToString(host["source"]) == "IsWow64Process2" && Convert.ToInt32(host["runtime_major"]) == 4
+            && host["launcher_managed_il"] is bool && (bool)host["launcher_managed_il"])
+            return "native_arm64_managed_bootstrap";
+        throw new InvalidDataException("The measured stable-launcher execution is incompatible with its deployed application payload.");
     }
 
     private static string PeArchitecture(string path)
@@ -170,13 +247,10 @@ internal static class Launcher
         foreach (string relative in NativeFiles)
             if ("win-" + PeArchitecture(Path.Combine(directory, relative.Replace('/', Path.DirectorySeparatorChar))) != actual)
                 throw new InvalidDataException("The release mixes incompatible native application components.");
-        // A legacy launcher remains x64, even on an ARM64 operating system. An
-        // architecture migration replaces it through the native installer.
+        // Bind the installation to the deployed executable identity. The CLR's
+        // measured execution architecture is recorded and checked separately.
         var host = ArchitectureSnapshot();
-        if (Convert.ToString(host["native_arch"]) != "x64" && Convert.ToString(host["native_arch"]) != "arm64")
-            throw new InvalidDataException("The native operating system architecture is not supported.");
-        if ("win-" + Convert.ToString(host["process_arch"]) != actual)
-            throw new InvalidDataException("The stable launcher and application payload have different architectures. Run the native installer.");
+        ValidateLauncherArchitecture(host, actual);
         return actual;
     }
 

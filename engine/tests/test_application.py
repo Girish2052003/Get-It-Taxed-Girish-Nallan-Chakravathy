@@ -32,6 +32,7 @@ def profile(protocol="openai_chat"):
 
 
 class ConfigurationTests(unittest.TestCase):
+    @patch.dict(os.environ, {"GETITTAXED_DEVELOPMENT_CREDENTIALS": "memory"})
     def test_api_secret_never_serialized_and_removal_clears(self):
         with tempfile.TemporaryDirectory() as path:
             store = SettingsStore(path)

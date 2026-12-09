@@ -1,0 +1,437 @@
+using Avalonia.Controls;
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace GetItTaxed.Desktop;
+
+public sealed partial class MainWindow
+{
+    private sealed class ProfileDraft(JsonObject data)
+    {
+        internal JsonObject Data = data;
+        internal JsonObject Saved = (JsonObject)data.DeepClone();
+        internal string Secret = "";
+        internal bool ClearKey;
+        internal DateTime CatalogueRead;
+        internal string CapabilityRead = "";
+        internal string Id => Data.Text("id");
+        public override string ToString() => Data.Text("name", Id);
+    }
+    private sealed record RoleItem(string Id, string Label) { public override string ToString() => Label; }
+    private readonly List<ProfileDraft> profileDrafts = [];
+    private ProfileDraft? currentProfile;
+    private bool loadingProfile, savingSettings, discoveryBusy;
+    private readonly SemaphoreSlim settingsWriteGate = new(1, 1);
+    private long profileRevision;
+    private readonly ComboBox profileList = new(), protocol = Choices("openai_chat", "openai_responses", "anthropic", "gemini", "ollama", "json_http");
+    private readonly TextBox profileName = Input(), profileEndpoint = Input(), profileModel = Input(), profileKey = Input();
+    private readonly TextBox profileTokens = Input("8192"), profileTimeout = Input("120"), profileEfforts = Input(), profileThinking = Input(), profileTemperature = Input();
+    private readonly ComboBox profileEffort = Choices(""), profileTokenField = Choices("max_completion_tokens", "max_tokens"), catalogue = new();
+    private readonly CheckBox clearProfileKey = Check("Remove the saved credential"), supportsThinking = Check("Model supports a thinking budget"), supportsTemperature = Check("Model supports temperature");
+    private readonly CheckBox supportsStructured = Check("Model supports structured output"), supportsVision = Check("Model supports vision");
+    private readonly TextBlock credentialStatus = Hint("Credentials are kept in the operating system's protected credential store."), discoveryStatus = Hint("");
+    private readonly TextBlock credentialStorage = Hint("Secure storage availability is reported by the operating system.");
+    private readonly StructuredFields extraFields = new(), adapterFields = new(bindings: true), discoveryFields = new();
+    private readonly ComboBox plannerRole = new(), verifierRole = new(), repairRole = new();
+    private readonly CheckBox autoCatalogue = Check("Automatically refresh the selected provider catalogue", true), autoCapabilities = Check("Discover capabilities when the selected model changes", true);
+    private readonly TextBox catalogueMinutes = Input("60");
+    private readonly ComboBox networkMode = Choices("offline", "local", "online");
+    private readonly CheckBox allowRemote = Check("Authorize this application to send audit instructions and evidence to my configured remote AI endpoints");
+    private readonly CheckBox automaticWorkers = Check("Choose recommended workers automatically for each new audit", true);
+    private readonly TextBox maxWorkers = Input("4"), taskTimeout = Input("120"), runTimeout = Input("7200"), maxCalls = Input("100"), maxRunTokens = Input("1000000");
+    private readonly TextBlock hardwareSummary = Hint("Measure hardware to see available resources and conservative worker guidance.");
+    private readonly TextBox hardwareDetails = Readout();
+    private JsonObject? hardwareRecommendation;
+
+    private void BuildProvidersPage()
+    {
+        var page = Page("Providers", "Providers, models and agent roles", "Use hosted APIs, a private server or a local model. Save the network policy in Runtime before contacting a remote endpoint. Capability evidence applies to the selected model and connection.");
+        var profiles = Section(page, "Provider profiles");
+        Field(profiles, "Selected profile", profileList);
+        var profileButtons = Row(profiles);
+        Action(profileButtons, "Add profile", () =>
+        {
+            CaptureProfile();
+            var draft = new ProfileDraft(new JsonObject { ["id"] = "profile-" + Guid.NewGuid().ToString("N")[..12], ["name"] = "New provider",
+                ["protocol"] = "ollama", ["base_url"] = "http://127.0.0.1:11434", ["model"] = "", ["timeout_seconds"] = 120, ["max_output_tokens"] = 8192 });
+            profileDrafts.Add(draft); RebuildProfiles(draft); return Task.CompletedTask;
+        }, () => ready && !savingSettings && !discoveryBusy);
+        Action(profileButtons, "Remove selected profile", async () =>
+        {
+            if (currentProfile is null) return;
+            if (!await ConfirmAsync("Remove provider?", "Remove this profile from the draft settings? Save settings to apply the removal and select replacement agent roles.")) return;
+            currentProfile.Secret = ""; profileDrafts.Remove(currentProfile); currentProfile = null; RebuildProfiles(profileDrafts.FirstOrDefault());
+        }, () => ready && currentProfile is not null && !savingSettings && !discoveryBusy);
+        profileList.SelectionChanged += async (_, _) =>
+        {
+            if (loadingProfile) return;
+            try { CaptureProfile(); LoadProfile(profileList.SelectedItem as ProfileDraft); }
+            catch (Exception exception) { loadingProfile = true; profileList.SelectedItem = currentProfile; loadingProfile = false; ShowNotice(SafeMessage(exception), true); }
+            await MaybeDiscoverAutomaticallyAsync();
+        };
+        Field(profiles, "Profile name", profileName); Field(profiles, "API protocol", protocol);
+        Field(profiles, "Base endpoint (HTTP or HTTPS)", profileEndpoint);
+        profileKey.PasswordChar = '●'; Field(profiles, "New API key (leave blank to keep the stored key)", profileKey);
+        profiles.Children.Add(clearProfileKey); profiles.Children.Add(credentialStatus);
+        profiles.Children.Add(credentialStorage);
+        var credentialButtons = Row(profiles);
+        Action(credentialButtons, "Check secure storage", () => RefreshCredentialStorageAsync(false));
+        Action(credentialButtons, "Unlock secure storage", () => RefreshCredentialStorageAsync(true));
+        profiles.Children.Add(Hint("Unlock uses the operating system's own prompt. Your unsaved profile and API-key input remain in this form; the application never asks for your operating-system password."));
+        Field(profiles, "Model identifier", profileModel);
+        Field(profiles, "Models offered by this endpoint", catalogue);
+        catalogue.SelectionChanged += (_, _) => { if (!loadingProfile && catalogue.SelectedItem is string value) profileModel.Text = value; };
+        Field(profiles, "Maximum output tokens", profileTokens); Field(profiles, "Request timeout in seconds", profileTimeout);
+        Field(profiles, "Chat Completions output-limit field", profileTokenField);
+        var capability = new StackPanel { Spacing = 8 };
+        capability.Children.Add(Hint("Use values declared by the provider. Unknown capabilities remain unknown until metadata or a synthetic probe confirms them."));
+        Field(capability, "Supported reasoning efforts (comma separated)", profileEfforts); Field(capability, "Selected reasoning effort", profileEffort);
+        capability.Children.Add(supportsThinking); Field(capability, "Thinking budget", profileThinking);
+        capability.Children.Add(supportsTemperature); Field(capability, "Temperature", profileTemperature);
+        capability.Children.Add(supportsStructured); capability.Children.Add(supportsVision);
+        profiles.Children.Add(new Expander { Header = "Capabilities and model controls", Content = capability, IsExpanded = true });
+        profiles.Children.Add(new Expander { Header = "Additional provider request fields", Content = extraFields });
+        profiles.Children.Add(new Expander { Header = "Custom synchronous JSON API mapping", Content = adapterFields });
+        profiles.Children.Add(new Expander { Header = "Custom catalogue metadata mapping", Content = discoveryFields });
+        profiles.Children.Add(Hint("Custom mappings use typed fields and current-request input bindings. The engine validates their schema and prevents credentials from being placed in request extensions."));
+        profileEfforts.TextChanged += (_, _) =>
+        {
+            if (loadingProfile) return;
+            string previous = Choice(profileEffort); var efforts = Efforts(); profileEffort.ItemsSource = new[] { "" }.Concat(efforts).ToArray();
+            profileEffort.SelectedItem = efforts.Contains(previous) ? previous : "";
+        };
+        foreach (TextBox field in new[] { profileName, profileEndpoint, profileModel, profileKey, profileTokens, profileTimeout, profileEfforts, profileThinking, profileTemperature })
+            field.TextChanged += (_, _) => { if (!loadingProfile) profileRevision++; };
+        foreach (ComboBox field in new[] { protocol, profileEffort, profileTokenField }) field.SelectionChanged += (_, _) => { if (!loadingProfile) profileRevision++; };
+        foreach (CheckBox field in new[] { clearProfileKey, supportsThinking, supportsTemperature, supportsStructured, supportsVision })
+            field.IsCheckedChanged += (_, _) => { if (!loadingProfile) profileRevision++; };
+        extraFields.Changed += () => profileRevision++; adapterFields.Changed += () => profileRevision++; discoveryFields.Changed += () => profileRevision++;
+
+        var discovery = Section(page, "Catalogue and capability discovery");
+        discovery.Children.Add(autoCatalogue); discovery.Children.Add(autoCapabilities); Field(discovery, "Catalogue refresh interval (minutes)", catalogueMinutes);
+        var discover = Row(discovery);
+        Action(discover, "Refresh catalogue", () => DiscoverAsync(true, false), () => ready && currentProfile is not null && !discoveryBusy);
+        Action(discover, "Read capabilities", () => DiscoverAsync(false, false), () => ready && currentProfile is not null && !discoveryBusy);
+        Action(discover, "Probe JSON support", () => DiscoverAsync(false, true), () => ready && currentProfile is not null && !discoveryBusy);
+        Action(discover, "Test connection", TestConnectionAsync, () => ready && currentProfile is not null && !discoveryBusy);
+        discovery.Children.Add(discoveryStatus);
+        var roles = Section(page, "Agent roles", "Profiles may use different models. When an audit is active, Save requests a controlled model switch that retains completed work, remaining time and attempt budgets.");
+        Field(roles, "Planner", plannerRole); Field(roles, "Independent verifier", verifierRole); Field(roles, "Repair agent", repairRole);
+        Action(Row(roles), "Save providers and execution settings", SaveSettingsAsync, () => ready && !savingSettings && !localJobRunning && !discoveryBusy);
+        refreshers["Providers"] = MaybeDiscoverAutomaticallyAsync;
+    }
+
+    private string[] Efforts() => Text(profileEfforts).Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Distinct(StringComparer.Ordinal).ToArray();
+    private void LoadSettings(JsonObject value)
+    {
+        string? selected = currentProfile?.Id;
+        ClearProfileSecrets(); settings = (JsonObject)value.DeepClone(); profileDrafts.Clear();
+        profileDrafts.AddRange(value["profiles"].Entries().OfType<JsonObject>().Select(item => new ProfileDraft((JsonObject)item.DeepClone())));
+        networkMode.SelectedItem = value.Text("network_mode", "offline"); allowRemote.IsChecked = value.Flag("allow_remote_ai");
+        maxWorkers.Text = value.NumberText("max_workers", "4"); automaticWorkers.IsChecked = value.Text("worker_selection", "manual") == "automatic";
+        taskTimeout.Text = value.NumberText("task_timeout_seconds", "120"); runTimeout.Text = value.NumberText("run_timeout_seconds", "7200");
+        maxCalls.Text = value.NumberText("max_tool_calls", "100"); maxRunTokens.Text = value.NumberText("max_tokens_per_run", "1000000");
+        autoCatalogue.IsChecked = value["model_discovery"]?["auto_refresh"]?.GetValue<bool>() ?? true;
+        autoCapabilities.IsChecked = value["model_discovery"]?["auto_capabilities"]?.GetValue<bool>() ?? true;
+        catalogueMinutes.Text = value["model_discovery"].NumberText("refresh_minutes", "60");
+        updateUrl.Text = value["updates"].Text("manifest_url"); publisherKey.Text = value["updates"].Text("trusted_public_key");
+        updateAutoCheck.IsChecked = value["updates"].Flag("auto_check");
+        updateAutoDownload.IsChecked = value["updates"].Flag("auto_download");
+        if (value["credential_storage"] is JsonObject storage) RenderCredentialStorage(storage);
+        RebuildProfiles(profileDrafts.FirstOrDefault(p => p.Id == selected) ?? profileDrafts.FirstOrDefault(), value["roles"]);
+    }
+    private void ClearProfileSecrets() { foreach (var draft in profileDrafts) draft.Secret = ""; profileKey.Text = ""; }
+    private static string RoleId(ComboBox input) => (input.SelectedItem as RoleItem)?.Id ?? "";
+    private void RebuildProfiles(ProfileDraft? selected, JsonNode? roles = null)
+    {
+        string planner = roles?.Text("planner") ?? RoleId(plannerRole), verifier = roles?.Text("verifier") ?? RoleId(verifierRole), repair = roles?.Text("repair") ?? RoleId(repairRole);
+        loadingProfile = true; profileList.ItemsSource = profileDrafts.ToArray(); profileList.SelectedItem = selected; loadingProfile = false;
+        foreach (var (selector, id) in new[] { (plannerRole, planner), (verifierRole, verifier), (repairRole, repair) })
+        {
+            var choices = new[] { new RoleItem("", "Choose a profile") }.Concat(profileDrafts.Select(p => new RoleItem(p.Id, p.ToString()))).ToArray();
+            selector.ItemsSource = choices; selector.SelectedItem = choices.FirstOrDefault(p => p.Id == id) ?? choices[0];
+        }
+        LoadProfile(selected);
+    }
+    private void LoadProfile(ProfileDraft? draft)
+    {
+        loadingProfile = true; currentProfile = draft; profileRevision++;
+        var profile = draft?.Data ?? new JsonObject();
+        profileName.Text = profile.Text("name"); protocol.SelectedItem = profile.Text("protocol", "ollama");
+        profileEndpoint.Text = profile.Text("base_url"); profileModel.Text = profile.Text("model");
+        profileKey.Text = draft?.Secret ?? ""; clearProfileKey.IsChecked = draft?.ClearKey ?? false;
+        credentialStatus.Text = profile.Text("credential_state") switch
+        {
+            "locked" => "The profile's protected credential is locked. Unlock secure storage before using it.",
+            "unavailable" => "Secure storage is unavailable. Your saved key has not been erased; restore the native credential service.",
+            "unknown" => "The credential's presence could not be established. Check or unlock secure storage.",
+            _ => profile.Flag("has_api_key") ? "A protected credential is saved. Leave the new key blank to keep it." : "No credential is saved for this profile. Local endpoints may not need one."
+        };
+        profileTokens.Text = profile.NumberText("max_output_tokens", "8192"); profileTimeout.Text = profile.NumberText("timeout_seconds", "120");
+        profileTokenField.SelectedItem = profile.Text("token_limit_parameter", "max_completion_tokens");
+        var capabilities = profile["capabilities"];
+        profileEfforts.Text = string.Join(", ", capabilities?["reasoning_efforts"].Entries().Select(v => v.TextValue()) ?? []);
+        profileEffort.ItemsSource = new[] { "" }.Concat(Efforts()).ToArray(); profileEffort.SelectedItem = profile.Text("reasoning_effort");
+        supportsThinking.IsChecked = capabilities.Flag("thinking_budget"); supportsTemperature.IsChecked = capabilities.Flag("temperature");
+        supportsStructured.IsChecked = capabilities.Flag("structured_output"); supportsVision.IsChecked = capabilities.Flag("vision");
+        profileThinking.Text = profile.NumberText("thinking_budget"); profileTemperature.Text = profile.NumberText("temperature");
+        extraFields.Load(profile["extra_body"] ?? new JsonObject()); discoveryFields.Load(profile["discovery"] ?? new JsonObject());
+        adapterFields.Load(profile["adapter"] ?? new JsonObject { ["path"] = "/infer", ["request"] = new JsonObject
+        {
+            ["model"] = new JsonObject { ["$input"] = "model" }, ["system"] = new JsonObject { ["$input"] = "system" },
+            ["prompt"] = new JsonObject { ["$input"] = "user" }, ["max_new_tokens"] = new JsonObject { ["$input"] = "max_output_tokens" }
+        }, ["response_path"] = new JsonArray("text") });
+        catalogue.ItemsSource = Array.Empty<string>(); discoveryStatus.Text = ""; loadingProfile = false; RefreshActions();
+    }
+
+    private void CaptureProfile()
+    {
+        if (loadingProfile || currentProfile is null) return;
+        string capabilityIdentity = CurrentCapabilityIdentity();
+        if (currentProfile.Data["capability_evidence"] is JsonObject previousEvidence && currentProfile.Data.Text("capability_identity") != capabilityIdentity)
+        {
+            foreach (string field in previousEvidence.Where(pair => pair.Value.Text("status") != "unknown").Select(pair => pair.Key).ToArray())
+                ClearDerivedCapability(field);
+            currentProfile.Data.Remove("capability_evidence"); currentProfile.Data.Remove("capability_identity");
+        }
+        var value = (JsonObject)currentProfile.Data.DeepClone();
+        value["name"] = Text(profileName); value["protocol"] = Choice(protocol); value["base_url"] = Text(profileEndpoint); value["model"] = Text(profileModel);
+        value["max_output_tokens"] = Integer(profileTokens, "Output token limit"); value["timeout_seconds"] = Number(profileTimeout, "Request timeout", double.Epsilon);
+        if (Choice(protocol) == "openai_chat") value["token_limit_parameter"] = Choice(profileTokenField); else value.Remove("token_limit_parameter");
+        var capabilities = value["capabilities"] as JsonObject ?? new JsonObject();
+        capabilities["reasoning_efforts"] = new JsonArray(Efforts().Select(e => (JsonNode?)JsonValue.Create(e)).ToArray());
+        capabilities["thinking_budget"] = supportsThinking.IsChecked is true; capabilities["temperature"] = supportsTemperature.IsChecked is true;
+        capabilities["structured_output"] = supportsStructured.IsChecked is true; capabilities["vision"] = supportsVision.IsChecked is true;
+        value["capabilities"] = capabilities.DeepClone(); value.Remove("reasoning_effort"); value.Remove("thinking_budget"); value.Remove("temperature");
+        if (Efforts().Contains(Choice(profileEffort))) value["reasoning_effort"] = Choice(profileEffort);
+        if (supportsThinking.IsChecked is true && Text(profileThinking).Length > 0 && Choice(protocol) is "anthropic" or "gemini" or "json_http")
+            value["thinking_budget"] = Integer(profileThinking, "Thinking budget", 0);
+        if (supportsTemperature.IsChecked is true && Text(profileTemperature).Length > 0) value["temperature"] = Number(profileTemperature, "Temperature");
+        value["extra_body"] = extraFields.Read(); value["discovery"] = discoveryFields.Read();
+        if (Choice(protocol) == "json_http") value["adapter"] = adapterFields.Read(); else value.Remove("adapter");
+        currentProfile.Data = value; currentProfile.Secret = profileKey.Text ?? ""; currentProfile.ClearKey = clearProfileKey.IsChecked is true;
+    }
+    private static JsonObject BuildProfile(ProfileDraft draft, bool requireModel = true)
+    {
+        var value = (JsonObject)draft.Data.DeepClone();
+        if (value.Text("name").Length == 0) throw new InvalidOperationException("Give every provider profile a name.");
+        if (!Uri.TryCreate(value.Text("base_url"), UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https") ||
+            uri.UserInfo.Length > 0 || uri.Query.Length > 0 || uri.Fragment.Length > 0)
+            throw new InvalidOperationException("Use an HTTP(S) endpoint without credentials, query parameters or a fragment.");
+        if (requireModel && value.Text("model").Length == 0) throw new InvalidOperationException("Choose or enter a model identifier for " + value.Text("name") + ".");
+        if (draft.ClearKey && draft.Secret.Length > 0) throw new InvalidOperationException("Choose whether to replace or remove the saved credential.");
+        value.Remove("has_api_key"); value.Remove("api_key");
+        if (draft.ClearKey) value["api_key"] = ""; else if (draft.Secret.Length > 0) value["api_key"] = draft.Secret;
+        return value;
+    }
+    private JsonObject BuildSettings()
+    {
+        CaptureProfile(); var next = (JsonObject)settings.DeepClone();
+        next["version"] = 1; next["network_mode"] = Choice(networkMode); next["allow_remote_ai"] = Choice(networkMode) == "online" && allowRemote.IsChecked is true;
+        next["worker_selection"] = automaticWorkers.IsChecked is true ? "automatic" : "manual"; next["max_workers"] = Integer(maxWorkers, "Concurrent workers");
+        next["task_timeout_seconds"] = Number(taskTimeout, "Task deadline", 1); next["run_timeout_seconds"] = Number(runTimeout, "Audit deadline", 1);
+        next["max_tool_calls"] = Integer(maxCalls, "Maximum model calls"); next["max_tokens_per_run"] = Integer(maxRunTokens, "Audit token budget");
+        next["model_discovery"] = new JsonObject { ["auto_refresh"] = autoCatalogue.IsChecked is true, ["auto_capabilities"] = autoCapabilities.IsChecked is true,
+            ["refresh_minutes"] = Integer(catalogueMinutes, "Catalogue refresh interval") };
+        next["roles"] = new JsonObject { ["planner"] = RoleId(plannerRole), ["verifier"] = RoleId(verifierRole), ["repair"] = RoleId(repairRole) };
+        next["profiles"] = new JsonArray(profileDrafts.Select(draft => (JsonNode?)BuildProfile(draft)).ToArray()); return next;
+    }
+    private async Task SaveSettingsAsync()
+        => await WithSettingsWriteAsync(SaveSettingsCoreAsync);
+    private async Task WithSettingsWriteAsync(Func<Task> operation)
+    {
+        if (!await settingsWriteGate.WaitAsync(0)) throw new InvalidOperationException("A settings save is already in progress. Wait for it to finish before making another settings change.");
+        savingSettings = true;
+        foreach (string page in new[] { "Providers", "Runtime", "Updates" }) pages[page].IsEnabled = false;
+        RefreshActions();
+        try { await operation(); }
+        finally
+        {
+            savingSettings = false; settingsWriteGate.Release();
+            foreach (string page in new[] { "Providers", "Runtime", "Updates" }) pages[page].IsEnabled = true;
+            RefreshActions();
+        }
+    }
+    private async Task SaveSettingsCoreAsync()
+    {
+        JsonObject snapshot = BuildSettings();
+        try
+        {
+            bool switchRun = RunIsBusy(activeRun) || activeRun.Flag("configuration_update_pending");
+            var parameters = new JsonObject { ["settings"] = snapshot };
+            if (switchRun) parameters["run_id"] = activeRun.Text("run_id");
+            var response = await RequestAsync(switchRun ? "audit.reconfigure" : "settings.save", parameters, TimeSpan.FromMinutes(2));
+            var saved = response["settings"] as JsonObject ?? (await RequestAsync("settings.get"))["settings"] as JsonObject
+                ?? throw new InvalidOperationException("The engine did not return saved settings.");
+            LoadSettingsPreservingUpdateDraft(saved); if (switchRun) await RefreshActiveAsync();
+            ShowNotice(switchRun ? "Models updated with existing work and remaining audit budgets retained." : "Provider and execution settings saved.");
+        }
+        finally { foreach (var p in snapshot["profiles"].Entries().OfType<JsonObject>()) p.Remove("api_key"); }
+    }
+    private void LoadSettingsPreservingUpdateDraft(JsonObject saved)
+    {
+        var draft = (updateUrl.Text, publisherKey.Text, updateAutoCheck.IsChecked, updateAutoDownload.IsChecked);
+        LoadSettings(saved);
+        updateUrl.Text = draft.Item1; publisherKey.Text = draft.Item2; updateAutoCheck.IsChecked = draft.Item3; updateAutoDownload.IsChecked = draft.Item4;
+    }
+
+    private static string DiscoveryIdentity(ProfileDraft draft) => JsonSerializer.Serialize(new[] { draft.Id, draft.Data.Text("protocol"),
+        draft.Data.Text("base_url").TrimEnd('/'), draft.Data.Text("model"), draft.Data["discovery"]?.ToJsonString() ?? "{}", draft.Data["adapter"]?.ToJsonString() ?? "" });
+    private string CurrentCapabilityIdentity() => JsonSerializer.Serialize(new[] { Choice(protocol), Text(profileEndpoint).TrimEnd('/'), Text(profileModel),
+        discoveryFields.Read().ToJsonString(), Choice(protocol) == "json_http" ? adapterFields.Read().ToJsonString() : "" });
+    private void ClearDerivedCapability(string field)
+    {
+        (currentProfile?.Data["capabilities"] as JsonObject)?.Remove(field);
+        switch (field)
+        {
+            case "thinking_budget": supportsThinking.IsChecked = false; profileThinking.Text = ""; break;
+            case "temperature": supportsTemperature.IsChecked = false; profileTemperature.Text = ""; break;
+            case "structured_output": supportsStructured.IsChecked = false; break;
+            case "vision": supportsVision.IsChecked = false; break;
+            case "reasoning_efforts": profileEfforts.Text = ""; profileEffort.ItemsSource = new[] { "" }; profileEffort.SelectedIndex = 0; break;
+        }
+    }
+    private async Task MaybeDiscoverAutomaticallyAsync()
+    {
+        if (!ready || closing || savingSettings || discoveryBusy || pageName != "Providers" || currentProfile is null) return;
+        try { CaptureProfile(); } catch (InvalidOperationException) { return; }
+        var draft = currentProfile;
+        if (draft.Secret.Length > 0 || draft.ClearKey || draft.Data.Text("base_url").TrimEnd('/') != draft.Saved.Text("base_url").TrimEnd('/') || draft.Data.Text("protocol") != draft.Saved.Text("protocol"))
+        { discoveryStatus.Text = "Save the edited endpoint and credential, or explicitly refresh, before discovery uses that connection."; return; }
+        if (draft.Data.Text("base_url").Length == 0) return;
+        int minutes = settings["model_discovery"].Number("refresh_minutes", 60);
+        if (autoCatalogue.IsChecked is true && (settings["model_discovery"]?["auto_refresh"]?.GetValue<bool>() ?? true) &&
+            (DateTime.UtcNow - draft.CatalogueRead).TotalMinutes >= minutes)
+            await DiscoverAsync(true, false, false);
+        if (currentProfile != draft) return;
+        if (autoCapabilities.IsChecked is true && (settings["model_discovery"]?["auto_capabilities"]?.GetValue<bool>() ?? true) &&
+            draft.Data.Text("model").Length > 0 && draft.CapabilityRead != DiscoveryIdentity(draft))
+            await DiscoverAsync(false, false, false);
+    }
+    private async Task DiscoverAsync(bool list, bool probeCapabilities, bool refresh = true)
+    {
+        if (discoveryBusy || currentProfile is null) return;
+        CaptureProfile(); var draft = currentProfile; var profile = BuildProfile(draft, !list);
+        long revision = profileRevision; string identity = DiscoveryIdentity(draft); discoveryBusy = true; RefreshActions();
+        try
+        {
+            var response = await RequestAsync(list ? "models.catalog" : "models.capabilities", new JsonObject
+            { ["profile"] = profile, ["refresh"] = refresh, ["probe"] = probeCapabilities }, TimeSpan.FromSeconds(Math.Max(60, Number(profileTimeout, "Request timeout", 1)) + 10));
+            if (revision != profileRevision || currentProfile != draft || identity != DiscoveryIdentity(draft)) return;
+            loadingProfile = true;
+            try
+            {
+                if (list)
+                {
+                    string[] models = response["models"].Entries().Select(m => m.Text("id")).Where(m => m.Length > 0).Distinct().ToArray();
+                    catalogue.ItemsSource = models;
+                    draft.CatalogueRead = DateTime.UtcNow;
+                    if (response.Flag("complete") && !response.Flag("stale") && DateTime.TryParse(response.Text("fetched_at"), CultureInfo.InvariantCulture,
+                        DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out DateTime fetched)) draft.CatalogueRead = fetched;
+                    discoveryStatus.Text = response.Flag("complete") ? $"{models.Length} models · {(response.Flag("cached") ? "cached" : "refreshed")} {response.Text("fetched_at")}" : "A complete model catalogue is unavailable. Enter the model identifier directly.";
+                }
+                else
+                {
+                    draft.CapabilityRead = identity;
+                    ApplyCapabilities(response);
+                    discoveryStatus.Text = response["evidence"] is JsonObject evidence
+                        ? string.Join(Environment.NewLine, evidence.Select(pair => $"{pair.Key}: {pair.Value.Text("status", "unknown")} ({pair.Value.Text("source", "not provided")})"))
+                        : "No confirmed capability metadata was returned.";
+                    if (probeCapabilities) discoveryStatus.Text += "\nThis synthetic JSON probe does not certify audit interpretation.";
+                }
+                if (response.Flag("stale")) discoveryStatus.Text += "\nThese cached results are stale; the latest refresh failed.";
+                foreach (string field in new[] { "refresh_error", "metadata_error", "probe_error" }) if (response.Text(field).Length > 0) discoveryStatus.Text += "\n" + response.Text(field);
+            }
+            finally { loadingProfile = false; }
+        }
+        finally { profile.Remove("api_key"); discoveryBusy = false; RefreshActions(); }
+    }
+    private void ApplyCapabilities(JsonObject response)
+    {
+        var known = response["capabilities"] as JsonObject;
+        if (known is null || currentProfile is null) return;
+        if (currentProfile.Data["capability_evidence"] is JsonObject previous)
+            foreach (string field in previous.Where(pair => pair.Value.Text("status") != "unknown" && !known.ContainsKey(pair.Key)).Select(pair => pair.Key).ToArray())
+                ClearDerivedCapability(field);
+        var capabilities = currentProfile.Data["capabilities"] as JsonObject ?? new JsonObject();
+        foreach (var pair in known) capabilities[pair.Key] = pair.Value?.DeepClone();
+        currentProfile.Data["capabilities"] = capabilities.DeepClone();
+        currentProfile.Data["capability_evidence"] = response["evidence"]?.DeepClone();
+        currentProfile.Data["capability_identity"] = CurrentCapabilityIdentity();
+        foreach (var (field, control) in new[] { ("thinking_budget", supportsThinking), ("temperature", supportsTemperature), ("structured_output", supportsStructured), ("vision", supportsVision) })
+            if (known[field] is JsonValue value && value.TryGetValue<bool>(out bool flag)) control.IsChecked = flag;
+        if (known["reasoning_efforts"] is JsonArray efforts)
+        {
+            string selected = Choice(profileEffort); string[] allowed = efforts.Select(v => v.TextValue()).ToArray();
+            profileEfforts.Text = string.Join(", ", allowed); profileEffort.ItemsSource = new[] { "" }.Concat(allowed).ToArray(); profileEffort.SelectedItem = allowed.Contains(selected) ? selected : "";
+        }
+        if (known["max_output_tokens"] is JsonValue maximum && maximum.TryGetValue<long>(out long limit) &&
+            long.TryParse(Text(profileTokens), out long current) && current > limit) profileTokens.Text = limit.ToString(CultureInfo.InvariantCulture);
+    }
+    private async Task TestConnectionAsync()
+    {
+        CaptureProfile(); if (currentProfile is null) throw new InvalidOperationException("Select a provider profile.");
+        var draft = currentProfile; long revision = profileRevision; string identity = DiscoveryIdentity(draft);
+        var value = BuildProfile(draft); discoveryBusy = true;
+        try
+        {
+            var result = await RequestAsync("models.test", new JsonObject { ["profile"] = value }, TimeSpan.FromSeconds(Math.Max(60, Number(profileTimeout, "Request timeout")) + 10));
+            if (currentProfile != draft || revision != profileRevision || identity != DiscoveryIdentity(draft)) return;
+            discoveryStatus.Text = result.ToJsonString(JsonFields.Indented);
+        }
+        finally { value.Remove("api_key"); discoveryBusy = false; }
+    }
+    private void RenderCredentialStorage(JsonObject status)
+    {
+        credentialStorage.Text = $"{JsonFields.Label(status.Text("backend", "unknown"))} · " +
+            (status.Flag("locked") ? "locked" : status.Flag("available") ? "available" : "unavailable") +
+            (status.Flag("persistent") ? " · persistent protected storage" : " · persistence is unavailable") + "\n" + status.Text("message");
+    }
+    private async Task RefreshCredentialStorageAsync(bool unlock)
+    {
+        var result = await RequestAsync(unlock ? "credentials.unlock" : "credentials.status", timeout: TimeSpan.FromMinutes(3));
+        RenderCredentialStorage(result["credential_storage"] as JsonObject ?? result);
+        // Refresh only saved credential indicators. Never reload the draft or its input text here.
+        var current = (await RequestAsync("settings.get"))["settings"] as JsonObject;
+        foreach (var draft in profileDrafts)
+        {
+            var saved = current?["profiles"].Entries().FirstOrDefault(profile => profile.Text("id") == draft.Id);
+            if (saved is not null)
+            {
+                draft.Data["credential_state"] = saved["credential_state"]?.DeepClone();
+                draft.Data["has_api_key"] = saved["has_api_key"]?.DeepClone();
+            }
+        }
+        if (currentProfile is not null) credentialStatus.Text = "Selected profile credential: " + JsonFields.Label(currentProfile.Data.Text("credential_state", "unknown"));
+    }
+
+    private void BuildRuntimePage()
+    {
+        var page = Page("Runtime", "Network policy and execution resources", "Current audits retain their recorded worker limit and repair counters. Automatic guidance is based on observed resources and is not a financial-model benchmark.");
+        var policy = Section(page, "Network policy"); Field(policy, "Network access", networkMode); policy.Children.Add(allowRemote);
+        policy.Children.Add(Hint("Offline permits this computer only. Local permits private network endpoints. Online permits configured HTTPS endpoints; remote audit AI also requires the authorization above."));
+        var execution = Section(page, "Execution budgets"); execution.Children.Add(automaticWorkers);
+        Field(execution, "Manual concurrent workers", maxWorkers); Field(execution, "Task deadline (seconds)", taskTimeout); Field(execution, "Whole-audit deadline (seconds)", runTimeout);
+        Field(execution, "Maximum model/tool requests per audit", maxCalls); Field(execution, "Reserved token budget per audit", maxRunTokens);
+        Action(Row(execution), "Save providers and execution settings", SaveSettingsAsync, () => ready && !savingSettings && !localJobRunning && !discoveryBusy);
+        var hardware = Section(page, "Available hardware"); hardware.Children.Add(hardwareSummary); var buttons = Row(hardware);
+        Action(buttons, "Measure available resources", RefreshHardwareAsync);
+        Action(buttons, "Use recommended worker count", () =>
+        {
+            if (hardwareRecommendation is null) throw new InvalidOperationException("Measure the hardware first.");
+            maxWorkers.Text = hardwareRecommendation.NumberText("recommended_workers", "1"); automaticWorkers.IsChecked = false;
+            ShowNotice("The measured recommendation is applied to your draft. Save settings to use it for new audits."); return Task.CompletedTask;
+        }, () => Idle && hardwareRecommendation is not null);
+        hardware.Children.Add(new Expander { Header = "Measurements, constraints and uncertainty", Content = hardwareDetails });
+        refreshers["Runtime"] = RefreshHardwareAsync;
+    }
+    private async Task RefreshHardwareAsync()
+    {
+        hardwareRecommendation = await RequestAsync("runtime.recommendations");
+        var devices = await RequestAsync("hardware.discover");
+        hardwareSummary.Text = $"Recommended workers: {hardwareRecommendation.NumberText("recommended_workers", "unknown")} · native architecture: {devices["platform"].Text("native_arch", "unknown")} · process: {devices["platform"].Text("process_arch", "unknown")}\n" +
+            devices.Text("note", "Available memory and processor limits are measured for this process. GPU detection does not prove inference support.");
+        hardwareDetails.Text = new JsonObject { ["workers"] = hardwareRecommendation.DeepClone(), ["hardware"] = devices.DeepClone() }.ToJsonString(JsonFields.Indented);
+    }
+}

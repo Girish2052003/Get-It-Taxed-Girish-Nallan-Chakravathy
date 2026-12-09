@@ -17,7 +17,20 @@ import sys
 from urllib.parse import urlsplit
 
 
-PLATFORMS = ("win-x64", "win-arm64")
+PLATFORMS = ("win-x64", "win-arm64", "linux-x64", "linux-arm64", "osx-x64", "osx-arm64")
+
+
+def private_interpreter(workspace, platform):
+    return Path(workspace) / ("app/engine/python.exe" if platform.startswith("win-") else "app/engine/runtime/bin/python3.12")
+
+
+def require_host_family(target):
+    if target.startswith("win-") and os.name != "nt":
+        raise RuntimeError("Native distribution acceptance requires an actual Windows host.")
+    if target.startswith("linux-") and not sys.platform.startswith("linux"):
+        raise RuntimeError("Native distribution acceptance requires an actual Linux host.")
+    if target.startswith("osx-") and sys.platform != "darwin":
+        raise RuntimeError("Native distribution acceptance requires an actual macOS host.")
 
 
 def sha256_file(path):
@@ -41,8 +54,7 @@ def bundled_probe(workspace, expected_platform, expected_version, *, feed=None, 
     import getittaxed.updates as updates
     from getittaxed.architecture import architecture_info, installed_platform
 
-    if os.name != "nt":
-        raise RuntimeError("Native distribution evidence requires a real Windows process.")
+    require_host_family(expected_platform)
     runtime = architecture_info()
     if (runtime["native_platform"] != expected_platform or runtime["process_platform"] != expected_platform
             or runtime["emulated"] is not False):
@@ -55,7 +67,7 @@ def bundled_probe(workspace, expected_platform, expected_version, *, feed=None, 
     package_directory = (workspace / "app/engine/getittaxed").resolve()
     if not Path(updates.__file__).resolve().is_relative_to(package_directory):
         raise RuntimeError("The updater module was not imported from the actual extracted private runtime.")
-    if not Path(sys.executable).samefile(workspace / "app/engine/python.exe"):
+    if not Path(sys.executable).samefile(private_interpreter(workspace, expected_platform)):
         raise RuntimeError("Distribution inspection is not running through the actual bundled interpreter.")
     settings = {"network_mode": "online" if feed else "offline", "allow_remote_ai": False,
                 "updates": {"manifest_url": public_https(feed) if feed else ""}}
@@ -143,17 +155,24 @@ def verify_result(result, expected_platform, expected_version, online):
 
 
 def verify_distribution(portable, workspace, evidence, *, platform, version, feed=None, offline_package=None):
-    if os.name != "nt":
-        raise RuntimeError("Native distribution acceptance requires an actual Windows host.")
+    require_host_family(platform)
     if bool(feed) == bool(offline_package):
         raise ValueError("Choose exactly one public feed or offline package.")
     if feed:
         public_https(feed)
     # Imports remain stdlib-only; neither this harness nor prepare_portable
     # imports the repository's current audit engine or provider libraries.
-    from verify_installer_architecture import prepare_portable
-    from windows_runtime import native_process, require_native
-    require_native(native_process(), platform.removeprefix("win-"))
+    if platform.startswith("win-"):
+        from verify_installer_architecture import prepare_portable
+        from windows_runtime import native_process, require_native
+        require_native(native_process(), platform.removeprefix("win-"))
+    else:
+        from posix_portable import prepare_portable
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
+        from getittaxed.architecture import architecture_info
+        measured = architecture_info()
+        if measured["native_platform"] != platform or measured["process_platform"] != platform or measured["emulated"] is not False:
+            raise RuntimeError("Native POSIX distribution evidence requires the actual selected native process and host.")
     portable, workspace, evidence = Path(portable).resolve(), Path(workspace).absolute(), Path(evidence).absolute()
     if evidence.is_relative_to(workspace):
         raise ValueError("Distribution evidence must be outside the isolated application workspace.")
@@ -163,17 +182,22 @@ def verify_distribution(portable, workspace, evidence, *, platform, version, fee
     if (workspace / "app/engine/getittaxed/release-public-key.txt").read_text(encoding="ascii").strip() != pinned.read_text(encoding="ascii").strip():
         raise RuntimeError("The bundled application does not contain the pinned publisher public key.")
     manifest = json.loads((workspace / "manifest.json").read_text(encoding="utf-8"))
-    command = [str(workspace / "app/engine/python.exe"), "-B", str(Path(__file__).resolve()),
+    interpreter = private_interpreter(workspace, platform)
+    command = [str(interpreter), *( [] if platform.startswith("win-") else ["-I"] ), "-B", str(Path(__file__).resolve()),
                "--bundled-probe", str(workspace), "--platform", platform, "--version", version]
     command += ["--feed", feed] if feed else ["--offline-package", str(Path(offline_package).resolve())]
-    completed = subprocess.run(command, cwd=workspace, capture_output=True, text=True, timeout=600, check=False)
+    environment = os.environ.copy()
+    environment.pop("PYTHONPATH", None)
+    environment.pop("PYTHONHOME", None)
+    environment["PYTHONDONTWRITEBYTECODE"] = "1"
+    completed = subprocess.run(command, cwd=workspace, env=environment, capture_output=True, text=True, timeout=600, check=False)
     if completed.returncode:
         raise RuntimeError("The actual current bundled client failed distribution inspection: " + completed.stderr[-4000:])
     result = json.loads(completed.stdout.strip().splitlines()[-1])
     verify_result(result, platform, version, bool(feed))
     if result.get("client_module_sha256") != manifest["files"]["app/engine/getittaxed/updates.py"]:
         raise RuntimeError("Distribution inspection did not execute the portable's committed updater module.")
-    if result.get("private_runtime_sha256") != manifest["files"]["app/engine/python.exe"]:
+    if result.get("private_runtime_sha256") != manifest["files"][interpreter.relative_to(workspace).as_posix()]:
         raise RuntimeError("Distribution inspection did not execute the portable's committed private interpreter.")
     package = workspace / ("delivery-" + platform + ".gitu") if feed else Path(offline_package)
     digest = sha256_file(package)

@@ -11,6 +11,7 @@ import hashlib
 import ipaddress
 import json
 import os
+import platform
 import re
 import shutil
 import signal
@@ -30,7 +31,8 @@ from urllib.parse import urljoin, urlparse
 import httpx
 
 from .config import ConfigurationError, atomic_json, check_endpoint
-from .architecture import ArchitectureError, architecture_info, pe_architecture, pe_imports
+from .architecture import ArchitectureError, architecture_info, binary_identity, pe_architecture, pe_imports
+from .runtime_archives import RuntimeArchiveError, extract_runtime
 
 
 class LocalModelError(RuntimeError):
@@ -80,7 +82,7 @@ def _safe_zip_path(name):
 def _native_windows_architecture(info=None):
     info = architecture_info() if info is None else info
     if info.get("system") != "Windows":
-        raise LocalModelError("The integrated official installer currently targets Windows. Import a compatible standalone runtime ZIP on other systems.")
+        raise LocalModelError("This asset selector requires a measured Windows operating system.")
     native = info.get("native_arch")
     if native not in {"x64", "arm64"}:
         raise LocalModelError("The native Windows architecture could not be established as x64 or ARM64; no substitute runtime was selected.")
@@ -88,19 +90,37 @@ def _native_windows_architecture(info=None):
 
 
 def _official_windows_asset(release, info=None):
-    native = _native_windows_architecture(info)
-    wanted = {"x64": "ollama-windows-amd64.zip", "arm64": "ollama-windows-arm64.zip"}[native]
+    info = architecture_info() if info is None else info
+    _native_windows_architecture(info)
+    return _official_runtime_asset(release, info)
+
+
+def _native_runtime_platform(info=None):
+    info = architecture_info() if info is None else info
+    system = {"Windows": "win", "Linux": "linux", "Darwin": "osx"}.get(info.get("system"))
+    native = info.get("native_arch")
+    if not system or native not in {"x64", "arm64"}:
+        raise LocalModelError("The native operating system and x64/ARM64 architecture could not be established; no substitute runtime was selected.")
+    return system + "-" + native
+
+
+def _official_runtime_asset(release, info=None):
+    target = _native_runtime_platform(info)
+    native = target.split("-", 1)[1]
+    wanted = {"win-x64": "ollama-windows-amd64.zip", "win-arm64": "ollama-windows-arm64.zip",
+              "linux-x64": "ollama-linux-amd64.tar.zst", "linux-arm64": "ollama-linux-arm64.tar.zst",
+              "osx-x64": "ollama-darwin.tgz", "osx-arm64": "ollama-darwin.tgz"}[target]
     if not isinstance(release, dict) or not isinstance(release.get("assets"), list):
         raise LocalModelError("The official runtime release returned an invalid asset catalogue.")
     assets = [asset for asset in release["assets"] if isinstance(asset, dict) and asset.get("name") == wanted]
     if len(assets) != 1:
-        raise LocalModelError(f"The official release has no unique native Windows {native} runtime archive. No other architecture was selected.")
+        raise LocalModelError(f"The official release has no unique native {target} runtime archive. No other platform was selected.")
     asset = assets[0]
     digest = _digest(asset.get("digest"), required=True)
     download = asset.get("browser_download_url", "")
     if not isinstance(download, str) or not download.startswith("https://github.com/ollama/ollama/releases/download/") or not download.endswith("/" + wanted):
         raise LocalModelError("The runtime download is not the matching official Ollama release asset.")
-    return {"url": download, "sha256": digest, "architecture": native}
+    return {"url": download, "sha256": digest, "architecture": native, "platform": target}
 
 
 # Reviewed publisher packaging anomaly, bound to the entire immutable archive
@@ -114,6 +134,16 @@ _REVIEWED_WINDOWS_RUNTIME_EXTRAS = {
         "foreign_architecture": "x64",
     }
 }
+
+# The official macOS archive intentionally carries x64 CPU plugins and two
+# optional MLX variants. Keep every authenticated byte. Its ARM64 llama helper
+# links GGML statically; the vendor dynamically selects a loadable MLX variant.
+_REVIEWED_DARWIN_ARCHIVE = "f6eb3742fafa6ed9bfe337ddcb8047a4fc369bb75f4eb4097761624e19c012ac"
+_DARWIN_LAYOUT_SOURCES = [
+    "https://github.com/ollama/ollama/blob/v0.40.21/scripts/build_darwin.sh",
+    "https://github.com/ollama/ollama/blob/v0.40.21/cmake/local.cmake",
+    "https://github.com/ollama/ollama/blob/v0.40.21/mlx/dynamic.go",
+]
 
 
 def _prepare_windows_runtime(directory, records, archive_sha256, info=None, check_cancel=None):
@@ -177,6 +207,51 @@ def _validate_windows_runtime(directory, executable, records, info=None):
         raise LocalModelError("The Windows runtime contains no checked native executable.")
     return {"validation": "native_PE_headers", "architecture": native,
             "native_files_checked": checked, "host_measurement": info.get("source", "unknown")}
+
+
+def _validate_native_runtime(directory, executable, records, info=None, archive_sha256=None):
+    info = architecture_info() if info is None else info
+    target = _native_runtime_platform(info)
+    if info.get("system") == "Windows":
+        return {**_validate_windows_runtime(directory, executable, records, info), "platform": target}
+    native = target.split("-", 1)[1]
+    expected_format = "ELF" if info.get("system") == "Linux" else "Mach-O"
+    population = []
+    for record in records:
+        relative = PurePosixPath(record["path"])
+        candidate = (relative.as_posix() == executable or record.get("executable") is True
+                     or relative.suffix.lower() in {".so", ".dylib", ".dll", ".exe", ".pyd"}
+                     or ".so." in relative.name)
+        if not candidate:
+            continue
+        try:
+            kind, architectures = binary_identity(Path(directory).joinpath(*relative.parts))
+        except (ArchitectureError, OSError) as exc:
+            raise LocalModelError("The runtime contains an invalid native executable or library: " + relative.as_posix()) from exc
+        optional_vendor_asset = (expected_format == "Mach-O" and archive_sha256 == _REVIEWED_DARWIN_ARCHIVE
+            and ((native == "arm64" and architectures == {"x64"} and len(relative.parts) == 1 and relative.suffix in {".so", ".dylib"})
+                 or (native == "x64" and architectures == {"arm64"} and relative.parts[0] == "mlx_metal_v4" and relative.suffix == ".dylib")))
+        if kind != expected_format or native not in architectures and not optional_vendor_asset:
+            raise LocalModelError(f"Runtime component {relative.as_posix()} does not support native {target}; no emulated fallback was used.")
+        population.append({"path": relative.as_posix(), "format": kind, "architectures": sorted(architectures),
+                           "native_slice_available": native in architectures, "retained_optional_vendor_asset": optional_vendor_asset})
+    if not any(item["path"] == executable and item["native_slice_available"] for item in population):
+        raise LocalModelError("The runtime has no checked native executable.")
+    validation = {"validation": "native_executable_headers", "architecture": native, "platform": target,
+            "native_files_checked": sum(item["native_slice_available"] for item in population),
+            "image_files_checked": len(population), "files": population,
+            "host_measurement": info.get("source", "unknown"), "execution_verified": False}
+    if expected_format == "Mach-O":
+        from .runtime_macho import validate_macho_dependencies
+        try:
+            validation["loader_validation"] = validate_macho_dependencies(directory, executable, population, native)
+        except (ArchitectureError, OSError) as exc:
+            raise LocalModelError(str(exc)) from exc
+        if any(item["retained_optional_vendor_asset"] for item in population):
+            validation.update(validation="authenticated_universal_vendor_layout", archive_sha256=archive_sha256,
+                              upstream_layout_sources=_DARWIN_LAYOUT_SOURCES,
+                              note="Foreign optional libraries remain exactly publisher-shipped. The native entrypoint and declared native loader references were checked; native inference acceptance is separate.")
+    return validation
 
 
 class LocalModelManager:
@@ -292,6 +367,8 @@ class LocalModelManager:
                             if len(line) > 1024 * 1024:
                                 raise LocalModelError("The local model progress response is too large.")
                             last = json.loads(line)
+                            if not isinstance(last, dict):
+                                raise LocalModelError("The local model server returned invalid progress data.")
                             if last.get("error"):
                                 raise LocalModelError("Local model provisioning failed: " + str(last["error"])[:500])
                             self._progress(str(last.get("status", "Working"))[:200], completed=last.get("completed"), total=last.get("total"))
@@ -307,6 +384,8 @@ class LocalModelManager:
                             raise LocalModelError("The local model response is too large.")
                         parts.append(block)
                     data = json.loads(b"".join(parts)) if total else {}
+                    if not isinstance(data, dict):
+                        raise LocalModelError("The local model server returned a non-object response.")
                     if data.get("error"):
                         raise LocalModelError("Local model server error: " + str(data["error"])[:500])
                     return data
@@ -321,7 +400,11 @@ class LocalModelManager:
             result["managed_running"] = bool(self.process and self.process.poll() is None)
         host = architecture_info()
         result["host_architecture"] = host
-        result["recommended_runtime_architecture"] = host.get("native_arch") if host.get("system") == "Windows" and host.get("native_arch") in {"x64", "arm64"} else None
+        try:
+            result["recommended_runtime_platform"] = _native_runtime_platform(host)
+            result["recommended_runtime_architecture"] = host["native_arch"]
+        except LocalModelError:
+            result["recommended_runtime_platform"] = result["recommended_runtime_architecture"] = None
         result["reachable"], result["models"] = False, []
         if probe and not self.closed:
             try:
@@ -330,6 +413,31 @@ class LocalModelManager:
                 result["reachable"] = True
             except (LocalModelError, ConfigurationError):
                 pass
+        return result
+
+    def recommendations(self):
+        from .hardware import discover_hardware, recommend_local_models
+        hardware = discover_hardware(self.directory)
+        models, running, errors = [], [], []
+        try:
+            models = self._http("GET", "/api/tags", timeout=5, cancellable=False).get("models")
+            if not isinstance(models, list):
+                raise LocalModelError("The local server did not return a model catalogue.")
+            models = [{**item, "installed": True} if isinstance(item, dict) else item for item in models]
+        except (LocalModelError, ConfigurationError) as exc:
+            models = []
+            errors.append(str(exc))
+        try:
+            running = self._http("GET", "/api/ps", timeout=5, cancellable=False).get("models")
+            if not isinstance(running, list):
+                raise LocalModelError("The local server did not return loaded-model metadata.")
+        except (LocalModelError, ConfigurationError) as exc:
+            running = []
+            errors.append(str(exc))
+        result = recommend_local_models(models, hardware, running_models=running)
+        result.update(source="configured loopback Ollama /api/tags and /api/ps", endpoint=self.state["endpoint"], errors=errors)
+        if errors:
+            result["complete"] = False
         return result
 
     def _download(self, url, path, expected, max_bytes=4 * 1024**3):
@@ -377,14 +485,14 @@ class LocalModelManager:
     def _install_archive(self, path, expected=None, origin="user import"):
         self._check_cancel()
         path = Path(path).resolve()
-        if not path.is_file() or path.suffix.lower() != ".zip":
-            raise LocalModelError("Select the standalone Ollama runtime ZIP archive.")
+        if not path.is_file():
+            raise LocalModelError("Select a standalone Ollama runtime ZIP or TAR archive.")
         expected = _digest(expected)
         # A user-selected path may be replaced or edited while it is being
         # imported. Hash the bytes copied to an owned temporary handle, then
         # extract from that same handle; never reopen the external path after
         # checking its digest. TemporaryFile is private and unlinked/deleted on
-        # close, so a later pathname replacement cannot swap the admitted ZIP.
+        # close, so a later pathname replacement cannot swap the admitted archive.
         with tempfile.TemporaryFile(mode="w+b", prefix="runtime-snapshot-", dir=self.directory) as snapshot:
             checksum, size = hashlib.sha256(), 0
             with path.open("rb") as source:
@@ -411,49 +519,23 @@ class LocalModelManager:
         runtime_root.mkdir(exist_ok=True)
         staging = Path(tempfile.mkdtemp(prefix=".staging-", dir=runtime_root))
         try:
-            receipt, seen, size = [], set(), 0
-            with zipfile.ZipFile(snapshot) as archive:
-                for info in archive.infolist():
-                    self._check_cancel()
-                    relative = _safe_zip_path(info.filename)
-                    mode = info.external_attr >> 16
-                    if stat.S_ISLNK(mode):
-                        raise LocalModelError("Runtime archives cannot contain symbolic links.")
-                    if info.is_dir():
-                        continue
-                    key = str(relative).casefold()
-                    if key in seen:
-                        raise LocalModelError("Runtime archive contains duplicate paths.")
-                    seen.add(key)
-                    size += info.file_size
-                    if size > 16 * 1024**3 or info.file_size > 8 * 1024**3:
-                        raise LocalModelError("Runtime archive exceeds the extracted size limit.")
-                    if shutil.disk_usage(staging).free < info.file_size + 64 * 1024**2:
-                        raise LocalModelError("There is insufficient disk space to install this runtime.")
-                    target = staging.joinpath(*relative.parts)
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    checksum = hashlib.sha256()
-                    with archive.open(info) as source, target.open("xb") as destination:
-                        for block in iter(lambda: source.read(1024 * 1024), b""):
-                            self._check_cancel()
-                            checksum.update(block)
-                            destination.write(block)
-                    if os.name != "nt" and target.name == "ollama":
-                        target.chmod(0o700)
-                    receipt.append({"path": relative.as_posix(), "sha256": checksum.hexdigest(), "bytes": info.file_size})
+            try:
+                receipt = extract_runtime(snapshot, staging, _safe_zip_path, self._check_cancel)
+            except RuntimeArchiveError as exc:
+                raise LocalModelError(str(exc)) from exc
             host = architecture_info()
             executable_name = "ollama.exe" if host.get("system") == "Windows" else "ollama"
             executables = [item["path"] for item in receipt if PurePosixPath(item["path"]).name == executable_name]
             if len(executables) != 1:
                 raise LocalModelError(f"The archive must contain exactly one {executable_name} runtime.")
             preparation = _prepare_windows_runtime(staging, receipt, digest, host, self._check_cancel)
-            architecture = _validate_windows_runtime(staging, executables[0], receipt, host)
+            architecture = _validate_native_runtime(staging, executables[0], receipt, host, digest)
             destination = runtime_root / (digest[:16] + "-" + uuid.uuid4().hex[:8])
             os.replace(staging, destination)
             runtime = {"kind": "ollama", "directory": str(destination), "executable": executables[0],
                        "archive_sha256": digest, "publisher_checksum_supplied": bool(expected),
                        "origin": origin, "installed_at": _now(), "files": receipt,
-                       "architecture": architecture["architecture"], "architecture_validation": architecture,
+                       "architecture": architecture["architecture"], "platform": architecture["platform"], "architecture_validation": architecture,
                        "preparation": preparation}
             with self.lock:
                 self.state["runtime"] = runtime
@@ -466,22 +548,26 @@ class LocalModelManager:
     def _download_runtime(self, params):
         self._online()
         with tempfile.TemporaryDirectory(prefix="download-", dir=self.directory) as temporary:
-            path = Path(temporary) / "runtime.zip"
+            path = Path(temporary) / "runtime.archive"
             self._download(params["url"], path, params.get("sha256"))
             return self._install_archive(path, params["sha256"], origin="checksum-verified download")
 
     def _official_runtime(self, params):
         self._online()
         host = architecture_info()
-        _native_windows_architecture(host)
+        _native_runtime_platform(host)
+        if host.get("system") == "Darwin":
+            version = platform.mac_ver()[0]
+            if not version or not version.split(".")[0].isdigit() or int(version.split(".")[0]) < 14:
+                raise LocalModelError("The current official macOS Ollama runtime requires macOS 14 or newer. Import a verified compatible standalone version or configure another local endpoint.")
         url = "https://api.github.com/repos/ollama/ollama/releases/latest"
         check_endpoint(url, self.settings_getter(), ai=False)
         with httpx.Client(timeout=30, trust_env=False, follow_redirects=False) as client:
             response = client.get(url, headers={"Accept": "application/vnd.github+json", "User-Agent": "GetItTaxed-local-models"})
             if response.status_code != 200 or len(response.content) > 4 * 1024**2:
-                raise LocalModelError("The official runtime release could not be checked. Import a verified ZIP instead.")
+                raise LocalModelError("The official runtime release could not be checked. Import a verified runtime archive instead.")
             release = response.json()
-        asset = _official_windows_asset(release, host)
+        asset = _official_runtime_asset(release, host)
         result = self._download_runtime(asset)
         with self.lock:
             self.state["runtime"].update(origin="official Ollama release", archive_url=asset["url"],
@@ -512,9 +598,11 @@ class LocalModelManager:
         executable = _safe_zip_path(runtime["executable"])
         if executable.as_posix() not in {item["path"] for item in runtime["files"]}:
             raise LocalModelError("The runtime executable is absent from its integrity receipt.")
-        architecture = _validate_windows_runtime(directory, executable.as_posix(), runtime["files"])
+        host = architecture_info()
+        architecture = _validate_native_runtime(directory, executable.as_posix(), runtime["files"], host, runtime.get("archive_sha256"))
         with self.lock:
             self.state["runtime"]["architecture"] = architecture["architecture"]
+            self.state["runtime"]["platform"] = architecture["platform"]
             self.state["runtime"]["architecture_validation"] = architecture
             self._save()
         parsed = self._validate_endpoint(self.state["endpoint"])
@@ -525,15 +613,20 @@ class LocalModelManager:
         environment = os.environ.copy()
         # Never pass cloud credentials or proxy settings to the managed inference child.
         for key in list(environment):
-            if any(word in key.upper() for word in ("TOKEN", "API_KEY", "SECRET", "PASSWORD", "PROXY")):
+            if any(word in key.upper() for word in ("TOKEN", "API_KEY", "SECRET", "PASSWORD", "PROXY")) or key in {"LD_PRELOAD", "DYLD_INSERT_LIBRARIES"}:
                 environment.pop(key, None)
         model_dir = self.directory / "models"
         model_dir.mkdir(exist_ok=True)
         environment.update(OLLAMA_HOST=parsed.netloc, OLLAMA_MODELS=str(model_dir), OLLAMA_NO_CLOUD="1",
                            OLLAMA_ORIGINS="", OLLAMA_DEBUG="0")
         self.runtime_log = (self.directory / "runtime.log").open("wb")
+        command = [str(directory / runtime["executable"]), "serve"]
+        if host.get("system") == "Darwin":
+            # A universal executable launched by a translated parent can inherit
+            # its architecture preference. Request the measured native slice.
+            command = ["/usr/bin/arch", "-arm64" if host["native_arch"] == "arm64" else "-x86_64", *command]
         try:
-            self.process = subprocess.Popen([str(directory / runtime["executable"]), "serve"], cwd=directory,
+            self.process = subprocess.Popen(command, cwd=directory,
                 env=environment, stdin=subprocess.DEVNULL, stdout=self.runtime_log, stderr=subprocess.STDOUT,
                 creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0, start_new_session=os.name != "nt")
         except OSError as exc:
@@ -742,6 +835,8 @@ class LocalModelManager:
         action = method.removeprefix("models.local.")
         if action == "status":
             return self.status()
+        if action == "recommendations":
+            return self.recommendations()
         if action == "cancel":
             with self.lock:
                 pending = bool(self.thread and self.thread.is_alive())

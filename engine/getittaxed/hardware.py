@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 import math
 import os
 import re
+import shutil
 import sys
 from pathlib import Path, PurePosixPath
 
@@ -230,6 +231,43 @@ def _windows_resources() -> dict:
     }
 
 
+def _macos_sysctl(name):
+    library = ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True)
+    library.sysctlbyname.argtypes = [ctypes.c_char_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_size_t), ctypes.c_void_p, ctypes.c_size_t]
+    library.sysctlbyname.restype = ctypes.c_int
+    size = ctypes.c_size_t()
+    key = name.encode("ascii")
+    if library.sysctlbyname(key, None, ctypes.byref(size), None, 0) != 0 or not 1 <= size.value <= 4096:
+        return None
+    buffer = ctypes.create_string_buffer(size.value)
+    if library.sysctlbyname(key, buffer, ctypes.byref(size), None, 0) != 0:
+        return None
+    return bytes(buffer.raw[:size.value])
+
+
+def _macos_resources() -> dict:
+    from .hardware_devices import bounded_command
+    raw = _macos_sysctl("hw.memsize")
+    total = int.from_bytes(raw, sys.byteorder) if raw is not None and len(raw) in {4, 8} else None
+    text, error = bounded_command(["/usr/bin/vm_stat"], timeout=3)
+    match = re.search(r"page size of (\d+) bytes", text or "")
+    page_size = int(match[1]) if match else None
+    counts = {match[1].strip(): int(match[2]) for match in re.finditer(r"^([^:\n]+):\s*(\d+)\.\s*$", text or "", re.MULTILINE)}
+    free = counts.get("Pages free")
+    available = free * page_size if free is not None and page_size else None
+    if total is not None and available is not None and available > total:
+        available = None
+    sources = (["macOS sysctl hw.memsize"] if total is not None else []) + (["macOS vm_stat free pages"] if available is not None else [])
+    warnings = ["macOS available memory uses currently free pages as a conservative lower bound; reclaimability of inactive or compressed pages is not assumed.",
+                "macOS per-process CPU and memory resource limits are not measured."]
+    if error or available is None:
+        warnings.append("Available physical memory remains unknown because macOS VM counters could not be read.")
+    return {"cpu": {}, "memory": {"total_bytes": total, "available_bytes": available,
+                                    "host_total_bytes": total, "host_available_bytes": available,
+                                    "limit_bytes": None, "available_basis": "free_pages_lower_bound" if available is not None else "unknown",
+                                    "sources": sources}, "warnings": warnings}
+
+
 def _measure_resources() -> dict:
     logical = _integer(os.cpu_count(), positive=True)
     cpu = {"logical_count": logical, "affinity_count": None, "quota_cores": None,
@@ -249,6 +287,8 @@ def _measure_resources() -> dict:
             observed = _linux_resources()
         elif os.name == "nt":
             observed = _windows_resources()
+        elif sys.platform == "darwin":
+            observed = _macos_resources()
         else:
             observed = {"cpu": {}, "memory": {}, "warnings": ["Physical memory measurement is unavailable on this operating system."]}
         cpu_sources = cpu["sources"] + observed["cpu"].get("sources", [])
@@ -261,6 +301,138 @@ def _measure_resources() -> dict:
     candidates = [cpu[key] for key in ("logical_count", "affinity_count", "quota_cores", "cpuset_count") if cpu[key] is not None]
     cpu["available_cores"] = min(candidates) if candidates else None
     return {"cpu": cpu, "memory": memory, "warnings": warnings}
+
+
+def _cpu_identity():
+    """Use returned OS values, not a model-name lookup table."""
+    if sys.platform.startswith("linux"):
+        text = _read(Path("/proc/cpuinfo")) or ""
+        name = re.search(r"^(?:model name|Hardware)\s*:\s*(.+)$", text, re.MULTILINE)
+        flags = re.search(r"^(?:flags|Features)\s*:\s*(.+)$", text, re.MULTILINE)
+        return {"name": name[1].strip() if name else None,
+                "instruction_features": flags[1].split() if flags else [], "identity_source": "Linux /proc/cpuinfo"}
+    if os.name == "nt":
+        try:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0") as key:
+                name = winreg.QueryValueEx(key, "ProcessorNameString")[0]
+            return {"name": name.strip() if isinstance(name, str) else None,
+                    "instruction_features": [], "identity_source": "Windows hardware registry"}
+        except OSError:
+            pass
+    elif sys.platform == "darwin":
+        try:
+            raw = _macos_sysctl("machdep.cpu.brand_string")
+            return {"name": raw.rstrip(b"\0").decode("utf-8", "strict") if raw else None,
+                    "instruction_features": [], "identity_source": "macOS sysctl machdep.cpu.brand_string"}
+        except (OSError, UnicodeError):
+            pass
+    return {"name": None, "instruction_features": [], "identity_source": "unknown"}
+
+
+def discover_hardware(storage_path=None):
+    """Read hardware and its observation limits without changing any setting."""
+    from .architecture import architecture_info
+    from .hardware_devices import discover_devices
+    observed = _measure_resources()
+    observed["cpu"].update(_cpu_identity())
+    path = Path(storage_path).expanduser().resolve() if storage_path is not None else Path.cwd()
+    while not path.exists() and path != path.parent:
+        path = path.parent
+    storage = {"status": "unknown", "path": str(path), "total_bytes": None, "used_bytes": None,
+               "available_bytes": None, "source": "shutil.disk_usage"}
+    try:
+        usage = shutil.disk_usage(path)
+        storage.update(status="observed", total_bytes=usage.total, used_bytes=usage.used, available_bytes=usage.free)
+    except OSError:
+        observed["warnings"].append("Available storage could not be measured for the selected data directory.")
+    gpu = discover_devices()
+    observed["warnings"].extend(gpu["warnings"])
+    acceleration = [{"backend": "CPU", "status": "processor_observed" if observed["cpu"].get("available_cores") else "unknown",
+                     "inference_verified": False, "source": "Operating-system CPU observations"}]
+    for device in gpu["devices"]:
+        acceleration.extend({**entry, "device_id": device["id"]} for entry in device.get("acceleration", []))
+    return {"version": 1, "measured_at": datetime.now(timezone.utc).isoformat(), "platform": architecture_info(),
+            **observed, "storage": storage, "gpu": gpu, "acceleration": acceleration,
+            "note": "Hardware observations and driver/API availability are not a benchmark or proof of model compatibility."}
+
+
+def recommend_local_models(models, hardware=None, *, running_models=None):
+    """Rank actual catalogue metadata by transparent resource-fit estimates.
+
+    This function never chooses/downloads a model or infers reasoning quality,
+    context requirements, GPU compatibility or capabilities from its name.
+    """
+    if not isinstance(models, list) or running_models is not None and not isinstance(running_models, list):
+        raise ValueError("Model recommendations require actual model metadata lists.")
+    observed = discover_hardware() if hardware is None else copy.deepcopy(hardware)
+    memory = observed.get("memory", {})
+    available = memory.get("available_bytes")
+    available = available if type(available) is int and available >= 0 else None
+    memory_headroom = max(0, available - GIB) if available is not None else None
+    devices = [item for item in observed.get("gpu", {}).get("devices", []) if item.get("software") is not True]
+    # Never add distinct-device or unified memory to system RAM. Multi-device
+    # offloading and runtime-specific sharding have not been established here.
+    gpu_headroom = [(item.get("id"), item.get("memory_available_bytes")) for item in devices
+                    if item.get("unified_memory") is not True and type(item.get("memory_available_bytes")) is int
+                    and item["memory_available_bytes"] >= 0]
+    candidates, issues, identities = [], [], set()
+    running = [item for item in running_models or [] if isinstance(item, dict)]
+    for index, item in enumerate(models):
+        if not isinstance(item, dict):
+            issues.append({"index": index, "reason": "Model metadata is not an object."})
+            continue
+        identity = item.get("name") or item.get("model") or item.get("id")
+        if not isinstance(identity, str) or not identity.strip():
+            issues.append({"index": index, "reason": "Model metadata has no usable identifier."})
+            continue
+        if identity in identities:
+            issues.append({"index": index, "reason": "The catalogue repeats a model identifier."})
+            continue
+        identities.add(identity)
+        size = item.get("size")
+        size = size if type(size) is int and size > 0 else None
+        estimate = (size * 5 + 3) // 4 + GIB // 2 if size is not None else None
+        loaded = [entry for entry in running if (item.get("digest") and entry.get("digest") == item["digest"])
+                  or not item.get("digest") and (entry.get("name") or entry.get("model")) == identity]
+        allocation = loaded[0] if len(loaded) == 1 else None
+        details = item.get("details") if isinstance(item.get("details"), dict) else {}
+        candidate = {"id": identity, "size_bytes": size, "estimated_memory_bytes": estimate,
+                     "estimate_basis": "catalogue size × 1.25 + 512 MiB; context/KV-cache demand remains unknown" if size is not None else "unknown model size",
+                     "details": {key: copy.deepcopy(details[key]) for key in ("format", "parameter_size", "quantization_level", "family") if key in details},
+                     "assessment": "unknown", "matching_gpu": None, "warnings": [],
+                     "compatibility": "not_established", "audit_quality": "not_tested"}
+        if allocation:
+            candidate["assessment"] = "already_loaded"
+            candidate["runtime_observation"] = {key: allocation.get(key) for key in ("size", "size_vram", "context_length", "expires_at")}
+            candidate["warnings"].append("The local server reports this model loaded; a different context or concurrent requests may require more memory.")
+        elif estimate is not None:
+            fit_gpu = [entry for entry in gpu_headroom if estimate <= max(0, entry[1] - GIB // 2)]
+            if fit_gpu:
+                candidate.update(assessment="estimated_gpu_fit", matching_gpu=max(fit_gpu, key=lambda entry: entry[1])[0])
+                candidate["warnings"].append("Measured VRAM can hold this size estimate; driver and model/runtime compatibility still require an actual inference test.")
+            elif memory_headroom is not None and estimate <= memory_headroom:
+                candidate["assessment"] = "estimated_ram_fit"
+            elif memory_headroom is not None:
+                candidate["assessment"] = "exceeds_observed_headroom"
+                candidate["warnings"].append("The estimate exceeds currently observed host memory headroom; unmeasured reclaimable memory or offloading is not assumed.")
+        else:
+            candidate["warnings"].append("No model size was returned; capacity cannot be inferred from its identifier or parameter-count label.")
+        if item.get("installed") is False:
+            free_disk = observed.get("storage", {}).get("available_bytes")
+            candidate["download_storage_fit"] = (size + GIB <= free_disk) if size is not None and type(free_disk) is int else None
+            if candidate["download_storage_fit"] is False:
+                candidate["warnings"].append("Observed free storage is below the model size plus a 1 GiB reserve.")
+        candidates.append(candidate)
+    order = {"already_loaded": 0, "estimated_gpu_fit": 1, "estimated_ram_fit": 2, "unknown": 3, "exceeds_observed_headroom": 4}
+    candidates.sort(key=lambda entry: (order[entry["assessment"]], entry["estimated_memory_bytes"] or math.inf, entry["id"]))
+    recommended = next((entry["id"] for entry in candidates if order[entry["assessment"]] < 3 and entry.get("download_storage_fit") is not False), None)
+    return {"version": 1, "measured_at": observed.get("measured_at"), "hardware": observed,
+            "recommended_model": recommended, "candidates": candidates, "complete": not issues, "issues": issues,
+            "assumptions": {"model_size_numerator": 5, "model_size_denominator": 4, "fixed_overhead_bytes": GIB // 2,
+                            "host_reserve_bytes": GIB, "gpu_reserve_bytes": GIB // 2},
+            "ranking_basis": "Observed loaded state, estimated single-device/host capacity, then lower memory demand. No model-name, reasoning-quality or universal compatibility ranking.",
+            "manual_override": True, "settings_changed": False}
 
 
 def recommend_workers(settings=None) -> dict:

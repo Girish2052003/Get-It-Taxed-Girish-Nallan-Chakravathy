@@ -11,6 +11,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from engine.tests.update_fixtures import write_payload
 
 
 REPOSITORY = Path(__file__).resolve().parents[2]
@@ -194,6 +195,44 @@ class WindowsRuntimePackagingTests(unittest.TestCase):
         native = {"native_arch": "arm64", "process_arch": "arm64", "emulated": False}
         self.assertEqual(RUNTIME.require_execution(native, "arm64", True), "native")
 
+    def test_arm_clr_execution_of_x64_managed_launcher_is_separate_from_payload(self):
+        image = bytearray(pe_fixture(0x8664))
+        struct.pack_into("<II", image, 264 + 14 * 8, 0x1500, 72)
+        struct.pack_into("<I", image, 1792, 72)
+        struct.pack_into("<I", image, 1792 + 16, 1)
+        parsed = RUNTIME.pe_image(image)
+        self.assertTrue(parsed["managed_il"])
+        self.assertFalse(parsed["portable_il"])
+        observed = {"native_arch": "arm64", "process_arch": "arm64", "emulated": False,
+                    "source": "IsWow64Process2", "runtime_major": 4, "launcher_pe_arch": "x64",
+                    "launcher_managed_il": True, "launcher_execution_mode": "native_arm64_managed_bootstrap"}
+        self.assertEqual(RUNTIME.require_launcher_execution(observed, "x64", parsed, True), "native_arm64_managed_bootstrap")
+        # An ARM64 bootstrap does not establish x64 native application execution.
+        with self.assertRaisesRegex(ValueError, "without emulation"):
+            RUNTIME.require_launcher_execution(observed, "x64", parsed, False)
+        with self.assertRaisesRegex(ValueError, "without emulation"):
+            RUNTIME.require_execution(observed, "x64", True)
+        self.assertEqual(RUNTIME.require_execution({"native_arch": "arm64", "process_arch": "x64", "emulated": True}, "x64", True), "emulated_compatibility")
+        for field, value in (("source", "filename"), ("runtime_major", 10), ("emulated", True), ("process_arch", "x86")):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                RUNTIME.require_launcher_execution({**observed, field: value}, "x64", parsed, True)
+        with self.assertRaisesRegex(ValueError, "managed-IL"):
+            RUNTIME.require_launcher_execution(observed, "x64", {**parsed, "managed_il": False}, True)
+        with self.assertRaisesRegex(ValueError, "deployed launcher PE"):
+            RUNTIME.require_launcher_execution(observed, "arm64", parsed, True)
+        with self.assertRaisesRegex(ValueError, "execution-mode"):
+            RUNTIME.require_launcher_execution({**observed, "launcher_execution_mode": "native"}, "x64", parsed, True)
+
+    def test_launcher_mode_still_requires_matching_native_and_deployed_identity(self):
+        for architecture in ("x64", "arm64"):
+            with self.subTest(architecture=architecture):
+                image = RUNTIME.pe_image(pe_fixture(RUNTIME.MACHINES[architecture]))
+                observed = {"native_arch": architecture, "process_arch": architecture, "emulated": False,
+                    "launcher_pe_arch": architecture, "launcher_managed_il": False, "launcher_execution_mode": "native"}
+                self.assertEqual(RUNTIME.require_launcher_execution(observed, architecture, image), "native")
+                with self.assertRaisesRegex(ValueError, "deployed launcher PE"):
+                    RUNTIME.require_launcher_execution({**observed, "launcher_pe_arch": "x86"}, architecture, image)
+
     def test_portable_dotnet_libraries_do_not_disguise_anycpu_launcher(self):
         self.population()
         portable = bytearray(pe_fixture(0x14C))
@@ -208,6 +247,7 @@ class WindowsRuntimePackagingTests(unittest.TestCase):
             RUNTIME.verify_binary_population(self.root, "arm64")
 
     def test_manifest_binds_architecture_marker_and_legacy_default(self):
+        write_payload(self.root, "win-arm64")
         marker = self.write("app/engine/getittaxed/release-platform.txt", b"win-arm64\n")
         command = [sys.executable, str(REPOSITORY / "scripts/package_manifest.py"), str(self.root), "--version", "0.3.0"]
         mismatch = subprocess.run(command, capture_output=True, text=True, timeout=30)
@@ -219,6 +259,10 @@ class WindowsRuntimePackagingTests(unittest.TestCase):
         self.assertEqual(manifest["min_engine_version"], "0.3.0")
         self.assertEqual(manifest["files"]["app/engine/getittaxed/release-platform.txt"], hashlib.sha256(marker.read_bytes()).hexdigest())
         marker.write_bytes(b"win-x64\n")
+        relabeled = subprocess.run(command, capture_output=True, timeout=30)
+        self.assertNotEqual(relabeled.returncode, 0, "A changed marker cannot relabel native ARM64 application bytes")
+        self.assertEqual(json.loads((self.root / "manifest.json").read_text())["platform"], "win-arm64")
+        write_payload(self.root, "win-x64")
         subprocess.run(command, capture_output=True, check=True, timeout=30)
         manifest = json.loads((self.root / "manifest.json").read_text())
         self.assertEqual((manifest["platform"], manifest["min_engine_version"]), ("win-x64", "0.1.0"))

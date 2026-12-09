@@ -1,10 +1,12 @@
 """Arbitrary synchronous JSON API mapping, tested against a real loopback server."""
 import copy
 import json
+import os
 import tempfile
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest.mock import patch
 
 from getittaxed.config import DEFAULTS, ConfigurationError, SettingsStore
 from getittaxed.providers import ProviderError, ProviderGateway
@@ -65,6 +67,7 @@ class DeclarativeProviderTests(unittest.TestCase):
                     ProviderGateway(DEFAULTS).test(profile)
         self.assertEqual(self.observed, [])
 
+    @patch.dict(os.environ, {"GETITTAXED_DEVELOPMENT_CREDENTIALS": "memory"})
     def test_settings_validate_adapter_and_keep_key_out_of_saved_json(self):
         with tempfile.TemporaryDirectory() as directory:
             store = SettingsStore(directory)
@@ -76,6 +79,7 @@ class DeclarativeProviderTests(unittest.TestCase):
             with self.assertRaises(ConfigurationError):
                 store.save(invalid)
 
+    @patch.dict(os.environ, {"GETITTAXED_DEVELOPMENT_CREDENTIALS": "memory"})
     def test_validate_only_does_not_change_saved_settings_or_credentials(self):
         with tempfile.TemporaryDirectory() as directory:
             store = SettingsStore(directory)

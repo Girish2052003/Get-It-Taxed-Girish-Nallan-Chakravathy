@@ -19,7 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
-from engine.tests.update_fixtures import pe_header
+from engine.tests.update_fixtures import pe_header, elf_header, macho_header
 from getittaxed.architecture import architecture_info, pe_architecture
 from getittaxed.config import DEFAULTS, SettingsStore
 from getittaxed.local_models import LocalModelError, LocalModelManager, _official_windows_asset, _validate_windows_runtime
@@ -27,6 +27,10 @@ from getittaxed.local_models import LocalModelError, LocalModelManager, _officia
 
 class LocalModelTests(unittest.TestCase):
     def setUp(self):
+        if os.name != "nt":
+            credentials = patch.dict(os.environ, {"GETITTAXED_DEVELOPMENT_CREDENTIALS": "memory"})
+            credentials.start()
+            self.addCleanup(credentials.stop)
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
@@ -36,7 +40,8 @@ class LocalModelTests(unittest.TestCase):
 
     def archive(self, name="runtime.zip", entries=None):
         path = self.root / name
-        default = {"ollama.exe": pe_header(architecture_info()["native_arch"])} if os.name == "nt" else {"ollama": b"runtime"}
+        native = architecture_info()["native_arch"]
+        default = {"ollama.exe": pe_header(native)} if os.name == "nt" else {"ollama": (macho_header if sys.platform == "darwin" else elf_header)(native)}
         with zipfile.ZipFile(path, "w") as archive:
             for key, value in (default if entries is None else entries).items():
                 archive.writestr(key, value)
@@ -69,7 +74,8 @@ class LocalModelTests(unittest.TestCase):
                 if self.path == "/api/tags" and state.get("tags_delay"):
                     time.sleep(state["tags_delay"])
                 try:
-                    self.reply({"version": "fixture"} if self.path == "/api/version" else {"models": state["models"]})
+                    self.reply({"version": "fixture"} if self.path == "/api/version" else
+                               {"models": state.get("running", [])} if self.path == "/api/ps" else {"models": state["models"]})
                 except (BrokenPipeError, ConnectionResetError):
                     pass
             def do_HEAD(self):
@@ -103,6 +109,28 @@ class LocalModelTests(unittest.TestCase):
         self.addCleanup(server.shutdown)
         self.manager.configure_endpoint(f"http://127.0.0.1:{server.server_port}")
         return state
+
+    def test_recommendations_read_actual_local_catalogue_and_loaded_metadata_without_mutation(self):
+        state = self.server()
+        state["models"] = [{"name": "user-selected-one:custom", "size": 1024**3, "digest": "sha256:one"},
+                           {"name": "different-choice:custom", "size": 2 * 1024**3, "digest": "sha256:two"},
+                           {"name": "future-unmeasured:custom"}]
+        state["running"] = [{"name": "different-choice:custom", "digest": "sha256:two",
+                             "size": 3 * 1024**3, "size_vram": 0, "context_length": 2048}]
+        hardware = {"memory": {"available_bytes": 8 * 1024**3}, "gpu": {"status": "unknown", "devices": []}}
+        settings_before = self.store.get()
+        registry_before = self.manager.status(probe=False)
+        with patch("getittaxed.hardware.discover_hardware", return_value=hardware):
+            result = self.manager.dispatch("models.local.recommendations", {})
+        self.assertEqual(result["recommended_model"], "different-choice:custom")
+        self.assertEqual(result["candidates"][0]["runtime_observation"]["context_length"], 2048)
+        self.assertEqual(result["candidates"][-1]["assessment"], "unknown")
+        self.assertTrue(result["manual_override"])
+        self.assertFalse(result["settings_changed"])
+        self.assertTrue(result["complete"])
+        self.assertEqual(self.store.get(), settings_before)
+        self.assertEqual(self.manager.status(probe=False), registry_before)
+        self.assertEqual([(method, path) for method, path, _ in state["requests"]], [("GET", "/api/tags"), ("GET", "/api/ps")])
 
     def test_import_runtime_checks_hash_before_persisting_and_preserves_previous(self):
         archive = self.archive()
@@ -386,7 +414,25 @@ class RuntimeFixture {
             self.assertEqual(pe_architecture(binary), native)
             archive = self.archive(entries={"ollama.exe": binary.read_bytes()})
         else:
-            archive = self.archive(entries={"ollama": script.encode()})
+            compiler = shutil.which("cc")
+            if compiler is None:
+                if os.environ.get("GITHUB_ACTIONS") == "true":
+                    self.fail("Native CI requires the C process-fixture compiler.")
+                self.skipTest("The native C fixture compiler is unavailable on this development machine.")
+            # A real native launcher preserves the strict ELF/Mach-O admission
+            # check, then executes this explicitly synthetic HTTP fixture.
+            source = self.root / "RuntimeFixture.c"
+            source.write_text('#include <unistd.h>\n#include <string.h>\n#include <stdio.h>\n'
+                              'int main(int argc,char **argv){char path[8192];char *slash=strrchr(argv[0],\'/\');'
+                              'if(!slash)return 2;snprintf(path,sizeof(path),"%.*s/fixture.py",(int)(slash-argv[0]),argv[0]);'
+                              'execl(' + json.dumps(sys.executable) + ',' + json.dumps(sys.executable) + ',"-u",path,(char*)0);return 3;}\n')
+            binary = self.root / "ollama"
+            arguments = [compiler, str(source), "-o", str(binary)]
+            if sys.platform == "darwin":
+                arguments += ["-arch", "arm64" if architecture_info()["native_arch"] == "arm64" else "x86_64"]
+            built = subprocess.run(arguments, capture_output=True, text=True, timeout=30)
+            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+            archive = self.archive(entries={"ollama": binary.read_bytes(), "fixture.py": script.encode()})
         self.assertEqual(self.run_job("runtime.import", {"path": str(archive)})["state"], "completed")
         with socket.socket() as available:
             available.bind(("127.0.0.1", 0))

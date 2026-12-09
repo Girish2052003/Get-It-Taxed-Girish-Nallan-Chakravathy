@@ -1,0 +1,108 @@
+{
+  "actual_gguf_blob_sha256": "9465e63a22add5354d9bb4b99e90117043c7124007664907259bd16d043bb031",
+  "actual_model_manifest_digest": "2b7d01191d056b25e4fd6e06a8c027b875c1562d7b33defa2aeb59fe496618d0",
+  "authored_audit_plan_used": false,
+  "available_memory_before_inference_bytes": 3943313408,
+  "checks": [
+    {
+      "action": "Imported the derived verified CPU runtime through LocalModelManager",
+      "files": 45
+    },
+    {
+      "action": "Started the actual isolated vendor server over loopback",
+      "server_version": "0.40.21"
+    },
+    {
+      "action": "Imported real GGUF via blob/create APIs and listed its installed identity",
+      "blob_bytes": 639446688,
+      "model": "getittaxed-vendor-validation:qwen3-0.6b"
+    },
+    {
+      "action": "Selected the real installed model for all test roles and discovered it through the provider adapter"
+    },
+    {
+      "action": "One actual structured JSON connectivity request passed",
+      "inference_requests": 1
+    },
+    {
+      "action": "Unselected the test-only model profile and roles"
+    },
+    {
+      "action": "Deleted the model through the actual vendor API",
+      "gguf_blob_present": false,
+      "remaining_models": 0
+    },
+    {
+      "action": "Stopped the owned server and verified its loopback port closed"
+    }
+  ],
+  "connection_result": {
+    "message": "Connection and JSON response verified. Audit reasoning quality still requires validation.",
+    "model": "getittaxed-vendor-validation:qwen3-0.6b",
+    "ok": true,
+    "protocol": "ollama"
+  },
+  "customer_data_used": false,
+  "derived_runtime_archive": {
+    "bytes": 112074325,
+    "is_official_published_zip": false,
+    "provenance": "CPU files unchanged from full publisher-hash-verified official archive; safe links materialized and executable intent explicitly retained in this test-only ZIP.",
+    "retained_files": 45,
+    "sha256": "64109ba2742c124ce634c64bf7d5168b3bb4994936efb1f60dbb43e1c88349ff"
+  },
+  "downloaded_verified_test_fixtures_retained": true,
+  "elapsed_seconds": 5.31,
+  "financial_acceptance": false,
+  "finished_at": "2026-12-09T02:21:11.128560+00:00",
+  "gguf_blob_present_after_vendor_delete": false,
+  "inference_requests": 1,
+  "kind": "Actual official Linux CPU runtime and GGUF management/API integration",
+  "managed_test_data_removed": true,
+  "manager_source_sha256": "989d5b34be891041adb390f9e2bf81cb7b515ee954688ea3ac17ae9488c1ad45",
+  "native_runner_processes": [
+    {
+      "emulated": false,
+      "executable_sha256": "233365c647e462fa783d479565ce0e08c81654503b8024cb607f51b696ea9a81",
+      "native_arch": "x64",
+      "path": "lib/ollama/llama-server",
+      "process_arch": "x64",
+      "source": "/proc/PID/exe actual ELF, inode and SHA-256"
+    }
+  ],
+  "native_server_process": {
+    "emulated": false,
+    "executable_sha256": "0b879e7ffffde8e814fd588c0699a3f0eca4bbc5d7dc86f8c80026c70e79997f",
+    "native_arch": "x64",
+    "process_arch": "x64",
+    "source": "/proc/PID/exe actual ELF, inode and SHA-256"
+  },
+  "native_windows_acceptance": false,
+  "owned_server_exited": true,
+  "passed": true,
+  "platform": "Linux x86_64",
+  "product_defaults_changed": false,
+  "provider_budget": {
+    "calls": 1,
+    "reserved_tokens": 373,
+    "token_accounting": "conservative UTF-8 bytes plus maximum output tokens"
+  },
+  "schema": 1,
+  "started_at": "2026-12-09T02:21:05.818375+00:00",
+  "upstream_model": {
+    "bytes": 639446688,
+    "file": "Qwen3-0.6B-Q8_0.gguf",
+    "metadata_source": "https://huggingface.co/api/models/Qwen/Qwen3-0.6B-GGUF/tree/23749fefcc72300e3a2ad315e1317431b06b590a?recursive=true&expand=false",
+    "repository": "Qwen/Qwen3-0.6B-GGUF",
+    "revision": "23749fefcc72300e3a2ad315e1317431b06b590a",
+    "sha256": "9465e63a22add5354d9bb4b99e90117043c7124007664907259bd16d043bb031",
+    "url": "https://huggingface.co/Qwen/Qwen3-0.6B-GGUF/resolve/23749fefcc72300e3a2ad315e1317431b06b590a/Qwen3-0.6B-Q8_0.gguf"
+  },
+  "upstream_runtime": {
+    "bytes": 1678084821,
+    "metadata_source": "https://api.github.com/repos/ollama/ollama/releases/tags/v0.40.21",
+    "name": "ollama-linux-amd64.tar.zst",
+    "sha256": "cd138f8e33433ad7d5c227859e7dc04f6333e69fb1ad1729da5d972602064d7b",
+    "tag": "v0.40.21",
+    "url": "https://github.com/ollama/ollama/releases/download/v0.40.21/ollama-linux-amd64.tar.zst"
+  }
+}

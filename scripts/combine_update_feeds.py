@@ -20,11 +20,24 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 from getittaxed.architecture import PLATFORM_MARKER
 from getittaxed.config import atomic_json
-from getittaxed.updates import REQUIRED_RELEASE_FILES, _safe_member, canonical, verify_signature, version_tuple
+from getittaxed.updates import _safe_member, canonical, executable_files, required_release_files, verify_signature, version_tuple
 
 
-PLATFORMS = {"win-x64": "x64", "win-arm64": "arm64"}
+PLATFORMS = {"win-x64": "x64", "win-arm64": "arm64", "linux-x64": "linux-x64",
+             "linux-arm64": "linux-arm64", "osx-x64": "osx-x64", "osx-arm64": "osx-arm64"}
 LEGACY_FIELDS = ("version", "sha256", "download_url", "release_notes")
+
+
+def update_asset(version, platform):
+    if platform == "win-x64":
+        return f"GetItTaxed-{version}.gitu"
+    system, architecture = platform.split("-")
+    return f"GetItTaxed-{version}-" + {"win": "Windows", "linux": "Linux", "osx": "macOS"}[system] + f"-{architecture}.gitu"
+
+
+def portable_asset(version, platform):
+    system, architecture = platform.split("-")
+    return f"GetItTaxed-{version}-" + {"win": "Windows", "linux": "Linux", "osx": "macOS"}[system] + f"-{architecture}.zip"
 
 
 def read_json(path, limit=1024 * 1024):
@@ -68,22 +81,23 @@ def authenticated_platforms(metadata, public_key):
         if not isinstance(release["download_url"], str):
             raise ValueError("A platform release requires its final public HTTPS URL.")
         url = urlsplit(release["download_url"])
-        asset = f"GetItTaxed-{version}" + ("-Windows-arm64" if platform == "win-arm64" else "") + ".gitu"
+        asset = update_asset(version, platform)
         if url.scheme != "https" or not url.netloc or url.username or url.password or url.fragment or not url.path.endswith("/" + asset):
             raise ValueError("A platform release URL must identify its exact final HTTPS update asset.")
         files = manifest.get("files")
-        if not isinstance(files, dict) or not (REQUIRED_RELEASE_FILES | {"app/" + PLATFORM_MARKER}) <= files.keys():
+        if not isinstance(files, dict) or not (required_release_files(platform) | {"app/" + PLATFORM_MARKER}) <= files.keys():
             raise ValueError("The signed platform manifest is missing required application components.")
-        if "app/installed-release.json" in files or manifest.get("launcher_protocol", 1) != 1:
+        if {"app/installed-release.json", "app/installed-release.signature"} & files.keys() or manifest.get("launcher_protocol", 1) != 1:
             raise ValueError("The platform manifest has an unsupported launcher or local receipt.")
+        executable_files(manifest)
         for name, digest in files.items():
             _safe_member(name)
             if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
                 raise ValueError("The signed platform manifest contains an invalid application hash.")
         if version_tuple(manifest.get("min_engine_version", "0.1.0")) > version_tuple(version):
             raise ValueError("A platform manifest requires an engine newer than its own release.")
-        if platform == "win-arm64" and version_tuple(manifest.get("min_engine_version", "0.1.0")) < (0, 3, 0):
-            raise ValueError("ARM64 metadata must require an architecture-aware engine release.")
+        if platform != "win-x64" and version_tuple(manifest.get("min_engine_version", "0.1.0")) < (0, 3, 0):
+            raise ValueError("Native platform metadata must require an architecture-aware engine release.")
         envelopes[platform] = envelope
     return version, envelopes
 
@@ -134,7 +148,7 @@ def combine(metadata, public_key, key_file, output=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("metadata", type=Path, help="Version directory containing x64/ and arm64/ metadata")
+    parser.add_argument("metadata", type=Path, help="Version directory containing the six native platform metadata directories")
     parser.add_argument("--public-key", type=Path, required=True)
     parser.add_argument("--key-file", type=Path)
     parser.add_argument("--output", type=Path, help="Combined root feed.json by default")

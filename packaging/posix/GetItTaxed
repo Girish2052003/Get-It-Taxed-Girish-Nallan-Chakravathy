@@ -1,0 +1,17 @@
+#!/bin/sh
+# This startup component and its private runtime live outside updateable app/.
+set -eu
+launch_script=$0
+link_count=0
+while [ -L "$launch_script" ]; do
+    link_count=$((link_count + 1))
+    [ "$link_count" -le 40 ] || { echo 'Get It Taxed launcher has a symbolic-link cycle.' >&2; exit 2; }
+    link_directory=$(CDPATH= cd -- "$(dirname -- "$launch_script")" && pwd -P)
+    link_target=$(readlink -- "$launch_script")
+    case "$link_target" in
+        /*) launch_script=$link_target ;;
+        *) launch_script=$link_directory/$link_target ;;
+    esac
+done
+launch_root=$(CDPATH= cd -- "$(dirname -- "$launch_script")" && pwd -P)
+exec "$launch_root/bootstrap/runtime/bin/python3.12" -I -B "$launch_root/bootstrap/launcher.py" "$@"

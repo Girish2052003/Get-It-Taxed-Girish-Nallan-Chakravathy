@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <RuntimeIdentifiers>linux-x64;linux-arm64;osx-x64;osx-arm64;win-x64;win-arm64</RuntimeIdentifiers>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>GetItTaxed.Desktop</AssemblyName>
+    <RootNamespace>GetItTaxed.Desktop</RootNamespace>
+    <AssemblyTitle>Get It Taxed</AssemblyTitle>
+    <Product>Get It Taxed</Product>
+    <Version>0.3.0</Version>
+    <Description>Native cross-platform audit workspace for Get It Taxed</Description>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="12.2.0" />
+    <PackageReference Include="Avalonia.Desktop" Version="12.2.0" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.0" />
+    <PackageReference Include="Avalonia.Fonts.Inter" Version="12.2.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../GetItTaxed.Desktop/EngineClient.cs" Link="Shared/EngineClient.cs" />
+    <Compile Include="../GetItTaxed.Desktop/JsonFields.cs" Link="Shared/JsonFields.cs" />
+    <Compile Include="../GetItTaxed.Desktop/DesktopArchitecture.cs" Link="Shared/DesktopArchitecture.cs" />
+    <InternalsVisibleTo Include="GetItTaxed.CrossPlatform.Tests" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,210 @@
+using Avalonia.Controls;
+using Avalonia.Threading;
+using System.Text.Json.Nodes;
+
+namespace GetItTaxed.Desktop;
+
+public sealed partial class MainWindow
+{
+    private readonly TextBox templatePath = Input(), sourcePath = Input(), outputPath = Input(), planPath = Input();
+    private readonly TextBlock auditStatus = Hint("Choose the current master and SOURCE folder to begin.");
+    private readonly TextBox auditActivity = Readout(), historyDetails = Readout();
+    private readonly ListBox historyList = new() { MinHeight = 130, MaxHeight = 300 };
+    private readonly ListBox reportList = new() { MinHeight = 65, MaxHeight = 180 };
+    private readonly TextBlock historySummary = Hint("");
+    private readonly TextBox baselinePath = Input(), baselineCompany = Input(), baselineBranch = Input(), baselineStart = Input(), baselineEnd = Input();
+    private readonly CheckBox baselineConfirmed = Check("This workbook is independently accepted for the company, branch and period entered here.");
+    private readonly TextBlock baselineResult = Hint("");
+    private JsonObject activeRun = new(), selectedRun = new();
+    private string? baselineReceipt;
+    private long historyRevision;
+    private bool refreshingHistory;
+    private bool changingRun;
+    private long activeGeneration, activeRequestRevision;
+    private Func<Task>? beforeApplyProbeSnapshot;
+    private sealed record HistoryItem(string Id, string Description) { public override string ToString() => Description; }
+    private sealed record ReportItem(string Path) { public override string ToString() => System.IO.Path.GetFileName(Path); }
+
+    private void BuildAuditPage()
+    {
+        var page = Page("Audit", "Start an audit", "The current master defines the work. The private engine snapshots your inputs, verifies deterministic calculations and keeps unresolved requirements visible.");
+        var input = Section(page, "Current audit inputs");
+        FileField(input, "Master template", templatePath, false, "*.xlsx", "*.xlsm", "*.xltx");
+        FileField(input, "SOURCE folder, including nested folders", sourcePath, true);
+        FileField(input, "Output folder", outputPath, true);
+        var advanced = new StackPanel { Spacing = 8 };
+        FileField(advanced, "Optional reviewed declarative plan", planPath, false, "*.json");
+        input.Children.Add(new Expander { Header = "Optional reviewed plan", Content = advanced });
+        var buttons = Row(input);
+        Action(buttons, "Start audit", () => StartRunAsync("audit.start"), () => Idle && !localJobRunning);
+        Action(buttons, "Run offline demonstration", () => StartRunAsync("demo.start"), () => Idle);
+        Action(buttons, "Test configured models", () => StartRunAsync("models.acceptance.start"), () => Idle);
+        input.Children.Add(Hint("The demonstration uses authored synthetic tasks. Test configured models asks your selected models to interpret a synthetic audit; its measured outcome is separate from a live audit of your own files."));
+        var progress = Section(page, "Execution and verification");
+        progress.Children.Add(auditStatus);
+        var operations = Row(progress);
+        Action(operations, "Cancel audit", () => ChangeRunAsync("audit.cancel", activeRun.Text("run_id")), () => ready && IsActiveRun(activeRun.Text("status")));
+        Action(operations, "Resume retained work", () => ChangeRunAsync("audit.resume", activeRun.Text("run_id")), () => ready && CanResume(activeRun.Text("status")));
+        Action(operations, "Refresh", RefreshActiveAsync);
+        Action(operations, "Change active models", () => NavigateAsync("Providers"));
+        Action(operations, "Open output folder", () => { OpenLocal(activeRun.Text("output_dir")); return Task.CompletedTask; }, () => ready && Directory.Exists(activeRun.Text("output_dir")));
+        progress.Children.Add(auditActivity);
+        refreshers["Audit"] = RefreshActiveAsync;
+    }
+
+    private async Task StartRunAsync(string method)
+    {
+        if (changingRun) throw new InvalidOperationException("An audit start or state change is already in progress.");
+        changingRun = true; long generation = ++activeGeneration; activeRequestRevision++; var client = engine;
+        RefreshActions();
+        try
+        {
+        var input = new JsonObject();
+        if (method == "audit.start")
+        {
+            input["template_path"] = RequireFile(templatePath, "master template");
+            if (!Directory.Exists(Text(sourcePath))) throw new InvalidOperationException("Choose an existing SOURCE folder.");
+            if (Text(outputPath).Length == 0) throw new InvalidOperationException("Choose an output folder.");
+            input["source_path"] = Path.GetFullPath(Text(sourcePath)); input["output_dir"] = Path.GetFullPath(Text(outputPath));
+            if (Text(planPath).Length > 0) input["plan_path"] = RequireFile(planPath, "reviewed plan");
+        }
+        var result = await RequestAsync(method, input);
+        if (generation != activeGeneration || !ReferenceEquals(engine, client)) return;
+        string id = result.Text("run_id");
+        if (id.Length == 0) throw new InvalidOperationException("The engine did not return an audit identifier.");
+        activeRequestRevision++; activeRun = new JsonObject { ["run_id"] = id, ["status"] = "queued" };
+        auditActivity.Text = ""; RenderAudit(); await RefreshActiveAsync(); await RefreshHistoryAsync();
+        }
+        finally { changingRun = false; RefreshActions(); }
+    }
+
+    private async Task ChangeRunAsync(string method, string id)
+    {
+        if (id.Length == 0) throw new InvalidOperationException("Choose an audit first.");
+        if (changingRun) throw new InvalidOperationException("An audit start or state change is already in progress.");
+        changingRun = true; long generation = ++activeGeneration; activeRequestRevision++; var client = engine;
+        RefreshActions();
+        try
+        {
+        await RequestAsync(method, new JsonObject { ["run_id"] = id });
+        if (generation != activeGeneration || !ReferenceEquals(engine, client)) return;
+        activeRequestRevision++; activeRun = new JsonObject { ["run_id"] = id, ["status"] = method == "audit.resume" ? "queued" : "cancelling" };
+        await RefreshActiveAsync(); await RefreshHistoryAsync();
+        }
+        finally { changingRun = false; RefreshActions(); }
+    }
+    private async Task RefreshActiveAsync()
+    {
+        string id = activeRun.Text("run_id"); if (id.Length == 0) return;
+        long generation = activeGeneration, revision = ++activeRequestRevision; var client = engine;
+        var snapshot = await RequestAsync("audit.status", new JsonObject { ["run_id"] = id });
+        if (probe && beforeApplyProbeSnapshot is { } observer) await observer();
+        if (generation != activeGeneration || revision != activeRequestRevision || activeRun.Text("run_id") != id || !ReferenceEquals(client, engine)) return;
+        activeRun = snapshot;
+        activeRun["run_id"] ??= id; RenderAudit();
+    }
+    private void ApplyEvent(EngineEvent signal)
+    {
+        if (signal.RunId is not null && signal.RunId == activeRun.Text("run_id"))
+        {
+            string message = signal.Data.Text("message", signal.Data.Text("reason"));
+            if (message.Length > 0)
+            {
+                var lines = ((auditActivity.Text ?? "") + Environment.NewLine + message).Split(Environment.NewLine);
+                auditActivity.Text = string.Join(Environment.NewLine, lines.TakeLast(150));
+            }
+            if (signal.Name is "run.completed" or "run.failed" or "run.cancelled" or "run.waiting")
+                Dispatcher.UIThread.Post(async () => await RunUiAsync(async () => { await RefreshActiveAsync(); await RefreshHistoryAsync(); }));
+            else if (signal.Name == "progress") auditStatus.Text = message;
+        }
+    }
+    private static string Summary(JsonObject record)
+    {
+        var summary = record["summary"];
+        return $"{JsonFields.Label(record.Text("status", "unknown"))} · {summary.NumberText("verified_cells", "—")} verified cells · " +
+            $"{summary.NumberText("unresolved_cells", "—")} unresolved · {summary.NumberText("branches", "—")} branches · {summary.NumberText("repairs", "—")} repairs";
+    }
+    private void RenderAudit()
+    {
+        auditStatus.Text = Summary(activeRun) + Environment.NewLine + activeRun["progress"].Text("message", activeRun.Text("message"));
+        RefreshActions();
+    }
+
+    private void BuildHistoryPage()
+    {
+        var page = Page("History", "Audit history and accepted baselines", "Inspect retained outcomes and evidence. Resuming continues the same logical work and remaining repair budgets.");
+        var list = Section(page, "Saved audits"); Action(Row(list), "Refresh history", RefreshHistoryAsync); list.Children.Add(historyList);
+        historyList.SelectionChanged += async (_, _) =>
+        {
+            if (!refreshingHistory && ready && historyList.SelectedItem is HistoryItem row)
+                await RunUiAsync(() => LoadHistoryAsync(row.Id));
+        };
+        var details = Section(page, "Selected audit"); details.Children.Add(historySummary); details.Children.Add(reportList);
+        var buttons = Row(details);
+        Action(buttons, "Open selected report", () => { OpenLocal(SelectedReport()); return Task.CompletedTask; }, () => ready && reportList.SelectedItem is ReportItem);
+        Action(buttons, "Open audit folder", () => { OpenLocal(selectedRun.Text("output_dir")); return Task.CompletedTask; }, () => ready && Directory.Exists(selectedRun.Text("output_dir")));
+        Action(buttons, "Resume this audit", () => ChangeRunAsync("audit.resume", selectedRun.Text("run_id")), () => Idle && CanResume(selectedRun.Text("status")));
+        Action(buttons, "Cancel this audit", () => ChangeRunAsync("audit.cancel", selectedRun.Text("run_id")), () => ready && IsActiveRun(selectedRun.Text("status")));
+        Action(buttons, "Export diagnostics…", ExportDiagnosticsAsync);
+        details.Children.Add(new Expander { Header = "Issues, saved evidence and run details", Content = historyDetails });
+        reportList.SelectionChanged += (_, _) => RefreshActions();
+        var baseline = Section(page, "Compare an independently accepted report", "Select a generated report above. The baseline must cover the same company, branch and period. A saved comparison receipt does not change the audit's own verification status.");
+        FileField(baseline, "Accepted workbook", baselinePath, false, "*.xlsx", "*.xlsm", "*.xltx");
+        Field(baseline, "Company", baselineCompany); Field(baseline, "Branch (blank for all)", baselineBranch);
+        Field(baseline, "Period start (YYYY-MM-DD)", baselineStart); Field(baseline, "Period end (YYYY-MM-DD)", baselineEnd);
+        baseline.Children.Add(baselineConfirmed);
+        var compare = Row(baseline);
+        Action(compare, "Compare every cell", CompareBaselineAsync, () => Idle && reportList.SelectedItem is ReportItem);
+        Action(compare, "Open comparison receipt", () => { OpenLocal(baselineReceipt!); return Task.CompletedTask; }, () => baselineReceipt is not null && File.Exists(baselineReceipt));
+        baseline.Children.Add(baselineResult); refreshers["History"] = RefreshHistoryAsync;
+    }
+    private string SelectedReport() => (reportList.SelectedItem as ReportItem)?.Path ?? throw new InvalidOperationException("Select a generated report first.");
+    private async Task RefreshHistoryAsync()
+    {
+        if (refreshingHistory) return;
+        refreshingHistory = true;
+        try
+        {
+            string? selected = (historyList.SelectedItem as HistoryItem)?.Id;
+            var response = await RequestAsync("history.list");
+            var runs = response["runs"].Entries().OfType<JsonObject>().ToArray();
+            var rows = runs.Select(run => new HistoryItem(run.Text("run_id"),
+                $"{run.Text("created_at")} · {JsonFields.Label(run.Text("status"))} · " +
+                (run.Flag("model_acceptance") ? "Configured-model sample" : run.Flag("demonstration") ? "Offline demonstration" : Path.GetFileName(run.Text("template_path"))))).ToArray();
+            historyList.ItemsSource = rows; historyList.SelectedItem = rows.FirstOrDefault(row => row.Id == selected);
+            if (activeRun.Text("run_id").Length == 0 && runs.FirstOrDefault(run => IsActiveRun(run.Text("status"))) is JsonObject active)
+            { activeRun = (JsonObject)active.DeepClone(); RenderAudit(); }
+        }
+        finally { refreshingHistory = false; }
+    }
+    private async Task LoadHistoryAsync(string id)
+    {
+        long revision = ++historyRevision;
+        var record = await RequestAsync("run.details", new JsonObject { ["run_id"] = id });
+        if (revision != historyRevision || (historyList.SelectedItem as HistoryItem)?.Id != id) return;
+        selectedRun = record; selectedRun["run_id"] ??= id;
+        historySummary.Text = Summary(record) + Environment.NewLine + record.Text("message");
+        historyDetails.Text = record.ToJsonString(JsonFields.Indented);
+        reportList.ItemsSource = record["reports"].Entries().Select(report => new ReportItem(report.TextValue(report.Text("path")))).Where(r => r.Path.Length > 0).ToArray();
+        reportList.SelectedIndex = reportList.ItemCount > 0 ? 0 : -1; RefreshActions();
+    }
+    private async Task CompareBaselineAsync()
+    {
+        if (baselineConfirmed.IsChecked is not true) throw new InvalidOperationException("Confirm the independently accepted scope before comparing.");
+        var result = await RequestAsync("acceptance.compare", new JsonObject
+        {
+            ["run_id"] = selectedRun.Text("run_id"), ["report_path"] = SelectedReport(), ["baseline_path"] = RequireFile(baselinePath, "accepted workbook"),
+            ["baseline_confirmed"] = true, ["expected_scope"] = new JsonObject { ["company"] = Text(baselineCompany),
+                ["branch"] = Text(baselineBranch).Length == 0 ? null : Text(baselineBranch), ["period_start"] = Text(baselineStart), ["period_end"] = Text(baselineEnd) }
+        }, TimeSpan.FromMinutes(10));
+        baselineReceipt = result.Text("receipt_path");
+        baselineResult.Text = $"{JsonFields.Label(result.Text("status"))} · {result.NumberText("compared_cells")} cells checked · {result.NumberText("mismatch_count")} differences\n" +
+            string.Join(Environment.NewLine, result["issues"].Entries().Select(issue => issue.Text("reason")));
+    }
+    private async Task ExportDiagnosticsAsync()
+    {
+        string? path = await SavePathAsync("Export local diagnostics", "Get-It-Taxed-Diagnostics.zip", "zip"); if (path is null) return;
+        var result = await RequestAsync("diagnostics.export", new JsonObject { ["output_path"] = path }, TimeSpan.FromMinutes(5));
+        ShowNotice("Diagnostics exported locally: " + result.Text("path", path));
+    }
+}

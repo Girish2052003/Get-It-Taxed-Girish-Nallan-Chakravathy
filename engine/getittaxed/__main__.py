@@ -9,7 +9,14 @@ from pathlib import Path
 
 
 def default_data_dir():
-    return str(Path(os.environ.get("LOCALAPPDATA", str(Path.home() / ".local" / "share"))) / "GetItTaxed")
+    if os.name == "nt":
+        base = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local")))
+    elif sys.platform == "darwin":
+        base = Path.home() / "Library" / "Application Support"
+    else:
+        configured = os.environ.get("XDG_DATA_HOME", "")
+        base = Path(configured) if configured and Path(configured).is_absolute() else Path.home() / ".local" / "share"
+    return str(base / "GetItTaxed")
 
 
 def main(argv=None):

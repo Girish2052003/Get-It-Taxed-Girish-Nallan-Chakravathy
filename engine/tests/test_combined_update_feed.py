@@ -14,6 +14,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from getittaxed.updates import UpdateError, canonical, verify_signature
+from getittaxed.architecture import native_payload_files
 from engine.tests.update_fixtures import release_payload
 
 
@@ -40,9 +41,11 @@ class CombinedUpdateFeedTests(unittest.TestCase):
             folder.mkdir(parents=True)
             payload = release_payload(platform)
             manifest = {"version": "0.3.0", "platform": platform, "launcher_protocol": 1,
-                        "min_engine_version": "0.3.0" if platform == "win-arm64" else "0.1.0", "release_notes": "Synthetic signing validation",
+                        "min_engine_version": "0.1.0" if platform == "win-x64" else "0.3.0", "release_notes": "Synthetic signing validation",
                         "files": {name: hashlib.sha256(value).hexdigest() for name, value in payload.items()}}
-            asset = "GetItTaxed-0.3.0" + ("-Windows-arm64" if platform == "win-arm64" else "") + ".gitu"
+            if not platform.startswith("win-"):
+                manifest["executable_files"] = ["app/" + name for name in native_payload_files(platform)]
+            asset = COMBINER.update_asset("0.3.0", platform)
             release = {"version": "0.3.0", "platform": platform, "release_notes": manifest["release_notes"],
                        "download_url": "https://publisher.example/v0.3.0/" + asset,
                        "sha256": hashlib.sha256(platform.encode()).hexdigest()}
@@ -64,6 +67,7 @@ class CombinedUpdateFeedTests(unittest.TestCase):
         receipt = COMBINER.combine(self.metadata, self.public, self.key_file)
         combined = json.loads((self.metadata / "feed.json").read_text())
         self.assertEqual(receipt["version"], "0.3.0")
+        self.assertEqual(receipt["platforms"], ["linux-arm64", "linux-x64", "osx-arm64", "osx-x64", "win-arm64", "win-x64"])
         self.assertEqual(set(combined["release"]), {"version", "sha256", "download_url", "release_notes"})
         # This is the exact canonical payload used by the unmodified old client.
         verify_signature(combined["release"], combined["signature"], self.public)

@@ -76,6 +76,7 @@ public partial class App : Application
                     throw new InvalidOperationException("The installed audit engine could not initialize its settings.");
                 }
                 var evidence = new JsonObject { ["desktop_version"] = desktopVersion, ["engine_hello"] = hello.DeepClone(), ["private_engine_handshake"] = true };
+                evidence["desktop_architecture"] = DesktopArchitecture.Snapshot();
                 if (integration)
                 {
                     JsonObject started = await client.RequestAsync("demo.start");

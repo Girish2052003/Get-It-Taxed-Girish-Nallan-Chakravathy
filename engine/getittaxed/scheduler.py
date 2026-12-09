@@ -121,8 +121,9 @@ def run_tasks(ledger, run_id, plan, context, *, execute_task, verify_task, branc
     if not isinstance(digest, str) or len(digest) != 64 or any(c not in "0123456789abcdefABCDEF" for c in digest):
         raise PlanError("Source inventory requires a SHA-256 digest")
     policy = _policy(context.get("settings", {}))
+    from .runtime_configuration import execution_settings
     signature = fingerprint({"version": 1, "plan": plan, "scope": context["scope"], "source": digest,
-                             "settings": context.get("execution_identity_settings", context.get("settings", {}))})
+                             "settings": execution_settings(context.get("execution_identity_settings", context.get("settings", {})))})
     logical = {t["id"]: canonical([t["sheet"].casefold(), t["target"].upper()]) for t in plan["tasks"]}
     with ledger.owner(run_id, branch_key):
         ledger.begin(run_id, branch_key, signature, logical)

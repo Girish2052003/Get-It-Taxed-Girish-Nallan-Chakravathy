@@ -1,8 +1,8 @@
-"""Measured Windows process architecture and immutable application payload identity.
+"""Measured process architecture and immutable native application identity.
 
 Host architecture is not an update target: an existing x64 installation on an
 ARM64 host must keep receiving x64 updates until an explicit native reinstall.
-PE inspection validates architecture only; it is not evidence that code ran.
+PE/ELF/Mach-O inspection validates identity only, not evidence that code ran.
 """
 from __future__ import annotations
 
@@ -11,15 +11,20 @@ import json
 import os
 import platform
 import struct
+import subprocess
 import sys
 from contextlib import nullcontext
 from pathlib import Path
 
 
-SUPPORTED_PLATFORMS = frozenset({"win-x64", "win-arm64"})
+SUPPORTED_PLATFORMS = frozenset({"win-x64", "win-arm64", "linux-x64", "linux-arm64", "osx-x64", "osx-arm64"})
 PLATFORM_MARKER = "engine/getittaxed/release-platform.txt"
 NATIVE_PAYLOAD_FILES = ("GetItTaxed.Desktop.exe", "engine/python.exe", "engine/python312.dll")
 _PE_ARCHITECTURES = {0x014c: "x86", 0x8664: "x64", 0xaa64: "arm64"}
+_MACH_ARCHITECTURES = {0x01000007: "x64", 0x0100000c: "arm64"}
+_ELF_ARCHITECTURES = {3: "x86", 62: "x64", 183: "arm64"}
+_PLATFORM_FORMATS = {"win": "PE", "linux": "ELF", "osx": "Mach-O"}
+POSIX_NATIVE_PAYLOAD_FILES = ("GetItTaxed.Desktop", "engine/runtime/bin/python3.12")
 
 
 class ArchitectureError(ValueError):
@@ -28,8 +33,87 @@ class ArchitectureError(ValueError):
 
 def validate_platform(value):
     if not isinstance(value, str) or value not in SUPPORTED_PLATFORMS:
-        raise ArchitectureError("Only Windows x64 and Windows ARM64 payloads are supported.")
+        raise ArchitectureError("This operating system and processor combination has no supported native application payload.")
     return value
+
+
+def native_payload_files(target):
+    return NATIVE_PAYLOAD_FILES if validate_platform(target).startswith("win-") else POSIX_NATIVE_PAYLOAD_FILES
+
+
+def binary_identity(source):
+    """Inspect bounded executable metadata without loading or running code.
+
+    Fat Mach-O records must name valid, non-overlapping slices whose actual
+    thin headers agree. The whole binary is still hash-verified by its caller.
+    """
+    context = nullcontext(source) if hasattr(source, "read") else open(source, "rb")
+    with context as handle:
+        handle.seek(0)
+        header = handle.read(64)
+        if header[:2] == b"MZ":
+            handle.seek(0)
+            return "PE", {pe_architecture(handle)}
+        if header[:4] == b"\x7fELF":
+            if len(header) < 52 or header[4] not in (1, 2) or header[5] not in (1, 2) or header[6] != 1:
+                raise ArchitectureError("A native ELF component has an invalid executable header.")
+            endian = "<" if header[5] == 1 else ">"
+            kind, machine, version = struct.unpack_from(endian + "HHI", header, 16)
+            arch = _ELF_ARCHITECTURES.get(machine)
+            if arch is None or kind not in (2, 3) or version != 1 or header[4] != (1 if arch == "x86" else 2):
+                raise ArchitectureError("A native ELF component has an unsupported architecture or image type.")
+            size = struct.unpack_from(endian + "H", header, 40 if header[4] == 1 else 52)[0]
+            if size != (52 if header[4] == 1 else 64) or len(header) < size:
+                raise ArchitectureError("A native ELF component has a truncated executable header.")
+            return "ELF", {arch}
+
+        def thin(value):
+            if len(value) < 32 or value[:4] not in (b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xcf"):
+                raise ArchitectureError("A native Mach-O slice has an invalid 64-bit header.")
+            endian = "<" if value[:4] == b"\xcf\xfa\xed\xfe" else ">"
+            cpu, _, kind, count, size = struct.unpack_from(endian + "IIIII", value, 4)
+            if cpu not in _MACH_ARCHITECTURES or kind not in (2, 6, 8) or count > 65536 or size > 64 * 1024**2:
+                raise ArchitectureError("A native Mach-O component has unsupported executable metadata.")
+            return _MACH_ARCHITECTURES[cpu]
+
+        if header[:4] in (b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xcf"):
+            return "Mach-O", {thin(header)}
+        fat = {b"\xca\xfe\xba\xbe": (">", False), b"\xbe\xba\xfe\xca": ("<", False),
+               b"\xca\xfe\xba\xbf": (">", True), b"\xbf\xba\xfe\xca": ("<", True)}
+        if header[:4] in fat:
+            endian, wide = fat[header[:4]]
+            if len(header) < 8:
+                raise ArchitectureError("A universal Mach-O header is truncated.")
+            count = struct.unpack_from(endian + "I", header, 4)[0]
+            if not 1 <= count <= 16:
+                raise ArchitectureError("A universal Mach-O slice count exceeds its inspection bound.")
+            stride = 32 if wide else 20
+            handle.seek(8)
+            records = handle.read(stride * count)
+            if len(records) != stride * count:
+                raise ArchitectureError("A universal Mach-O slice table is truncated.")
+            handle.seek(0, 2)
+            total = handle.tell()
+            slices, architectures = [], set()
+            for index in range(count):
+                record = struct.unpack_from(endian + ("IIQQII" if wide else "IIIII"), records, index * stride)
+                cpu, _, offset, size, alignment = record[:5]
+                if cpu not in _MACH_ARCHITECTURES or alignment > 30 or offset % (1 << alignment) or offset < 8 + len(records) or size < 32 or offset + size > total:
+                    raise ArchitectureError("A universal Mach-O slice has invalid bounds or architecture.")
+                if any(offset < end and start < offset + size for start, end in slices):
+                    raise ArchitectureError("Universal Mach-O slices overlap.")
+                handle.seek(offset)
+                arch = thin(handle.read(32))
+                if arch != _MACH_ARCHITECTURES[cpu] or arch in architectures:
+                    raise ArchitectureError("A universal Mach-O slice disagrees with its architecture table.")
+                slices.append((offset, offset + size))
+                architectures.add(arch)
+            return "Mach-O", architectures
+        raise ArchitectureError("The native component has no supported PE, ELF or Mach-O executable header.")
+
+
+def binary_architectures(source):
+    return binary_identity(source)[1]
 
 
 def pe_architecture(source):
@@ -202,6 +286,22 @@ def _windows_architecture(kernel32=None, executable=None):
     return native, process, "GetNativeSystemInfo+process_PE"
 
 
+def _darwin_native_architecture(measured):
+    """An x64 process/kernel label alone cannot exclude Rosetta translation."""
+    source = "sysctl hw.optional.arm64 and executable header"
+    try:
+        result = subprocess.run(["/usr/sbin/sysctl", "-n", "hw.optional.arm64"], capture_output=True,
+                                text=True, timeout=3, check=False)
+        value = result.stdout.strip()
+        if result.returncode == 0 and value == "1":
+            return "arm64", source
+        if result.returncode == 0 and value == "0" and measured in {"x86_64", "amd64"}:
+            return "x64", source
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return "unknown", "macOS native architecture query unavailable or ambiguous; executable header identifies process only"
+
+
 def architecture_info():
     system = platform.system()
     native = process = "unknown"
@@ -215,12 +315,22 @@ def architecture_info():
         measured = platform.machine().lower()
         native = process = {"amd64": "x64", "x86_64": "x64", "aarch64": "arm64", "arm64": "arm64",
                             "i386": "x86", "i686": "x86", "x86": "x86"}.get(measured, "unknown")
-        source = "platform.machine (non-Windows)"
+        source = "kernel machine and executable header"
+        try:
+            candidates = binary_architectures(sys.executable)
+            process = next(iter(candidates)) if len(candidates) == 1 else process if process in candidates else "unknown"
+        except (ArchitectureError, OSError):
+            process = "unknown"
+        if system == "Darwin":
+            # A Rosetta process can report x86_64 even on an Apple Silicon host.
+            native, source = _darwin_native_architecture(measured)
     known = native != "unknown" and process != "unknown"
+    prefix = "win" if os.name == "nt" else {"Linux": "linux", "Darwin": "osx"}.get(system)
+    native_platform, process_platform = f"{prefix}-{native}", f"{prefix}-{process}"
     return {"system": system, "native_arch": native, "process_arch": process,
-            "emulated": native != process if known and os.name == "nt" else None,
-            "native_platform": "win-" + native if os.name == "nt" and "win-" + native in SUPPORTED_PLATFORMS else None,
-            "process_platform": "win-" + process if os.name == "nt" and "win-" + process in SUPPORTED_PLATFORMS else None,
+            "emulated": native != process if known else None,
+            "native_platform": native_platform if native_platform in SUPPORTED_PLATFORMS else None,
+            "process_platform": process_platform if process_platform in SUPPORTED_PLATFORMS else None,
             "source": source}
 
 
@@ -238,10 +348,11 @@ def validate_payload_platform(expected, opener, marker_present=False):
             raise ArchitectureError("The application platform marker is invalid.") from exc
         if marker != expected:
             raise ArchitectureError("The application platform marker disagrees with its release manifest.")
-    for relative in NATIVE_PAYLOAD_FILES:
+    expected_os, expected_arch = expected.split("-")
+    for relative in native_payload_files(expected):
         with opener(relative) as handle:
-            actual = "win-" + pe_architecture(handle)
-        if actual != expected:
+            actual_format, architectures = binary_identity(handle)
+        if actual_format != _PLATFORM_FORMATS[expected_os] or architectures != {expected_arch}:
             raise ArchitectureError("A native application component does not match the release platform: " + relative)
     return expected
 
@@ -249,9 +360,16 @@ def validate_payload_platform(expected, opener, marker_present=False):
 def installed_platform(app_dir=None):
     """Pin updates to actual installed binaries, including legacy markerless x64."""
     app = Path(app_dir) if app_dir is not None else Path(__file__).resolve().parents[2]
-    if not app.is_dir() or not (app / NATIVE_PAYLOAD_FILES[0]).is_file():
+    if not app.is_dir():
         raise ArchitectureError("The installed application architecture could not be established.")
-    actual = validate_platform("win-" + pe_architecture(app / NATIVE_PAYLOAD_FILES[0]))
+    applications = [app / name for name in (NATIVE_PAYLOAD_FILES[0], POSIX_NATIVE_PAYLOAD_FILES[0]) if (app / name).is_file()]
+    if len(applications) != 1:
+        raise ArchitectureError("The installed application must have one unambiguous native desktop executable.")
+    form, architectures = binary_identity(applications[0])
+    if len(architectures) != 1:
+        raise ArchitectureError("The installed application must declare one update architecture.")
+    prefix = {value: key for key, value in _PLATFORM_FORMATS.items()}[form]
+    actual = validate_platform(prefix + "-" + next(iter(architectures)))
     receipt = app / "installed-release.json"
     if receipt.exists():
         if receipt.stat().st_size > 16 * 1024 * 1024:

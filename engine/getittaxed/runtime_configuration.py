@@ -8,10 +8,25 @@ from .contracts import PlanError, fingerprint
 ROUTING_FIELDS = frozenset({"profiles", "roles", "network_mode", "allow_remote_ai", "model_discovery"})
 
 
+def execution_settings(settings):
+    """Storage availability is a live observation, not new execution intent."""
+    result = copy.deepcopy(settings)
+    result.pop("credential_storage", None)
+    for profile in result.get("profiles", []):
+        profile.pop("credential_state", None)
+    return result
+
+
 def require_same_limits(original, updated):
-    original, updated = copy.deepcopy(original), copy.deepcopy(updated)
+    original, updated = execution_settings(original), execution_settings(updated)
     original.setdefault("worker_selection", "manual")
     updated.setdefault("worker_selection", "manual")
+    # Older retained runs predate this optional maintenance preference. Its
+    # absent value meant disabled; do not make a model switch change execution
+    # limits merely because the current settings reader supplies that default.
+    for settings in (original, updated):
+        if isinstance(settings.get("updates"), dict):
+            settings["updates"].setdefault("auto_download", False)
     changed = {key for key in original.keys() | updated.keys()
                if original.get(key) != updated.get(key)}
     if changed - ROUTING_FIELDS:

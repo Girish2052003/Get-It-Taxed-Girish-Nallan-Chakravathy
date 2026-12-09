@@ -6,6 +6,7 @@ import base64
 import hashlib
 import json
 import os
+import stat
 import sys
 import tempfile
 import zipfile
@@ -15,16 +16,18 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
-from getittaxed.updates import UpdateManager, canonical, sha256_file
+from getittaxed.updates import UpdateManager, canonical, executable_files, sha256_file
 
 
 def write_signed_archive(root, manifest, signature, output):
     """Byte-reproducible across publisher and CI; no private key needed here."""
+    posix = not manifest["platform"].startswith("win-")
+    executables = executable_files(manifest)
     with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_STORED, allowZip64=True) as archive:
         def entry(name, source=None, value=None):
             info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
-            info.create_system = 0
-            info.external_attr = 0o600 << 16
+            info.create_system = 3 if posix else 0
+            info.external_attr = (stat.S_IFREG | (0o755 if name in executables else 0o644)) << 16 if posix else 0o600 << 16
             with archive.open(info, "w", force_zip64=True) as dest:
                 if source is not None:
                     with source.open("rb") as handle:

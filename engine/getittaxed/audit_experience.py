@@ -161,8 +161,9 @@ def _bound_scope(plan, branch, signature, source_digest, settings, check):
     for scope in _scopes(plan, company, name):
         for workers in _worker_counts(budget):
             check()
+            from .runtime_configuration import execution_settings
             expected = fingerprint({"version": 1, "plan": plan, "scope": scope, "source": source_digest,
-                                    "settings": {**settings, "max_workers": workers}})
+                                    "settings": execution_settings({**settings, "max_workers": workers})})
             if expected == signature:
                 return scope
     raise ValueError("The failed attempt history does not match the retained plan, scope and inputs")

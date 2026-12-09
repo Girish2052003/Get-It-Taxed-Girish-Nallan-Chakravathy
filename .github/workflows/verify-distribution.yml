@@ -138,3 +138,61 @@ jobs:
             gh release upload "v$env:VERSION" "tested/$evidence"
             if ($LASTEXITCODE -ne 0) { throw 'Could not publish native distribution evidence.' }
           }
+  native-posix-delivery:
+    name: Published native delivery (${{ matrix.platform }})
+    needs: delivery
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x64
+            runner: ubuntu-24.04
+            architecture: x64
+            system: Linux
+          - platform: linux-arm64
+            runner: ubuntu-24.04-arm
+            architecture: arm64
+            system: Linux
+          - platform: osx-x64
+            runner: macos-15-intel
+            architecture: x64
+            system: macOS
+          - platform: osx-arm64
+            runner: macos-15
+            architecture: arm64
+            system: macOS
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: ${{ matrix.architecture }}
+      - name: Download and authenticate through the actual current native client
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.delivery.outputs.version }}
+        run: |
+          portable="GetItTaxed-$VERSION-${{ matrix.system }}-${{ matrix.architecture }}.zip"
+          gh release download "v$VERSION" --pattern "$portable" --dir tested
+          feed='https://raw.githubusercontent.com/${{ github.repository }}/main/updates/stable.json'
+          python scripts/verify_native_distribution.py "tested/$portable" "native-delivery-${{ matrix.platform }}" "tested/native-online-${{ matrix.platform }}.json" --platform '${{ matrix.platform }}' --version "$VERSION" --feed "$feed"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-online-delivery-evidence-${{ matrix.platform }}
+          path: tested/native-online-${{ matrix.platform }}.json
+          if-no-files-found: warn
+      - name: Attach native delivery evidence
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.delivery.outputs.version }}
+        run: |
+          evidence='native-online-${{ matrix.platform }}.json'
+          if ! gh release download "v$VERSION" --pattern "$evidence" --dir existing; then
+            gh release upload "v$VERSION" "tested/$evidence"
+          fi

@@ -1,0 +1,264 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Platform.Storage;
+using Avalonia.Threading;
+using System.Diagnostics;
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace GetItTaxed.Desktop;
+
+public sealed partial class MainWindow : Window
+{
+    private EngineClient? engine;
+    private bool ready, closing, closeAllowed, polling, connecting;
+    private readonly bool probe;
+    private readonly Dictionary<string, StackPanel> pages = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Func<Task>> refreshers = new(StringComparer.Ordinal);
+    private readonly List<(Button Button, Func<bool> Enabled)> actions = [];
+    private readonly HashSet<Button> inFlightActions = [];
+    private readonly Dictionary<Button, Func<Task>> actionHandlers = [];
+    private readonly ContentControl pageHost = new();
+    private readonly TextBlock connection = Hint("Connecting to the private audit engine…");
+    private readonly TextBlock notice = Hint("");
+    private readonly DispatcherTimer pollTimer = new() { Interval = TimeSpan.FromSeconds(2) };
+    private string pageName = "Audit";
+    private JsonObject settings = new();
+
+    public MainWindow(bool probe = false)
+    {
+        this.probe = probe;
+        Title = "Get It Taxed";
+        Width = 1180; Height = 850; MinWidth = 800; MinHeight = 600;
+        Background = new SolidColorBrush(Color.Parse("#F5F7FA"));
+        var layout = new Grid { ColumnDefinitions = new ColumnDefinitions("220,*"), RowDefinitions = new RowDefinitions("Auto,*") };
+        var header = new Border { Padding = new Thickness(24, 18), Background = Brushes.White, BorderBrush = Brushes.LightGray,
+            BorderThickness = new Thickness(0, 0, 0, 1) };
+        var heading = new StackPanel { Spacing = 3 };
+        heading.Children.Add(new TextBlock { Text = "Get It Taxed", FontSize = 24, FontWeight = FontWeight.SemiBold });
+        heading.Children.Add(connection);
+        header.Child = heading; Grid.SetColumnSpan(header, 2); layout.Children.Add(header);
+        var nav = new StackPanel { Spacing = 8, Margin = new Thickness(16) };
+        foreach (string name in new[] { "Audit", "History", "Providers", "Local models", "Runtime", "Audit memory", "Updates" })
+        {
+            var button = new Button { Content = name, HorizontalAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(16, 12) };
+            button.Click += async (_, _) => await RunUiAsync(() => NavigateAsync(name));
+            nav.Children.Add(button);
+        }
+        nav.Children.Add(Hint("Local files · explicit model choices\nNo account or cloud fallback required"));
+        var reconnect = new Button { Content = "Reconnect engine", HorizontalAlignment = HorizontalAlignment.Stretch };
+        reconnect.Click += async (_, _) => await RunUiAsync(ConnectAsync); nav.Children.Add(reconnect);
+        Grid.SetRow(nav, 1); layout.Children.Add(nav);
+        var area = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), Margin = new Thickness(12, 14, 24, 20) };
+        notice.IsVisible = false; notice.Margin = new Thickness(8, 0, 8, 12); area.Children.Add(notice);
+        var scroller = new ScrollViewer { Content = pageHost, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled };
+        Grid.SetRow(scroller, 1); area.Children.Add(scroller); Grid.SetColumn(area, 1); Grid.SetRow(area, 1); layout.Children.Add(area);
+        Content = layout;
+        BuildAuditPage(); BuildHistoryPage(); BuildProvidersPage(); BuildLocalModelsPage(); BuildRuntimePage(); BuildMemoryPage(); BuildUpdatesPage();
+        pageHost.Content = pages[pageName];
+        Opened += async (_, _) => { if (!probe) await RunUiAsync(ConnectAsync); };
+        Closing += async (_, args) =>
+        {
+            if (closeAllowed) return;
+            args.Cancel = true;
+            if (closing) return;
+            if ((RunIsBusy(activeRun) || localJobRunning) && !await ConfirmAsync("Close Get It Taxed?",
+                "Active work will stop and its retained checkpoints will remain available. Resume the audit from History when you reopen the application.")) return;
+            closing = true; RefreshActions(); pollTimer.Stop();
+            await StopEngineAsync(); ClearProfileSecrets(); closeAllowed = true; Close();
+        };
+        pollTimer.Tick += async (_, _) =>
+        {
+            if (!ready || closing || polling) return;
+            polling = true;
+            try
+            {
+                if (activeRun.Text("run_id").Length > 0 && (RunIsBusy(activeRun) || activeRun.Flag("configuration_update_pending")))
+                    await RefreshActiveAsync();
+                if (pageName == "Local models" || localJobRunning) await RefreshLocalModelsAsync();
+                await MaybeDiscoverAutomaticallyAsync();
+                _ = MaybeCheckUpdatesAsync();
+            }
+            catch (Exception exception) { ShowNotice(SafeMessage(exception), true); }
+            finally { polling = false; RefreshActions(); }
+        };
+        RefreshActions();
+    }
+
+    internal void AllowClose() { closeAllowed = true; pollTimer.Stop(); }
+    internal static bool IsActiveRun(string state) => state is "queued" or "running" or "planning" or "indexing" or "reporting" or "started" or "cancelling";
+    internal static bool RunIsBusy(JsonObject record) => IsActiveRun(record.Text("status")) || record.Flag("invocation_active");
+    private static bool CanResume(string state) => state is "interrupted" or "cancelled" or "waiting" or "partial" or "failed";
+    private bool Idle => ready && !closing && !changingRun && !RunIsBusy(activeRun);
+
+    private async Task ConnectAsync()
+    {
+        if (connecting) return;
+        connecting = true;
+        activeGeneration++; activeRequestRevision++;
+        try
+        {
+        ready = false; RefreshActions();
+        await StopEngineAsync();
+        var connected = EngineClient.Start(); engine = connected;
+        connected.EventReceived += signal => Dispatcher.UIThread.Post(() => { if (ReferenceEquals(engine, connected)) ApplyEvent(signal); });
+        connected.Disconnected += message => Dispatcher.UIThread.Post(() => { if (!ReferenceEquals(engine, connected)) return; ready = false; connection.Text = message; RefreshActions(); });
+        JsonObject hello = await RequestAsync("hello");
+        connection.Text = $"Version {hello.Text("version")} · private engine connected · {EngineClient.DataDirectory}";
+        var result = await RequestAsync("settings.get");
+        LoadSettings(result["settings"] as JsonObject ?? throw new InvalidOperationException("The engine did not return settings."));
+        ready = true; RefreshActions(); pollTimer.Start();
+        await RefreshHistoryAsync();
+        await NavigateAsync(pageName);
+        }
+        finally { connecting = false; RefreshActions(); }
+    }
+
+    private async Task StopEngineAsync()
+    {
+        ready = false;
+        var current = engine; engine = null;
+        if (current is not null) await current.DisposeAsync();
+    }
+
+    private Task<JsonObject> RequestAsync(string method, JsonObject? parameters = null, TimeSpan? timeout = null) =>
+        engine?.RequestAsync(method, parameters, timeout) ?? throw new InvalidOperationException("Reconnect the private audit engine first.");
+
+    private async Task RunUiAsync(Func<Task> action, Button? button = null)
+    {
+        if (button is not null) { inFlightActions.Add(button); button.IsEnabled = false; }
+        try { await action(); }
+        catch (Exception exception) when (exception is not OutOfMemoryException and not StackOverflowException)
+        { ShowNotice(SafeMessage(exception), true); }
+        finally { if (button is not null) inFlightActions.Remove(button); RefreshActions(); }
+    }
+
+    private string SafeMessage(Exception exception)
+    {
+        string message = exception is OperationCanceledException ? "The operation timed out or was cancelled. Its retained state is available after refresh." : exception.Message;
+        foreach (string secret in profileDrafts.Select(p => p.Secret).Append(profileKey.Text ?? "").Where(s => !string.IsNullOrEmpty(s)))
+            message = message.Replace(secret, "[credential removed]", StringComparison.Ordinal);
+        return message;
+    }
+
+    private void ShowNotice(string message, bool error = false)
+    {
+        notice.Text = message; notice.IsVisible = message.Length > 0;
+        notice.Foreground = new SolidColorBrush(Color.Parse(error ? "#9C2525" : "#18543E"));
+    }
+
+    private async Task NavigateAsync(string name)
+    {
+        pageName = name; pageHost.Content = pages[name]; RefreshActions();
+        if (ready && refreshers.TryGetValue(name, out var refresh)) await refresh();
+    }
+
+    private StackPanel Page(string name, string title, string explanation)
+    {
+        var panel = new StackPanel { Spacing = 15 };
+        panel.Children.Add(new TextBlock { Text = title, FontSize = 26, FontWeight = FontWeight.SemiBold });
+        panel.Children.Add(Hint(explanation)); pages.Add(name, panel); return panel;
+    }
+
+    private static StackPanel Section(Panel parent, string title, string? explanation = null)
+    {
+        var panel = new StackPanel { Spacing = 10 };
+        panel.Children.Add(new TextBlock { Text = title, FontSize = 18, FontWeight = FontWeight.SemiBold });
+        if (explanation is not null) panel.Children.Add(Hint(explanation));
+        parent.Children.Add(new Border { Child = panel, Padding = new Thickness(20), CornerRadius = new CornerRadius(10),
+            Background = Brushes.White, BorderBrush = new SolidColorBrush(Color.Parse("#DFE4EA")), BorderThickness = new Thickness(1) });
+        return panel;
+    }
+
+    private static TextBlock Hint(string text) => new() { Text = text, TextWrapping = TextWrapping.Wrap, Foreground = new SolidColorBrush(Color.Parse("#43536A")) };
+    private static TextBox Input(string value = "", bool multiline = false) => new() { Text = value, MinWidth = 100,
+        AcceptsReturn = multiline, MinHeight = multiline ? 90 : 34, TextWrapping = multiline ? TextWrapping.Wrap : TextWrapping.NoWrap };
+    private static TextBox Readout(int height = 140) => new() { IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap,
+        MinHeight = height, MaxHeight = 350, FontSize = 12 };
+    private static CheckBox Check(string label, bool value = false) => new() { Content = Hint(label), IsChecked = value };
+    private static ComboBox Choices(params string[] choices) => new() { ItemsSource = choices, SelectedIndex = choices.Length > 0 ? 0 : -1,
+        HorizontalAlignment = HorizontalAlignment.Stretch, MinWidth = 130 };
+    private static string Choice(ComboBox control) => control.SelectedItem?.ToString() ?? "";
+    private static string Text(TextBox control) => (control.Text ?? "").Trim();
+    private static void Field(Panel parent, string label, Control control)
+    {
+        var group = new StackPanel { Spacing = 4 }; group.Children.Add(Hint(label)); group.Children.Add(control); parent.Children.Add(group);
+    }
+    private static WrapPanel Row(Panel parent) { var row = new WrapPanel { Orientation = Orientation.Horizontal }; parent.Children.Add(row); return row; }
+    private Button Action(Panel parent, string label, Func<Task> handler, Func<bool>? enabled = null)
+    {
+        var button = new Button { Content = label, Padding = new Thickness(12, 8), Margin = new Thickness(0, 3, 8, 3) };
+        actions.Add((button, enabled ?? (() => ready && !closing)));
+        actionHandlers.Add(button, handler);
+        button.Click += async (_, _) => await RunUiAsync(handler, button); parent.Children.Add(button); return button;
+    }
+    private void RefreshActions()
+    {
+        foreach (var (button, enabled) in actions) button.IsEnabled = !inFlightActions.Contains(button) && enabled();
+    }
+    private static long Integer(TextBox control, string label, long min = 1)
+    {
+        if (!long.TryParse(Text(control), NumberStyles.Integer, CultureInfo.InvariantCulture, out long value) || value < min)
+            throw new InvalidOperationException($"{label} must be a whole number of at least {min}.");
+        return value;
+    }
+    private static double Number(TextBox control, string label, double min = 0)
+    {
+        if (!double.TryParse(Text(control), NumberStyles.Float, CultureInfo.InvariantCulture, out double value) || !double.IsFinite(value) || value < min)
+            throw new InvalidOperationException($"{label} must be a number of at least {min}.");
+        return value;
+    }
+    private static string RequireFile(TextBox input, string description)
+    {
+        string path = Text(input);
+        if (!File.Exists(path)) throw new InvalidOperationException($"Choose an existing {description}.");
+        return Path.GetFullPath(path);
+    }
+    private async Task<string[]> PickFilesAsync(string title, string[]? patterns = null, bool multiple = false)
+    {
+        var options = new FilePickerOpenOptions { Title = title, AllowMultiple = multiple };
+        if (patterns is not null) options.FileTypeFilter = [new FilePickerFileType("Supported files") { Patterns = patterns }];
+        var files = await StorageProvider.OpenFilePickerAsync(options);
+        return files.Select(file => file.TryGetLocalPath() ?? throw new InvalidOperationException("Choose a local file that the private engine can read.")).ToArray();
+    }
+    private async Task BrowseFileAsync(TextBox destination, string title, params string[] patterns)
+    { string[] files = await PickFilesAsync(title, patterns); if (files.Length > 0) destination.Text = files[0]; }
+    private async Task<string?> PickFolderAsync(string title)
+    {
+        var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = title });
+        return folders.FirstOrDefault()?.TryGetLocalPath();
+    }
+    private async Task BrowseFolderAsync(TextBox destination, string title)
+    { string? path = await PickFolderAsync(title); if (path is not null) destination.Text = path; }
+    private async Task<string?> SavePathAsync(string title, string name, string extension)
+    {
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions { Title = title, SuggestedFileName = name,
+            DefaultExtension = extension, ShowOverwritePrompt = true });
+        return file?.TryGetLocalPath();
+    }
+    private void FileField(Panel panel, string label, TextBox input, bool directory = false, params string[] patterns)
+    {
+        Field(panel, label, input);
+        Action(Row(panel), "Browse…", () => directory ? BrowseFolderAsync(input, label) : BrowseFileAsync(input, label, patterns));
+    }
+    private static void OpenLocal(string path)
+    {
+        if (!File.Exists(path) && !Directory.Exists(path)) throw new InvalidOperationException("The saved file or folder is no longer available.");
+        Process.Start(new ProcessStartInfo(Path.GetFullPath(path)) { UseShellExecute = true });
+    }
+    private async Task<bool> ConfirmAsync(string title, string message)
+    {
+        var dialog = new Window { Title = title, Width = 540, SizeToContent = SizeToContent.Height, CanResize = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner };
+        var content = new StackPanel { Margin = new Thickness(22), Spacing = 15 };
+        content.Children.Add(Hint(message)); var buttons = Row(content);
+        var cancel = new Button { Content = "Cancel", Margin = new Thickness(0, 0, 8, 0) };
+        var confirm = new Button { Content = "Continue" };
+        cancel.Click += (_, _) => dialog.Close(false); confirm.Click += (_, _) => dialog.Close(true);
+        buttons.Children.Add(cancel); buttons.Children.Add(confirm); dialog.Content = content;
+        return await dialog.ShowDialog<bool>(this);
+    }
+}

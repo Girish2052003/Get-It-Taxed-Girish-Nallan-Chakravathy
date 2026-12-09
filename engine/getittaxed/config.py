@@ -24,7 +24,7 @@ DEFAULTS = {
     "max_tool_calls": 100, "max_tokens_per_run": 1000000,
     "profiles": [], "roles": {},
     "model_discovery": {"auto_refresh": True, "auto_capabilities": True, "refresh_minutes": 60},
-    "updates": {"manifest_url": STABLE_UPDATE_FEED, "trusted_public_key": "", "auto_check": False},
+    "updates": {"manifest_url": STABLE_UPDATE_FEED, "trusted_public_key": "", "auto_check": False, "auto_download": False},
 }
 
 
@@ -73,27 +73,93 @@ def _dpapi(data: bytes, decrypt: bool = False) -> bytes:
 
 
 class CredentialStore:
-    """DPAPI per-user on Windows; memory-only for development on other systems."""
+    """Per-user native secrets; only non-secret presence metadata lives here."""
     def __init__(self, path: Path):
         self.path = path
-        self.session = {}
+        self.index_path = path.with_name("credentials-index.json")
+        self.backend = None
+        if os.name != "nt":
+            from .credential_backends import native_backend
+            self.backend = native_backend(path.parent)
+
+    def _known(self):
+        if self.backend and self.backend.name == "development_session":
+            return set(self.backend.values)
+        if not self.index_path.exists():
+            return set()
+        if self.index_path.stat().st_size > 1024 * 1024:
+            raise ConfigurationError("The secure credential index is invalid.")
+        data = json.loads(self.index_path.read_text(encoding="utf-8"))
+        if (not isinstance(data, dict) or data.get("schema") != 1 or
+                not isinstance(data.get("profiles"), list) or
+                any(not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,80}", value)
+                    for value in data["profiles"])):
+            raise ConfigurationError("The secure credential index is invalid.")
+        return set(data["profiles"])
+
+    def _write_known(self, identities):
+        if self.backend and self.backend.name != "development_session":
+            atomic_json(self.index_path, {"schema": 1, "profiles": sorted(identities)})
+
+    def status(self):
+        if self.backend:
+            return self.backend.status()
+        from .credential_backends import status_value
+        return status_value("windows_dpapi", available=True, locked=False,
+                            message="Keys are encrypted for this Windows user with DPAPI.")
+
+    def unlock(self):
+        return self.backend.unlock() if self.backend else self.status()
+
+    def contains(self, identity):
+        if not self.backend:
+            return bool(self._read().get(identity))
+        if identity not in self._known():
+            return False
+        from .credential_backends import CredentialError
+        try:
+            return self.backend.contains(identity)
+        except CredentialError:
+            return None
+
+    def state(self, identity, status=None):
+        if self.backend and identity not in self._known():
+            return "missing"
+        status = status or self.status()
+        if status["locked"]:
+            return "locked"
+        if not status["available"]:
+            return "unavailable"
+        present = self.contains(identity)
+        return "unknown" if present is None else "present" if present else "missing"
 
     def _read(self):
-        if os.name != "nt":
-            return self.session.copy()
         if not self.path.exists():
             return {}
         return json.loads(_dpapi(self.path.read_bytes(), decrypt=True))
 
     def set(self, identity: str, secret: str | None):
+        if not isinstance(identity, str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,80}", identity):
+            raise ConfigurationError("The credential profile identifier is invalid.")
+        if secret is not None and (not isinstance(secret, str) or len(secret.encode("utf-8")) > 1024 * 1024):
+            raise ConfigurationError("An API credential must be text of at most 1 MiB.")
+        if self.backend:
+            known = self._known()
+            if not secret and identity not in known:
+                return
+            if secret:
+                # Persist the non-secret intent before the secure-store write.
+                # A crash can leave a missing entry, never an untracked secret
+                # which a later read silently treats as an unauthenticated key.
+                self._write_known(known | {identity})
+            self.backend.set(identity, secret)
+            self._write_known((known | {identity}) if secret else known - {identity})
+            return
         data = self._read()
         if secret:
             data[identity] = secret
         else:
             data.pop(identity, None)
-        if os.name != "nt":
-            self.session = data
-            return
         self.path.parent.mkdir(parents=True, exist_ok=True)
         fd, temporary = tempfile.mkstemp(dir=self.path.parent)
         try:
@@ -107,6 +173,10 @@ class CredentialStore:
                 os.unlink(temporary)
 
     def get(self, identity: str) -> str:
+        if self.backend:
+            if identity not in self._known():
+                return ""
+            return self.backend.get(identity)
         return self._read().get(identity, "")
 
 
@@ -126,16 +196,22 @@ class SettingsStore:
         if not updates.get("manifest_url") and not updates.get("feed_configured"):
             updates["manifest_url"] = STABLE_UPDATE_FEED
         settings["updates"] = updates
+        credential_status = self.credentials.status()
+        settings["credential_storage"] = credential_status
         for profile in settings["profiles"]:
             profile.pop("api_key", None)
-            profile["has_api_key"] = bool(self.credentials.get(profile["id"]))
+            profile["credential_state"] = self.credentials.state(profile["id"], credential_status)
+            profile["has_api_key"] = profile["credential_state"] != "missing"
         return settings
 
     def save(self, data: dict, *, validate_only: bool = False) -> dict:
         previous_ids = {profile["id"] for profile in self.get().get("profiles", [])}
         settings = copy.deepcopy(DEFAULTS)
         settings.update(copy.deepcopy(data))
+        settings.pop("credential_storage", None)
         settings["updates"] = {**DEFAULTS["updates"], **settings.get("updates", {}), "feed_configured": True}
+        if any(not isinstance(settings["updates"].get(field), bool) for field in ("auto_check", "auto_download")):
+            raise ConfigurationError("Automatic update checking and downloading must be true or false.")
         if settings.get("version") != 1:
             raise ConfigurationError("Unsupported settings version.")
         if settings["network_mode"] not in {"offline", "local", "online"}:
@@ -185,8 +261,12 @@ class SettingsStore:
             if url.scheme not in {"http", "https"} or not url.hostname or url.username or url.password or url.query or url.fragment:
                 raise ConfigurationError("Use a plain HTTP(S) endpoint without credentials or query parameters.")
             if "api_key" in profile:
-                secrets[identity] = profile.pop("api_key")
+                secret = profile.pop("api_key")
+                if secret is not None and (not isinstance(secret, str) or len(secret.encode("utf-8")) > 1024 * 1024):
+                    raise ConfigurationError("An API credential must be text of at most 1 MiB.")
+                secrets[identity] = secret
             profile.pop("has_api_key", None)
+            profile.pop("credential_state", None)
             if not isinstance(profile.get("extra_body", {}), dict):
                 raise ConfigurationError("Advanced provider options must be a JSON object.")
             def no_secrets(value):
@@ -208,9 +288,13 @@ class SettingsStore:
         settings["profiles"] = profiles
         json.dumps(settings, allow_nan=False)
         if validate_only:
+            credential_status = self.credentials.status()
+            settings["credential_storage"] = credential_status
             for profile in profiles:
                 identity = profile["id"]
-                profile["has_api_key"] = bool(secrets[identity] if identity in secrets else self.credentials.get(identity))
+                profile["credential_state"] = (("present" if secrets[identity] else "missing") if identity in secrets
+                                               else self.credentials.state(identity, credential_status))
+                profile["has_api_key"] = profile["credential_state"] != "missing"
             return settings
         for identity, secret in secrets.items():
             self.credentials.set(identity, secret)

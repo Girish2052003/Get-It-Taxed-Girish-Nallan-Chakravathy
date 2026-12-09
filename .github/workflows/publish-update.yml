@@ -34,6 +34,7 @@ jobs:
           from getittaxed import __version__
           from getittaxed.updates import verify_signature, version_tuple
           from published_release_history import require_newer_release
+          from combine_update_feeds import PLATFORMS, update_asset
           current = json.loads(Path('publisher/current.json').read_text())
           version = current['version']
           version_tuple(version)
@@ -45,29 +46,37 @@ jobs:
           verify_signature(feed['release'], feed['signature'], key)
           expected = f'https://github.com/{os.environ["GITHUB_REPOSITORY"]}/releases/download/v{version}/GetItTaxed-{version}.gitu'
           assert feed['release']['version'] == version and feed['release']['download_url'] == expected
-          for architecture in ('x64', 'arm64'):
-              release = feed['releases']['win-' + architecture]['release']
-              name = f'GetItTaxed-{version}.gitu' if architecture == 'x64' else f'GetItTaxed-{version}-Windows-arm64.gitu'
+          for platform in PLATFORMS:
+              release = feed['releases'][platform]['release']
+              name = update_asset(version, platform)
               url = f'https://github.com/{os.environ["GITHUB_REPOSITORY"]}/releases/download/v{version}/{name}'
               assert release['version'] == version and release['download_url'] == url
           with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
               f.write('version=' + version + '\n')
           PY
-      - name: Download both tested immutable native releases
+      - name: Download all tested immutable native releases
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ steps.release.outputs.version }}
         run: |
-          for architecture in x64 arm64; do
-            gh release download "v$VERSION" --pattern "GetItTaxed-$VERSION-Windows-$architecture.zip" --dir tested
+          for system in Windows Linux macOS; do
+            for architecture in x64 arm64; do
+              gh release download "v$VERSION" --pattern "GetItTaxed-$VERSION-$system-$architecture.zip" --dir tested
+            done
           done
-      - name: Reconstruct and verify both signed updates
+      - name: Reconstruct and verify all six signed updates
         env:
           VERSION: ${{ steps.release.outputs.version }}
         run: |
-          python scripts/rebuild_update.py "tested/GetItTaxed-$VERSION-Windows-x64.zip" "publisher/v$VERSION/x64" "tested/GetItTaxed-$VERSION.gitu" --public-key engine/getittaxed/release-public-key.txt
-          python scripts/rebuild_update.py "tested/GetItTaxed-$VERSION-Windows-arm64.zip" "publisher/v$VERSION/arm64" "tested/GetItTaxed-$VERSION-Windows-arm64.gitu" --public-key engine/getittaxed/release-public-key.txt
+          python - <<'PY'
+          import os, subprocess, sys
+          sys.path.insert(0, 'scripts')
+          from combine_update_feeds import PLATFORMS, portable_asset, update_asset
+          version = os.environ['VERSION']
+          for platform, directory in PLATFORMS.items():
+              subprocess.run([sys.executable, 'scripts/rebuild_update.py', 'tested/' + portable_asset(version, platform), f'publisher/v{version}/{directory}', 'tested/' + update_asset(version, platform), '--public-key', 'engine/getittaxed/release-public-key.txt'], check=True)
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: authenticated-update
@@ -159,8 +168,59 @@ jobs:
           name: native-package-evidence-${{ matrix.architecture }}
           path: tested/native-package-${{ matrix.architecture }}.json
           if-no-files-found: warn
+  native-posix-package:
+    name: Inspect signed native package (${{ matrix.platform }})
+    needs: prepare
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x64
+            runner: ubuntu-24.04
+            architecture: x64
+            system: Linux
+          - platform: linux-arm64
+            runner: ubuntu-24.04-arm
+            architecture: arm64
+            system: Linux
+          - platform: osx-x64
+            runner: macos-15-intel
+            architecture: x64
+            system: macOS
+          - platform: osx-arm64
+            runner: macos-15
+            architecture: arm64
+            system: macOS
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: ${{ matrix.architecture }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: authenticated-update
+          path: tested
+      - name: Authenticate exact signed bytes through the actual private native client
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          portable="GetItTaxed-$VERSION-${{ matrix.system }}-${{ matrix.architecture }}.zip"
+          package="tested/GetItTaxed-$VERSION-${{ matrix.system }}-${{ matrix.architecture }}.gitu"
+          gh release download "v$VERSION" --pattern "$portable" --dir tested
+          python scripts/verify_native_distribution.py "tested/$portable" "native-inspection-${{ matrix.platform }}" "tested/native-package-${{ matrix.platform }}.json" --platform '${{ matrix.platform }}' --version "$VERSION" --offline-package "$package"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-package-evidence-${{ matrix.platform }}
+          path: tested/native-package-${{ matrix.platform }}.json
+          if-no-files-found: warn
   publish:
-    needs: [prepare, upgrade, native-package]
+    needs: [prepare, upgrade, native-package, native-posix-package]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -177,20 +237,21 @@ jobs:
           pattern: native-package-evidence-*
           path: tested
           merge-multiple: true
-      - name: Publish both updates without replacing different bytes
+      - name: Publish six updates without replacing different bytes
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          for asset in "GetItTaxed-$VERSION.gitu" "GetItTaxed-$VERSION-Windows-arm64.gitu"; do
+          for path in tested/GetItTaxed-*.gitu; do
+            asset=$(basename "$path")
             if gh release download "v$VERSION" --pattern "$asset" --dir existing; then
               cmp "existing/$asset" "tested/$asset"
             else
               gh release upload "v$VERSION" "tested/$asset"
             fi
           done
-          for evidence in previous-upgrade-validation.json native-package-x64.json native-package-arm64.json; do
+          for evidence in previous-upgrade-validation.json native-package-x64.json native-package-arm64.json native-package-linux-x64.json native-package-linux-arm64.json native-package-osx-x64.json native-package-osx-arm64.json; do
             if ! gh release download "v$VERSION" --pattern "$evidence" --dir previous-evidence; then
               gh release upload "v$VERSION" "tested/$evidence"
             fi

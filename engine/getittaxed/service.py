@@ -1115,6 +1115,10 @@ class Application:
                 writer.writerow({k: ("'"+str(v) if str(v).startswith(("=", "+", "-", "@")) else v) for k, v in issue.items()})
 
     def dispatch(self, method, params):
+        if method == "models.local.recommendations":
+            # Read-only hardware/vendor queries must not hold the audit
+            # ownership lock or block cancellation while a driver responds.
+            return self.local_models.recommendations()
         if method.startswith("memory."):
             with self.lock:
                 if (self.active or self.reconfiguring) and method not in {"memory.status", "memory.list", "memory.get", "memory.export", "memory.backup"}:
@@ -1122,7 +1126,7 @@ class Application:
                 return self.memory.dispatch(method, params)
         if method.startswith("models.local."):
             with self.lock:
-                if (self.active or self.reconfiguring) and method not in {"models.local.status", "models.local.cancel"}:
+                if (self.active or self.reconfiguring) and method not in {"models.local.status", "models.local.cancel", "models.local.recommendations"}:
                     raise ValueError("Wait for active audits to finish before changing managed inference.")
                 return self.local_models.dispatch(method, params)
         if method == "acceptance.compare":
@@ -1132,6 +1136,10 @@ class Application:
             return {"name": "Get It Taxed", "version": __version__, "protocol": 1}
         if method == "settings.get":
             return {"settings": self.store.get()}
+        if method == "credentials.status":
+            return self.store.credentials.status()
+        if method == "credentials.unlock":
+            return self.store.credentials.unlock()
         if method == "settings.save":
             if self.active or self.reconfiguring or self.local_models.is_busy:
                 raise ValueError("Finish or cancel the current audit or model provisioning before changing execution settings.")
@@ -1160,6 +1168,9 @@ class Application:
                 platform["installed_platform"] = "unknown"
             result["platform"] = platform
             return result
+        if method == "hardware.discover":
+            from .hardware import discover_hardware
+            return discover_hardware(self.data_dir)
         if method == "audit.start":
             return self.start(params)
         if method == "audit.cancel":
@@ -1169,8 +1180,11 @@ class Application:
         if method == "audit.reconfigure":
             return self.reconfigure(params["run_id"], params["settings"])
         if method in {"audit.status", "run.details"}:
-            record = self.record(params["run_id"])
-            return {key: value for key, value in record.items() if key != "settings"}
+            with self.lock:
+                record = self.record(params["run_id"])
+                invocation_active = params["run_id"] in self.active
+            return {**{key: value for key, value in record.items() if key != "settings"},
+                    "invocation_active": invocation_active}
         if method == "history.list":
             runs = [json.loads(path.read_text(encoding="utf-8")) for path in (self.data_dir / "runs").glob("*/run.json")]
             return {"runs": [{key: value for key, value in run.items() if key != "settings"} for run in sorted(runs, key=lambda x: x["created_at"], reverse=True)]}
@@ -1243,7 +1257,7 @@ def serve(data_dir):
                 request = json.loads(line)
                 if not isinstance(request, dict) or not isinstance(request.get("id"), str):
                     raise ValueError("Invalid application request.")
-                if request["method"] in {"models.list", "models.test", "models.catalog", "models.capabilities", "updates.check", "updates.download", "updates.inspect", "acceptance.compare", "audit.reconfigure", "memory.import_history", "memory.export", "memory.backup", "memory.import", "memory.approve", "memory.delete"}:
+                if request["method"] in {"models.list", "models.test", "models.catalog", "models.capabilities", "models.local.recommendations", "hardware.discover", "credentials.unlock", "updates.check", "updates.download", "updates.inspect", "acceptance.compare", "audit.reconfigure", "memory.import_history", "memory.export", "memory.backup", "memory.import", "memory.approve", "memory.delete"}:
                     slow_requests.submit(respond, request)
                 else:
                     respond(request)

@@ -1,4 +1,4 @@
-name: Test and build Windows deployment
+name: Test and build native deployments
 permissions:
   contents: read
 concurrency:
@@ -20,6 +20,23 @@ jobs:
       env:
         PYTHONPATH: engine
     - run: python scripts/verify_demo.py artifacts/linux-demo
+    - uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: 10.0.x
+    - name: Verify complete desktop form bindings and concurrent settings ownership
+      shell: bash
+      run: |
+        dotnet restore desktop/GetItTaxed.CrossPlatform.Tests/GetItTaxed.CrossPlatform.Tests.csproj --locked-mode
+        export GETITTAXED_PYTHON="$(command -v python)"
+        export GETITTAXED_ENGINE_DIR="$GITHUB_WORKSPACE/engine"
+        dotnet run --project desktop/GetItTaxed.CrossPlatform.Tests/GetItTaxed.CrossPlatform.Tests.csproj --no-restore --configuration Release -- artifacts/desktop-form-validation
+    - name: Preserve desktop form evidence
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: Desktop-form-validation
+        path: artifacts/desktop-form-validation/headless-*
+        if-no-files-found: warn
   windows:
     runs-on: ${{ matrix.runner }}
     steps:
@@ -86,6 +103,9 @@ jobs:
           artifacts/crt-preflight.json
           artifacts/crt-bundle-validation.json
           artifacts/portable-integrity.json
+          artifacts/*-engine.json
+          artifacts/*-launcher.json
+          artifacts/*-update-recovery.log
         if-no-files-found: ignore
     name: Windows (${{ matrix.architecture }})
     timeout-minutes: 45
@@ -97,10 +117,94 @@ jobs:
           runner: windows-2022
         - architecture: arm64
           runner: windows-11-arm
+  posix:
+    name: Native desktop (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - platform: linux-x64
+          runner: ubuntu-24.04
+          architecture: x64
+        - platform: linux-arm64
+          runner: ubuntu-24.04-arm
+          architecture: arm64
+        - platform: osx-x64
+          runner: macos-15-intel
+          architecture: x64
+        - platform: osx-arm64
+          runner: macos-15
+          architecture: arm64
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+        architecture: ${{ matrix.architecture }}
+    - uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: 10.0.x
+    - name: Install native Linux desktop and credential services
+      if: runner.os == 'Linux'
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y xvfb xauth libx11-6 libice6 libsm6 libfontconfig1 libglib2.0-0 libgl1 libicu74 libssl3 zlib1g gnome-keyring dbus-x11 binutils
+    - name: Install native build dependencies
+      run: python -m pip install -r engine/requirements.txt
+    - name: Run native engine and recovery regression tests
+      run: python -m unittest discover -s engine/tests -v
+      env:
+        PYTHONPATH: engine
+    - name: Verify real native credential persistence and locking
+      run: python scripts/verify_native_credentials.py --report artifacts/native-credentials.json
+    - name: Exercise official native local inference and model lifecycle
+      run: python scripts/verify_managed_runtime_posix.py --data-dir artifacts/managed-runtime-check --evidence artifacts/managed-runtime-validation.json
+    - name: Build, install, open native desktop and verify private-engine reports
+      shell: bash
+      run: |
+        if [ "$RUNNER_OS" = Linux ]; then
+          xvfb-run -a -s '-screen 0 1600x1000x24' python packaging/build-posix.py --platform '${{ matrix.platform }}' --output artifacts
+        else
+          python packaging/build-posix.py --platform '${{ matrix.platform }}' --output artifacts
+        fi
+    - name: Save tested native packages
+      uses: actions/upload-artifact@v4
+      with:
+        name: GetItTaxed-${{ matrix.platform }}
+        path: |
+          artifacts/GetItTaxed-*.zip
+          artifacts/GetItTaxed-*.deb
+          artifacts/GetItTaxed-*.tar.gz
+          artifacts/GetItTaxed-*.pkg
+          artifacts/GetItTaxed-*.dmg
+        if-no-files-found: error
+        retention-days: 30
+    - name: Preserve native acceptance evidence
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: POSIX-validation-evidence-${{ matrix.platform }}
+        path: |
+          artifacts/native-credentials.json
+          artifacts/managed-runtime-validation.json
+          artifacts/runtime-preparation.json
+          artifacts/native-architecture.json
+          artifacts/installed-native-architecture.json
+          artifacts/portable-integrity.json
+          artifacts/installer-validation.json
+          artifacts/update-validation.json
+          artifacts/posix-build.json
+          artifacts/installed-demo/desktop-integration.json
+          artifacts/installed-demo/desktop-health-failed.txt
+          artifacts/installed-demo/**/run-manifest.json
+        if-no-files-found: warn
   release:
     needs:
     - engine
     - windows
+    - posix
     - universal-install
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
@@ -122,11 +226,20 @@ jobs:
       with:
         pattern: Windows-validation-evidence-*
         path: native-evidence
+    - uses: actions/download-artifact@v4
+      with:
+        pattern: POSIX-validation-evidence-*
+        path: native-evidence
     - name: Retain native execution evidence
       run: |
         for architecture in x64 arm64; do
           for evidence in native-architecture installed-native-architecture update-validation managed-runtime-validation runtime-preparation crt-bundle-validation portable-integrity; do
             cp "native-evidence/Windows-validation-evidence-$architecture/$evidence.json" "release-files/$evidence-$architecture.json"
+          done
+        done
+        for platform in linux-x64 linux-arm64 osx-x64 osx-arm64; do
+          for evidence in native-credentials managed-runtime-validation runtime-preparation native-architecture installed-native-architecture portable-integrity installer-validation update-validation posix-build; do
+            cp "native-evidence/POSIX-validation-evidence-$platform/$evidence.json" "release-files/$evidence-$platform.json"
           done
         done
     - name: Publish the tested version once
@@ -146,9 +259,23 @@ jobs:
         cp docs/RELEASE-VALIDATION.md release-files/RELEASE-VALIDATION.md
         cd release-files
         cp "GetItTaxed-$version-Setup.exe" GetItTaxed-Setup.exe
-        sha256sum GetItTaxed-*-Setup.exe GetItTaxed-Setup.exe GetItTaxed-*-Windows-*.zip > SHA256SUMS.txt
-        printf '%s\n' "Product: Get It Taxed" "Version: $version" "Source commit: $RELEASE_COMMIT" "Successful workflow: https://github.com/$GH_REPO/actions/runs/$RELEASE_RUN_ID" "Required jobs: engine (Linux), native Windows x64 and ARM64, universal installer x64/ARM64/manual x64-on-ARM64" "Native checks: installed launcher, WPF/private-engine audit, independent workbook oracle, ten update/recovery and architecture-rejection cases per native architecture" "Binary hashes: SHA256SUMS.txt" > BUILD-RECEIPT.txt
-        gh release create "$tag" --target "$RELEASE_COMMIT" --title "Get It Taxed $version" --notes-file ../docs/RELEASE-NOTES.md GetItTaxed-*-Setup.exe GetItTaxed-Setup.exe GetItTaxed-*-Windows-*.zip universal-*.json native-architecture-*.json installed-native-architecture-*.json update-validation-*.json managed-runtime-validation-*.json runtime-preparation-*.json crt-bundle-validation-*.json portable-integrity-*.json FIRST-START.md RELEASE-VALIDATION.md SHA256SUMS.txt BUILD-RECEIPT.txt
+        python - <<'PY'
+        import hashlib
+        from pathlib import Path
+        files = sorted(path for path in Path('.').glob('GetItTaxed-*') if path.is_file() and (path.suffix in {'.exe', '.zip', '.deb', '.pkg', '.dmg'} or path.name.endswith('.tar.gz')))
+        with Path('SHA256SUMS.txt').open('w') as output:
+            for path in files:
+                with path.open('rb') as source:
+                    output.write(hashlib.file_digest(source, 'sha256').hexdigest() + '  ' + path.name + '\n')
+        PY
+        printf '%s\n' "Product: Get It Taxed" "Version: $version" "Source commit: $RELEASE_COMMIT" "Successful workflow: https://github.com/$GH_REPO/actions/runs/$RELEASE_RUN_ID" "Required jobs: engine, six native Windows/Linux/macOS targets, universal Windows installer x64/ARM64/manual x64-on-ARM64" "Native checks: installed desktop/private-engine audit, independent workbook oracle, secure credentials, local inference lifecycle, update/recovery and architecture rejection" "Binary hashes: SHA256SUMS.txt" > BUILD-RECEIPT.txt
+        python - <<'PY'
+        import os, subprocess
+        from pathlib import Path
+        assets = sorted(str(p) for p in Path('.').iterdir() if p.is_file() and (p.name.startswith('GetItTaxed-') or p.suffix == '.json' or p.name in {'FIRST-START.md', 'RELEASE-VALIDATION.md', 'SHA256SUMS.txt', 'BUILD-RECEIPT.txt'}))
+        version = next(line.split(': ', 1)[1] for line in Path('BUILD-RECEIPT.txt').read_text().splitlines() if line.startswith('Version: '))
+        subprocess.run(['gh', 'release', 'create', 'v' + version, '--target', os.environ['RELEASE_COMMIT'], '--title', 'Get It Taxed ' + version, '--notes-file', '../docs/RELEASE-NOTES.md', *assets], check=True)
+        PY
   universal-build:
     name: Assemble universal installer
     needs:
