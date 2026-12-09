@@ -25,6 +25,7 @@ jobs:
     runs-on: windows-2022
     outputs:
       version: ${{ steps.target.outputs.version }}
+      previous_matrix: ${{ steps.target.outputs.previous_matrix }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -41,17 +42,24 @@ jobs:
           $version = & python @arguments
           if ($LASTEXITCODE -ne 0) { throw 'Online delivery cannot be tested before the intended newer feed is activated.' }
           "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-      - name: Fetch both previous published applications
+          $matrix = python scripts/published_release_history.py --matrix --target-version $version
+          if ($LASTEXITCODE -ne 0) { throw 'Historical client matrix could not be verified.' }
+          $remaining = @((ConvertFrom-Json $matrix).include | Where-Object { $_.platform -ne 'win-x64' })
+          $platformMatrix = @{ include = $remaining } | ConvertTo-Json -Depth 10 -Compress
+          "previous_matrix=$platformMatrix" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+      - name: Fetch every recorded previous Windows x64 application
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          foreach ($previous in @('0.1.0', '0.2.0')) {
+          $previousVersions = python scripts/published_release_history.py --windows-versions | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw 'Published client history could not be read.' }
+          foreach ($previous in $previousVersions) {
             gh release download "v$previous" --pattern "GetItTaxed-$previous-Windows-x64.zip" --dir tested
             if ($LASTEXITCODE -ne 0) { throw "Could not fetch previous release $previous" }
           }
-      - name: Check and download through both previous Windows clients
+      - name: Check and download through every previous Windows x64 client
         shell: pwsh
         env:
           VERSION: ${{ steps.target.outputs.version }}
@@ -59,7 +67,9 @@ jobs:
           $version = $env:VERSION
           $feed = 'https://raw.githubusercontent.com/${{ github.repository }}/main/updates/stable.json'
           $results = @()
-          foreach ($previous in @('0.1.0', '0.2.0')) {
+          $previousVersions = python scripts/published_release_history.py --windows-versions | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw 'Published client history could not be read.' }
+          foreach ($previous in $previousVersions) {
             $receipt = "tested/online-from-$previous.json"
             python scripts/verify_online_update.py "tested/GetItTaxed-$previous-Windows-x64.zip" "online-installation-$previous" $feed $version $receipt --from-version $previous
             if ($LASTEXITCODE -ne 0) { throw "Public online delivery failed from $previous" }
@@ -87,8 +97,53 @@ jobs:
             gh release upload "v$version" tested/online-update-validation.json
             if ($LASTEXITCODE -ne 0) { throw 'Could not publish online delivery evidence.' }
           }
+  previous-platform-delivery:
+    name: Previous native client delivery (${{ matrix.case }})
+    needs: delivery
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.delivery.outputs.previous_matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: ${{ matrix.architecture }}
+      - name: Download through the actual previously published native client
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.delivery.outputs.version }}
+          PREVIOUS: ${{ matrix.from_version }}
+          PORTABLE: ${{ matrix.asset }}
+          PLATFORM: ${{ matrix.platform }}
+          CASE: ${{ matrix.case }}
+        run: |
+          gh release download "v$PREVIOUS" --pattern "$PORTABLE" --dir tested
+          feed='https://raw.githubusercontent.com/${{ github.repository }}/main/updates/stable.json'
+          python scripts/verify_online_update.py "tested/$PORTABLE" "online-previous-$CASE" "$feed" "$VERSION" "tested/previous-online-$CASE.json" --from-version "$PREVIOUS" --platform "$PLATFORM"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: previous-native-online-evidence-${{ matrix.case }}
+          path: tested/previous-online-${{ matrix.case }}.json
+          if-no-files-found: warn
+      - name: Attach original client delivery evidence
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.delivery.outputs.version }}
+          CASE: ${{ matrix.case }}
+        run: |
+          evidence="previous-online-$CASE.json"
+          if ! gh release download "v$VERSION" --pattern "$evidence" --dir existing; then
+            gh release upload "v$VERSION" "tested/$evidence"
+          fi
   native-delivery:
-    name: Published native delivery (${{ matrix.architecture }})
+    name: Published delivery (${{ matrix.architecture }}; ${{ matrix.execution }})
     needs: delivery
     runs-on: ${{ matrix.runner }}
     strategy:
@@ -97,8 +152,13 @@ jobs:
         include:
           - architecture: x64
             runner: windows-2022
+            execution: native
           - architecture: arm64
             runner: windows-11-arm
+            execution: native
+          - architecture: x86
+            runner: windows-2022
+            execution: WOW64 on x64
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -115,9 +175,11 @@ jobs:
           $architecture = '${{ matrix.architecture }}'
           $portable = "GetItTaxed-$env:VERSION-Windows-$architecture.zip"
           gh release download "v$env:VERSION" --pattern $portable --dir tested
-          if ($LASTEXITCODE -ne 0) { throw 'Could not fetch the immutable native application.' }
+          if ($LASTEXITCODE -ne 0) { throw 'Could not fetch the source-bound application.' }
           $feed = 'https://raw.githubusercontent.com/${{ github.repository }}/main/updates/stable.json'
-          python scripts/verify_native_distribution.py "tested/$portable" "native-delivery-$architecture" "tested/native-online-$architecture.json" --platform "win-$architecture" --version $env:VERSION --feed $feed
+          $options = @()
+          if ($architecture -eq 'x86') { $options += '--allow-wow64' }
+          python scripts/verify_native_distribution.py "tested/$portable" "native-delivery-$architecture" "tested/native-online-$architecture.json" --platform "win-$architecture" --version $env:VERSION --feed $feed @options
           if ($LASTEXITCODE -ne 0) { throw 'Native public distribution verification failed.' }
       - uses: actions/upload-artifact@v4
         if: always()

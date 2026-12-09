@@ -53,7 +53,12 @@ jobs:
       run: ./packaging/check-crt.ps1 -Architecture ${{ matrix.architecture }} -EvidencePath artifacts/crt-preflight.json
     - name: Install build dependencies
       id: dependencies
-      run: python -m pip install -r engine/requirements.txt
+      shell: pwsh
+      run: |
+        python scripts/windows_runtime.py requirements --architecture '${{ matrix.architecture }}' --requirements engine/requirements.txt --output artifacts/windows-build-requirements.txt
+        if ($LASTEXITCODE -ne 0) { throw 'Windows dependency selection failed.' }
+        python -m pip install -r artifacts/windows-build-requirements.txt
+        if ($LASTEXITCODE -ne 0) { throw 'Windows build dependency installation failed.' }
     - name: Ensure installer compiler
       shell: pwsh
       run: |
@@ -66,13 +71,15 @@ jobs:
       run: python -m unittest discover -s engine/tests -v
       env:
         PYTHONPATH: engine
-    - name: Install and exercise official native model runtime
+    - name: Exercise local runtime with measured controller and inference architectures
       if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
       env:
         GETITTAXED_TEST_GITHUB_TOKEN: ${{ github.token }}
       shell: pwsh
       run: |
-        python scripts/verify_managed_runtime.py --data-dir artifacts/managed-runtime-check --evidence artifacts/managed-runtime-validation.json
+        $options = @()
+        if ('${{ matrix.architecture }}' -eq 'x86') { $options += '--allow-wow64-controller' }
+        python scripts/verify_managed_runtime.py --data-dir artifacts/managed-runtime-check --evidence artifacts/managed-runtime-validation.json @options
         if ($LASTEXITCODE -ne 0) { throw 'Official native runtime lifecycle acceptance failed.' }
     - name: Preserve native model evidence before packaging
       if: always()
@@ -85,7 +92,10 @@ jobs:
       id: native-build
       if: ${{ !cancelled() && steps.dependencies.outcome == 'success' && steps.installer-choices.outcome == 'success' }}
       shell: pwsh
-      run: ./packaging/build.ps1 -Architecture ${{ matrix.architecture }}
+      run: |
+        $options = @{}
+        if ('${{ matrix.architecture }}' -eq 'x86') { $options.AllowCompatibilityHost = $true }
+        ./packaging/build.ps1 -Architecture ${{ matrix.architecture }} @options
     - name: Save tested deployment
       if: ${{ !cancelled() && steps.native-build.outcome == 'success' }}
       uses: actions/upload-artifact@v4
@@ -114,6 +124,7 @@ jobs:
           artifacts/installed-native-architecture.json
           artifacts/runtime-preparation.json
           artifacts/python-dependency-install.json
+          artifacts/dependency-selection.json
           artifacts/managed-runtime-validation.json
           artifacts/crt-preflight.json
           artifacts/crt-bundle-validation.json
@@ -122,7 +133,7 @@ jobs:
           artifacts/*-launcher.json
           artifacts/*-update-recovery.log
         if-no-files-found: ignore
-    name: Windows (${{ matrix.architecture }})
+    name: Windows (${{ matrix.architecture }}; ${{ matrix.execution }})
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -130,8 +141,13 @@ jobs:
         include:
         - architecture: x64
           runner: windows-2022
+          execution: native
         - architecture: arm64
           runner: windows-11-arm
+          execution: native
+        - architecture: x86
+          runner: windows-2022
+          execution: WOW64 on x64
   posix:
     name: Native desktop (${{ matrix.platform }})
     runs-on: ${{ matrix.runner }}
@@ -279,7 +295,7 @@ jobs:
         path: native-evidence
     - name: Retain native execution evidence
       run: |
-        for architecture in x64 arm64; do
+        for architecture in x64 arm64 x86; do
           for evidence in native-architecture installed-native-architecture update-validation managed-runtime-validation runtime-preparation crt-bundle-validation portable-integrity; do
             cp "native-evidence/Windows-validation-evidence-$architecture/$evidence.json" "release-files/$evidence-$architecture.json"
           done
@@ -312,7 +328,7 @@ jobs:
         print('Retaining the exact existing draft for this source commit; authenticated upgrade gates still control publication.')
         PY
           else
-            echo "Release $tag already exists; published binaries are immutable."
+            echo "Release $tag already exists; use a new version for different application bytes."
           fi
           exit 0
         fi
@@ -331,7 +347,7 @@ jobs:
                 with path.open('rb') as source:
                     output.write(hashlib.file_digest(source, 'sha256').hexdigest() + '  ' + path.name + '\n')
         PY
-        printf '%s\n' "Product: Get It Taxed" "Version: $version" "Source commit: $RELEASE_COMMIT" "Successful workflow: https://github.com/$GH_REPO/actions/runs/$RELEASE_RUN_ID" "Required jobs: engine, six native Windows/Linux/macOS targets, universal Windows installer x64/ARM64/manual x64-on-ARM64, universal Linux deb/tar on x64/ARM64, universal macOS pkg on Intel/Apple Silicon" "Native checks: installed desktop/private-engine audit, independent workbook oracle, secure credentials, local inference lifecycle, update/recovery and architecture rejection" "Binary hashes: SHA256SUMS.txt" > BUILD-RECEIPT.txt
+        printf '%s\n' "Product: Get It Taxed" "Version: $version" "Source commit: $RELEASE_COMMIT" "Successful workflow: https://github.com/$GH_REPO/actions/runs/$RELEASE_RUN_ID" "Required jobs: engine, six native Windows/Linux/macOS targets, Windows x86 execution on x64 under WOW64, universal Windows installer x86/x64/ARM64 plus explicit compatibility cases, universal Linux deb/tar on x64/ARM64, universal macOS pkg on Intel/Apple Silicon" "Execution checks: installed desktop/private-engine audit, independent workbook oracle, secure credentials, local inference lifecycle, update/recovery and architecture rejection" "x86 boundary: WOW64 execution does not establish a native 32-bit Windows OS or native 32-bit inference runtime" "Binary hashes: SHA256SUMS.txt" > BUILD-RECEIPT.txt
         python - <<'PY'
         import os, subprocess
         from pathlib import Path
@@ -360,6 +376,10 @@ jobs:
       with:
         name: GetItTaxed-Windows-arm64
         path: tested/arm64
+    - uses: actions/download-artifact@v4
+      with:
+        name: GetItTaxed-Windows-x86
+        path: tested/x86
     - name: Ensure installer compiler
       shell: pwsh
       run: |
@@ -368,7 +388,7 @@ jobs:
       shell: pwsh
       run: |-
         $version = (Get-Content engine/getittaxed/__init__.py -Raw | Select-String '"(\d+\.\d+\.\d+)"').Matches[0].Groups[1].Value
-        ./packaging/build-universal.ps1 -Version $version -X64Portable "tested/x64/GetItTaxed-$version-Windows-x64.zip" -Arm64Portable "tested/arm64/GetItTaxed-$version-Windows-arm64.zip" -OutputDirectory artifacts -EnableX64OnArm64
+        ./packaging/build-universal.ps1 -Version $version -X64Portable "tested/x64/GetItTaxed-$version-Windows-x64.zip" -Arm64Portable "tested/arm64/GetItTaxed-$version-Windows-arm64.zip" -X86Portable "tested/x86/GetItTaxed-$version-Windows-x86.zip" -OutputDirectory artifacts -EnableX64OnArm64
     - uses: actions/upload-artifact@v4
       with:
         name: GetItTaxed-Universal
@@ -401,6 +421,11 @@ jobs:
           python: arm64
           choice: x64
           platform: win-x64
+        - case: x64-compatible-x86
+          runner: windows-2022
+          python: x64
+          choice: x86
+          platform: win-x86
     steps:
     - uses: actions/checkout@v4
     - uses: actions/setup-python@v5
@@ -416,7 +441,7 @@ jobs:
       shell: pwsh
       run: |-
         $setup = (Get-ChildItem tested/GetItTaxed-*-Setup.exe).FullName
-        python scripts/verify_installer_architecture.py $setup installed-universal tested/universal-${{ matrix.case }}.json --architecture ${{ matrix.choice }} --expected-platform ${{ matrix.platform }}
+        python scripts/verify_installer_architecture.py $setup installed-universal tested/universal-${{ matrix.case }}.json --architecture ${{ matrix.choice }} --expected-platform ${{ matrix.platform }} --x86-included
         if ($LASTEXITCODE -ne 0) { throw 'Universal installer acceptance failed.' }
     - uses: actions/upload-artifact@v4
       if: always()

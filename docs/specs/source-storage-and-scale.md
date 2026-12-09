@@ -76,10 +76,13 @@ the old reader. A missing legacy dependency produces an explicit error when
 that historical audit is accessed. New indexing, querying and application health
 checks do not require DuckDB to import successfully.
 
-The current six-platform package dependency set retains the legacy reader.
-Removing a native dependency from the new-index path improves the feasibility
-of additional targets; it is not evidence that a new processor architecture has
-passed native installation, GUI, credentials, inference or update acceptance.
+The original six-platform package dependency sets retain the legacy reader.
+The new Windows x86 build omits only that legacy dependency, because its vendor
+does not provide the required 32-bit wheel. New SQLite audits remain available;
+opening a captured DuckDB-backed audit still requires a package with that reader.
+Removing this dependency from new indexing is not evidence that a new processor
+architecture has passed installation, GUI, credentials, inference or update
+acceptance. See [Windows x86 deployment](windows-x86-deployment.md).
 
 ## The independent unique-workbook benchmark
 
@@ -139,6 +142,27 @@ not an uncached operating-system or storage controller.
 The source original footprint was 1,455,267 logical bytes / 4,096,000 allocated
 bytes in each run, separate from the retained cache figures. The comparison
 receipt is [unique-workbooks-1000-comparison.json](../validation/unique-workbooks-1000-comparison.json).
+
+The subsequent 10,000-workbook run used 10,000 distinct source hashes and checked
+all 20,000 transaction records against an independently computed exact total of
+`2000100.00`. Both application-cache phases passed with zero extraction errors:
+
+| Actual 10,000-workbook measurement | Cold application cache | Warm application cache |
+|---|---:|---:|
+| Index wall time | 12.252217 s | 4.221425 s |
+| Index CPU time | 11.306062 s | 4.187498 s |
+| Catalog verification | 3.397946 s | 2.802525 s |
+| Independent transaction accounting | 4.834735 s | 4.453516 s |
+| Peak process RSS | 72,306,688 bytes | 90,329,088 bytes |
+
+The retained cache occupied 33,341,691 logical bytes / 59,899,904 allocated bytes,
+including 40 row-store shards and retained source snapshots. The original source
+folder occupied 14,565,627 logical bytes / 40,960,000 allocated bytes. A 32-file
+pilot verified accounting and storage headroom before the requested run. The
+same host had nine available CPU cores; no inference server was running during
+this coordinated measurement. The full receipt, including the pilot, observed
+hardware and unknown GPU telemetry, is
+[unique-workbooks-10000.json](../validation/unique-workbooks-10000.json).
 
 These tiny but genuinely distinct workbooks exercise extraction, record identity,
 cache storage and arithmetic reconciliation. They do not measure million-workbook

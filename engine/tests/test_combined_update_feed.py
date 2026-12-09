@@ -4,6 +4,7 @@ import copy
 import hashlib
 import importlib.util
 import json
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -67,7 +68,7 @@ class CombinedUpdateFeedTests(unittest.TestCase):
         receipt = COMBINER.combine(self.metadata, self.public, self.key_file)
         combined = json.loads((self.metadata / "feed.json").read_text())
         self.assertEqual(receipt["version"], "0.3.0")
-        self.assertEqual(receipt["platforms"], ["linux-arm64", "linux-x64", "osx-arm64", "osx-x64", "win-arm64", "win-x64"])
+        self.assertEqual(receipt["platforms"], ["linux-arm64", "linux-x64", "osx-arm64", "osx-x64", "win-arm64", "win-x64", "win-x86"])
         self.assertEqual(set(combined["release"]), {"version", "sha256", "download_url", "release_notes"})
         # This is the exact canonical payload used by the unmodified old client.
         verify_signature(combined["release"], combined["signature"], self.public)
@@ -94,6 +95,19 @@ class CombinedUpdateFeedTests(unittest.TestCase):
                 COMBINER.combine(self.metadata, self.public, self.key_file)
             self.assertFalse((self.metadata / "feed.json").exists())
             path.write_bytes(original)
+
+    def test_historical_six_platform_feed_remains_verifiable_but_new_combination_requires_x86(self):
+        COMBINER.combine(self.metadata, self.public, self.key_file)
+        path = self.metadata / "feed.json"
+        combined = json.loads(path.read_text())
+        del combined["releases"]["win-x86"]
+        path.write_text(json.dumps(combined))
+        with self.assertRaisesRegex(ValueError, "platform map"):
+            COMBINER.verify_combined(self.metadata, self.public)
+        shutil.rmtree(self.metadata / "x86")
+        self.assertTrue(COMBINER.verify_combined(self.metadata, self.public)["verified"])
+        with self.assertRaises(FileNotFoundError):
+            COMBINER.combine(self.metadata, self.public, self.key_file)
 
     def test_validly_signed_inconsistent_platform_version_hash_url_or_notes_are_rejected(self):
         folder = self.metadata / "arm64"

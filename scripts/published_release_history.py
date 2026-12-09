@@ -1,19 +1,15 @@
-"""Immutable public client identities and distribution sequencing, using only stdlib.
+"""Authenticated public client identities and distribution sequencing, using only stdlib.
 
 Readiness checks do not authenticate a feed or prove network delivery. The actual
 published clients perform those separate checks in the distribution jobs.
 """
 
 import argparse
+import hashlib
 import json
 import re
 from pathlib import Path
 
-
-PUBLISHED_PORTABLES = {
-    "0.1.0": "2378497ff93061673aa8108103114833f4f1f635fe5216f1241b66e9f28fdace",
-    "0.2.0": "0cbeb891dc034ee08200b6cb324634718e2f0ddbc49d204b80ffe83dc82c3c96",
-}
 
 # Keep this stdlib-only: the distribution readiness job runs before installing
 # engine dependencies. These directory names are part of the publisher layout,
@@ -21,6 +17,7 @@ PUBLISHED_PORTABLES = {
 PLATFORM_DIRECTORIES = {
     "win-x64": "x64",
     "win-arm64": "arm64",
+    "win-x86": "x86",
     "linux-x64": "linux-x64",
     "linux-arm64": "linux-arm64",
     "osx-x64": "osx-x64",
@@ -32,6 +29,79 @@ def version_components(value):
     if not isinstance(value, str) or not re.fullmatch(r"\d+\.\d+\.\d+", value):
         raise ValueError("A release identity must contain three numeric version components.")
     return tuple(map(int, value.split(".")))
+
+
+def load_published_clients(path=None):
+    """Read exact historical release artifacts, not candidate publisher metadata."""
+    path = Path(path) if path is not None else Path(__file__).resolve().parents[1] / "packaging/published-clients.json"
+    registry = json.loads(path.read_text(encoding="utf-8"))
+    if registry.get("schema") != 1 or not isinstance(registry.get("releases"), list):
+        raise ValueError("Unknown published-client registry schema.")
+    result = {}
+    labels = {"win": "Windows", "linux": "Linux", "osx": "macOS"}
+    for release in registry["releases"]:
+        version = release.get("version")
+        version_components(version)
+        portables = release.get("portables")
+        if version in result or not isinstance(portables, dict) or not portables:
+            raise ValueError("Published versions must have one nonempty portable population.")
+        for platform, item in portables.items():
+            if platform not in PLATFORM_DIRECTORIES or not isinstance(item, dict):
+                raise ValueError("Published portable platform is unknown.")
+            system, arch = platform.split("-", 1)
+            expected = f"GetItTaxed-{version}-{labels[system]}-{arch}.zip"
+            if item.get("asset") != expected or not re.fullmatch(r"[0-9a-f]{64}", str(item.get("sha256"))):
+                raise ValueError("Published portable identity or digest is invalid.")
+        provenance = release.get("provenance")
+        if provenance is not None:
+            relative = Path(str(provenance.get("path", "")))
+            if relative.is_absolute() or ".." in relative.parts or relative.as_posix() != f"publisher/v{version}/build-provenance.json":
+                raise ValueError("Published build provenance path is invalid.")
+            source = path.parent.parent / relative
+            data = source.read_bytes()
+            if hashlib.sha256(data).hexdigest() != provenance.get("sha256"):
+                raise ValueError("Published build provenance digest changed.")
+            observed = json.loads(data)
+            if observed.get("version") != version or observed.get("build_gate_passed") is not True:
+                raise ValueError("Published build provenance is not a successful matching version.")
+            entries = observed.get("signed_platforms", [])
+            checked = {}
+            for entry in entries:
+                target = entry.get("platform")
+                if target in checked or entry.get("version") != version or entry.get("signature_verified") is not True or entry.get("exact_public_metadata_reconstruction_verified") is not True:
+                    raise ValueError("Published build provenance contains invalid signed platform evidence.")
+                checked[target] = {"asset": entry.get("portable_name"), "sha256": str(entry.get("portable_digest", "")).removeprefix("sha256:")}
+            if checked != portables:
+                raise ValueError("Published portable population differs from its verified provenance.")
+        result[version] = portables
+    if not result:
+        raise ValueError("Published-client registry cannot be empty.")
+    return result
+
+
+PUBLISHED_CLIENTS = load_published_clients()
+PUBLISHED_PORTABLES = {version: platforms["win-x64"]["sha256"]
+                      for version, platforms in PUBLISHED_CLIENTS.items() if "win-x64" in platforms}
+
+
+def previous_client_matrix(target_version):
+    """Select all actually published prior clients with an available native CI host."""
+    target = version_components(target_version)
+    runners = {"win-x64": "windows-2022", "win-arm64": "windows-11-arm",
+               "linux-x64": "ubuntu-24.04", "linux-arm64": "ubuntu-24.04-arm",
+               "osx-x64": "macos-15-intel", "osx-arm64": "macos-15"}
+    cases = []
+    for version in sorted(PUBLISHED_CLIENTS, key=version_components):
+        if version_components(version) >= target:
+            continue
+        for platform, portable in sorted(PUBLISHED_CLIENTS[version].items()):
+            if platform not in runners:
+                raise ValueError("A historical client has no declared native acceptance runner: " + platform)
+            cases.append({"case": version + "-" + platform, "from_version": version, "platform": platform,
+                          "architecture": platform.split("-", 1)[1], "runner": runners[platform], **portable})
+    if not cases:
+        raise ValueError("No previously published clients precede this target version.")
+    return {"include": cases}
 
 
 def require_newer_release(version, previous_versions=PUBLISHED_PORTABLES):
@@ -57,9 +127,13 @@ def delivery_target(repository_root, expected_version=None):
         raise ValueError("Publisher target, package manifest and intended feed identify different versions.")
     multi_platform = any((metadata / directory).exists() for directory in PLATFORM_DIRECTORIES.values()) or "releases" in intended
     if multi_platform:
-        if not isinstance(intended.get("releases"), dict) or set(intended["releases"]) != set(PLATFORM_DIRECTORIES):
-            raise ValueError("The activated release requires all six exact signed platform entries.")
-        for platform, directory in PLATFORM_DIRECTORIES.items():
+        releases = intended.get("releases")
+        includes_x86 = (metadata / "x86").exists() or isinstance(releases, dict) and "win-x86" in releases
+        present = {platform: directory for platform, directory in PLATFORM_DIRECTORIES.items()
+                   if platform != "win-x86" or includes_x86}
+        if not isinstance(releases, dict) or set(releases) != set(present):
+            raise ValueError("The activated release requires every exact signed platform entry in its complete declared set.")
+        for platform, directory in present.items():
             platform_metadata = metadata / directory
             if not platform_metadata.is_dir():
                 raise ValueError(f"Publisher platform {platform} is missing its required {directory} metadata directory.")
@@ -91,5 +165,15 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repository-root", type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument("--expected-version")
+    parser.add_argument("--matrix", action="store_true", help="Emit actual prior published native-client CI cases.")
+    parser.add_argument("--target-version")
+    parser.add_argument("--windows-versions", action="store_true", help="Emit retained Windows x64 baseline versions.")
     args = parser.parse_args()
-    print(delivery_target(args.repository_root, args.expected_version))
+    if args.matrix:
+        if not args.target_version:
+            parser.error("--matrix requires --target-version")
+        print(json.dumps(previous_client_matrix(args.target_version), separators=(",", ":")))
+    elif args.windows_versions:
+        print(json.dumps(sorted(PUBLISHED_PORTABLES, key=version_components)))
+    else:
+        print(delivery_target(args.repository_root, args.expected_version))

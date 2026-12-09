@@ -1,5 +1,5 @@
 #ifndef AppVersion
-  #define AppVersion "0.3.0"
+  #define AppVersion "0.4.0"
 #endif
 #ifndef UniversalInstaller
   #define UniversalInstaller 0
@@ -10,9 +10,12 @@
 #ifndef AllowX64OnArm64
   #define AllowX64OnArm64 0
 #endif
+#ifndef IncludeX86
+  #define IncludeX86 0
+#endif
 ; ISCC /D values are strings; convert numeric feature switches explicitly.
-#if (AppArchitecture != "x64") && (AppArchitecture != "arm64")
-  #error AppArchitecture must be x64 or arm64.
+#if (AppArchitecture != "x64") && (AppArchitecture != "arm64") && (AppArchitecture != "x86")
+  #error AppArchitecture must be x86, x64, or arm64.
 #endif
 
 [Setup]
@@ -25,7 +28,11 @@ DefaultDirName={localappdata}\Programs\Get It Taxed
 DefaultGroupName=Get It Taxed
 PrivilegesRequired=lowest
 #if Int(UniversalInstaller)
+  #if Int(IncludeX86)
+ArchitecturesAllowed=x86os x64os arm64
+  #else
 ArchitecturesAllowed=x64os arm64
+  #endif
 ArchitecturesInstallIn64BitMode=x64os arm64
 MinVersion=10.0.17763
 OutputBaseFilename=GetItTaxed-{#AppVersion}-Setup
@@ -34,6 +41,11 @@ ArchitecturesAllowed=arm64
 ArchitecturesInstallIn64BitMode=arm64
 MinVersion=10.0.22621
 OutputBaseFilename=GetItTaxed-{#AppVersion}-Windows-arm64-Setup
+#elif AppArchitecture == "x86"
+ArchitecturesAllowed=x86os x64os
+ArchitecturesInstallIn64BitMode=x64os
+MinVersion=10.0.17763
+OutputBaseFilename=GetItTaxed-{#AppVersion}-Windows-x86-Setup
 #else
   #if Int(AllowX64OnArm64)
 ArchitecturesAllowed=x64compatible
@@ -75,6 +87,11 @@ Source: "{#X64SourceDir}\..\manifest.json"; DestDir: "{app}"; DestName: "package
 Source: "{#Arm64SourceDir}\*"; DestDir: "{app}\app"; Flags: ignoreversion recursesubdirs createallsubdirs; Check: InstallArm64
 Source: "{#Arm64SourceDir}\..\GetItTaxed.Launcher.exe"; DestDir: "{app}"; Flags: ignoreversion; Check: InstallArm64
 Source: "{#Arm64SourceDir}\..\manifest.json"; DestDir: "{app}"; DestName: "package-manifest.json"; Flags: ignoreversion; Check: InstallArm64
+  #if Int(IncludeX86)
+Source: "{#X86SourceDir}\*"; DestDir: "{app}\app"; Flags: ignoreversion recursesubdirs createallsubdirs; Check: InstallX86
+Source: "{#X86SourceDir}\..\GetItTaxed.Launcher.exe"; DestDir: "{app}"; Flags: ignoreversion; Check: InstallX86
+Source: "{#X86SourceDir}\..\manifest.json"; DestDir: "{app}"; DestName: "package-manifest.json"; Flags: ignoreversion; Check: InstallX86
+  #endif
 #else
 Source: "{#SourceDir}\*"; DestDir: "{app}\app"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#SourceDir}\..\GetItTaxed.Launcher.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -107,6 +124,7 @@ var
   ArchitecturePage: TInputOptionWizardPage;
   NativeChoiceIndex: Integer;
   CompatibilityChoiceIndex: Integer;
+  CompatibilityArchitecture: String;
 
 function GetFileAttributesW(FileName: String): Cardinal;
   external 'GetFileAttributesW@kernel32.dll stdcall';
@@ -114,6 +132,7 @@ function GetFileAttributesW(FileName: String): Cardinal;
 function NativeArchitecture: String;
 begin
   case ProcessorArchitecture of
+    paX86: Result := 'x86';
     paX64: Result := 'x64';
     paArm64: Result := 'arm64';
   else
@@ -140,15 +159,23 @@ var
 begin
   Result := '';
   if NativeArchitecture = 'unsupported' then
-    Result := 'Get It Taxed supports Windows x64 and Windows ARM64. 32-bit Windows, ARM32, RISC-V and unrecognized architectures are not supported.'
-  else if (Architecture <> 'x64') and (Architecture <> 'arm64') then
-    Result := 'Choose automatic, x64, or ARM64 architecture. This installer has no 32-bit, ARM32, or RISC-V application.'
+    Result := 'This installer requires recognized Windows x86, x64, or ARM64 architecture. ARM32, RISC-V and unrecognized architectures are not supported.'
+  else if (Architecture <> 'x64') and (Architecture <> 'arm64') and (Architecture <> 'x86') then
+    Result := 'Choose automatic, x86, x64, or ARM64 architecture. This installer has no ARM32 or RISC-V application.'
+#if Int(UniversalInstaller) && !Int(IncludeX86)
+  else if Architecture = 'x86' then
+    Result := 'This installer does not contain the Windows x86 application.'
+#endif
 #if !Int(UniversalInstaller)
   else if Architecture <> '{#AppArchitecture}' then
     Result := 'This installer contains only the {#AppArchitecture} application. Use the universal Get It Taxed installer to choose a different supported build.'
 #endif
   else if (Architecture = 'arm64') and (NativeArchitecture <> 'arm64') then
     Result := 'The ARM64 application requires ARM64 Windows. Choose automatic or x64 on this computer.'
+  else if (Architecture <> 'x86') and (NativeArchitecture = 'x86') then
+    Result := 'This computer runs 32-bit Windows and requires the x86 application.'
+  else if (Architecture = 'x86') and (NativeArchitecture = 'arm64') then
+    Result := 'This release supports x86 on 32-bit or x64 Windows. Choose the native ARM64 application on this computer.'
   else if (Architecture = 'x64') and (NativeArchitecture = 'arm64') then
   begin
 #if Int(AllowX64OnArm64)
@@ -194,6 +221,7 @@ var
 begin
   NativeChoiceIndex := -1;
   CompatibilityChoiceIndex := -1;
+  CompatibilityArchitecture := '';
 #if Int(UniversalInstaller)
   Introduction := 'Get It Taxed can select the application that matches this computer. The compatible manual choices below are optional.';
   NativeProblem := ArchitectureProblem(NativeArchitecture);
@@ -206,7 +234,17 @@ begin
   NativeChoiceIndex := ArchitecturePage.Add('Windows ' + Uppercase(NativeArchitecture) + ' native application');
 #if Int(AllowX64OnArm64)
   if (NativeArchitecture = 'arm64') and IsX64Compatible then
+  begin
     CompatibilityChoiceIndex := ArchitecturePage.Add('Windows x64 compatibility application (runs through Windows emulation)');
+    CompatibilityArchitecture := 'x64';
+  end;
+#endif
+#if Int(IncludeX86)
+  if NativeArchitecture = 'x64' then
+  begin
+    CompatibilityChoiceIndex := ArchitecturePage.Add('Windows x86 application (32-bit; smaller address space)');
+    CompatibilityArchitecture := 'x86';
+  end;
 #endif
   ArchitecturePage.SelectedValueIndex := 0;
   if RequestedArchitecture <> 'auto' then
@@ -227,7 +265,7 @@ begin
   else if ArchitecturePage.SelectedValueIndex = NativeChoiceIndex then
     RequestedArchitecture := NativeArchitecture
   else if ArchitecturePage.SelectedValueIndex = CompatibilityChoiceIndex then
-    RequestedArchitecture := 'x64';
+    RequestedArchitecture := CompatibilityArchitecture;
 #endif
   PayloadArchitecture := ResolveArchitecture(RequestedArchitecture);
 end;
@@ -335,10 +373,17 @@ begin
   Result := (GetIniString('Installation', 'ProductId', '', Marker) = ProductId) and
     (RecordedRoot <> '') and SameDirectory(RecordedRoot, Directory);
   if not Result then
-    if RegQueryStringValue(HKCU64, UninstallKey, 'Inno Setup: App Path', RegisteredRoot) then
+  begin
+    RegisteredRoot := '';
+    if IsWin64 then
+      RegQueryStringValue(HKCU64, UninstallKey, 'Inno Setup: App Path', RegisteredRoot);
+    if RegisteredRoot = '' then
+      RegQueryStringValue(HKCU32, UninstallKey, 'Inno Setup: App Path', RegisteredRoot);
+    if RegisteredRoot <> '' then
       Result := SameDirectory(RegisteredRoot, Directory) and
         FileExists(AddBackslash(Directory) + 'GetItTaxed.Launcher.exe') and
         FileExists(AddBackslash(Directory) + 'app\engine\getittaxed\__init__.py');
+  end;
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
@@ -410,4 +455,9 @@ end;
 function InstallArm64: Boolean;
 begin
   Result := PayloadArchitecture = 'arm64';
+end;
+
+function InstallX86: Boolean;
+begin
+  Result := PayloadArchitecture = 'x86';
 end;

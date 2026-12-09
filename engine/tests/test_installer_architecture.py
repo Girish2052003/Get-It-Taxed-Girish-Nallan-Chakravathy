@@ -17,6 +17,16 @@ SPEC.loader.exec_module(installer)
 
 
 class InstallerPayloadIntegrityTests(unittest.TestCase):
+    def test_x86_installer_selection_distinguishes_native_windows_and_wow64(self):
+        self.assertEqual(installer.installation_execution("x86", "auto", "win-x86", True), "native")
+        self.assertEqual(installer.installation_execution("x64", "x86", "win-x86", True), "wow64_compatibility")
+        self.assertEqual(installer.installation_execution("x64", "auto", "win-x64", True), "native")
+        self.assertEqual(installer.installation_execution("arm64", "x64", "win-x64", True), "emulated_compatibility")
+        for case in (("x64", "auto", "win-x86", True), ("arm64", "x86", "win-x86", True),
+                     ("x86", "x64", "win-x64", True), ("x64", "x86", "win-x86", False)):
+            with self.subTest(case=case), self.assertRaises(ValueError):
+                installer.installation_execution(*case)
+
     def fixture(self):
         # These deliberately are NOT executable PE binaries. Manifest tests
         # may inspect them; full preparation must reject them before packaging.

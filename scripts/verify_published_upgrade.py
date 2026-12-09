@@ -1,0 +1,262 @@
+"""Upgrade and roll back an actual published cross-platform client with real signatures.
+
+Every updater call runs in the selected portable's private interpreter. The
+production publisher key and application bytes are never replaced with test
+signatures. Synthetic user data lives only in this isolated acceptance workspace.
+"""
+from __future__ import annotations
+
+import argparse
+from contextlib import nullcontext
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+from published_release_history import PUBLISHED_CLIENTS, require_newer_release
+from verify_native_distribution import (execution_mode, private_interpreter,
+                                        require_host_family, sha256_file)
+
+
+def validate_upgrade_result(result, platform, previous, current):
+    require_newer_release(current, [previous])
+    if result.get("passed") is not True or result.get("upgrade_performed") is not True:
+        raise ValueError("A successful actual published-version upgrade is required.")
+    if (result.get("platform"), result.get("from_version"), result.get("to_version")) != (platform, previous, current):
+        raise ValueError("Published upgrade receipt has the wrong release or platform identity.")
+    stages = result.get("stages", [])
+    expected = [("original", previous), ("staged", previous), ("activated", current),
+                ("rolled_back", previous), ("reactivated", current)]
+    if [(stage.get("stage"), stage.get("version")) for stage in stages] != expected:
+        raise ValueError("Published upgrade receipt lacks an actual ordered version transition.")
+    for stage in stages:
+        execution_mode(stage.get("runtime_architecture", {}), platform)
+        if stage.get("platform") != platform or stage.get("private_engine_origin_verified") is not True:
+            raise ValueError("A published upgrade stage did not run through its actual installed private engine.")
+    required = ("protected_credential", "provider_configuration", "verified_tasks_and_attempts",
+                "approved_audit_memory", "legacy_source_rows", "independent_desktop_workbook_oracle",
+                "original_recovery_component", "production_publisher_signature")
+    if any(result.get("verified", {}).get(name) is not True for name in required):
+        raise ValueError("Published upgrade receipt is missing a required preservation or execution check.")
+
+
+def verify(old_portable, update, workspace, evidence, *, platform, previous, current):
+    require_host_family(platform)
+    require_newer_release(current, [previous])
+    recorded = PUBLISHED_CLIENTS.get(previous, {}).get(platform)
+    if recorded is None:
+        raise ValueError("No such actually published client appears in the verified release registry.")
+    if previous in {"0.1.0", "0.2.0"}:
+        raise ValueError("Use the retained legacy Windows upgrade gate for this earlier protocol.")
+    old_portable, update = Path(old_portable).resolve(), Path(update).resolve()
+    root, evidence = Path(workspace).absolute(), Path(evidence).absolute()
+    if evidence.is_relative_to(root):
+        raise ValueError("Upgrade evidence must remain outside the isolated application installation.")
+    if sha256_file(old_portable) != recorded["sha256"]:
+        raise ValueError("Actual published portable bytes differ from their recorded release provenance.")
+    if platform.startswith("win-"):
+        from windows_runtime import native_process, require_execution
+        require_execution(native_process(), platform.removeprefix("win-"))
+        from verify_installer_architecture import prepare_portable
+    else:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
+        from getittaxed.architecture import architecture_info
+        execution_mode(architecture_info(), platform)
+        from posix_portable import prepare_portable
+    prepared = prepare_portable(old_portable, root, platform, previous)
+    engine = root / "app/engine"
+    interpreter = private_interpreter(root, platform)
+    launcher = root / ("GetItTaxed.Launcher.exe" if platform.startswith("win-") else "GetItTaxed")
+    data = root / "preserved-user-data"
+    repository = Path(__file__).resolve().parents[1]
+    expected_pin = (repository / "engine/getittaxed/release-public-key.txt").read_bytes().strip()
+    if (engine / "getittaxed/release-public-key.txt").read_bytes().strip() != expected_pin:
+        raise ValueError("The published application uses a different publisher trust root.")
+    recovery_files = [launcher]
+    if not platform.startswith("win-"):
+        recovery_files.extend(path for path in (root / "bootstrap").rglob("*") if path.is_file())
+    recovery_hashes = {path.relative_to(root).as_posix(): sha256_file(path) for path in recovery_files}
+    environment = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+    for name in ("PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "GETITTAXED_DEVELOPMENT_CREDENTIALS"):
+        environment.pop(name, None)
+
+    def invoke(*arguments, timeout=300):
+        # Both the updater and its recorded parent must exit before activation.
+        # The real native protocol is retained; no wait PID is removed from it.
+        trampoline = "import subprocess,sys;sys.exit(subprocess.run(sys.argv[1:]).returncode)"
+        command = [str(interpreter), *([] if platform.startswith("win-") else ["-I"]), "-B", "-X", "utf8", *map(str, arguments)]
+        result = subprocess.run([sys.executable, "-I", "-c", trampoline, *command], capture_output=True,
+                                text=True, timeout=timeout, env=environment)
+        if result.returncode:
+            raise RuntimeError("The actual installed private engine failed: " + result.stderr[-4000:])
+        return result.stdout
+
+    def script(code, *arguments):
+        checked = """import json,sys
+from pathlib import Path
+import getittaxed
+assert Path(getittaxed.__file__).resolve().is_relative_to(Path(sys.argv[2]).resolve()), 'Published private engine origin differs'
+""" + code
+        return json.loads(invoke("-c", checked, data, engine, *arguments).strip().splitlines()[-1])
+
+    checks, stages = [], []
+    receipt = {"schema": 1, "passed": False, "upgrade_performed": False, "platform": platform,
+               "from_version": previous, "to_version": current, "old_portable_sha256": recorded["sha256"],
+               "update_sha256": sha256_file(update), "prepared_portable": prepared,
+               "stages": stages, "checks": checks, "verified": {}}
+
+    def observe(label, expected):
+        measured = script("""from getittaxed.architecture import architecture_info,installed_platform
+assert Path(sys.executable).samefile(Path(sys.argv[3]))
+print(json.dumps({'version':getittaxed.__version__,'platform':installed_platform(),
+ 'runtime_architecture':architecture_info(),'private_engine_origin_verified':True}))
+""", interpreter)
+        if measured["version"] != expected or measured["platform"] != platform:
+            raise AssertionError("Actual published version transition differs from the intended stage.")
+        execution_mode(measured["runtime_architecture"], platform)
+        measured["stage"] = label
+        stages.append(measured)
+
+    def activate():
+        subprocess.run([str(launcher), "--activate", "--no-launch"], check=True, timeout=300, env=environment)
+
+    inspect_state = """import sqlite3
+from getittaxed.config import SettingsStore
+from getittaxed.audit_memory import MemoryStore
+store=SettingsStore(sys.argv[1]); settings=store.get()
+with sqlite3.connect(Path(sys.argv[1])/'audit.db') as database:
+ rows=database.execute('SELECT run,branch,logical,attempts,state FROM audit_tasks ORDER BY run,branch,logical').fetchall()
+fields=('id','protocol','model','base_url','max_output_tokens','timeout_seconds','temperature')
+memory=MemoryStore(sys.argv[1]); entry=memory.get(sys.argv[3]); status=memory.status()
+print(json.dumps({'profiles':[{key:p.get(key) for key in fields} for p in settings['profiles']],
+ 'roles':settings['roles'],'max_workers':settings['max_workers'],'network_mode':settings['network_mode'],
+ 'allow_remote_ai':settings['allow_remote_ai'],
+ 'credential_retained':store.credentials.get('published-upgrade-fixture')=='synthetic-published-upgrade-token',
+ 'tasks':rows,'memory_entry':entry,'memory_preferences':{k:status[k] for k in ('schema','enabled','auto_learn')}}))
+"""
+    inspect_sources = """import hashlib
+from getittaxed.catalog_proof import verify_catalog
+from getittaxed.sources import iter_records
+checked=[]
+for path in sorted(Path(sys.argv[1]).rglob('source-inventory.json')):
+ inventory=json.loads(path.read_text(encoding='utf-8')); verify_catalog(inventory)
+ rows=[]
+ for table in sorted(inventory['tables'],key=lambda t:t['id']):
+  items=list(iter_records(inventory,table['id']))
+  assert len(items)==table['row_count']
+  rows.extend({'table':table['id'],'record':item} for item in items)
+ checked.append({'inventory':str(path.relative_to(sys.argv[1])),'records':len(rows),
+                 'rows_sha256':hashlib.sha256(json.dumps(rows,sort_keys=True,separators=(',',':'),ensure_ascii=False).encode()).hexdigest()})
+assert checked and sum(item['records'] for item in checked)>0
+print(json.dumps(checked))
+"""
+    install = """from getittaxed.updates import UpdateManager
+from getittaxed.config import SettingsStore
+print(json.dumps(UpdateManager(sys.argv[1],SettingsStore(sys.argv[1]).get()).install(sys.argv[3])))
+"""
+    rollback = """from getittaxed.updates import UpdateManager
+from getittaxed.config import SettingsStore
+print(json.dumps(UpdateManager(sys.argv[1],SettingsStore(sys.argv[1]).get()).rollback()))
+"""
+    try:
+        observe("original", previous)
+        invoke("-m", "getittaxed", "demo", "--data-dir", data)
+        created = script("""from getittaxed.config import SettingsStore
+from getittaxed.audit_memory import MemoryStore
+store=SettingsStore(sys.argv[1]); settings=store.get()
+settings['profiles']=[{'id':'published-upgrade-fixture','protocol':'openai_chat','model':'synthetic-upgrade-fixture',
+ 'base_url':'http://127.0.0.1:19000','api_key':'synthetic-published-upgrade-token','max_output_tokens':4096,
+ 'timeout_seconds':73,'temperature':0.2}]
+settings['roles']={role:'published-upgrade-fixture' for role in ('planner','verifier','repair')}
+settings['max_workers']=2; store.save(settings)
+memory=MemoryStore(sys.argv[1]); memory.configure(enabled=True,auto_learn=False)
+print(json.dumps(memory.dispatch('memory.add_mapping',{'company':'Synthetic Published Upgrade Company',
+ 'mapping_kind':'field','logical':'Quantity','physical':'Units'})))
+""")
+        before = script(inspect_state, created["id"])
+        if not before["credential_retained"] or not before["tasks"] or before["memory_entry"]["trust"] != "user_approved":
+            raise AssertionError("Original published client did not establish the retained user-state fixture.")
+        old_sources = script(inspect_sources)
+        memory_files = {p.relative_to(data / "memory").as_posix(): sha256_file(p)
+                        for p in (data / "memory").rglob("*") if p.is_file()}
+
+        def retained():
+            if script(inspect_state, created["id"]) != before:
+                raise AssertionError("Published upgrade changed credentials, configuration, approved memory or original task attempts.")
+            if script(inspect_sources) != old_sources:
+                raise AssertionError("Published upgrade changed retained source populations or cannot read the original row stores.")
+            current_memory = {p.relative_to(data / "memory").as_posix(): sha256_file(p)
+                              for p in (data / "memory").rglob("*") if p.is_file()}
+            if current_memory != memory_files:
+                raise AssertionError("Published upgrade changed the retained audit-memory database bytes.")
+            if {name: sha256_file(root / name) for name in recovery_hashes} != recovery_hashes:
+                raise AssertionError("An application update replaced the original independent recovery component.")
+
+        staged = script(install, update)
+        if staged.get("version") != current or not Path(staged["activation_executable"]).samefile(launcher):
+            raise AssertionError("The actual old updater did not stage the intended signed update through its recovery launcher.")
+        observe("staged", previous)
+        activate(); observe("activated", current); retained()
+        checks.append("Original published client authenticated the production-signed update; native activation preserved user state and legacy source rows")
+        integration = root / "upgraded-desktop-audit"
+        subprocess.run([str(launcher), "--integration-test", str(integration)], check=True, timeout=300, env=environment)
+        subprocess.run([sys.executable, str(Path(__file__).with_name("verify_demo.py")), str(integration)], check=True, timeout=30, env=environment)
+        checks.append("Actual upgraded desktop and private engine passed the independent two-branch workbook oracle")
+        script(rollback); activate(); observe("rolled_back", previous); retained()
+        checks.append("Real rollback reopened the original published runtime with protected credentials, approved memory and attempts intact")
+        script(install, update); activate(); observe("reactivated", current); retained()
+        checks.append("The same production-signed update activated again and retained exact historical record populations")
+        receipt["verified"] = {key: True for key in ("protected_credential", "provider_configuration", "verified_tasks_and_attempts",
+                                                     "approved_audit_memory", "legacy_source_rows", "independent_desktop_workbook_oracle",
+                                                     "original_recovery_component", "production_publisher_signature")}
+        receipt.update(passed=True, upgrade_performed=True, retained_source_populations=old_sources,
+                       approved_memory_files=memory_files, recovery_component_files=recovery_hashes)
+        validate_upgrade_result(receipt, platform, previous, current)
+    except Exception as exc:
+        receipt["error"] = type(exc).__name__ + ": " + str(exc)
+        raise
+    finally:
+        evidence.parent.mkdir(parents=True, exist_ok=True)
+        evidence.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+    return receipt
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("old_portable", type=Path)
+    parser.add_argument("update", type=Path)
+    parser.add_argument("workspace", type=Path)
+    parser.add_argument("evidence", type=Path)
+    parser.add_argument("--platform", required=True)
+    parser.add_argument("--from-version", required=True)
+    parser.add_argument("--to-version", required=True)
+    parser.add_argument("--inside-session", type=Path, help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    for field in ("old_portable", "update", "workspace", "evidence"):
+        setattr(args, field, getattr(args, field).absolute())
+    if sys.platform.startswith("linux") and args.inside_session is None:
+        with tempfile.TemporaryDirectory(prefix="getittaxed-published-upgrade-") as temporary:
+            root = Path(temporary)
+            environment = dict(os.environ)
+            for name in ("XDG_DATA_HOME", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME"):
+                location = root / name.lower(); location.mkdir(mode=0o700)
+                environment[name] = str(location)
+            subprocess.run(["dbus-run-session", "--", sys.executable, str(Path(__file__).resolve()),
+                            *sys.argv[1:], "--inside-session", str(root)], env=environment, check=True, timeout=1800)
+        return
+    with tempfile.TemporaryDirectory(prefix="getittaxed-published-keyring-") as temporary:
+        if os.name == "nt":
+            fixture = nullcontext()
+        else:
+            from verify_native_credentials import native_fixture
+            fixture = native_fixture(args.inside_session or Path(temporary), "gnome-keyring-daemon")
+        with fixture:
+            result = verify(args.old_portable, args.update, args.workspace, args.evidence,
+                            platform=args.platform, previous=args.from_version, current=args.to_version)
+    print(json.dumps({key: result[key] for key in ("passed", "platform", "from_version", "to_version")}))
+
+
+if __name__ == "__main__":
+    main()

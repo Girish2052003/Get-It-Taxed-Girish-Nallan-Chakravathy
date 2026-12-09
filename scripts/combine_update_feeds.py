@@ -23,7 +23,7 @@ from getittaxed.config import atomic_json
 from getittaxed.updates import _safe_member, canonical, executable_files, required_release_files, verify_signature, version_tuple
 
 
-PLATFORMS = {"win-x64": "x64", "win-arm64": "arm64", "linux-x64": "linux-x64",
+PLATFORMS = {"win-x64": "x64", "win-arm64": "arm64", "win-x86": "x86", "linux-x64": "linux-x64",
              "linux-arm64": "linux-arm64", "osx-x64": "osx-x64", "osx-arm64": "osx-arm64"}
 LEGACY_FIELDS = ("version", "sha256", "download_url", "release_notes")
 
@@ -50,11 +50,11 @@ def read_json(path, limit=1024 * 1024):
     return value
 
 
-def authenticated_platforms(metadata, public_key):
+def authenticated_platforms(metadata, public_key, platforms=None):
     """Return exact signed envelopes after validating both committed manifests."""
     metadata = Path(metadata)
     envelopes, version = {}, None
-    for platform, directory in PLATFORMS.items():
+    for platform, directory in (PLATFORMS if platforms is None else platforms).items():
         location = metadata / directory
         manifest = read_json(location / "manifest.json", 16 * 1024 * 1024)
         signature_path = location / "signature.ed25519"
@@ -109,10 +109,17 @@ def legacy_release(envelopes):
 
 
 def verify_combined(metadata, public_key, output=None):
-    version, envelopes = authenticated_platforms(metadata, public_key)
     combined = read_json(output or Path(metadata) / "feed.json")
     if set(combined) != {"release", "signature", "releases"}:
         raise ValueError("The combined feed must contain the legacy envelope and the exact platform map.")
+    # Read-only verification retains the published six-target format. Creating
+    # a new combined feed still requires every currently declared target.
+    # Existing platform metadata can never disappear from the combined map.
+    present = {platform: directory for platform, directory in PLATFORMS.items()
+               if (Path(metadata) / directory).exists()}
+    if set(present) not in (set(PLATFORMS), set(PLATFORMS) - {"win-x86"}):
+        raise ValueError("The publisher platform metadata set is incomplete.")
+    version, envelopes = authenticated_platforms(metadata, public_key, present)
     verify_signature(combined["release"], combined["signature"], public_key)
     if combined["release"] != legacy_release(envelopes):
         raise ValueError("The signed legacy release differs from the exact x64 distribution commitment.")
@@ -148,7 +155,7 @@ def combine(metadata, public_key, key_file, output=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("metadata", type=Path, help="Version directory containing the six native platform metadata directories")
+    parser.add_argument("metadata", type=Path, help="Version directory containing authenticated platform metadata directories")
     parser.add_argument("--public-key", type=Path, required=True)
     parser.add_argument("--key-file", type=Path)
     parser.add_argument("--output", type=Path, help="Combined root feed.json by default")

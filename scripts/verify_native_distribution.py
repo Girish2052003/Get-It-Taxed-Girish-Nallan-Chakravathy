@@ -17,7 +17,18 @@ import sys
 from urllib.parse import urlsplit
 
 
-PLATFORMS = ("win-x64", "win-arm64", "linux-x64", "linux-arm64", "osx-x64", "osx-arm64")
+PLATFORMS = ("win-x64", "win-arm64", "win-x86", "linux-x64", "linux-arm64", "osx-x64", "osx-arm64")
+
+
+def execution_mode(runtime, expected_platform, allow_wow64=False):
+    if (runtime.get("native_platform") == expected_platform
+            and runtime.get("process_platform") == expected_platform
+            and runtime.get("emulated") is False):
+        return "native"
+    if (allow_wow64 and expected_platform == "win-x86" and runtime.get("native_platform") == "win-x64"
+            and runtime.get("process_platform") == "win-x86" and runtime.get("emulated") is True):
+        return "wow64_compatibility"
+    raise RuntimeError("Distribution evidence is missing actual native process measurements or explicitly authorized x86-on-x64 compatibility.")
 
 
 def private_interpreter(workspace, platform):
@@ -47,7 +58,7 @@ def public_https(value):
     return value
 
 
-def bundled_probe(workspace, expected_platform, expected_version, *, feed=None, offline_package=None):
+def bundled_probe(workspace, expected_platform, expected_version, *, feed=None, offline_package=None, allow_wow64=False):
     """Called only by the actual private interpreter extracted from the release."""
     import httpx
     import getittaxed
@@ -56,9 +67,7 @@ def bundled_probe(workspace, expected_platform, expected_version, *, feed=None, 
 
     require_host_family(expected_platform)
     runtime = architecture_info()
-    if (runtime["native_platform"] != expected_platform or runtime["process_platform"] != expected_platform
-            or runtime["emulated"] is not False):
-        raise RuntimeError("The bundled client must execute natively for the expected platform.")
+    mode = execution_mode(runtime, expected_platform, allow_wow64)
     if getittaxed.__version__ != expected_version:
         raise RuntimeError("The actual bundled version differs from the release under inspection.")
     if installed_platform() != expected_platform:
@@ -75,6 +84,7 @@ def bundled_probe(workspace, expected_platform, expected_version, *, feed=None, 
     result = {"passed": False, "verification_only": True, "upgrade_performed": False,
               "client_version": getittaxed.__version__, "release_version": expected_version,
               "platform": expected_platform, "runtime_architecture": runtime,
+              "execution_mode": mode, "native_execution": mode == "native",
               "private_runtime_sha256": sha256_file(sys.executable),
               "client_module_sha256": sha256_file(updates.__file__), "checks": []}
     if feed:
@@ -134,7 +144,7 @@ def bundled_probe(workspace, expected_platform, expected_version, *, feed=None, 
     return result
 
 
-def verify_result(result, expected_platform, expected_version, online):
+def verify_result(result, expected_platform, expected_version, online, allow_wow64=False):
     if not isinstance(result, dict) or result.get("passed") is not True:
         raise RuntimeError("The actual bundled client did not report successful distribution inspection.")
     if any(result.get(key) != expected_version for key in ("client_version", "release_version", "version_after")):
@@ -142,9 +152,10 @@ def verify_result(result, expected_platform, expected_version, online):
     if result.get("platform") != expected_platform or result.get("verification_only") is not True or result.get("upgrade_performed") is not False:
         raise RuntimeError("Distribution evidence cannot relabel a platform or claim a same-version upgrade.")
     runtime = result.get("runtime_architecture", {})
-    if (runtime.get("native_platform") != expected_platform or runtime.get("process_platform") != expected_platform
-            or runtime.get("emulated") is not False):
-        raise RuntimeError("Distribution evidence is missing actual native process measurements.")
+    measured = execution_mode(runtime, expected_platform, allow_wow64)
+    if (result.get("execution_mode", "native") != measured
+            or result.get("native_execution", True) is not (measured == "native")):
+        raise RuntimeError("Distribution evidence mislabels compatibility execution as native OS acceptance.")
     mode = "online_current_release_inspection" if online else "offline_current_release_inspection"
     if result.get("mode") != mode or (online and result.get("newer_update_available") is not False):
         raise RuntimeError("Distribution evidence has an inconsistent verification mode.")
@@ -154,7 +165,7 @@ def verify_result(result, expected_platform, expected_version, online):
         raise RuntimeError("Distribution evidence is missing the actual package size.")
 
 
-def verify_distribution(portable, workspace, evidence, *, platform, version, feed=None, offline_package=None):
+def verify_distribution(portable, workspace, evidence, *, platform, version, feed=None, offline_package=None, allow_wow64=False):
     require_host_family(platform)
     if bool(feed) == bool(offline_package):
         raise ValueError("Choose exactly one public feed or offline package.")
@@ -165,8 +176,8 @@ def verify_distribution(portable, workspace, evidence, *, platform, version, fee
     # probe below, which independently checks each module's installed origin.
     if platform.startswith("win-"):
         from verify_installer_architecture import prepare_portable
-        from windows_runtime import native_process, require_native
-        require_native(native_process(), platform.removeprefix("win-"))
+        from windows_runtime import native_process, require_execution
+        require_execution(native_process(), platform.removeprefix("win-"), allow_wow64 and platform == "win-x86")
     else:
         from posix_portable import prepare_portable
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
@@ -187,6 +198,8 @@ def verify_distribution(portable, workspace, evidence, *, platform, version, fee
     command = [str(interpreter), *( [] if platform.startswith("win-") else ["-I"] ), "-B", str(Path(__file__).resolve()),
                "--bundled-probe", str(workspace), "--platform", platform, "--version", version]
     command += ["--feed", feed] if feed else ["--offline-package", str(Path(offline_package).resolve())]
+    if allow_wow64:
+        command.append("--allow-wow64")
     environment = os.environ.copy()
     environment.pop("PYTHONPATH", None)
     environment.pop("PYTHONHOME", None)
@@ -195,7 +208,7 @@ def verify_distribution(portable, workspace, evidence, *, platform, version, fee
     if completed.returncode:
         raise RuntimeError("The actual current bundled client failed distribution inspection: " + completed.stderr[-4000:])
     result = json.loads(completed.stdout.strip().splitlines()[-1])
-    verify_result(result, platform, version, bool(feed))
+    verify_result(result, platform, version, bool(feed), allow_wow64)
     if result.get("client_module_sha256") != manifest["files"]["app/engine/getittaxed/updates.py"]:
         raise RuntimeError("Distribution inspection did not execute the portable's committed updater module.")
     if result.get("private_runtime_sha256") != manifest["files"][interpreter.relative_to(workspace).as_posix()]:
@@ -226,6 +239,7 @@ def arguments():
         parser.add_argument("evidence", type=Path)
     parser.add_argument("--platform", choices=PLATFORMS, required=True)
     parser.add_argument("--version", required=True)
+    parser.add_argument("--allow-wow64", action="store_true", help="Explicitly verify x86 execution on x64 Windows without a native 32-bit OS claim")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--feed")
     mode.add_argument("--offline-package", type=Path)
@@ -235,8 +249,8 @@ def arguments():
 if __name__ == "__main__":
     probe, args = arguments()
     if probe:
-        result = bundled_probe(args.workspace, args.platform, args.version, feed=args.feed, offline_package=args.offline_package)
+        result = bundled_probe(args.workspace, args.platform, args.version, feed=args.feed, offline_package=args.offline_package, allow_wow64=args.allow_wow64)
     else:
         result = verify_distribution(args.portable, args.workspace, args.evidence, platform=args.platform,
-                                     version=args.version, feed=args.feed, offline_package=args.offline_package)
+                                     version=args.version, feed=args.feed, offline_package=args.offline_package, allow_wow64=args.allow_wow64)
     print(json.dumps(result, sort_keys=True))

@@ -1,8 +1,9 @@
 """Validate target-native Windows payloads independently of their filename labels.
 
 Static PE checks and unit fixtures are not native acceptance. The ``verify``
-command also starts the actual bundled interpreter and launcher on Windows and
-rejects emulation. No native acceptance receipt is produced on another OS.
+command also starts the actual bundled interpreter and launcher on Windows.
+Compatibility execution requires an explicit option and is never labelled
+native OS acceptance. No native receipt is produced on another OS.
 """
 from __future__ import annotations
 
@@ -12,6 +13,7 @@ import hashlib
 import inspect
 import json
 import os
+import re
 import struct
 import shutil
 import subprocess
@@ -20,18 +22,44 @@ import tempfile
 from pathlib import Path
 
 
-MACHINES = {"x64": 0x8664, "arm64": 0xAA64}
+MACHINES = {"x64": 0x8664, "arm64": 0xAA64, "x86": 0x014C}
 METADATA = Path(__file__).resolve().parents[1] / "packaging/windows-runtimes.json"
 
 
 def runtime_metadata(architecture):
     if architecture not in MACHINES:
-        raise ValueError("Only the validated x64 and ARM64 Windows payloads are supported.")
+        raise ValueError("A declared Windows runtime architecture is required.")
     data = json.loads(METADATA.read_text(encoding="utf-8"))
     if data["schema"] != 1:
         raise ValueError("Unknown Windows runtime metadata schema.")
     return {**{key: value for key, value in data.items() if key != "architectures"},
             **data["architectures"][architecture]}
+
+
+def select_requirements(source, architecture):
+    """Keep the shared pinned dependencies, except an unavailable legacy reader.
+
+    The application uses SQLite for current source indexes. Released 64-bit
+    packages retain DuckDB solely to read their captured historical indexes.
+    No other missing wheel is silently removed from a deployment.
+    """
+    metadata = runtime_metadata(architecture)
+    lines, excluded = [], []
+    for line in Path(source).read_text(encoding="utf-8").splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            lines.append(line)
+            continue
+        match = re.match(r"^\s*([A-Za-z0-9._-]+)==[^\s;]+(?:\s*;.*)?$", line)
+        if match is None:
+            raise ValueError("Native deployment dependencies must be explicit pinned requirements.")
+        name = match.group(1).lower().replace("_", "-")
+        if name == "duckdb" and not metadata["legacy_duckdb_reader"]:
+            excluded.append(line)
+        else:
+            lines.append(line)
+    if not metadata["legacy_duckdb_reader"] and len(excluded) != 1:
+        raise ValueError("The unsupported legacy dependency must be identified exactly once.")
+    return "\n".join(lines) + "\n", excluded
 
 
 def sha256_file(path):
@@ -58,6 +86,8 @@ def pe_image(data):
     magic, = unpack("<H", optional)
     if magic not in {0x10B, 0x20B}:
         raise ValueError("Unknown portable executable optional-header format.")
+    if machine in MACHINES.values() and magic != (0x10B if machine == MACHINES["x86"] else 0x20B):
+        raise ValueError("Portable executable machine and optional-header formats disagree.")
     directory_start = optional + (112 if magic == 0x20B else 96)
     directory_count, = unpack("<I", directory_start - 4)
     if optional_size < directory_start - optional or optional + optional_size > len(data):
@@ -285,6 +315,8 @@ def require_native(observed, architecture):
 def require_execution(observed, architecture, allow_emulation=False):
     if allow_emulation and architecture == "x64" and observed.get("native_arch") == "arm64" and observed.get("process_arch") == "x64" and observed.get("emulated") is True:
         return "emulated_compatibility"
+    if allow_emulation and architecture == "x86" and observed.get("native_arch") == "x64" and observed.get("process_arch") == "x86" and observed.get("emulated") is True:
+        return "wow64_compatibility"
     require_native(observed, architecture)
     return "native"
 
@@ -323,7 +355,10 @@ def verify_binary_population(root, architecture):
                 root / "app/coreclr.dll", root / "app/clrjit.dll", root / "app/hostfxr.dll",
                 engine / "python.exe", engine / "python312.dll", engine / "python3.dll",
                 engine / "msvcp140.dll", engine / "vcruntime140.dll"]
-    for pattern in ("_duckdb*.pyd", "_cffi_backend*.pyd", "lxml/etree*.pyd", "cryptography/hazmat/bindings/_rust*.pyd"):
+    patterns = ["_cffi_backend*.pyd", "lxml/etree*.pyd", "cryptography/hazmat/bindings/_rust*.pyd"]
+    if runtime_metadata(architecture)["legacy_duckdb_reader"]:
+        patterns.append("_duckdb*.pyd")
+    for pattern in patterns:
         if not list((engine / "Lib/site-packages").glob(pattern)):
             raise ValueError("A required native Python dependency is missing: " + pattern)
     required = set(required)
@@ -356,16 +391,22 @@ from pathlib import Path
 from ctypes import wintypes
 identity=measure_windows_process()
 kernel=ctypes.WinDLL('kernel32',use_last_error=True)
-import duckdb,lxml.etree,cryptography.hazmat.bindings._rust,_cffi_backend
-with duckdb.connect() as db:
-    assert db.execute('select 1').fetchone()==(1,)
+import sqlite3,lxml.etree,cryptography.hazmat.bindings._rust,_cffi_backend
+with sqlite3.connect(':memory:') as db:
+    assert db.execute("select '12345678901234567890.01'").fetchone()==('12345678901234567890.01',)
+imports=['sqlite3','lxml.etree','cryptography.hazmat.bindings._rust','_cffi_backend']
+if legacy_duckdb_reader:
+    import duckdb
+    with duckdb.connect() as db:
+        assert db.execute('select 1').fetchone()==(1,)
+    imports.append('duckdb')
 engine=Path(sys.executable).resolve().parent
 kernel.GetModuleHandleW.argtypes=[wintypes.LPCWSTR]
 kernel.GetModuleHandleW.restype=wintypes.HMODULE
 kernel.GetModuleFileNameW.argtypes=[wintypes.HMODULE,wintypes.LPWSTR,wintypes.DWORD]
 kernel.GetModuleFileNameW.restype=wintypes.DWORD
 loaded={}
-for name in ('msvcp140.dll','vcruntime140.dll'):
+for name in required_loaded_crt:
     handle=kernel.GetModuleHandleW(name)
     if not handle:raise RuntimeError('Required loaded CRT was not found: '+name)
     path=ctypes.create_unicode_buffer(32768)
@@ -374,7 +415,13 @@ for name in ('msvcp140.dll','vcruntime140.dll'):
     loaded[name]='bundled_engine'
 print(json.dumps({**identity,'python_version':'.'.join(map(str,sys.version_info[:3])),
  'payload_platform':(engine/'getittaxed/release-platform.txt').read_text().strip(),'loaded_crt':loaded,
- 'native_imports':['duckdb','lxml.etree','cryptography.hazmat.bindings._rust','_cffi_backend']}))'''
+ 'native_imports':imports,'legacy_duckdb_reader':legacy_duckdb_reader}))'''
+
+
+def engine_probe(architecture):
+    metadata = runtime_metadata(architecture)
+    return ("legacy_duckdb_reader=" + repr(metadata["legacy_duckdb_reader"]) + "\n"
+            + "required_loaded_crt=" + repr(metadata["required_loaded_crt"]) + "\n" + ENGINE_PROBE)
 
 
 def run_json(arguments, root):
@@ -390,7 +437,7 @@ def verify_package_execution(root, architecture, allow_emulation=False, diagnost
     elif host["native_arch"] not in MACHINES:
         raise ValueError("The Windows verification host has an unsupported native architecture.")
     binaries = verify_binary_population(root, architecture)
-    engine = run_json([str(root / "app/engine/python.exe"), "-B", "-c", ENGINE_PROBE], root)
+    engine = run_json([str(root / "app/engine/python.exe"), "-B", "-c", engine_probe(architecture)], root)
     if diagnostic_prefix is not None:
         diagnostic_prefix = Path(diagnostic_prefix)
         diagnostic_prefix.parent.mkdir(parents=True, exist_ok=True)
@@ -426,19 +473,31 @@ def verify_package_execution(root, architecture, allow_emulation=False, diagnost
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("host", "prepare-runtime", "pe", "inspect-pe", "inspect-population", "crt-exclusions", "verify"))
+    parser.add_argument("command", choices=("host", "requirements", "prepare-runtime", "pe", "inspect-pe", "inspect-population", "crt-exclusions", "verify"))
     parser.add_argument("--architecture", choices=tuple(MACHINES), required=True)
     parser.add_argument("--root", type=Path)
     parser.add_argument("--file", type=Path)
     parser.add_argument("--payload-root", type=Path)
     parser.add_argument("--evidence", type=Path)
-    parser.add_argument("--allow-emulation", action="store_true", help="Verify explicit x64-on-ARM64 compatibility; never label it native")
+    parser.add_argument("--requirements", type=Path)
+    parser.add_argument("--output", type=Path)
+    parser.add_argument("--allow-emulation", action="store_true", help="Verify explicit x64-on-ARM64 or x86-on-x64 compatibility; never label it native OS execution")
     args = parser.parse_args()
     if args.command == "host":
         result = native_process()
-        require_native(result, args.architecture)
+        result["execution_mode"] = require_execution(result, args.architecture, args.allow_emulation)
+        result["native_execution"] = result["execution_mode"] == "native"
         if result["python_version"] != runtime_metadata(args.architecture)["python_version"]:
             raise ValueError("The Windows build gate requires the pinned native Python version.")
+    elif args.command == "requirements":
+        if not args.requirements or not args.output:
+            parser.error("requirements requires --requirements and --output")
+        selected, excluded = select_requirements(args.requirements, args.architecture)
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(selected, encoding="utf-8")
+        result = {"platform": "win-" + args.architecture, "excluded_legacy_dependencies": excluded,
+                  "requirements_sha256": sha256_file(args.output),
+                  "legacy_duckdb_reader": runtime_metadata(args.architecture)["legacy_duckdb_reader"]}
     elif args.command == "prepare-runtime":
         if not args.root:
             parser.error("prepare-runtime requires --root pointing at the bundled engine")

@@ -19,7 +19,7 @@ args = parser.parse_args()
 root = Path(args.root)
 marker = root / "app/engine/getittaxed/release-platform.txt"
 if not marker.is_file() or marker.read_text(encoding="ascii").strip() != args.platform:
-    raise ValueError("The package must carry an immutable matching release-platform marker before signing.")
+    raise ValueError("The package must carry a matching release-platform marker before signing.")
 files = {}
 executables = []
 for path in sorted((root / "app").rglob("*")):
@@ -38,7 +38,8 @@ for path in sorted((root / "app").rglob("*")):
 if not required_release_files(args.platform) <= files.keys():
     raise ValueError("The application is missing required private runtime or desktop files.")
 validate_payload_platform(args.platform, lambda name: (root / "app" / name).open("rb"), True)
-manifest = {"version": args.version, "platform": args.platform, "min_engine_version": "0.1.0" if args.platform == "win-x64" else "0.3.0", "created_at": datetime.now(timezone.utc).isoformat(),
+minimum_engine = {"win-x64": "0.1.0", "win-x86": "0.4.0"}.get(args.platform, "0.3.0")
+manifest = {"version": args.version, "platform": args.platform, "min_engine_version": minimum_engine, "created_at": datetime.now(timezone.utc).isoformat(),
             "release_notes": f"Get It Taxed {args.version}. See the bundled docs/RELEASE-NOTES.md and docs/RELEASE-VALIDATION.md for changes, measured acceptance and remaining limitations.", "files": files}
 if not args.platform.startswith("win-"):
     manifest["executable_files"] = executables

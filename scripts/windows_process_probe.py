@@ -15,7 +15,7 @@ from pathlib import Path
 import subprocess
 import time
 
-from getittaxed.architecture import binary_identity, windows_process_architecture
+from getittaxed.architecture import architecture_info, binary_identity, windows_process_architecture
 
 
 SOURCES = {
@@ -85,7 +85,7 @@ def _kernel32():
     return kernel
 
 
-def system_directory():
+def _system_directory_observation():
     """Use the OS API, never a caller-controlled SystemRoot/WINDIR variable."""
     buffer = ctypes.create_unicode_buffer(32768)
     length = _kernel32().GetSystemDirectoryW(buffer, len(buffer))
@@ -94,9 +94,43 @@ def system_directory():
     if length >= len(buffer) or len(buffer.value) != length:
         raise RuntimeError("The Windows system-directory observation was incomplete.")
     directory = Path(buffer.value)
-    if not directory.is_absolute() or not directory.is_dir():
+    if not directory.is_absolute():
         raise RuntimeError("The Windows system-directory observation is invalid.")
-    return directory.resolve(strict=True)
+    return directory
+
+
+def _uses_wow64_redirector():
+    if os.name != "nt" or ctypes.sizeof(ctypes.c_void_p) != 4:
+        return False
+    observed = architecture_info()
+    return (observed.get("native_arch") == "x64" and observed.get("process_arch") == "x86"
+            and observed.get("emulated") is True)
+
+
+def _native_file_access(path, directory=None):
+    """Route exact OS paths through Microsoft's WOW64 native-directory alias.
+
+    Keep the canonical process path separate from this access spelling. Resolving
+    Sysnative and then reopening System32 would reintroduce 32-bit redirection.
+    https://learn.microsoft.com/windows/win32/winprog64/file-system-redirector
+    """
+    path = Path(path)
+    if not _uses_wow64_redirector():
+        return path
+    directory = _system_directory_observation() if directory is None else Path(directory)
+    try:
+        relative = path.relative_to(directory)
+    except ValueError:
+        return path
+    return directory.parent / "Sysnative" / relative
+
+
+def system_directory():
+    directory = _system_directory_observation()
+    access = _native_file_access(directory, directory)
+    if not access.is_dir():
+        raise RuntimeError("The Windows system-directory observation is invalid.")
+    return directory if access != directory else directory.resolve(strict=True)
 
 
 def _signature_phase_diagnostics(result, observation):
@@ -119,7 +153,8 @@ def _signature_phase_diagnostics(result, observation):
 
 def _console_signature(executable, directory, timeout_seconds, *, observation=None):
     """Ask Windows to verify embedded/catalog trust while holding a read lock."""
-    powershell = directory / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    canonical_powershell = directory / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    powershell = _native_file_access(canonical_powershell, directory)
     if not powershell.is_file():
         raise RuntimeError("The system Authenticode verification host is unavailable.")
     command = [str(powershell), "-NoProfile", "-NonInteractive", "-File",
@@ -128,7 +163,9 @@ def _console_signature(executable, directory, timeout_seconds, *, observation=No
     environment = dict(os.environ)
     # Resolve the built-in security module from the authoritative system host,
     # without loading user profiles or user-supplied PowerShell modules.
-    environment["PSModulePath"] = str(powershell.parent / "Modules")
+    # The native child does not recognize Sysnative; its module path remains
+    # the canonical system directory even when the 32-bit caller uses the alias.
+    environment["PSModulePath"] = str(canonical_powershell.parent / "Modules")
     observation = {} if observation is None else observation
     limit = max(.1, min(float(OS_SIGNATURE_TIMEOUT_SECONDS), timeout_seconds))
     observation.update(timeout_seconds=limit, timed_out=False)
@@ -179,9 +216,12 @@ def verify_console_host(process, host, measurement, *, timeout_seconds=30, obser
     observation.update(kind="windows_console_host", admitted=False,
                        path_source="GetSystemDirectoryW", role="OS console helper; not an inference runner")
     directory = system_directory()
-    expected = (directory / "conhost.exe").resolve(strict=True)
+    expected = directory / "conhost.exe"
+    expected_access = _native_file_access(expected, directory)
+    if not expected_access.is_file():
+        raise RuntimeError("The Windows console-host binary is unavailable.")
     image = process.image_path()
-    if image != expected or not image.samefile(expected):
+    if image != expected or not _native_file_access(image, directory).samefile(expected_access):
         raise RuntimeError("An unadmitted child is not the exact Windows system console host.")
     if (host.get("system") != "Windows" or host.get("native_arch") not in {"x64", "arm64"}
             or measurement.get("emulated") is not False or measurement.get("process_arch") != host.get("native_arch")
@@ -196,7 +236,7 @@ def verify_console_host(process, host, measurement, *, timeout_seconds=30, obser
             or signature.get("signature_type") not in {"Authenticode", "Catalog"}):
         raise RuntimeError("The Windows console helper lacks a valid Windows operating-system signature.")
     try:
-        if Path(signature["path"]).resolve(strict=True) != expected:
+        if _native_file_access(Path(signature["path"]), directory).resolve(strict=True) != expected:
             raise ValueError("different image")
         encoded = signature["signer_certificate_der"]
         if not isinstance(encoded, str) or not 1 <= len(encoded) <= 32768:
@@ -303,7 +343,13 @@ class ObservedProcess:
             raise _api_error("QueryFullProcessImageNameW")
         if not 0 < length.value < len(buffer) or len(buffer.value) != length.value:
             raise RuntimeError("The executed Windows image path was incomplete.")
-        return Path(buffer.value).resolve(strict=True)
+        path = Path(buffer.value)
+        access = _native_file_access(path)
+        if access != path:
+            if not access.is_file():
+                raise RuntimeError("The actual native process image is unavailable through the WOW64 native-directory alias.")
+            return path
+        return path.resolve(strict=True)
 
     def measure(self, expected_executable, host):
         if not self.alive():
@@ -313,10 +359,11 @@ class ObservedProcess:
             raise RuntimeError("The observed process host architecture is unknown or contradicts the native host.")
         if actual not in {"x64", "arm64", "x86"}:
             raise RuntimeError("The actual Windows process architecture is unknown; native execution is unproven.")
-        observed, expected = self.image_path(), Path(expected_executable).resolve(strict=True)
-        if not observed.samefile(expected):
+        observed, expected = self.image_path(), Path(expected_executable)
+        observed_access, expected_access = _native_file_access(observed), _native_file_access(expected)
+        if not observed_access.samefile(expected_access):
             raise RuntimeError("The executed process image differs from the admitted runtime executable.")
-        with observed.open("rb") as handle:
+        with observed_access.open("rb") as handle:
             kind, architectures = binary_identity(handle)
             if kind != "PE" or architectures != {actual}:
                 raise RuntimeError("The actual process architecture differs from its admitted native PE image.")

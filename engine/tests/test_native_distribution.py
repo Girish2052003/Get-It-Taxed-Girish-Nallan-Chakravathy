@@ -50,6 +50,17 @@ class NativeDistributionBoundaryTests(unittest.TestCase):
         self.assertIn("--offline-package", result.stdout)
         self.assertIn("--feed", result.stdout)
 
+    def test_x86_wow64_receipt_requires_explicit_compatibility_and_cannot_claim_native_os(self):
+        receipt = self.structural_receipt()
+        receipt.update(platform="win-x86", execution_mode="wow64_compatibility", native_execution=False,
+                       runtime_architecture={"native_platform": "win-x64", "process_platform": "win-x86", "emulated": True})
+        with self.assertRaises(RuntimeError):
+            DISTRIBUTION.verify_result(receipt, "win-x86", "0.3.0", True)
+        DISTRIBUTION.verify_result(receipt, "win-x86", "0.3.0", True, True)
+        for change in ({"native_execution": True}, {"execution_mode": "native"}):
+            with self.subTest(change=change), self.assertRaisesRegex(RuntimeError, "mislabels"):
+                DISTRIBUTION.verify_result({**receipt, **change}, "win-x86", "0.3.0", True, True)
+
     def test_distribution_urls_cannot_use_plain_http_or_embedded_credentials(self):
         for value in ("http://publisher.example/feed", "https://token@publisher.example/feed", "https:///feed", "https://publisher.example/feed#different"):
             with self.subTest(url=value), self.assertRaises(ValueError):

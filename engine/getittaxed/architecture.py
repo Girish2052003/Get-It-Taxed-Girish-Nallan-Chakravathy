@@ -17,7 +17,7 @@ from contextlib import nullcontext
 from pathlib import Path
 
 
-SUPPORTED_PLATFORMS = frozenset({"win-x64", "win-arm64", "linux-x64", "linux-arm64", "osx-x64", "osx-arm64"})
+SUPPORTED_PLATFORMS = frozenset({"win-x64", "win-arm64", "win-x86", "linux-x64", "linux-arm64", "osx-x64", "osx-arm64"})
 PLATFORM_MARKER = "engine/getittaxed/release-platform.txt"
 NATIVE_PAYLOAD_FILES = ("GetItTaxed.Desktop.exe", "engine/python.exe", "engine/python312.dll")
 _PE_ARCHITECTURES = {0x014c: "x86", 0x8664: "x64", 0xaa64: "arm64"}

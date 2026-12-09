@@ -227,9 +227,10 @@ internal static class Launcher
         if (Convert.ToString(host["launcher_pe_arch"]) != target)
             throw new InvalidDataException("The stable launcher PE and application payload have different architectures. Run the matching installer.");
         string native = Convert.ToString(host["native_arch"]), process = Convert.ToString(host["process_arch"]);
-        if (native != "x64" && native != "arm64") throw new InvalidDataException("The native operating system architecture is not supported.");
+        if (native != "x64" && native != "arm64" && native != "x86") throw new InvalidDataException("The native operating system architecture is not supported.");
         bool? emulated = host["emulated"] as bool?;
         if (native == target && process == target && emulated == false) return "native";
+        if (target == "x86" && native == "x64" && process == "x86" && emulated == true) return "wow64_compatibility";
         if (target == "x64" && native == "arm64" && process == "x64" && emulated == true) return "emulated_compatibility";
         // A native ARM64 managed bootstrap is accepted only when the explicit
         // process-machine API measures ARM64. A zero WOW64 machine alone does
@@ -266,7 +267,7 @@ internal static class Launcher
     private static string SupportedPlatform(object value)
     {
         string platform = Convert.ToString(value);
-        if (platform != "win-x64" && platform != "win-arm64") throw new InvalidDataException("Unsupported application platform.");
+        if (platform != "win-x64" && platform != "win-arm64" && platform != "win-x86") throw new InvalidDataException("Unsupported application platform.");
         return platform;
     }
 

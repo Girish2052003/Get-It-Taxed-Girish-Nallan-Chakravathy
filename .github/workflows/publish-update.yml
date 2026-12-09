@@ -14,6 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.release.outputs.version }}
+      upgrade_matrix: ${{ steps.release.outputs.upgrade_matrix }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -33,7 +34,7 @@ jobs:
           sys.path.insert(0, 'scripts')
           from getittaxed import __version__
           from getittaxed.updates import verify_signature, version_tuple
-          from published_release_history import require_newer_release
+          from published_release_history import require_newer_release, previous_client_matrix
           from combine_update_feeds import PLATFORMS, update_asset
           current = json.loads(Path('publisher/current.json').read_text())
           version = current['version']
@@ -53,6 +54,7 @@ jobs:
               assert release['version'] == version and release['download_url'] == url
           with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
               f.write('version=' + version + '\n')
+              f.write('upgrade_matrix=' + json.dumps(previous_client_matrix(version), separators=(',', ':')) + '\n')
           PY
       - name: Download the exact source-bound native candidate
         env:
@@ -66,6 +68,7 @@ jobs:
               gh release download "v$VERSION" --pattern "GetItTaxed-$VERSION-$system-$architecture.zip" --dir tested
             done
           done
+          gh release download "v$VERSION" --pattern "GetItTaxed-$VERSION-Windows-x86.zip" --dir tested
           python - <<'PY'
           import hashlib, os, re, subprocess
           from pathlib import Path
@@ -84,7 +87,7 @@ jobs:
               with path.open('rb') as stream:
                   assert hashlib.file_digest(stream, 'sha256').hexdigest() == hashes[path.name], 'Candidate portable differs from its native build receipt.'
           PY
-      - name: Reconstruct and verify all six signed updates
+      - name: Reconstruct and verify every declared signed platform update
         env:
           VERSION: ${{ steps.release.outputs.version }}
         run: |
@@ -102,51 +105,72 @@ jobs:
           path: tested/*.gitu
           compression-level: 0
   upgrade:
+    name: Published upgrade (${{ matrix.case }})
     needs: prepare
-    runs-on: windows-2022
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.prepare.outputs.upgrade_matrix) }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+          architecture: ${{ matrix.architecture }}
+      - name: Install native Linux desktop and isolated credential services
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth libx11-6 libice6 libsm6 libfontconfig1 libglib2.0-0 libgl1 libicu74 libssl3 zlib1g gnome-keyring dbus-x11
       - run: python -m pip install -r engine/requirements.txt
       - uses: actions/download-artifact@v4
         with:
           name: authenticated-update
           path: tested
-      - name: Fetch both previous published releases
-        shell: pwsh
+      - name: Fetch exact previously published native client
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: |
-          foreach ($previous in @('0.1.0', '0.2.0')) {
-            gh release download "v$previous" --pattern "GetItTaxed-$previous-Windows-x64.zip" --dir tested
-            if ($LASTEXITCODE -ne 0) { throw "Could not fetch previous release $previous" }
-          }
-      - name: Test real previous-version upgrade and rollback
-        shell: pwsh
+          PREVIOUS: ${{ matrix.from_version }}
+          PORTABLE: ${{ matrix.asset }}
+        run: gh release download "v$PREVIOUS" --pattern "$PORTABLE" --dir tested
+      - name: Exercise actual signed upgrade, rollback and retained user data
+        shell: bash
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
+          PREVIOUS: ${{ matrix.from_version }}
+          PLATFORM: ${{ matrix.platform }}
+          PORTABLE: ${{ matrix.asset }}
+          CASE: ${{ matrix.case }}
         run: |
-          $results = @()
-          foreach ($previous in @('0.1.0', '0.2.0')) {
-            $receipt = "tested/upgrade-from-$previous.json"
-            python scripts/verify_previous_upgrade.py "tested/GetItTaxed-$previous-Windows-x64.zip" "tested/GetItTaxed-$env:VERSION.gitu" "previous-installation-$previous" $receipt --from-version $previous
-            if ($LASTEXITCODE -ne 0) { throw "Upgrade gate failed from $previous" }
-            $results += Get-Content $receipt -Raw | ConvertFrom-Json
-          }
-          @{ passed = $true; to_version = $env:VERSION; upgrades = $results } | ConvertTo-Json -Depth 20 | Set-Content tested/previous-upgrade-validation.json
+          python - <<'PY'
+          import os, subprocess, sys
+          sys.path.insert(0, 'scripts')
+          from combine_update_feeds import update_asset
+          previous, current, platform = os.environ['PREVIOUS'], os.environ['VERSION'], os.environ['PLATFORM']
+          case = os.environ['CASE']
+          common = ['tested/' + os.environ['PORTABLE'], 'tested/' + update_asset(current, platform),
+                    'previous-installation-' + case, 'tested/upgrade-from-' + case + '.json']
+          if previous in ('0.1.0', '0.2.0'):
+              assert platform == 'win-x64'
+              command = [sys.executable, 'scripts/verify_previous_upgrade.py', *common, '--from-version', previous]
+          else:
+              command = [sys.executable, 'scripts/verify_published_upgrade.py', *common, '--platform', platform,
+                         '--from-version', previous, '--to-version', current]
+          if platform.startswith('linux-'):
+              command = ['xvfb-run', '-a', '-s', '-screen 0 1600x1000x24', *command]
+          subprocess.run(command, check=True)
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: previous-version-upgrade-evidence
-          path: |
-            tested/previous-upgrade-validation.json
-            tested/upgrade-from-*.json
+          name: previous-version-upgrade-evidence-${{ matrix.case }}
+          path: tested/upgrade-from-${{ matrix.case }}.json
           if-no-files-found: warn
   native-package:
-    name: Inspect signed native package (${{ matrix.architecture }})
+    name: Inspect signed package (${{ matrix.architecture }}; ${{ matrix.execution }})
     needs: prepare
     runs-on: ${{ matrix.runner }}
     strategy:
@@ -155,8 +179,13 @@ jobs:
         include:
           - architecture: x64
             runner: windows-2022
+            execution: native
           - architecture: arm64
             runner: windows-11-arm
+            execution: native
+          - architecture: x86
+            runner: windows-2022
+            execution: WOW64 on x64
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -177,9 +206,11 @@ jobs:
           $architecture = '${{ matrix.architecture }}'
           $portable = "GetItTaxed-$env:VERSION-Windows-$architecture.zip"
           gh release download "v$env:VERSION" --pattern $portable --dir tested
-          if ($LASTEXITCODE -ne 0) { throw 'Could not fetch the immutable native application.' }
-          $package = if ($architecture -eq 'x64') { "tested/GetItTaxed-$env:VERSION.gitu" } else { "tested/GetItTaxed-$env:VERSION-Windows-arm64.gitu" }
-          python scripts/verify_native_distribution.py "tested/$portable" "native-inspection-$architecture" "tested/native-package-$architecture.json" --platform "win-$architecture" --version $env:VERSION --offline-package $package
+          if ($LASTEXITCODE -ne 0) { throw 'Could not fetch the source-bound application.' }
+          $package = if ($architecture -eq 'x64') { "tested/GetItTaxed-$env:VERSION.gitu" } else { "tested/GetItTaxed-$env:VERSION-Windows-$architecture.gitu" }
+          $options = @()
+          if ($architecture -eq 'x86') { $options += '--allow-wow64' }
+          python scripts/verify_native_distribution.py "tested/$portable" "native-inspection-$architecture" "tested/native-package-$architecture.json" --platform "win-$architecture" --version $env:VERSION --offline-package $package @options
           if ($LASTEXITCODE -ne 0) { throw 'Native signed package inspection failed.' }
       - uses: actions/upload-artifact@v4
         if: always()
@@ -249,14 +280,23 @@ jobs:
           path: tested
       - uses: actions/download-artifact@v4
         with:
-          name: previous-version-upgrade-evidence
+          pattern: previous-version-upgrade-evidence-*
           path: tested
+          merge-multiple: true
       - uses: actions/download-artifact@v4
         with:
           pattern: native-package-evidence-*
           path: tested
           merge-multiple: true
-      - name: Publish six updates without replacing different bytes
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r engine/requirements.txt
+      - name: Require every published client upgrade receipt
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: python scripts/collect_upgrade_evidence.py tested "$VERSION" tested/previous-upgrade-validation.json
+      - name: Publish every authenticated platform update
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -270,7 +310,7 @@ jobs:
               gh release upload "v$VERSION" "tested/$asset"
             fi
           done
-          for evidence in previous-upgrade-validation.json native-package-x64.json native-package-arm64.json native-package-linux-x64.json native-package-linux-arm64.json native-package-osx-x64.json native-package-osx-arm64.json; do
+          for evidence in previous-upgrade-validation.json native-package-x64.json native-package-arm64.json native-package-x86.json native-package-linux-x64.json native-package-linux-arm64.json native-package-osx-x64.json native-package-osx-arm64.json; do
             if ! gh release download "v$VERSION" --pattern "$evidence" --dir previous-evidence; then
               gh release upload "v$VERSION" "tested/$evidence"
             fi

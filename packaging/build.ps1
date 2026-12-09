@@ -1,7 +1,8 @@
 param(
     [string]$Version = '',
-    [ValidateSet('x64','arm64')][string]$Architecture = 'x64',
+    [ValidateSet('x64','arm64','x86')][string]$Architecture = 'x64',
     [string]$VCRuntimeDirectory = '',
+    [switch]$AllowCompatibilityHost,
     [switch]$SkipInstaller
 )
 $ErrorActionPreference = 'Stop'
@@ -12,8 +13,13 @@ if ($runtimeMetadata.schema -ne 1) { throw 'Unknown pinned Windows runtime metad
 $runtime = $runtimeMetadata.architectures.PSObject.Properties[$Architecture].Value
 $targetPlatform = $runtime.platform
 $architectureVerifier = Join-Path $root 'scripts/windows_runtime.py'
-python $architectureVerifier host --architecture $Architecture
-if ($LASTEXITCODE -ne 0) { throw 'Release packaging and acceptance require the matching native Windows/Python build host.' }
+$architectureOptions = @()
+if ($AllowCompatibilityHost) {
+    if ($Architecture -ne 'x86') { throw 'Compatibility-host builds are declared only for the x86 payload on x64 Windows.' }
+    $architectureOptions += '--allow-emulation'
+}
+python $architectureVerifier host --architecture $Architecture @architectureOptions
+if ($LASTEXITCODE -ne 0) { throw 'Packaging requires the matching measured Windows/Python process or its explicitly declared compatibility host.' }
 
 $crtChecker = Join-Path $PSScriptRoot 'check-crt.ps1'
 $crtPreflight = & $crtChecker -Architecture $Architecture -VCRuntimeDirectory $VCRuntimeDirectory -EvidencePath (Join-Path $root 'artifacts/crt-preflight.json')
@@ -30,8 +36,9 @@ if (Test-Path $app) { Remove-Item -Recurse -Force $app }
 New-Item -ItemType Directory -Force $out,$app,$engine | Out-Null
 $launcher = Join-Path $out 'package/GetItTaxed.Launcher.exe'
 $launcherIdentity = Join-Path $out 'Launcher.Version.cs'
-if ($Architecture -eq 'x64') {
-    $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+if ($Architecture -in @('x64','x86')) {
+    $frameworkDirectory = if ($Architecture -eq 'x86') { 'Framework' } else { 'Framework64' }
+    $compiler = Join-Path $env:WINDIR "Microsoft.NET/$frameworkDirectory/v4.0.30319/csc.exe"
     if (-not (Test-Path $compiler)) { throw 'The Windows startup compiler is unavailable on the build machine.' }
 @"
 [assembly:System.Reflection.AssemblyTitle("Get It Taxed Launcher")]
@@ -40,7 +47,7 @@ if ($Architecture -eq 'x64') {
 [assembly:System.Reflection.AssemblyFileVersion("$Version.0")]
 [assembly:System.Reflection.AssemblyInformationalVersion("$Version")]
 "@ | Set-Content -Encoding UTF8 $launcherIdentity
-& $compiler /nologo /target:winexe /platform:x64 /optimize+ /reference:System.Web.Extensions.dll /reference:System.Windows.Forms.dll "/out:$launcher" (Join-Path $PSScriptRoot 'Launcher.cs') $launcherIdentity
+& $compiler /nologo /target:winexe "/platform:$Architecture" /optimize+ /reference:System.Web.Extensions.dll /reference:System.Windows.Forms.dll "/out:$launcher" (Join-Path $PSScriptRoot 'Launcher.cs') $launcherIdentity
 if ($LASTEXITCODE -ne 0) { throw 'Stable Windows launcher compilation failed' }
 } else {
     $launcherBuild = Join-Path $out 'launcher-arm64'
@@ -68,14 +75,17 @@ if ((Get-FileHash $pythonZip -Algorithm SHA256).Hash.ToLowerInvariant() -ne $exp
 Expand-Archive -Path $pythonZip -DestinationPath $engine -Force
 New-Item -ItemType Directory -Force (Join-Path $engine 'Lib/site-packages') | Out-Null
 $pythonMajorMinor = ($runtimeMetadata.python_version.Split('.')[0..1] -join '.')
-python -m pip install --disable-pip-version-check --only-binary=:all: --no-compile --platform $runtime.wheel_platform --implementation cp --python-version $pythonMajorMinor --abi $runtimeMetadata.python_abi --target (Join-Path $engine 'Lib/site-packages') --report (Join-Path $out 'python-dependency-install.json') -r (Join-Path $root 'engine/requirements.txt')
+$selectedRequirements = Join-Path $out 'windows-requirements.txt'
+python $architectureVerifier requirements --architecture $Architecture --requirements (Join-Path $root 'engine/requirements.txt') --output $selectedRequirements --evidence (Join-Path $out 'dependency-selection.json')
+if ($LASTEXITCODE -ne 0) { throw 'Native dependency selection failed.' }
+python -m pip install --disable-pip-version-check --only-binary=:all: --no-compile --platform $runtime.wheel_platform --implementation cp --python-version $pythonMajorMinor --abi $runtimeMetadata.python_abi --target (Join-Path $engine 'Lib/site-packages') --report (Join-Path $out 'python-dependency-install.json') -r $selectedRequirements
 if ($LASTEXITCODE -ne 0) { throw 'Bundled dependency build failed' }
 Copy-Item -Recurse -Force (Join-Path $root 'engine/getittaxed') $engine
 [IO.File]::WriteAllText((Join-Path $engine 'getittaxed/release-platform.txt'), $targetPlatform + "`n", [Text.Encoding]::ASCII)
 Get-ChildItem $engine -Directory -Filter '__pycache__' -Recurse | Remove-Item -Recurse -Force
 @($runtimeMetadata.python_archive, '.', 'Lib/site-packages', 'import site') | Set-Content -Encoding ASCII (Join-Path $engine $runtimeMetadata.python_path_file)
 
-# DuckDB's C++ dependency must not rely on a redistributable already present on
+# Native dependencies must not rely on a redistributable already present on
 # a developer/CI machine. Ship Microsoft's matching redistributable DLLs locally.
 $crtCopy = & $crtChecker -Architecture $Architecture -VCRuntimeDirectory $crtDirectory -DestinationDirectory $engine -PayloadRoot (Join-Path $out 'package') -EvidencePath (Join-Path $out 'crt-bundle-validation.json')
 $crtRecords = @($crtCopy.files | Where-Object { $_.selected_for_bundle } | ForEach-Object {
@@ -87,7 +97,7 @@ $runtimeReceipt = @{ schema = 1; platform = $targetPlatform; python_version = $r
 $runtimeReceipt | ConvertTo-Json -Depth 12 | Set-Content -Encoding utf8 (Join-Path $app 'BUNDLED-WINDOWS-RUNTIME.json')
 Copy-Item (Join-Path $root 'README.md') $app
 Copy-Item -Recurse -Force (Join-Path $root 'docs') $app
-Copy-Item (Join-Path $root 'engine/requirements.txt') (Join-Path $app 'BUNDLED-DEPENDENCIES.txt')
+Copy-Item $selectedRequirements (Join-Path $app 'BUNDLED-DEPENDENCIES.txt')
 $licenses = Join-Path $app 'licenses'
 New-Item -ItemType Directory -Force $licenses | Out-Null
 if ($env:DOTNET_ROOT) {
@@ -96,7 +106,7 @@ if ($env:DOTNET_ROOT) {
         if (Test-Path $noticePath) { Copy-Item $noticePath (Join-Path $licenses "dotnet-$notice") }
     }
 }
-python $architectureVerifier verify --architecture $Architecture --root (Join-Path $out 'package') --evidence (Join-Path $out 'native-architecture.json') | Out-Null
+python $architectureVerifier verify --architecture $Architecture --root (Join-Path $out 'package') --evidence (Join-Path $out 'native-architecture.json') @architectureOptions | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'The packaged launcher, desktop, engine or dependencies did not pass native architecture verification.' }
 & (Join-Path $engine 'python.exe') -B -m getittaxed self-test
 if ($LASTEXITCODE -ne 0) { throw 'Bundled engine self-test failed' }
@@ -132,7 +142,7 @@ if (-not $SkipInstaller) {
     $installDir = Join-Path $out 'install-smoke'
     $installed = Start-Process -FilePath $setup -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=`"$installDir`"") -PassThru -Wait
     if ($installed.ExitCode -ne 0) { throw 'Clean-user installer failed' }
-    python $architectureVerifier verify --architecture $Architecture --root $installDir --evidence (Join-Path $out 'installed-native-architecture.json') | Out-Null
+    python $architectureVerifier verify --architecture $Architecture --root $installDir --evidence (Join-Path $out 'installed-native-architecture.json') @architectureOptions | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'The installed payload did not retain its verified native architecture.' }
     & (Join-Path $installDir 'app/engine/python.exe') -B -m getittaxed self-test
     if ($LASTEXITCODE -ne 0) { throw 'Installed engine smoke check failed' }
@@ -146,7 +156,7 @@ if (-not $SkipInstaller) {
     if ($desktopDemo.ExitCode -ne 0) { throw 'Installed desktop-to-engine audit failed' }
     python (Join-Path $root 'scripts/verify_demo.py') $desktopData
     if ($LASTEXITCODE -ne 0) { throw 'Installed desktop output verification failed' }
-    python (Join-Path $root 'scripts/verify_windows_update.py') $installDir (Join-Path $out 'update-validation.json')
+    python (Join-Path $root 'scripts/verify_windows_update.py') $installDir (Join-Path $out 'update-validation.json') @architectureOptions
     if ($LASTEXITCODE -ne 0) { throw 'Native update recovery verification failed' }
 }
 Get-ChildItem $out -File | Where-Object { $_.Extension -in '.zip','.exe' } | Get-FileHash -Algorithm SHA256 | Format-Table -AutoSize

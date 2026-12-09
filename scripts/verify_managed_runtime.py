@@ -35,7 +35,17 @@ def measured_process(pid, expected_executable, host=None):
         return process.measure(expected_executable, architecture_info() if host is None else host)
 
 
-def verify(data_dir, evidence, timeout_seconds=1800, model_file=None, *, release_metadata_token=None):
+def controller_execution(observed, allow_wow64=False):
+    if observed.get("system") == "Windows" and observed.get("native_arch") in {"x64", "arm64"}:
+        if observed.get("process_arch") == observed["native_arch"] and observed.get("emulated") is False:
+            return "native"
+        if (allow_wow64 and observed.get("native_arch") == "x64"
+                and observed.get("process_arch") == "x86" and observed.get("emulated") is True):
+            return "wow64_compatibility"
+    raise RuntimeError("This gate requires a measured native Windows x64/ARM64 controller or explicitly allowed x86-on-x64 controller; the inference server must still execute natively.")
+
+
+def verify(data_dir, evidence, timeout_seconds=1800, model_file=None, *, release_metadata_token=None, allow_wow64_controller=False):
     data_dir, evidence = Path(data_dir).resolve(), Path(evidence).resolve()
     if evidence.is_relative_to(data_dir) or data_dir.exists():
         raise ValueError("Choose a new isolated runtime directory and an evidence path outside it.")
@@ -46,6 +56,9 @@ def verify(data_dir, evidence, timeout_seconds=1800, model_file=None, *, release
     architecture = observed["native_arch"]
     receipt = {"schema": 2, "passed": False, "platform": observed.get("native_platform"),
                "started_at": datetime.now(timezone.utc).isoformat(), "host": observed,
+               "controller_platform": observed.get("process_platform"),
+               "native_runtime_platform": observed.get("native_platform"),
+               "native_32bit_os_inference_tested": False,
                "kind": "real official managed native Windows runtime and one test-only JSON inference",
                "model": TEST_MODEL, "inference_tested": False, "inference_requests": 0,
                "financial_acceptance": False, "audit_quality_tested": False, "authored_audit_plan_used": False,
@@ -137,8 +150,7 @@ def verify(data_dir, evidence, timeout_seconds=1800, model_file=None, *, release
             raise AssertionError(description + " remained alive after owned runtime shutdown.")
 
     try:
-        if observed["system"] != "Windows" or architecture not in {"x64", "arm64"} or observed["process_arch"] != architecture or observed["emulated"] is not False:
-            raise RuntimeError("This gate requires a measured native Windows x64 or ARM64 host; emulation or unknown identity cannot pass.")
+        receipt["controller_execution_mode"] = controller_execution(observed, allow_wow64_controller)
         data_dir.mkdir(parents=True, exist_ok=False)
         owned_directory = True
         # Test-process-only limits. These do not modify product defaults.
@@ -387,6 +399,7 @@ def main():
     parser.add_argument("--evidence", type=Path, required=True)
     parser.add_argument("--timeout-seconds", type=int, default=1800)
     parser.add_argument("--model-file", type=Path, help="Optional cache of the exact official test GGUF; checksum and length are still verified.")
+    parser.add_argument("--allow-wow64-controller", action="store_true", help="Test an x86 control process on x64 Windows while still requiring native x64 inference processes")
     args = parser.parse_args()
     if not 120 <= args.timeout_seconds <= 3600:
         parser.error("The native runtime acceptance budget must be between 120 and 3600 seconds.")
@@ -394,7 +407,7 @@ def main():
     # Ordinary application startup never reads this test-harness variable.
     metadata_token = os.environ.pop("GETITTAXED_TEST_GITHUB_TOKEN", None) or None
     receipt = verify(args.data_dir, args.evidence, args.timeout_seconds, args.model_file,
-                     release_metadata_token=metadata_token)
+                     release_metadata_token=metadata_token, allow_wow64_controller=args.allow_wow64_controller)
     print(json.dumps(receipt), flush=True)
     return 0 if receipt["passed"] else 1
 

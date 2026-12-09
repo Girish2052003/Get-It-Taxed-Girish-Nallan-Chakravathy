@@ -26,12 +26,13 @@ def pe_fixture(machine, imports=(), delayed=()):
     """Minimal inert PE-like bytes for parser tests; never executed as a binary."""
     data = bytearray(2560)
     data[:2] = b"MZ"
-    pe, optional, directory = 128, 152, 264
+    pe, optional = 128, 152
+    directory = optional + (96 if machine == 0x14C else 112)
     struct.pack_into("<I", data, 0x3C, pe)
     data[pe:pe + 4] = b"PE\0\0"
     struct.pack_into("<HH", data, pe + 4, machine, 1)
     struct.pack_into("<H", data, pe + 20, 240)
-    struct.pack_into("<H", data, optional, 0x20B)
+    struct.pack_into("<H", data, optional, 0x10B if machine == 0x14C else 0x20B)
     struct.pack_into("<I", data, directory - 4, 16)
     struct.pack_into("<IIII", data, optional + 240 + 8, 2048, 0x1000, 2048, 512)
     if imports:
@@ -89,6 +90,36 @@ class WindowsRuntimePackagingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "not native arm64"):
             RUNTIME.require_pe_architecture(path, "arm64")
         self.assertEqual(RUNTIME.require_pe_architecture(path, "x64")["machine"], 0x8664)
+
+    def test_x86_requirements_preserve_every_dependency_except_unavailable_legacy_reader(self):
+        path = self.write("requirements.txt", b"duckdb==1.4.3\nxlrd==2.0.2\nlxml==6.0.2\ncryptography==46.0.3\n")
+        selected, excluded = RUNTIME.select_requirements(path, "x86")
+        self.assertEqual(selected, "xlrd==2.0.2\nlxml==6.0.2\ncryptography==46.0.3\n")
+        self.assertEqual(excluded, ["duckdb==1.4.3"])
+        self.assertEqual(RUNTIME.select_requirements(path, "x64"), (path.read_text(), []))
+        path.write_text("duckdb>=1.4.3\nlxml==6.0.2\n")
+        with self.assertRaisesRegex(ValueError, "pinned"):
+            RUNTIME.select_requirements(path, "x86")
+
+    def test_x86_execution_on_x64_is_separate_from_native_32bit_windows(self):
+        observed = {"native_arch": "x64", "process_arch": "x86", "emulated": True}
+        with self.assertRaises(ValueError):
+            RUNTIME.require_execution(observed, "x86")
+        self.assertEqual(RUNTIME.require_execution(observed, "x86", True), "wow64_compatibility")
+        self.assertEqual(RUNTIME.require_execution({"native_arch": "x86", "process_arch": "x86", "emulated": False}, "x86"), "native")
+        for altered in ({**observed, "emulated": False}, {**observed, "native_arch": "arm64"},
+                        {**observed, "process_arch": "x64"}):
+            with self.subTest(altered=altered), self.assertRaises(ValueError):
+                RUNTIME.require_execution(altered, "x86", True)
+
+    def test_x86_population_uses_real_native_dependencies_without_legacy_duckdb(self):
+        self.population("x86")
+        legacy = self.root / "app/engine/Lib/site-packages/_duckdb.cp312.pyd"
+        legacy.unlink()
+        self.assertTrue(RUNTIME.verify_binary_population(self.root, "x86"))
+        self.write("app/engine/Lib/site-packages/lxml/etree.cp312.pyd", pe_fixture(0x8664))
+        with self.assertRaisesRegex(ValueError, "not native x86"):
+            RUNTIME.verify_binary_population(self.root, "x86")
 
     def test_diagnostic_pe_mode_reports_mismatch_without_changing_acceptance(self):
         path = self.write("foreign-crt.dll", pe_fixture(0x8664, ["VCRUNTIME140.dll"]))
@@ -239,7 +270,7 @@ class WindowsRuntimePackagingTests(unittest.TestCase):
     def test_portable_dotnet_libraries_do_not_disguise_anycpu_launcher(self):
         self.population()
         portable = bytearray(pe_fixture(0x14C))
-        struct.pack_into("<II", portable, 264 + 14 * 8, 0x1500, 72)
+        struct.pack_into("<II", portable, 248 + 14 * 8, 0x1500, 72)
         struct.pack_into("<I", portable, 1792, 72)
         struct.pack_into("<I", portable, 1792 + 16, 1)  # ILONLY, no 32-bit/preferred/native code flags.
         self.write("app/PortableFacade.dll", portable)
