@@ -1,5 +1,5 @@
-; Shared with the small native coordination probe. The released desktop uses
-; this name before starting its private engine. Preserve path case and UTF-8.
+// Shared with the small native coordination probe. The released desktop uses
+// this name before starting its private engine. Preserve path case and UTF-8.
 var
   DesktopInstallationGate: UINT_PTR;
 
