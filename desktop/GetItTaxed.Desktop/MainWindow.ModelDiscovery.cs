@@ -22,10 +22,13 @@ public partial class MainWindow
     private bool measuringHardware;
     private readonly DispatcherTimer hardwareTimer = new() { Interval = TimeSpan.FromSeconds(30) };
     private readonly DispatcherTimer catalogueTimer = new() { Interval = TimeSpan.FromMinutes(1) };
-    private DateTime lastCatalogueRefresh = DateTime.MinValue;
     private bool discoveringMetadata;
     private long discoveryRevision;
     private bool pendingModelDiscovery;
+    private bool pendingCatalogueDiscovery;
+
+    private bool AutomaticCatalogueEnabled => autoCatalogue?.IsChecked is true
+        && (settings["model_discovery"]?["auto_refresh"]?.GetValue<bool>() ?? true);
 
     private void InitializeModelDiscovery()
     {
@@ -63,23 +66,19 @@ public partial class MainWindow
         ProfileKey.PasswordChanged += (_, _) => DiscoveryAccountChanged();
         ClearProfileKey.Checked += (_, _) => DiscoveryAccountChanged();
         ClearProfileKey.Unchecked += (_, _) => DiscoveryAccountChanged();
-        ProfilePicker.SelectionChanged += (_, _) => DiscoveryInputChanged();
         catalogueTimer.Tick += async (_, _) =>
         {
-            if (!ready || closing || currentPage != "Providers" || discoveringMetadata || runningModelProbe || autoCatalogue.IsChecked is not true || currentProfile is null) return;
-            if (!int.TryParse(catalogueMinutes.Text, out int minutes) || minutes < 1) return;
-            if ((DateTime.UtcNow - lastCatalogueRefresh).TotalMinutes < minutes) return;
+            if (!ready || closing || currentPage != "Providers" || discoveringMetadata || runningModelProbe || !AutomaticCatalogueEnabled || currentProfile is not { } draft) return;
+            if (!int.TryParse(settings["model_discovery"].NumberText("refresh_minutes", "60"), out int minutes) || minutes < 1) return;
+            if (draft.CatalogueConnection == CatalogueIdentity(draft)
+                && (DateTime.UtcNow - draft.CatalogueReadAtUtc).TotalMinutes < minutes) return;
             await ExecuteUiAsync(() => DiscoverSelectedAsync(catalogue: true, probe: false, automatic: true));
         };
         catalogueTimer.Start();
         Closed += (_, _) => catalogueTimer.Stop();
-        ProvidersPage.IsVisibleChanged += async (_, args) =>
+        ProvidersPage.IsVisibleChanged += (_, args) =>
         {
-            if (args.NewValue is not true || !ready || closing || discoveringMetadata || runningModelProbe || currentProfile is null) return;
-            if (autoCatalogue.IsChecked is true)
-                await ExecuteUiAsync(() => DiscoverSelectedAsync(catalogue: true, probe: false, refresh: false, automatic: true));
-            if (autoCapabilities.IsChecked is true)
-                await ExecuteUiAsync(() => DiscoverSelectedAsync(catalogue: false, probe: false, refresh: false, automatic: true));
+            if (args.NewValue is true) QueueModelDiscovery(catalogue: true);
         };
         var hardware = new StackPanel();
         hardware.Children.Add(new TextBlock { Text = "Automatic setup and hardware", Style = (Style)FindResource("CardTitle") });
@@ -124,20 +123,36 @@ public partial class MainWindow
         panel.Children.Add(button);
     }
 
-    private async void QueueModelDiscovery()
+    private async void QueueModelDiscovery(bool catalogue = false)
     {
-        if (loadingProfile || !ready || closing || autoCapabilities?.IsChecked is not true || currentProfile is null) return;
-        pendingModelDiscovery = true;
+        if (loadingProfile || !ready || closing || currentProfile is null) return;
+        if (autoCapabilities?.IsChecked is true) pendingModelDiscovery = true;
+        // Visibility changes before Navigate_Checked commits currentPage.
+        if (catalogue && ProvidersPage.IsVisible && AutomaticCatalogueEnabled) pendingCatalogueDiscovery = true;
+        if (!pendingModelDiscovery && !pendingCatalogueDiscovery) return;
         long revision = discoveryRevision;
         await Task.Delay(350);
-        if (revision != discoveryRevision || !pendingModelDiscovery || loadingProfile || !ready || closing
+        if (revision != discoveryRevision || (!pendingModelDiscovery && !pendingCatalogueDiscovery) || loadingProfile || !ready || closing
             || discoveringMetadata || runningModelProbe || currentProfile is null) return;
+        var draft = currentProfile;
+        bool readCatalogue = pendingCatalogueDiscovery && currentPage == "Providers" && AutomaticCatalogueEnabled;
+        bool readCapabilities = pendingModelDiscovery && autoCapabilities?.IsChecked is true;
+        pendingCatalogueDiscovery = false;
         pendingModelDiscovery = false;
         await ExecuteUiAsync(async () =>
         {
             // An unfinished draft (for example JSON still being typed) is not
             // an automatic metadata request. Explicit Save/Refresh validates it.
-            try { await DiscoverSelectedAsync(catalogue: false, probe: false, refresh: false, automatic: true); }
+            try
+            {
+                if (readCatalogue)
+                    await DiscoverSelectedAsync(catalogue: true, probe: false, refresh: false, automatic: true);
+                // A selection changed while its catalogue was loading. Leave
+                // its replacement's queued discovery to the current revision.
+                if (revision != discoveryRevision || currentProfile != draft) return;
+                if (readCapabilities)
+                    await DiscoverSelectedAsync(catalogue: false, probe: false, refresh: false, automatic: true);
+            }
             catch (UserInputException) { }
         });
     }
@@ -155,17 +170,19 @@ public partial class MainWindow
         // Never keep a capability declaration bound to credentials that have
         // changed. A revision guard avoids storing or comparing plaintext keys.
         currentProfile?.Original.Remove("capability_identity");
+        if (currentProfile is { } draft) draft.CatalogueConnection = "";
         DiscoveryInputChanged();
     }
 
     private void ResumePendingModelDiscovery()
     {
-        if (pendingModelDiscovery && !closing) QueueModelDiscovery();
+        if ((pendingModelDiscovery || pendingCatalogueDiscovery) && !closing) QueueModelDiscovery();
     }
 
     private async Task DiscoverSelectedAsync(bool catalogue, bool probe, bool refresh = true, bool automatic = false)
     {
         if (discoveringMetadata || runningModelProbe || currentProfile is not { } draft) return;
+        if (automatic && catalogue && !AutomaticCatalogueEnabled) return;
         CaptureProfile();
         // Account/endpoint edits stay drafts until saved or explicitly refreshed.
         // Background discovery must not forward a previously saved key to a
@@ -181,7 +198,8 @@ public partial class MainWindow
         JsonObject profile = BuildProfile(draft, includeModelSettings: !catalogue);
         string expectedModel = draft.Model, expectedEndpoint = draft.Endpoint, expectedProtocol = draft.Protocol;
         long expectedRevision = discoveryRevision;
-        pendingModelDiscovery = false;
+        if (catalogue) pendingCatalogueDiscovery = false;
+        else pendingModelDiscovery = false;
         discoveringMetadata = true;
         runningModelProbe = true;
         RefreshAvailability();
@@ -191,14 +209,29 @@ public partial class MainWindow
             {
                 ["profile"] = profile, ["refresh"] = refresh, ["probe"] = probe
             }, TimeSpan.FromSeconds(Math.Max(60, profile["timeout_seconds"]?.GetValue<double>() ?? 120) + 10));
-            if (discoveryRevision != expectedRevision || currentProfile != draft || ProfileModel.Text != expectedModel || ProfileEndpoint.Text != expectedEndpoint || ChoiceId(ProfileProtocol) != expectedProtocol) return;
+            if (discoveryRevision != expectedRevision || currentProfile != draft || ProfileModel.Text != expectedModel || ProfileEndpoint.Text != expectedEndpoint || ChoiceId(ProfileProtocol) != expectedProtocol)
+            {
+                // Editing the selected model can invalidate an in-flight
+                // catalogue even with capability discovery disabled. Retain
+                // that automatic read for the new revision instead of losing it.
+                if (automatic && catalogue && AutomaticCatalogueEnabled) pendingCatalogueDiscovery = true;
+                return;
+            }
             if (catalogue)
             {
                 draft.Models = response["models"].Entries().Select(m => m.Text("id")).Where(m => m.Length > 0).Distinct().ToArray();
                 loadingProfile = true;
                 try { ProfileModel.ItemsSource = draft.Models; ProfileModel.Text = expectedModel; }
                 finally { loadingProfile = false; }
-                lastCatalogueRefresh = DateTime.UtcNow;
+                DateTime readAtUtc = DateTime.UtcNow;
+                // Opening a cached list does not restart its refresh interval.
+                // Failed/stale reads retain a retry delay without claiming freshness.
+                if (response.Flag("complete") && !response.Flag("stale")
+                    && DateTime.TryParse(response.Text("fetched_at"), CultureInfo.InvariantCulture,
+                        DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out DateTime fetchedAtUtc)
+                    && fetchedAtUtc < readAtUtc) readAtUtc = fetchedAtUtc;
+                draft.CatalogueReadAtUtc = readAtUtc;
+                draft.CatalogueConnection = CatalogueIdentity(draft);
                 discoveryStatus!.Text = response.Flag("complete")
                     ? $"{draft.Models.Length} models · {(response.Flag("cached") ? "cached" : "refreshed")} {response.Text("fetched_at")}"
                     : "A complete model catalogue is not available. You can still enter the model identifier directly.";
@@ -233,6 +266,9 @@ public partial class MainWindow
 
     private static string CapabilityIdentity(ProfileDraft draft) => JsonSerializer.Serialize(new[]
         { draft.Protocol, draft.Endpoint.Trim().TrimEnd('/'), draft.Model.Trim(), draft.Discovery, draft.Protocol == "json_http" ? draft.Adapter : "" });
+
+    private static string CatalogueIdentity(ProfileDraft draft) => JsonSerializer.Serialize(new[]
+        { draft.Protocol, draft.Endpoint.Trim().TrimEnd('/'), draft.Discovery, draft.Protocol == "json_http" ? draft.Adapter : "" });
 
     private void ClearDerivedCapability(JsonObject capabilities, string field)
     {

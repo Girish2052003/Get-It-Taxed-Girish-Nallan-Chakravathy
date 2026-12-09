@@ -115,7 +115,13 @@ Get-ChildItem $app -Directory -Filter '__pycache__' -Recurse | Remove-Item -Recu
 python (Join-Path $root 'scripts/package_manifest.py') (Join-Path $out 'package') --version $Version --platform $targetPlatform
 if ($LASTEXITCODE -ne 0) { throw 'Package manifest failed' }
 $portable = Join-Path $out "GetItTaxed-$Version-Windows-$Architecture.zip"
-Compress-Archive -Path (Join-Path $out 'package/*') -DestinationPath $portable -Force
+# Launcher smoke tests create update.lock beside the executable. Runtime locks
+# and other build diagnostics are not release payloads: package only the three
+# declared roots, then apply the consumer's exact population/hash contract here.
+$portableRoots = @($app, $launcher, (Join-Path $out 'package/manifest.json'))
+Compress-Archive -Path $portableRoots -DestinationPath $portable -Force
+python (Join-Path $root 'scripts/verify_installer_architecture.py') inspect-portable $portable --version $Version --expected-platform $targetPlatform --evidence (Join-Path $out 'portable-integrity.json') | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'Portable archive differs from its exact declared application population.' }
 if (-not $SkipInstaller) {
     $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe'
     if (-not (Test-Path $iscc)) { throw 'Build machine requires Inno Setup 6 (end users do not).' }

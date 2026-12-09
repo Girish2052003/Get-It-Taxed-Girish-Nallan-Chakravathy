@@ -38,6 +38,8 @@ public partial class MainWindow
         internal bool ClearKey { get; set; }
         internal SecureString? Key { get; set; }
         internal string[] Models { get; set; } = [];
+        internal DateTime CatalogueReadAtUtc { get; set; } = DateTime.MinValue;
+        internal string CatalogueConnection { get; set; } = "";
         internal string ProbeStatus { get; set; } = "";
 
         internal static ProfileDraft FromSettings(JsonObject original)
@@ -379,6 +381,8 @@ public partial class MainWindow
             loadingProfile = false;
         }
         RefreshSettingsAvailability();
+        discoveryRevision++;
+        QueueModelDiscovery(catalogue: true);
     }
 
     private void ProtocolSelection_Changed(object sender, SelectionChangedEventArgs args) => RefreshCapabilityInputs();

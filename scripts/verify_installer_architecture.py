@@ -117,6 +117,21 @@ def no_link_ancestors(path):
             raise ValueError("Packaging paths cannot pass through filesystem links")
 
 
+def inspect_portable(archive_path, expected_platform, version):
+    """Apply the exact consumer contract before a native producer publishes ZIPs."""
+    with Path(archive_path).open("rb") as source:
+        with zipfile.ZipFile(source) as archive:
+            manifest, entries = validate_portable(archive, expected_platform, version)
+            with archive.open(entries["GetItTaxed.Launcher.exe"]) as launcher:
+                launcher_hash = hashlib.file_digest(launcher, "sha256").hexdigest()
+        source.seek(0)
+        archive_hash = hashlib.file_digest(source, "sha256").hexdigest()
+    return {"platform": expected_platform, "version": version, "archive_sha256": archive_hash,
+            "launcher_sha256": launcher_hash, "application_files": len(manifest["files"]),
+            "exact_archive_population_verified": True, "application_hashes_verified": True,
+            "native_execution_tested_by_inspection": False}
+
+
 def prepare_portable(archive_path, destination, expected_platform, version):
     archive_path, destination = Path(archive_path), Path(destination).absolute()
     no_link_ancestors(destination)
@@ -405,7 +420,18 @@ def verify_installer(setup, destination, evidence, architecture, expected_platfo
 
 
 def main():
-    if len(sys.argv) > 1 and sys.argv[1] == "prepare-portable":
+    if len(sys.argv) > 1 and sys.argv[1] == "inspect-portable":
+        parser = argparse.ArgumentParser(description="Verify the exact portable manifest and archive population; no execution acceptance claim")
+        parser.add_argument("archive", type=Path)
+        parser.add_argument("--expected-platform", choices=PLATFORMS, required=True)
+        parser.add_argument("--version", required=True)
+        parser.add_argument("--evidence", type=Path)
+        args = parser.parse_args(sys.argv[2:])
+        result = inspect_portable(args.archive, args.expected_platform, args.version)
+        if args.evidence:
+            args.evidence.parent.mkdir(parents=True, exist_ok=True)
+            args.evidence.write_text(json.dumps(result, indent=2, sort_keys=True), encoding="utf-8")
+    elif len(sys.argv) > 1 and sys.argv[1] == "prepare-portable":
         parser = argparse.ArgumentParser(description="Check and extract an exact architecture portable; no execution acceptance claim")
         parser.add_argument("archive", type=Path)
         parser.add_argument("destination", type=Path)

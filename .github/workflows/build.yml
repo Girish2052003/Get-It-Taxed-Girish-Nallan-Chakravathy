@@ -84,6 +84,8 @@ jobs:
           artifacts/python-dependency-install.json
           artifacts/managed-runtime-validation.json
           artifacts/crt-preflight.json
+          artifacts/crt-bundle-validation.json
+          artifacts/portable-integrity.json
         if-no-files-found: ignore
     name: Windows (${{ matrix.architecture }})
     timeout-minutes: 45
@@ -123,7 +125,7 @@ jobs:
     - name: Retain native execution evidence
       run: |
         for architecture in x64 arm64; do
-          for evidence in native-architecture installed-native-architecture update-validation managed-runtime-validation runtime-preparation; do
+          for evidence in native-architecture installed-native-architecture update-validation managed-runtime-validation runtime-preparation crt-bundle-validation portable-integrity; do
             cp "native-evidence/Windows-validation-evidence-$architecture/$evidence.json" "release-files/$evidence-$architecture.json"
           done
         done
@@ -146,7 +148,7 @@ jobs:
         cp "GetItTaxed-$version-Setup.exe" GetItTaxed-Setup.exe
         sha256sum GetItTaxed-*-Setup.exe GetItTaxed-Setup.exe GetItTaxed-*-Windows-*.zip > SHA256SUMS.txt
         printf '%s\n' "Product: Get It Taxed" "Version: $version" "Source commit: $RELEASE_COMMIT" "Successful workflow: https://github.com/$GH_REPO/actions/runs/$RELEASE_RUN_ID" "Required jobs: engine (Linux), native Windows x64 and ARM64, universal installer x64/ARM64/manual x64-on-ARM64" "Native checks: installed launcher, WPF/private-engine audit, independent workbook oracle, ten update/recovery and architecture-rejection cases per native architecture" "Binary hashes: SHA256SUMS.txt" > BUILD-RECEIPT.txt
-        gh release create "$tag" --target "$RELEASE_COMMIT" --title "Get It Taxed $version" --notes-file ../docs/RELEASE-NOTES.md GetItTaxed-*-Setup.exe GetItTaxed-Setup.exe GetItTaxed-*-Windows-*.zip universal-*.json native-architecture-*.json installed-native-architecture-*.json update-validation-*.json managed-runtime-validation-*.json runtime-preparation-*.json FIRST-START.md RELEASE-VALIDATION.md SHA256SUMS.txt BUILD-RECEIPT.txt
+        gh release create "$tag" --target "$RELEASE_COMMIT" --title "Get It Taxed $version" --notes-file ../docs/RELEASE-NOTES.md GetItTaxed-*-Setup.exe GetItTaxed-Setup.exe GetItTaxed-*-Windows-*.zip universal-*.json native-architecture-*.json installed-native-architecture-*.json update-validation-*.json managed-runtime-validation-*.json runtime-preparation-*.json crt-bundle-validation-*.json portable-integrity-*.json FIRST-START.md RELEASE-VALIDATION.md SHA256SUMS.txt BUILD-RECEIPT.txt
   universal-build:
     name: Assemble universal installer
     needs:

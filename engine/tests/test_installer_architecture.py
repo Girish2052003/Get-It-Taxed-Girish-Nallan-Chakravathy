@@ -67,6 +67,25 @@ class InstallerPayloadIntegrityTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     installer.validate_portable(archive, "win-x64", "1.2.3")
 
+    def test_producer_archive_gate_rejects_smoke_lock_without_weakening_file_integrity(self):
+        files, _ = self.fixture()
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "portable.zip"
+            with self.archive(files, [("update.lock", b"")]) as archive:
+                path.write_bytes(archive.fp.getvalue())
+            with self.assertRaisesRegex(ValueError, "Portable archives contain only"):
+                installer.inspect_portable(path, "win-x64", "1.2.3")
+            with self.archive(files) as archive:
+                path.write_bytes(archive.fp.getvalue())
+            checked = installer.inspect_portable(path, "win-x64", "1.2.3")
+            self.assertTrue(checked["exact_archive_population_verified"])
+            self.assertFalse(checked["native_execution_tested_by_inspection"])
+            self.assertEqual(checked["archive_sha256"], hashlib.sha256(path.read_bytes()).hexdigest())
+            with self.archive({**files, "app/engine/python.exe": b"changed after manifest"}) as archive:
+                path.write_bytes(archive.fp.getvalue())
+            with self.assertRaisesRegex(ValueError, "bytes differ"):
+                installer.inspect_portable(path, "win-x64", "1.2.3")
+
     def test_archive_paths_and_native_payload_population_are_closed(self):
         files, _ = self.fixture()
         for name in ("../outside.txt", "app/../outside.txt", "app\\outside.txt", "app/engine/python.exe:stream",

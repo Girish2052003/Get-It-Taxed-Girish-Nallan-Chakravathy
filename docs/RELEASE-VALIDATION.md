@@ -49,7 +49,7 @@ The final-code measurement reused the previously generated corpus and retained s
 
 ## Actual master and source evidence
 
-The final private master envelope check covers **32 worksheets and 68,643 cells**. It passed with 20 controlled provider requests, a largest request of 36,836 UTF-8 bytes and 809,657 conservative budget units including reserved output capacity, within the configured default budget. These are byte-based reservation units, not measured provider token usage. The envelope check does not claim semantic interpretation by a live model.
+The final private master envelope check covers **32 worksheets and 68,643 cells**. The targeted check passed on source commit `8f2305b533b5d2294b4b10ff60e4cbb93d129160` with 20 controlled provider requests, a largest request of 39,789 UTF-8 bytes and 848,021 conservative budget units including reserved output capacity, within the configured default budget. These are byte-based reservation units, not measured provider token usage. The envelope check does not claim semantic interpretation by a live model.
 
 The supplied private source archive contains 183 physical inputs: 182 workbooks and one signature-confirmed Office owner artifact. The new reader indexed the workbooks with zero extraction errors. Eight representative probes across four branch folders matched 36,902 physical detail records, 199 groups and 398 count/sum comparisons against a separate raw-worksheet-XML reader. Physical row membership, headings and numeric results matched. These are representative population checks, not all annexures.
 
