@@ -44,6 +44,26 @@ def _heading(sample):
     return 0
 
 
+def _mixed_heading_candidate(sample, chosen):
+    """Return the physical row of a numeric/text candidate that might be data.
+
+    A singleton prefix can make _heading fall back to a title. Examine the
+    first multi-cell row after that title as well. Numeric column headings are
+    possible, but a value's spelling alone cannot justify excluding its row.
+    """
+    index = chosen
+    if sum(_present(v) for v in sample[index][1]) <= 1:
+        for j in range(index + 1, len(sample)):
+            if sum(_present(v) for v in sample[j][1]) >= 2:
+                index = j
+                break
+    row, values, _ = sample[index]
+    if (any(_label(v) for v in values)
+            and any(isinstance(v, str) and _NUM.fullmatch(v) for v in values)):
+        return row
+    return None
+
+
 def _numeric(value):
     if not isinstance(value, str) or not value or value[0] not in "+-.0123456789" or len(value) > 160:
         return None
@@ -157,16 +177,19 @@ def grid_tables(rows, sheet, fmt):
     i = _heading(sample)
     rn, values, header_info = sample[i]
     first_width = len(values)
-    has_heading = any(_label(value) for value in values)
+    uncertain_heading = _mixed_heading_candidate(sample, i)
+    has_heading = uncertain_heading is None and any(_label(value) for value in values)
     if not has_heading:
-        # Numeric-only or formula-only cells are evidence, not column names.
-        # Use physical generated headings and retain the first source row.
+        # Preserve numeric/formula-only grids and mixed heading candidates as
+        # physical rows. The latter must not silently become names or totals.
         i, rn, values, header_info = -1, None, [], {}
     columns, synthetic, seen = [], [], set()
     meta = {"format": fmt, "record_type": "table", "header_row": rn, "column_positions": {},
             "header_values": values, "generated_headings": synthetic, "preamble": [
                 {"row": n, "values": v, **extra} for n, v, extra in (sample[:i] if has_heading else ())],
-            "header_inference": ("Earliest plausible multi-column header in first 64 nonempty rows, with physical merged preamble and positional columns retained"
+            "header_inference": ("Mixed numeric/text heading candidate retained as ambiguous source evidence; generated physical column names retain the original rows"
+                                 if uncertain_heading is not None else
+                                 "Earliest plausible multi-column header in first 64 nonempty rows, with physical merged preamble and positional columns retained"
                                  if has_heading else "No textual heading found; generated physical column names retain every numeric or formula source row"),
             "header_evidence": header_info,
             "structural_counts": {}, "ambiguous_structure_count": 0}
@@ -205,6 +228,10 @@ def grid_tables(rows, sheet, fmt):
             numeric = _numeric_fields(vals)
             role, reason = _row_role(vals, extra, values, rn or 0, preamble, numeric, sums, group, last_summary,
                                      sheet is not None and bool(preamble))
+            if n == uncertain_heading:
+                role, reason = "ambiguous_header", "Mixed numeric/text heading candidate may be an actual data row; no declared heading proves exclusion"
+            elif uncertain_heading is not None and n < uncertain_heading:
+                role, reason = "ambiguous_section", "Possible preamble before an uncertain heading; original row retained"
             if (role == "detail" and len(vals) > len(values)
                     and sum(_label(v) for v in vals) >= 2 and all(_label(v) for v in vals if _present(v))):
                 role, reason = "ambiguous_header", "A later wider text row could define a distinct source schema"
