@@ -9,10 +9,11 @@ The [0.4.0 request register](USER-REQUESTS-0.4.0.md) preserves the complete scop
 ## Integrated source and release status
 
 All 23 reviewed remote branch heads are ancestors of the local integration
-checkpoint. The audit preserves PRs #1 through #4 and the three historical release
-tags. The combined source reader is v17.
+checkpoint, including the concurrent `69c7a16` follow-up discovered after the first
+publication to main. The audit preserves PRs #1 through #4 and the three historical
+release tags. The combined source reader is v17.
 
-The final local engine suite on frozen application and test checkpoint `9f22403`
+The earlier local engine suite on frozen application and test checkpoint `9f22403`
 ran 1,110 tests in 196.366 seconds. It passed 1,093 with 17 explicit skips and
 no failures or errors. The skips cover eight native Windows API cases, three
 native macOS cases, two PowerShell checks, two real D-Bus tests requiring UNIX
@@ -40,6 +41,27 @@ timing and bind the implementation before and after each run. These are
 explicitly authored synthetic plans, not live model or actual client acceptance,
 and the timings describe this measured environment. The ordinary CLI demo also
 passed its independent saved-report check for both branches with zero repairs.
+
+The later concurrent branch added generated inventory references and request
+commitments. Integration uses the same workbook-specific schema for page sizing,
+measurement and dispatch, and the same request fingerprint for capacity preflight
+and checkpoint resume. The frozen combined checkpoint `c80c156` completed
+**1,127 tests: 1,110 passed, 17 explicit skips, no failures or errors**, in 250.313
+seconds. The [follow-up receipt](validation/integrated-contract-followup-tests-20261209.json)
+binds its production, test, packaging and workflow files. A subsequent two-file
+storage-probe fix prevents caller-directory package substitution while preserving
+relative-path and timeout behavior; its real subprocess regression failed before
+the fix and passed afterward, with 47 passing focused checks and two native skips.
+The final published source still requires the complete native CI suites.
+
+Published main `a346805` passed its engine and 10,000-workbook jobs, both Linux
+native jobs, all four Linux universal installs, and all five standalone native
+runtime/build/install stages. Its Windows regression suites failed on four
+test-owned SQLite handles left open during temporary-directory cleanup. Explicit
+reader closure fixes those fixtures without changing production budget behavior
+or assertions. [Run 48330913215](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/actions/runs/48330913215)
+therefore did not authorize branch cleanup or draft publication. Fresh workflow
+receipts identify the final integrated candidate and its release-gate results.
 
 After the engine, 10,000-workbook synthetic financial execution, native and universal install gates pass, branch cleanup
 checks ancestry relative to the tested main SHA, deletes only merged branches

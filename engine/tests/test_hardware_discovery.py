@@ -2,7 +2,9 @@
 import copy
 import json
 import os
+import shutil
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import time
@@ -85,6 +87,68 @@ class HardwareDiscoveryTests(unittest.TestCase):
         value, error = hardware_devices.bounded_command([sys.executable, "-c", "print('x'*2048)"], max_bytes=128)
         self.assertIsNone(value)
         self.assertIn("output budget", error)
+
+    def test_native_probe_cannot_import_a_graphics_probe_from_the_callers_directory(self):
+        engine = str(Path(hardware_devices.__file__).resolve().parents[1])
+        environment = dict(os.environ)
+        environment.pop("PYTHONPATH", None)
+        parent = (
+            "import sys,json; sys.path.insert(0,sys.argv[1]); "
+            "from getittaxed.hardware_devices import _native_probe; "
+            "print(json.dumps(_native_probe('windows-dxgi')))"
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            shadow = Path(temporary) / "getittaxed"
+            shadow.mkdir()
+            (shadow / "__init__.py").write_text("")
+            (shadow / "hardware_devices.py").write_text(
+                "import json\nfrom pathlib import Path\n"
+                "Path('shadow-probe-executed').write_text('unexpected')\n"
+                "print(json.dumps({'devices':[{'id':'synthetic-shadow-metadata'}],'warnings':[]}))\n"
+            )
+            result = subprocess.run([sys.executable, "-B", "-c", parent, engine],
+                                    cwd=temporary, env=environment, capture_output=True,
+                                    text=True, timeout=15, check=True)
+            self.assertFalse((Path(temporary) / "shadow-probe-executed").exists())
+        devices, warnings = json.loads(result.stdout)
+        self.assertNotIn("synthetic-shadow-metadata", {device.get("id") for device in devices})
+        if os.name != "nt":
+            self.assertEqual(devices, [])
+            self.assertTrue(warnings)
+
+    def test_storage_probe_cannot_import_from_the_callers_directory_and_preserves_relative_paths(self):
+        engine = str(Path(hardware_devices.__file__).resolve().parents[1])
+        environment = dict(os.environ)
+        environment.pop("PYTHONPATH", None)
+        parent = (
+            "import sys,json; sys.path.insert(0,sys.argv[1]); "
+            "from getittaxed.hardware_devices import observe_storage; "
+            "print(json.dumps(observe_storage(sys.argv[2])))"
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            caller = Path(temporary)
+            target = caller / "relative data"
+            target.mkdir()
+            requested = str(Path("relative data") / "missing" / "nested")
+            shadow = caller / "getittaxed"
+            shadow.mkdir()
+            (shadow / "__init__.py").write_text("")
+            (shadow / "hardware_devices.py").write_text(
+                "import json\nfrom pathlib import Path\n"
+                "Path('shadow-storage-executed').write_text('unexpected')\n"
+                "print(json.dumps({'path':str(Path.cwd()),'total_bytes':1024,"
+                "'used_bytes':1,'available_bytes':1023}))\n"
+            )
+            result = subprocess.run([sys.executable, "-B", "-c", parent, engine, requested],
+                                    cwd=caller, env=environment, capture_output=True,
+                                    text=True, timeout=15, check=True)
+            self.assertFalse((caller / "shadow-storage-executed").exists())
+            storage, error = json.loads(result.stdout)
+            self.assertIsNone(error)
+            self.assertEqual("observed", storage["status"])
+            self.assertEqual(str(target.resolve()), storage["path"])
+            self.assertEqual(shutil.disk_usage(target).total, storage["total_bytes"])
+            self.assertGreaterEqual(storage["available_bytes"], 0)
 
     def test_ranking_uses_actual_sizes_without_name_or_quality_assumptions(self):
         models = [{"name": "Claims-to-be-small", "size": 30 * GIB},

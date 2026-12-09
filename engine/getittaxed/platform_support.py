@@ -116,7 +116,14 @@ def _probe_desktop_libraries():
 
 def observe_linux_desktop_libraries():
     """Test fixed OS libraries in a five-second, output-bounded child."""
-    text, error = bounded_command([sys.executable, "-B", "-m", "getittaxed.platform_support", "--probe-desktop-libraries"],
+    # Embedders/source tools may import us through sys.path without exporting
+    # PYTHONPATH. Bind the child to this already loaded engine package rather
+    # than depend on the caller's directory or an ambient package installation.
+    program = ("import sys,json; sys.path.insert(0,sys.argv[1]); "
+               "from getittaxed.platform_support import _probe_desktop_libraries; "
+               "print(json.dumps(_probe_desktop_libraries()))")
+    text, error = bounded_command([sys.executable, "-I", "-B", "-c", program,
+                                   str(Path(__file__).resolve().parents[1])],
                                   timeout=5, max_bytes=8192)
     if not error:
         try:

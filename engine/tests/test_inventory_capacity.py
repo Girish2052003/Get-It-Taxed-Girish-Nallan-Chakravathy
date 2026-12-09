@@ -72,7 +72,7 @@ class InventoryCapacity(unittest.TestCase):
             body = {"input": {**data, "inventory_origin": "blind_verifier"},
                     "previous_failure": None, "attempt": 1}
             prompt = SECURITY + INVENTORY_LANGUAGE + BLIND_INVENTORY_LANGUAGE + READ_LANGUAGE
-            size = len(prompt.encode("utf-8")) + wire_size(body) + wire_size(inventory_request_schema(READ_SCHEMA)) + 70
+            size = len(prompt.encode("utf-8")) + wire_size(body) + wire_size(inventory_request_schema(READ_SCHEMA, (sheet["name"] for sheet in source["sheets"]))) + 70
             self.assertLessEqual(size, REQUEST_BYTES)
         gateway = InventoryGateway()
         with tempfile.TemporaryDirectory() as directory:
@@ -81,6 +81,28 @@ class InventoryCapacity(unittest.TestCase):
         self.assertEqual([], manifest["requirements"])
         self.assertEqual(3 * len(inputs), len(gateway.requests))
         self.assertEqual(before, source)
+
+    def test_large_worksheet_enum_is_counted_before_dispatching_either_inventory_pass(self):
+        sheets = [{"name": "帳" * 22 + str(number),
+                   "cells": [{"address": "A1", "value": "Original context." * 50}]} for number in range(32)]
+        source = {"sha256": fingerprint(sheets), "sheets": sheets}
+        documents = PlanningDocuments(source, {}, 22000)
+        full_schema = inventory_request_schema(READ_SCHEMA, (sheet["name"] for sheet in sheets))
+        self.assertGreater(wire_size(full_schema), wire_size(inventory_request_schema(READ_SCHEMA)))
+        gateway = InventoryGateway()
+        with tempfile.TemporaryDirectory() as directory:
+            TemplatePlanner(gateway, directory).inventory_requirements(source)
+        original_pages = [page for group in documents.workbook_pages() for page in group]
+        for role in ("planner", "verifier"):
+            pages = []
+            for sent_role, system, body, schema in gateway.requests:
+                if sent_role != role or "proposal" in body:
+                    continue
+                self.assertEqual(full_schema, schema)
+                self.assertLessEqual(len(system.encode("utf-8")) + wire_size(body) + wire_size(schema) + 70,
+                                     REQUEST_BYTES)
+                pages.extend(body["input"]["workbook"])
+            self.assertEqual(original_pages, pages)
 
     def test_inadequate_request_budget_pauses_before_spending_or_creating_checkpoints(self):
         gateway = InventoryGateway(limit=2)

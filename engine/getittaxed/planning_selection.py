@@ -6,6 +6,7 @@ measured starting layout, never a proof that every future prompt will fit.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -16,13 +17,12 @@ from .updates import sha256_file
 from .token_counting import InputTokenCounter, TokenCountUnavailable
 
 
-def initial_inventory_requests(gateway, template, page_bytes):
+def _initial_inventory_envelopes(template, page_bytes):
     from .planning import (BLIND_INVENTORY_LANGUAGE, INVENTORY_LANGUAGE, READ_LANGUAGE,
-                           READ_SCHEMA, SECURITY, inventory_inputs)
+                           SECURITY, _inventory_wire_schema, inventory_inputs)
     from .planning_context import PlanningDocuments
-    from .planning_schemas import inventory_request_schema
     documents = PlanningDocuments(template, {}, page_bytes)
-    schema = inventory_request_schema(READ_SCHEMA)
+    schema = _inventory_wire_schema(documents)
     for number, original in enumerate(inventory_inputs(documents), 1):
         for role in ("planner", "verifier"):
             data, system = original, INVENTORY_LANGUAGE
@@ -30,7 +30,30 @@ def initial_inventory_requests(gateway, template, page_bytes):
                 data = {**original, "inventory_origin": "blind_verifier"}
                 system += BLIND_INVENTORY_LANGUAGE
             payload = {"input": data, "previous_failure": None, "attempt": 1}
-            yield role, number, gateway.prepare_json_request(role, SECURITY + system + READ_LANGUAGE, payload, schema)
+            yield role, number, SECURITY + system + READ_LANGUAGE, payload, schema
+
+
+def initial_inventory_requests(gateway, template, page_bytes):
+    for role, number, system, payload, schema in _initial_inventory_envelopes(template, page_bytes):
+        yield role, number, gateway.prepare_json_request(role, system, payload, schema)
+
+
+def _initial_generation_contract(template, page_bytes, *, cancel=None):
+    """Commit exact initial evidence envelopes separately from model routing.
+
+    Retained layouts can outlive a process before its first planning checkpoint.
+    Bind the original pages, prompts and generated schema without making a model
+    call or treating a profile switch as a different financial interpretation.
+    The saved request hashes/capacity evidence still describe the measured
+    profiles; this commitment does not measure a newly selected model.
+    """
+    from .planning import _cancelled
+    digest = hashlib.sha256(b"initial-inventory-generation-v1\n")
+    for role, number, system, payload, schema in _initial_inventory_envelopes(template, page_bytes):
+        _cancelled(cancel)
+        digest.update(fingerprint([role, number, system, payload, schema]).encode("ascii"))
+        digest.update(b"\n")
+    return digest.hexdigest()
 
 
 def recommend_planning_pages(gateway, template, *, cancel=None, emit=None):
@@ -75,6 +98,7 @@ def recommend_planning_pages(gateway, template, *, cancel=None, emit=None):
                        "limiting_request": checked[-1] if too_large else None})
         if not too_large:
             return {**result, "status": "measured", "selected_page_bytes": selected,
+                    "generation_contract_sha256": _initial_generation_contract(template, selected, cancel=cancel),
                     "checked_requests": checked, "trials": trials,
                     "reason": "Every initial inventory request fits the provider-reported input allowance. Later proposals and repairs remain subject to model limits."}
         if selected == 2048:
@@ -94,6 +118,15 @@ def retained_planning_selection(gateway, template, directory, commitment, *, can
         planning_page_bytes({"planning_page_bytes": result.get("selected_page_bytes")})
         if result.get("template_sha256") != template["sha256"]:
             raise PlanError("The retained planning-page selection failed its template integrity commitment.")
+        if result.get("status") == "measured":
+            current = _initial_generation_contract(template, result["selected_page_bytes"], cancel=cancel)
+            if result.get("generation_contract_sha256") != current:
+                # Do not silently bless old measured hashes, overwrite the
+                # captured layout, or spend new calls before the first task
+                # checkpoint can protect this crash/restart boundary.
+                from .planning import PlanningContractIncompatible
+                raise PlanningContractIncompatible("planning-page-selection",
+                                                   result.get("generation_contract_sha256"), current)
         return result
     if (directory / "planning-checkpoints.json").exists() or commitment.get("plan_sha256"):
         return {"schema": 1, "status": "legacy_layout", "selected_page_bytes": planning_page_bytes(gateway.settings),

@@ -119,7 +119,8 @@ convert the broader universal or actual-financial requirements above into passes
 | S01 / X01 | Current-header-derived noncontiguous output columns | Production and independent reconstruction, dependency/repair invariants, saved workbook checks and two actual private-master layouts |
 | X01 | Bounded wildcard criteria/search/lookups and effective number-format verification | Native synthetic spreadsheet oracle: 32 scalar comparisons and two display checks; full Excel/VBA remains outside this scope |
 | X02 / S02 | BIFF8 constants reader, explicit unavailable formula caches and structural footer classification | Generated binary fixtures, source-role tests and current-source diagnostics |
-| L01 | Sharded SQLite source storage with old DuckDB read compatibility | 10,000 unique Excel files and 20,000 reconciled records; larger execution needs its own receipt |
+| L01 | Sharded SQLite source storage with old DuckDB read compatibility | One million unique physical/semantic Excel files and two million reconciled records passed on source-index v12; exact workload, version and resources remain bound to its retained receipt |
+| L02 | Complete synthetic application execution, dependency calculation, report writing and independent saved-result verification | 10,000 unique Excel files and 20,000 rows passed with an authored plan and zero model calls on v14; the separately started million-file run is not a pass until its final receipt succeeds |
 | P01 | Windows x86 payload, architecture-aware installer and signed update identity | Actual x86 desktop/private Python under WOW64 plus installed audit and data-preserving migration; no native 32-bit OS claim |
 | M01 | Report-only historical import with explicit missing context; approved answer-free patterns work with formula-free current templates | Actual old report remains pending; synthetic lifecycle/company-isolation tests and meaningful method/style retrieval checks |
 | Maintenance | Concurrent Windows source publication, exact-byte checkout preservation, paused model replacement and original-budget retention | Reproduced failures and dedicated regressions; exact-source native gates remain mandatory |
@@ -164,3 +165,12 @@ The private-source XML comparison and live-model failed outcome are retained as
 deidentified aggregate receipts in `docs/validation/`. The one-million unique-XLSX
 workflow measures source extraction and independent accounting separately from
 financial report publication.
+
+The later generation-contract correction uses actual worksheet names and delivered
+reference handles without changing evidence grounding. Measured planning selections
+now retain a request-contract fingerprint; incompatible old measurements pause
+before inference without resetting charges or attempts. Linux, DXGI and Metal child
+probes import the already-loaded engine in an isolated interpreter rather than
+trusting the caller's working directory. The combined local follow-up suite recorded
+854 passes, 14 explicit skips and zero failures/errors before a narrow test-only
+SQLite connection cleanup. Native acceptance of the final source remains separate.

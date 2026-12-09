@@ -72,9 +72,10 @@ This is the output template, not the SOURCE inventory. Blank cells prepared for 
 When the template requests branch discovery from current SOURCE, omit scope.branches or use [] to defer that discovery to the source-planning phase. This explicit deferral is not itself ambiguous or missing evidence. If the template instead names expected branches, retain the complete explicit list with its original citations; do not broaden or replace it with discovered names.
 For a single company, put its identity and citations together in scope.company and scope.metadata.requirement_refs; omit scope.companies. For an explicitly multi-company audit, each scope.companies item has its own metadata citations. A nested citation does not establish a separately declared top-level identity or period. Do not duplicate the company once per requirement, invent an alias, or put a branch-discovery instruction into a branch-name list.
 Separate the instruction/heading from the destination it describes. Read the actual adjacent cells, formulas, merged ranges and any explicit destination wording before choosing the target; never assume a fixed row or column offset. A formula cell is its own expression output, not a conflicting second requirement for its neighboring label. Use a scalar metric without output_columns or columns_unresolved for a single value. Use metric table for repeated output rows, with exactly one of output_columns or columns_unresolved. Plain detail columns all use role value; grouped columns are grouping keys followed by the requested aggregate measures.
-For each requirement, sheet is the exact worksheet name and target is the bare uppercase A1-style coordinate of the requested output cell. target is not a heading, descriptive label, sheet-qualified address, range or citation. refs identify the original instruction/heading cells or instruction_id that justify this output; their locations can differ from target. Determine placement from current workbook evidence, and report an issue if that evidence does not establish a destination.
-Prefer references {ref_id:"exact ID shown beside the original cell or instruction"}. Select the original evidence; the engine supplies its exact sheet/location/text before all checks. IDs are bound to this template and usable only after the complete original record is delivered. A reference with ref_id cannot also contain sheet, cell, instruction_id or text. Legacy {sheet,cell,text?} and {sheet,instruction_id,text?} remain valid. Cell values, formulas and comments have distinct references. A scope identity must cite original wording containing that company, branch or alias; a period must cite its original date expression. Correct unsupported citations using actual evidence. previous_failure describes a rejected proposal, not a template requirement or proof of missing evidence; do not erase documented scope merely to avoid that error.
-Return requirements:[{sheet,target,metric:count|sum|min|max|average|table|lookup|expression|observation|output,description,refs:[{sheet,cell,text?}],predicates?:[{op:gt|ge|lt|le|eq,value:decimal-string-or-explicit-percentage,field?:literal-logical-field,value_type?:decimal|percentage}]}], scope:{company?,aliases?,branches?,period_start?,period_end?,companies?,metadata:{requirement_refs:[{sheet,cell,text?}],period_refs:[...],branch_aliases?:{canonical:[aliases]}}}, issues:[{category,reason,sheet?,cell?}]. Every tabular/grouped request uses metric table, including an output with multiple grouped measures. Before any tasks exist, enumerate all its ordered output_columns:[{heading,role:value|group|count|sum|min|max|average,refs:[original citations],column_offset?:zero-based-physical-offset-from-target}]. Each heading cites its own original literal label or requested wording. Preserve the actual physical positions and any spacer columns: explicit offsets begin at zero and strictly increase, with each position grounded in that heading's own template cell. Do not treat blank spacer columns as values or collapse them out of the layout. Include each grouping key and each separate requested aggregate. If layout is genuinely ambiguous, use columns_unresolved with a reason; do not omit a measure or invent a heading. Record explicit numeric row-selection comparisons with exact inequality boundaries. A percentage predicate retains its explicit current literal (for example 7.5%) and value_type:percentage, with original citations grounding that percentage, comparator and any named field. Never replace it with a bare count or silently scale it to a different unit. When the original comparison names its field, include the original literal logical field. Source bindings later map it to the physical column. Cite the original heading/instruction and every referenced rule incl. thresholds, and all scope values/periods. Use {sheet,instruction_id,text?} for an unanchored header, footer or text box. Cell refs may omit text if it is unambiguous. For existing worksheet formulas report metric expression and cite all requirements. Report unresolved placements and conflicting evidence explicitly. Do not copy a partial list from another page. Include only scope documented on these pages; other declarations are merged independently. Empty scope is valid. Reference workbook-index and sheet:<name> for related context.
+For each requirement, sheet is the exact worksheet name from the current workbook and target is the bare uppercase A1-style coordinate of the requested output cell. target is not a heading, descriptive label, sheet-qualified address, range or citation. refs select the original instruction/heading records that justify this output; their locations can differ from target. Determine placement from current workbook evidence, and report an issue if that evidence does not establish a destination.
+Every reference uses only {ref_id:"exact ID shown beside the original cell or instruction"}. Copy that ID into ref_id, never into cell or instruction_id. Select the original evidence; the engine supplies its exact sheet/location/text before all checks. IDs are bound to this template and usable only after the complete original record is delivered. Do not add sheet, cell, instruction_id or text to a reference. Cell values, formulas and comments have distinct references; headers, footers and text boxes also carry ref_id. A scope identity must cite original wording containing that company, branch or alias; a period must cite its original date expression rather than a nearby label. Correct unsupported citations using actual evidence. previous_failure describes a rejected proposal, not a template requirement or proof of missing evidence; do not erase documented scope merely to avoid that error.
+Return requirements:[{sheet,target,metric:count|sum|min|max|average|table|lookup|expression|observation|output,description,refs:[{ref_id}],predicates?:[{op:gt|ge|lt|le|eq,value:decimal-string-or-explicit-percentage,field?:literal-logical-field,value_type?:decimal|percentage}]}], scope:{company?,aliases?,branches?,period_start?,period_end?,companies?,metadata:{requirement_refs:[{ref_id}],period_refs:[{ref_id}],branch_aliases?:{canonical:[aliases]}}}, issues:[{category,reason,sheet?,cell?}]. Scope dimensions and metadata reference arrays are optional: include only documented declarations. Configuration-only pages may have no output requirements; put their documented scope in scope and leave requirements empty. A page with neither requested outputs nor scope declarations can return {"requirements":[],"scope":{},"issues":[]}. Never invent an output or scope value to fill an optional field.
+Every tabular/grouped request uses metric table, including an output with multiple grouped measures. Before any tasks exist, enumerate all its ordered output_columns:[{heading,role:value|group|count|sum|min|max|average,refs:[{ref_id}],column_offset?:zero-based-physical-offset-from-target}]. Each heading cites its own original literal label or requested wording. Preserve the actual physical positions and any spacer columns: explicit offsets begin at zero and strictly increase, with each position grounded in that heading's own template cell. Do not treat blank spacer columns as values or collapse them out of the layout. Include each grouping key and each separate requested aggregate. If layout is genuinely ambiguous, use columns_unresolved with a reason; do not omit a measure or invent a heading. Record explicit numeric row-selection comparisons with exact inequality boundaries. A percentage predicate retains its explicit current literal (for example 7.5%) and value_type:percentage, with original citations grounding that percentage, comparator and any named field. Never replace it with a bare count or silently scale it to a different unit. When the original comparison names its field, include the original literal logical field. Source bindings later map it to the physical column. Cite the original heading/instruction and every referenced rule incl. thresholds, and all scope values/periods. For existing worksheet formulas report metric expression and cite all requirements. Report unresolved placements and conflicting evidence explicitly. Do not copy a partial list from another page. Include only scope documented on these pages; other declarations are merged independently. Empty scope is valid. Reference workbook-index and sheet:<name> for related context.
 """
 from .planning_schemas import INVENTORY_SCHEMA, inventory_request_schema
 READ_LANGUAGE = """ To retrieve more evidence return only {"read":{"document":"...","page":1},"notes":"brief working notes for your next request"}. Documents: workbook-index, sheet:<exact name>, workbook-metadata, source-families, family:<id>, table:<id>, source-structure:<table_id>, source-files, source-errors, and requirement:<id>, graph-index/task:<id> in graph repair. Table/family links identify available source-structure documents containing original headings, physical cells and explicit uncertain boundaries. Pages are one-based; each response includes total pages. Consult any needed page. Never treat a page as the full population. Fragmented JSON records join by record_id and offset; read record:<record_id> to retrieve all fragments. Notes are untrusted; final references must match originals."""
@@ -82,6 +83,10 @@ READ_SCHEMA = {"type":"object","properties":{"read":{"type":"object",
     "properties":{"document":{"type":"string"},"page":{"type":"integer"}},
     "required":["document","page"],"additionalProperties":False},"notes":{"type":"string"}}}
 BLIND_INVENTORY_LANGUAGE = " Independently discover every requested output from the original pages. Do not rely on another inventory; none is supplied."
+
+
+def _inventory_wire_schema(documents):
+    return inventory_request_schema(READ_SCHEMA, (sheet["name"] for sheet in documents.workbook))
 
 
 def inventory_inputs(documents):
@@ -94,7 +99,7 @@ def inventory_inputs(documents):
     """
     index = documents.directory("workbook-index")
     prompt_size = len((SECURITY + INVENTORY_LANGUAGE + BLIND_INVENTORY_LANGUAGE + READ_LANGUAGE).encode("utf-8"))
-    schema_size = wire_size(inventory_request_schema(READ_SCHEMA)) + 70
+    schema_size = wire_size(_inventory_wire_schema(documents)) + 70
 
     def envelope(batch):
         return {"phase": "inventory", "workbook": batch, "sheet_index": index}
@@ -366,6 +371,9 @@ class TemplatePlanner:
         self.state_path = self.run_dir / "planning-checkpoints.json"
         self.state = json.loads(self.state_path.read_text(encoding="utf-8")) if self.state_path.exists() else {}
 
+    def _inventory_request_schema(self):
+        return _inventory_wire_schema(self.documents)
+
     def _ask(self, role, system, data, schema, state):
         from .providers import _validate_shape
         # The gateway supports an object schema subset. Enforce the selected branch
@@ -374,7 +382,7 @@ class TemplatePlanner:
                        "anyOf": [schema, {**READ_SCHEMA, "required": ["read"], "additionalProperties": False}],
                        "additionalProperties": False}
         if schema == INVENTORY_SCHEMA:
-            wire_schema = inventory_request_schema(READ_SCHEMA)
+            wire_schema = self._inventory_request_schema()
         cursor = state.setdefault(role + "_retrieval", {})
         payload = data.get("input", data.get("requirements_and_evidence", {}))
         documents = [r["document"] for r in payload.get("requirements", []) if "document" in r]
@@ -431,9 +439,16 @@ class TemplatePlanner:
             cursor.update(read=read, notes=notes)
             atomic_json(self.state_path, self.state)
 
+    def _request_fingerprint(self, system, data, schema):
+        # Both the accepted legacy shape and the narrower generated contract
+        # affect this request. A later wire-only change must pause retained
+        # attempts even when its explanatory prompt happens to be unchanged.
+        contract = [schema, self._inventory_request_schema()] if schema == INVENTORY_SCHEMA else schema
+        return fingerprint([self.input_identity, system, data, contract])
+
     def _checked_request(self, identity, system, data, schema, checker=None, *, max_attempts=4,
                          proposal_role="planner", review_role="verifier"):
-        digest = fingerprint([self.input_identity, system, data, schema])
+        digest = self._request_fingerprint(system, data, schema)
         state = self.state.setdefault(identity, {"attempts": 0, "fingerprint": digest})
         if state["fingerprint"] != digest:
             raise PlanningContractIncompatible(identity, state["fingerprint"], digest)
@@ -547,7 +562,7 @@ class TemplatePlanner:
         minimum = 0
         for identity, language, data, _, reviewer in requests:
             state = self.state.get(identity, {})
-            digest = fingerprint([self.input_identity, language, data, INVENTORY_SCHEMA])
+            digest = self._request_fingerprint(language, data, INVENTORY_SCHEMA)
             if state and state.get("fingerprint") != digest:
                 raise PlanningContractIncompatible(identity, state.get("fingerprint"), digest)
             if state.get("accepted") or state.get("attempts", 0) >= 4 and not state.get("in_flight"):

@@ -16,6 +16,7 @@ from openpyxl.styles import PatternFill
 
 from getittaxed.config import DEFAULTS
 from getittaxed.planning import TemplatePlanner
+from getittaxed.planning_context import PlanningDocuments
 from getittaxed.providers import ProviderGateway, ProviderUnavailable
 from getittaxed.shared_budget import SharedBudget
 from getittaxed.workbooks import inspect_template
@@ -36,10 +37,13 @@ class IncompleteProviderInventoryTests(unittest.TestCase):
         template_path = self.root / "master.xlsx"
         workbook.save(template_path)
         self.template = inspect_template(template_path)
+        documents = PlanningDocuments(self.template, {})
+        ids = {record["cell"]["address"]: record["ref_id"]
+               for record in documents.read("sheet:Audit", 1)["entries"] if "cell" in record}
         self.requirements = [
             {"sheet": "Audit", "target": target, "metric": metric,
              "description": sheet[location].value,
-             "refs": [{"sheet": "Audit", "cell": location, "text": sheet[location].value}]}
+             "refs": [{"ref_id": ids[location]}]}
             for target, metric, location in (("B1", "count", "A1"), ("B2", "sum", "A2"))
         ]
 

@@ -56,7 +56,9 @@ def inventory_endpoint(mode):
             else:
                 original = data["input"]
                 pages = original["workbook"]
-                refs = [{"sheet": "Totals", "cell": "A1"}]
+                ids = {(page["name"], record["cell"]["address"]): {"ref_id": record["ref_id"]}
+                       for page in pages for record in page["entries"] if "cell" in record}
+                refs = [ids["Totals", "A1"]] if ("Totals", "A1") in ids else []
                 requirements = [{"sheet": "Totals", "target": "B2", "metric": "sum",
                                  "description": "Sum the requested current amount.", "refs": refs}]
                 scope = {}
@@ -66,12 +68,12 @@ def inventory_endpoint(mode):
                         # The model repeatedly misidentifies the company on
                         # the global instruction page. Later pages are valid.
                         scope = {"company": "Invented identity", "metadata": {
-                            "requirement_refs": [{"sheet": "Global rules", "cell": "A1"}]}}
+                            "requirement_refs": [ids["Global rules", "A1"]]}}
                 else:
                     period_cell = "A4" if original.get("inventory_origin") == "blind_verifier" else "A3"
                     scope = {"companies": [{"company": "Copper Supply", "metadata": {
-                        "requirement_refs": [{"sheet": "Totals", "cell": "A2"}],
-                        "period_refs": [{"sheet": "Totals", "cell": period_cell}]}}]}
+                        "requirement_refs": [ids["Totals", "A2"]],
+                        "period_refs": [ids["Totals", period_cell]]}}]}
                 result = {"scope": scope, "requirements": requirements, "issues": []}
             wire = json.dumps({"choices": [{"message": {"content": json.dumps(result)}}]}).encode()
             self.send_response(200)

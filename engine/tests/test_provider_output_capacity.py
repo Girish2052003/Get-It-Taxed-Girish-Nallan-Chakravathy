@@ -5,6 +5,7 @@ import json
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 
 import httpx
@@ -86,7 +87,7 @@ class ProviderOutputCapacity(unittest.TestCase):
                         self.assertEqual(budget.snapshot()["calls"], 1)
                         self.assertGreater(budget.snapshot()["reserved_tokens"], 200)
                         self.assertEqual(profile["max_output_tokens"], 200)
-                        with sqlite3.connect(budget.path) as database:
+                        with closing(sqlite3.connect(budget.path)) as database:
                             events = [json.loads(row[0]) for row in database.execute(
                                 "SELECT metadata FROM model_response_events ORDER BY id")]
                         self.assertEqual(len(events), 1)
@@ -120,7 +121,7 @@ class ProviderOutputCapacity(unittest.TestCase):
         with self.assertRaises(ProviderUnavailable) as caught:
             gateway.request_json("planner", "private instructions", "private source values", SCHEMA)
         self.assertEqual(getattr(caught.exception, "category", None), "model_response_incomplete")
-        with sqlite3.connect(budget.path) as database:
+        with closing(sqlite3.connect(budget.path)) as database:
             saved = database.execute("SELECT metadata FROM model_response_events").fetchone()[0]
         self.assertNotIn("private", saved)
         self.assertEqual(json.loads(saved)["stop_reason"], "other")
@@ -134,7 +135,7 @@ class ProviderOutputCapacity(unittest.TestCase):
                                           "usage": {"completion_tokens": 200}})
         self.assertEqual(gateway.request_json("planner", "Current instructions", "Current source", SCHEMA,
                                              profile=profile), {"ok": True})
-        with sqlite3.connect(budget.path) as database:
+        with closing(sqlite3.connect(budget.path)) as database:
             saved = json.loads(database.execute("SELECT metadata FROM model_response_events").fetchone()[0])
         self.assertEqual(saved["stop_reason"], "not_reported")
         self.assertFalse(saved["capacity_limited"])

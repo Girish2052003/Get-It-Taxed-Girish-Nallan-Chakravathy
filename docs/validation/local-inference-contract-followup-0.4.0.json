@@ -1,0 +1,135 @@
+{
+  "schema": 1,
+  "kind": "synthetic_live_financial_sample",
+  "source_manifest_sha256": "d95203612084797b454b44e43b397c4e16fdb24ef6df697a6c24626bbe898ee8",
+  "model": {
+    "repository": "unsloth/Qwen3.5-2B-GGUF",
+    "revision": "f6d5376be1edb4d416d56da11e5397a961aca8ae",
+    "file": "Qwen3.5-2B-Q4_K_M.gguf",
+    "sha256": "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223"
+  },
+  "runtime": {
+    "llama_cpp_release": "b12977",
+    "cpu_threads": 4,
+    "gpu_layers": 0
+  },
+  "started_at": "2026-12-09T15:01:57.555387+00:00",
+  "finished_at": "2026-12-09T15:10:34.134245+00:00",
+  "elapsed_seconds": 510.23243025400006,
+  "configuration": {
+    "max_output_tokens": 8192,
+    "context_tokens": 32768,
+    "temperature": 1.0,
+    "sampling": {
+      "seed": 42,
+      "chat_template_kwargs": {
+        "enable_thinking": false
+      },
+      "top_p": 1.0,
+      "top_k": 20,
+      "min_p": 0.0,
+      "presence_penalty": 2.0,
+      "repeat_penalty": 1.0
+    },
+    "page_bytes": 2048,
+    "request_timeout_seconds": 900,
+    "run_timeout_seconds": 3600,
+    "remote_ai_enabled": false,
+    "authored_plan_supplied": false
+  },
+  "sampling_reference": "https://huggingface.co/Qwen/Qwen3.5-2B",
+  "status": "waiting",
+  "accepted_inventory_checkpoints": 0,
+  "reports": 0,
+  "financial_acceptance": false,
+  "issues": [
+    {
+      "category": "model_output_capacity",
+      "reason": "The model reported an incomplete answer at its output or context capacity (openai_chat: length). The configured output limit remains 8192 tokens. Review the model's output/context settings or choose another model before resuming. Completed requests remain charged.",
+      "protocol": "openai_chat",
+      "role": "planner",
+      "max_output_tokens": 8192,
+      "stop_reason": "length",
+      "response_status": "not_reported",
+      "completion_state": "incomplete",
+      "capacity_limited": true,
+      "usage": {
+        "input_tokens": 3973,
+        "output_tokens": 8192,
+        "total_tokens": 12165
+      }
+    }
+  ],
+  "charged_budget": {
+    "calls": 5,
+    "reserved_tokens": 145419,
+    "token_accounting": "conservative UTF-8 bytes plus maximum output tokens"
+  },
+  "response_metadata_events": [
+    {
+      "capacity_limited": true,
+      "completion_state": "incomplete",
+      "max_output_tokens": 8192,
+      "protocol": "openai_chat",
+      "response_status": "not_reported",
+      "role": "planner",
+      "stop_reason": "length",
+      "usage": {
+        "input_tokens": 3973,
+        "output_tokens": 8192,
+        "total_tokens": 12165
+      }
+    }
+  ],
+  "retained_semantic_failures": [],
+  "scope_limits": [
+    "The first inventory response stopped at 8192 output tokens with explicit length metadata; it was not accepted.",
+    "Zero accepted inventory checkpoints and zero reports; financial acceptance remains false.",
+    "This is a new synthetic sample using the amended generation contract, not the actual H1 audit or a reset of earlier attempts.",
+    "The model sample is excluded from client learning."
+  ],
+  "source_base_commit": "176ba0c5f7d61398ee8b6a9b29144621c8fdac60",
+  "source_equivalence": "Frozen follow-up source including generated inventory contract and isolated hardware imports; subsequent SQLite reader cleanup changes tests only.",
+  "measurement": {
+    "initial_requests_counted": [
+      {
+        "role": "planner",
+        "page": 1,
+        "request_sha256": "274ad969643568d0495f0c46f01bf48c2dbac5a106fd0fd54833ce6b4ce0129e",
+        "input_tokens": 3973,
+        "source": "provider_count_api",
+        "precision": "provider_count",
+        "input_capacity": 24576
+      },
+      {
+        "role": "verifier",
+        "page": 1,
+        "request_sha256": "b6e689d4bd057be7db06c9186eb70209355a7351f331de9b2db24bbeabeb942c",
+        "input_tokens": 4002,
+        "source": "provider_count_api",
+        "precision": "provider_count",
+        "input_capacity": 24576
+      },
+      {
+        "role": "planner",
+        "page": 2,
+        "request_sha256": "87613bbd1140c00d8722e7f9373cbcb5b47b6aec26d0d9f907770eec9c771933",
+        "input_tokens": 4171,
+        "source": "provider_count_api",
+        "precision": "provider_count",
+        "input_capacity": 24576
+      },
+      {
+        "role": "verifier",
+        "page": 2,
+        "request_sha256": "51eaa50d0b49e6a6e4acb62645077cf3070998257965017de76aaef30ab2f8e4",
+        "input_tokens": 4200,
+        "source": "provider_count_api",
+        "precision": "provider_count",
+        "input_capacity": 24576
+      }
+    ],
+    "generation_contract_sha256": "be394d7474a20d55e817f08c6eaaf673d72eccb2c86782bae98d92d57686643e"
+  },
+  "private_experiment_receipt_sha256": "35efa9fea53833808383b6a95c0c1933dfc2a158e4f84038ab09011aa8cebf75"
+}

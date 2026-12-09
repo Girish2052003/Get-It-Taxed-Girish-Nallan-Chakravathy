@@ -28,6 +28,23 @@ All 23 reviewed remote branch heads passed Git ancestry checks against local int
 | `work/0.4.0-xlsb-evidence` | `6aa7880fa8ff700aab546fb81426c232eb1f6c48` | Preserve PR #3 source-only XLSB parsing, evidence, and interoperability tests. |
 | `work/corrective-0.2.0` | `37e04df7b4905ddd3464195d29b59831420de3f5` | Already reachable from the reviewed main. |
 
+## Concurrent follow-up review
+
+After the reviewed tree was published as main `a346805c77f2c19ac25d28b2c3fc1a582e7458ce`,
+`build/windows-linux/verified-completion-e21` advanced from `176ba0c` to
+`69c7a1652b1c7f1b2f5abb94531527d0712801df`. The follow-up was fetched and integrated;
+all 23 live branch heads passed ancestry checks against local checkpoint
+`03f8131`. Its new generated-reference and retained-request contracts, isolated
+hardware probes, SQLite fixture correction and original source-bound receipts
+are preserved. The semantic merge shares the actual generated schema across
+request sizing and dispatch and shares request identity across capacity preflight
+and resume. The main-specific storage probe now uses the same isolated engine
+import boundary. Earlier measurements above remain identified by their original
+heads; the JSON audit records this additional review separately.
+
+The live cleanup workflow repeats enumeration and ancestry checks against the
+successfully tested final main. A later unmerged branch update blocks deletion.
+
 ## Release tags
 
 | Tag | Retained object |

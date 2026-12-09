@@ -89,11 +89,43 @@ INVENTORY_SCHEMA = {"type": "object", "properties": {
     "required": ["requirements", "scope", "issues"], "additionalProperties": False}
 
 
-def inventory_request_schema(read_schema):
+def generated_inventory_schema(worksheet_names):
+    """Use current worksheet names and one citation spelling for generation.
+
+    Imported inventories retain the original coordinate/instruction alternatives.
+    A generated handle is still checked against complete delivered originals and
+    all semantic grounding rules. Do not enumerate every workbook reference in
+    the schema: that would repeat unseen cells on every bounded evidence page.
+    """
+    names = list(dict.fromkeys(worksheet_names))
+    reference = {"type": "object", "properties": {
+        "ref_id": {"type": "string", "pattern": REFERENCE_ID_PATTERN,
+                   "description": "Copy the exact ref_id shown beside a complete original workbook record delivered in this request or an earlier retrieved page."}},
+        "required": ["ref_id"], "additionalProperties": False}
+
+    def specialize(value):
+        if value is REFERENCE:
+            return specialize(reference)
+        if isinstance(value, list):
+            return [specialize(item) for item in value]
+        if not isinstance(value, dict):
+            return value
+        result = {key: specialize(item) for key, item in value.items()}
+        if "sheet" in result.get("properties", {}):
+            result["properties"]["sheet"] = {
+                **NAMED_TEXT, "enum": list(names),
+                "description": "Copy the exact current workbook worksheet name. Omit an optional issue sheet when the issue is not located on a worksheet."}
+        return result
+
+    return specialize(INVENTORY_SCHEMA)
+
+
+def inventory_request_schema(read_schema, worksheet_names=None):
     """The two complete, closed branches need no duplicate outer properties.
 
     This has the same accepted JSON set as the previous outer-properties plus
     anyOf contract. Avoid repeating a large schema on every original page.
     """
-    return {"type": "object", "anyOf": [INVENTORY_SCHEMA,
+    final = INVENTORY_SCHEMA if worksheet_names is None else generated_inventory_schema(worksheet_names)
+    return {"type": "object", "anyOf": [final,
         {**read_schema, "required": ["read"], "additionalProperties": False}]}

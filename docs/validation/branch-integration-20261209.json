@@ -160,5 +160,20 @@
     "28c7a50b2e544f67f2f6c8f811f1b1609768e8f5"
   ],
   "integration_checkpoint_scope": "Local integration ancestry review; the publication commit must preserve the reviewed tree and every original remote head, and is independently identified by exact-source build and cleanup receipts.",
-  "integration_checkpoint": "1800e42b59407aacdc0007480d41c213c078ace0"
+  "integration_checkpoint": "1800e42b59407aacdc0007480d41c213c078ace0",
+  "concurrent_followup": {
+    "previous_published_main": "a346805c77f2c19ac25d28b2c3fc1a582e7458ce",
+    "branch": "build/windows-linux/verified-completion-e21",
+    "previous_reviewed_head": "176ba0c5f7d61398ee8b6a9b29144621c8fdac60",
+    "new_reviewed_head": "69c7a1652b1c7f1b2f5abb94531527d0712801df",
+    "integration_checkpoint": "03f813120450b725633669d37ccfa6ea0e54b2d0",
+    "all_23_current_heads_are_ancestors": true,
+    "preserved_work": "Generated inventory citations, retained request commitments, isolated probes, matching SQLite cleanup fixes and source-specific benchmark receipts.",
+    "semantic_resolutions": [
+      "Share generated wire schema across byte sizing, measurement and dispatch.",
+      "Share checkpoint fingerprint across preflight and dispatch.",
+      "Extend isolated engine imports to the main-specific storage probe."
+    ],
+    "publication_boundary": "Remote ref deletion still requires the live branch heads to be ancestors of the successfully tested final main; no branches are deleted by this local review."
+  }
 }

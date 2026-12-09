@@ -1,0 +1,100 @@
+{
+  "schema": 1,
+  "kind": "independent_followup_delta_review",
+  "source_base_commit": "176ba0c5f7d61398ee8b6a9b29144621c8fdac60",
+  "reviewed_files": [
+    {
+      "path": "engine/getittaxed/planning.py",
+      "sha256": "9145e366fec548d6ed65ab9b0a69aba88a308d032c3bc890f163efced3e5eed0"
+    },
+    {
+      "path": "engine/getittaxed/planning_schemas.py",
+      "sha256": "2a5bc7cc4d9ced783befaeda7b5a247606f4e3f3099281ea92106f7a4b2cfade"
+    },
+    {
+      "path": "engine/getittaxed/planning_selection.py",
+      "sha256": "6eadeee93d8ab8059fb09d2107446b631f4b55be2e66a44a55d5b098a6754f3d"
+    },
+    {
+      "path": "engine/tests/fixtures/historical_inventory_contract.json",
+      "sha256": "a34f49a9a5456abed03b96d354e1a40e2fa50b67cfb5832f9cc99aae2ea20a37"
+    },
+    {
+      "path": "engine/tests/fixtures/historical_planning_selection.py",
+      "sha256": "1590844e925fb00337b2a1760dee4ea78f4aada869513e2ef8f95b39d1f3b44f"
+    },
+    {
+      "path": "engine/tests/test_generated_inventory_contract.py",
+      "sha256": "97c8ad3c44f8eff4a245c12cb922af865fcc326a89dfcaf43822c79c46f80017"
+    },
+    {
+      "path": "engine/tests/test_inventory_execution_barrier.py",
+      "sha256": "2d8f7563152f6ce4890690b384c9db08de426196bdb97eec5dc763b919994b3b"
+    },
+    {
+      "path": "engine/tests/test_inventory_feedback.py",
+      "sha256": "badc25afed7c87133655982c279eb67d80e16640609fe03ce47e8f334fdffbe8"
+    },
+    {
+      "path": "engine/tests/test_planning_selection_contract.py",
+      "sha256": "586953db9a04be7ef39f27ea8d6381f35f7786c62e9d107b45cc9e12d78b0edd"
+    },
+    {
+      "path": "engine/tests/test_provider_incomplete_response.py",
+      "sha256": "e3c1a258eeb6690d7ac94bb851f3dbc7c943eac9f47f9e3aafd1a5c4fbae8e9d"
+    },
+    {
+      "path": "engine/tests/test_service_release.py",
+      "sha256": "66a33dbbdf7dfe83e4a5aa2966cc074395983e756978dcc0877f0cc98fff481d"
+    },
+    {
+      "path": "engine/getittaxed/hardware_devices.py",
+      "sha256": "916339cb50c9a8ea5ecd41ba2724d2def5e01626e5e1c26ca3f13df54df1cf0f"
+    },
+    {
+      "path": "engine/getittaxed/platform_support.py",
+      "sha256": "5e3fd8fa8a68da107f11484d7cfd31e3b046ea58dcba25f8a7854410afe1bb0e"
+    },
+    {
+      "path": "engine/tests/test_hardware_discovery.py",
+      "sha256": "bebbce582485aa45aff7faec0db37f4fde2c3336065f4b13e80c67ec63163a4c"
+    },
+    {
+      "path": "engine/tests/test_platform_support.py",
+      "sha256": "0feb6496b09302906ba1fd19bcb8bb2f48ed7e3b0c25497cfe775fe176267db4"
+    }
+  ],
+  "review_packet_sha256": "bf98a82c914909547a1aee13689ae6a5cf6e0a6af8bdba1b01f9e59491cd42a4",
+  "generation_contract": {
+    "focused_tests_passed": 80,
+    "independent_checkpoint_tests_passed": 13,
+    "historical_crash_window_reproduced": true,
+    "original_measured_request_charges_preserved": 2,
+    "network_calls_after_incompatible_resume": 0,
+    "pending_and_accepted_checkpoint_guards_preserved": true,
+    "same_contract_model_changes_preserved": true
+  },
+  "hardware_import_boundary": {
+    "real_subprocess_shadow_package_executed": false,
+    "fabricated_device_metadata_accepted": false,
+    "independent_tests_run": 41,
+    "passed": 38,
+    "skipped": 3,
+    "failures": 0,
+    "errors": 0,
+    "elapsed_seconds": 0.656,
+    "native_skips": [
+      "Windows physical memory",
+      "Windows DXGI",
+      "macOS Metal"
+    ],
+    "review_captured_at_utc": "2026-12-09T15:00:44Z"
+  },
+  "remaining_material_findings_in_reviewed_delta": [],
+  "no_fixed_business_rules_added": true,
+  "scope_limits": [
+    "A bounded source review is not a formal proof.",
+    "These controlled regressions do not establish live financial interpretation, actual H1 acceptance, or native hardware outcomes for skipped platforms.",
+    "The existing published 104-file business-rule review remains bound to its original hashes; this receipt covers the later reviewed delta."
+  ]
+}

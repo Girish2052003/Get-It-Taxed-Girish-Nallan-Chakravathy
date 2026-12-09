@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -159,6 +160,32 @@ class PlatformPrerequisiteTests(unittest.TestCase):
     def test_actual_library_probe_completes_with_explicit_results_for_every_requirement(self):
         from getittaxed.platform_support import observe_linux_desktop_libraries
         result = observe_linux_desktop_libraries()
+        self.assertEqual(result["status"], "observed", result["warnings"])
+        self.assertEqual({row["soname"] for row in result["libraries"]},
+                         {"libX11.so.6", "libICE.so.6", "libSM.so.6", "libfontconfig.so.1"})
+        self.assertTrue(all(row["status"] in {"loadable", "unavailable"} for row in result["libraries"]))
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Actual Linux shared libraries require Linux")
+    def test_imported_engine_can_probe_from_an_unrelated_directory_without_pythonpath(self):
+        # Source tools and embedding hosts can import the engine by sys.path
+        # without exporting that path to subprocesses. The actual probe must
+        # still load its own package, never a package in the caller's directory.
+        engine = str(Path(architecture.__file__).resolve().parents[1])
+        program = (
+            "import sys,json; sys.path.insert(0,sys.argv[1]); "
+            "from getittaxed.platform_support import observe_linux_desktop_libraries; "
+            "print(json.dumps(observe_linux_desktop_libraries()))"
+        )
+        environment = dict(os.environ)
+        environment.pop("PYTHONPATH", None)
+        with tempfile.TemporaryDirectory() as temporary:
+            shadow = Path(temporary) / "getittaxed"
+            shadow.mkdir()
+            (shadow / "__init__.py").write_text("raise RuntimeError('Caller directory must not supply the probe package')\n")
+            process = subprocess.run([sys.executable, "-B", "-c", program, engine],
+                                     cwd=temporary, env=environment, capture_output=True,
+                                     text=True, timeout=15, check=True)
+        result = json.loads(process.stdout)
         self.assertEqual(result["status"], "observed", result["warnings"])
         self.assertEqual({row["soname"] for row in result["libraries"]},
                          {"libX11.so.6", "libICE.so.6", "libSM.so.6", "libfontconfig.so.1"})
