@@ -20,10 +20,15 @@ def main():
     foreign = store.retrieve(template, inventory, {"company": "Unrelated Synthetic Company"})["hints"]
     if foreign:
         raise AssertionError("Company-scoped hints leaked to an unrelated company")
-    if phase in {"pending", "invalidated"} and hints:
+    if phase in {"pending", "invalidated", "report_only_pending", "report_only_invalidated"} and hints:
         raise AssertionError("Unapproved or revoked hints remained eligible")
-    if phase == "approved" and not hints:
+    if phase in {"approved", "report_only_approved"} and not hints:
         raise AssertionError("Approved historical patterns did not reach actual retrieval")
+    if phase == "report_only_approved":
+        if any(hint.get("historical_context") != {"template": "not_provided", "source": "not_provided"} for hint in hints):
+            raise AssertionError("Report-only retrieval lost its missing historical inputs")
+        if any("labels" in hint or hint["trust"] != "user_approved" for hint in hints):
+            raise AssertionError("Report-only import inferred a mapping or granted engine verification")
     print(json.dumps({"hint_count": len(hints), "unrelated_company_hint_count": len(foreign), "phase": phase}))
 
 

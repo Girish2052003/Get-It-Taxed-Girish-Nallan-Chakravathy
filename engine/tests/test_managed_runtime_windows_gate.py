@@ -381,7 +381,10 @@ class ConsoleHostTrustTests(unittest.TestCase):
     def test_native_access_alias_keeps_exact_signature_path_and_file_identity(self):
         # Model only the documented Sysnative access alias: a native process and
         # verifier identify System32, but the WOW64 caller must open its alias.
-        alias = self.console.parent.parent / "Sysnative" / "conhost.exe"
+        # Both names belong to this test's owned temporary directory. The
+        # canonical fixture already sits at that root, not in a System32 child.
+        alias = Path(self.directory.name).resolve() / "Sysnative" / "conhost.exe"
+        self.assertTrue(alias.is_relative_to(Path(self.directory.name).resolve()))
         alias.parent.mkdir()
         os.link(self.console, alias)
         self.assertNotEqual(alias.resolve(), self.console)

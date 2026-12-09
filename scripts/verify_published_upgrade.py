@@ -37,7 +37,9 @@ def validate_upgrade_result(result, platform, previous, current):
             raise ValueError("A published upgrade stage did not run through its actual installed private engine.")
     required = ("protected_credential", "provider_configuration", "verified_tasks_and_attempts",
                 "approved_audit_memory", "legacy_source_rows", "independent_desktop_workbook_oracle",
-                "original_recovery_component", "production_publisher_signature")
+                "original_recovery_component", "production_publisher_signature",
+                "approved_historical_examples", "historical_artifact_integrity", "historical_method_retrieval",
+                "new_memory_bytes_retained_through_rollback", "new_memory_retrieved_after_reupgrade")
     if any(result.get("verified", {}).get(name) is not True for name in required):
         raise ValueError("Published upgrade receipt is missing a required preservation or execution check.")
 
@@ -101,6 +103,16 @@ assert Path(getittaxed.__file__).resolve().is_relative_to(Path(sys.argv[2]).reso
 """ + code
         return json.loads(invoke("-c", checked, data, engine, *arguments).strip().splitlines()[-1])
 
+    def memory_fixture(action, fixture):
+        # This is only the public acceptance fixture. Every memory/source API it
+        # imports comes from the already origin-checked private installation.
+        if action not in {"seed_history", "observe_history", "seed_report_only", "observe_report_only"}:
+            raise ValueError("Unknown upgrade memory fixture action")
+        return script("""sys.path.insert(0,sys.argv[3])
+import upgrade_memory_fixture
+print(json.dumps(getattr(upgrade_memory_fixture,sys.argv[4])(sys.argv[1],json.loads(sys.argv[5]))))
+""", Path(__file__).parent, action, json.dumps(fixture))
+
     checks, stages = [], []
     receipt = {"schema": 1, "passed": False, "upgrade_performed": False, "platform": platform,
                "from_version": previous, "to_version": current, "old_portable_sha256": recorded["sha256"],
@@ -162,7 +174,7 @@ print(json.dumps(UpdateManager(sys.argv[1],SettingsStore(sys.argv[1]).get()).rol
 """
     try:
         observe("original", previous)
-        invoke("-m", "getittaxed", "demo", "--data-dir", data)
+        demo_record = json.loads(invoke("-m", "getittaxed", "demo", "--data-dir", data).strip().splitlines()[-1])["result"]
         created = script("""from getittaxed.config import SettingsStore
 from getittaxed.audit_memory import MemoryStore
 store=SettingsStore(sys.argv[1]); settings=store.get()
@@ -179,14 +191,19 @@ print(json.dumps(memory.dispatch('memory.add_mapping',{'company':'Synthetic Publ
         if not before["credential_retained"] or not before["tasks"] or before["memory_entry"]["trust"] != "user_approved":
             raise AssertionError("Original published client did not establish the retained user-state fixture.")
         old_sources = script(inspect_sources)
+        historical_fixture = memory_fixture("seed_history", demo_record)
+        historical_before = memory_fixture("observe_history", historical_fixture)
         memory_files = {p.relative_to(data / "memory").as_posix(): sha256_file(p)
                         for p in (data / "memory").rglob("*") if p.is_file()}
+        original_memory_files = dict(memory_files)
 
         def retained():
             if script(inspect_state, created["id"]) != before:
                 raise AssertionError("Published upgrade changed credentials, configuration, approved memory or original task attempts.")
             if script(inspect_sources) != old_sources:
                 raise AssertionError("Published upgrade changed retained source populations or cannot read the original row stores.")
+            if memory_fixture("observe_history", historical_fixture) != historical_before:
+                raise AssertionError("Published upgrade changed approved historical examples, artifact integrity or actual method retrieval.")
             current_memory = {p.relative_to(data / "memory").as_posix(): sha256_file(p)
                               for p in (data / "memory").rglob("*") if p.is_file()}
             if current_memory != memory_files:
@@ -204,15 +221,33 @@ print(json.dumps(memory.dispatch('memory.add_mapping',{'company':'Synthetic Publ
         subprocess.run([str(launcher), "--integration-test", str(integration)], check=True, timeout=300, env=environment)
         subprocess.run([sys.executable, str(Path(__file__).with_name("verify_demo.py")), str(integration)], check=True, timeout=30, env=environment)
         checks.append("Actual upgraded desktop and private engine passed the independent two-branch workbook oracle")
+        report_only_fixture = memory_fixture("seed_report_only", historical_fixture)
+        report_only_before = memory_fixture("observe_report_only", report_only_fixture)
+        # This is a deliberate user-data addition by the newer application.
+        # Subsequent rollback/re-upgrade must preserve its new exact bytes too.
+        memory_files = {p.relative_to(data / "memory").as_posix(): sha256_file(p)
+                        for p in (data / "memory").rglob("*") if p.is_file()}
         script(rollback); activate(); observe("rolled_back", previous); retained()
-        checks.append("Real rollback reopened the original published runtime with protected credentials, approved memory and attempts intact")
+        checks.append("Real rollback retained new report-only memory bytes and reopened preexisting historical methods; the old binary was not asked to interpret the new record kind")
         script(install, update); activate(); observe("reactivated", current); retained()
+        if memory_fixture("observe_report_only", report_only_fixture) != report_only_before:
+            raise AssertionError("Re-upgrade changed or could not retrieve the new approved report-only memory.")
         checks.append("The same production-signed update activated again and retained exact historical record populations")
         receipt["verified"] = {key: True for key in ("protected_credential", "provider_configuration", "verified_tasks_and_attempts",
                                                      "approved_audit_memory", "legacy_source_rows", "independent_desktop_workbook_oracle",
-                                                     "original_recovery_component", "production_publisher_signature")}
+                                                     "original_recovery_component", "production_publisher_signature",
+                                                     "approved_historical_examples", "historical_artifact_integrity", "historical_method_retrieval",
+                                                     "new_memory_bytes_retained_through_rollback", "new_memory_retrieved_after_reupgrade")}
         receipt.update(passed=True, upgrade_performed=True, retained_source_populations=old_sources,
-                       approved_memory_files=memory_files, recovery_component_files=recovery_hashes)
+                       original_approved_memory_files=original_memory_files, approved_memory_files=memory_files,
+                       recovery_component_files=recovery_hashes,
+                       memory_preservation={"historical_examples": len(historical_before["entries"]),
+                                            "historical_artifacts": len(historical_before["artifacts"]),
+                                            "historical_method_hints": len(historical_before["hints"]),
+                                            "new_report_only_entries": len(report_only_before["entries"]),
+                                            "new_report_only_hints": len(report_only_before["hints"]),
+                                            "new_kind_interpretation_by_old_binary_tested": False,
+                                            "financial_acceptance_claimed": False})
         validate_upgrade_result(receipt, platform, previous, current)
     except Exception as exc:
         receipt["error"] = type(exc).__name__ + ": " + str(exc)

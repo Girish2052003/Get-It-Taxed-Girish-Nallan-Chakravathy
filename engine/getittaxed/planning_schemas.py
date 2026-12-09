@@ -55,7 +55,9 @@ REQUIRED_FIELDS = ["sheet", "target", "metric", "description", "refs"]
 
 def _column(roles):
     return {"type": "object", "properties": {
-        "heading": NAMED_TEXT, "role": {"type": "string", "enum": roles}, "refs": REFERENCES},
+        "heading": NAMED_TEXT, "role": {"type": "string", "enum": roles}, "refs": REFERENCES,
+        "column_offset": {"type": "integer", "minimum": 0, "maximum": 16383,
+            "description": "Zero-based physical column offset from this table's output target, grounded in this heading's own exact template cell. Preserve actual spacer columns; ordered offsets begin at zero and strictly increase."}},
         "required": ["heading", "role", "refs"], "additionalProperties": False}
 
 

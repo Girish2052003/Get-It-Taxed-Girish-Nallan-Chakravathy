@@ -24,7 +24,9 @@ def receipt(platform="linux-arm64"):
             "from_version": "0.3.0", "to_version": "0.4.0", "stages": stages,
             "verified": {name: True for name in ("protected_credential", "provider_configuration",
                           "verified_tasks_and_attempts", "approved_audit_memory", "legacy_source_rows",
-                          "independent_desktop_workbook_oracle", "original_recovery_component", "production_publisher_signature")}}
+                          "independent_desktop_workbook_oracle", "original_recovery_component", "production_publisher_signature",
+                          "approved_historical_examples", "historical_artifact_integrity", "historical_method_retrieval",
+                          "new_memory_bytes_retained_through_rollback", "new_memory_retrieved_after_reupgrade")}}
 
 
 class PublishedUpgradeGateTests(unittest.TestCase):

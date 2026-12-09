@@ -105,7 +105,7 @@ def validate_portable(archive, expected_platform, version):
                 raise ValueError("Portable application bytes differ from their manifest")
     marker = archive.read(entries["app/engine/getittaxed/release-platform.txt"]).decode("ascii").strip()
     if marker != expected_platform:
-        raise ValueError("Portable immutable platform marker differs from its manifest")
+        raise ValueError("Portable platform marker differs from its manifest")
     identity = archive.read(entries["app/engine/getittaxed/__init__.py"]).decode("utf-8-sig")
     match = re.search(r'__version__\s*=\s*["\'](\d+\.\d+\.\d+)["\']', identity)
     if match is None or match.group(1) != version:
@@ -226,6 +226,8 @@ from pathlib import Path
 from getittaxed.architecture import architecture_info
 from getittaxed.audit_memory import MemoryStore
 from getittaxed.config import SettingsStore
+from getittaxed.catalog_proof import verify_catalog
+from getittaxed.sources import iter_records
 if os.name != 'nt':
     raise RuntimeError('Migration inspection requires real Windows execution.')
 root=Path(sys.argv[1]); store=SettingsStore(root); settings=store.get()
@@ -249,18 +251,64 @@ assert len(selected)==1 and selected[0]['labels']==labels
 assert not memory.retrieve(template,inventory,{'company':'Unrelated Synthetic Company'})['hints']
 def digest(value):
     return hashlib.sha256(json.dumps(value,sort_keys=True,separators=(',',':')).encode()).hexdigest()
+source_rows=[]; backends=set()
+for path in sorted(root.rglob('source-inventory.json')):
+    inventory=json.loads(path.read_text(encoding='utf-8')); verify_catalog(inventory)
+    for table in sorted(inventory['tables'],key=lambda item:item['id']):
+        backends.add(table.get('index_backend','legacy_duckdb'))
+        rows=list(iter_records(inventory,table['id'])); assert len(rows)==table['row_count']
+        source_rows.extend({'table':table['id'],'record':row} for row in rows)
+assert source_rows
 print(json.dumps({'architecture':architecture_info(),'state':{
  'settings_sha256':digest(settings),'credential_decrypted':True,
  'encrypted_credential_sha256':hashlib.sha256(encrypted).hexdigest(),
  'audit_tasks_sha256':digest(tasks),'audit_task_count':len(tasks),
+ 'source_population_sha256':digest(source_rows),'source_record_count':len(source_rows),'source_backends':sorted(backends),
  'memory_entry_sha256':digest(entry),'approved_memory_hint_sha256':digest(selected[0]),
  'approved_memory_retrieved':True,'company_isolation_retained':True}}))
+'''
+
+
+LEGACY_MIGRATION_SEED = r'''import hashlib,json,sys
+from pathlib import Path
+import duckdb
+path=Path(sys.argv[1])/'retained-legacy-index.duckdb'
+if path.exists(): raise ValueError('Legacy migration fixture must use a new file')
+with duckdb.connect(str(path)) as db:
+    db.execute('CREATE TABLE records(table_no INTEGER,row_no BIGINT,payload VARCHAR,location VARCHAR)')
+    db.execute('CREATE TABLE structural AS SELECT * FROM records WHERE FALSE')
+    db.execute('CREATE TABLE catalog(table_no INTEGER,details VARCHAR)')
+    db.execute('INSERT INTO catalog VALUES(0,?)',[json.dumps({'sheet':'Synthetic legacy rows','columns':['Amount'],'metadata':{},'row_count':1})])
+    db.execute('INSERT INTO records VALUES(0,2,?,?)',[json.dumps({'Amount':'27.40'}),'{}'])
+with duckdb.connect(str(path),read_only=True) as db:
+    rows=db.execute('SELECT row_no,payload FROM records ORDER BY row_no').fetchall()
+assert rows==[(2,json.dumps({'Amount':'27.40'}))]
+raw=path.read_bytes(); assert raw[8:12]==b'DUCK'
+print(json.dumps({'path':str(path),'sha256':hashlib.sha256(raw).hexdigest(),'legacy_records_checked':len(rows)}))
 '''
 
 
 def retained_data_files(directory):
     return {path.relative_to(directory).as_posix(): sha256_file(path)
             for path in sorted(directory.rglob("*")) if path.is_file()}
+
+
+def verify_legacy_rejection(log, application, private_data, application_before, data_before, legacy):
+    """Require the specific reader boundary and exact preservation after rejection."""
+    if "Retained legacy audit indexes" not in Path(log).read_text(encoding="utf-8-sig"):
+        raise AssertionError("The x86 migration failed without its specific historical-reader compatibility check")
+    if (retained_data_files(application) != application_before
+            or retained_data_files(private_data) != data_before):
+        raise AssertionError("A rejected x86 migration changed existing program files or retained private data")
+    legacy_path = Path(legacy["path"])
+    if (legacy_path != private_data / "retained-legacy-index.duckdb"
+            or sha256_file(legacy_path) != legacy["sha256"]
+            or type(legacy["legacy_records_checked"]) is not int or legacy["legacy_records_checked"] <= 0):
+        raise AssertionError("The retained legacy source fixture changed or lacked observed records")
+    return {"legacy_index_sha256": legacy["sha256"],
+        "legacy_records_checked": legacy["legacy_records_checked"], "migration_rejected": True,
+        "application_files_unchanged": True, "private_files_unchanged": True,
+        "legacy_source_commitments_rewritten": False}
 
 
 def installation_execution(native, architecture, expected_platform, x86_included=False):
@@ -314,6 +362,7 @@ def verify_installer(setup, destination, evidence, architecture, expected_platfo
             "/DIR=" + str(target), "/ARCH=" + choice, "/LOG=" + str(log)], timeout=240, check=False)
         if (result.returncode == 0) != succeeds:
             raise AssertionError(f"Installer {label} returned {result.returncode}; inspect {log.name}")
+        return log
 
     # Compatibility acceptance also exercises a reinstall from the actual
     # native application, not just a clean compatibility-mode copy.
@@ -335,7 +384,7 @@ def verify_installer(setup, destination, evidence, architecture, expected_platfo
     data_directory.mkdir(parents=True, exist_ok=True)
     user_probe = data_directory / ("installer-data-preservation-" + uuid.uuid4().hex + ".txt")
     user_probe.write_bytes(b"keep separate settings-history-memory data")
-    migration_data, migration_proof = None, None
+    migration_data, migration_proof, legacy_migration_guard = None, None, None
     try:
         if emulated:
             # Keep real application state in an isolated private-data child,
@@ -358,6 +407,20 @@ def verify_installer(setup, destination, evidence, architecture, expected_platfo
             if not {"settings.json", "credentials.dpapi", "audit.db", "memory/memory.sqlite3"} <= preserved_data.keys():
                 raise AssertionError("Native migration fixture did not create real settings, DPAPI, history and memory files")
             checks.append("Native engine created verified task history, DPAPI credential, settings and approved company memory")
+            if expected_platform == "win-x86":
+                # The current SQLite migration does not prove that a 32-bit
+                # process can load an old 64-bit-only DuckDB row store.
+                legacy = migration_engine_script(destination, LEGACY_MIGRATION_SEED, migration_data)
+                application_before = retained_data_files(destination)
+                blocked_data_before = retained_data_files(migration_data)
+                rejected_log = install(architecture, destination, "reject-x86-retained-legacy-index", succeeds=False)
+                legacy_migration_guard = verify_legacy_rejection(rejected_log, destination, migration_data,
+                    application_before, blocked_data_before, legacy)
+                legacy_path = Path(legacy["path"])
+                legacy_path.unlink()  # Remove only this generated negative-case fixture.
+                if retained_data_files(migration_data) != preserved_data:
+                    raise AssertionError("Legacy negative-case cleanup changed unrelated private data")
+                checks.append("x86 migration rejected a real retained DuckDB index before changing any program or private-data bytes")
         install(architecture, destination, "reinstall-or-migrate")
         if residue.exists() or untouched.read_bytes() != b"keep unrelated program-root file":
             raise AssertionError("Reinstall did not confine replacement to its owned application subtree")
@@ -391,6 +454,8 @@ def verify_installer(setup, destination, evidence, architecture, expected_platfo
                 "credential_backend": "Windows DPAPI", "credential_decrypted_by_both_installed_engines": True,
                 "settings_equal": True, "audit_task_count": after["state"]["audit_task_count"],
                 "audit_tasks_and_attempt_counts_equal": True, "approved_memory_entry_equal": True,
+                "source_populations_equal": True, "source_record_count": after["state"]["source_record_count"],
+                "source_backends": after["state"]["source_backends"],
                 "approved_memory_hint_retrieved": True, "company_isolation_retained": True,
                 "before_process": before["architecture"], "after_process": after["architecture"]}
             checks.append("Migrated engine decrypted the original DPAPI credential and reused identical settings, task history and approved memory")
@@ -449,6 +514,7 @@ def verify_installer(setup, destination, evidence, architecture, expected_platfo
               "x86_included": x86_included,
               "architecture_migration_tested": emulated, "setup_sha256": sha256_file(setup),
               "architecture_migration_user_data": migration_proof,
+              "legacy_source_migration_guard": legacy_migration_guard,
               "launcher_sha256": sha256_file(launcher), "checks": checks,
               "engine": runtime["engine"], "launcher": runtime["launcher"],
               "launcher_execution_mode": runtime["launcher_execution_mode"], "desktop_architecture": desktop_architecture,

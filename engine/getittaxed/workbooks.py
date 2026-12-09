@@ -697,11 +697,20 @@ def number_format_issues(template, writes):
     workbook is reread only if the stored input hash still agrees. No current
     user edit is substituted for that run's input, and no value is rescaled.
     """
+    if not writes:
+        return []
     if not isinstance(template, dict):
         template = inspect_template(template)
     if "number_formats" not in template.get("metadata", {}):
         path = template.get("path")
-        if path and template.get("sha256") == digest_file(path):
+        try:
+            original_available = bool(path) and template.get("sha256") == digest_file(path)
+        except OSError:
+            # Missing original styles remain unsupported for an actual numeric
+            # write. They cannot prevent unrelated unresolved outputs being
+            # recorded, or cause a current workbook to replace the old snapshot.
+            original_available = False
+        if original_available:
             template = inspect_template(path)
     catalogue = template.get("metadata", {}).get("number_formats", {})
     formats = {sheet["name"]: SnapshotNumberFormats(sheet, catalogue) for sheet in template["sheets"]}

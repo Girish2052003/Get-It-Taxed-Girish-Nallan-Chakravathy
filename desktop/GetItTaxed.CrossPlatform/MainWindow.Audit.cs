@@ -46,7 +46,8 @@ public sealed partial class MainWindow
         Action(operations, "Cancel audit", () => ChangeRunAsync("audit.cancel", activeRun.Text("run_id")), () => ready && IsActiveRun(activeRun.Text("status")));
         Action(operations, "Resume retained work", () => ChangeRunAsync("audit.resume", activeRun.Text("run_id")), () => ready && CanResume(activeRun.Text("status")));
         Action(operations, "Refresh", RefreshActiveAsync);
-        Action(operations, "Change active models", () => NavigateAsync("Providers"));
+        Action(operations, "Choose models for this audit", () => NavigateAsync("Providers"),
+            () => ready && (RunIsBusy(activeRun) || AuditModelRouting.IsPaused(activeRun)));
         Action(operations, "Open output folder", () => { OpenLocal(activeRun.Text("output_dir")); return Task.CompletedTask; }, () => ready && Directory.Exists(activeRun.Text("output_dir")));
         progress.Children.Add(auditActivity);
         refreshers["Audit"] = RefreshActiveAsync;
@@ -151,6 +152,8 @@ public sealed partial class MainWindow
         Action(buttons, "Open selected report", () => { OpenLocal(SelectedReport()); return Task.CompletedTask; }, () => ready && reportList.SelectedItem is ReportItem);
         Action(buttons, "Open audit folder", () => { OpenLocal(selectedRun.Text("output_dir")); return Task.CompletedTask; }, () => ready && Directory.Exists(selectedRun.Text("output_dir")));
         Action(buttons, "Resume this audit", () => ChangeRunAsync("audit.resume", selectedRun.Text("run_id")), () => Idle && CanResume(selectedRun.Text("status")));
+        Action(buttons, "Choose models for selected audit", () => SelectRetainedModelsAsync(selectedRun.Text("run_id")),
+            () => Idle && !savingSettings && AuditModelRouting.IsPaused(selectedRun));
         Action(buttons, "Cancel this audit", () => ChangeRunAsync("audit.cancel", selectedRun.Text("run_id")), () => ready && IsActiveRun(selectedRun.Text("status")));
         Action(buttons, "Export diagnostics…", ExportDiagnosticsAsync);
         details.Children.Add(new Expander { Header = "Issues, saved evidence and run details", Content = historyDetails });
@@ -164,6 +167,21 @@ public sealed partial class MainWindow
         Action(compare, "Compare every cell", CompareBaselineAsync, () => Idle && reportList.SelectedItem is ReportItem);
         Action(compare, "Open comparison receipt", () => { OpenLocal(baselineReceipt!); return Task.CompletedTask; }, () => baselineReceipt is not null && File.Exists(baselineReceipt));
         baseline.Children.Add(baselineResult); refreshers["History"] = RefreshHistoryAsync;
+    }
+    private async Task SelectRetainedModelsAsync(string id)
+    {
+        if (!Idle) throw new InvalidOperationException("Finish the active audit before selecting another retained audit.");
+        changingRun = true; long generation = ++activeGeneration; activeRequestRevision++; var client = engine;
+        RefreshActions();
+        try
+        {
+            var snapshot = await RequestAsync("audit.status", new JsonObject { ["run_id"] = id });
+            if (snapshot.Text("run_id") != id || !AuditModelRouting.IsPaused(snapshot)) throw new InvalidOperationException("This selected audit is no longer paused and resumable.");
+            if (generation != activeGeneration || !ReferenceEquals(client, engine)) return;
+            activeRun = snapshot; RenderAudit(); await NavigateAsync("Providers");
+            ShowNotice("Selected retained audit " + id + " (" + snapshot.Text("status") + "). Apply models and resume when ready; its execution limits remain retained.");
+        }
+        finally { changingRun = false; RefreshActions(); }
     }
     private string SelectedReport() => (reportList.SelectedItem as ReportItem)?.Path ?? throw new InvalidOperationException("Select a generated report first.");
     private async Task RefreshHistoryAsync()

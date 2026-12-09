@@ -40,6 +40,28 @@ The gateway removes JSON separator whitespace without altering literal evidence 
 
 The `planning-checkpoints.json` file retains phase identity, input fingerprint, request/verification state, selected document page and attempts. An interrupted provider call resumes the current attempt. Each actual outbound request still spends budget. A rejected proposal consumes an attempt. Task proposals stop after initial execution and three corrections. A previously accepted checkpoint creates no new request.
 
+A checkpoint fingerprint also binds its planning instructions, input projection
+and schema. An application update can change that contract even when the captured
+workbook and source hashes still match. A mismatch raises
+`PlanningContractIncompatible`, a paused-planning condition, before another model
+request or attempt. The service retains `waiting` with the explicit
+`planning_contract_incompatible` issue, checkpoint identity, and old/new
+fingerprints. It must not turn this compatibility blocker into a recovered
+partial plan, dispatch financial repairs, or publish reports. Both pending
+proposals and accepted checkpoint values remain unchanged.
+
+Existing checkpoints contain a combined fingerprint, not separately committed
+copies of every original request component. Matching raw source/template hashes
+alone therefore cannot prove that a new contract preserves the old interpretation.
+No automatic checkpoint migration or fingerprint replacement is performed. A
+compatible application build can continue the original request; an explicitly
+started new audit captures the currently selected inputs and settings under its
+own identity. Any future migration must verify the old request commitment,
+establish unchanged captured evidence and a supported transformation, revalidate
+the retained proposal under the new contract, and preserve the original attempt,
+request and elapsed-time budgets. Reusing an old acceptance flag alone cannot
+satisfy that migration proof.
+
 ## Measurement
 
 The optional private input envelope test runs when `GIT_TAXED_PRIVATE_TEMPLATE` names a locally supplied workbook. It uses synthetic operations and a deterministic provider double to exercise both discovery and task requests. Financial interpretation, scope discovery in arbitrary prose, and correct mappings for a particular customer require separate acceptance evidence. The public tests also execute a repaired source-backed count across two actual indexed files, vary sheet names, source fields and thresholds, and exercise 117 sections, 801 source partitions and a catalog containing 701 distinct schemas.
@@ -55,6 +77,18 @@ Durable repair checkpoints bind the proposal and reviewer cursor to the original
 Blind extraction declares a table's ordered `output_columns` before proposing a source query. Each column has a `heading`, a `role`, and original worksheet `refs` containing the literal requested heading or wording. Ordinary projections use `value`. Grouped results list each `group` column, followed by each requested `count`, `sum`, `min`, `max`, or `average` measure. Multiple requested measures remain separate columns even if they can share the same source population. An ambiguous table may instead declare `columns_unresolved` with its reason and can only map to explicitly unresolved work. A generic scalar output declaration cannot certify a table.
 
 The compiler and final gate compare ordered roles and exact headings. The repair worker also checks that replacing the operation preserves its existing published shape. A physical source column can be rebound while keeping the requested logical heading. Replacing a grouped count-and-sum with a count-only operation, changing `sum` to `count`, and dropping an ordinary projection now fail deterministic checks.
+
+Output columns also preserve physical geometry. Each inventory column may carry
+`column_offset`, a zero-based offset from the table target grounded in that
+heading's own exact template-cell citation. The output operation carries matching
+`column_offsets`; the list begins at zero, strictly increases, has one entry per
+output column and stays within the worksheet bounds. Omission retains contiguous
+legacy output. Uniquely aligned same-row heading citations can establish gaps
+without an explicit model declaration; narrative-only or deliberately relocated
+layouts retain their existing contract. A blank spacer is not a data column.
+Formula dependency discovery checks membership in the actual emitted column
+offsets, so a table cannot claim a static spacer or another table occupying that
+gap merely because it lies inside the first table's bounding rectangle.
 
 ## Section-derived source fields
 

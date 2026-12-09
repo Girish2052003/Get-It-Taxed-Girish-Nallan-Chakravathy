@@ -102,3 +102,25 @@ preserved as historical comparisons, not newly reopened defects.
 - Report implemented, measured, unresolved and explicitly deferred requirements
   separately. A red/yellow item becomes green only for the behavior actually
   implemented and demonstrated.
+
+## Implemented corrections in the 0.4.0 development round
+
+These entries record finite implemented behavior and its evidence. They do not
+convert the broader universal or actual-financial requirements above into passes.
+
+| Requirement | Implemented correction | Verification boundary |
+|---|---|---|
+| F01 / F03 / S01 | Measured initial request token capacity, editable automatic/manual paging, stricter scalar/table inventory contracts and bounded complete feedback | Actual provider count endpoints and real local attempts; successful full financial interpretation remains a separate gate |
+| F02 / S02 | Cited section context, aggregate-before-join, exact projection, explicit percentages, complete population and unit verification | Synthetic adversarial tests and private actual-source diagnostics; ambiguous financial meaning is retained |
+| S01 / X01 | Current-header-derived noncontiguous output columns | Production and independent reconstruction, dependency/repair invariants, saved workbook checks and two actual private-master layouts |
+| X01 | Bounded wildcard criteria/search/lookups and effective number-format verification | Native synthetic spreadsheet oracle: 32 scalar comparisons and two display checks; full Excel/VBA remains outside this scope |
+| X02 / S02 | BIFF8 constants reader, explicit unavailable formula caches and structural footer classification | Generated binary fixtures, source-role tests and current-source diagnostics |
+| L01 | Sharded SQLite source storage with old DuckDB read compatibility | 10,000 unique Excel files and 20,000 reconciled records; larger execution needs its own receipt |
+| P01 | Windows x86 payload, architecture-aware installer and signed update identity | Actual x86 desktop/private Python under WOW64 plus installed audit and data-preserving migration; no native 32-bit OS claim |
+| M01 | Report-only historical import with explicit missing context; approved answer-free patterns work with formula-free current templates | Actual old report remains pending; synthetic lifecycle/company-isolation tests and meaningful method/style retrieval checks |
+| Maintenance | Concurrent Windows source publication, exact-byte checkout preservation, paused model replacement and original-budget retention | Reproduced failures and dedicated regressions; exact-source native gates remain mandatory |
+
+Windows publisher certification, Apple notarization and continuous ML retraining
+are excluded by the owner. No change makes templates, source files, business rules
+or supported user settings immutable; ordinary cryptographic provenance checks and
+the owner's original maximum-three-repair execution policy remain in force.

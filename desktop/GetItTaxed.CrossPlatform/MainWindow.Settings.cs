@@ -121,6 +121,9 @@ public sealed partial class MainWindow
         var roles = Section(page, "Agent roles", "Profiles may use different models. When an audit is active, Save requests a controlled model switch that retains completed work, remaining time and attempt budgets.");
         Field(roles, "Planner", plannerRole); Field(roles, "Independent verifier", verifierRole); Field(roles, "Repair agent", repairRole);
         Action(Row(roles), "Save providers and execution settings", SaveSettingsAsync, () => ready && !savingSettings && !localJobRunning && !discoveryBusy);
+        Action(Row(roles), "Apply models and resume retained audit", ApplyRetainedModelsAsync,
+            () => Idle && !savingSettings && !localJobRunning && !discoveryBusy && AuditModelRouting.IsPaused(activeRun));
+        roles.Children.Add(Hint("For a paused audit, choose it from Audit or History, then apply models and resume here. This keeps that audit's original execution limits and spent budgets. Ordinary Save while idle changes settings for new audits."));
         refreshers["Providers"] = MaybeDiscoverAutomaticallyAsync;
     }
 
@@ -259,21 +262,45 @@ public sealed partial class MainWindow
             RefreshActions();
         }
     }
-    private async Task SaveSettingsCoreAsync()
+    private Task SaveSettingsCoreAsync() => SaveSettingsCoreAsync(null);
+    private async Task ApplyRetainedModelsAsync()
+    {
+        if (!Idle || !AuditModelRouting.IsPaused(activeRun)) throw new InvalidOperationException("Choose a paused audit from Audit or History first.");
+        string id = activeRun.Text("run_id");
+        await WithSettingsWriteAsync(async () =>
+        {
+            changingRun = true; activeGeneration++; activeRequestRevision++; RefreshActions();
+            try { await SaveSettingsCoreAsync(id); }
+            finally { changingRun = false; RefreshActions(); }
+        });
+    }
+    private async Task SaveSettingsCoreAsync(string? retainedRunId)
     {
         JsonObject snapshot = BuildSettings();
+        JsonObject requested = snapshot;
         try
         {
-            bool switchRun = RunIsBusy(activeRun) || activeRun.Flag("configuration_update_pending");
-            var parameters = new JsonObject { ["settings"] = snapshot };
-            if (switchRun) parameters["run_id"] = activeRun.Text("run_id");
+            if (retainedRunId is not null)
+            {
+                var retained = await RequestAsync("audit.configuration", new JsonObject { ["run_id"] = retainedRunId });
+                if (retained.Text("run_id") != retainedRunId || activeRun.Text("run_id") != retainedRunId)
+                    throw new InvalidOperationException("The selected retained audit changed. Select it again before applying models.");
+                requested = AuditModelRouting.ForRetainedRun(retained, snapshot);
+            }
+            bool switchRun = retainedRunId is not null || RunIsBusy(activeRun) || activeRun.Flag("configuration_update_pending");
+            var parameters = new JsonObject { ["settings"] = requested };
+            if (switchRun) parameters["run_id"] = retainedRunId ?? activeRun.Text("run_id");
             var response = await RequestAsync(switchRun ? "audit.reconfigure" : "settings.save", parameters, TimeSpan.FromMinutes(2));
             var saved = response["settings"] as JsonObject ?? (await RequestAsync("settings.get"))["settings"] as JsonObject
                 ?? throw new InvalidOperationException("The engine did not return saved settings.");
             LoadSettingsPreservingUpdateDraft(saved); if (switchRun) await RefreshActiveAsync();
             ShowNotice(switchRun ? "Models updated with existing work and remaining audit budgets retained." : "Provider and execution settings saved.");
         }
-        finally { foreach (var p in snapshot["profiles"].Entries().OfType<JsonObject>()) p.Remove("api_key"); }
+        finally
+        {
+            foreach (var value in new[] { snapshot, requested })
+                foreach (var p in value["profiles"].Entries().OfType<JsonObject>()) p.Remove("api_key");
+        }
     }
     private void LoadSettingsPreservingUpdateDraft(JsonObject saved)
     {

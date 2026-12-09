@@ -6,6 +6,8 @@ import io
 import json
 from pathlib import Path
 import stat
+import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
@@ -17,6 +19,46 @@ SPEC.loader.exec_module(installer)
 
 
 class InstallerPayloadIntegrityTests(unittest.TestCase):
+    @unittest.skipUnless(importlib.util.find_spec("duckdb"), "Actual legacy DuckDB fixture requires the historical 64-bit backend")
+    def test_x86_legacy_guard_requires_specific_rejection_and_unchanged_files(self):
+        # This checks the native gate's actual legacy fixture and preservation
+        # evidence, not execution of Inno Setup on this host. Windows CI performs
+        # the installation attempt before feeding its files/log into this gate.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            app, data = root / "app", root / "private"
+            app.mkdir(); data.mkdir()
+            program = app / "existing-reader.exe"
+            program.write_bytes(b"retained native application")
+            settings = data / "settings.json"
+            settings.write_text('{"provider":"user-selected"}', encoding="utf-8")
+            seeded = subprocess.run([sys.executable, "-B", "-c", installer.LEGACY_MIGRATION_SEED, str(data)],
+                                    capture_output=True, text=True, timeout=30, check=True)
+            legacy = json.loads(seeded.stdout.strip().splitlines()[-1])
+            self.assertEqual(legacy["legacy_records_checked"], 1)
+            self.assertEqual(Path(legacy["path"]).read_bytes()[8:12], b"DUCK")
+            before_app, before_data = installer.retained_data_files(app), installer.retained_data_files(data)
+            log = root / "installer.log"
+            log.write_text("GetItTaxed x86 history preflight: Retained legacy audit indexes require the 64-bit historical source reader.", encoding="utf-8")
+            proof = installer.verify_legacy_rejection(log, app, data, before_app, before_data, legacy)
+            self.assertTrue(proof["migration_rejected"])
+            self.assertFalse(proof["legacy_source_commitments_rewritten"])
+            # An unrelated failed install is not acceptance of the migration
+            # guard, nor is rejection after any existing state was changed.
+            log.write_text("Unrelated install error", encoding="utf-8")
+            with self.assertRaisesRegex(AssertionError, "specific historical-reader"):
+                installer.verify_legacy_rejection(log, app, data, before_app, before_data, legacy)
+            log.write_text("Retained legacy audit indexes", encoding="utf-8")
+            for path in (program, settings, Path(legacy["path"])):
+                original = path.read_bytes()
+                path.write_bytes(original + b"changed")
+                with self.subTest(path=path.name), self.assertRaisesRegex(AssertionError, "changed existing"):
+                    installer.verify_legacy_rejection(log, app, data, before_app, before_data, legacy)
+                path.write_bytes(original)
+            with self.assertRaisesRegex(AssertionError, "lacked observed records"):
+                installer.verify_legacy_rejection(log, app, data, before_app, before_data,
+                                                  {**legacy, "legacy_records_checked": 0})
+
     def test_x86_installer_selection_distinguishes_native_windows_and_wow64(self):
         self.assertEqual(installer.installation_execution("x86", "auto", "win-x86", True), "native")
         self.assertEqual(installer.installation_execution("x64", "x86", "win-x86", True), "wow64_compatibility")

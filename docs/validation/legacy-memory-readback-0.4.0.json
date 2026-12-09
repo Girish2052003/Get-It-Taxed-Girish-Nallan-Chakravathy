@@ -1,0 +1,31 @@
+{
+  "passed": true,
+  "measured_at": "2026-12-09T11:17:05.979978+00:00",
+  "measurement": "Generated source-code compatibility and memory API checks; no signed updater, installer, native binary or professional financial acceptance was executed",
+  "previous_source_commit": "62339d7e1fdfb9e3ba3ed5a9cc03dd307a9451dc",
+  "candidate_files_sha256": {
+    "scripts/upgrade_memory_fixture.py": "57435486ec550bda4ae46a1dea674bc3a7d9d0c400ebeab6370b6b1bc07e8430",
+    "engine/getittaxed/audit_memory.py": "12fd7500b00c2064cb0595b98bfecc7084f852350d9501c459b97c6a999e7d60",
+    "engine/getittaxed/audit_memory_patterns.py": "570f72e2613a86b1a87ee18177e0cd0fa80aec88bfd97d070bbb98599175bd82",
+    "engine/getittaxed/audit_memory_style.py": "ed6812c9477b279ffb119325f384499f757639a0aa2102579188a72dd8276649",
+    "engine/getittaxed/source_store.py": "972af71c8ee5965ea74f52e0f96d4787f87865f23c9cb822d159f7e049a70935"
+  },
+  "versions_observed": [
+    "0.3.0",
+    "0.4.0",
+    "0.3.0",
+    "0.4.0"
+  ],
+  "legacy_index_version": "v10",
+  "retained_detail_records": 2,
+  "legacy_approved_entries": 3,
+  "legacy_retrieved_hints": 2,
+  "legacy_artifacts": 3,
+  "original_memory_files_byte_preserved": 4,
+  "post_upgrade_memory_files_byte_preserved": 4,
+  "new_report_only_entries": 2,
+  "new_report_only_hints_retrieved_after_reupgrade": 1,
+  "new_memory_interpreted_by_old_binary": false,
+  "company_isolation_retained": true,
+  "financial_acceptance_claimed": false
+}

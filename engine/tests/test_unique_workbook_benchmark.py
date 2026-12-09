@@ -68,6 +68,39 @@ class UniqueWorkbookBenchmark(unittest.TestCase):
                 self.assertEqual(phase["raw_decimal_sum"], "0.78")
                 self.assertEqual(phase["indexed_decimal_sum"], "0.78")
                 self.assertEqual(phase["extraction_errors"], 0)
+                self.assertGreaterEqual(phase["index_elapsed_nanoseconds"], 0)
+                self.assertEqual(phase["index_clock"]["name"], "perf_counter_ns")
+
+    def test_subresolution_measurement_preserves_accounting_without_inventing_a_rate(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            workspace = Path(temporary)
+            folder, _ = benchmark.generate_corpus(workspace, 2, 2, reserve_bytes=0)
+            with patch.object(benchmark.time, "perf_counter_ns", return_value=12345):
+                result = benchmark.measure_phase(folder, workspace / "cache", 2, 2, phase="cold")
+        self.assertTrue(result["passed"])
+        self.assertEqual(result["index_elapsed_nanoseconds"], 0)
+        self.assertEqual(result["index_seconds"], 0)
+        self.assertIsNone(result["index_files_per_second"])
+        self.assertEqual(result["index_timing_status"], "below_clock_resolution")
+        self.assertEqual(result["raw_detail_records"], 4)
+        self.assertEqual(result["indexed_detail_records"], 4)
+        self.assertEqual(result["raw_decimal_sum"], "0.10")
+        self.assertEqual(result["indexed_decimal_sum"], "0.10")
+
+    def test_repeated_content_benchmark_also_reports_unknown_rate_below_clock_resolution(self):
+        spec = importlib.util.spec_from_file_location("repeated_source_benchmark", SCRIPT.with_name("benchmark_sources.py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with tempfile.TemporaryDirectory() as temporary, patch.object(module.time, "perf_counter_ns", return_value=12345):
+            result = module.benchmark(Path(temporary) / "measure", 4, 2, 2)
+        self.assertTrue(result["passed"])
+        self.assertIsNone(result["index_files_per_second"])
+        self.assertEqual(result["index_elapsed_nanoseconds"], 0)
+        self.assertEqual(result["index_timing_status"], "below_clock_resolution")
+        self.assertEqual(result["raw_detail_records"], 8)
+        self.assertEqual(result["indexed_detail_records"], 8)
+        self.assertEqual(result["raw_decimal_sum"], "0.12")
+        self.assertEqual(result["indexed_decimal_sum"], "0.12")
 
     def test_cold_measurement_rejects_reused_cache_and_warm_rejects_empty_cache(self):
         with tempfile.TemporaryDirectory() as temporary:

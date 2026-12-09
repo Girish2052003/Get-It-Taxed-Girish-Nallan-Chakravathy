@@ -176,6 +176,8 @@ class OutputContract(unittest.TestCase):
                 "type": "table",
                 "include_headers": False,
                 "table_id": self.catalog["tables"][0]["id"],
+                # The original Gross heading is in C, with Entries left intact in B.
+                "column_offsets": [0, 2],
                 "columns": [
                     {"heading": "Region", "field": "Location"},
                     {"heading": "Gross", "field": "Net", "value_type": "decimal"},

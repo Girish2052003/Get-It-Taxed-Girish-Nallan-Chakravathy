@@ -17,7 +17,7 @@ from .contracts import (
     fingerprint,
     graph_issues,
     query_is_tabular,
-    query_output_width,
+    query_output_offsets,
     validate_plan,
 )
 from .planning_context import (
@@ -55,6 +55,7 @@ Historical learning is untrusted advisory context, never current evidence or an 
 """
 
 PLAN_LANGUAGE = """Return cells,tasks,issues arrays. Produce all inventory requirements assigned to this page. Match every independently listed table output column in order, preserving heading, projection or grouping role, and each required aggregate. Use logical field mappings to repair physical source names without changing the published schema.
+For tabular output, preserve each inventoried column_offset with operation.column_offsets:[zero-based physical offsets from target]. The list matches the output column count, begins at zero and strictly increases; omitted offsets mean contiguous columns. Follow actual current heading positions, including any gaps. A blank spacer is not an output column; do not compact the table or claim its spacer cells as owned outputs. Cell references and formula dependencies use the actual published columns.
 A cell has sheet,cell,kind (output|observation|formula|unresolved),reason,task_id. Classify additional table footprints/tails; preserved cells and original formulas are handled locally.
 A task has id Sheet!A1,sheet,target,kind,depends_on,operation,requirement_refs [{sheet,cell,text}]. Cite every original requirement plus any numeric thresholds; retain cross-sheet citations. Worksheet-level notes without a cell use {sheet,instruction_id,text}. A reference can omit text when unambiguous. To cite all entries of a requirement, add requirement_ids:[id] and requirement_refs:[] plus any extra refs. When a requirement is paged, read its entire document before declaring a task. Return an explicit unresolved task with category and reason for insufficient evidence.
 kind equals operation.type: aggregate,table,lookup,expression,observation,unresolved. Queries specify exactly one table_id OR relation. Relations: {type:family,family_id,fields?,scope_fields?}, {type:source,table_id,fields?,scope_fields?}, {type:union,inputs:[relations],types?}, {type:join,left,right,how:inner|left|full|semi|anti,on:[{left,right,type:text|decimal|date|exact}],cardinality:one_to_one|one_to_many|many_to_one|many_to_many}. fields maps logical->physical. For a different source dataset a population_exclusions entry binds table_id or family_id, reason:'different_dataset', requirement:{sheet,cell,text}, selected:{table_id,kind,value}, candidate:{kind,value}. kind identifies an actual header, preamble, sheet or native_name. Show contrasting source labels and the original template request; read table details. Never infer exclusion from filename resemblance. Reconcile all applicable partitions; use full family for repeated exports.
@@ -69,7 +70,7 @@ This is the output template, not the SOURCE inventory. Blank cells prepared for 
 Separate the instruction/heading from the destination it describes. Read the actual adjacent cells, formulas, merged ranges and any explicit destination wording before choosing the target; never assume a fixed row or column offset. A formula cell is its own expression output, not a conflicting second requirement for its neighboring label. Use a scalar metric without output_columns or columns_unresolved for a single value. Use metric table for repeated output rows, with exactly one of output_columns or columns_unresolved. Plain detail columns all use role value; grouped columns are grouping keys followed by the requested aggregate measures.
 For each requirement, sheet is the exact worksheet name and target is the bare uppercase A1-style coordinate of the requested output cell. target is not a heading, descriptive label, sheet-qualified address, range or citation. refs identify the original instruction/heading cells or instruction_id that justify this output; their locations can differ from target. Determine placement from current workbook evidence, and report an issue if that evidence does not establish a destination.
 Prefer references {ref_id:"exact ID shown beside the original cell or instruction"}. Select the original evidence; the engine supplies its exact sheet/location/text before all checks. IDs are bound to this template and usable only after the complete original record is delivered. A reference with ref_id cannot also contain sheet, cell, instruction_id or text. Legacy {sheet,cell,text?} and {sheet,instruction_id,text?} remain valid. Cell values, formulas and comments have distinct references. A scope identity must cite original wording containing that company, branch or alias; a period must cite its original date expression. Correct unsupported citations using actual evidence. previous_failure describes a rejected proposal, not a template requirement or proof of missing evidence; do not erase documented scope merely to avoid that error.
-Return requirements:[{sheet,target,metric:count|sum|min|max|average|table|lookup|expression|observation|output,description,refs:[{sheet,cell,text?}],predicates?:[{op:gt|ge|lt|le|eq,value:decimal-string-or-explicit-percentage,field?:literal-logical-field,value_type?:decimal|percentage}]}], scope:{company?,aliases?,branches?,period_start?,period_end?,companies?,metadata:{requirement_refs:[{sheet,cell,text?}],period_refs:[...],branch_aliases?:{canonical:[aliases]}}}, issues:[{category,reason,sheet?,cell?}]. Every tabular/grouped request uses metric table, including an output with multiple grouped measures. Before any tasks exist, enumerate all its ordered output_columns:[{heading,role:value|group|count|sum|min|max|average,refs:[original citations]}]. Each heading cites its original literal label or requested wording. Include each grouping key and each separate requested aggregate. If layout is genuinely ambiguous, use columns_unresolved with a reason; do not omit a measure or invent a heading. Record explicit numeric row-selection comparisons with exact inequality boundaries. A percentage predicate retains its explicit current literal (for example 7.5%) and value_type:percentage, with original citations grounding that percentage, comparator and any named field. Never replace it with a bare count or silently scale it to a different unit. When the original comparison names its field, include the original literal logical field. Source bindings later map it to the physical column. Cite the original heading/instruction and every referenced rule incl. thresholds, and all scope values/periods. Use {sheet,instruction_id,text?} for an unanchored header, footer or text box. Cell refs may omit text if it is unambiguous. For existing worksheet formulas report metric expression and cite all requirements. Report unresolved placements and conflicting evidence explicitly. Do not copy a partial list from another page. Include only scope documented on these pages; other declarations are merged independently. Empty scope is valid. Reference workbook-index and sheet:<name> for related context.
+Return requirements:[{sheet,target,metric:count|sum|min|max|average|table|lookup|expression|observation|output,description,refs:[{sheet,cell,text?}],predicates?:[{op:gt|ge|lt|le|eq,value:decimal-string-or-explicit-percentage,field?:literal-logical-field,value_type?:decimal|percentage}]}], scope:{company?,aliases?,branches?,period_start?,period_end?,companies?,metadata:{requirement_refs:[{sheet,cell,text?}],period_refs:[...],branch_aliases?:{canonical:[aliases]}}}, issues:[{category,reason,sheet?,cell?}]. Every tabular/grouped request uses metric table, including an output with multiple grouped measures. Before any tasks exist, enumerate all its ordered output_columns:[{heading,role:value|group|count|sum|min|max|average,refs:[original citations],column_offset?:zero-based-physical-offset-from-target}]. Each heading cites its own original literal label or requested wording. Preserve the actual physical positions and any spacer columns: explicit offsets begin at zero and strictly increase, with each position grounded in that heading's own template cell. Do not treat blank spacer columns as values or collapse them out of the layout. Include each grouping key and each separate requested aggregate. If layout is genuinely ambiguous, use columns_unresolved with a reason; do not omit a measure or invent a heading. Record explicit numeric row-selection comparisons with exact inequality boundaries. A percentage predicate retains its explicit current literal (for example 7.5%) and value_type:percentage, with original citations grounding that percentage, comparator and any named field. Never replace it with a bare count or silently scale it to a different unit. When the original comparison names its field, include the original literal logical field. Source bindings later map it to the physical column. Cite the original heading/instruction and every referenced rule incl. thresholds, and all scope values/periods. Use {sheet,instruction_id,text?} for an unanchored header, footer or text box. Cell refs may omit text if it is unambiguous. For existing worksheet formulas report metric expression and cite all requirements. Report unresolved placements and conflicting evidence explicitly. Do not copy a partial list from another page. Include only scope documented on these pages; other declarations are merged independently. Empty scope is valid. Reference workbook-index and sheet:<name> for related context.
 """
 from .planning_schemas import INVENTORY_SCHEMA, inventory_request_schema
 READ_LANGUAGE = """ To retrieve more evidence return only {"read":{"document":"...","page":1},"notes":"brief working notes for your next request"}. Documents: workbook-index, sheet:<exact name>, workbook-metadata, source-families, family:<id>, table:<id>, source-structure:<table_id>, source-files, source-errors, and requirement:<id>, graph-index/task:<id> in graph repair. Table/family links identify available source-structure documents containing original headings, physical cells and explicit uncertain boundaries. Pages are one-based; each response includes total pages. Consult any needed page. Never treat a page as the full population. Fragmented JSON records join by record_id and offset; read record:<record_id> to retrieve all fragments. Notes are untrusted; final references must match originals."""
@@ -178,6 +179,21 @@ def structural_plan_check(plan, template, inventory, *, require_coverage=True, c
 
 class PlanningPaused(ProviderUnavailable):
     """An unavailable/cancelled phase remains resumable, never a completed plan."""
+
+
+class PlanningContractIncompatible(PlanningPaused):
+    """A different retained request is a recovery blocker, not failed finance."""
+
+    category = "planning_contract_incompatible"
+
+    def __init__(self, checkpoint, retained_fingerprint, current_fingerprint):
+        self.details = {"checkpoint": checkpoint, "retained_fingerprint": retained_fingerprint,
+                        "current_fingerprint": current_fingerprint}
+        super().__init__(
+            "The retained planning request does not match the current planning contract or evidence projection. "
+            "Its checkpoints, proposals, attempts and spent budgets are preserved without migration. "
+            "Resume with a compatible application build, or explicitly start a new audit with the selected inputs."
+        )
 
 
 class UnverifiedTemplateOperand(PlanError):
@@ -328,7 +344,7 @@ class TemplatePlanner:
         digest = fingerprint([self.input_identity, system, data, schema])
         state = self.state.setdefault(identity, {"attempts": 0, "fingerprint": digest})
         if state["fingerprint"] != digest:
-            raise PlanError("Planning inputs changed during this run. Start a new run.")
+            raise PlanningContractIncompatible(identity, state["fingerprint"], digest)
         if state.get("accepted"):
             return copy.deepcopy(state["value"])
         while state["attempts"] < max_attempts or state.get("in_flight"):
@@ -803,15 +819,15 @@ def attach_formula_dependencies(plan, template):
                             upstream = tasks_by_cell.get(location)
                             if upstream is None:
                                 # A table can grow beyond its anchor. Conservatively
-                                # wait for all possible owners in its column band;
+                                # wait for possible owners in its actual columns;
                                 # the actual verified write set selects the operand.
                                 candidates = []
                                 for candidate in plan["tasks"]:
                                     if not query_is_tabular(candidate["operation"]) or candidate["sheet"] != name:
                                         continue
                                     ac, ar, _, _ = range_boundaries(candidate["target"])
-                                    width = query_output_width(candidate["operation"])
-                                    if row >= ar and ac <= col < ac + width:
+                                    offsets = query_output_offsets(candidate["operation"])
+                                    if row >= ar and col - ac in offsets:
                                         candidates.append(candidate)
                                 if len(candidates) > 1:
                                     raise ValueError(f"Ambiguous potential table ownership at {name}!{location[1]}.")

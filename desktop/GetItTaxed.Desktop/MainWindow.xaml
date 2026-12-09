@@ -112,6 +112,7 @@
                                 <WrapPanel Margin="0,14,0,0">
                                     <Button x:Name="CancelAuditButton" Content="Cancel audit" Click="CancelAudit_Click" Margin="0,0,8,6" />
                                     <Button x:Name="ResumeAuditButton" Content="Resume audit" Click="ResumeAudit_Click" Margin="0,0,8,6" />
+                                    <Button x:Name="RetainedModelsButton" Content="Choose models for this audit" Click="RetainedModels_Click" Margin="0,0,8,6" />
                                     <Button x:Name="RefreshAuditButton" Content="Refresh status" Click="RefreshAudit_Click" Margin="0,0,8,6" />
                                     <Button x:Name="OpenActiveOutputButton" Content="Open output folder" Click="OpenActiveOutput_Click" Margin="0,0,8,6" />
                                 </WrapPanel>
@@ -165,6 +166,7 @@
                                 <WrapPanel Margin="0,13,0,0">
                                     <Button x:Name="HistoryCancelButton" Content="Cancel audit" Click="HistoryCancel_Click" Margin="0,0,8,6" />
                                     <Button x:Name="HistoryResumeButton" Content="Resume audit" Click="HistoryResume_Click" Margin="0,0,8,6" />
+                                    <Button x:Name="HistoryModelsButton" Content="Choose models for this audit" Click="HistoryModels_Click" Margin="0,0,8,6" />
                                     <Button x:Name="HistoryOpenOutputButton" Content="Open output folder" Click="HistoryOpenOutput_Click" Margin="0,0,8,6" />
                                 </WrapPanel>
                                 <TextBlock Text="Reports" Style="{StaticResource FieldLabel}" />
@@ -315,7 +317,10 @@
                                         <Button x:Name="TestModelButton" Content="_Test connection" Click="TestModel_Click" Margin="0,0,8,6" />
                                         <Button x:Name="SaveProfilesButton" Content="_Save settings" Style="{StaticResource PrimaryButton}"
                                                 Click="SaveSettings_Click" Margin="0,0,8,6" />
+                                        <Button x:Name="ApplyRetainedModelsButton" Content="Apply models and resume retained audit"
+                                                Click="ApplyRetainedModels_Click" Margin="0,0,8,6" />
                                     </WrapPanel>
+                                    <TextBlock Text="For a paused audit, choose it from Audit or History, then apply models and resume. This keeps its original execution limits and spent budgets. Ordinary Save while idle configures new audits." Style="{StaticResource Hint}" />
                                     <TextBlock x:Name="ModelStatus" Style="{StaticResource Hint}" Margin="0,4,0,0" />
                                 </StackPanel>
                                 <TextBlock x:Name="ProfilesEmpty" Text="Add a provider profile to configure a model." Style="{StaticResource Hint}"

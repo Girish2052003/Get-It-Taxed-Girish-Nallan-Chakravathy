@@ -138,6 +138,24 @@ public sealed partial class MainWindow
             evidence["historical_import_pending_approval_invalidation"] = true;
             evidence["retrieval_observed_externally"] = memoryObserver is not null;
 
+            historicalTemplate.Text = ""; historicalSource.Text = "";
+            memoryTitle.Text = "Synthetic desktop report-only example";
+            await InvokeBindingAsync("Import historical audit…");
+            memoryEntries.SelectedItem = memoryEntries.ItemsSource!.Cast<MemoryItem>().Single(entry => entry.Layer == "episodic" && entry.Title == "Synthetic desktop report-only example");
+            string reportOnlyId = MemoryId();
+            var reportOnly = await RequestAsync("memory.get", new JsonObject { ["id"] = reportOnlyId });
+            Require(reportOnly.Text("trust") == "pending" && !reportOnly["payload"].Flag("independently_verified")
+                && reportOnly["provenance"]?["historical_context"].Text("template") == "not_provided"
+                && reportOnly["provenance"]?["historical_context"].Text("source") == "not_provided"
+                && reportOnly["provenance"]?["template_sha256"] is null && reportOnly["provenance"]?["source_sha256"] is null,
+                "Blank optional historical inputs were rejected, silently replaced or falsely reconciled.");
+            if (memoryObserver is not null) await memoryObserver("report_only_pending");
+            await InvokeBindingAsync("Approve selected example");
+            if (memoryObserver is not null) await memoryObserver("report_only_approved");
+            await InvokeBindingAsync("Invalidate entry and derived methods");
+            if (memoryObserver is not null) await memoryObserver("report_only_invalidated");
+            evidence["report_only_import_optional_controls_and_lifecycle"] = true;
+
             mappingKind.SelectedItem = "field"; memoryLogical.Text = "Purchase value"; memoryPhysical.Text = "Amount";
             await InvokeBindingAsync("Approve company mapping");
             memoryEntries.SelectedItem = memoryEntries.ItemsSource!.Cast<MemoryItem>().First(entry => entry.Layer == "semantic" && entry.State == "active");
@@ -181,6 +199,8 @@ public sealed partial class MainWindow
                 evidence["stale_audit_response_cannot_replace_new_run"] = true;
             }
             finally { beforeApplyProbeSnapshot = null; release.TrySetResult(); await oldResponse; }
+            await VerifyRetainedModelControlsAsync(demo, dataDirectory);
+            evidence["paused_model_switch_explicit_action_and_future_settings_separation"] = true;
             return evidence;
         }
         finally
@@ -189,6 +209,62 @@ public sealed partial class MainWindow
             await RequestAsync("settings.save", new JsonObject { ["settings"] = original });
             await RequestAsync("memory.configure", new JsonObject { ["enabled"] = originalMemory.Flag("enabled"), ["auto_learn"] = originalMemory.Flag("auto_learn") });
             ready = false; engine = null; RefreshActions();
+        }
+    }
+    private async Task VerifyRetainedModelControlsAsync(JsonObject demo, string dataDirectory)
+    {
+        await using var unavailable = new UnavailableModelProbe();
+        await NavigateAsync("Providers");
+        await InvokeBindingAsync("Add profile");
+        string profileId = currentProfile!.Id;
+        protocol.SelectedItem = "openai_chat"; profileEndpoint.Text = unavailable.Endpoint;
+        profileModel.Text = "synthetic-unavailable-before-switch"; profileTokens.Text = "512"; profileTimeout.Text = "5";
+        profileTokenField.SelectedItem = "max_tokens"; extraFields.Load(new JsonObject());
+        autoCatalogue.IsChecked = false; autoCapabilities.IsChecked = false;
+        networkMode.SelectedItem = "offline"; allowRemote.IsChecked = false;
+        automaticPlanningPages.IsChecked = false;
+        foreach (var selector in new[] { plannerRole, verifierRole, repairRole })
+            selector.SelectedItem = selector.ItemsSource!.Cast<RoleItem>().Single(item => item.Id == profileId);
+        await InvokeBindingAsync("Save providers and execution settings");
+        templatePath.Text = demo.Text("template_path"); sourcePath.Text = demo.Text("source_path");
+        outputPath.Text = Path.Combine(dataDirectory, "paused-model-probe"); planPath.Text = "";
+        await InvokeBindingAsync("Start audit");
+        await WaitForProbePauseAsync();
+        string id = activeRun.Text("run_id");
+        Require(activeRun.Text("status") == "waiting" && AuditModelRouting.IsPaused(activeRun) && !RunIsBusy(activeRun),
+            "A model transport failure was not represented as a paused audit.");
+        var configuration = await RequestAsync("audit.configuration", new JsonObject { ["run_id"] = id });
+        var retainedSettings = configuration["settings"]!.DeepClone();
+        string commitmentPath = Path.Combine(dataDirectory, "runs", id, "input-commitment.json");
+        string commitment = await File.ReadAllTextAsync(commitmentPath);
+        int calls = unavailable.Calls;
+        await NavigateAsync("Providers"); profileModel.Text = "synthetic-unavailable-after-switch";
+        runTimeout.Text = (retainedSettings.Number("run_timeout_seconds") + 1).ToString();
+        await InvokeBindingAsync("Save providers and execution settings");
+        var untouched = await RequestAsync("audit.status", new JsonObject { ["run_id"] = id });
+        Require(untouched.Text("status") == "waiting" && untouched["configuration_revisions"] is JsonArray { Count: 0 }
+            && unavailable.Calls == calls, "An ordinary idle settings save unexpectedly resumed the paused audit.");
+        await InvokeBindingAsync("Apply models and resume retained audit");
+        await WaitForProbePauseAsync();
+        var afterConfiguration = await RequestAsync("audit.configuration", new JsonObject { ["run_id"] = id });
+        var futureSettings = (await RequestAsync("settings.get"))["settings"];
+        Require(activeRun.Text("run_id") == id && activeRun.Text("status") == "waiting"
+            && activeRun["configuration_revisions"] is JsonArray { Count: 1 }
+            && afterConfiguration["settings"]?["profiles"].Entries().Single(p => p.Text("id") == profileId).Text("model") == "synthetic-unavailable-after-switch"
+            && afterConfiguration["settings"].Number("run_timeout_seconds") == retainedSettings.Number("run_timeout_seconds")
+            && futureSettings.Number("run_timeout_seconds") == retainedSettings.Number("run_timeout_seconds") + 1
+            && runTimeout.Text == futureSettings.Number("run_timeout_seconds").ToString()
+            && await File.ReadAllTextAsync(commitmentPath) == commitment && unavailable.Calls > calls,
+            "The explicit retained-audit action changed its identity/limits/input commitment, replaced future settings, or failed to apply the selected model.");
+    }
+
+    private async Task WaitForProbePauseAsync()
+    {
+        var deadline = Stopwatch.StartNew();
+        while (RunIsBusy(activeRun))
+        {
+            if (deadline.Elapsed > TimeSpan.FromSeconds(30)) throw new TimeoutException("The synthetic unavailable-model run did not pause.");
+            await Task.Delay(100); await RefreshActiveAsync();
         }
     }
     private async Task InvokeBindingAsync(string label)

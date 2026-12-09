@@ -7,7 +7,7 @@ from pathlib import Path
 
 from . import execution, expressions
 from .config import CredentialStore, atomic_json
-from .contracts import KINDS, PlanError, canonical, fingerprint
+from .contracts import KINDS, PlanError, canonical, fingerprint, query_output_offsets
 from .planning import (
     PLAN_LANGUAGE,
     REVIEW_SCHEMA,
@@ -47,10 +47,11 @@ _QUERY = {
     "rounding",
     "constants",
     "constant_refs",
+    "column_offsets",
 }
 _KEYS = {
-    "aggregate": _QUERY | {"aggregate", "field", "heading", "measures"},
-    "lookup": _QUERY | {"field", "value_type"},
+    "aggregate": _QUERY | {"aggregate", "field", "heading", "measures", "unit"},
+    "lookup": _QUERY | {"field", "value_type", "unit"},
     "table": _QUERY | {"columns"},
     "expression": {
         "expression",
@@ -59,6 +60,7 @@ _KEYS = {
         "rounding",
         "constants",
         "constant_refs",
+        "unit",
     },
     "observation": {"text", "variables", "constants", "constant_refs"},
     "unresolved": {"category", "reason"},
@@ -137,6 +139,8 @@ def _check_effective(original, operation, context, template):
         before = operation_output_columns(original["kind"], original["operation"])
         after = operation_output_columns(kind, operation)
         _require(before == after, "Repair changes required output columns, grouping roles, headings or measures.")
+        _require(query_output_offsets(original["operation"]) == query_output_offsets(operation),
+                 "Repair changes required output column positions.")
     available = {**context.get("available_upstream", {}), **context.get("upstream", {})}
     selected = {v["task"] if isinstance(v, dict) else v for v in operation.get("variables", {}).values()}
     _require(

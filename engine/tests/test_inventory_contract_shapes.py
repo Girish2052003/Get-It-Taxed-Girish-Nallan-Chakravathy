@@ -97,6 +97,21 @@ class InventoryContractShapes(unittest.TestCase):
         # Old untyped numeric declarations retain their admitted shape.
         _validate_shape(self.proposal({**self.base, "predicates": [{"op": "gt", "value": "7.5"}]}), INVENTORY_SCHEMA)
 
+    def test_inventory_column_offsets_are_bounded_coordinates_not_prose_or_booleans(self):
+        columns = copy.deepcopy(self.columns)
+        for column, offset in zip(columns, (0, 1, 3)):
+            column["column_offset"] = offset
+        proposal = self.proposal({**self.base, "metric": "table", "output_columns": columns})
+        for schema in (INVENTORY_SCHEMA, _portable_schema(INVENTORY_SCHEMA)):
+            _validate_shape(proposal, schema)
+            columns[-1]["column_offset"] = 16383
+            _validate_shape(proposal, schema)
+            columns[-1]["column_offset"] = 3
+        for invalid in (-1, 16384, True, 1.5, "3", None):
+            columns[-1]["column_offset"] = invalid
+            with self.subTest(offset=invalid):
+                self.rejects_shape(proposal)
+
     def test_gateway_sends_complete_disjoint_variants_and_rejects_an_invalid_reply(self):
         received = []
         answer = self.proposal({**self.base, "output_columns": self.columns})

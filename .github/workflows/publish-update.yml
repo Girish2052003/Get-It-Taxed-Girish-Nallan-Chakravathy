@@ -311,9 +311,7 @@ jobs:
             fi
           done
           for evidence in previous-upgrade-validation.json native-package-x64.json native-package-arm64.json native-package-x86.json native-package-linux-x64.json native-package-linux-arm64.json native-package-osx-x64.json native-package-osx-arm64.json; do
-            if ! gh release download "v$VERSION" --pattern "$evidence" --dir previous-evidence; then
-              gh release upload "v$VERSION" "tested/$evidence"
-            fi
+            python scripts/publish_release_evidence.py "tested/$evidence" "$VERSION" --repository "$GH_REPO"
           done
       - name: Publish the authenticated and upgrade-tested draft
         env:

@@ -85,6 +85,11 @@ def _validate_shape(value, schema, path="response"):
         raise ProviderError(f"{path} has an invalid type.")
     if "enum" in schema and value not in schema["enum"]:
         raise ProviderError(f"{path} is not an allowed value.")
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        if "minimum" in schema and value < schema["minimum"]:
+            raise ProviderError(f"{path} must be at least {schema['minimum']}.")
+        if "maximum" in schema and value > schema["maximum"]:
+            raise ProviderError(f"{path} must be at most {schema['maximum']}.")
     if isinstance(value, str) and "minLength" in schema and len(value) < schema["minLength"]:
         raise ProviderError(f"{path} must contain at least {schema['minLength']} character(s).")
     if isinstance(value, str) and "pattern" in schema and re.search(schema["pattern"], value) is None:

@@ -170,6 +170,7 @@ public partial class MainWindow
         DiscoverModelsButton.IsEnabled = enabled && currentProfile is not null && !runningModelProbe;
         TestModelButton.IsEnabled = enabled && currentProfile is not null && !runningModelProbe;
         SaveProfilesButton.IsEnabled = enabled && !runningModelProbe;
+        ApplyRetainedModelsButton.IsEnabled = enabled && !runningModelProbe && !TrackedAuditActive && AuditModelRouting.IsPaused(activeRun);
         SaveEmptyProfilesButton.IsEnabled = enabled && !runningModelProbe;
         SaveRuntimeButton.IsEnabled = enabled && !runningModelProbe;
         bool pendingSwitch = activeRun.Flag("configuration_update_pending") || historyRun.Flag("configuration_update_pending");
@@ -460,6 +461,17 @@ public partial class MainWindow
 
     private Task SaveSettingsAsync() => WithSettingsWriteAsync(SaveSettingsCoreAsync);
 
+    private async void ApplyRetainedModels_Click(object sender, RoutedEventArgs args) =>
+        await ExecuteUiAsync(ApplyRetainedModelsAsync, ApplyRetainedModelsButton);
+
+    private Task ApplyRetainedModelsAsync()
+    {
+        if (TrackedAuditActive || !AuditModelRouting.IsPaused(activeRun) || activeRunId is null)
+            throw new UserInputException("Choose a paused audit from Audit or History first.");
+        string id = activeRunId;
+        return WithSettingsWriteAsync(() => SaveSettingsCoreAsync(id));
+    }
+
     private async Task WithSettingsWriteAsync(Func<Task> operation)
     {
         if (!await settingsWriteGate.WaitAsync(0)) throw new UserInputException("A settings save is already in progress. Wait for it to finish before saving again.");
@@ -482,15 +494,25 @@ public partial class MainWindow
         }
     }
 
-    private async Task SaveSettingsCoreAsync()
+    private Task SaveSettingsCoreAsync() => SaveSettingsCoreAsync(null);
+
+    private async Task SaveSettingsCoreAsync(string? retainedRunId)
     {
         CaptureProfile();
         JsonObject snapshot = BuildSettings();
+        JsonObject requested = snapshot;
         try
         {
-            string? switchingRun = RunIsBusy(activeRun) || activeRun.Flag("configuration_update_pending") ? activeRunId :
-                RunIsBusy(historyRun) || historyRun.Flag("configuration_update_pending") ? historyRun.Text("run_id") : null;
-            var request = new JsonObject { ["settings"] = snapshot };
+            if (retainedRunId is not null)
+            {
+                var retained = await RequestAsync("audit.configuration", RunParams(retainedRunId));
+                if (retained.Text("run_id") != retainedRunId || activeRunId != retainedRunId)
+                    throw new UserInputException("The selected retained audit changed. Select it again before applying models.");
+                requested = AuditModelRouting.ForRetainedRun(retained, snapshot);
+            }
+            string? switchingRun = retainedRunId ?? (RunIsBusy(activeRun) || activeRun.Flag("configuration_update_pending") ? activeRunId :
+                RunIsBusy(historyRun) || historyRun.Flag("configuration_update_pending") ? historyRun.Text("run_id") : null);
+            var request = new JsonObject { ["settings"] = requested };
             if (switchingRun is not null)
             {
                 request["run_id"] = switchingRun;
@@ -516,7 +538,8 @@ public partial class MainWindow
         }
         finally
         {
-            foreach (var profile in snapshot["profiles"].Entries().OfType<JsonObject>())
+            foreach (var value in new[] { snapshot, requested })
+            foreach (var profile in value["profiles"].Entries().OfType<JsonObject>())
             {
                 profile.Remove("api_key");
             }

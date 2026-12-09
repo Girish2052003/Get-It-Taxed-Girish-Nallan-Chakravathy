@@ -20,7 +20,7 @@ SLOTS = {
     "current_source_population", "current_join_key", "current_projection_heading",
     "current_requirement_citation", "current_schema_mapping",
 }
-KINDS = {"aggregate", "table", "lookup", "expression", "observation", "historical_template_pattern"}
+KINDS = {"aggregate", "table", "lookup", "expression", "observation", "historical_template_pattern", "historical_report_pattern"}
 AGGREGATES = {"sum", "count", "min", "max", "average", "single"}
 OPS = {"+", "-", "*", "/", "^", "%", "&", "=", "==", "!=", "<>", "<", ">", "<=", ">="}
 CORRECTIONS = {
@@ -99,7 +99,7 @@ def relation_shape(node):
 
 def method_from_task(task):
     kind, op = task.get("kind"), task.get("operation", {})
-    if kind not in KINDS or kind == "historical_template_pattern":
+    if kind not in KINDS or kind in {"historical_template_pattern", "historical_report_pattern"}:
         return None
     result = {"schema": 1, "kind": kind, "target": slot("current_output"),
               "scope": slot("current_scope"), "period": slot("current_period"),
@@ -162,6 +162,30 @@ def history_pattern(template, reports):
                "formula_shapes": patterns, "scope": slot("current_scope"),
                "mapping": slot("current_schema_mapping")}
     return pattern, {"changed_cells": changed, "formula_cells": formulas, "report_count": len(reports)}
+
+
+def report_pattern(reports):
+    """Retain formula grammar without inventing a missing historical master.
+
+    A completed-looking workbook cannot tell us which cells were intended as
+    outputs or whether a source population was complete. Only observed formula
+    structure is proposed, with every literal/reference replaced by a current
+    binding. No changed-cell comparison or source mapping is inferred.
+    """
+    shapes, formulas = [], 0
+    for report in reports:
+        for sheet in report.get("sheets", []):
+            for cell in sheet.get("cells", []):
+                if cell.get("formula"):
+                    formulas += 1
+                    shape = expression_shape(cell.get("formula_effective") or cell["formula"])
+                    if shape not in shapes:
+                        shapes.append(shape)
+    pattern = {"schema": 1, "kind": "historical_report_pattern", "fresh_binding_required": True,
+               "target": slot("current_output"), "requirements": slot("current_requirement_citation"),
+               "formula_shapes": shapes, "scope": slot("current_scope")}
+    validate_pattern(pattern)
+    return pattern, {"formula_cells": formulas, "report_count": len(reports)}
 
 
 def schema_pattern(tasks):

@@ -137,6 +137,211 @@ class RuntimeSwitch(unittest.TestCase):
             server["release"].set()
             self.assertEqual(fixtures.wait_for(self.app, run)["status"], "verified")
 
+    def test_waiting_model_failure_can_switch_and_resume_the_same_retained_run(self):
+        from getittaxed.shared_budget import SharedBudget
+        paths = create_demo(self.root / "waiting-switch")
+        plan = json.loads(Path(paths.pop("plan_path")).read_text())
+        with fixtures.planner_server(plan) as (port, server):
+            settings = fixtures.model_settings(port)
+            self.app.store.save(settings)
+            server["fail_next"] = True
+            run = self.app.start(paths)["run_id"]
+            waiting = fixtures.wait_for(self.app, run)
+            self.assertEqual("waiting", waiting["status"], waiting["issues"])
+            self.assertNotIn(run, self.app.active)
+            directory = self.app._run_path(run)
+            budget_before = SharedBudget(directory / "model-budget.sqlite").snapshot()
+            commitment_before = json.loads((directory / "input-commitment.json").read_text())
+            checkpoint_before = json.loads((directory / "planning-checkpoints.json").read_text())
+            self.assertEqual(1, budget_before["calls"])
+            updated = copy.deepcopy(settings)
+            updated["profiles"][0]["model"] = "replacement-after-timeout"
+            applied = self.app.reconfigure(run, updated)
+            complete = fixtures.wait_for(self.app, run)
+        self.assertTrue(applied["resumed"])
+        self.assertEqual(run, applied["run_id"])
+        self.assertEqual("verified", complete["status"], complete["issues"])
+        self.assertEqual(settings["profiles"][0]["model"], complete["initial_execution_settings"]["profiles"][0]["model"])
+        self.assertEqual("replacement-after-timeout", complete["settings"]["profiles"][0]["model"])
+        self.assertEqual(1, len(complete["configuration_revisions"]))
+        self.assertGreaterEqual(complete["elapsed_seconds"], waiting["elapsed_seconds"])
+        self.assertGreater(SharedBudget(directory / "model-budget.sqlite").snapshot()["calls"], budget_before["calls"])
+        after = json.loads((directory / "input-commitment.json").read_text())
+        for key, value in commitment_before.items():
+            self.assertEqual(value, after[key], key)
+        checkpoints = json.loads((directory / "planning-checkpoints.json").read_text())
+        self.assertEqual(checkpoint_before["inventory:page:1"]["attempts"], checkpoints["inventory:page:1"]["attempts"])
+
+    def test_paused_partial_switch_keeps_exhausted_repairs_and_verified_receipts(self):
+        from getittaxed.shared_budget import SharedBudget
+        paths = create_demo(self.root / "partial-switch")
+        plan_file = Path(paths["plan_path"])
+        plan = json.loads(plan_file.read_text())
+        failed = next(task for task in plan["tasks"] if task["id"] == "Summary!B2")
+        failed.update(kind="unresolved", operation={"type": "unresolved", "category": "missing_evidence",
+            "reason": "The synthetic provider cannot bind the required current amount."})
+        plan_file.write_text(json.dumps(plan), encoding="utf-8")
+        with _unchanged_operation_server() as (port, calls):
+            settings = fixtures.model_settings(port)
+            self.app.store.save(settings)
+            run = self.app.start(paths, authored_requirements=plan["requirement_manifest"])["run_id"]
+            partial = fixtures.wait_for(self.app, run)
+            self.assertEqual("partial", partial["status"], partial["issues"])
+            branch = json.dumps([plan["scope"]["company"], "East"], ensure_ascii=False)
+            before = self.app.ledger.states(run, branch)
+            self.assertEqual(4, before["Summary!B2"]["attempts"])
+            self.assertEqual("verified", before["Summary!B1"]["state"])
+            directory = self.app._run_path(run)
+            commitment = (directory / "input-commitment.json").read_bytes()
+            budget = SharedBudget(directory / "model-budget.sqlite").snapshot()
+            call_count = len(calls)
+            updated = copy.deepcopy(settings)
+            updated["profiles"][0]["model"] = "different-model-after-exhaustion"
+            self.assertTrue(self.app.reconfigure(run, updated)["resumed"])
+            resumed = fixtures.wait_for(self.app, run)
+        self.assertEqual("partial", resumed["status"], resumed["issues"])
+        after = self.app.ledger.states(run, branch)
+        self.assertEqual(before["Summary!B1"]["receipt"], after["Summary!B1"]["receipt"])
+        self.assertEqual(before["Summary!B1"]["attempts"], after["Summary!B1"]["attempts"])
+        self.assertEqual(4, after["Summary!B2"]["attempts"])
+        self.assertEqual(call_count, len(calls), "A model switch cannot buy extra exhausted repair attempts")
+        self.assertEqual(budget, SharedBudget(directory / "model-budget.sqlite").snapshot())
+        self.assertEqual(commitment, (directory / "input-commitment.json").read_bytes())
+
+    def test_resumable_statuses_allow_routing_only_and_never_steal_another_run(self):
+        paths = create_demo(self.root / "status-switch")
+        settings = fixtures.model_settings(12345)
+        self.app.store.save(settings)
+        with patch.object(self.app, "_launch") as launch:
+            run = self.app.start(paths)["run_id"]
+            updated = copy.deepcopy(settings)
+            updated["profiles"][0]["model"] = "replacement-model"
+            for status in ("waiting", "cancelled", "interrupted", "failed", "partial"):
+                self.app._update(run, status=status)
+                self.assertTrue(self.app.reconfigure(run, updated)["resumed"])
+            self.assertEqual(6, launch.call_count)
+            before = self.app.record(run)
+            changed_budget = copy.deepcopy(updated)
+            changed_budget["max_tool_calls"] += 1
+            with self.assertRaisesRegex(ValueError, "budget|limits"):
+                self.app.reconfigure(run, changed_budget)
+            self.assertEqual(before, self.app.record(run))
+            self.app.active["other-run"] = (threading.Event(), None)
+            try:
+                with self.assertRaisesRegex(ValueError, "other active audit"):
+                    self.app.reconfigure(run, updated)
+                self.assertEqual(before, self.app.record(run))
+            finally:
+                self.app.active.clear()
+            self.app.supervisor_failures[run] = "Failed durable final checkpoint requires restart."
+            with self.assertRaisesRegex(ValueError, "final checkpoint"):
+                self.app.reconfigure(run, updated)
+            self.app.supervisor_failures.clear()
+            self.app._update(run, status="verified")
+            with self.assertRaisesRegex(ValueError, "running or resumable"):
+                self.app.reconfigure(run, updated)
+
+    def test_retained_configuration_read_uses_captured_limits_without_credentials_or_mutation(self):
+        paths = create_demo(self.root / "read-retained")
+        settings = fixtures.model_settings(12345, max_workers=3, run_timeout_seconds=991, planning_page_bytes=4096)
+        self.app.store.save(settings)
+        with patch.object(self.app, "_launch"):
+            run = self.app.start(paths)["run_id"]
+        self.app._update(run, status="waiting")
+        # A legacy/malformed on-disk input-only key must never be returned by
+        # this endpoint. Production SettingsStore already omits it on save.
+        captured = copy.deepcopy(self.app.record(run)["settings"])
+        captured["profiles"][0]["api_key"] = "synthetic-private-key"
+        self.app._update(run, settings=captured)
+        before = (self.app._run_path(run) / "run.json").read_bytes()
+        with patch.object(self.app.store, "get", side_effect=AssertionError("Current defaults read")), \
+             patch.object(self.app.store.credentials, "get", side_effect=AssertionError("Secret store accessed")), \
+             patch("getittaxed.hardware.select_execution_workers", side_effect=AssertionError("Hardware remeasured")):
+            response = self.app.dispatch("audit.configuration", {"run_id": run})
+        self.assertEqual(run, response["run_id"])
+        self.assertEqual("waiting", response["status"])
+        self.assertFalse(response["invocation_active"])
+        safe = copy.deepcopy(captured)
+        safe["profiles"][0].pop("api_key")
+        self.assertEqual(safe, response["settings"])
+        self.assertNotIn("synthetic-private-key", json.dumps(response))
+        self.assertEqual(before, (self.app._run_path(run) / "run.json").read_bytes())
+        self.app.supervisor_failures[run] = "A durable checkpoint requires recovery."
+        failed = self.app.dispatch("audit.configuration", {"run_id": run})
+        self.assertEqual("interrupted", failed["status"])
+        self.assertEqual("A durable checkpoint requires recovery.", failed["checkpoint_error"])
+
+    def test_retained_routing_preserves_future_resource_preferences_through_interrupted_commit(self):
+        from getittaxed.shared_budget import SharedBudget
+
+        class SimulatedProcessCrash(BaseException):
+            pass
+
+        paths = create_demo(self.root / "future-settings")
+        original = fixtures.model_settings(12345, max_workers=2, run_timeout_seconds=701,
+                                          planning_page_bytes=4096, max_tool_calls=37)
+        self.app.store.save(original)
+        with patch.object(self.app, "_launch"):
+            run = self.app.start(paths)["run_id"]
+        self.app._update(run, status="waiting", elapsed_seconds=123)
+        captured = self.app.record(run)["settings"]
+        directory = self.app._run_path(run)
+        budget = SharedBudget(directory / "model-budget.sqlite", captured["max_tool_calls"], captured["max_tokens_per_run"])
+        budget.reserve("already spent request", 40)
+        spent = budget.snapshot()
+        future = copy.deepcopy(captured)
+        future.update(max_workers=5, run_timeout_seconds=913, planning_page_bytes=6144,
+                      max_tool_calls=71, max_tokens_per_run=captured["max_tokens_per_run"] + 100)
+        future["updates"]["auto_check"] = True
+        future = self.app.store.save(future)
+        requested = copy.deepcopy(captured)
+        requested["profiles"][0]["model"] = "explicit-retained-model"
+        with patch.object(self.app, "_launch"):
+            result = self.app.reconfigure(run, requested)
+        resource_fields = ("max_workers", "run_timeout_seconds", "planning_page_bytes", "max_tool_calls", "max_tokens_per_run", "updates")
+        for field in resource_fields:
+            self.assertEqual(future[field], result["settings"][field], field)
+            self.assertEqual(future[field], self.app.store.get()[field], field)
+            self.assertEqual(captured[field], self.app.record(run)["settings"][field], field)
+        self.assertEqual("explicit-retained-model", self.app.store.get()["profiles"][0]["model"])
+        self.assertEqual(captured, validate_history(self.app.record(run)))
+        self.assertEqual(spent, budget.snapshot())
+        self.assertEqual(123, self.app.record(run)["elapsed_seconds"])
+
+        requested = copy.deepcopy(self.app.record(run)["settings"])
+        requested["profiles"][0]["model"] = "model-after-interrupted-switch"
+        original_save = self.app.store.save
+
+        def crash_after_settings_write(value, *, validate_only=False):
+            saved = original_save(value, validate_only=validate_only)
+            if not validate_only:
+                raise SimulatedProcessCrash("Power loss after global routing write")
+            return saved
+
+        with patch.object(self.app.store, "save", side_effect=crash_after_settings_write):
+            with self.assertRaises(SimulatedProcessCrash):
+                self.app.reconfigure(run, requested)
+        self.assertEqual("prepared", json.loads((directory / "configuration-switch.json").read_text())["state"])
+        self.assertEqual("explicit-retained-model", self.app.record(run)["settings"]["profiles"][0]["model"])
+        for field in resource_fields:
+            self.assertEqual(future[field], self.app.store.get()[field], field)
+        self.app.shutdown()
+        recovered = Application(self.root / "application")
+        self.addCleanup(recovered.shutdown)
+        self.assertTrue(recovered.record(run)["configuration_update_pending"])
+        with self.assertRaisesRegex(ValueError, "interrupted model switch"):
+            recovered.resume(run)
+        with patch.object(recovered, "_launch"):
+            self.assertTrue(recovered.reconfigure(run, requested)["resumed"])
+        self.assertEqual(2, len(recovered.record(run)["configuration_revisions"]))
+        self.assertEqual(captured, validate_history(recovered.record(run)))
+        self.assertEqual(spent, budget.snapshot())
+        self.assertEqual(123, recovered.record(run)["elapsed_seconds"])
+        for field in resource_fields:
+            self.assertEqual(future[field], recovered.store.get()[field], field)
+            self.assertEqual(captured[field], recovered.record(run)["settings"][field], field)
+        self.assertEqual("committed", json.loads((directory / "configuration-switch.json").read_text())["state"])
+
     def test_switch_cannot_reset_resource_or_repair_budget(self):
         paths = create_demo(self.root / "limits")
         plan = json.loads(Path(paths.pop("plan_path")).read_text())

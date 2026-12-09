@@ -43,6 +43,8 @@ def clean_environment():
     for name in ("PYTHONHOME", "PYTHONPATH", "PYTHONSTARTUP", "GETITTAXED_DEVELOPMENT_CREDENTIALS"):
         result.pop(name, None)
     result["PYTHONDONTWRITEBYTECODE"] = "1"
+    result["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1"
+    result["AVALONIA_TELEMETRY_OPTOUT"] = "1"
     return result
 
 

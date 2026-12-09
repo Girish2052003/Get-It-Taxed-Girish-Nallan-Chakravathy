@@ -259,20 +259,29 @@ def measure_phase(folder, cache, files, rows, *, phase, progress=None):
         raise ValueError("A cold extraction measurement requires an empty cache")
     if phase == "warm" and not before["files"]:
         raise ValueError("A warm-cache measurement requires an existing cache")
-    began, cpu_began = time.monotonic(), time.process_time()
+    began, cpu_began = time.perf_counter_ns(), time.process_time()
 
     def event(value):
         if progress and (value["completed"] % 1000 == 0 or value["completed"] == files):
             progress({"phase": phase, "physical_files": value["completed"], "status": value["status"]})
 
     inventory = sources.index_sources(folder, cache, emit=event)
-    elapsed, cpu = time.monotonic() - began, time.process_time() - cpu_began
+    elapsed_ns, cpu = time.perf_counter_ns() - began, time.process_time() - cpu_began
+    if elapsed_ns < 0:
+        raise RuntimeError("The performance clock moved backwards during measurement")
+    elapsed = elapsed_ns / 1_000_000_000
+    clock = time.get_clock_info("perf_counter")
     peak = _peak_rss()
     proof = _verify(inventory, folder, files, rows)
     after = footprint(cache)
     return {"phase": phase, "cache_before": before, "cache_after": after,
-            "index_seconds": round(elapsed, 6), "index_cpu_seconds": round(cpu, 6),
-            "index_files_per_second": round(files / elapsed, 3), "process_peak_rss_bytes": peak,
+            "index_seconds": round(elapsed, 6), "index_elapsed_nanoseconds": elapsed_ns,
+            "index_cpu_seconds": round(cpu, 6),
+            "index_files_per_second": round(files / elapsed, 3) if elapsed_ns else None,
+            "index_timing_status": "measured" if elapsed_ns else "below_clock_resolution",
+            "index_clock": {"name": "perf_counter_ns", "implementation": clock.implementation,
+                            "resolution_seconds": clock.resolution, "monotonic": clock.monotonic},
+            "process_peak_rss_bytes": peak,
             "source_inventory_sha256": inventory["sha256"], "index_version": inventory["index_version"],
             "row_store_files": len({table["data_path"] for table in inventory["tables"]}),
             "extraction_errors": len(inventory["errors"]), **proof, "passed": True}

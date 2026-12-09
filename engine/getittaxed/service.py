@@ -24,10 +24,10 @@ from pathlib import Path
 
 from . import __version__
 from .config import SettingsStore, atomic_json, redact
-from .contracts import PlanError, empty_table_result, fingerprint, validate_plan, query_is_tabular, query_output_width
+from .contracts import PlanError, empty_table_result, fingerprint, validate_plan, query_is_tabular, query_output_offsets
 from .workers import execute_task, verify_task
 from .ledger import Ledger
-from .planning import PlanningPaused, TemplatePlanner, all_cells, attach_formula_dependencies, structural_plan_check
+from .planning import PlanningContractIncompatible, PlanningPaused, TemplatePlanner, all_cells, attach_formula_dependencies, structural_plan_check
 from .providers import ProviderGateway, ProviderUnavailable
 from .shared_budget import SharedBudget
 from .scheduler import run_tasks
@@ -262,6 +262,13 @@ def final_accountability(plan, template, outcome, *, provisional_task=None):
     def tabular(task_id):
         return query_is_tabular(results[task_id].get("effective_task", tasks[task_id])["operation"])
 
+    def table_contains(task_id, key):
+        effective = effective_tasks[task_id]
+        ac, ar, _, _ = range_boundaries(effective["target"])
+        wc, wr, _, _ = range_boundaries(key[1])
+        return (key[0] == effective["sheet"] and wr >= ar
+                and wc - ac in query_output_offsets(effective["operation"]))
+
     for task_id, result in results.items():
         task = tasks[task_id]
         kind = effective_kind(task_id)
@@ -282,10 +289,7 @@ def final_accountability(plan, template, outcome, *, provisional_task=None):
             if classification is None and (not tabular(task_id) or key in originals):
                 reject(task_id, "output_ownership", f"No explicit owner authorizes {key[0]}!{key[1]}.")
             if tabular(task_id):
-                effective = result.get("effective_task", task)
-                ac, ar, _, _ = range_boundaries(task["target"])
-                wc, wr, _, _ = range_boundaries(write["cell"])
-                if write["sheet"] != task["sheet"] or wr < ar or not ac <= wc < ac + query_output_width(effective["operation"]):
+                if not table_contains(task_id, key):
                     reject(task_id, "output_ownership", "A table write lies outside its declared columns and data origin.")
             if originals.get(key, {}).get("formula") and write["kind"] != "formula":
                 reject(task_id, "formula_integrity", f"An output would replace the formula at {key[0]}!{key[1]}.")
@@ -299,6 +303,9 @@ def final_accountability(plan, template, outcome, *, provisional_task=None):
         if task_id not in results or task_id in bad or not tabular(task_id) or key in owners:
             continue
         if cell["kind"] != "output" or originals.get(key, {}).get("formula"):
+            continue
+        if not table_contains(task_id, key):
+            reject(task_id, "output_ownership", "A stale-output classification lies outside the table's declared columns and data origin.")
             continue
         result = results[task_id]
         if not result.get("writes") and not empty_table_result(result):
@@ -358,8 +365,8 @@ def final_accountability(plan, template, outcome, *, provisional_task=None):
                     reject(identity, "template_validation",
                            "A preserved template selection requires resolution before its audit results can be accepted: " + issue["reason"], **details)
         remove_bad()
-    effective_tasks = [results.get(task["id"], {}).get("effective_task", task) for task in plan["tasks"]]
-    input_policy = build_cell_input_policy({**plan, "tasks": effective_tasks}, template)
+    formula_tasks = [results.get(task["id"], {}).get("effective_task", task) for task in plan["tasks"]]
+    input_policy = build_cell_input_policy({**plan, "tasks": formula_tasks}, template)
     for issue in final_formula_issues(template["path"], results, plan["tasks"], cell_policy=input_policy):
         reject(issue["task_id"], issue["category"], issue["reason"],
                **{k: issue[k] for k in ("sheet", "cell") if k in issue})
@@ -390,7 +397,16 @@ def final_accountability(plan, template, outcome, *, provisional_task=None):
             entry["status"] = "preserved" if kind == "static" else "intentionally_blank"
         else:
             entry["status"] = "unresolved"
-            if originals.get(key, {}).get("formula"):
+            owner = effective_tasks.get(cell.get("task_id"))
+            outside_table = (owner and query_is_tabular(owner["operation"])
+                             and not table_contains(cell["task_id"], key)
+                             and key not in required_targets)
+            if outside_table:
+                # An incorrect classification cannot authorize changing a spacer
+                # or a neighboring table's cell. Keep the unresolved claim in
+                # the ledger while preserving the original cell contents.
+                entry["reason"] = "This cell is outside its assigned table's declared output columns; its original contents were preserved."
+            elif originals.get(key, {}).get("formula"):
                 # Preserve the user's formula, but never display its historical
                 # cached number as the value of an unresolved current audit.
                 writes.append({"sheet": key[0], "cell": key[1], "kind": "formula", "value": originals[key]["formula"]})
@@ -399,7 +415,8 @@ def final_accountability(plan, template, outcome, *, provisional_task=None):
                 # current output must never display those figures as evidence.
                 writes.append({"sheet": key[0], "cell": key[1], "kind": "value", "value": None})
             issue = issue_by_task.get(cell.get("task_id"))
-            entry["reason"] = issue["reason"] if issue else cell.get("reason", "Requested cell has no verified result.")
+            if not outside_table:
+                entry["reason"] = issue["reason"] if issue else cell.get("reason", "Requested cell has no verified result.")
             if cell.get("task_id") in failure_evidence_refs:
                 index, failure = failure_evidence_refs[cell["task_id"]]
                 entry["evidence_ref"] = f"tasks.issues[{index}].evidence"
@@ -724,16 +741,19 @@ class Application:
         return {"run_id": run_id}
 
     def reconfigure(self, run_id, requested):
-        """Pause at the supervised boundary, persist routing history and resume."""
-        from .runtime_configuration import make_revision, require_same_limits, validate_history
+        """Preserve a running or paused run while revising routing and resuming."""
+        from .runtime_configuration import ROUTING_FIELDS, make_revision, require_same_limits, validate_history
         with self.lock:
+            if run_id in self.supervisor_failures:
+                raise ValueError(self.supervisor_failures[run_id])
             if self.reconfiguring or self.local_models.is_busy:
                 raise ValueError("Wait for the current model operation to finish.")
             record = self.record(run_id)
-            if run_id not in self.active and not record.get("configuration_update_pending"):
-                raise ValueError("Select the currently running audit to apply new models.")
+            resumable = record.get("status") in {"waiting", "cancelled", "interrupted", "failed", "partial"}
+            if run_id not in self.active and not record.get("configuration_update_pending") and not resumable:
+                raise ValueError("Select a running or resumable retained audit to apply new models.")
             if self.active and run_id not in self.active:
-                raise ValueError("Finish the other active audit before resolving this interrupted switch.")
+                raise ValueError("Finish the other active audit before changing this retained audit's models.")
             validate_history(record)
             requested = copy.deepcopy(requested)
             if (record["settings"].get("worker_selection", "manual") == "automatic"
@@ -748,6 +768,17 @@ class Application:
             gateway = ProviderGateway(candidate, self.store.credentials)
             for role in ("planner", "verifier", "repair"):
                 gateway.role_profile(role)
+            # A paused run may predate separately saved preferences for future
+            # audits. Applying its models must not copy its old resource limits
+            # back over those preferences. Keep one credential/settings write;
+            # only routing is shared with the retained run's revision.
+            future_requested = self.store.get()
+            for field in ROUTING_FIELDS:
+                if field in requested:
+                    future_requested[field] = copy.deepcopy(requested[field])
+                else:
+                    future_requested.pop(field, None)
+            self.store.save(future_requested, validate_only=True)
             self.reconfiguring = run_id
             running = self.active.get(run_id)
             thread = running[1] if running else None
@@ -763,7 +794,7 @@ class Application:
             with self.lock:
                 record = self.record(run_id)
                 if record["status"] == "verified":
-                    saved = self.store.save(requested)
+                    saved = self.store.save(future_requested)
                     return {"run_id": run_id, "resumed": False, "settings": saved,
                             "message": "The audit finished before the switch; new models are saved for the next audit."}
                 journal = self._run_path(run_id) / "configuration-switch.json"
@@ -771,9 +802,17 @@ class Application:
                                       "before_sha256": fingerprint(record["settings"]), "prepared_at": now()})
                 prepared = True
                 self._update(run_id, configuration_update_pending=True)
-                saved = self.store.save(requested)
-                revision = make_revision(record, saved, now())
-                self._update(run_id, settings=saved,
+                saved = self.store.save(future_requested)
+                run_settings = copy.deepcopy(candidate)
+                for field in ROUTING_FIELDS:
+                    if field in saved:
+                        run_settings[field] = copy.deepcopy(saved[field])
+                    else:
+                        run_settings.pop(field, None)
+                if "credential_storage" in saved:
+                    run_settings["credential_storage"] = copy.deepcopy(saved["credential_storage"])
+                revision = make_revision(record, run_settings, now())
+                self._update(run_id, settings=run_settings,
                              initial_execution_settings=record.get("initial_execution_settings", record["settings"]),
                              configuration_revisions=[*record.get("configuration_revisions", []), revision],
                              progress={"message": "Model settings changed; resuming saved work and remaining budgets."})
@@ -1067,8 +1106,11 @@ class Application:
                 self._update(run_id, learning=learning_result)
             self.emit({"event": "run.completed", "run_id": run_id, "data": self.record(run_id)})
         except ProviderUnavailable as exc:
+            issue = {"category": "planning_waiting", "reason": str(exc)}
+            if isinstance(exc, PlanningContractIncompatible):
+                issue.update(category=exc.category, **exc.details)
             self._update(run_id, status="cancelled" if cancel.is_set() else "waiting",
-                         issues=[{"category": "planning_waiting", "reason": str(exc)}],
+                         issues=[issue],
                          progress={"message": "Planning is paused. Completed checkpoints are retained. " + str(exc)})
             self.emit({"event": "run.completed", "run_id": run_id, "data": self.record(run_id)})
         except Exception as exc:
@@ -1246,6 +1288,20 @@ class Application:
             return self.resume(params["run_id"])
         if method == "audit.reconfigure":
             return self.reconfigure(params["run_id"], params["settings"])
+        if method == "audit.configuration":
+            with self.lock:
+                record = self.record(params["run_id"])
+                invocation_active = params["run_id"] in self.active
+                checkpoint_error = self.supervisor_failures.get(params["run_id"])
+            # Captured settings, not today's defaults or a fresh hardware
+            # recommendation. Credentials remain input-only; no secure-store
+            # secret is accessed or an unlock prompt triggered by this read.
+            captured = copy.deepcopy(record["settings"])
+            for profile in captured.get("profiles", []):
+                profile.pop("api_key", None)
+            return {"run_id": record["run_id"], "status": "interrupted" if checkpoint_error else record["status"],
+                    "invocation_active": invocation_active, "configuration_update_pending": bool(record.get("configuration_update_pending")),
+                    "settings": captured, **({"checkpoint_error": checkpoint_error} if checkpoint_error else {})}
         if method in {"audit.status", "run.details"}:
             with self.lock:
                 record = self.record(params["run_id"])

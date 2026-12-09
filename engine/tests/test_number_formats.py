@@ -200,6 +200,21 @@ class NumberFormatTests(unittest.TestCase):
         book.save(self.template)
         self.assertTrue(workbooks.number_format_issues(snapshot, [self.write()]))
 
+    def test_missing_old_snapshot_is_explicit_only_when_a_write_needs_formats(self):
+        book = self.workbook({"B2": "0.00%"})
+        book.close()
+        snapshot = workbooks.inspect_template(self.template)
+        snapshot["metadata"].pop("number_formats")
+        for cell in snapshot["sheets"][0]["cells"]:
+            for key in list(cell):
+                if key.startswith("number_format"):
+                    cell.pop(key)
+        self.template.unlink()
+        self.assertEqual([], workbooks.number_format_issues(snapshot, []))
+        issues = workbooks.number_format_issues(snapshot, [self.write()])
+        self.assertEqual(1, len(issues))
+        self.assertEqual("number_format_unsupported", issues[0]["category"])
+
     def test_table_projection_and_independent_rebuild_carry_units_and_reject_relabelling(self):
         task = {"sheet": "Current", "target": "B2", "kind": "table"}
         op = {"columns": [{"heading": "Ratio", "field": "Ratio"},

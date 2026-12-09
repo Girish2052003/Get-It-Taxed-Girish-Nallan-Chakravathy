@@ -55,6 +55,10 @@ LOOKUP_CASES = (
     ('=SEARCH("a~?","xxa?yy")', Decimal(3)),
     ('=SEARCH("[a]","xx[a]yy")', Decimal(3)),
 )
+PERCENTAGE_FORMAT_CASES = (
+    ('=30/100', Decimal('0.30'), '0.00%', '30.00%'),
+    ('=30/100*100', Decimal('30'), 'General', '3000.00%'),
+)
 
 
 def variables():
@@ -121,7 +125,8 @@ class WildcardFormulaTests(unittest.TestCase):
         executable = Path(os.environ['GETITTAXED_NATIVE_CALC_ORACLE']).resolve()
         self.assertTrue(executable.is_file(), 'The selected native oracle is not an executable file')
         version = subprocess.run([str(executable), '--version'], capture_output=True, text=True, timeout=15, check=True).stdout.strip()
-        cases = CRITERIA_CASES + LOOKUP_CASES
+        ordinary = CRITERIA_CASES + LOOKUP_CASES
+        cases = ordinary + tuple((expression, expected) for expression, expected, _, _ in PERCENTAGE_FORMAT_CASES)
         with tempfile.TemporaryDirectory(prefix='getittaxed-native-formula-') as temporary:
             root = Path(temporary)
             output = root / 'calculated'
@@ -146,6 +151,12 @@ class WildcardFormulaTests(unittest.TestCase):
                 for future_function in ('XLOOKUP', 'MINIFS', 'MAXIFS', 'IFNA'):
                     native_expression = native_expression.replace(future_function + '(', '_xlfn.' + future_function + '(')
                 answers.cell(row, 1, native_expression)
+            for row, (_, _, number_format, _) in enumerate(PERCENTAGE_FORMAT_CASES, len(ordinary) + 1):
+                answers.cell(row, 1).number_format = number_format
+                # The second value is deliberately in points: this independent
+                # display oracle demonstrates why applying % scaling to30 would
+                # show3000%, and why the publication unit guard must reject it.
+                answers.cell(row, 2, '=TEXT(A' + str(row) + ',"0.00%")')
             workbook.calculation = CalcProperties(calcMode='auto', fullCalcOnLoad=True, forceFullCalc=True)
             source = root / 'generated-criteria.xlsx'
             workbook.save(source)
@@ -168,7 +179,7 @@ class WildcardFormulaTests(unittest.TestCase):
             result_path = output / source.name
             self.assertTrue(result_path.is_file(), stdout + stderr)
             results = load_workbook(result_path, data_only=True)['Answers']
-            receipt = {'engine': version, 'scope': 'generated macro-free text criteria and lookup examples',
+            receipt = {'engine': version, 'scope': 'generated macro-free criteria, lookups and percentage formats',
                        'input_sha256': hashlib.sha256(source.read_bytes()).hexdigest(),
                        'output_sha256': hashlib.sha256(result_path.read_bytes()).hexdigest(), 'cases': []}
             for row, (expression, expected) in enumerate(cases, 1):
@@ -184,8 +195,18 @@ class WildcardFormulaTests(unittest.TestCase):
                     self.assertEqual(expected, actual)
                 receipt['cases'].append({'expression': expression, 'expected': str(expected),
                                          'actual': str(actual), 'matched': expected == actual})
+            receipt['percentage_formats'] = []
+            for row, (expression, _, expected_format, expected_display) in enumerate(PERCENTAGE_FORMAT_CASES, len(ordinary) + 1):
+                actual_format, actual_display = results.cell(row, 1).number_format, results.cell(row, 2).value
+                matched = expected_format == actual_format and expected_display == actual_display
+                with self.subTest(native_percentage=expression):
+                    self.assertEqual(expected_format, actual_format)
+                    self.assertEqual(expected_display, actual_display)
+                receipt['percentage_formats'].append({'expression': expression, 'expected_number_format': expected_format,
+                    'actual_number_format': actual_format, 'expected_text_under_percentage_format': expected_display,
+                    'actual_text_under_percentage_format': actual_display, 'matched': matched})
             self.check_answers(cases)
-            receipt['passed'] = all(case['matched'] for case in receipt['cases'])
+            receipt['passed'] = all(case['matched'] for case in [*receipt['cases'], *receipt['percentage_formats']])
             receipt['native_comparisons'] = len(receipt['cases'])
             receipt_path = os.environ.get('GETITTAXED_NATIVE_CALC_RECEIPT')
             if receipt_path:

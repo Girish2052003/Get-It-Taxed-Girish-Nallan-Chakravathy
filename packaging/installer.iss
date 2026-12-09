@@ -115,6 +115,18 @@ const
   UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{27643427-A3F1-4DA6-9D66-30211152B70C}_is1';
   InvalidFileAttributes = $FFFFFFFF;
   ReparsePointAttribute = $400;
+  LegacyIndexMessage = 'Retained legacy audit indexes require the 64-bit historical source reader. Keep or restore an x64 or ARM64 Get It Taxed application. This x86 choice has not changed your application or audit data.';
+  LegacyIndexScanMessage = 'The installer could not check compatibility of your retained audit history. Keep the recommended 64-bit application, or close Get It Taxed and retry. Your application and audit data have not been changed.';
+
+type
+  TLegacyFindData = record
+    Attributes: Cardinal;
+    CreationTime, AccessTime, WriteTime: TFileTime;
+    SizeHigh, SizeLow, Reserved0, Reserved1: Cardinal;
+    FileName: array[0..259] of Char;
+    AlternateName: array[0..13] of Char;
+    ReservedTail: array[0..15] of Byte;
+  end;
 
 var
   RequestedArchitecture: String;
@@ -128,6 +140,15 @@ var
 
 function GetFileAttributesW(FileName: String): Cardinal;
   external 'GetFileAttributesW@kernel32.dll stdcall';
+
+function LegacyFindFirst(FileName: String; var Found: TLegacyFindData): UINT_PTR;
+  external 'FindFirstFileW@kernel32.dll stdcall';
+function LegacyFindNext(Handle: UINT_PTR; var Found: TLegacyFindData): Boolean;
+  external 'FindNextFileW@kernel32.dll stdcall';
+function LegacyFindClose(Handle: UINT_PTR): Boolean;
+  external 'FindClose@kernel32.dll stdcall';
+function LegacyScanTicks: Cardinal;
+  external 'GetTickCount@kernel32.dll stdcall';
 
 function NativeArchitecture: String;
 begin
@@ -242,7 +263,7 @@ begin
 #if Int(IncludeX86)
   if NativeArchitecture = 'x64' then
   begin
-    CompatibilityChoiceIndex := ArchitecturePage.Add('Windows x86 application (32-bit; smaller address space)');
+    CompatibilityChoiceIndex := ArchitecturePage.Add('Windows x86 application (32-bit; previous audit history may require 64-bit)');
     CompatibilityArchitecture := 'x86';
   end;
 #endif
@@ -364,6 +385,90 @@ begin
   end;
 end;
 
+function LegacyScanExpired(Started: Cardinal): Boolean;
+var
+  Elapsed: Int64;
+begin
+  // Use only a 32-bit Windows API result for the short scan budget. The tick
+  // count wraps; widen before subtracting and correct the elapsed value.
+  Elapsed := Int64(LegacyScanTicks) - Int64(Started);
+  if Elapsed < 0 then Elapsed := Elapsed + 4294967296;
+  Result := Elapsed > 20000;
+end;
+
+function LegacyIndexProblem(Directory: String; Started: Cardinal; Depth: Integer): String;
+var
+  Found: TLegacyFindData;
+  Handle: UINT_PTR;
+  Name, Child: String;
+  Attributes: Cardinal;
+  Error, Index: Integer;
+begin
+  Result := '';
+  if (Depth > 128) or LegacyScanExpired(Started) then
+  begin
+    Result := LegacyIndexScanMessage;
+    Exit;
+  end;
+  Attributes := GetFileAttributesW(Directory);
+  Error := DLLGetLastError;
+  if Attributes = InvalidFileAttributes then
+  begin
+    if (Depth <> 0) or ((Error <> 2) and (Error <> 3)) then
+      Result := LegacyIndexScanMessage;
+    Exit;
+  end;
+  if ((Attributes and ReparsePointAttribute) <> 0) or
+    ((Attributes and FILE_ATTRIBUTE_DIRECTORY) = 0) then
+  begin
+    Result := LegacyIndexScanMessage;
+    Exit;
+  end;
+  Handle := LegacyFindFirst(AddBackslash(Directory) + '*', Found);
+  Error := DLLGetLastError;
+  if Handle = UINT_PTR(-1) then
+  begin
+    if Error <> 2 then Result := LegacyIndexScanMessage;
+    Exit;
+  end;
+  try
+    repeat
+      if LegacyScanExpired(Started) then
+      begin
+        Result := LegacyIndexScanMessage;
+        Exit;
+      end;
+      Name := '';
+      for Index := 0 to 259 do
+      begin
+        if Found.FileName[Index] = #0 then Break;
+        Name := Name + Found.FileName[Index];
+      end;
+      if (Name <> '.') and (Name <> '..') then
+      begin
+        if (Found.Attributes and ReparsePointAttribute) <> 0 then
+          Result := LegacyIndexScanMessage
+        else if (Found.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then
+        begin
+          Child := AddBackslash(Directory) + Name;
+          Result := LegacyIndexProblem(Child, Started, Depth + 1);
+        end
+        else if CompareText(ExtractFileExt(Name), '.duckdb') = 0 then
+          Result := LegacyIndexMessage;
+        if Result <> '' then Exit;
+      end;
+      if not LegacyFindNext(Handle, Found) then
+      begin
+        Error := DLLGetLastError;
+        if Error <> 18 then Result := LegacyIndexScanMessage;
+        Exit;
+      end;
+    until False;
+  finally
+    LegacyFindClose(Handle);
+  end;
+end;
+
 function IsOwnedInstallation(Directory: String): Boolean;
 var
   Marker, RecordedRoot, RegisteredRoot: String;
@@ -433,6 +538,21 @@ begin
     if LoadStringFromFile(AddBackslash(Directory) + 'app\engine\getittaxed\release-platform.txt', Value) then
       PreviousArchitecture := Trim(Value)
     else PreviousArchitecture := 'win-x64';  // Releases before architecture markers contained only x64.
+  end;
+  // x86 has no DuckDB wheel. Preserve the existing reader and all commitments
+  // instead of replacing it with an application that cannot reopen old runs.
+  // This includes data retained after uninstall; an empty fresh setup is fine.
+  if PayloadArchitecture = 'x86' then
+  begin
+    if HasReparseAncestor(DataDirectory) then
+      Result := LegacyIndexScanMessage
+    else Result := LegacyIndexProblem(RemoveBackslashUnlessRoot(DataDirectory), LegacyScanTicks, 0);
+    if Result <> '' then
+    begin
+      Log('GetItTaxed x86 history preflight: ' + Result);
+      Exit;
+    end;
+    Log('GetItTaxed x86 history preflight: no retained legacy DuckDB index was found.');
   end;
   Log('GetItTaxed selected payload: win-' + PayloadArchitecture + '; native Windows: ' + NativeArchitecture);
 end;

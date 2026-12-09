@@ -91,12 +91,8 @@ jobs:
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ steps.target.outputs.version }}
         run: |
-          $version = $env:VERSION
-          gh release download "v$version" --pattern online-update-validation.json --dir existing
-          if ($LASTEXITCODE -ne 0) {
-            gh release upload "v$version" tested/online-update-validation.json
-            if ($LASTEXITCODE -ne 0) { throw 'Could not publish online delivery evidence.' }
-          }
+          python scripts/publish_release_evidence.py tested/online-update-validation.json $env:VERSION --repository $env:GH_REPO
+          if ($LASTEXITCODE -ne 0) { throw 'Could not verify or refresh online delivery evidence.' }
   previous-platform-delivery:
     name: Previous native client delivery (${{ matrix.case }})
     needs: delivery
@@ -139,9 +135,7 @@ jobs:
           CASE: ${{ matrix.case }}
         run: |
           evidence="previous-online-$CASE.json"
-          if ! gh release download "v$VERSION" --pattern "$evidence" --dir existing; then
-            gh release upload "v$VERSION" "tested/$evidence"
-          fi
+          python scripts/publish_release_evidence.py "tested/$evidence" "$VERSION" --repository "$GH_REPO"
   native-delivery:
     name: Published delivery (${{ matrix.architecture }}; ${{ matrix.execution }})
     needs: delivery
@@ -195,11 +189,8 @@ jobs:
           VERSION: ${{ needs.delivery.outputs.version }}
         run: |
           $evidence = 'native-online-${{ matrix.architecture }}.json'
-          gh release download "v$env:VERSION" --pattern $evidence --dir existing
-          if ($LASTEXITCODE -ne 0) {
-            gh release upload "v$env:VERSION" "tested/$evidence"
-            if ($LASTEXITCODE -ne 0) { throw 'Could not publish native distribution evidence.' }
-          }
+          python scripts/publish_release_evidence.py "tested/$evidence" $env:VERSION --repository $env:GH_REPO
+          if ($LASTEXITCODE -ne 0) { throw 'Could not verify or refresh native distribution evidence.' }
   native-posix-delivery:
     name: Published native delivery (${{ matrix.platform }})
     needs: delivery
@@ -255,6 +246,4 @@ jobs:
           VERSION: ${{ needs.delivery.outputs.version }}
         run: |
           evidence='native-online-${{ matrix.platform }}.json'
-          if ! gh release download "v$VERSION" --pattern "$evidence" --dir existing; then
-            gh release upload "v$VERSION" "tested/$evidence"
-          fi
+          python scripts/publish_release_evidence.py "tested/$evidence" "$VERSION" --repository "$GH_REPO"

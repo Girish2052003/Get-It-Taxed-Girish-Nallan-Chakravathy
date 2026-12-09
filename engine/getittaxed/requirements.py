@@ -4,7 +4,9 @@ import re
 from collections import defaultdict
 from decimal import Decimal, InvalidOperation
 
-from .contracts import PlanError, address, fingerprint
+from openpyxl.utils.cell import coordinate_to_tuple
+
+from .contracts import PlanError, address, fingerprint, query_output_offsets
 from .percentages import percentage_literal, percentage_occurrences
 
 METRICS = {"count", "sum", "min", "max", "average", "table", "lookup", "expression", "observation", "output"}
@@ -172,7 +174,8 @@ def _table_contract(entry, evidence):
         )
     checked = []
     for column in columns:
-        if not isinstance(column, dict) or set(column) != {"heading", "role", "refs"}:
+        if (not isinstance(column, dict) or not {"heading", "role", "refs"} <= set(column)
+                or set(column) - {"heading", "role", "refs", "column_offset"}):
             raise PlanError("Each requested table column needs its heading, role and original citations.")
         role, heading = column["role"], column["heading"]
         if (
@@ -186,7 +189,8 @@ def _table_contract(entry, evidence):
         pattern = r"(?<!\w)" + re.escape(heading) + r"(?!\w)"
         if not any(re.search(pattern, ref["text"]) for ref in refs):
             raise PlanError("A requested table heading must be present in its own cited original wording.")
-        checked.append({"heading": heading, "role": role, "refs": refs})
+        checked.append({"heading": heading, "role": role, "refs": refs,
+                        **({"column_offset": column["column_offset"]} if "column_offset" in column else {})})
     roles = [c["role"] for c in checked]
     if roles != ["value"] * len(roles):
         group_count = roles.count("group")
@@ -196,7 +200,52 @@ def _table_contract(entry, evidence):
             and all(role in AGGREGATES for role in roles[group_count:])
         ):
             raise PlanError("Grouped requirements need ordered grouping columns followed by named measures.")
+    _bind_column_positions(entry, checked)
     return {"output_columns": checked}
+
+
+def _bind_column_positions(entry, columns):
+    """Use actual header coordinates, never a heading's ordinal in model prose.
+
+    A complete, uniquely cited header row aligned to the declared table origin
+    gives the physical positions even if the proposal omitted their offsets.
+    Narrative-only and relocated legacy declarations retain their old layout.
+    An explicit new offset always needs its own exact physical header citation.
+    """
+    row, origin = coordinate_to_tuple(entry["target"])
+    anchors = []
+    for column in columns:
+        choices = {coordinate_to_tuple(ref["cell"]) for ref in column["refs"]
+                   if ref["sheet"] == entry["sheet"] and address(ref.get("cell"))
+                   and ref["text"].strip() == column["heading"].strip()
+                   and coordinate_to_tuple(ref["cell"])[0] <= row}
+        anchors.append(choices)
+    unique = [next(iter(choices)) if len(choices) == 1 else None for choices in anchors]
+    inferred = None
+    if (all(position is not None for position in unique) and unique[0][1] == origin
+            and len({position[0] for position in unique}) == 1):
+        inferred = [position[1] - origin for position in unique]
+    offsets = []
+    explicit = False
+    for index, (column, choices) in enumerate(zip(columns, anchors)):
+        if "column_offset" in column:
+            explicit = True
+            offset = column["column_offset"]
+            if type(offset) is not int or not 0 <= offset < 16384 or origin + offset > 16384:
+                raise PlanError("A requested output column offset must identify an Excel column from its table origin.")
+            if {position[1] for position in choices} != {origin + offset}:
+                raise PlanError("A requested output column offset needs an unambiguous exact heading citation at that physical column.")
+        else:
+            offset = inferred[index] if inferred is not None else index
+        offsets.append(offset)
+    query_output_offsets({"type": "table", "columns": columns, "column_offsets": offsets})
+    if origin + offsets[-1] > 16384:
+        raise PlanError("Requested output column positions exceed Excel bounds.")
+    if explicit or offsets != list(range(len(columns))):
+        for column, offset, choices in zip(columns, offsets, anchors):
+            if {position[1] for position in choices} != {origin + offset}:
+                raise PlanError("Every explicitly positioned output column needs its own exact heading citation.")
+            column["column_offset"] = offset
 
 
 def operation_output_columns(kind, operation):
@@ -329,7 +378,13 @@ def task_satisfies_requirement(task, req):
     columns = operation_output_columns(kind, task["operation"])
     if metric == "table":
         required = [(column["role"], column["heading"]) for column in req.get("output_columns", [])]
-        return bool(required) and columns == required
+        try:
+            positions = query_output_offsets(task["operation"])
+        except PlanError:
+            return False
+        return (bool(required) and columns == required
+                and positions == [column.get("column_offset", i)
+                                  for i, column in enumerate(req.get("output_columns", []))])
     if columns:
         return False
     if metric in AGGREGATES:
@@ -353,6 +408,12 @@ def check_mappings(cells, tasks, requirements):
             if not columns or actual != columns:
                 raise PlanError(
                     f"Required output columns at {key[0]}!{key[1]} differ. Expected {columns}, received {actual}."
+                )
+            expected_offsets = [column.get("column_offset", i) for i, column in enumerate(req["output_columns"])]
+            if query_output_offsets(task["operation"]) != expected_offsets:
+                raise PlanError(
+                    f"Required output column positions at {key[0]}!{key[1]} differ. "
+                    f"Expected offsets {expected_offsets}, received {query_output_offsets(task['operation'])}."
                 )
         if (
             entry.get("kind") not in {"output", "observation", "formula", "unresolved"}

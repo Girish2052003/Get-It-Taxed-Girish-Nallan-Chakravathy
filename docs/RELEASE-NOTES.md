@@ -1,63 +1,105 @@
-# Get It Taxed 0.3.0
+# Get It Taxed 0.4.0
 
-Version **0.3.0** retains the original Windows application and update identity, adds native Linux/macOS applications, and preserves separate user data. Public release requires native installation, signed-package and actual previous-version upgrade gates; the attached build and distribution receipts identify their exact results. Previously published release assets remain immutable. The original user stories remain the acceptance authority.
+Version **0.4.0** extends the existing application with measured planning capacity,
+additional grounded financial transformations, report-only historical learning,
+sparse workbook output layouts, sharded source storage and a Windows x86 payload.
+The original user stories remain the acceptance authority. Package identity,
+implementation coverage and actual financial acceptance are separate facts.
 
-## Persistent audit knowledge
+## Model configuration and recovery
 
-- A local, provider-independent knowledge base now stores working, episodic, procedural, corrective and semantic memory.
-- Historical templates, source folders and completed reports can be imported, inspected and explicitly approved. Imported knowledge does not inherit engine verification from another installation.
-- Completed real runs can contribute reusable methods only after checking retained inputs, independent task receipts, publication commitments and saved reports. Demonstrations and model samples are excluded from automatic client learning.
-- Reusable method shapes remove historical amounts, thresholds, periods, paths and source identities. Approved company-specific source mappings retain useful quoted labels and require fresh binding. Current template requirements and current evidence remain authoritative.
-- Settings provides review, correction, invalidation, company/global scope, explicit mappings, enable/disable, export, backup, import and deletion. Deidentified global promotion cannot carry company evidence or private lifecycle notes.
-- Approved company-specific corrections provide bounded method guidance with historical numeric/date/path literals replaced by current-binding placeholders. Global promotion removes that private guidance.
-- Observation-style extraction retains finite layout, sentence/paragraph length, formality/evidence-marker and value-placeholder features, with no copied historical prose or financial values.
-- Actual unsuccessful execution attempts create pending corrective candidates from retained input commitments and append-only attempt events. Approval is required before reuse. Failure does not prove that the method is always wrong; current requirements and evidence still govern.
-- Retrieval ranks exact structure, current schema overlap and compatible general method patterns, so adding an annexure does not discard all prior applicable knowledge.
-- The current run captures its learning context for reproducibility. Changes to memory affect new audits. Optional learning failure cannot revoke financial reports that were already verified within the execution deadline.
+- Automatic planning capacity measures the actual initial planner and independent
+  inventory requests through supported provider token-count endpoints. It uses
+  reported active context/input limits, reserves the selected output allowance,
+  and keeps field-level evidence for the decision. Unknown limits or count APIs
+  remain an explicit fallback; a known impossible fit pauses before planning.
+- An explicit retained-audit action can apply new model profiles to a waiting, cancelled, interrupted, failed or partial audit. It preserves current input commitments, accepted receipts, elapsed time and spent budgets; another active audit or a failed checkpoint supervisor blocks the change. Ordinary idle Settings Save configures future audits and does not unexpectedly resume old work.
+- Users can choose automatic or manual context paging in both desktops. No model,
+  endpoint, company or financial rule becomes an application default. The selected
+  page layout and spent budgets survive resume and model changes.
+- Inventory wire contracts distinguish scalar requirements from table layouts,
+  use valid physical cell references and return bounded, complete validation
+  feedback. Full semantic and evidence validation still applies to every answer.
+- A changed retained planning-contract fingerprint now produces an explicit compatibility pause, preserving its original attempts and proposals. It cannot turn into a fallback financial plan or spend repair attempts. Legacy fingerprints are not silently rewritten.
+- Optional local runtime/model files remain user choices. A larger model or an
+  estimated memory fit is not a guarantee of inference throughput or audit quality.
 
-## Model freedom and operation
+## Current evidence and exact publication
 
-- Optional managed local inference supports native Windows, Linux and macOS runtime download/import, integrity verification, owned process startup/shutdown, model download/import/list/delete and profile creation. ZIP, TAR, TGZ and TAR.ZST imports use confined extraction from the same verified snapshot, preserve required executable helpers and reject unsafe links/files. Model selection remains the user's choice; no model weights or mandatory provider are built into the installer.
-- The local-runtime panel saves a configurable startup timeout of 1–300 seconds, defaulting to 60 seconds. Integrity checks and vendor hardware initialization share that budget, and automatic startup also respects the audit's actual remaining time. Cancellation and owned-process cleanup remain enforced; financial and model-request budgets are unchanged.
-- Model catalogues have a configurable refresh interval, caching and complete-page retrieval. An incomplete refresh retains the last complete catalogue and exposes the error.
-- Capability controls use actual provider metadata, custom metadata mappings or an explicit synthetic probe. Unknown capabilities are not guessed from a model name. A successful JSON probe is not a financial-audit acceptance result.
-- A declarative synchronous JSON/HTTP adapter maps request/response fields for compatible additional protocols without executing model-supplied code.
-- Active model changes pause and resume the same audit. Successful task receipts, original inputs, consumed budgets, elapsed time and repair limits survive. Revision history records the routing change; a crash during credential/settings persistence requires explicit reapplication before ordinary resume.
-- Hardware discovery reports measured CPU availability, physical memory, storage, GPU/VRAM and available acceleration metadata using bounded OS/vendor APIs. Missing or failed observations remain unknown. Worker recommendations account for available container limits; local-model rankings use actual returned model sizes and loaded-model metadata with explicit resource assumptions. GPU presence or an estimated memory fit does not prove runtime compatibility, speed or audit quality.
-- New installations automatically select recommended workers at the start of each new audit; existing manual preferences remain manual. The Settings page refreshes its measurements and permits an explicit manual choice. No recommendation silently selects/downloads a model. The captured worker count remains fixed through resume and active model switches, alongside the original repair, request and time budgets.
-- Structured response alternatives now match the local read/final-response contract, including grammar-based local inference endpoints.
+- Cited structural section headings can supply record fields, including branch or
+  account context, with the exact source cell, original text and covered detail
+  rows retained. An ambiguous intervening section stops inheritance.
+- Structural source evidence is available through lazy, hash-checked planning
+  documents. Complete coverage does not require eagerly loading all source rows
+  into each prompt.
+- Relational group and projection stages support aggregation before joins, safe
+  arithmetic and independent reconstruction. Repeated measures require declared
+  reduction semantics; a join cannot silently multiply its denominator.
+- Explicit percentage literals, fraction units and percentage-point units retain
+  their meaning through predicates, groups, repairs and publication. Numeric
+  thresholds are compared before output rounding. The saved workbook's effective
+  number format is checked; an untyped 30 cannot silently display as 3000 percent.
+- Table columns can be separated by spacers. Exact current header citations
+  determine physical offsets. Production writes, independent reconstruction,
+  dependencies, repair contracts and stale clearing all respect those positions.
+- Bounded Excel wildcard matching expands criteria, exact lookup and search
+  behavior, including escaped wildcards. Unsupported forms and resource limits
+  remain explicit rather than becoming zero or a stale cached answer.
 
-## Native applications, credentials and updates
+## Persistent historical learning
 
-- The implemented payloads are `win-x64`, `win-arm64`, `linux-x64`, `linux-arm64`, `osx-x64` and `osx-arm64`. Windows uses WPF; Linux/macOS use Avalonia with the same private audit engine, settings and execution protocol. Installed application runtimes are bundled; operating-system display, graphics, keyring and system-library prerequisites remain explicit.
-- The Windows universal Setup chooses its native payload automatically. Linux Universal `.deb`/`.tar.gz` and macOS Universal `.pkg` select the matching native seed without asking Anna to identify his processor. These installers are assembled from exact per-architecture portables and have separate native installed-selection gates. Linux uses a writable per-user application beneath `~/.local/opt/get-it-taxed`; macOS installs at `~/Applications/Get It Taxed.app`.
-- API keys use Windows DPAPI, macOS Keychain or persistent Linux Secret Service. Secure-store status distinguishes a missing key, a locked store and an unavailable backend. Explicit Unlock requests the OS-owned prompt; the application does not receive the OS password and never falls back to plaintext or temporary session storage in a release package.
-- Portable audit-memory export/import is separate from credentials and model runtime files. Imports verify their artifacts and require renewed approval; they do not carry another installation's engine-verification trust.
-- One feed contains six independently signed platform envelopes and the separately signed legacy Windows x64 envelope. Updates match the installed payload. POSIX signatures include executable modes as well as exact file population/hashes, and independent bootstraps validate activation and recovery without importing the replaceable engine.
-- Interrupted update downloads can resume only against the same signed commitment and must pass complete final validation. Automatic check/download preferences default off, run only while online and idle, and never authorize activation. Install/restart and rollback remain separate actions.
+The historical master and SOURCE folder are independently optional when importing
+an old completed report. Missing context is recorded explicitly; absent files do
+not acquire fabricated hashes, counts or source mappings. Report-only imports
+produce pending, answer-free formula patterns and finite style features.
 
-## Evidence, calculation and acceptance
+Approval, correction, invalidation, company separation, export/import and deletion
+remain available. Applicable current textual requirements and current sources can
+make an approved pattern eligible even when the new template contains no formulas.
+Eligibility is not acceptance of the method's applicability. Equal-relevance
+calculation methods are not displaced solely by later style approvals. Current
+requirements and current records still determine every financial result.
 
-- Excel coverage expands from 38 to 102 recognized function names in documented supported forms. Named ranges/constants, structured table references and shared-formula dependencies are supported. Existing formula text is preserved while fresh cached values are checked.
-- A second independent requirement inventory receives the original workbook without seeing the first inventory's answer. Grounded requirements are reconciled before planning. Paged source-family coverage cannot silently discard earlier evidence.
-- Native Excel tables no longer hide other populated worksheet regions. Numeric-only residual data remains evidence; conflicting XML row/cell coordinates fail explicitly. UTF-16/BOM text, preamble-aware delimiter detection, streamed JSON arrays, ODS and SpreadsheetML XML are supported.
-- History includes a full-workbook baseline comparison. An independent OOXML reader compares stored cells, values, formula text/caches, relevant structure and formatting, and preserved advanced package parts. Company, branch and period must match; a partial audit cannot be promoted by comparison alone.
-- A measured one-million-file source benchmark and refreshed private source probes accompany the functional tests. Their scope and limitations are stated in release validation.
+No continuous model retraining is introduced. Long-term accuracy improvement must
+be measured through independently checked audits rather than inferred from the
+size of the knowledge base.
 
-## Deployment and acceptance boundaries
+## Source storage and platform maintenance
 
-The release requires the **six-platform native matrix and every universal-installer gate**. Engine/unit results, cross-compilation and headless form tests cannot replace actual installed desktop/private-engine execution, protected-store persistence, native runtime/model checks, the independent Excel oracle and update/recovery receipts on the target OS/architecture. Development failures and their corrections remain visible in [release validation](RELEASE-VALIDATION.md); the release's source-bound receipts establish final deployment results.
+- New evidence caches use bounded SQLite shards instead of one large DuckDB file
+  per distinct workbook. Existing DuckDB records remain readable. Content-addressed
+  publication handles concurrent Windows readers only after independently checking
+  an identical regular-file winner and its complete hash.
+- Read-only BIFF8 XLS constants are extracted with explicit cell and formula-cache
+  boundaries. Aggregate footers require structural evidence and are not excluded
+  solely because a transaction label contains a familiar word.
+- Seven payload identities are implemented: `win-x86`, `win-x64`, `win-arm64`,
+  `linux-x64`, `linux-arm64`, `osx-x64`, `osx-arm64`. Installers and updates select
+  matching payloads. Normal updates retain the installed architecture.
+- Windows x86 execution is measured under WOW64 on x64 Windows. It is not labelled
+  native 32-bit operating-system acceptance. Linux x86, ARM32, RISC-V and native
+  ChromeOS remain outside the implemented deployment targets.
+- Release gates use the actual published Windows 0.1.0/0.2.0 clients and all six
+  published 0.3.0 clients for upgrade, rollback and re-upgrade. Preexisting protected
+  credentials, memory, source data and original task counters must survive.
+- Package signatures continue to authenticate exact bytes. No GitHub immutable
+  release setting or lock on Anna's editable inputs and settings is required.
 
-Native Windows ARM64 requires Windows 11 22H2+ and Windows .NET Framework 4.8.1. Any enabled x64-on-ARM64 choice requires a separately measured compatibility/migration audit; an ARM64 CLR executing its bootstrap does not turn the x64 desktop or interpreter into native ARM64 payloads. macOS packages require version 14 or newer. Linux packages declare measured GLIBC and desktop-library requirements. Native x86, ARM32, RISC-V, ChromeOS and arbitrary other OS/processor combinations are not implemented. Ordinary updates and rollback retain the installed architecture; architecture migration is an installer operation.
+## Release and financial acceptance
 
-All new package/application identities use 0.3.0. Publication requires the six native packaging gates, exact installed-selection cases and authenticated distribution. Actual historical upgrade/rollback/re-upgrade gates use the published Windows x64 0.1.0 and 0.2.0 clients and preserve credentials, settings, task counters and approved memory. Other targets have no previous published native release; current-client package inspection and same-version online delivery are labelled accordingly.
+The exact-source build, installer, upgrade and public-delivery receipts establish
+which packages passed deployment. They cannot establish every financial annexure.
+Read [current validation](RELEASE-VALIDATION.md) and the [requirement register](USER-REQUESTS-0.4.0.md)
+for measured scope, retained failures and remaining limitations.
 
-The append-only [live-inference receipt](validation/local-inference-0.3.0.json) records **nine** real Qwen3-4B/llama.cpp financial evaluations: six partial and three waiting. The ninth paused after its server received SIGKILL during the first inventory request; the cause was not established. Two preceding startup failures are separate operational records, not financial attempts. No attempt achieved complete semantic audit acceptance. The actual private-master attempt extracted 182 workbooks but published zero branch reports. Subsequent contract corrections did not rewrite earlier outcomes or reset spent budgets. No matching accepted H1 baseline was supplied.
+The owner has no accepted matching-period H1 baseline. The older report is useful
+historical material and is never substituted for H1 expected amounts. Unavailable
+physical measurements, tax/payroll records or ambiguous source categories remain
+explicit evidence gaps. Model execution itself must also succeed; the missing
+baseline is not an explanation for all earlier failures.
 
-A separate same-run continuation with a smaller external runtime context kept the server alive but reached the unchanged request timeout without an accepted inventory or report. Original settings, logical attempt and all previous spend were retained; this result is appended separately and does not change the original nine outcomes.
-
-Separately, a real Linux x64 test imported an independently verified CPU subset of the official Ollama runtime and an official test-only Qwen3-0.6B GGUF, exercised model management and one structured JSON response, measured the native server/runner, deleted the model and stopped the owned processes. That earlier receipt identifies its CPU-subset scope. The expanded Windows full-archive gate passed on native x64 and ARM64 in diagnostic workflow `48227673125`: pinned tiny-model import, one actual JSON inference, measured native runner identity, loaded-model recheck before shutdown, retained-handle exit verification and persisted-model deletion. The final integrated release still requires its own six-target results. Runtime and one-request evidence remain separate from financial-audit and GPU-acceleration acceptance.
-
-All six native full-archive model lifecycle diagnostics subsequently passed together at source `c0def7b`, in workflows `48231548874` and `48231548980`. The [six-platform receipt](validation/managed-model-six-platform-0.3.0.json) retains exact artifact/log commitments. The earlier failed outcomes remain preserved; these real model lifecycle successes do not establish financial interpretation.
-
-Read the [user-request matrix](USER-REQUESTS-0.3.0.md) before treating implementation as professional acceptance. This candidate does not guarantee every future instruction, proprietary format, model or Excel/VBA behavior. Windows-trusted Authenticode and Apple Developer ID signing/notarization require separate publisher credentials and successful signing receipts; Ed25519 application-update authenticity does not replace them.
+Complete Excel/VBA/add-in semantics, every possible future instruction/provider or
+file format, universal hardware compatibility and century-scale binary operation
+are not established. Windows publisher certification, Apple Developer ID and
+notarization, and continuous ML retraining are explicitly excluded from this round.
+Ed25519 update authenticity remains implemented and required.

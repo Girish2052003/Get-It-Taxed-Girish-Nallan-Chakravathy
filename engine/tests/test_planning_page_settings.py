@@ -8,7 +8,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from getittaxed.config import ConfigurationError, DEFAULTS, SettingsStore
-from getittaxed.contracts import PlanError, fingerprint
+from getittaxed.contracts import fingerprint
 from getittaxed.planning import PlanningPaused, TemplatePlanner
 from getittaxed.providers import ProviderUnavailable
 from getittaxed.repair_context import RepairDocuments
@@ -162,7 +162,7 @@ class PlanningPageSettings(unittest.TestCase):
         directory = self.root / "committed"
         self.collect({}, directory)
         before = (directory / "planning-checkpoints.json").read_bytes()
-        with self.assertRaisesRegex(PlanError, "changed"):
+        with self.assertRaisesRegex(PlanningPaused, "planning contract"):
             self.collect({"planning_page_bytes": 2048}, directory)
         self.assertEqual((directory / "planning-checkpoints.json").read_bytes(), before)
 

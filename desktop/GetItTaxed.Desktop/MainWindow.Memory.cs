@@ -1,4 +1,5 @@
 using Microsoft.Win32;
+using System.IO;
 using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Controls;
@@ -17,6 +18,10 @@ public partial class MainWindow
         VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MinHeight = 140, MaxHeight = 300
     };
     private readonly TextBox memoryCompany = new();
+    private readonly TextBox memoryHistoryTitle = new();
+    private readonly TextBox historicalTemplate = new();
+    private readonly TextBox historicalSource = new();
+    private readonly TextBox historicalReports = new() { AcceptsReturn = true, MinHeight = 60, TextWrapping = TextWrapping.Wrap };
     private readonly TextBox memoryCorrection = new() { AcceptsReturn = true, MinHeight = 60, TextWrapping = TextWrapping.Wrap };
     private readonly ComboBox memoryLayer = new() { MinWidth = 160 };
     private readonly ComboBox memoryCorrectionKind = new() { MinWidth = 160 };
@@ -74,6 +79,20 @@ public partial class MainWindow
 
         content.Children.Add(new TextBlock { Text = "Company for historical imports and terminology", Style = (Style)FindResource("FieldLabel"), Margin = new Thickness(0, 12, 0, 4) });
         content.Children.Add(memoryCompany);
+        content.Children.Add(new TextBlock { Text = "Historical example title (optional)", Style = (Style)FindResource("FieldLabel"), Margin = new Thickness(0, 8, 0, 4) });
+        content.Children.Add(memoryHistoryTitle);
+        AddHistoricalPathField(content, "Original historical master template (optional)", historicalTemplate, false);
+        AddHistoricalPathField(content, "Original historical SOURCE folder (optional)", historicalSource, true);
+        content.Children.Add(new TextBlock { Text = "Completed historical reports (one local path per line)", Style = (Style)FindResource("FieldLabel"), Margin = new Thickness(0, 8, 0, 4) });
+        content.Children.Add(historicalReports);
+        var chooseReports = new WrapPanel { Margin = new Thickness(0, 4, 0, 4) };
+        AddMemoryButton(chooseReports, "Choose completed historical reports…", () =>
+        {
+            var dialog = new OpenFileDialog { Title = "Choose completed historical reports", Filter = "Excel workbooks|*.xlsx;*.xlsm;*.xltx", Multiselect = true };
+            if (dialog.ShowDialog(this) is true) historicalReports.Text = string.Join(Environment.NewLine, dialog.FileNames);
+            return Task.CompletedTask;
+        });
+        content.Children.Add(chooseReports);
         var imports = new WrapPanel { Margin = new Thickness(0, 6, 0, 8) };
         AddMemoryButton(imports, "Import historical audit…", ImportHistoricalMemoryAsync);
         AddMemoryButton(imports, "Import memory package…", ImportMemoryPackageAsync);
@@ -81,7 +100,7 @@ public partial class MainWindow
         content.Children.Add(imports);
         content.Children.Add(new TextBlock
         {
-            Text = "Historical import retains the old master, every file in its SOURCE folder and selected completed reports. Imported examples remain pending. Approving one trusts its method patterns; it does not certify the old financial answers. Backup packages include private evidence—choose their destination deliberately.",
+            Text = "Import completed historical reports and add their original master and SOURCE only if available. Leave missing inputs blank. Reports alone yield formula and text-style candidates for review; missing inputs remain visible and no source reconciliation is claimed. Imported examples remain pending. Approval trusts method guidance, not old financial answers. Backups include private evidence.",
             Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap
         });
         content.Children.Add(new TextBlock
@@ -279,21 +298,47 @@ public partial class MainWindow
     private async Task ImportHistoricalMemoryAsync()
     {
         string company = MemoryCompany();
-        var template = new OpenFileDialog { Title = "Choose the historical master template", Filter = "Excel workbooks|*.xlsx;*.xlsm;*.xltx" };
-        if (template.ShowDialog(this) is not true) return;
-        var source = new OpenFolderDialog { Title = "Choose the historical SOURCE folder" };
-        if (source.ShowDialog(this) is not true) return;
-        var reports = new OpenFileDialog { Title = "Choose completed historical reports", Filter = "Excel workbooks|*.xlsx;*.xlsm;*.xltx", Multiselect = true };
-        if (reports.ShowDialog(this) is not true) return;
-        memoryStatus.Text = "Retaining and hashing the historical workbooks and source population…";
-        await RequestAsync("memory.import_history", new JsonObject
+        string template = historicalTemplate.Text.Trim(), source = historicalSource.Text.Trim();
+        if (template.Length > 0) template = RequireFile(template, "Choose an existing original historical master or leave it blank.");
+        if (source.Length > 0 && !Directory.Exists(source)) throw new UserInputException("Choose an existing original historical SOURCE folder or leave it blank.");
+        string[] reports = historicalReports.Text.Split(['\r', '\n'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        if (reports.Length == 0 || reports.Any(path => !File.Exists(path))) throw new UserInputException("Choose existing completed historical report files.");
+        var parameters = new JsonObject
         {
-            ["company"] = company, ["template_path"] = template.FileName, ["source_path"] = source.FolderName,
-            ["report_paths"] = new JsonArray(reports.FileNames.Select(name => (JsonNode?)JsonValue.Create(name)).ToArray())
-        }, timeout: TimeSpan.FromMinutes(30));
+            ["company"] = company,
+            ["report_paths"] = new JsonArray(reports.Select(name => (JsonNode?)JsonValue.Create(name)).ToArray())
+        };
+        if (template.Length > 0) parameters["template_path"] = template;
+        if (source.Length > 0) parameters["source_path"] = Path.GetFullPath(source);
+        if (memoryHistoryTitle.Text.Trim().Length > 0) parameters["title"] = memoryHistoryTitle.Text.Trim();
+        memoryStatus.Text = "Retaining and hashing the supplied historical reports and any original inputs…";
+        await RequestAsync("memory.import_history", parameters, timeout: TimeSpan.FromMinutes(30));
         memoryOffset = 0;
         await RefreshMemoryAsync();
         ShowNotice("Historical evidence and candidate patterns imported. Select its episodic entry to inspect the provenance and approve the example when appropriate.");
+    }
+
+    private void AddHistoricalPathField(StackPanel parent, string label, TextBox input, bool directory)
+    {
+        parent.Children.Add(new TextBlock { Text = label, Style = (Style)FindResource("FieldLabel"), Margin = new Thickness(0, 8, 0, 4) });
+        parent.Children.Add(input);
+        var buttons = new WrapPanel { Margin = new Thickness(0, 3, 0, 3) };
+        AddMemoryButton(buttons, "Choose " + (directory ? "original SOURCE folder…" : "original master…"), () =>
+        {
+            if (directory)
+            {
+                var dialog = new OpenFolderDialog { Title = label };
+                if (dialog.ShowDialog(this) is true) input.Text = dialog.FolderName;
+            }
+            else
+            {
+                var dialog = new OpenFileDialog { Title = label, Filter = "Excel workbooks|*.xlsx;*.xlsm;*.xltx" };
+                if (dialog.ShowDialog(this) is true) input.Text = dialog.FileName;
+            }
+            return Task.CompletedTask;
+        });
+        AddMemoryButton(buttons, "Clear unavailable " + (directory ? "SOURCE" : "master"), () => { input.Text = ""; return Task.CompletedTask; });
+        parent.Children.Add(buttons);
     }
 
     private async Task ImportMemoryPackageAsync()

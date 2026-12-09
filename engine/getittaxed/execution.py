@@ -15,7 +15,7 @@ from openpyxl.formula.tokenizer import Tokenizer
 from openpyxl.utils.cell import get_column_letter
 
 from . import expressions, percentages
-from .contracts import canonical, fingerprint, query_is_tabular, query_output_width
+from .contracts import canonical, fingerprint, query_is_tabular, query_output_offsets, query_output_width
 from .calendar_math import parse_period, resolve_date_bound
 from .sources import iter_records
 from .workbooks import address, bounds, coordinates, digest_file, inspect_template
@@ -279,8 +279,10 @@ def build_cell_input_policy(plan, template):
     for task in plan["tasks"]:
         if query_is_tabular(task["operation"]):
             row, col = coordinates(task["target"])
+            offsets = query_output_offsets(task["operation"])
             bands.append({"sheet": task["sheet"].casefold(), "row": row, "column": col,
-                          "width": query_output_width(task["operation"]), "task_id": task["id"]})
+                          "width": query_output_width(task["operation"]), "task_id": task["id"],
+                          **({"column_offsets": offsets} if offsets != list(range(len(offsets))) else {})})
     return {"version": 1, "template_sha256": template["sha256"], "static_cells": sorted(set(static)),
             "verified_blank_cells": sorted(set(verified_blanks)),
             "table_bands": bands, "written_cells": []}
@@ -308,7 +310,9 @@ def static_input_allowed(sheet, cell, policy):
         return False
     row, col = coordinates(cell)
     return not any(b["sheet"] == str(sheet).casefold() and row >= b["row"]
-                   and b["column"] <= col < b["column"] + b["width"] for b in policy["table_bands"])
+                   and (col - b["column"] in b["column_offsets"] if "column_offsets" in b
+                        else b["column"] <= col < b["column"] + b["width"])
+                   for b in policy["table_bands"])
 
 
 def _numeric_template_reference(source):
@@ -962,14 +966,18 @@ def formula_result(task, context, evaluate):
     )
 
 
-def grid(task, rows, types, units=None):
+def grid(task, rows, types, units=None, *, operation):
     r, c = coordinates(task["target"].upper())
+    offsets = query_output_offsets(operation)
     writes = []
     for i, row in enumerate(rows):
+        need(len(row) == len(offsets), "ambiguous", "Output row differs from its declared physical columns")
         for j, value in enumerate(row):
+            column = c + offsets[j]
+            need(r + i <= 1048576 and column <= 16384, "unsupported", "Output exceeds worksheet grid")
             write = {
                 "sheet": task["sheet"],
-                "cell": address(r + i, c + j),
+                "cell": address(r + i, column),
                 "value": value,
                 "kind": "value",
             }
@@ -1032,7 +1040,7 @@ def table_output(task, op, rows, evaluator):
         matrix.append(vals)
         types.append(kinds)
         units.append(quantities)
-    return grid(task, matrix, types, units)
+    return grid(task, matrix, types, units, operation=op)
 
 
 def group_filter_clauses(op, scope, independent=False):
@@ -1089,7 +1097,7 @@ def query_output(task, op, rows, total, evaluator, *, group_evidence=None, scope
             mat.append([*[cell[0] for cell in key_cells], *totals.values()])
             types.append([cell[1] for cell in key_cells] + ["decimal"] * len(totals))
             units.append([cell[2] for cell in key_cells] + list(quantity_units.values()))
-        return grid(task, mat, types, units)
+        return grid(task, mat, types, units, operation=op)
     need(rows, "missing", "No matching source records")
     if which == "aggregate":
         return scalar(total(rows, op), task, "decimal", reduction_output_unit(rows, op))
@@ -1184,9 +1192,12 @@ def rebuild_query_writes(task, op, selected, *, group_evidence=None, scope=None)
     else:
         raise EvidenceError("unsupported", f"Unexpected verification operation {kind}")
     r, c = coordinates(task["target"].upper())
+    offsets = query_output_offsets(op)
     writes = []
     for i, rec in enumerate(typed_rows, r):
-        for j, (value, kind_hint, unit) in enumerate(rec, c):
+        need(len(rec) == len(offsets), "ambiguous", "Verified output differs from declared physical columns")
+        for ordinal, (value, kind_hint, unit) in enumerate(rec):
+            j = c + offsets[ordinal]
             need(
                 i <= 1048576 and j <= 16384,
                 "unsupported",

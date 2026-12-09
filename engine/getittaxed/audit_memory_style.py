@@ -66,17 +66,20 @@ def validate_style(value):
 
 
 def historical_styles(template, reports):
+    # A report-only import has no defensible change comparison. Its finite
+    # features are explicitly unclassified report-text candidates; provenance
+    # carries the missing template through review, retrieval and backup.
     originals = {sheet["name"]: {c["address"]: c for c in sheet.get("cells", [])}
-                 for sheet in template.get("sheets", [])}
+                 for sheet in (template or {}).get("sheets", [])}
     features = []
     for report in reports:
         for sheet in report.get("sheets", []):
-            if sheet["name"] not in originals:
+            if template is not None and sheet["name"] not in originals:
                 continue  # An unmatched sheet has no defensible change comparison.
             for cell in sheet.get("cells", []):
-                before = originals[sheet["name"]].get(cell["address"], {})
+                before = originals.get(sheet["name"], {}).get(cell["address"], {})
                 text = cell.get("value")
-                if text == before.get("value"):
+                if template is not None and text == before.get("value"):
                     continue
                 style = observation_style(text)
                 if style is not None and style not in features:

@@ -69,9 +69,13 @@ def benchmark(workspace, file_count, groups, rows_per_file, reuse=False, progres
             progress({"phase": "index", "physical_files": value["completed"], "status": value["status"]})
 
     gc.collect()
-    started, cpu_started = time.monotonic(), time.process_time()
+    started, cpu_started = time.perf_counter_ns(), time.process_time()
     inventory = sources.index_sources(folder, cache, emit=event)
-    index_seconds, cpu_seconds = time.monotonic() - started, time.process_time() - cpu_started
+    index_ns, cpu_seconds = time.perf_counter_ns() - started, time.process_time() - cpu_started
+    if index_ns < 0:
+        raise RuntimeError("The performance clock moved backwards during measurement")
+    index_seconds = index_ns / 1_000_000_000
+    clock = time.get_clock_info("perf_counter")
     index_peak = peak_memory_mb()
     if inventory["errors"]:
         raise AssertionError(inventory["errors"][:10])
@@ -124,8 +128,12 @@ def benchmark(workspace, file_count, groups, rows_per_file, reuse=False, progres
         "retained_distinct_content": len(multiplicities),
         "generation_seconds": round(generation_seconds, 3),
         "index_seconds": round(index_seconds, 3),
+        "index_elapsed_nanoseconds": index_ns,
         "index_cpu_seconds": round(cpu_seconds, 3),
-        "index_files_per_second": round(file_count / index_seconds, 2),
+        "index_files_per_second": round(file_count / index_seconds, 2) if index_ns else None,
+        "index_timing_status": "measured" if index_ns else "below_clock_resolution",
+        "index_clock": {"name": "perf_counter_ns", "implementation": clock.implementation,
+                        "resolution_seconds": clock.resolution, "monotonic": clock.monotonic},
         "catalog_verification_seconds": round(catalog_seconds, 3),
         "independent_raw_check_seconds": round(time.monotonic() - started, 3),
         "index_process_peak_rss_mb": index_peak,
