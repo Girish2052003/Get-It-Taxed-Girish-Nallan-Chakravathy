@@ -1,0 +1,329 @@
+{
+  "schema": 1,
+  "product_release": "0.3.0",
+  "measured_utc": "2026-12-09T01:18:13.281108+00:00",
+  "status": "passed",
+  "claim": "Coordinate and exclusive citation JSON-schema conversion and actual decoder admission only",
+  "runtime": {
+    "name": "llama.cpp",
+    "tag": "b12977",
+    "build": 12977,
+    "commit": "1579b0254",
+    "version_output": "version: 1.1.1-dev (build 12977, commit 1579b0254)\nbuilt with GNU 11.4.0 for Linux x86_64",
+    "platform": "Linux x86_64",
+    "binary_sha256": {
+      "llama-server": "fda6b60b616156b6a8c8b1c151de6388121932b241bbd18f47e2fcfdbd9de141",
+      "libllama-common.so.1.1.1": "e14039c3784e2935bdc8e00dd12e5a313443104eea305acebe32e13110698e3b",
+      "libllama.so.1.1.1": "ee3a84a3faa483db4943554398610a4d29f3691e98adac080670a600be1d56ae"
+    }
+  },
+  "method": {
+    "converter": "Installed json_schema_to_grammar; default output equals forced GBNF output",
+    "parser": "Installed llama_grammar_parser and llama_grammar_accept with no vocabulary/model",
+    "expected_contract": "Uppercase bounded A1 target; citation has required sheet plus exactly one of cell or instruction_id, optional text, all strings and no other fields",
+    "headers_source": "https://github.com/ggml-org/llama.cpp/tree/b12977",
+    "header_hash_normalization": "UTF-8, LF, one terminal newline",
+    "header_sha256": {
+      "common/json.h": "a352f31307f1be2bdb34c027b876f42a1c5d1ea775cc8e4f11d703b16c40d22f",
+      "common/json-schema.h": "89ad0af2c2ccb023633dd1f68630334e7d263159b887dacc01e73ead0ba3c279",
+      "common/json-schema-to-grammar.h": "9e4d9f1d426bef42e1ebcb66c551fe3f2eae700a361e7e698f2e382d600432ca",
+      "src/llama-grammar.h": "464cb901893cbee6e0fec1aa35a997c7cd6bdfd72ea680a771a19e18964ae54e",
+      "include/llama.h": "c959c06ffe64453f92101420bcd152dae5874a7751232b84679bb637322580a0",
+      "ggml/include/ggml.h": "b9d78326a718c78caadb2d64663026853f3995587bbce6faf1a35baf1057cbc1",
+      "ggml/include/gguf.h": "108cb431b4e2c04e1ff1f1f21a8588a019da7d1f24ceca610d0d1ff0e24769fa",
+      "ggml/include/ggml-cpu.h": "316279e004cdeb8e6ef78599acb602bf79a8abdf897fed9fd1914808c1518c6e",
+      "ggml/include/ggml-alloc.h": "d114067f9099c4a0e2bbc0625c676d4894d9cf0ea27168ee072c7de0e71bb51d",
+      "ggml/include/ggml-opt.h": "3586de1bc8a934b5c72339e2b6937b0641e8f149b512231e666f67de0736eea2",
+      "ggml/include/ggml-backend.h": "31879e16308b7894f2156d34d0fb4fbf62e919c11799ebe656e5f9b2d2415052"
+    },
+    "probe_source": "scripts/verify_local_decoder.cpp",
+    "probe_source_sha256": "4edd7af6b783f35987b50dceb658ca82348f0321d17e89b444178e0f98cc828b",
+    "reproduction_driver": "scripts/verify_local_decoder.py",
+    "reproduction_driver_sha256": "5dcb0322392c0aab666cd4e5784914a4b3c0c79c53fa2c427e20d6cfcfa32d6d"
+  },
+  "case_scope": {
+    "unique_coordinates": 269,
+    "applied_separately_to": [
+      "coordinate",
+      "full-inventory-wire"
+    ],
+    "column_boundaries": [
+      "A",
+      "Z",
+      "AA",
+      "ZZ",
+      "AAA",
+      "WZZ",
+      "XAA",
+      "XEZ",
+      "XFA",
+      "XFD",
+      "XFE",
+      "XZZ",
+      "YAA",
+      "ZZZ",
+      "AAAA"
+    ],
+    "row_boundaries": [
+      0,
+      1,
+      9,
+      10,
+      999999,
+      1000000,
+      1039999,
+      1040000,
+      1047999,
+      1048000,
+      1048499,
+      1048500,
+      1048569,
+      1048570,
+      1048576,
+      1048577,
+      9999999
+    ],
+    "malformed_categories": [
+      "heading prose",
+      "worksheet prefix",
+      "range",
+      "absolute dollar notation",
+      "lowercase",
+      "leading zero",
+      "surrounding whitespace",
+      "newline/carriage return/tab",
+      "empty string",
+      "Arabic numeral",
+      "fullwidth Latin letter"
+    ],
+    "reference_cases": 112,
+    "references_applied_separately_to": [
+      "reference",
+      "full-inventory-references"
+    ],
+    "reference_variations": "All subsets of sheet/cell/instruction_id/text/unexpected; each present field independently changed to an integer. Covers valid cell and instruction citations, both/neither locators, missing sheet, wrong types and extra keys."
+  },
+  "results": [
+    {
+      "schema": "coordinate",
+      "grammar_bytes": 297,
+      "grammar_rules": 34,
+      "cases_passed": 269,
+      "valid_accepted": 140,
+      "invalid_rejected": 129,
+      "default_decoder_matches_gbnf": true,
+      "model_loaded": false,
+      "inference_requests": 0
+    },
+    {
+      "schema": "full-inventory-wire",
+      "grammar_bytes": 24610,
+      "grammar_rules": 383,
+      "cases_passed": 269,
+      "valid_accepted": 140,
+      "invalid_rejected": 129,
+      "default_decoder_matches_gbnf": true,
+      "model_loaded": false,
+      "inference_requests": 0
+    },
+    {
+      "schema": "reference",
+      "grammar_bytes": 838,
+      "grammar_rules": 41,
+      "cases_passed": 112,
+      "valid_accepted": 4,
+      "invalid_rejected": 108,
+      "default_decoder_matches_gbnf": true,
+      "model_loaded": false,
+      "inference_requests": 0
+    },
+    {
+      "schema": "full-inventory-references",
+      "grammar_bytes": 24610,
+      "grammar_rules": 383,
+      "cases_passed": 112,
+      "valid_accepted": 4,
+      "invalid_rejected": 108,
+      "default_decoder_matches_gbnf": true,
+      "model_loaded": false,
+      "inference_requests": 0
+    }
+  ],
+  "input_sha256": {
+    "coordinate.json": "5ed2b3a62a255da3e9463fdf852621fc600b0a7b970ae0aab7b8dae0450cd817",
+    "coordinate.tsv": "a35d202bab73606afc0e1f91cd15922547b6700a53b3e02a5e12ac36a92d536e",
+    "full-inventory-wire.json": "18af8a0eae5744d4052c5b1314e492f17f8ebc95f407f79af2a391c501c1c5ac",
+    "full-inventory-wire.tsv": "12b0aa766254da925c039ab832bdca882a4559e979c659d49a72acd1b921b92f",
+    "reference.json": "81d1b470acf175ff757f54531f96c428ef6dddc358305f4fcf9ae5be53052ed3",
+    "reference.tsv": "d53528aeea116a8414448dedd297f8e799da5627ec12d8d3208be8d62d7a730c",
+    "full-inventory-references.json": "18af8a0eae5744d4052c5b1314e492f17f8ebc95f407f79af2a391c501c1c5ac",
+    "full-inventory-references.tsv": "9bd4322a7e204fa63772da8aefa8206d475d5d866ba0db7e64b8e3e3d42942d2"
+  },
+  "grammar_sha256": {
+    "coordinate": "3bf41d79e5e4b33af7d983aaca8431771376a82b53ba743316bc840da0060ec0",
+    "full-inventory-wire": "797639686ad33cd233b146c5241f7bc653555e2d313a1775747fc439c99b93f6",
+    "reference": "db467f3bcd876ba897575a773bd63341878f662bfab6025e5b1de7d53caba000",
+    "full-inventory-references": "797639686ad33cd233b146c5241f7bc653555e2d313a1775747fc439c99b93f6"
+  },
+  "limits": {
+    "model_loaded": false,
+    "inference_requests": 0,
+    "network_requests": 0,
+    "financial_acceptance": false,
+    "native_windows_runtime_acceptance": false,
+    "statement": "This checks decoder syntax/bounds. It does not establish model interpretation, evidence completeness or financial correctness."
+  },
+  "reproduced_defect": {
+    "scope": "Synthetic citation carrying both cell and instruction_id",
+    "previous_wire_reference_schema_sha256": "2ae0986c7fe0cfb20c4acbe952182c990a67b1030bbe9e6d2462003e2e67ce91",
+    "previous_probe_result": "Actual decoder admitted both location fields; strict local oneOf correctly rejected them.",
+    "correction": "Disjoint object branches carry sheet/text plus exactly one location field; each branch rejects the other field.",
+    "accepted_reference_set_changed": false,
+    "verification": "The new 112-case truth table covers all field-presence combinations and independently invalidates each present field type, through both local old/new validators and the installed decoder."
+  },
+  "previous_measurements": [
+    {
+      "schema": 1,
+      "product_release": "0.3.0",
+      "measured_utc": "2026-12-09T01:02:06.914336+00:00",
+      "status": "passed",
+      "claim": "Coordinate JSON-schema conversion and actual decoder admission only",
+      "runtime": {
+        "name": "llama.cpp",
+        "tag": "b12977",
+        "build": 12977,
+        "commit": "1579b0254",
+        "version_output": "version: 1.1.1-dev (build 12977, commit 1579b0254)\nbuilt with GNU 11.4.0 for Linux x86_64",
+        "platform": "Linux x86_64",
+        "binary_sha256": {
+          "llama-server": "fda6b60b616156b6a8c8b1c151de6388121932b241bbd18f47e2fcfdbd9de141",
+          "libllama-common.so.1.1.1": "e14039c3784e2935bdc8e00dd12e5a313443104eea305acebe32e13110698e3b",
+          "libllama.so.1.1.1": "ee3a84a3faa483db4943554398610a4d29f3691e98adac080670a600be1d56ae"
+        }
+      },
+      "method": {
+        "converter": "Installed json_schema_to_grammar; default output equals forced GBNF output",
+        "parser": "Installed llama_grammar_parser and llama_grammar_accept with no vocabulary/model",
+        "expected_contract": "contracts.address(target) and target.upper() == target",
+        "headers_source": "https://github.com/ggml-org/llama.cpp/tree/b12977",
+        "header_hash_normalization": "UTF-8, LF, one terminal newline",
+        "header_sha256": {
+          "common/json.h": "a352f31307f1be2bdb34c027b876f42a1c5d1ea775cc8e4f11d703b16c40d22f",
+          "common/json-schema.h": "89ad0af2c2ccb023633dd1f68630334e7d263159b887dacc01e73ead0ba3c279",
+          "common/json-schema-to-grammar.h": "9e4d9f1d426bef42e1ebcb66c551fe3f2eae700a361e7e698f2e382d600432ca",
+          "src/llama-grammar.h": "464cb901893cbee6e0fec1aa35a997c7cd6bdfd72ea680a771a19e18964ae54e",
+          "include/llama.h": "c959c06ffe64453f92101420bcd152dae5874a7751232b84679bb637322580a0",
+          "ggml/include/ggml.h": "b9d78326a718c78caadb2d64663026853f3995587bbce6faf1a35baf1057cbc1",
+          "ggml/include/gguf.h": "108cb431b4e2c04e1ff1f1f21a8588a019da7d1f24ceca610d0d1ff0e24769fa",
+          "ggml/include/ggml-cpu.h": "316279e004cdeb8e6ef78599acb602bf79a8abdf897fed9fd1914808c1518c6e",
+          "ggml/include/ggml-alloc.h": "d114067f9099c4a0e2bbc0625c676d4894d9cf0ea27168ee072c7de0e71bb51d",
+          "ggml/include/ggml-opt.h": "3586de1bc8a934b5c72339e2b6937b0641e8f149b512231e666f67de0736eea2",
+          "ggml/include/ggml-backend.h": "31879e16308b7894f2156d34d0fb4fbf62e919c11799ebe656e5f9b2d2415052"
+        },
+        "probe_source": "scripts/verify_local_decoder.cpp",
+        "probe_source_sha256": "4edd7af6b783f35987b50dceb658ca82348f0321d17e89b444178e0f98cc828b",
+        "reproduction_driver": "scripts/verify_local_decoder.py",
+        "reproduction_driver_sha256": "01f72e25fabc904839622cf3316eefe5b6d40a8ec56c41042ec41b707beacf90"
+      },
+      "case_scope": {
+        "unique_coordinates": 269,
+        "applied_separately_to": [
+          "coordinate",
+          "full-inventory-wire"
+        ],
+        "column_boundaries": [
+          "A",
+          "Z",
+          "AA",
+          "ZZ",
+          "AAA",
+          "WZZ",
+          "XAA",
+          "XEZ",
+          "XFA",
+          "XFD",
+          "XFE",
+          "XZZ",
+          "YAA",
+          "ZZZ",
+          "AAAA"
+        ],
+        "row_boundaries": [
+          0,
+          1,
+          9,
+          10,
+          999999,
+          1000000,
+          1039999,
+          1040000,
+          1047999,
+          1048000,
+          1048499,
+          1048500,
+          1048569,
+          1048570,
+          1048576,
+          1048577,
+          9999999
+        ],
+        "malformed_categories": [
+          "heading prose",
+          "worksheet prefix",
+          "range",
+          "absolute dollar notation",
+          "lowercase",
+          "leading zero",
+          "surrounding whitespace",
+          "newline/carriage return/tab",
+          "empty string",
+          "Arabic numeral",
+          "fullwidth Latin letter"
+        ]
+      },
+      "results": [
+        {
+          "schema": "coordinate",
+          "grammar_bytes": 297,
+          "grammar_rules": 34,
+          "cases_passed": 269,
+          "valid_accepted": 140,
+          "invalid_rejected": 129,
+          "default_decoder_matches_gbnf": true,
+          "model_loaded": false,
+          "inference_requests": 0
+        },
+        {
+          "schema": "full-inventory-wire",
+          "grammar_bytes": 29546,
+          "grammar_rules": 431,
+          "cases_passed": 269,
+          "valid_accepted": 140,
+          "invalid_rejected": 129,
+          "default_decoder_matches_gbnf": true,
+          "model_loaded": false,
+          "inference_requests": 0
+        }
+      ],
+      "input_sha256": {
+        "coordinate.json": "5ed2b3a62a255da3e9463fdf852621fc600b0a7b970ae0aab7b8dae0450cd817",
+        "coordinate.tsv": "a35d202bab73606afc0e1f91cd15922547b6700a53b3e02a5e12ac36a92d536e",
+        "full-inventory-wire.json": "3f5fb14f9e4a7565b1282f18051faa0a97303e99835f6e520d9ed70e063bff4c",
+        "full-inventory-wire.tsv": "12b0aa766254da925c039ab832bdca882a4559e979c659d49a72acd1b921b92f"
+      },
+      "grammar_sha256": {
+        "coordinate": "3bf41d79e5e4b33af7d983aaca8431771376a82b53ba743316bc840da0060ec0",
+        "full-inventory-wire": "bb8de93a7182a47357a309cb284d921717f88cee17f19cafd1ebe1bc8d8b6a3c"
+      },
+      "limits": {
+        "model_loaded": false,
+        "inference_requests": 0,
+        "network_requests": 0,
+        "financial_acceptance": false,
+        "native_windows_runtime_acceptance": false,
+        "statement": "This checks decoder syntax/bounds. It does not establish model interpretation, evidence completeness or financial correctness."
+      },
+      "measurement_origin": "Direct compilation and execution of the included exact C++ probe source. The Python reproduction driver was added afterward; its four generated schema/case files were verified byte-identical to the completed measurement inputs. No decoder run was repeated to produce this public receipt."
+    }
+  ]
+}

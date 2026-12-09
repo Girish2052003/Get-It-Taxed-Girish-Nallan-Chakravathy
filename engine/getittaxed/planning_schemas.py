@@ -12,10 +12,14 @@ CELL_COORDINATE = {"type": "string", "pattern": (
     r"^(?:[A-Z]{1,2}|[A-W][A-Z]{2}|X[A-E][A-Z]|XF[A-D])"
     r"(?:[1-9][0-9]{0,5}|10[0-3][0-9]{4}|104[0-7][0-9]{3}|1048[0-4][0-9]{2}|10485[0-6][0-9]|104857[0-6])$"),
     "description": "Bare uppercase A1-style output cell coordinate within Excel worksheet bounds. Put the exact worksheet name in sheet; put headings, labels and source instructions in description/refs. No worksheet prefix, range, dollar signs or heading prose."}
-REFERENCE = {"type": "object", "properties": {
-    "sheet": TEXT, "cell": TEXT, "instruction_id": TEXT, "text": TEXT},
-    "required": ["sheet"], "additionalProperties": False,
-    "oneOf": [{"required": ["cell"]}, {"required": ["instruction_id"]}]}
+# Some constrained decoders treat oneOf as a grammar union. Keep the branches
+# disjoint so they enforce the same exactly-one-location rule as local checks.
+REFERENCE = {"type": "object", "oneOf": [
+    {"type": "object", "properties": {"sheet": TEXT, "cell": TEXT, "text": TEXT},
+     "required": ["sheet", "cell"], "additionalProperties": False},
+    {"type": "object", "properties": {"sheet": TEXT, "instruction_id": TEXT, "text": TEXT},
+     "required": ["sheet", "instruction_id"], "additionalProperties": False},
+]}
 OPTIONAL_REFERENCES = {"type": "array", "items": REFERENCE}
 REFERENCES = {**OPTIONAL_REFERENCES, "minItems": 1}
 ISSUE = {"type": "object", "properties": {

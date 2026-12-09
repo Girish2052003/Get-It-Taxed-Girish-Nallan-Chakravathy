@@ -275,6 +275,55 @@
       "outcome_note": "Development candidate with typed inventory and optional requirement.id, before later minItems grammar constraints. Strict grounding and synthetic saved-output acceptance remained enabled; unknown targets were rejected.",
       "inventory_contract_fingerprint_verified": true,
       "inventory_schema_sha256": "efe08bb89c696fc808bc5067efbcd3b826d5c8b1e0d263d9ee4012558679a466"
+    },
+    {
+      "test": "release-platform-final",
+      "input_kind": "synthetic",
+      "started_at_utc": "2026-12-09T00:47:32.561789+00:00",
+      "status": "partial",
+      "elapsed_seconds": 869.66,
+      "elapsed_seconds_basis": "Measured harness wall time, including runtime startup and application work.",
+      "charged_audit_elapsed_seconds": 849.022245195003,
+      "run_engine_version": "0.3.0",
+      "configured_run_deadline_seconds": 1500,
+      "configured_model_request_timeout_seconds": 300,
+      "source_inventory_items": 1,
+      "source_status_counts": {
+        "indexed": 1
+      },
+      "indexed_tables": 1,
+      "source_extraction_errors": 0,
+      "template_worksheets": 3,
+      "template_cells_inventoried": 27,
+      "published_report_count": 1,
+      "verified_cells": 0,
+      "unresolved_cells": 27,
+      "requirement_inventory_completed": false,
+      "completed_verified_branches": 0,
+      "accepted_inventory_pages": 0,
+      "model_requests_reserved": 8,
+      "tokens_reserved": 178477,
+      "token_accounting": "Conservative UTF-8 prompt bytes plus maximum output tokens; not measured token usage.",
+      "first_inventory_attempts_started": 4,
+      "first_inventory_attempt_in_flight": false,
+      "first_inventory_attempts_not_started": 0,
+      "maximum_inventory_attempts": 4,
+      "task_repairs_executed": 3,
+      "issue_categories": {
+        "interpretation_unresolved": 1,
+        "timeout": 2,
+        "unresolved": 26,
+        "model_sample_mismatch": 2
+      },
+      "no_pre_authored_plan_supplied": true,
+      "no_authored_requirements_supplied": true,
+      "synthetic_known_answer_acceptance_enabled": true,
+      "matching_period_baseline_comparison_performed": false,
+      "financial_acceptance_passed": false,
+      "maximum_reported_child_rss_bytes": 5837946880,
+      "outcome_note": "Live synthetic run after nonempty-array grammar constraints and release-platform changes, before the later A1-coordinate wording clarification. The requirement inventory was not accepted. All 27 inventoried cells remained unresolved after three repairs; the saved synthetic report did not pass known-answer acceptance.",
+      "retained_first_inventory_request_fingerprint": "37e3c244bf5176ddb49f61f45dc9cd2df693b62a0e955ac80fe38f756d06a936",
+      "retained_fingerprint_basis": "Copied from this run's retained planning checkpoint; not reconstructed using later prompt or schema code."
     }
   ],
   "measurement_limits": [
@@ -284,6 +333,6 @@
     "Managed Ollama HTTP/process fixture results are separate from these live llama.cpp inference runs.",
     "No failed, waiting or partial run is treated as financial-audit acceptance."
   ],
-  "post_live_schema_correction": "After the last live run, nonempty companies, requirement references and table columns were encoded with minItems matching pre-existing strict local contracts. Focused executable regressions pass; no further successful live financial acceptance is claimed.",
+  "post_live_schema_correction": "The first five results are preserved under their originally recorded contracts and fingerprints. After those runs, nonempty companies, requirement references and table columns were encoded with minItems matching pre-existing strict local contracts. The sixth release-platform-final live synthetic run exercised those constraints and still ended partial with no verified cells. A subsequent clarification makes the existing A1-coordinate contract explicit; its separate interrupted/resumed live run is not counted as final while active. No successful live financial acceptance is claimed.",
   "all_original_financial_acceptance_closed": false
 }

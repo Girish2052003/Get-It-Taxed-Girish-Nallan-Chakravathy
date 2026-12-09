@@ -173,6 +173,79 @@ def run_checked(arguments, *, timeout=180, cwd=None):
     return result
 
 
+def migration_engine_script(root, script, data_directory, *arguments):
+    """Use the currently installed private engine, never the CI host's modules."""
+    result = run_checked([root / "app/engine/python.exe", "-B", "-c", script,
+                          data_directory, *arguments], timeout=180, cwd=root)
+    return json.loads(result.stdout.strip().splitlines()[-1])
+
+
+MIGRATION_SEED = r'''import json,os,sys
+from getittaxed.audit_memory import MemoryStore
+from getittaxed.config import SettingsStore
+if os.name != 'nt':
+    raise RuntimeError('Migration credentials must use real Windows DPAPI.')
+store=SettingsStore(sys.argv[1]); settings=store.get()
+settings['profiles']=[{'id':'architecture-migration','protocol':'openai_chat',
+ 'model':'synthetic-migration-fixture','base_url':'http://127.0.0.1:19000',
+ 'api_key':'synthetic-architecture-migration-token','max_output_tokens':4096,
+ 'timeout_seconds':73,'temperature':0.2}]
+settings['roles']={role:'architecture-migration' for role in ('planner','verifier','repair')}
+settings['max_workers']=2
+settings['worker_selection']='manual'
+settings['network_mode']='offline'
+settings['allow_remote_ai']=False
+store.save(settings)
+memory=MemoryStore(sys.argv[1])
+entry=memory.add_mapping(company='Synthetic Architecture Migration Company',
+ mapping_kind='field',logical='Quantity',physical='Units')
+assert entry['trust']=='user_approved'
+print(json.dumps({'memory_id':entry['id']}))
+'''
+
+
+MIGRATION_INSPECT = r'''import hashlib,json,os,sqlite3,sys
+from pathlib import Path
+from getittaxed.architecture import architecture_info
+from getittaxed.audit_memory import MemoryStore
+from getittaxed.config import SettingsStore
+if os.name != 'nt':
+    raise RuntimeError('Migration inspection requires real Windows execution.')
+root=Path(sys.argv[1]); store=SettingsStore(root); settings=store.get()
+secret='synthetic-architecture-migration-token'
+assert store.credentials.get('architecture-migration')==secret
+encrypted=(root/'credentials.dpapi').read_bytes()
+assert encrypted and secret.encode() not in encrypted
+assert secret.encode() not in (root/'settings.json').read_bytes()
+with sqlite3.connect(root/'audit.db') as db:
+    tasks=db.execute('SELECT run,branch,logical,attempts,state FROM audit_tasks ORDER BY run,branch,logical').fetchall()
+assert tasks and any(row[4]=='verified' for row in tasks)
+memory=MemoryStore(root); entry=memory.get(sys.argv[2])
+assert entry['trust']=='user_approved' and entry['state']=='active'
+labels=[{'mapping_kind':'field','logical':'Quantity','physical':'Units','schema_headers':[]}]
+assert entry['payload']['labels']==labels
+template={'sha256':'a'*64,'sheets':[]}
+inventory={'sha256':'b'*64,'tables':[{'columns':['Units']}]}
+hints=memory.retrieve(template,inventory,{'company':'Synthetic Architecture Migration Company'})['hints']
+selected=[hint for hint in hints if hint['id']==sys.argv[2]]
+assert len(selected)==1 and selected[0]['labels']==labels
+assert not memory.retrieve(template,inventory,{'company':'Unrelated Synthetic Company'})['hints']
+def digest(value):
+    return hashlib.sha256(json.dumps(value,sort_keys=True,separators=(',',':')).encode()).hexdigest()
+print(json.dumps({'architecture':architecture_info(),'state':{
+ 'settings_sha256':digest(settings),'credential_decrypted':True,
+ 'encrypted_credential_sha256':hashlib.sha256(encrypted).hexdigest(),
+ 'audit_tasks_sha256':digest(tasks),'audit_task_count':len(tasks),
+ 'memory_entry_sha256':digest(entry),'approved_memory_hint_sha256':digest(selected[0]),
+ 'approved_memory_retrieved':True,'company_isolation_retained':True}}))
+'''
+
+
+def retained_data_files(directory):
+    return {path.relative_to(directory).as_posix(): sha256_file(path)
+            for path in sorted(directory.rglob("*")) if path.is_file()}
+
+
 def verify_installer(setup, destination, evidence, architecture, expected_platform):
     if os.name != "nt":
         raise RuntimeError("Installed architecture acceptance requires an actual Windows host")
@@ -221,7 +294,29 @@ def verify_installer(setup, destination, evidence, architecture, expected_platfo
     data_directory.mkdir(parents=True, exist_ok=True)
     user_probe = data_directory / ("installer-data-preservation-" + uuid.uuid4().hex + ".txt")
     user_probe.write_bytes(b"keep separate settings-history-memory data")
+    migration_data, migration_proof = None, None
     try:
+        if emulated:
+            # Keep real application state in an isolated private-data child,
+            # outside every application subtree the installer may replace.
+            candidate = data_directory / ("installer-migration-" + uuid.uuid4().hex)
+            no_link_ancestors(candidate)
+            candidate.mkdir(exist_ok=False)
+            migration_data = candidate
+            if migration_data.resolve().is_relative_to(destination.resolve()):
+                raise AssertionError("Migration data must be outside the program installation")
+            run_checked([destination / "app/engine/python.exe", "-B", "-m", "getittaxed",
+                         "demo", "--data-dir", migration_data], timeout=240, cwd=destination)
+            seeded = migration_engine_script(destination, MIGRATION_SEED, migration_data)
+            before = migration_engine_script(destination, MIGRATION_INSPECT, migration_data, seeded["memory_id"])
+            if (before["architecture"]["native_arch"] != "arm64"
+                    or before["architecture"]["process_arch"] != "arm64"
+                    or before["architecture"]["emulated"] is not False):
+                raise AssertionError("Migration user state was not created and read by the actual native ARM64 engine")
+            preserved_data = retained_data_files(migration_data)
+            if not {"settings.json", "credentials.dpapi", "audit.db", "memory/memory.sqlite3"} <= preserved_data.keys():
+                raise AssertionError("Native migration fixture did not create real settings, DPAPI, history and memory files")
+            checks.append("Native ARM64 engine created verified task history, DPAPI credential, settings and approved company memory")
         install(architecture, destination, "reinstall-or-migrate")
         if residue.exists() or untouched.read_bytes() != b"keep unrelated program-root file":
             raise AssertionError("Reinstall did not confine replacement to its owned application subtree")
@@ -239,6 +334,25 @@ def verify_installer(setup, destination, evidence, architecture, expected_platfo
         if not runtime.get("passed") or runtime.get("native_execution") != (not emulated):
             raise AssertionError("Runtime architecture evidence mislabeled native/emulated execution")
         checks.append("Installed launcher, Python, native dependencies and local CRT executed with measured architecture")
+        if migration_data is not None:
+            if retained_data_files(migration_data) != preserved_data:
+                raise AssertionError("Architecture migration changed the retained private application files")
+            after = migration_engine_script(destination, MIGRATION_INSPECT, migration_data, seeded["memory_id"])
+            if (after["architecture"]["native_arch"] != "arm64"
+                    or after["architecture"]["process_arch"] != "x64"
+                    or after["architecture"]["emulated"] is not True):
+                raise AssertionError("Migrated state was not read by the actual emulated x64 engine on ARM64 Windows")
+            if after["state"] != before["state"]:
+                raise AssertionError("The migrated x64 engine could not recover identical settings, credentials, task history and approved memory")
+            migration_proof = {"source_platform": "win-arm64", "target_platform": "win-x64",
+                "private_data_outside_program_tree": True,
+                "preserved_file_count": len(preserved_data), "private_files_unchanged": True,
+                "credential_backend": "Windows DPAPI", "credential_decrypted_by_both_installed_engines": True,
+                "settings_equal": True, "audit_task_count": after["state"]["audit_task_count"],
+                "audit_tasks_and_attempt_counts_equal": True, "approved_memory_entry_equal": True,
+                "approved_memory_hint_retrieved": True, "company_isolation_retained": True,
+                "before_process": before["architecture"], "after_process": after["architecture"]}
+            checks.append("Migrated x64 engine decrypted the original DPAPI credential and reused identical settings, task history and approved memory")
         engine = destination / "app/engine/python.exe"
         launcher = destination / "GetItTaxed.Launcher.exe"
         run_checked([engine, "-B", "-m", "getittaxed", "self-test"], cwd=destination)
@@ -276,10 +390,13 @@ def verify_installer(setup, destination, evidence, architecture, expected_platfo
         checks.append("Existing unowned directory rejected without deleting its contents")
     finally:
         user_probe.unlink(missing_ok=True)
+        if migration_data is not None and migration_data.exists():
+            shutil.rmtree(migration_data)
     result = {"schema": 1, "passed": True, "version": manifest["version"], "platform": expected_platform,
               "requested_architecture": architecture, "native_os_architecture": native,
               "execution_mode": "emulated_compatibility" if emulated else "native",
               "architecture_migration_tested": emulated, "setup_sha256": sha256_file(setup),
+              "architecture_migration_user_data": migration_proof,
               "launcher_sha256": sha256_file(launcher), "checks": checks,
               "engine": runtime["engine"], "launcher": runtime["launcher"],
               "desktop_private_engine_handshake": True, "independent_xlsx_oracle": True}

@@ -1,0 +1,157 @@
+{
+  "schema": 1,
+  "release_candidate_version": "0.3.0",
+  "source_commit": "b4e282298137be141a5130c913c9a1ac78fe325f",
+  "workflow_url": "https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/actions/runs/48200639549",
+  "scope": "Actual official managed runtime download, native serving process, loopback health, persisted restart and shutdown. No model inference or financial acceptance.",
+  "packaging_outcome": "This checkpoint passed both engine suites and both model-runtime lifecycle gates. The subsequent application packaging gates failed on separately investigated Microsoft CRT publisher/architecture selection; this receipt does not claim a successful Windows installer.",
+  "jobs": [
+    {
+      "job_id": 147951771178,
+      "engine_tests_run": 369,
+      "engine_test_skips": 2,
+      "receipt": {
+        "schema": 1,
+        "passed": true,
+        "platform": "win-x64",
+        "started_at": "2026-12-09T01:06:39.710769+00:00",
+        "host": {
+          "system": "Windows",
+          "native_arch": "x64",
+          "process_arch": "x64",
+          "emulated": false,
+          "native_platform": "win-x64",
+          "process_platform": "win-x64",
+          "source": "IsWow64Process2"
+        },
+        "kind": "real official managed runtime lifecycle; no model inference",
+        "model_weights_downloaded": false,
+        "inference_tested": false,
+        "checks": [
+          "Official archive downloaded, publisher digest checked, native executable/library headers admitted",
+          "Real server started natively; version and empty model inventory checked over loopback HTTP",
+          "Explicit stop terminated the owned serving process",
+          "A reopened manager restarted the persisted runtime; application shutdown terminated it"
+        ],
+        "runtime": {
+          "archive_sha256": "fa72024c5efea1161a595d09838e045f2a100feb8ab0c01f4d5b3c9d92c64130",
+          "archive_url": "https://github.com/ollama/ollama/releases/download/v0.40.21/ollama-windows-amd64.zip",
+          "release_tag": "v0.40.21",
+          "publisher_checksum_supplied": true,
+          "architecture": "x64",
+          "architecture_validation": {
+            "validation": "native_PE_headers",
+            "architecture": "x64",
+            "native_files_checked": 71,
+            "host_measurement": "IsWow64Process2"
+          },
+          "preparation": {
+            "removed_unused_foreign_files": []
+          },
+          "retained_files": 75
+        },
+        "first_start": {
+          "server_version": "0.40.21",
+          "process": {
+            "native_arch": "x64",
+            "process_arch": "x64",
+            "emulated": false,
+            "source": "IsWow64Process2(server process handle)"
+          },
+          "models_count": 0
+        },
+        "restart": {
+          "server_version": "0.40.21",
+          "process": {
+            "native_arch": "x64",
+            "process_arch": "x64",
+            "emulated": false,
+            "source": "IsWow64Process2(server process handle)"
+          },
+          "models_count": 0
+        },
+        "isolated_runtime_removed": true,
+        "elapsed_seconds": 36.28
+      }
+    },
+    {
+      "job_id": 147951771606,
+      "engine_tests_run": 369,
+      "engine_test_skips": 2,
+      "receipt": {
+        "schema": 1,
+        "passed": true,
+        "platform": "win-arm64",
+        "started_at": "2026-12-09T01:04:43.495827+00:00",
+        "host": {
+          "system": "Windows",
+          "native_arch": "arm64",
+          "process_arch": "arm64",
+          "emulated": false,
+          "native_platform": "win-arm64",
+          "process_platform": "win-arm64",
+          "source": "IsWow64Process2"
+        },
+        "kind": "real official managed runtime lifecycle; no model inference",
+        "model_weights_downloaded": false,
+        "inference_tested": false,
+        "checks": [
+          "Official archive downloaded, publisher digest checked, native executable/library headers admitted",
+          "Real server started natively; version and empty model inventory checked over loopback HTTP",
+          "Explicit stop terminated the owned serving process",
+          "A reopened manager restarted the persisted runtime; application shutdown terminated it"
+        ],
+        "runtime": {
+          "archive_sha256": "6cd6e85c7a18a6d18bd16e0396bb920c8edadbdeda35b8cb021b8c4eb05a5d66",
+          "archive_url": "https://github.com/ollama/ollama/releases/download/v0.40.21/ollama-windows-arm64.zip",
+          "release_tag": "v0.40.21",
+          "publisher_checksum_supplied": true,
+          "architecture": "arm64",
+          "architecture_validation": {
+            "validation": "native_PE_headers",
+            "architecture": "arm64",
+            "native_files_checked": 26,
+            "host_measurement": "IsWow64Process2"
+          },
+          "preparation": {
+            "removed_unused_foreign_files": [
+              {
+                "architecture": "arm64",
+                "source": "https://github.com/ollama/ollama/releases/download/v0.40.21/ollama-windows-arm64.zip",
+                "path": "lib/ollama/cuda_v13/vcruntime140_1.dll",
+                "sha256": "f54b66a5729a9e74e3f4a79dabcd399418d341774d0e0c7c2e07b0f07901ca29",
+                "foreign_architecture": "x64",
+                "archive_sha256": "6cd6e85c7a18a6d18bd16e0396bb920c8edadbdeda35b8cb021b8c4eb05a5d66",
+                "native_import_tables_checked": 27,
+                "reason": "Exact reviewed upstream x64 extra; no bundled executable or library references it through direct or delayed imports."
+              }
+            ]
+          },
+          "retained_files": 30
+        },
+        "first_start": {
+          "server_version": "0.40.21",
+          "process": {
+            "native_arch": "arm64",
+            "process_arch": "arm64",
+            "emulated": false,
+            "source": "IsWow64Process2(server process handle)"
+          },
+          "models_count": 0
+        },
+        "restart": {
+          "server_version": "0.40.21",
+          "process": {
+            "native_arch": "arm64",
+            "process_arch": "arm64",
+            "emulated": false,
+            "source": "IsWow64Process2(server process handle)"
+          },
+          "models_count": 0
+        },
+        "isolated_runtime_removed": true,
+        "elapsed_seconds": 21.11
+      }
+    }
+  ]
+}

@@ -130,6 +130,48 @@ class WindowsRuntimePackagingTests(unittest.TestCase):
                         RUNTIME.prepare_engine(self.root, "arm64")
                 self.assertTrue((self.root / "vcruntime140_1.dll").exists())
 
+    def crt_metadata(self, foreign):
+        metadata = copy.deepcopy(RUNTIME.runtime_metadata("arm64"))
+        metadata["crt_unused_foreign_files"]["vcruntime140_1.dll"]["sha256"] = hashlib.sha256(foreign).hexdigest()
+        return metadata
+
+    def test_reviewed_foreign_crt_requires_exact_bytes_and_records_payload_proof(self):
+        foreign = pe_fixture(0x8664)
+        self.write("crt/vcruntime140_1.dll", foreign)
+        self.write("crt/msvcp140.dll", pe_fixture(0xAA64, ["vcruntime140.dll"]))
+        self.write("payload/engine/python.exe", pe_fixture(0xAA64, ["vcruntime140.dll"]))
+        with patch.object(RUNTIME, "runtime_metadata", return_value=self.crt_metadata(foreign)):
+            preflight = RUNTIME.reviewed_crt_exclusions(self.root / "crt", "arm64")
+            self.assertFalse(preflight["payload_checked"])
+            accepted = RUNTIME.reviewed_crt_exclusions(self.root / "crt", "arm64", self.root / "payload")
+            self.assertTrue(accepted["payload_checked"])
+            self.assertEqual(accepted["exclusions"][0]["payload_files_checked"], 1)
+            self.assertEqual(accepted["exclusions"][0]["sha256"], hashlib.sha256(foreign).hexdigest())
+            self.write("crt/vcruntime140_1.dll", foreign + b"changed")
+            with self.assertRaisesRegex(ValueError, "not the exact reviewed"):
+                RUNTIME.reviewed_crt_exclusions(self.root / "crt", "arm64", self.root / "payload")
+
+    def test_crt_and_payload_direct_or_delayed_imports_prevent_exclusion(self):
+        foreign = pe_fixture(0x8664)
+        self.write("crt/vcruntime140_1.dll", foreign)
+        for population in ("crt", "payload"):
+            for delayed in (False, True):
+                with self.subTest(population=population, delayed=delayed):
+                    self.write("crt/dependent.dll", pe_fixture(0xAA64))
+                    self.write("payload/dependent.dll", pe_fixture(0xAA64))
+                    options = {"delayed" if delayed else "imports": ["VCRUNTIME140_1.dll"]}
+                    self.write(population + "/dependent.dll", pe_fixture(0xAA64, **options))
+                    with patch.object(RUNTIME, "runtime_metadata", return_value=self.crt_metadata(foreign)):
+                        with self.assertRaisesRegex(ValueError, "still imported"):
+                            RUNTIME.reviewed_crt_exclusions(self.root / "crt", "arm64", self.root / "payload")
+
+    def test_native_x64_crt_is_retained_and_unknown_foreign_file_is_rejected(self):
+        self.write("crt/vcruntime140_1.dll", pe_fixture(0x8664))
+        self.assertEqual(RUNTIME.reviewed_crt_exclusions(self.root / "crt", "x64")["exclusions"], [])
+        self.write("crt/unreviewed.dll", pe_fixture(0xAA64))
+        with self.assertRaisesRegex(ValueError, "not the exact reviewed"):
+            RUNTIME.reviewed_crt_exclusions(self.root / "crt", "x64")
+
     def test_full_population_rejects_mixed_machine_and_missing_cpp_runtime(self):
         self.population()
         values = RUNTIME.verify_binary_population(self.root, "arm64")

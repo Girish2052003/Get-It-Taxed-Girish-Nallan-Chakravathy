@@ -77,13 +77,13 @@ Get-ChildItem $engine -Directory -Filter '__pycache__' -Recurse | Remove-Item -R
 
 # DuckDB's C++ dependency must not rely on a redistributable already present on
 # a developer/CI machine. Ship Microsoft's matching redistributable DLLs locally.
-$crtCopy = & $crtChecker -Architecture $Architecture -VCRuntimeDirectory $crtDirectory -DestinationDirectory $engine -EvidencePath (Join-Path $out 'crt-bundle-validation.json')
-$crtRecords = @($crtCopy.files | ForEach-Object {
+$crtCopy = & $crtChecker -Architecture $Architecture -VCRuntimeDirectory $crtDirectory -DestinationDirectory $engine -PayloadRoot (Join-Path $out 'package') -EvidencePath (Join-Path $out 'crt-bundle-validation.json')
+$crtRecords = @($crtCopy.files | Where-Object { $_.selected_for_bundle } | ForEach-Object {
     @{ file = $_.file; sha256 = $_.sha256; version = $_.version; publisher = $_.signature.signer.simple_name; signature = $_.signature }
 })
 python $architectureVerifier prepare-runtime --architecture $Architecture --root $engine --evidence (Join-Path $out 'runtime-preparation.json') | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Native runtime preparation rejected an unsafe or referenced foreign component.' }
-$runtimeReceipt = @{ schema = 1; platform = $targetPlatform; python_version = $runtimeMetadata.python_version; python_archive = $runtime; microsoft_crt = $crtRecords }
+$runtimeReceipt = @{ schema = 1; platform = $targetPlatform; python_version = $runtimeMetadata.python_version; python_archive = $runtime; microsoft_crt = $crtRecords; microsoft_crt_exclusions = $crtCopy.exclusions }
 $runtimeReceipt | ConvertTo-Json -Depth 12 | Set-Content -Encoding utf8 (Join-Path $app 'BUNDLED-WINDOWS-RUNTIME.json')
 Copy-Item (Join-Path $root 'README.md') $app
 Copy-Item -Recurse -Force (Join-Path $root 'docs') $app

@@ -150,6 +150,50 @@ def native_files(root):
                   if path.is_file() and path.suffix.lower() in {".dll", ".pyd", ".exe"})
 
 
+def import_population(root):
+    root = Path(root)
+    if not root.is_dir():
+        raise ValueError("The packaged import population directory is missing.")
+    files = []
+    for path in native_files(root):
+        image = pe_image(path.read_bytes())
+        files.append({"file": path.relative_to(root).as_posix(), "sha256": sha256_file(path),
+                      "machine": image["machine"], "imports": image["imports"]})
+    if not files:
+        raise ValueError("There are no executable imports to inspect in the packaged population.")
+    return {"schema": 1, "files": files}
+
+
+def reviewed_crt_exclusions(root, architecture, payload_root=None):
+    """Omit only reviewed foreign bytes after CRT and optional payload proof.
+
+    Signature trust remains the Windows PowerShell caller's independent gate.
+    A preflight without the payload cannot authorize copying into a package.
+    """
+    metadata = runtime_metadata(architecture)
+    crt_files = import_population(root)["files"]
+    payload_files = import_population(payload_root)["files"] if payload_root is not None else []
+    exclusions = []
+    for record in crt_files:
+        if record["machine"] == MACHINES[architecture]:
+            continue
+        known = metadata["crt_unused_foreign_files"].get(record["file"])
+        if (not known or record["sha256"] != known["sha256"]
+                or record["machine"] != MACHINES[known["architecture"]]):
+            raise ValueError("A foreign CRT component is not the exact reviewed upstream extra: " + record["file"])
+        name = Path(record["file"]).name.lower()
+        users = ["crt/" + item["file"] for item in crt_files
+                 if item["file"] != record["file"] and name in item["imports"]]
+        users.extend("payload/" + item["file"] for item in payload_files if name in item["imports"])
+        if users:
+            raise ValueError("A reviewed foreign CRT component is still imported: " + ", ".join(users))
+        exclusions.append({"file": record["file"], **known,
+                           "crt_files_checked": len(crt_files), "payload_files_checked": len(payload_files),
+                           "proof_scope": "CRT and complete packaged executable population" if payload_root is not None else "CRT-only preflight; payload proof required before copying"})
+    return {"schema": 1, "crt_files": crt_files, "payload_files": payload_files,
+            "payload_checked": payload_root is not None, "exclusions": exclusions}
+
+
 def require_pe_architecture(path, architecture):
     image = pe_image(Path(path).read_bytes())
     if image["machine"] != MACHINES[architecture]:
@@ -317,10 +361,11 @@ def verify_package_execution(root, architecture, allow_emulation=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("host", "prepare-runtime", "pe", "inspect-pe", "verify"))
+    parser.add_argument("command", choices=("host", "prepare-runtime", "pe", "inspect-pe", "inspect-population", "crt-exclusions", "verify"))
     parser.add_argument("--architecture", choices=tuple(MACHINES), required=True)
     parser.add_argument("--root", type=Path)
     parser.add_argument("--file", type=Path)
+    parser.add_argument("--payload-root", type=Path)
     parser.add_argument("--evidence", type=Path)
     parser.add_argument("--allow-emulation", action="store_true", help="Verify explicit x64-on-ARM64 compatibility; never label it native")
     args = parser.parse_args()
@@ -341,6 +386,14 @@ def main():
         else:
             result = pe_image(args.file.read_bytes())
             result["target_machine_matches"] = result["machine"] == MACHINES[args.architecture]
+    elif args.command == "inspect-population":
+        if not args.root:
+            parser.error("inspect-population requires --root")
+        result = import_population(args.root)
+    elif args.command == "crt-exclusions":
+        if not args.root:
+            parser.error("crt-exclusions requires --root pointing at the Microsoft CRT directory")
+        result = reviewed_crt_exclusions(args.root, args.architecture, args.payload_root)
     else:
         if not args.root:
             parser.error("verify requires --root pointing at a packaged or installed application")
