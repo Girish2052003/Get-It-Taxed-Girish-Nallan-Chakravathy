@@ -1,0 +1,48 @@
+{
+  "schema": 1,
+  "kind": "native_windows_regression_diagnosis_and_test_resource_fix",
+  "failed_source_commit": "176ba0c5f7d61398ee8b6a9b29144621c8fdac60",
+  "failed_run_id": 48325006194,
+  "failed_job_ids": [
+    148377797350,
+    148377797312,
+    148377797447
+  ],
+  "failure": "Four test-owned SQLite readers remained open at TemporaryDirectory cleanup; Windows rejected unlink with WinError 32.",
+  "changed_files": [
+    {
+      "path": "engine/tests/test_model_budget_pause.py",
+      "before_sha256": "0d0e7d6a48c255dc3af4e6955faec9383e16af4c58451107b4732f6d062dfa97",
+      "after_sha256": "6f56b8aef27a1469c3b6e39347248dc119815edf9a0ea3feffd9195a90bd90da"
+    },
+    {
+      "path": "engine/tests/test_provider_output_capacity.py",
+      "before_sha256": "952b93bf5a520913d898cc7837310c9a61333f9025b7162465aff120d096107c",
+      "after_sha256": "cbcf2985681cd9b0cc4a62ebf379365cc0f03771f929bd99bb7bb8fdb8051cba"
+    }
+  ],
+  "production_changes": false,
+  "original_assertions_preserved": true,
+  "lifecycle_reproduction": {
+    "actual_test_bodies": 4,
+    "connections_held_strongly": 108,
+    "open_before_cleanup_baseline": [
+      1,
+      1,
+      16,
+      1
+    ],
+    "open_before_cleanup_fixed": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "production_connections_closed": true
+  },
+  "focused_author_tests_passed": 11,
+  "directly_affected_integrated_tests_passed": 9,
+  "independent_review": "The reviewer replayed the actual baseline and fixed tests with real SQLite connections held strongly; no assertion/cleanup weakening and no production connection defect found.",
+  "publication_gate_review": "Windows matrix failures remain direct release dependencies; diagnostic installer jobs do not override failures. The release job was skipped.",
+  "scope_limit": "Lifecycle reproduction ran on Linux; a fresh complete native Windows run is still required."
+}

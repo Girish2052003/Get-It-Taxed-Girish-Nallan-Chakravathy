@@ -5,6 +5,7 @@ import json
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 
 import httpx
@@ -75,7 +76,7 @@ class ModelBudgetPause(unittest.TestCase):
         with self.assertRaises(ProviderUnavailable):
             budget.reserve("request", 1, attempt_key="current-task:1", attempt_limit=2)
         self.assertEqual(budget.snapshot()["calls"], 0)
-        with sqlite3.connect(path) as database:
+        with closing(sqlite3.connect(path)) as database:
             row = database.execute("SELECT calls FROM model_attempt_calls WHERE id=?",
                                    ("current-task:1",)).fetchone()
         self.assertIn(row, (None, (0,)))

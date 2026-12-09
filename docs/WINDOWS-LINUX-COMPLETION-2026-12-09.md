@@ -18,6 +18,8 @@ The source starts at `98b009724bbf742c0ed04c3cb88aee4d8068a962`. Private workboo
 | A model budget or output-capacity stop could consume repair attempts or accept valid-looking truncated output. | Typed budget/capacity/incomplete-response pauses retain the current logical attempt and charge every request. Explicit native failure/filter/refusal/unfinished metadata is checked before JSON acceptance. |
 | Equivalent table layouts differed in incidental metadata and did not reconcile. | Physical headings, roles and offsets reconcile while each original citation remains retained. |
 | OOXML escaped text did not round-trip faithfully. | Single-pass ST_Xstring decoding and safe encoding preserve literal escape-looking text and valid UTF-16 pairs; invalid unmatched pairs remain explicit errors. |
+| Generated inventory wording and schema admitted invented worksheet names and conflicting reference forms. | New requests use the current worksheet-name set and delivered reference handles, while original evidence grounding remains mandatory. Configuration-only pages can have no output requirements. |
+| A saved capacity measurement could be reused after the generation contract changed, before the first checkpoint existed. | A measured selection now commits to its initial primary/blind request envelopes. Missing or changed commitments pause before dispatch without changing layout, receipts, budgets or attempts. |
 
 These are general operations. No customer name, branch list, annexure name, source filename, requested column, reporting period, or financial threshold was introduced as a production selection rule.
 
@@ -25,7 +27,9 @@ The finite supported operation grammar and explicit evidence contracts remain ne
 
 ## Complete local regression result
 
-The frozen combined source passed all 852 discovered engine cases: **838 passed, 14 explicit environment/platform skips, zero failures or errors**, in 269.970 seconds. All 281 production, test, packaging and workflow inputs were byte-identical before and after the run. The skipped native Windows/macOS APIs, PowerShell and unconfigured spreadsheet oracle remain separate acceptance gates. Exact counts, skip reasons, source hashes and dependency versions are in `validation/engine-suite-followup-0.4.0.json`.
+The source published at `176ba0c5f7d61398ee8b6a9b29144621c8fdac60` completed 852 discovered engine cases: **838 passed, 14 explicit environment/platform skips, zero failures or errors**, in 269.970 seconds. All 281 production, test, packaging and workflow inputs were byte-identical before and after that run. Its receipt remains in `validation/engine-suite-followup-0.4.0.json`.
+
+The follow-up generation-contract and hardware-import changes completed **868 cases: 854 passed, 14 explicit skips, zero failures or errors**, in 263.752 seconds. All 286 captured inputs remained byte-identical. See `validation/engine-suite-contract-followup-0.4.0.json`. A subsequent two-file test-only change explicitly closes four SQLite readers after their queries; it changes no production code or assertion. The nine directly affected budget/provider tests also passed after integration. The skipped native APIs, PowerShell and unconfigured spreadsheet oracle remain separate gates.
 
 ## Physical evidence from the current source workbooks
 
@@ -51,19 +55,26 @@ This establishes faithful extraction of those cells. It does not establish that 
 
 The retained actual H1 experiment used a real local Qwen3.5-2B model through the ordinary application pipeline. It reached its 1,800-second run deadline with zero accepted requirement inventories and zero reports. Its unsuccessful result is retained in `validation/actual-h1-local-inference-followup-0.4.0.json`.
 
+Two subsequent synthetic trials used an 8,192-token output allowance, 32,768-token context and the model's published non-thinking sampling settings. The first retained normally completed but ungrounded inventories before a later explicit output limit. The second, with the amended generation contract, reached the output limit on its first inventory response after 510.232 seconds. Neither produced an accepted inventory or report. See `validation/local-inference-sampled-followup-0.4.0.json` and `validation/local-inference-contract-followup-0.4.0.json`. A schema improvement is not evidence that a particular small model can complete the financial job.
+
 Subsequent implementation checks reproduce both explicit output limits and normally completed but semantically wrong responses. A finished HTTP request is not financial acceptance. A JSON object with an explicit unfinished or filtered status cannot establish a complete inventory.
 
 The original execution plus at most three repairs remains the policy. An explicit global-budget, output-capacity or incomplete-response pause keeps the same logical attempt; it does not refund requests or create a fresh repair allowance. Ordinary repair transport failures retain their existing unresolved-failure accounting; they are not covered by that same-attempt exception. Changing only the output-token cap can resume that attempt. Changing the actual model, routing, reasoning, or context settings still revalidates the relevant session identity.
 
 See `MODEL-OUTPUT-CAPACITY.md` and `RETAINED-SOURCE-POPULATIONS.md` for exact compatibility and persistence boundaries.
+See `GENERATED-INVENTORY-CONTRACT.md` for the generated citation and retained-measurement contract.
 
 ## Windows and Linux platform work
 
 Automatic discovery now distinguishes native CPU, process CPU, executable ABI, implemented package, and observed prerequisites. Linux discovery reads bounded distribution metadata, identifies the running libc, and probes the required desktop libraries in a bounded child process. An unknown observation remains unknown. Recognizing ARM32 or RISC-V does not imply that a runnable native package exists.
 
+The child probes now load the already-running engine package in an isolated interpreter. Real subprocess regressions established that unrelated working directories and shadow packages cannot replace the Linux-library or DXGI/Metal probe code or fabricate a successful device observation. Existing deadlines, output limits and unavailable results remain in force.
+
 The Linux credential-store integration fixture now waits for its own D-Bus service before probing the backend. The existing actual credential persistence and locked-store checks remain enforced.
 
 The platform subset at `edd15e544dc86d84648f381cd21a8d730958d381` passed native Windows x64, Windows ARM64, Windows x86 through WOW64, Linux x64 and Linux ARM64 application jobs. It also passed all four Windows and all four Linux universal-installer cases in run [48310409954](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/actions/runs/48310409954). Apple cancellation/failure in that run is recorded separately. This subset result is not the final combined financial-source result.
+
+The subsequent combined-source full matrix at `176ba0c` passed both Linux and both macOS native jobs and all ten universal installer cases in [run 48325101690](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/actions/runs/48325101690). Its three Windows jobs failed on the same four test-owned SQLite readers during temporary-directory cleanup, with `WinError 32`. Actual connection-lifetime instrumentation reproduced 19 open readers before the test-only fix and zero afterward; production budget connections already closed correctly. A fresh native run is required for the fixed source. Successful diagnostic installers did not override those failed engine jobs: publication remained blocked.
 
 The dedicated `build/windows-linux/` namespace permits a Windows/Linux evidence matrix without waiting for Apple. It cannot publish a release. Reduced target selection is disallowed for main, pull-request, tag and lookalike branch references. The workflow triggers on main/build branch pushes, pull requests and manual dispatch; ordinary triggered runs keep the full targets. Publication still requires all declared engine, financial-scale, native and installer gates.
 
@@ -71,7 +82,11 @@ The dedicated `build/windows-linux/` namespace permits a Windows/Linux evidence 
 
 The full synthetic application benchmark over 1,000 genuinely unique XLSX files produced and independently checked a saved report for 2,000 source rows, with every input selected once and zero exclusions. Count, exact sum and mean matched the independent raw-OOXML oracle and saved workbook. This uses an explicitly authored synthetic plan and makes zero model calls. It is execution evidence, not live-model interpretation. See `SYNTHETIC-FINANCIAL-EXECUTION.md`.
 
-A required CI job now performs the same complete financial exercise over 10,000 unique XLSX files, with measured storage preflight, bounded task/application deadlines, and preserved unsuccessful as well as successful receipts. The separate million-unique-workbook workflow measures source generation, extraction and reconciliation. Neither indexing nor an authored synthetic plan proves a complete autonomous million-file audit.
+The required CI job passed the same complete financial exercise over **10,000 unique XLSX files and 20,000 rows** on `176ba0c`. Its saved count was 20,000, exact sum 2,000,100 and mean 100.005; all rows were selected once, with zero exclusions. Application execution took 65.882 seconds, independent verification 15.298 seconds and the complete measured exercise 83.950 seconds. See `validation/synthetic-financial-execution-10000-0.4.0.json`.
+
+The separate source benchmark passed **1,000,000 physically distinct, semantically unique XLSX files and 2,000,000 rows**, with zero extraction errors and independent raw/index/closed-form sums of 20,000,010,000.00. Cold indexing took 1,574.308 seconds and warm indexing 850.097 seconds. This benchmark used source commit `3bfc08721d39aaff147ad05c6c11644425730910` and index format v12; it is not retroactively a v14 run. Its bounded two-record workbooks, resource use and exact evidence are retained in `validation/unique-workbooks-1000000-followup-0.4.0.json`.
+
+A separate full synthetic financial run over one million unique workbooks is recorded under [run 48327324847](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/actions/runs/48327324847). Its result must be read from its final receipt; a started run is not a pass. Neither indexing nor an authored synthetic plan proves autonomous model interpretation of arbitrary million-file audits.
 
 ## Outstanding acceptance work
 

@@ -276,7 +276,14 @@ def _metal_devices():
 
 
 def _native_probe(kind):
-    text, error = bounded_command([sys.executable, "-B", "-m", "getittaxed.hardware_devices", kind], timeout=6)
+    # Bind this helper to the engine already loaded by the parent. Source tools
+    # need not export PYTHONPATH, and an unrelated current directory must never
+    # provide executable probe code or fabricated adapter observations.
+    program = ("import sys,runpy; root,kind=sys.argv[1:]; sys.path.insert(0,root); "
+               "sys.argv=['getittaxed.hardware_devices',kind]; "
+               "runpy.run_module('getittaxed.hardware_devices',run_name='__main__')")
+    text, error = bounded_command([sys.executable, "-I", "-B", "-c", program,
+                                   str(Path(__file__).resolve().parents[1]), kind], timeout=6)
     if error:
         return [], [error]
     try:

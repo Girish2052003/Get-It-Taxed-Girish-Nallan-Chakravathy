@@ -1,0 +1,178 @@
+{
+  "schema": 1,
+  "measured_at": "2026-12-09T14:45:25.090356+00:00",
+  "workload": {
+    "format": "xlsx",
+    "physical_files": 1000000,
+    "distinct_semantic_contents": 1000000,
+    "rows_per_file": 2,
+    "generated_detail_records": 2000000
+  },
+  "measurement": "Actual distinct XLSX extraction, catalog integrity and independent transaction accounting",
+  "excluded_from_measurement": [
+    "AI planning",
+    "task scheduling",
+    "financial report publication",
+    "other computers",
+    "GPU inference performance"
+  ],
+  "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.39",
+  "python": "3.12.16",
+  "preflight": {
+    "pilot_files": 1000,
+    "requested_files": 1000000,
+    "rows_per_file": 2,
+    "pilot_generation_seconds": 0.196229,
+    "pilot_cold_index_seconds": 1.379378,
+    "pilot_source_footprint": {
+      "files": 1000,
+      "logical_bytes": 1455267,
+      "allocated_bytes": 4096000
+    },
+    "pilot_cache_footprint": {
+      "files": 1005,
+      "logical_bytes": 3351715,
+      "allocated_bytes": 6008832
+    },
+    "estimated_workload_bytes": 12631040000,
+    "storage_safety_multiplier": 1.25,
+    "reserved_free_bytes": 2147483648,
+    "observed_free_bytes": 90819706880,
+    "storage_estimate_fits": true,
+    "estimate_scope": "Pilot extrapolation for source originals, retained snapshots and row stores; not a performance or memory guarantee.",
+    "pilot_passed": true
+  },
+  "generation_seconds": 198.092058,
+  "source_footprint": {
+    "files": 1000000,
+    "logical_bytes": 1459944888,
+    "allocated_bytes": 4096000000
+  },
+  "phases": [
+    {
+      "phase": "cold",
+      "cache_before": {
+        "files": 0,
+        "logical_bytes": 0,
+        "allocated_bytes": 0
+      },
+      "cache_after": {
+        "files": 1003908,
+        "logical_bytes": 3335028152,
+        "allocated_bytes": 5987078144
+      },
+      "index_seconds": 1574.308132,
+      "index_elapsed_nanoseconds": 1574308131692,
+      "index_cpu_seconds": 1394.685721,
+      "index_files_per_second": 635.2,
+      "index_timing_status": "measured",
+      "index_clock": {
+        "name": "perf_counter_ns",
+        "implementation": "clock_gettime(CLOCK_MONOTONIC)",
+        "resolution_seconds": 1e-09,
+        "monotonic": true
+      },
+      "process_peak_rss_bytes": 2829033472,
+      "source_inventory_sha256": "264cd2ab1dc51cabfa52fcf027ff54b1d36776c759c243e7cf565e60a5981b71",
+      "index_version": "v12",
+      "row_store_files": 3907,
+      "extraction_errors": 0,
+      "raw_detail_records": 2000000,
+      "indexed_detail_records": 2000000,
+      "raw_decimal_sum": "20000010000.00",
+      "indexed_decimal_sum": "20000010000.00",
+      "expected_decimal_sum": "20000010000",
+      "distinct_source_hashes": 1000000,
+      "catalog_verification_seconds": 369.230122,
+      "independent_accounting_seconds": 868.118512,
+      "passed": true
+    },
+    {
+      "phase": "warm",
+      "cache_before": {
+        "files": 1003908,
+        "logical_bytes": 3335028152,
+        "allocated_bytes": 5987078144
+      },
+      "cache_after": {
+        "files": 1003908,
+        "logical_bytes": 3335028152,
+        "allocated_bytes": 5987078144
+      },
+      "index_seconds": 850.096899,
+      "index_elapsed_nanoseconds": 850096899376,
+      "index_cpu_seconds": 658.070826,
+      "index_files_per_second": 1176.336,
+      "index_timing_status": "measured",
+      "index_clock": {
+        "name": "perf_counter_ns",
+        "implementation": "clock_gettime(CLOCK_MONOTONIC)",
+        "resolution_seconds": 1e-09,
+        "monotonic": true
+      },
+      "process_peak_rss_bytes": 4603695104,
+      "source_inventory_sha256": "264cd2ab1dc51cabfa52fcf027ff54b1d36776c759c243e7cf565e60a5981b71",
+      "index_version": "v12",
+      "row_store_files": 3907,
+      "extraction_errors": 0,
+      "raw_detail_records": 2000000,
+      "indexed_detail_records": 2000000,
+      "raw_decimal_sum": "20000010000.00",
+      "indexed_decimal_sum": "20000010000.00",
+      "expected_decimal_sum": "20000010000",
+      "distinct_source_hashes": 1000000,
+      "catalog_verification_seconds": 377.810722,
+      "independent_accounting_seconds": 833.856695,
+      "passed": true
+    }
+  ],
+  "passed": true,
+  "host": {
+    "native_platform": {
+      "system": "Linux",
+      "native_arch": "x64",
+      "process_arch": "x64",
+      "emulated": false,
+      "native_platform": "linux-x64",
+      "process_platform": "linux-x64",
+      "source": "kernel machine and executable header"
+    },
+    "cpu": {
+      "logical_count": 4,
+      "available_cores": 4,
+      "name": "INTEL(R) XEON(R) PLATINUM 8573C"
+    },
+    "memory": {
+      "total_bytes": 16759283712,
+      "available_bytes": 13818626048,
+      "host_total_bytes": 16759283712,
+      "host_available_bytes": 13818626048,
+      "limit_bytes": null,
+      "sources": [
+        "Linux /proc/meminfo"
+      ]
+    },
+    "observed_storage": {
+      "status": "observed",
+      "total_bytes": 154894188544,
+      "used_bytes": 74308599808,
+      "available_bytes": 80568811520,
+      "source": "shutil.disk_usage"
+    },
+    "platform_support_status": "incomplete",
+    "warnings": [
+      "The read-only hardware query failed.",
+      "Some Linux runtime prerequisites could not be measured; compatibility remains unknown."
+    ],
+    "gpu_inference_verified": false
+  },
+  "ci_evidence": {
+    "source_commit": "3bfc08721d39aaff147ad05c6c11644425730910",
+    "run_id": 48311060130,
+    "job_id": 148328035100,
+    "artifact_id": 16296797822,
+    "artifact_sha256": "76b132befd44a59936db383468b144398636bcc74adb3490920f1d8105251a31",
+    "url": "https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/actions/runs/48311060130"
+  },
+  "scope_note": "This actual million-file source-only run used index v12 at its recorded platform/source benchmark commit. It predates the later v14 structural population corrections. No live model or financial publication was measured."
+}

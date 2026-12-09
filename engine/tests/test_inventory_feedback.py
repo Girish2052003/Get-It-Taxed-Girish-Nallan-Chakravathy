@@ -11,6 +11,7 @@ import httpx
 from getittaxed.config import DEFAULTS
 from getittaxed.contracts import PlanError, fingerprint
 from getittaxed.planning import RequirementInventoryIncomplete, TemplatePlanner
+from getittaxed.planning_context import PlanningDocuments
 from getittaxed.providers import ProviderGateway
 
 
@@ -23,16 +24,22 @@ class InventoryFeedback(unittest.TestCase):
                  {"address": "A2", "value": "Count qualifying current records"}]
         sheets = [{"name": "Present instructions", "cells": cells}]
         self.template = {"sha256": fingerprint(sheets), "sheets": sheets}
+        documents = PlanningDocuments(self.template, {})
+        ids = {record["cell"]["address"]: record["ref_id"]
+               for record in documents.read("sheet:Present instructions", 1)["entries"] if "cell" in record}
         self.good = {"requirements": [{"sheet": "Present instructions", "target": "D8", "metric": "count",
-                     "description": "The current count", "refs": [{"sheet": "Present instructions", "cell": "A2"}]}],
+                     "description": "The current count", "refs": [{"ref_id": ids["A2"]}]}],
                      "scope": {"company": "Current Organisation", "metadata": {
-                         "requirement_refs": [{"sheet": "Present instructions", "cell": "A1"}]}}, "issues": []}
+                         "requirement_refs": [{"ref_id": ids["A1"]}]}}, "issues": []}
         self.bad = copy.deepcopy(self.good)
-        self.bad["requirements"][0]["refs"][0]["text"] = "An incorrect citation copied by the model"
+        # Generated handles cannot override the original text. Two invented
+        # predicates and the wrong scope evidence still need independent,
+        # aggregated semantic feedback after syntactically valid generation.
+        self.bad["requirements"][0]["predicates"] = [{"op": "ge", "value": "41"}]
         second = copy.deepcopy(self.good["requirements"][0])
         second.update(target="F12", predicates=[{"op": "gt", "value": "73"}])
         self.bad["requirements"].append(second)
-        self.bad["scope"]["metadata"]["requirement_refs"] = [{"sheet": "Present instructions", "cell": "A2"}]
+        self.bad["scope"]["metadata"]["requirement_refs"] = [{"ref_id": ids["A2"]}]
 
     def gateway(self, *, always_bad=False, proposal=None):
         calls = []

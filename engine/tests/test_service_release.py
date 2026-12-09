@@ -74,14 +74,16 @@ def planner_server(plan):
                                 ("Summary", "B1", "count", "A1"), ("Summary", "B2", "sum", "A2"),
                                 ("Summary", "B4", "observation", "A4")]
                 rules = "Scope and instructions"
+                refs = {(page["name"], record["cell"]["address"]): {"ref_id": record["ref_id"]}
+                        for page in data["input"]["workbook"] for record in page["entries"] if "cell" in record}
                 answer = {"scope": {**plan["scope"], "metadata": {
-                    "requirement_refs": [{"sheet":rules,"cell":"B2"}],
-                    "period_refs": [{"sheet":rules,"cell":"B3"}]}}, "requirements": [
+                    "requirement_refs": [refs[rules, "B2"]],
+                    "period_refs": [refs[rules, "B3"]]}}, "requirements": [
                     {"sheet":s, "target":t, "metric":m, "description":f"Compute the requested {m}.",
-                     "refs":[{"sheet":s,"cell":c},{"sheet":rules,"cell":"B4"}]}
+                     "refs":[refs[s, c], refs[rules, "B4"]]}
                     for s,t,m,c in declarations], "issues":[]}
                 answer["requirements"][0]["output_columns"] = [
-                    {"heading":heading, "role":"value","refs":[{"sheet":"Selected transactions","cell":loc}]}
+                    {"heading":heading, "role":"value","refs":[refs["Selected transactions", loc]]}
                     for loc,heading in (("A2","Reference"),("B2","Units"),("C2","Net value"))]
             else:
                 requirements = data["input"]["requirements"]
