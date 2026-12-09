@@ -1,0 +1,297 @@
+{
+  "schema": 1,
+  "kind": "Pre-publication build and signing evidence",
+  "version": "0.3.0",
+  "source_commit": "62339d7e1fdfb9e3ba3ed5a9cc03dd307a9451dc",
+  "build_workflow": "https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/actions/runs/48236897072",
+  "draft_release_id": 474742604,
+  "required_build_jobs": [
+    {
+      "id": 148074234221,
+      "name": "Native desktop (linux-arm64)",
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "id": 148074234524,
+      "name": "Windows (arm64)",
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "id": 148074234548,
+      "name": "engine",
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "id": 148074234610,
+      "name": "Native desktop (linux-x64)",
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "id": 148074234614,
+      "name": "Native desktop (osx-x64)",
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "id": 148074234647,
+      "name": "Windows (x64)",
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "id": 148074234838,
+      "name": "Native desktop (osx-arm64)",
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "id": 148080252371,
+      "name": "Assemble universal macOS installers",
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "id": 148080252557,
+      "name": "Assemble universal Linux installers",
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "id": 148080628586,
+      "name": "Assemble universal installer",
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "id": 148081520949,
+      "name": "Universal installer (arm64-compatible-x64)",
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "id": 148081521049,
+      "name": "Universal installer (x64-native)",
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "id": 148081521324,
+      "name": "Universal installer (arm64-native)",
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "id": 148081754887,
+      "name": "Universal installer (linux-x64-deb)",
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "id": 148081754905,
+      "name": "Universal installer (linux-arm64-deb)",
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "id": 148081754918,
+      "name": "Universal installer (osx-x64-pkg)",
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "id": 148081754930,
+      "name": "Universal installer (linux-arm64-tar)",
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "id": 148081754951,
+      "name": "Universal installer (linux-x64-tar)",
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "id": 148081755121,
+      "name": "Universal installer (osx-arm64-pkg)",
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "id": 148082618522,
+      "name": "release",
+      "status": "completed",
+      "conclusion": "success"
+    }
+  ],
+  "build_gate_passed": true,
+  "publication_scope": "Historical upgrade, native signed-package inspection and public delivery have separate required workflows and receipts. Build/signing evidence does not establish financial-audit acceptance.",
+  "signed_platforms": [
+    {
+      "version": "0.3.0",
+      "platform": "win-x64",
+      "source_commit": "62339d7e1fdfb9e3ba3ed5a9cc03dd307a9451dc",
+      "workflow_run": 48236897072,
+      "workflow_artifact_id": 16253057389,
+      "workflow_artifact_bytes": 169714980,
+      "workflow_artifact_digest": "sha256:d38fc4dec167bc3a32684ca3b6b1e89aab0e058d71de159de147afaf401ceb2e",
+      "draft_release_id": 474742604,
+      "draft_portable_asset_id": 853959672,
+      "portable_name": "GetItTaxed-0.3.0-Windows-x64.zip",
+      "portable_bytes": 100683969,
+      "portable_digest": "sha256:c76390e02ec4ed8d0c8eec8a789fe072d85d32105a47fa97bcb77eb3564de069",
+      "package_name": "GetItTaxed-0.3.0.gitu",
+      "package_bytes": 234788600,
+      "package_sha256": "67c946429d8d7a6c4a11e3bf827161fa6a38a6bca5b190b66bd0ef1e8bd85f4d",
+      "download_url": "https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.3.0/GetItTaxed-0.3.0.gitu",
+      "signed_application_files": 1393,
+      "signature_verified": true,
+      "exact_public_metadata_reconstruction_verified": true,
+      "native_execution_performed_by_this_local_signer": false
+    },
+    {
+      "version": "0.3.0",
+      "platform": "win-arm64",
+      "source_commit": "62339d7e1fdfb9e3ba3ed5a9cc03dd307a9451dc",
+      "workflow_run": 48236897072,
+      "workflow_artifact_id": 16253428624,
+      "workflow_artifact_bytes": 158327697,
+      "workflow_artifact_digest": "sha256:de07785614286083574d5d59b5836fc42f99a9e108273627cde5de368c70465b",
+      "draft_release_id": 474742604,
+      "draft_portable_asset_id": 853959544,
+      "portable_name": "GetItTaxed-0.3.0-Windows-arm64.zip",
+      "portable_bytes": 95223074,
+      "portable_digest": "sha256:2f87935e8f3e01441932cc5f1d029febc3ec29f05089c2afeea4cf21735ee212",
+      "package_name": "GetItTaxed-0.3.0-Windows-arm64.gitu",
+      "package_bytes": 252945388,
+      "package_sha256": "c684984963883eb8a46e46da316724c21b496c4fac08f4562dc301ec966ac266",
+      "download_url": "https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.3.0/GetItTaxed-0.3.0-Windows-arm64.gitu",
+      "signed_application_files": 1391,
+      "signature_verified": true,
+      "exact_public_metadata_reconstruction_verified": true,
+      "native_execution_performed_by_this_local_signer": false
+    },
+    {
+      "version": "0.3.0",
+      "platform": "linux-x64",
+      "source_commit": "62339d7e1fdfb9e3ba3ed5a9cc03dd307a9451dc",
+      "workflow_run": 48236897072,
+      "workflow_artifact_id": 16252469482,
+      "workflow_artifact_bytes": 440557229,
+      "workflow_artifact_digest": "sha256:fc488523a67c06c1f90241e5f73b474aadefa7bd2607a6987af380fb62a9008b",
+      "draft_release_id": 474742604,
+      "draft_portable_asset_id": 853959420,
+      "portable_name": "GetItTaxed-0.3.0-Linux-x64.zip",
+      "portable_bytes": 150084499,
+      "portable_digest": "sha256:e68909d05e81380784f8647ef17c599a76a495ec655dd6d48dc1aa11ca078732",
+      "package_name": "GetItTaxed-0.3.0-Linux-x64.gitu",
+      "package_bytes": 327575760,
+      "package_sha256": "78302b1ae865b359e973506f4e47b7baf35f6cf0bcb2780c05b1c9a548a18ee1",
+      "download_url": "https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.3.0/GetItTaxed-0.3.0-Linux-x64.gitu",
+      "signed_application_files": 2762,
+      "signature_verified": true,
+      "exact_public_metadata_reconstruction_verified": true,
+      "native_execution_performed_by_this_local_signer": false
+    },
+    {
+      "version": "0.3.0",
+      "platform": "linux-arm64",
+      "source_commit": "62339d7e1fdfb9e3ba3ed5a9cc03dd307a9451dc",
+      "workflow_run": 48236897072,
+      "workflow_artifact_id": 16252772909,
+      "workflow_artifact_bytes": 384923455,
+      "workflow_artifact_digest": "sha256:63329517aac18b61d15098e3888c8a47d1d598b5b7a7dca7129585ac3282e94a",
+      "draft_release_id": 474742604,
+      "draft_portable_asset_id": 853959155,
+      "portable_name": "GetItTaxed-0.3.0-Linux-arm64.zip",
+      "portable_bytes": 131187373,
+      "portable_digest": "sha256:82002c9a003940c1b7b66eae8c45dc47f5af63afe2c7b4d80d79ee1c7d8a3331",
+      "package_name": "GetItTaxed-0.3.0-Linux-arm64.gitu",
+      "package_bytes": 291583005,
+      "package_sha256": "f20845982f75900bfd8b52a1cdcf37c5bd1e5025c00c4241887df707b55920f7",
+      "download_url": "https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.3.0/GetItTaxed-0.3.0-Linux-arm64.gitu",
+      "signed_application_files": 2761,
+      "signature_verified": true,
+      "exact_public_metadata_reconstruction_verified": true,
+      "native_execution_performed_by_this_local_signer": false
+    },
+    {
+      "version": "0.3.0",
+      "platform": "osx-x64",
+      "source_commit": "62339d7e1fdfb9e3ba3ed5a9cc03dd307a9451dc",
+      "workflow_run": 48236897072,
+      "workflow_artifact_id": 16253262318,
+      "workflow_artifact_bytes": 330908422,
+      "workflow_artifact_digest": "sha256:5e06553dcf07cb3ada18382d6ff5ac5bda8eccb80384d277e3664161c8fa210e",
+      "draft_release_id": 474742604,
+      "draft_portable_asset_id": 853960069,
+      "portable_name": "GetItTaxed-0.3.0-macOS-x64.zip",
+      "portable_bytes": 111811686,
+      "portable_digest": "sha256:a93b72851a7ba03425189884fbb0de0aa1e77d24f4c3a54102268e3bd9e1baaa",
+      "package_name": "GetItTaxed-0.3.0-macOS-x64.gitu",
+      "package_bytes": 234305425,
+      "package_sha256": "4bde91c32970c341d3ea9ab53261defb1cd23bf881563646d9761f1cfcc018c6",
+      "download_url": "https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.3.0/GetItTaxed-0.3.0-macOS-x64.gitu",
+      "signed_application_files": 2547,
+      "signature_verified": true,
+      "exact_public_metadata_reconstruction_verified": true,
+      "native_execution_performed_by_this_local_signer": false
+    },
+    {
+      "version": "0.3.0",
+      "platform": "osx-arm64",
+      "source_commit": "62339d7e1fdfb9e3ba3ed5a9cc03dd307a9451dc",
+      "workflow_run": 48236897072,
+      "workflow_artifact_id": 16253860397,
+      "workflow_artifact_bytes": 329327543,
+      "workflow_artifact_digest": "sha256:7a91b45bee5caf5677659460e7b4fdd6aef018cd7b9d13edbe6c975b73ae44ca",
+      "draft_release_id": 474742604,
+      "draft_portable_asset_id": 853959866,
+      "portable_name": "GetItTaxed-0.3.0-macOS-arm64.zip",
+      "portable_bytes": 111329516,
+      "portable_digest": "sha256:8681e3d1f7f21b250c761a6ce732b5223d3f9d9624e80f3ad374a7f28122c3b3",
+      "package_name": "GetItTaxed-0.3.0-macOS-arm64.gitu",
+      "package_bytes": 246665012,
+      "package_sha256": "c1cef84254ac2896e8644f7e99db60313ffe75720d24f19882ff7074f01e930f",
+      "download_url": "https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.3.0/GetItTaxed-0.3.0-macOS-arm64.gitu",
+      "signed_application_files": 2547,
+      "signature_verified": true,
+      "exact_public_metadata_reconstruction_verified": true,
+      "native_execution_performed_by_this_local_signer": false
+    }
+  ],
+  "original_regression_retention": {
+    "comparison_kind": "Actual completed GitHub Actions Linux test log comparison, matched by complete unittest ID",
+    "baseline_run": 48176250549,
+    "baseline_job": 147866926508,
+    "baseline_checkout_commit": "20b680197d6e2e0c79e3a3eebb8ac422d3a90f1a",
+    "baseline_passed": 165,
+    "baseline_skipped": 1,
+    "current_run": 48236897072,
+    "current_job": 148074234548,
+    "current_checkout_commit": "62339d7e1fdfb9e3ba3ed5a9cc03dd307a9451dc",
+    "current_summary": [
+      "Ran 559 tests in 143.190s",
+      "OK (skipped=11)"
+    ],
+    "current_counts": {
+      "ok": 548,
+      "skipped": 11
+    },
+    "original_passes_still_passed": 165,
+    "missing_original_passed_ids": [],
+    "original_passes_no_longer_passing": [],
+    "renamed_original_passed_ids": [],
+    "original_private_test_current_status": {
+      "name": "test_private_master_budget",
+      "id": "test_compiler_v2.Compiler.test_private_master_budget",
+      "status": "skipped",
+      "detail": "skipped 'optional private template envelope measurement'"
+    },
+    "original_and_current_test_id_renames_required": false
+  },
+  "combined_feed_sha256": "084de8f2a748279e29ccc389b3a8699ce7be9817b4ea481227220c78c06aa3d6"
+}
