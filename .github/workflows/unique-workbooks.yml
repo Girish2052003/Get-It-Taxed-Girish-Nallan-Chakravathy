@@ -1,0 +1,59 @@
+name: Measure unique Excel source population
+
+on:
+  push:
+    branches:
+    - benchmark/unique-workbooks/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: unique-workbooks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  million:
+    name: One million unique XLSX files, cold and warm
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Install pinned source readers
+      run: python -m pip install -r engine/requirements.txt
+    - name: Record the measured source and runner
+      run: |
+        mkdir -p artifacts
+        python - <<'PY'
+        import json, os, platform
+        from pathlib import Path
+        Path('artifacts/execution-context.json').write_text(json.dumps({
+            'commit': os.environ['GITHUB_SHA'],
+            'run_id': os.environ['GITHUB_RUN_ID'],
+            'platform': platform.platform(),
+            'python': platform.python_version(),
+            'workload': '1000000 distinct physical XLSX files, two distinct records each',
+            'not_measured': ['AI planning', 'financial report publication', 'Anna hardware', 'GPU inference']
+        }, indent=2) + '\n')
+        PY
+    - name: Generate, extract and independently reconcile every workbook
+      shell: bash
+      run: |
+        set -o pipefail
+        python scripts/benchmark_unique_workbooks.py \
+          --workspace "$RUNNER_TEMP/getittaxed-million-unique" \
+          --report artifacts/unique-workbooks-1000000.json \
+          --files 1000000 --rows-per-file 2 --pilot-files 1000 \
+          --reserve-bytes 2147483648 --phases both \
+          2>&1 | tee artifacts/unique-workbooks.log
+    - name: Preserve measured results, including unsuccessful outcomes
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: Unique-workbooks-${{ github.run_id }}
+        path: artifacts/
+        if-no-files-found: error
