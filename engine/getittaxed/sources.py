@@ -27,6 +27,7 @@ from .source_store import ShardWriter, iter_rows, publish_content
 INDEX_VERSION = "v12"
 FORMATS = {
     ".xls",
+    ".xlsb",
     ".xlsx",
     ".xlsm",
     ".xltx",
@@ -496,6 +497,10 @@ def _tables(path, fmt):
         from .source_binary import binary_tables
 
         return binary_tables(path)
+    if fmt == ".xlsb":
+        from .source_xlsb import xlsb_tables
+
+        return xlsb_tables(path)
     if fmt in {".xlsx", ".xlsm", ".xltx", ".xltm"}:
         return _xlsx_tables(path, fmt)
     if fmt in {".json", ".jsonl", ".ndjson"}:
@@ -577,7 +582,7 @@ def _snapshot(path, cache, verified=None):
 
 def _office_owner_record(name, snapshot):
     """Excel's fixed owner record: length + 54 ANSI bytes, WCHAR length + 54 WCHARs."""
-    if not name.startswith("~$") or not name.lower().endswith((".xlsx", ".xlsm", ".xltx", ".xltm")):
+    if not name.startswith("~$") or not name.lower().endswith((".xlsx", ".xlsm", ".xltx", ".xltm", ".xlsb")):
         return False
     if snapshot.stat().st_size != 165:
         return False
@@ -702,7 +707,8 @@ def _index_sources(root, cache_dir, storage, emit=None):
                         entry.update(status="text_only")
             except Exception as exc:
                 from .source_binary import UnsupportedBinaryWorkbook
-                entry.update(status="unsupported" if isinstance(exc, UnsupportedBinaryWorkbook) else "processing_failure",
+                from .source_xlsb import UnsupportedXlsbWorkbook
+                entry.update(status="unsupported" if isinstance(exc, (UnsupportedBinaryWorkbook, UnsupportedXlsbWorkbook)) else "processing_failure",
                              error=str(exc))
             if entry["error"]:
                 errors.append(
