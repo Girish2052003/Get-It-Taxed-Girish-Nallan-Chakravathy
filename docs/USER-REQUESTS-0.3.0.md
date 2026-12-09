@@ -85,6 +85,16 @@ This map follows the requested order: governing instructions, the previous relea
 | Memory failure cannot invalidate already completed calculations | Optional post-publication learning remains supervised, with a durable pre-deadline financial-completion check. |
 | Improve accuracy rather than merely accumulate data | Current-source recomputation, independent checks and explicit trust/scope gates; no claim that more remembered entries automatically prove better financial correctness. |
 
+## Single Windows installer and processor architecture
+
+| Requested behavior | Implemented path | Acceptance boundary |
+|---|---|---|
+| One installer without requiring Anna to identify the processor | Universal Setup contains both portables and selects the native Windows architecture by default | Revised native x64/ARM64 and universal-installer gates are pending for this candidate. |
+| Native x64 and ARM64 application, private engine and dependencies | Architecture-specific build hosts, PE checks, runtime diagnostics, app-local CRT and installed WPF audit oracle | Binary labels and cross-compilation alone are not native execution evidence. Native ARM64 requires Windows 11 22H2+ and Windows .NET Framework 4.8.1. |
+| Optional compatible manual selection | Explicit x64-on-ARM64 choice with a mandatory emulated installed-audit and same-directory migration gate | No automatic emulation fallback; compatibility execution is never labelled native ARM64. |
+| Reinstall without mixed native libraries or lost audit data | Owned program-subtree replacement, obsolete-extension check, separate user-data sentinel and unowned-directory rejection | Architecture changes require the installer; ordinary updates/rollback retain the installed architecture. |
+| Clear unsupported-platform behavior | x86, ARM32, RISC-V, unknown architectures and incompatible manual choices are rejected | No claim of support for processors or Windows versions without an implemented and executed payload. |
+
 ## Items that cannot truthfully be marked universally green
 
 1. Every conceivable future instruction, source format, provider protocol or model parameter.

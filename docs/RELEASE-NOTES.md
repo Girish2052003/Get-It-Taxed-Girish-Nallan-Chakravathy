@@ -35,6 +35,10 @@ This feature and correctness release supersedes 0.2.0 while retaining the same W
 
 ## Deployment and acceptance boundaries
 
+The installer now has separate x64 and ARM64 payloads plus one universal Setup that selects the native Windows architecture automatically. A manual x64-on-ARM64 compatibility build is enabled only with a mandatory emulated installed-audit gate. Native ARM64 requires Windows 11 22H2 or newer and Windows .NET Framework 4.8.1. Unsupported x86, ARM32, RISC-V and foreign manual choices are rejected. Reinstallation replaces only an identified application's program subtree; architecture migration removes obsolete native binaries and preserves separate user data.
+
+The revised native x64/ARM64 packaging and universal-installer matrix is pending execution for this candidate. Earlier x64 build results and successful ARM64 cross-compilation do not close these new gates. Publication requires actual installed launcher/private-engine diagnostics, native dependencies and bundled CRT execution, WPF audit execution and the independent Excel oracle for both native architectures, plus the separate x64-on-ARM64 compatibility case. Signed updates and rollback remain bound to the installed payload architecture.
+
 The Windows installer, desktop, launcher and private engine carry version 0.3.0. Linux and native Windows regression/build gates precede release publication. The authenticated update pipeline checks actual upgrades, rollback and re-upgrade from both published 0.1.0 and 0.2.0 clients; it also checks preservation of approved memory and online delivery through both clients.
 
 Read [release validation](RELEASE-VALIDATION.md) and the [user-request matrix](USER-REQUESTS-0.3.0.md). Neither this release nor its test count guarantees interpretation of arbitrary future instructions, all proprietary formats or all Excel/VBA behavior. Full same-period professional acceptance requires actual current reports and an independently accepted matching baseline. A Windows-trusted Authenticode certificate remains a separate publisher dependency.

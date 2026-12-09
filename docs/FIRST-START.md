@@ -2,7 +2,11 @@
 
 ## Install once
 
-On Windows x64, open `GetItTaxed-0.3.0-Setup.exe` and follow the installer. It installs for your Windows account and creates a Get It Taxed shortcut. Python and the .NET runtime are already included. You do not need a terminal, a development environment, or a separately installed Excel application for the supported calculations.
+Open the universal `GetItTaxed-0.3.0-Setup.exe` from the published release; `GetItTaxed-Setup.exe` is an identical download alias. Keep **Automatically select the native application**. The installer selects x64 or ARM64 to match Windows, installs for your account and creates a Get It Taxed shortcut. The matching private Python, .NET desktop runtime and native dependencies are included. You do not need to identify the processor, use a terminal, install a development environment or install Excel for the supported calculations.
+
+Native ARM64 requires Windows 11 22H2 or newer with Windows .NET Framework 4.8.1. The installer checks that prerequisite. When the release enables **Windows x64 compatibility application** on ARM64, it is an optional manual choice and runs through Windows emulation. Automatic selection does not silently substitute it. The release's architecture receipts distinguish native execution from compatibility execution; the revised matrix is awaiting its first native acceptance for this candidate.
+
+32-bit x86 Windows, ARM32, RISC-V and unrecognized architectures cannot use this installer. Choose a dedicated program folder, separate from audit data. Reinstalling into a recorded Get It Taxed installation replaces its application binaries, including old native dependencies; settings, credentials, history and learning remain in their separate data directory. An architecture change uses this installer explicitly. Ordinary in-app updates and rollback keep the installed architecture.
 
 This delivery is not signed with a Windows-trusted Authenticode certificate unless its build receipt explicitly records that verification. Check that the package came from Girish's repository or the deployment package he supplied. Publisher-authenticated software updates use a separate signature checked inside Get It Taxed. These are different trust mechanisms.
 

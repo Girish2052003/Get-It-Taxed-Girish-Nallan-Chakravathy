@@ -24,6 +24,8 @@ jobs:
         id: release
         shell: bash
         run: |
+          version=$(python -c 'import json; print(json.load(open("publisher/current.json"))["version"])')
+          python scripts/combine_update_feeds.py "publisher/v$version" --public-key engine/getittaxed/release-public-key.txt --verify
           python - <<'PY'
           import json, os, sys
           from pathlib import Path
@@ -43,19 +45,29 @@ jobs:
           verify_signature(feed['release'], feed['signature'], key)
           expected = f'https://github.com/{os.environ["GITHUB_REPOSITORY"]}/releases/download/v{version}/GetItTaxed-{version}.gitu'
           assert feed['release']['version'] == version and feed['release']['download_url'] == expected
+          for architecture in ('x64', 'arm64'):
+              release = feed['releases']['win-' + architecture]['release']
+              name = f'GetItTaxed-{version}.gitu' if architecture == 'x64' else f'GetItTaxed-{version}-Windows-arm64.gitu'
+              url = f'https://github.com/{os.environ["GITHUB_REPOSITORY"]}/releases/download/v{version}/{name}'
+              assert release['version'] == version and release['download_url'] == url
           with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
               f.write('version=' + version + '\n')
           PY
-      - name: Download tested immutable portable release
+      - name: Download both tested immutable native releases
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ steps.release.outputs.version }}
-        run: gh release download "v$VERSION" --pattern "GetItTaxed-$VERSION-Windows-x64.zip" --dir tested
-      - name: Reconstruct and verify signed update
+        run: |
+          for architecture in x64 arm64; do
+            gh release download "v$VERSION" --pattern "GetItTaxed-$VERSION-Windows-$architecture.zip" --dir tested
+          done
+      - name: Reconstruct and verify both signed updates
         env:
           VERSION: ${{ steps.release.outputs.version }}
-        run: python scripts/rebuild_update.py "tested/GetItTaxed-$VERSION-Windows-x64.zip" "publisher/v$VERSION" "tested/GetItTaxed-$VERSION.gitu" --public-key engine/getittaxed/release-public-key.txt
+        run: |
+          python scripts/rebuild_update.py "tested/GetItTaxed-$VERSION-Windows-x64.zip" "publisher/v$VERSION/x64" "tested/GetItTaxed-$VERSION.gitu" --public-key engine/getittaxed/release-public-key.txt
+          python scripts/rebuild_update.py "tested/GetItTaxed-$VERSION-Windows-arm64.zip" "publisher/v$VERSION/arm64" "tested/GetItTaxed-$VERSION-Windows-arm64.gitu" --public-key engine/getittaxed/release-public-key.txt
       - uses: actions/upload-artifact@v4
         with:
           name: authenticated-update
@@ -105,8 +117,50 @@ jobs:
             tested/previous-upgrade-validation.json
             tested/upgrade-from-*.json
           if-no-files-found: warn
+  native-package:
+    name: Inspect signed native package (${{ matrix.architecture }})
+    needs: prepare
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: x64
+            runner: windows-2022
+          - architecture: arm64
+            runner: windows-11-arm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: 3.12.10
+          architecture: ${{ matrix.architecture }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: authenticated-update
+          path: tested
+      - name: Inspect exact signed bytes with the current native client
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          $architecture = '${{ matrix.architecture }}'
+          $portable = "GetItTaxed-$env:VERSION-Windows-$architecture.zip"
+          gh release download "v$env:VERSION" --pattern $portable --dir tested
+          if ($LASTEXITCODE -ne 0) { throw 'Could not fetch the immutable native application.' }
+          $package = if ($architecture -eq 'x64') { "tested/GetItTaxed-$env:VERSION.gitu" } else { "tested/GetItTaxed-$env:VERSION-Windows-arm64.gitu" }
+          python scripts/verify_native_distribution.py "tested/$portable" "native-inspection-$architecture" "tested/native-package-$architecture.json" --platform "win-$architecture" --version $env:VERSION --offline-package $package
+          if ($LASTEXITCODE -ne 0) { throw 'Native signed package inspection failed.' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-package-evidence-${{ matrix.architecture }}
+          path: tested/native-package-${{ matrix.architecture }}.json
+          if-no-files-found: warn
   publish:
-    needs: [prepare, upgrade]
+    needs: [prepare, upgrade, native-package]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -118,20 +172,29 @@ jobs:
         with:
           name: previous-version-upgrade-evidence
           path: tested
-      - name: Publish update asset without replacing different bytes
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: native-package-evidence-*
+          path: tested
+          merge-multiple: true
+      - name: Publish both updates without replacing different bytes
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          if gh release download "v$VERSION" --pattern "GetItTaxed-$VERSION.gitu" --dir existing; then
-            cmp "existing/GetItTaxed-$VERSION.gitu" "tested/GetItTaxed-$VERSION.gitu"
-          else
-            gh release upload "v$VERSION" "tested/GetItTaxed-$VERSION.gitu"
-          fi
-          if ! gh release download "v$VERSION" --pattern previous-upgrade-validation.json --dir previous-evidence; then
-            gh release upload "v$VERSION" tested/previous-upgrade-validation.json
-          fi
+          for asset in "GetItTaxed-$VERSION.gitu" "GetItTaxed-$VERSION-Windows-arm64.gitu"; do
+            if gh release download "v$VERSION" --pattern "$asset" --dir existing; then
+              cmp "existing/$asset" "tested/$asset"
+            else
+              gh release upload "v$VERSION" "tested/$asset"
+            fi
+          done
+          for evidence in previous-upgrade-validation.json native-package-x64.json native-package-arm64.json; do
+            if ! gh release download "v$VERSION" --pattern "$evidence" --dir previous-evidence; then
+              gh release upload "v$VERSION" "tested/$evidence"
+            fi
+          done
       - name: Activate feed after published asset verification
         env:
           VERSION: ${{ needs.prepare.outputs.version }}

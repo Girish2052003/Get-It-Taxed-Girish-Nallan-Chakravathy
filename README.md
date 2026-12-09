@@ -6,13 +6,19 @@ A Windows application for template-driven, evidence-accountable audit execution.
 
 ## Anna's workflow
 
-1. Install the Windows Setup package. Python and .NET are included privately; no terminal or dependency installation is needed.
+1. Open the universal Windows Setup package and keep automatic architecture selection. The matching x64 or ARM64 application, private Python, .NET desktop runtime and native dependencies are included; no terminal or separate application-runtime installation is needed.
 2. Open **Get It Taxed**. Use **Try a sample audit** for a complete synthetic, offline demonstration that does not need an API key.
 3. Configure model profiles in Settings. Select an API protocol, endpoint, model, credentials and supported reasoning settings. Assign planner, verifier and repair roles explicitly. One profile may serve all roles.
 4. Select the current Excel master template, source folder, and an output directory outside the source folder. Start the audit.
 5. Review the branch reports, cell accountability records, source inventory and Audit Summary. A PARTIAL report contains unresolved requirements and is not a verified final audit.
 
 Real natural-language interpretation requires a capable, configured model. For fully offline inference, Settings can install or import a managed local runtime, download or import a model selected by the user, and start or stop it. An existing local server is also supported. Model weights are not embedded in the installer; the application does not choose a mandatory provider or silently substitute a cloud model.
+
+## Windows architectures
+
+`GetItTaxed-0.3.0-Setup.exe` is the universal installer; the release also provides the identical `GetItTaxed-Setup.exe` download alias. Automatic selection uses native x64 on x64 Windows and native ARM64 on ARM64 Windows. The native ARM64 startup component requires Windows 11 22H2 or newer with Windows .NET Framework 4.8.1. A separately enabled **x64 compatibility** choice on ARM64 runs through Windows emulation and requires its own installed-audit gate. It is never labelled native ARM64 execution or selected as an automatic fallback.
+
+32-bit x86 Windows, ARM32, RISC-V and unrecognized Windows architectures are unsupported. Application updates remain on the installed architecture; an explicit installer reinstall changes architecture while preserving the separate audit-data directory. See [first start](docs/FIRST-START.md) and [native deployment evidence](docs/RELEASE-VALIDATION.md#native-deployment-and-update-gates). The revised architecture matrix is awaiting native execution for this candidate; earlier x64 results do not establish ARM64 or universal-installer acceptance.
 
 ## What the code implements
 
@@ -70,7 +76,7 @@ PYTHONPATH=engine python -m getittaxed demo --data-dir artifacts/demo
 python scripts/verify_demo.py artifacts/demo
 ```
 
-On Windows PowerShell use `$env:PYTHONPATH = 'engine'` before Python commands. `packaging/build.ps1` produces the Windows x64 portable package and Inno Setup installer, runs the private bundled engine, verifies the demonstration workbooks, and tests installation and desktop startup. Developers need Inno Setup 6 to compile the installer; anna does not.
+On Windows PowerShell use `$env:PYTHONPATH = 'engine'` before Python commands. `packaging/build.ps1 -Architecture x64|arm64` requires a matching native Windows/Python build host and produces that architecture's portable and installer. `packaging/build-universal.ps1` assembles both exact portables after their native build gates. `scripts/verify_installer_architecture.py` then checks automatic selection, reinstall/migration, actual launcher/engine architecture, the installed WPF audit and the independent workbook oracle. Developers need Inno Setup 6.3 or newer to compile the installer; Anna does not. Compile-only fixtures and cross-compilation never count as native execution acceptance.
 
 ## Reproducibility and maintenance
 

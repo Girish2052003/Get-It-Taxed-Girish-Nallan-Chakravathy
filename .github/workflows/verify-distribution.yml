@@ -23,6 +23,8 @@ jobs:
   delivery:
     if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: windows-2022
+    outputs:
+      version: ${{ steps.target.outputs.version }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -84,4 +86,55 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             gh release upload "v$version" tested/online-update-validation.json
             if ($LASTEXITCODE -ne 0) { throw 'Could not publish online delivery evidence.' }
+          }
+  native-delivery:
+    name: Published native delivery (${{ matrix.architecture }})
+    needs: delivery
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: x64
+            runner: windows-2022
+          - architecture: arm64
+            runner: windows-11-arm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: 3.12.10
+          architecture: ${{ matrix.architecture }}
+      - name: Fetch and verify through the actual current native client
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.delivery.outputs.version }}
+        run: |
+          $architecture = '${{ matrix.architecture }}'
+          $portable = "GetItTaxed-$env:VERSION-Windows-$architecture.zip"
+          gh release download "v$env:VERSION" --pattern $portable --dir tested
+          if ($LASTEXITCODE -ne 0) { throw 'Could not fetch the immutable native application.' }
+          $feed = 'https://raw.githubusercontent.com/${{ github.repository }}/main/updates/stable.json'
+          python scripts/verify_native_distribution.py "tested/$portable" "native-delivery-$architecture" "tested/native-online-$architecture.json" --platform "win-$architecture" --version $env:VERSION --feed $feed
+          if ($LASTEXITCODE -ne 0) { throw 'Native public distribution verification failed.' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-online-delivery-evidence-${{ matrix.architecture }}
+          path: tested/native-online-${{ matrix.architecture }}.json
+          if-no-files-found: warn
+      - name: Attach native distribution evidence
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.delivery.outputs.version }}
+        run: |
+          $evidence = 'native-online-${{ matrix.architecture }}.json'
+          gh release download "v$env:VERSION" --pattern $evidence --dir existing
+          if ($LASTEXITCODE -ne 0) {
+            gh release upload "v$env:VERSION" "tested/$evidence"
+            if ($LASTEXITCODE -ne 0) { throw 'Could not publish native distribution evidence.' }
           }

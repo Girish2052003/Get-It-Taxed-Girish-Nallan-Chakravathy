@@ -41,9 +41,29 @@ def delivery_target(repository_root, expected_version=None):
         raise ValueError(f"Requested release {expected_version} differs from publisher target {version}.")
     metadata = root / "publisher" / ("v" + version)
     intended = json.loads((metadata / "feed.json").read_text(encoding="utf-8"))
-    manifest = json.loads((metadata / "manifest.json").read_text(encoding="utf-8"))
-    if intended["release"]["version"] != version or manifest["version"] != version:
+    if intended["release"]["version"] != version:
         raise ValueError("Publisher target, package manifest and intended feed identify different versions.")
+    multi_arch = any((metadata / architecture).exists() for architecture in ("x64", "arm64")) or "releases" in intended
+    if multi_arch:
+        if set(intended.get("releases", {})) != {"win-x64", "win-arm64"}:
+            raise ValueError("The activated release requires both exact signed platform entries.")
+        for architecture in ("x64", "arm64"):
+            platform = "win-" + architecture
+            manifest = json.loads((metadata / architecture / "manifest.json").read_text(encoding="utf-8"))
+            platform_feed = json.loads((metadata / architecture / "feed.json").read_text(encoding="utf-8"))
+            if manifest.get("version") != version or platform_feed["release"].get("version") != version:
+                raise ValueError("Publisher target, package manifest and intended feed identify different versions.")
+            if manifest.get("platform") != platform or platform_feed["release"].get("platform") != platform:
+                raise ValueError("Publisher platform metadata identifies a different architecture.")
+            if intended["releases"][platform] != platform_feed:
+                raise ValueError("The combined feed differs from its committed signed platform metadata.")
+        x64 = intended["releases"]["win-x64"]["release"]
+        if intended["release"] != {name: x64[name] for name in ("version", "sha256", "download_url", "release_notes")}:
+            raise ValueError("The legacy feed differs from the exact x64 release commitment.")
+    else:
+        manifest = json.loads((metadata / "manifest.json").read_text(encoding="utf-8"))
+        if manifest["version"] != version:
+            raise ValueError("Publisher target, package manifest and intended feed identify different versions.")
     active = json.loads((root / "updates/stable.json").read_text(encoding="utf-8"))
     if active != intended:
         raise ValueError(

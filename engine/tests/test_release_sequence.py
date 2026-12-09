@@ -70,6 +70,54 @@ class ReleaseSequenceTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("--from-version", result.stdout)
 
+    def multi_arch_fixture(self):
+        self.fixture()
+        metadata = self.root / "publisher/v0.3.0"
+        (metadata / "manifest.json").unlink()
+        envelopes = {}
+        for architecture in ("x64", "arm64"):
+            folder = metadata / architecture
+            folder.mkdir()
+            platform = "win-" + architecture
+            release = {"version": "0.3.0", "platform": platform, "sha256": architecture * 16,
+                       "download_url": "https://publisher.example/" + architecture, "release_notes": "sequencing only"}
+            envelopes[platform] = {"release": release, "signature": "sequencing-" + architecture}
+            (folder / "manifest.json").write_text(json.dumps({"version": "0.3.0", "platform": platform}))
+            (folder / "feed.json").write_text(json.dumps(envelopes[platform]))
+        combined = {"release": {key: envelopes["win-x64"]["release"][key] for key in ("version", "sha256", "download_url", "release_notes")},
+                    "signature": "legacy-sequencing", "releases": envelopes}
+        (metadata / "feed.json").write_text(json.dumps(combined))
+        (self.root / "updates/stable.json").write_text(json.dumps(combined))
+        return metadata, combined
+
+    def test_multi_architecture_layout_requires_both_exact_platform_metadata_entries(self):
+        metadata, combined = self.multi_arch_fixture()
+        self.assertEqual(HISTORY.delivery_target(self.root, "0.3.0"), "0.3.0")
+        altered = json.loads((metadata / "arm64/feed.json").read_text())
+        altered["signature"] = "different-platform-commitment"
+        (metadata / "arm64/feed.json").write_text(json.dumps(altered))
+        with self.assertRaisesRegex(ValueError, "committed signed platform"):
+            HISTORY.delivery_target(self.root)
+        (metadata / "arm64/feed.json").write_text(json.dumps(combined["releases"]["win-arm64"]))
+        del combined["releases"]["win-arm64"]
+        (metadata / "feed.json").write_text(json.dumps(combined))
+        (self.root / "updates/stable.json").write_text(json.dumps(combined))
+        with self.assertRaisesRegex(ValueError, "both exact"):
+            HISTORY.delivery_target(self.root)
+
+    def test_multi_architecture_readiness_rejects_mismatched_manifest_or_legacy_hash(self):
+        metadata, combined = self.multi_arch_fixture()
+        path = metadata / "arm64/manifest.json"
+        path.write_text(json.dumps({"version": "0.3.0", "platform": "win-x64"}))
+        with self.assertRaisesRegex(ValueError, "different architecture"):
+            HISTORY.delivery_target(self.root)
+        path.write_text(json.dumps({"version": "0.3.0", "platform": "win-arm64"}))
+        combined["release"]["sha256"] = "different signed x64 commitment"
+        (metadata / "feed.json").write_text(json.dumps(combined))
+        (self.root / "updates/stable.json").write_text(json.dumps(combined))
+        with self.assertRaisesRegex(ValueError, "exact x64"):
+            HISTORY.delivery_target(self.root)
+
 
 if __name__ == "__main__":
     unittest.main()
