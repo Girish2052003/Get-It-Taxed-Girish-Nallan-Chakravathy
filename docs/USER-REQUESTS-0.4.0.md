@@ -5,6 +5,13 @@ unfinished work complete and does not replace the original user stories.
 
 ## Instructions for this round
 
+The 9 December follow-up prioritizes Windows and Linux; Apple deployment is
+secondary. The owner asks for automatic hardware/OS detection and compatible
+deployment, not just a recognized processor name. The current reviewed change
+adds a manual Windows/Linux evidence lane, also available on explicitly named
+`build/windows-linux/*` development branches; it does not silently reduce the
+existing stable-release publication gates or label unsupported ports as working.
+
 The owner requested completion of the remaining red/yellow items in the supplied
 independent 0.3.0 assessment, while preserving the working application and its
 existing release, native installation, signed updates, model freedom, audit memory,
@@ -124,3 +131,32 @@ Windows publisher certification, Apple notarization and continuous ML retraining
 are excluded by the owner. No change makes templates, source files, business rules
 or supported user settings immutable; ordinary cryptographic provenance checks and
 the owner's original maximum-three-repair execution policy remain in force.
+
+## Reviewed follow-up corrections
+
+The isolated implementation is based on `98b009724bbf742c0ed04c3cb88aee4d8068a962`.
+Its source review reproduced financial failures beyond the original build icons:
+
+- Independently cited but equivalent output layouts were rejected as conflicts.
+- Equivalent company names with different interior whitespace could lose a
+  documented source population. Reconciliation now retains grounded aliases.
+- Incomplete inventory or conflicting global scope could reach financial repair
+  through generic plan recovery. Dedicated pauses and retained-plan guards block
+  that path while preserving discoveries and counters.
+- A refused global model reservation could consume all remaining repair attempts
+  without sending requests. The durable ledger now resumes the same waiting
+  attempt and preserves charged requests and verified sibling receipts.
+- The Linux credential fixture could activate a second Secret Service daemon
+  before its owned daemon registered. Readiness now checks the actual bus owner
+  and process/user identities without service activation.
+- Executable identity did not fully bind ELF machine, class and byte order.
+  Platform discovery now distinguishes implemented payloads, observable Linux
+  prerequisites, unsupported CPUs and actual native execution evidence.
+
+Each correction has a synthetic failure reproduction and regression coverage.
+These corrections do not establish complete actual financial interpretation,
+arbitrary provider quality, new native processor ports or universal future support.
+The private-source XML comparison and live-model failed outcome are retained as
+deidentified aggregate receipts in `docs/validation/`. The one-million unique-XLSX
+workflow measures source extraction and independent accounting separately from
+financial report publication.

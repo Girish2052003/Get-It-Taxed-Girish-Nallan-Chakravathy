@@ -1,0 +1,116 @@
+{
+  "schema": 1,
+  "measured_at": "2026-12-09T13:40:08.757925+00:00",
+  "measurement": "Synthetic financial execution with an imported independently authored plan; no live AI interpretation",
+  "workload": {
+    "physical_xlsx_files": 1000,
+    "distinct_semantic_contents": 1000,
+    "rows_per_file": 2,
+    "detail_records": 2000,
+    "aggregate_tasks": 2,
+    "dependent_formula_tasks": 1
+  },
+  "not_established": [
+    "Live AI interpretation or provider acceptance",
+    "Anna's actual H1 financial acceptance",
+    "Anna's hardware performance",
+    "GPU inference",
+    "Large task-graph scalability",
+    "Arbitrary Excel features, companies or future templates"
+  ],
+  "host": {
+    "system": "Linux",
+    "release": "6.18.64",
+    "machine": "x86_64",
+    "python": "3.12.16",
+    "logical_cpus": 9
+  },
+  "code_identity": {
+    "engine_version": "0.4.0",
+    "git_head": "98b009724bbf742c0ed04c3cb88aee4d8068a962",
+    "engine_python_sources_sha256": "f74c51e27cbb212f1d5d4f9fcc22a4cc590e84bed045945072cdd302a7a470c1",
+    "benchmark_sha256": "e0ed87ab9686c23e08d638f98028cf03c348990b7ea982c2588925ed9b8ef619"
+  },
+  "execution_settings": {
+    "max_workers": 2,
+    "repair_limit": 0,
+    "network_mode": "offline",
+    "task_timeout_seconds": 600,
+    "run_timeout_seconds": 1800
+  },
+  "generation_seconds": 0.24048,
+  "application_seconds": 11.074018,
+  "independent_verification_seconds": 1.521005,
+  "total_seconds": 13.001106,
+  "workspace_footprint": {
+    "files": 2031,
+    "logical_bytes": 15208591,
+    "allocated_bytes": 20578304
+  },
+  "independent_source_accounting": {
+    "raw_detail_records": 2000,
+    "indexed_detail_records": 2000,
+    "raw_decimal_sum": "20010.00",
+    "indexed_decimal_sum": "20010.00",
+    "expected_decimal_sum": "20010",
+    "distinct_source_hashes": 1000,
+    "catalog_verification_seconds": 0.64514,
+    "independent_accounting_seconds": 0.810778
+  },
+  "source_index_version": "v13",
+  "source_inventory_sha256": "c1563336142d0581da28432598ff3a6674bbe4feb5568af8db8f69ab6791cd98",
+  "financial_values": {
+    "B2": {
+      "expected": "2000",
+      "saved": "2000"
+    },
+    "B3": {
+      "expected": "20010",
+      "saved": "20010"
+    },
+    "B4": {
+      "expected": "10.005",
+      "saved": "10.005"
+    }
+  },
+  "populations": {
+    "B2": {
+      "source_workbooks": 1000,
+      "selected_records": 2000,
+      "every_physical_row_selected_once": true,
+      "excluded_records": 0
+    },
+    "B3": {
+      "source_workbooks": 1000,
+      "selected_records": 2000,
+      "every_physical_row_selected_once": true,
+      "excluded_records": 0
+    }
+  },
+  "application_status": "verified",
+  "verified_tasks": 3,
+  "dependent_formula_tasks": 1,
+  "published_reports": 1,
+  "model_requests": 0,
+  "report_sha256": "a50adb1b124b05f9e7799974862d5b55b9c6fa2ffd6bf7f966ce3ac84a29a408",
+  "accountability_sha256": "663bb2ccdf401ad6db246a464a8546a8a7892cc94ef9a8a6905ddf1345a58943",
+  "passed": true,
+  "preflight": {
+    "pilot_files": 100,
+    "requested_files": 1000,
+    "rows_per_file": 2,
+    "pilot_passed": true,
+    "pilot_application_seconds": 3.158381,
+    "pilot_workspace_footprint": {
+      "files": 228,
+      "logical_bytes": 1772751,
+      "allocated_bytes": 2375680
+    },
+    "estimated_full_workload_bytes": 29696000,
+    "storage_safety_multiplier": 1.25,
+    "reserved_free_bytes": 536870912,
+    "observed_free_bytes": 632090624,
+    "storage_estimate_fits": true,
+    "estimate_scope": "A complete synthetic application pilot, including sources, snapshots, row stores, task receipts and saved reports. Linear storage projection is not a memory/performance guarantee or acceptance of the requested full workload."
+  }
+}

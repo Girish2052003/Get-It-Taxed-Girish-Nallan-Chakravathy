@@ -25,8 +25,9 @@ jobs:
       id: select
       env:
         BUILD_EVENT: ${{ github.event_name }}
-        BUILD_PLATFORM_SCOPE: ${{ inputs.platform_scope || 'all' }}
-      run: python scripts/select_build_targets.py --event "$BUILD_EVENT" --scope "$BUILD_PLATFORM_SCOPE" --github-output "$GITHUB_OUTPUT"
+        BUILD_PLATFORM_SCOPE: ${{ inputs.platform_scope || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/build/windows-linux/') && 'windows-linux') || 'all' }}
+        BUILD_REF: ${{ github.ref }}
+      run: python scripts/select_build_targets.py --event "$BUILD_EVENT" --scope "$BUILD_PLATFORM_SCOPE" --ref "$BUILD_REF" --github-output "$GITHUB_OUTPUT"
   engine:
     runs-on: ubuntu-latest
     steps:
@@ -59,6 +60,35 @@ jobs:
         name: Desktop-form-validation
         path: artifacts/desktop-form-validation/headless-*
         if-no-files-found: warn
+  financial-scale:
+    name: Verify published financial results across 10000 unique workbooks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - run: python -m pip install -r engine/requirements.txt
+    - name: Run the complete synthetic application and independent source/report checks
+      shell: bash
+      run: |
+        set -o pipefail
+        mkdir -p artifacts
+        python scripts/benchmark_financial_execution.py \
+          --workspace "$RUNNER_TEMP/getittaxed-financial-10000" \
+          --report artifacts/financial-execution-10000.json \
+          --files 10000 --rows-per-file 2 --pilot-files 100 \
+          --reserve-bytes 1073741824 --workers 2 \
+          --timeout-seconds 1800 --task-timeout-seconds 600 \
+          2>&1 | tee artifacts/financial-execution.log
+    - name: Preserve complete or unsuccessful financial measurement
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: Financial-scale-validation
+        path: artifacts/
+        if-no-files-found: error
   windows:
     runs-on: ${{ matrix.runner }}
     steps:
@@ -281,6 +311,7 @@ jobs:
     needs:
     - targets
     - engine
+    - financial-scale
     - windows
     - posix
     - universal-install

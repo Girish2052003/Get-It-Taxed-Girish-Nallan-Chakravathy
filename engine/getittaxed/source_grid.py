@@ -104,14 +104,10 @@ def _full_preceding_sum(cell, formula, header_row):
 def _row_role(values, extra, header, header_row, preamble, numeric, sums, group, last_summary, report_layout):
     present = {i: v for i, v in enumerate(values) if _present(v)}
     if len(present) >= 2 and values == header:
-        if report_layout:
-            return "repeated_header", "All heading cells repeat in a source with a distinct report layout"
-        return "ambiguous_header", "An ordinary record repeats the entire header without separate report-layout evidence"
+        return "ambiguous_header", "A body row repeats all heading cells; identical values can also be a legitimate record"
     unavailable = extra.get("unavailable_cells", {})
     if not unavailable and tuple(values) in preamble:
-        if report_layout:
-            return "repeated_preamble", "Exact source preamble row repeated inside the report grid"
-        return "ambiguous_section", "Possible repeated preamble lacks distinct report-layout evidence"
+        return "ambiguous_section", "A body row repeats source preamble text; repetition alone does not establish a structural role"
     markers = {i for i,v in present.items() if isinstance(v, str) and _TOTAL.fullmatch(v.strip())}
     other_text = set(present) - markers - numeric.keys()
     formulas = [f for f in unavailable.values() if _SUM_FORMULA.match(f)]
@@ -123,9 +119,14 @@ def _row_role(values, extra, header, header_row, preamble, numeric, sums, group,
                                            for total in (sums, group))
         if checked_formulas or (not unavailable and reconciled and (report_layout or merged)):
             reason = "Aggregate formula references earlier source amount rows" if checked_formulas else "Report amounts agree exactly with preceding detail sums"
-            return "summary", reason + " on explicitly total-labelled row"
+            # A business identifier can itself be "Total", and a calculated
+            # detail may sum earlier rows. Neither arithmetic coincidence nor
+            # a report title establishes the row's business role. Keep it in
+            # the candidate body until a cited task resolves that ambiguity.
+            return "ambiguous_summary", reason + "; total wording still requires an explicit detail/summary decision"
         if merged and not unavailable and not numeric:
-            return "section", "Merged total heading with no amount"
+            extra["section_candidate"] = True
+            return "ambiguous_section", "Merged total wording with no amount requires an explicit section/detail decision"
         return "ambiguous_summary", "Total label lacks an independently supported summary shape or matching detail sums"
     if (checked_formulas
             and any(isinstance(v, str) and _TOTAL_WORD.search(v) for v in present.values())
@@ -141,7 +142,8 @@ def _row_role(values, extra, header, header_row, preamble, numeric, sums, group,
     if len(present) == 1 and not unavailable and len(header) > 1:
         col, value = next(iter(present.items()))
         if _label(value) and any(wb.bounds(area)[1] == col + 1 for area in merged):
-            return "section", "Single text heading spans multiple source columns"
+            extra["section_candidate"] = True
+            return "ambiguous_section", "Single text spans multiple source columns; merging alone does not establish a section"
         if report_layout and _label(value):
             return "ambiguous_section", "Isolated text in a multi-column report may be a section or incomplete detail"
     if last_summary and numeric and set(numeric) == set(present) and set(numeric) <= last_summary and not unavailable:
@@ -208,7 +210,7 @@ def grid_tables(rows, sheet, fmt):
             if (role == "detail" and len(vals) > len(values)
                     and sum(_label(v) for v in vals) >= 2 and all(_label(v) for v in vals if _present(v))):
                 role, reason = "ambiguous_header", "A later wider text row could define a distinct source schema"
-            last_summary = (set(numeric) | {wb.coordinates(k)[1]-1 for k in unavailable}) if role == "summary" else set()
+            last_summary = (set(numeric) | {wb.coordinates(k)[1]-1 for k in unavailable}) if role in {"summary", "ambiguous_summary"} else set()
             if role in {"summary", "section"}:
                 group.clear()
             if role == "section":

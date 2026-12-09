@@ -51,6 +51,27 @@ class BuildTargetSelectionTests(unittest.TestCase):
         self.assertFalse(result["publication_allowed"])
         self.assertEqual(len(result["posix"]["include"]), 4)
 
+    def test_explicit_priority_development_branch_runs_linux_cases_without_publication(self):
+        result = self.invoke("push", "windows-linux", "--ref", "refs/heads/build/windows-linux/verified-candidate")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        targets = json.loads(result.stdout)
+        self.assertFalse(targets["publication_allowed"])
+        self.assertEqual({row["platform"] for row in targets["posix"]["include"]},
+                         {"linux-x64", "linux-arm64"})
+        self.assertEqual(len(targets["universal_posix_install"]["include"]), 4)
+
+    def test_priority_ref_cannot_reduce_main_pr_tag_or_lookalike_branches(self):
+        for event, ref in (("push", "refs/heads/main"),
+                           ("push", "refs/heads/build/windows-linux"),
+                           ("push", "refs/tags/build/windows-linux/candidate"),
+                           ("push", "refs/heads/build/windows-linux-extra/candidate"),
+                           ("pull_request", "refs/heads/build/windows-linux/candidate")):
+            with self.subTest(event=event, ref=ref):
+                result = self.invoke(event, "windows-linux", "--ref", ref)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("requires a manual", result.stderr)
+                self.assertEqual(result.stdout, "")
+
     def test_priority_scope_cannot_silently_reduce_push_or_pull_request_gates(self):
         for event in ("push", "pull_request"):
             with self.subTest(event=event):

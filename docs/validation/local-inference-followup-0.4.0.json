@@ -1,0 +1,62 @@
+{
+  "schema": 1,
+  "measurement": "Actual local inference through ordinary financial model sample; no authored plan or requirements supplied",
+  "base_commit": "98b009724bbf742c0ed04c3cb88aee4d8068a962",
+  "model": {
+    "id": "unsloth/Qwen3.5-2B-GGUF",
+    "sha": "f6d5376be1edb4d416d56da11e5397a961aca8ae",
+    "files": [
+      {
+        "rfilename": "Qwen3.5-2B-Q4_K_M.gguf",
+        "blobId": "2dd42a93d110e1a333c7464693e3c38b979a940e",
+        "size": 1280835840,
+        "lfs": {
+          "sha256": "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223",
+          "size": 1280835840,
+          "pointerSize": 135
+        }
+      }
+    ]
+  },
+  "runtime_release": "b12977",
+  "inference_network_scope": "loopback",
+  "remote_ai_enabled": false,
+  "gpu_inference": false,
+  "request_timeout_seconds": 300,
+  "run_timeout_seconds": 1800,
+  "max_output_tokens": 4096,
+  "context_tokens": 16384,
+  "status": "waiting",
+  "elapsed_seconds": 302.2977912819988,
+  "reports": 0,
+  "issues": [
+    {
+      "category": "planning_waiting",
+      "reason": "The model request failed or returned unreadable data. No result was accepted."
+    }
+  ],
+  "input_capacity_measurements": [
+    {
+      "role": "planner",
+      "page": 1,
+      "request_sha256": "f5fe13fd6ff3c006ede9e5db46601fdb8b736a4fcc7dd52435589083877d0e56",
+      "input_tokens": 5212,
+      "source": "provider_count_api",
+      "precision": "provider_count",
+      "input_capacity": 12288
+    },
+    {
+      "role": "verifier",
+      "page": 1,
+      "request_sha256": "b8740a4e92402063e7b5b9b98cc0255309c13bf663c096a490275af58637f410",
+      "input_tokens": 5241,
+      "source": "provider_count_api",
+      "precision": "provider_count",
+      "input_capacity": 12288
+    }
+  ],
+  "passed": false,
+  "actual_private_H1_audit": false,
+  "private_receipt_sha256": "80d1e7b9acb2e342ee784e4b88df8e8b2d64fe08d3147138e01261714dc252bf",
+  "limits": "Synthetic financial sample timed out during initial requirement inventory. This is not a successful financial acceptance result."
+}

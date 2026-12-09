@@ -1,5 +1,6 @@
 """Spawn-safe task workers for bounded operation repair and deterministic verification."""
 
+import copy
 import json
 import sqlite3
 from contextlib import closing
@@ -15,9 +16,10 @@ from .planning import (
     all_cells,
     structural_plan_check,
 )
-from .providers import ProviderError, ProviderGateway, ProviderUnavailable
+from .providers import ModelBudgetExhausted, ModelResponseIncomplete, ProviderError, ProviderGateway, ProviderUnavailable
 from .repair_context import RepairDocuments, _fits_inline, paged_request, value_digest
 from .shared_budget import SharedBudget
+from .source_population_compatibility import SourcePopulationIncompatible, require_compatible_source_population
 from .workbooks import inspect_template
 
 _PHASE = {2: "reinspect", 3: "alternative_retrieval", 4: "independent_reconstruction"}
@@ -101,6 +103,9 @@ class _AttemptBudget:
 
     def snapshot(self):
         return self.shared.snapshot()
+
+    def record_response(self, metadata):
+        self.shared.record_response(metadata)
 
 
 def _fields_in(expression):
@@ -259,21 +264,34 @@ def _approval(context, receipt, *, record=False):
 
 def _session(task, context, template, documents):
     roles = _config(context).get("roles", {})
-    identity = fingerprint(
-        [
+    original_profiles = _config(context).get("profiles", [])
+    profiles = copy.deepcopy(original_profiles)
+    for profile in profiles:
+        # A user-adjusted output cap changes request capacity, not the current
+        # evidence, model identity or a proposal already checked against it.
+        # Other routing/reasoning changes still require their existing review.
+        profile.pop("max_output_tokens", None)
+    identity_parts = [
             task,
             context["scope"],
             template["sha256"],
             context["inventory"]["sha256"],
             roles,
-            _config(context).get("profiles", []),
+            profiles,
             context.get("publication_policy"),
             context.get("historical_learning"),
         ]
-    )
+    identity = fingerprint(identity_parts)
     path = Path(context["run_dir"]) / "repair-checkpoints" / (identity + ".json")
     attempt = context["attempt_number"]
-    saved = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    previous_path = path
+    if not previous_path.is_file():
+        # Older checkpoints included the full profile. An unchanged old
+        # profile can be read and migrated without discarding its progress.
+        legacy_parts = [*identity_parts]
+        legacy_parts[5] = original_profiles
+        previous_path = path.with_name(fingerprint(legacy_parts) + ".json")
+    saved = json.loads(previous_path.read_text(encoding="utf-8")) if previous_path.is_file() else {}
     interrupted = (context.get("previous_failure") or {}).get("category") in {
         "repair_provider_unavailable",
         "interrupted",
@@ -309,6 +327,10 @@ def _fail(reason, calls=0, category="repair_failed"):
 
 
 def execute_task(task, context):
+    try:
+        require_compatible_source_population(context.get("inventory", {}))
+    except SourcePopulationIncompatible as exc:
+        return {**_fail(str(exc), 0, exc.category), "evidence": {"population_compatibility": exc.details}}
     attempt = context.get("attempt_number", 1)
     if attempt == 1:
         return execution.execute_task(task, context)
@@ -424,6 +446,14 @@ def execute_task(task, context):
             ]
         result["tool_calls"] = budget.charged + result.get("tool_calls", 0)
         return result
+    except (ModelBudgetExhausted, ModelResponseIncomplete) as exc:
+        if save is not None:
+            save()
+        # A refused reservation or explicitly capacity-limited response has no
+        # complete proposal. Keep every charged request and proposal/review
+        # cursor while retaining this incomplete logical repair attempt.
+        return {**_fail(f"{_PHASE[attempt]}: {exc}", budget.charged if budget else 0,
+                        exc.category), "status": "waiting"}
     except ProviderUnavailable as exc:
         if save is not None:
             save()

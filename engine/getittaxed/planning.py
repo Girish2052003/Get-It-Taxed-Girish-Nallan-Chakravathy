@@ -26,7 +26,7 @@ from .planning_context import (
     pack,
     wire_size,
 )
-from .providers import ProviderError, ProviderUnavailable
+from .providers import ModelResponseIncomplete, ProviderError, ProviderUnavailable
 from .requirements import (
     check_mappings,
     evidence_index,
@@ -61,7 +61,7 @@ A task has id Sheet!A1,sheet,target,kind,depends_on,operation,requirement_refs [
 kind equals operation.type: aggregate,table,lookup,expression,observation,unresolved. Queries specify exactly one table_id OR relation. Relations: {type:family,family_id,fields?,scope_fields?}, {type:source,table_id,fields?,scope_fields?}, {type:union,inputs:[relations],types?}, {type:join,left,right,how:inner|left|full|semi|anti,on:[{left,right,type:text|decimal|date|exact}],cardinality:one_to_one|one_to_many|many_to_one|many_to_many}. fields maps logical->physical. For a different source dataset a population_exclusions entry binds table_id or family_id, reason:'different_dataset', requirement:{sheet,cell,text}, selected:{table_id,kind,value}, candidate:{kind,value}. kind identifies an actual header, preamble, sheet or native_name. Show contrasting source labels and the original template request; read table details. Never infer exclusion from filename resemblance. Reconcile all applicable partitions; use full family for repeated exports.
 An intermediate relation can group before joining: {type:group,input:<relation>,group_by:[fields],measures:[{heading,aggregate:sum|count|min|max|average|single,field?,value_type?}],filters?,deduplicate?,deduplicate_by?,rounding?}. Output fields are the group keys followed by measure headings. count omits field; single requires one consistent nonmissing value per group and permits value_type exact|text|decimal|date. Aggregate each input at its required grain before a join when joining raw details would multiply amounts. Project a relation with {type:project,input:<relation>,columns:[{heading,field|expression,value_type?:exact|text|decimal|date,nullable?:boolean,unit?:fraction|percent_points}],rounding?}. nullable applies only to field projection. Each expression uses input fields and current grounded operation constants, never sibling projection outputs. Outer filters can select a projected ratio. Missing operands, inconsistent single values and zero denominators are unresolved evidence, never automatic zero. All stage literals, filters, deduplication and rounding require current template grounding.
 A source/family leaf can bind current section-heading text with context_fields:{logical_field:{kind:section,column:physical_1_based_column,prefix?:literal,suffix?:literal,after?:literal,before?:literal}}. Read original source metadata and headings before selecting the column or delimiters. prefix/suffix must match the actual boundaries; after/before must occur exactly once. Context adds a logical field and cannot replace a mapped physical field. Only a recognized preceding section within that source table supplies the value; a possible new heading interrupts inheritance. Missing text, changed/repeated delimiters and ambiguous boundaries stay unresolved. Section rows are evidence for their following detail records, never additional transactions. Context fields can feed projection/grouping and declared scope_fields; their physical cells, original text, extracted values and affected detail rows remain in the independently reconstructed evidence.
-Leaf scope_fields maps company,branch,date to columns; alternatively leaf scope_evidence binds a dimension to {kind:preamble,row,column} (1-based) or {kind:path_component,index} (0-based relative to source root). Literal prefix/suffix trimming and documented alias identity allowed. Date metadata includes mode:interval|as_of_start|as_of_end|as_of. Never bind a dimension twice or infer a scope value from unrelated text. A source/family leaf can classify explicitly excluded ambiguous structural rows with detail_key:{fields:[logical identifiers],exclude_roles:[ambiguous_summary|ambiguous_section|ambiguous_header],requirement:{sheet,cell,text}}. Cite actual template wording for those identifiers; only rows with all such identifiers blank and matching a named structural role may be excluded. filters [{field,op:eq|ne|gt|ge|lt|le|in|contains,value,value_type?}]; calendar bounds {base:period_start|period_end,months:integer,end_of_month?:boolean}. Aggregate sum|count|min|max|average; field required except count. group_by:[fields], optional measures:[{heading,aggregate,field?}],having:[{field:$aggregate|groupfield,op,value}]; deduplicate_by only when explicitly required. Table columns [{heading,field|expression,value_type:text|decimal}], include_headers false under existing headings. Lookup requires field and one matching record.
+Leaf scope_fields maps company,branch,date to columns; alternatively leaf scope_evidence binds a dimension to {kind:preamble,row,column} (1-based) or {kind:path_component,index} (0-based relative to source root). Literal prefix/suffix trimming and documented alias identity allowed. Date metadata includes mode:interval|as_of_start|as_of_end|as_of. Never bind a dimension twice or infer a scope value from unrelated text. A source/family leaf can classify inferred structural candidates with detail_key:{fields:[logical identifiers],exclude_roles:[ambiguous_summary|ambiguous_section|ambiguous_header],include_roles?:[ambiguous_summary|ambiguous_section|ambiguous_header],requirement:{sheet,cell,text}}. Cite actual template wording for those identifiers. Inclusion requires an explicitly permitted include_roles role and every cited physical identifier populated; exclusion requires a named exclude_roles role and every such identifier blank. Missing permission, partially populated identifiers or unavailable identifier columns remain unresolved. Exclusion-only contracts grant no inclusion permission. Grid-inferred structure is always a candidate; native declared totals remain separately identified. filters [{field,op:eq|ne|gt|ge|lt|le|in|contains,value,value_type?}]; calendar bounds {base:period_start|period_end,months:integer,end_of_month?:boolean}. Aggregate sum|count|min|max|average; field required except count. group_by:[fields], optional measures:[{heading,aggregate,field?}],having:[{field:$aggregate|groupfield,op,value}]; deduplicate_by only when explicitly required. Table columns [{heading,field|expression,value_type:text|decimal}], include_headers false under existing headings. Lookup requires field and one matching record.
 Percentage predicates use value_type:percentage and an explicit current literal such as 7.5%; a plain decimal count threshold is different. Preserve the cited field and comparator. A ratio expression divides its current numerator by denominator and can declare unit:fraction; PERCENT_POINTS(numerator,denominator) produces percent_points and cannot be relabelled fraction. This helper is for declarative calculations, not a worksheet function. Use current template number_format metadata to select output representation: an effective unescaped % format scales a fraction for display, while a General/non-scaling cell may publish percentage points. Quoted/escaped % is literal text. Never double-scale or silently convert at publication. Numeric table/project columns may declare unit; scalar expressions/lookups/aggregates may declare operation.unit. Decide selection at the unrounded comparison boundary, then round the separately published amount; output rounding must not alter which records qualify. Unknown number-format overrides remain unresolved.
 Expression uses restricted arithmetic/functions; variables map names to declared task IDs or {task,sheet,cell}. Observation text may contain {variables} from verified tasks only. No fixed financial values. Optional rounding {places,mode:half_even|half_up|down} must be justified.
 """
@@ -179,6 +179,30 @@ def structural_plan_check(plan, template, inventory, *, require_coverage=True, c
 
 class PlanningPaused(ProviderUnavailable):
     """An unavailable/cancelled phase remains resumable, never a completed plan."""
+
+
+class RequirementInventoryIncomplete(PlanningPaused):
+    """An undiscovered page can contain global rules; no financial repair is safe."""
+
+    category = "requirement_inventory_incomplete"
+
+    def __init__(self, failures):
+        self.details = {"incomplete_passes": [failure.get("checkpoint") for failure in failures]}
+        summary = "; ".join(f"{failure.get('checkpoint', 'inventory')}: {failure['reason']}"
+                            for failure in failures)
+        super().__init__(f"Independent requirement inventory remains incomplete in {len(failures)} pass(es). "
+                         f"Checked discoveries and original attempt limits are retained; financial execution is paused. {summary[:2000]}")
+
+
+class ScopeDeclarationsAmbiguous(PlanningPaused):
+    """Conflicting global scope cannot be repaired using one arbitrary declaration."""
+
+    category = "scope_ambiguous"
+
+    def __init__(self, conflicts):
+        self.details = {"scope_conflicts": copy.deepcopy(conflicts)}
+        super().__init__("Conflicting original scope declarations prevent financial execution. "
+                         "Resolve the current template scope and start a new audit; existing evidence and attempt limits are retained.")
 
 
 class PlanningContractIncompatible(PlanningPaused):
@@ -374,14 +398,24 @@ class TemplatePlanner:
                     if not review["accepted"] or review["issues"]:
                         raise PlanError("Independent review rejected the proposal: " + json.dumps(review["issues"], ensure_ascii=False))
                 state.pop("proposal", None)
+                state.pop("waiting_reason", None)
+                state.pop("waiting_details", None)
                 state.update(accepted=True, value=proposal, in_flight=False)
                 atomic_json(self.state_path, self.state)
                 return copy.deepcopy(proposal)
             except (ProviderUnavailable, ConfigurationError) as exc:
                 state["waiting_reason"] = str(exc)
+                if isinstance(exc, ModelResponseIncomplete):
+                    state["waiting_details"] = exc.details
+                else:
+                    state.pop("waiting_details", None)
                 atomic_json(self.state_path, self.state)
+                if isinstance(exc, ModelResponseIncomplete):
+                    raise
                 raise PlanningPaused(str(exc)) from exc
             except (ProviderError, ValueError, TypeError, KeyError) as exc:
+                state.pop("waiting_reason", None)
+                state.pop("waiting_details", None)
                 state.update(failure=str(exc)[:2000], in_flight=False)
                 if isinstance(exc, InventoryValidationError):
                     state["failure_details"] = {"kind": "inventory_validation", "attempt": state["attempts"], "issues": exc.issues}
@@ -401,31 +435,66 @@ class TemplatePlanner:
         """Read all workbook pages before proposing any executable task."""
         if not hasattr(self, "documents") or self.input_identity[0] != template["sha256"]:
             self._prepare(template, {})
-        declarations, issues, scopes = [], [], []
+        declarations, issues, scopes, outcomes, failures = [], [], [], [], []
         self.reviewed_inventory = {"requirements":declarations, "issues":issues, "scopes":scopes}
         for i, data in enumerate(inventory_inputs(self.documents), 1):
             def check(proposal):
                 validate_inventory_proposal(template, proposal, self.evidence)
 
-            result = self._checked_request(f"inventory:page:{i}", INVENTORY_LANGUAGE, data, INVENTORY_SCHEMA, check)
-            declarations.extend(result["requirements"])
-            issues.extend(result["issues"])
-            scopes.append(normalize_scope(result["scope"], self.evidence))
             # A review of an existing proposal is vulnerable to its omissions.
-            # This independent request contains only the original workbook pages,
-            # never the first list, its classifications or its review verdict.
-            blind = self._checked_request(
-                f"inventory:blind:page:{i}",
-                INVENTORY_LANGUAGE + BLIND_INVENTORY_LANGUAGE,
-                {**data, "inventory_origin": "blind_verifier"}, INVENTORY_SCHEMA, check,
-                proposal_role="verifier", review_role=None)
-            declarations.extend(blind["requirements"])
-            issues.extend(issue for issue in blind["issues"] if issue not in issues)
-            scopes.append(normalize_scope(blind["scope"], self.evidence))
+            # The blind pass contains only original pages, never the first list,
+            # its classifications, rejection feedback or review verdict. A
+            # rejected first page must not prevent that independent discovery
+            # or hide later sheets behind one exhausted logical attempt budget.
+            requests = (
+                (f"inventory:page:{i}", INVENTORY_LANGUAGE, data, "planner", "verifier"),
+                (f"inventory:blind:page:{i}", INVENTORY_LANGUAGE + BLIND_INVENTORY_LANGUAGE,
+                 {**data, "inventory_origin": "blind_verifier"}, "verifier", None),
+            )
+            for identity, language, original, role, reviewer in requests:
+                try:
+                    result = self._checked_request(identity, language, original, INVENTORY_SCHEMA, check,
+                                                   proposal_role=role, review_role=reviewer)
+                except (ProviderUnavailable, ConfigurationError):
+                    # Transport, cancellation and incompatible retained
+                    # contracts pause immediately. They are not exhausted
+                    # semantic interpretations and cannot authorize new work.
+                    raise
+                except PlanError as error:
+                    failure = {"category": "requirement_inventory_incomplete", "checkpoint": identity,
+                               "reason": str(error)}
+                    failures.append(failure)
+                    issues.append(failure)
+                    outcome = {"checkpoint": identity, "status": "exhausted", "reason": str(error)}
+                else:
+                    declarations.extend(result["requirements"])
+                    issues.extend(issue for issue in result["issues"] if issue not in issues)
+                    scopes.append(normalize_scope(result["scope"], self.evidence))
+                    outcome = {"checkpoint": identity, "status": "accepted"}
+                saved = self.state.get(identity, {})
+                outcome.update(attempts=saved.get("attempts", 0), fingerprint=saved.get("fingerprint"),
+                               document_pages=[{"document": page["document"], "page": page["page"]}
+                                               for page in data["workbook"]])
+                outcomes.append(outcome)
+                # This is diagnostic evidence, not an accepted manifest. In
+                # particular no caller may infer complete coverage from it.
+                atomic_json(self.run_dir / "inventory-progress.json", {
+                    "version": 1, "template_sha256": template["sha256"],
+                    "input_identity": self.input_identity, "complete": False, "outcomes": outcomes})
+        if failures:
+            # An unresolved page may contain global scope or cross-sheet rules.
+            # Retain later checked declarations for explicit recovery, but do
+            # not compile financial work using an assumed complete inventory.
+            raise RequirementInventoryIncomplete(failures)
         scope, conflicts = merge_scopes(scopes)
         issues.extend(conflicts)
+        if conflicts:
+            raise ScopeDeclarationsAmbiguous(conflicts)
         manifest = make_manifest(template, declarations, issues=issues)
         atomic_json(self.run_dir / "requirement-manifest.json", manifest)
+        atomic_json(self.run_dir / "inventory-progress.json", {
+            "version": 1, "template_sha256": template["sha256"],
+            "input_identity": self.input_identity, "complete": True, "outcomes": outcomes})
         return manifest, scope, issues
 
     def _prepare_partial(self, proposal, plan, assigned, template, inventory):
@@ -565,6 +634,8 @@ class TemplatePlanner:
                 state["subset_accepted"] = review["accepted"] and not review["issues"]
             except (ProviderUnavailable, ConfigurationError) as exc:
                 atomic_json(self.state_path, self.state)
+                if isinstance(exc, ModelResponseIncomplete):
+                    raise
                 raise PlanningPaused(str(exc)) from exc
             except (ValueError, ProviderError):
                 state["subset_accepted"] = False
@@ -736,21 +807,53 @@ def normalize_scope(scope, evidence, *, _path="scope"):
 
 
 def merge_scopes(declarations):
+    """Reconcile page/blind declarations without duplicating one legal scope.
+
+    Independent passes can cite different original cells for the same company.
+    Those citations must be retained together, not become two overlapping audits.
+    Only the same canonical company name coalesces; aliases never merge entities.
+    Conflicting periods or other scalar declarations remain explicit issues.
+    """
     merged, issues = {}, []
-    def merge(dest, src):
+
+    def identity(value):
+        return " ".join(value.split()).casefold() if isinstance(value, str) else None
+
+    def merge(dest, src, path="scope"):
         for key, value in src.items():
             if value is None or value == [] or value == {}:
                 continue
-            if key not in dest:
+            if key == "companies" and isinstance(value, list):
+                companies = dest.setdefault(key, [])
+                for company in value:
+                    name = identity(company.get("company")) if isinstance(company, dict) else None
+                    matching = next((entry for entry in companies
+                                     if name and isinstance(entry, dict)
+                                     and identity(entry.get("company")) == name), None)
+                    if matching is not None:
+                        merge(matching, company, f"{path}.companies[{matching.get('company')!r}]")
+                    elif company not in companies:
+                        companies.append(copy.deepcopy(company))
+            elif key not in dest:
                 dest[key] = copy.deepcopy(value)
             elif isinstance(value, dict) and isinstance(dest[key], dict):
-                merge(dest[key], value)
+                merge(dest[key], value, f"{path}.{key}")
             elif isinstance(value, list) and isinstance(dest[key], list):
                 for v in value:
                     if v not in dest[key]:
                         dest[key].append(copy.deepcopy(v))
+            elif key == "company" and identity(dest[key]) and identity(dest[key]) == identity(value):
+                # Downstream source matching preserves interior whitespace.
+                # Retain this independently grounded spelling as an explicit
+                # alias before coalescing, or its source population disappears.
+                if dest[key].strip().casefold() != value.strip().casefold():
+                    aliases = dest.setdefault("aliases", [])
+                    if value not in aliases:
+                        aliases.append(copy.deepcopy(value))
+                continue
             elif dest[key] != value:
-                issues.append({"category":"scope_ambiguous","reason":f"Workbook pages provide conflicting values for scope {key}."})
+                issues.append({"category": "scope_ambiguous",
+                               "reason": f"Workbook pages provide conflicting values for {path}.{key}."})
     for declaration in declarations:
         merge(merged, declaration)
     return merged, issues

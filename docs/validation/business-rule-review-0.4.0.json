@@ -1,0 +1,1191 @@
+{
+  "schema": 1,
+  "kind": "bounded_source_review",
+  "base_commit": "98b009724bbf742c0ed04c3cb88aee4d8068a962",
+  "financial": {
+    "captured_at": "2026-12-09T14:21:08.852174+00:00",
+    "start_captured_at": "2026-12-09T13:48:35.131702+00:00",
+    "base_commit": "98b009724bbf742c0ed04c3cb88aee4d8068a962",
+    "status": "Bounded independent source review complete for listed file hashes; no outstanding material finding in reviewed final changes",
+    "file_count": 52,
+    "line_count": 17391,
+    "files": [
+      {
+        "file": "__init__.py",
+        "lines": 1,
+        "bytes": 22,
+        "sha256": "e364931a8afff672985ee99f795e6d8b20ff33c55d71d757ec211ec6689b3c19",
+        "changed_since_start": false,
+        "review": "full source read; subsequent functional deltas re-reviewed"
+      },
+      {
+        "file": "__main__.py",
+        "lines": 74,
+        "bytes": 3221,
+        "sha256": "b3d51865d5d1350ba861b085fddc14bc45230b5483a358d211c85a6c84d45330",
+        "changed_since_start": false,
+        "review": "full source read; subsequent functional deltas re-reviewed"
+      },
+      {
+        "file": "acceptance.py",
+        "lines": 279,
+        "bytes": 15525,
+        "sha256": "2ebd7e13c26fd015278cb5e23676cc9ea2cf407b7f380e3a1de8d20f320e3c58",
+        "changed_since_start": false,
+        "review": "full source read; subsequent functional deltas re-reviewed"
+      },
+      {
+        "file": "audit_experience.py",
+        "lines": 337,
+        "bytes": 18827,
+        "sha256": "0f99f7038650f1677c94d61a8fe733dcb2bf1d1231f1676c25e10996163c4ca8",
+        "changed_since_start": false,
+        "review": "full source read; subsequent functional deltas re-reviewed"
+      },
+      {
+        "file": "audit_memory.py",
+        "lines": 1215,
+        "bytes": 83645,
+        "sha256": "12fd7500b00c2064cb0595b98bfecc7084f852350d9501c459b97c6a999e7d60",
+        "changed_since_start": false,
+        "review": "full source read; subsequent functional deltas re-reviewed"
+      },
+      {
+        "file": "audit_memory_guidance.py",
+        "lines": 64,
+        "bytes": 4718,
+        "sha256": "714786875382d816cdd96bebc126421347dbab5880dd1d94b2eb4d36ed1cbfb2",
+        "changed_since_start": false,
+        "review": "full source read; subsequent functional deltas re-reviewed"
+      },
+      {
+        "file": "audit_memory_patterns.py",
+        "lines": 342,
+        "bytes": 17950,
+        "sha256": "570f72e2613a86b1a87ee18177e0cd0fa80aec88bfd97d070bbb98599175bd82",
+        "changed_since_start": false,
+        "review": "full source read; subsequent functional deltas re-reviewed"
+      },
+      {
+        "file": "audit_memory_style.py",
+        "lines": 87,
+        "bytes": 4817,
+        "sha256": "ed6812c9477b279ffb119325f384499f757639a0aa2102579188a72dd8276649",
+        "changed_since_start": false,
+        "review": "full source read; subsequent functional deltas re-reviewed"
+      },
+      {
+        "file": "calendar_math.py",
+        "lines": 169,
+        "bytes": 7730,
+        "sha256": "3f6ff37fdd53c06db9fe16a52dabd7838fad0bdcb8e01ad2f9c8d190327d9853",
+        "changed_since_start": false,
+        "review": "full source read; subsequent functional deltas re-reviewed"
+      },
+      {
+        "file": "catalog_proof.py",
+        "lines": 92,
+        "bytes": 4185,
+        "sha256": "d58ea2baf0b205ba05fdaac98bb207b36545ad13175fc3b5abbb39400bd30b70",
+        "changed_since_start": false,
+        "review": "full source read; subsequent functional deltas re-reviewed"
+      },
+      {
+        "file": "contracts.py",
+        "lines": 300,
+        "bytes": 15205,
+        "sha256": "a36398059e37f4132fdae5b22efecae3bad90a2c84f7f39ac68c1f8aac120dfd",
+        "changed_since_start": false,
+        "review": "full source read; subsequent functional deltas re-reviewed"
+      },
+      {
+        "file": "demo.py",
+        "lines": 116,
+        "bytes": 7448,
+        "sha256": "ee8d83fdba06219384d0495833fcecee05dbec28b5d31b2893c7899fa74aca45",
+        "changed_since_start": false,
+        "review": "full source read; subsequent functional deltas re-reviewed"
+      },
+      {
+        "file": "execution.py",
+        "lines": 1659,
+        "bytes": 75421,
+        "sha256": "614a40bb84bc003ed5514fb3b8110e76a320ff3c2eb5f1892f55b61d50501de0",
+        "changed_since_start": true,
+        "review": "full source read; subsequent functional deltas re-reviewed"
+      },
+      {
+        "file": "expressions.py",
+        "lines": 447,
+        "bytes": 19347,
+        "sha256": "c4bd43fb728214855e17465eda280c90e5cb5b883c968b2a2a96bc8e3e9edfd2",
+        "changed_since_start": false,
+        "review": "full source read; subsequent functional deltas re-reviewed"
+      },
+      {
+        "file": "formula_extended.py",
+        "lines": 489,
+        "bytes": 23042,
+        "sha256": "5e37143c60ffaa1ed5fc65d06565d97b18cfc300ab5dfb80a4c05c502fd8042c",
+        "changed_since_start": false,
+        "review": "full source read; subsequent functional deltas re-reviewed"
+      },
+      {
+        "file": "formula_functions.py",
+        "lines": 389,
+        "bytes": 15833,
+        "sha256": "ef485cb05d24baa2e8e3910b5e315c68eaa29630102480ab5152043795005cd3",
+        "changed_since_start": false,
+        "review": "full source read; subsequent functional deltas re-reviewed"
+      },
+      {
+        "file": "formula_wildcards.py",
+        "lines": 26,
+        "bytes": 1230,
+        "sha256": "4ec50d9546effa0e1694bd2a3bbf67257dae210220dcf12af7bd38aca11f32fa",
+        "changed_since_start": false,
+        "review": "full source read; subsequent functional deltas re-reviewed"
+      },
+      {
+        "file": "learning_context.py",
+        "lines": 29,
+        "bytes": 1531,
+        "sha256": "58cc0e3583cc41a7daff8143fe14e9bf81e9cbc274ef0b97ea7939eb6db4e6ad",
+        "changed_since_start": false,
+        "review": "full source read; subsequent functional deltas re-reviewed"
+      },
+      {
+        "file": "ledger.py",
+        "lines": 275,
+        "bytes": 17102,
+        "sha256": "49136c611bbead04a9aebe6f30b042ccb29e6dc1d4566eb7f9c3149d8e748085",
+        "changed_since_start": true,
+        "review": "full source read; subsequent functional deltas re-reviewed"
+      },
+      {
+        "file": "number_formats.py",
+        "lines": 303,
+        "bytes": 17210,
+        "sha256": "195bc7b77d62607f83ad739740a6d32480537e2ef2abb58dffbee47a5f4fc19d",
+        "changed_since_start": false,
+        "review": "full source read; subsequent functional deltas re-reviewed"
+      },
+      {
+        "file": "ooxml_text.py",
+        "lines": 38,
+        "bytes": 1836,
+        "sha256": "dc39193b434d86cb45acd54a6c0263233052f85e7d1987418d831475d32b6201",
+        "changed_since_start": false,
+        "review": "full source read; subsequent functional deltas re-reviewed"
+      },
+      {
+        "file": "percentages.py",
+        "lines": 145,
+        "bytes": 5926,
+        "sha256": "017c1eda35679128413c3177fddd3c3700bb505bc80035be816b586dc2a44b76",
+        "changed_since_start": false,
+        "review": "full source read; subsequent functional deltas re-reviewed"
+      },
+      {
+        "file": "planning.py",
+        "lines": 973,
+        "bytes": 71268,
+        "sha256": "8ca8a4f2f07e79e58af1bd83d5f72d10838ba796417a0aae1dffbb1cf507a9a7",
+        "changed_since_start": true,
+        "review": "full source read; subsequent functional deltas re-reviewed"
+      },
+      {
+        "file": "planning_context.py",
+        "lines": 292,
+        "bytes": 13176,
+        "sha256": "4adf4a587cf511a58ea83655bf680102281ecf1d02f3c8e34a1ee4a02ae3e81d",
+        "changed_since_start": false,
+        "review": "full source read; subsequent functional deltas re-reviewed"
+      },
+      {
+        "file": "planning_recovery.py",
+        "lines": 144,
+        "bytes": 6132,
+        "sha256": "40541bb90ad376f1971b4cd49a79c3d35150e7b7ac44bcc4f95cecb048e15cc9",
+        "changed_since_start": false,
+        "review": "full source read; subsequent functional deltas re-reviewed"
+      },
+      {
+        "file": "planning_schemas.py",
+        "lines": 98,
+        "bytes": 6328,
+        "sha256": "e15ebc6014dababf42dd75d469a8aa3d15529cd36d1160d2e8f6ce4fe3af3fd7",
+        "changed_since_start": false,
+        "review": "full source read; subsequent functional deltas re-reviewed"
+      },
+      {
+        "file": "planning_selection.py",
+        "lines": 109,
+        "bytes": 6653,
+        "sha256": "1590844e925fb00337b2a1760dee4ea78f4aada869513e2ef8f95b39d1f3b44f",
+        "changed_since_start": false,
+        "review": "full source read; subsequent functional deltas re-reviewed"
+      },
+      {
+        "file": "prompt_encoding.py",
+        "lines": 83,
+        "bytes": 3518,
+        "sha256": "2db1578f2f6db62c8436d77991cd0d8e0084140273177abd863fddc577d81de5",
+        "changed_since_start": false,
+        "review": "full source read; subsequent functional deltas re-reviewed"
+      },
+      {
+        "file": "publication.py",
+        "lines": 412,
+        "bytes": 22785,
+        "sha256": "7a0b87bb6040b3d2d6c9d5bad051cff54788b644813d0664e1496bd504dabef2",
+        "changed_since_start": false,
+        "review": "full source read; subsequent functional deltas re-reviewed"
+      },
+      {
+        "file": "relation_schema.py",
+        "lines": 678,
+        "bytes": 29331,
+        "sha256": "9932ad06be6b924035837a7c0225c32451a2d18f6d382c11db14a8d382dd94b7",
+        "changed_since_start": true,
+        "review": "full source read; subsequent functional deltas re-reviewed"
+      },
+      {
+        "file": "relation_stages.py",
+        "lines": 201,
+        "bytes": 9681,
+        "sha256": "3f0b4e7278988838a82650679bb1d6c8d308f4c3c275788ab780b439d0b83c0a",
+        "changed_since_start": false,
+        "review": "full source read; subsequent functional deltas re-reviewed"
+      },
+      {
+        "file": "relations.py",
+        "lines": 635,
+        "bytes": 26588,
+        "sha256": "3b90a71b07c10bae401dfb695589ac1387a5bfd89ecb2132a24aa7757a37a071",
+        "changed_since_start": true,
+        "review": "full source read; subsequent functional deltas re-reviewed"
+      },
+      {
+        "file": "repair_context.py",
+        "lines": 205,
+        "bytes": 9367,
+        "sha256": "8fcac50e44921cdd98bbe1da8438b684095a46c9d0dd0ec961927aa88b21a22b",
+        "changed_since_start": false,
+        "review": "full source read; subsequent functional deltas re-reviewed"
+      },
+      {
+        "file": "requirements.py",
+        "lines": 471,
+        "bytes": 23021,
+        "sha256": "89ffeed426d3f76e40aad2b4761b33df8636771375309db2786427352cbcac20",
+        "changed_since_start": false,
+        "review": "full source read; subsequent functional deltas re-reviewed"
+      },
+      {
+        "file": "scheduler.py",
+        "lines": 280,
+        "bytes": 14841,
+        "sha256": "5a3d88c70464cbe6986b1040f62fda46313709c7298410861d67d5019d9b84d3",
+        "changed_since_start": true,
+        "review": "full source read; subsequent functional deltas re-reviewed"
+      },
+      {
+        "file": "service.py",
+        "lines": 1455,
+        "bytes": 97239,
+        "sha256": "3532cbbefd2ab18bfcefbdf85a247495decfaa838ef0b7b1101e08074c7c9e1e",
+        "changed_since_start": true,
+        "review": "full source read; subsequent functional deltas re-reviewed"
+      },
+      {
+        "file": "shared_budget.py",
+        "lines": 87,
+        "bytes": 4184,
+        "sha256": "31aade6a8f6e1fa7911596deb74140ccad81ce9295afded9e94056bfd28767b0",
+        "changed_since_start": true,
+        "review": "full source read; subsequent functional deltas re-reviewed"
+      },
+      {
+        "file": "source_binary.py",
+        "lines": 179,
+        "bytes": 8653,
+        "sha256": "9ec4822dffd03aa393f64e42f4f0e6ad5d68496e7f62911510829d1f7f34d92c",
+        "changed_since_start": false,
+        "review": "full source read; subsequent functional deltas re-reviewed"
+      },
+      {
+        "file": "source_context.py",
+        "lines": 203,
+        "bytes": 12596,
+        "sha256": "478f00d242d502c79fb892306b0ae273798faad74f874dc445e42c4b67bd1e16",
+        "changed_since_start": true,
+        "review": "full source read; subsequent functional deltas re-reviewed"
+      },
+      {
+        "file": "source_grid.py",
+        "lines": 233,
+        "bytes": 12192,
+        "sha256": "57e5ee9c2478223d1c217d3d37f0a1b0112923c133230b40c39639a18c22a877",
+        "changed_since_start": true,
+        "review": "full source read; subsequent functional deltas re-reviewed"
+      },
+      {
+        "file": "source_interchange.py",
+        "lines": 223,
+        "bytes": 9436,
+        "sha256": "a807521ebfa0a1d1274184cd0acfaa2f4c7237f5c6d9fa72182c7bb6d480e514",
+        "changed_since_start": false,
+        "review": "full source read; subsequent functional deltas re-reviewed"
+      },
+      {
+        "file": "source_json.py",
+        "lines": 52,
+        "bytes": 1671,
+        "sha256": "9178f029065889a80874c871af09462d82bd18c07ba743fd0bfc3388c723dda5",
+        "changed_since_start": false,
+        "review": "full source read; subsequent functional deltas re-reviewed"
+      },
+      {
+        "file": "source_population_compatibility.py",
+        "lines": 54,
+        "bytes": 2624,
+        "sha256": "9379c74f164a7af7e7e8d3ba61a7abc574b171783b6596699783fee253403540",
+        "changed_since_start": true,
+        "review": "full source read"
+      },
+      {
+        "file": "source_scope.py",
+        "lines": 173,
+        "bytes": 7322,
+        "sha256": "2bb112ac3dfc352ed81e3866037d43584c3983c6538743ce93187983a7a8a00a",
+        "changed_since_start": false,
+        "review": "full source read; subsequent functional deltas re-reviewed"
+      },
+      {
+        "file": "source_store.py",
+        "lines": 394,
+        "bytes": 17212,
+        "sha256": "972af71c8ee5965ea74f52e0f96d4787f87865f23c9cb822d159f7e049a70935",
+        "changed_since_start": false,
+        "review": "full source read; subsequent functional deltas re-reviewed"
+      },
+      {
+        "file": "sources.py",
+        "lines": 810,
+        "bytes": 33118,
+        "sha256": "1450939a7cd82f0814b846a90481b35ff792edcd37ba4759221ceea479708e6a",
+        "changed_since_start": true,
+        "review": "full source read; subsequent functional deltas re-reviewed"
+      },
+      {
+        "file": "template_references.py",
+        "lines": 158,
+        "bytes": 7767,
+        "sha256": "1a71256dd46d09df5c0c7da12e62e5d497817d6db3abf154805be7556da41a9e",
+        "changed_since_start": false,
+        "review": "full source read; subsequent functional deltas re-reviewed"
+      },
+      {
+        "file": "workbook_instructions.py",
+        "lines": 73,
+        "bytes": 3602,
+        "sha256": "a991def9fdc5fb933413970edb91e11da76c654abd5961d3c46dc0f8f59de003",
+        "changed_since_start": false,
+        "review": "full source read; subsequent functional deltas re-reviewed"
+      },
+      {
+        "file": "workbook_notes.py",
+        "lines": 249,
+        "bytes": 12598,
+        "sha256": "c4c097309d6430612ec079f73aa6428a8cd0f9360d8168bd6442b5578ca711ae",
+        "changed_since_start": false,
+        "review": "full source read; subsequent functional deltas re-reviewed"
+      },
+      {
+        "file": "workbook_references.py",
+        "lines": 183,
+        "bytes": 9064,
+        "sha256": "c57a75d796b91372c73dc790b9b60771afb1869aa148c8e058bf2334fdd66d50",
+        "changed_since_start": false,
+        "review": "full source read; subsequent functional deltas re-reviewed"
+      },
+      {
+        "file": "workbooks.py",
+        "lines": 881,
+        "bytes": 42212,
+        "sha256": "955b627926131a2bdd963d6561b63964fa05a06b031f7716cee70f19724c8695",
+        "changed_since_start": false,
+        "review": "full source read; subsequent functional deltas re-reviewed"
+      },
+      {
+        "file": "workers.py",
+        "lines": 527,
+        "bytes": 22050,
+        "sha256": "6f9f63d527dad89c8ccf99879e2595cbd09249ed0171a46c8eaaf5336a0bb6f0",
+        "changed_since_start": true,
+        "review": "full source read; subsequent functional deltas re-reviewed"
+      }
+    ],
+    "excluded_partition": [
+      "architecture.py",
+      "config.py",
+      "credential_backends.py",
+      "hardware.py",
+      "hardware_devices.py",
+      "json_adapter.py",
+      "local_models.py",
+      "model_acceptance.py",
+      "model_catalog.py",
+      "paths.py",
+      "platform_support.py",
+      "providers.py",
+      "runtime_archives.py",
+      "runtime_configuration.py",
+      "runtime_macho.py",
+      "token_counting.py",
+      "updates.py"
+    ],
+    "additional_reviewed_files": [
+      {
+        "file": "providers.py",
+        "scope": "explicit capacity and non-complete native response handling; full provider module read",
+        "sha256": "538d807c8ac4e1ab33eecb7cb4e64eb09f31bf368bc8a5e1d7b85ab433e3cfd3"
+      }
+    ],
+    "conclusions": [
+      "No normal-audit fixed company, branch, annexure, source filename/folder, source-column or financial-threshold allowlist/default was found in the covered source.",
+      "Ordinary scope, field mappings, numeric thresholds, and output ownership remain grounded in current template/source evidence and declarative contracts.",
+      "Fixed values for demo and model acceptance are isolated known-answer fixtures; service audit.start does not accept a model_acceptance flag from RPC parameters.",
+      "Runtime and format limits, protocol enums, operation grammar, and maximum initial-plus-three-repair policy are finite implementation contracts, not business-specific rules.",
+      "Structural-row inference formerly removed legitimate records and could certify a reduced population. Current v14 retains inferred candidates; grounded explicit physical-key inclusion/exclusion, section-context admission, complete scope discovery and retained-population guards address the reproduced paths.",
+      "Explicit native capacity or non-complete responses now pause before JSON content acceptance; charged requests and logical attempts remain retained."
+    ],
+    "independent_recent_checks": [
+      {
+        "command": "PYTHONPATH=engine:engine/tests audit-venv/bin/python -m unittest test_source_context test_scope_detail_candidates test_total_named_detail test_scope_reconciliation",
+        "tests": 26,
+        "seconds": 0.31,
+        "result": "PASS"
+      },
+      {
+        "command": "PYTHONPATH=engine:engine/tests audit-venv/bin/python -m unittest test_legacy_population_compatibility",
+        "tests": 9,
+        "seconds": 0.278,
+        "result": "PASS"
+      },
+      {
+        "command": "PYTHONPATH=engine:engine/tests audit-venv/bin/python -m unittest test_provider_incomplete_response test_provider_output_capacity test_execution_output_capacity test_model_budget_pause test_execution_budget_pause",
+        "tests": 25,
+        "seconds": 21.513,
+        "result": "PASS"
+      }
+    ],
+    "review_limits": [
+      "This is source review plus bounded physical synthetic regressions, not acceptance of an actual H1 audit, a live model, arbitrary future templates or universal native hardware.",
+      "The supported declarative operation/formula grammar, source formats, locale/date parsers, header inference, and row/column/resource bounds remain finite. Arbitrary business formats are not certified.",
+      "The retained-population guard detects positive recorded removed-role counts; it does not migrate old artifacts or infer missing historical metadata.",
+      "Missing native stop markers and custom json_http responses deliberately retain compatibility; custom adapters have no declared completion-status mapping.",
+      "All current source hashes are recorded. Later edits require reviewing the changed files again.",
+      "Seventeen infrastructure engine files and desktop/native production code are covered by the separate infrastructure reviewer; providers.py received an additional focused cross-review here."
+    ],
+    "production_edits_by_reviewer": [],
+    "test_edit_authorized_by_parent": "engine/tests/test_provider_incomplete_response.py",
+    "test_edit_sha256": "a6e4205f43ef5805d91872361c1b274c0a16e30a3144bb4fda1b0488fa91a347",
+    "root": "engine/getittaxed"
+  },
+  "infrastructure": {
+    "schema": 1,
+    "reviewed_at_utc": "2026-12-09T14:23:14.304553+00:00",
+    "status": "bounded_static_review_complete",
+    "scope": {
+      "engine_modules": 17,
+      "desktop_production_csharp": 26,
+      "supplemental_files": 9,
+      "total_files": 52,
+      "start_lines": 14392
+    },
+    "partition": "Seventeen infrastructure engine modules, production desktop files and specified delivery helpers. The independent financial review covers the other 52 engine modules.",
+    "methods": [
+      "SHA-256 inventory of every in-scope source file before review and at this checkpoint",
+      "Case-insensitive business identifiers, annexure/period/threshold and source-selection literal scan across every infrastructure module and production desktop C# file",
+      "Fixed-cell-address, numeric calculation, date, financial-label, provider/model, endpoint and direct request-binding scan of production desktop code",
+      "Semantic reading of synthetic acceptance routing, physical user-input paths, model/provider configuration, token metadata, local runtime import, credentials, update identity and platform support code",
+      "Semantic reading of complete CI selector/build/publication workflows and publication metadata/history helpers",
+      "Independent execution of eight existing CI-selector regression tests"
+    ],
+    "material_forbidden_business_rule_findings": [],
+    "classified_literals": [
+      {
+        "classification": "explicit synthetic known-answer acceptance",
+        "files": [
+          "engine/getittaxed/model_acceptance.py"
+        ],
+        "detail": "Example Trading, East/West, known amounts, Summary/Selected transactions and fixed cells are synthetic fixture expectations. Normal audit.start cannot set the retained model_acceptance flag; both saved-report checks are gated by it. Separate reviewer independently confirmed service routing and sample/demo learning exclusion."
+      },
+      {
+        "classification": "explicit desktop test routes",
+        "files": [
+          "desktop/GetItTaxed.Desktop/MainWindow.Integration.cs",
+          "desktop/GetItTaxed.CrossPlatform/MainWindow.Integration.cs",
+          "desktop/GetItTaxed.Desktop/UnavailableModelProbe.cs"
+        ],
+        "detail": "Synthetic company/model names, threshold 25 removal assertion, fixed two-branch expectations and deliberate HTTP 503 are isolated to explicit integration/model-sample probes."
+      },
+      {
+        "classification": "operator wording",
+        "files": [
+          "desktop/GetItTaxed.Desktop/MainWindow.Acceptance.cs"
+        ],
+        "detail": "Anna appears in UI explanatory text. Actual company, branch, period and comparison paths are read from user controls; these words do not select financial populations."
+      },
+      {
+        "classification": "publisher and protocol identities",
+        "files": [
+          "engine/getittaxed/config.py",
+          "engine/getittaxed/providers.py",
+          "engine/getittaxed/local_models.py",
+          "engine/getittaxed/updates.py"
+        ],
+        "detail": "Fixed repository feed, protocol routes, managed Ollama distribution endpoints, archive security exceptions and pinned runtime component names identify application delivery/protocol contracts. They do not encode financial customer rules. Profiles/endpoints/model IDs remain user inputs."
+      },
+      {
+        "classification": "hardware and security contracts",
+        "files": [
+          "engine/getittaxed/architecture.py",
+          "engine/getittaxed/platform_support.py",
+          "engine/getittaxed/hardware.py",
+          "engine/getittaxed/hardware_devices.py",
+          "engine/getittaxed/runtime_archives.py",
+          "engine/getittaxed/runtime_macho.py",
+          "engine/getittaxed/credential_backends.py"
+        ],
+        "detail": "Architecture enums/magic values, ABI/native loader rules, deadlines, resource limits and protected storage identifiers are explicit implementation constraints. Detected unsupported architectures are not advertised as runnable packages."
+      }
+    ],
+    "ci_findings": {
+      "designated_priority_namespace": "refs/heads/build/windows-linux/",
+      "partial_priority_run_can_publish": false,
+      "manual_run_can_publish": false,
+      "main_and_pull_requests_retain_full_native_matrix": true,
+      "release_needs_complete_engine_scale_native_and_installer_jobs": true,
+      "release_requires_main_push_and_selector_publication_allowed": true,
+      "draft_source_commit_and_portable_hash_binding_checked": true,
+      "signed_update_metadata_complete_platform_binding_checked": true,
+      "published_historical_client_population_and_hash_checks_checked": true,
+      "upgrade_rollback_reupgrade_gates_preserved": true,
+      "tests": {
+        "module": "engine.tests.test_build_target_selection",
+        "ran": 8,
+        "passed": 8,
+        "duration_seconds": 0.791
+      },
+      "live_ci_or_distribution_execution": "Not performed by this read-only review; static safeguards and selector unit tests are not remote deployment acceptance."
+    },
+    "independence_limits": [
+      "This reviewer authored the earlier architecture/platform_support/hardware and two narrow desktop hardware-summary changes. Another reviewer/root must supply independent review of those patches.",
+      "Literal scans and semantic source review are not a formal proof that all business semantics or all possible future inputs are correct.",
+      "No private financial outputs, native operating-system runs, live provider results or universal compatibility are accepted by this receipt.",
+      "Newly authored source-context/scope integration is outside this 17-module partition; the separate reviewer read it and independently reran 26 focused tests successfully."
+    ],
+    "reviewed_start_files": [
+      {
+        "path": ".github/workflows/build.yml",
+        "sha256": "5184a2b3bdd9e4dcbcb3a16ef025723cfe00136a9e3c5c46c517dbf1db1e4b64",
+        "lines": 625
+      },
+      {
+        "path": ".github/workflows/publish-update.yml",
+        "sha256": "8c47b5c0871225a8a5b36c793ba10cf1112d5e49bce03374e3ee51328d2eee90",
+        "lines": 342
+      },
+      {
+        "path": "desktop/GetItTaxed.CrossPlatform/App.cs",
+        "sha256": "ea49e361d4b42c22936fc12bb74d583b1fdd1e3dc093f129a96f0eb63e040045",
+        "lines": 102
+      },
+      {
+        "path": "desktop/GetItTaxed.CrossPlatform/MainWindow.Audit.cs",
+        "sha256": "7916f0bbbdb20e760e521ce20e9fa813a8ecf283ba7f3b26bb030d362cf2f868",
+        "lines": 235
+      },
+      {
+        "path": "desktop/GetItTaxed.CrossPlatform/MainWindow.Integration.cs",
+        "sha256": "8a36b197d6b61645258f27b9de058b32238a902f0a4bbe353ded76d63abc2b9e",
+        "lines": 279
+      },
+      {
+        "path": "desktop/GetItTaxed.CrossPlatform/MainWindow.LocalModels.cs",
+        "sha256": "56ac1c9d52425dee5d8bb69aa70926d77f276893a82d0c7e31220433064bbb05",
+        "lines": 185
+      },
+      {
+        "path": "desktop/GetItTaxed.CrossPlatform/MainWindow.Memory.cs",
+        "sha256": "040ed98065eec7cb1297bf41ef6d21e8fd4f06340676c334cc9c52e1097e8f61",
+        "lines": 170
+      },
+      {
+        "path": "desktop/GetItTaxed.CrossPlatform/MainWindow.Settings.cs",
+        "sha256": "01a56d4bab25e84ce84c7a488774c527ce745558885a604bbbf16b3a3e188dd4",
+        "lines": 473
+      },
+      {
+        "path": "desktop/GetItTaxed.CrossPlatform/MainWindow.Updates.cs",
+        "sha256": "a23f69b84f8f81f6cb9e7deff4ed2571d3b50af386a257b341fd26b9016ac16b",
+        "lines": 137
+      },
+      {
+        "path": "desktop/GetItTaxed.CrossPlatform/MainWindow.cs",
+        "sha256": "cc0dde5adbeebcebae60912a0dc1418dd36b9f71b606eee806abe925249fd958",
+        "lines": 264
+      },
+      {
+        "path": "desktop/GetItTaxed.CrossPlatform/Program.cs",
+        "sha256": "c0b74a4f361ef342ef3f32d2d8d915ff88b909811b695cd3f278661d04438807",
+        "lines": 11
+      },
+      {
+        "path": "desktop/GetItTaxed.CrossPlatform/StructuredFields.cs",
+        "sha256": "237c70778df64f6f1ee5ec818ab818db8ad725e776be4a457e0cc8da7d93b0aa",
+        "lines": 135
+      },
+      {
+        "path": "desktop/GetItTaxed.Desktop/App.xaml",
+        "sha256": "9f0c24bb45e164fb12910073ff0816d95f995cae338040eaaa00a0927051ace2",
+        "lines": 170
+      },
+      {
+        "path": "desktop/GetItTaxed.Desktop/App.xaml.cs",
+        "sha256": "ee575e42b501681d2d20882aa84225c3fca012d4960712ebcee52b5e1ed862e7",
+        "lines": 130
+      },
+      {
+        "path": "desktop/GetItTaxed.Desktop/AuditModelRouting.cs",
+        "sha256": "6c366367aadde52abd229ec6a9b4a3ad5891b9433e234ff51c06f6a51d3ea512",
+        "lines": 25
+      },
+      {
+        "path": "desktop/GetItTaxed.Desktop/DesktopArchitecture.cs",
+        "sha256": "a46314b813b5df4b4bd29a2e9e099c61707f08707398e0ae210c28da9dd42975",
+        "lines": 75
+      },
+      {
+        "path": "desktop/GetItTaxed.Desktop/EngineClient.cs",
+        "sha256": "5e1e0e06454473a4261aa3c286144cfc56502817f2a27f057986e218066f519f",
+        "lines": 352
+      },
+      {
+        "path": "desktop/GetItTaxed.Desktop/JsonFields.cs",
+        "sha256": "151d94accc20ebdc3dd90387a6aa40fb1ae7c4269b78839cb151a318f2253ce3",
+        "lines": 42
+      },
+      {
+        "path": "desktop/GetItTaxed.Desktop/MainWindow.Acceptance.cs",
+        "sha256": "f43cd1e308ff595dd5bbd498f580c776c84e1647213d303f8e4da50829be7235",
+        "lines": 112
+      },
+      {
+        "path": "desktop/GetItTaxed.Desktop/MainWindow.Audit.cs",
+        "sha256": "0a2d9a4c5d289c614154d090def99d4ea982453e4cdd894e88ce5b6a49fc6e77",
+        "lines": 565
+      },
+      {
+        "path": "desktop/GetItTaxed.Desktop/MainWindow.Integration.cs",
+        "sha256": "46b78f2c7f97112cf09aa9907006981af6f09f64fb16be661d14bccd54cfd43b",
+        "lines": 245
+      },
+      {
+        "path": "desktop/GetItTaxed.Desktop/MainWindow.LocalModels.cs",
+        "sha256": "833bd45225c6660c663ed7896b3c25cc36d30748a4139ff053dd656b3c7c31fc",
+        "lines": 383
+      },
+      {
+        "path": "desktop/GetItTaxed.Desktop/MainWindow.Maintenance.cs",
+        "sha256": "51d9652658886af6bf3cc23b97a8f4c0f8aa1998cf3804da3a4c71e2704a9b1c",
+        "lines": 342
+      },
+      {
+        "path": "desktop/GetItTaxed.Desktop/MainWindow.Memory.cs",
+        "sha256": "4d0496d807ce130821696a9d5e88b602ee619af3bf58162ef9bf17fccaf9d7c8",
+        "lines": 361
+      },
+      {
+        "path": "desktop/GetItTaxed.Desktop/MainWindow.ModelDiscovery.cs",
+        "sha256": "598ddd05f6c1b6be07fa00a072d16237d36459388f4f019ad6a213a7f97acefd",
+        "lines": 369
+      },
+      {
+        "path": "desktop/GetItTaxed.Desktop/MainWindow.Settings.cs",
+        "sha256": "8e939395cc26641224f63aa503248c35744c124317d63579d95a3065544601f4",
+        "lines": 872
+      },
+      {
+        "path": "desktop/GetItTaxed.Desktop/MainWindow.xaml",
+        "sha256": "62030850cca5c8dc47d84ba679f0cf17375e07180f221270a339fc2579f7c4c1",
+        "lines": 489
+      },
+      {
+        "path": "desktop/GetItTaxed.Desktop/MainWindow.xaml.cs",
+        "sha256": "ed4fe44afeb07a520d23ebc2686f8577f087320e3225583d82102178bfe31c72",
+        "lines": 304
+      },
+      {
+        "path": "desktop/GetItTaxed.Desktop/ProviderFieldsEditor.cs",
+        "sha256": "dfbd2e80450db8f09cb6b7588b51ff846b97d291c00ac6377d1dee588b795894",
+        "lines": 211
+      },
+      {
+        "path": "desktop/GetItTaxed.Desktop/UnavailableModelProbe.cs",
+        "sha256": "f2ddb34e308fd091ad37714ccf26876053220a05c5ac04223bf5d325743ec0ff",
+        "lines": 52
+      },
+      {
+        "path": "engine/getittaxed/architecture.py",
+        "sha256": "b7a20ba668412ef38beb8cf72dc295bbd4361a6f4f372a365cb92ec1f74c7e87",
+        "lines": 480
+      },
+      {
+        "path": "engine/getittaxed/config.py",
+        "sha256": "2a958b766972d2a90cda8391736584d42b4e8a6e9a26a075b16368611102bf06",
+        "lines": 387
+      },
+      {
+        "path": "engine/getittaxed/credential_backends.py",
+        "sha256": "17176962dcb33ee1c91c8dc38c5c90d2c552825759153b63f7145e0c3eb748e8",
+        "lines": 322
+      },
+      {
+        "path": "engine/getittaxed/hardware.py",
+        "sha256": "cf4ca9ffab0e4ea28b79263966211bf615e6b06a1dc943924634bd4cf612dc2e",
+        "lines": 497
+      },
+      {
+        "path": "engine/getittaxed/hardware_devices.py",
+        "sha256": "057f504c7a950a50d8cea861511c964a930875eb67ccb2da17c520ebbaf60710",
+        "lines": 385
+      },
+      {
+        "path": "engine/getittaxed/json_adapter.py",
+        "sha256": "1c57c2fc0197df49f3846f1acce6584ece587b7f8c5b27bc4d5a96f7ed2b63c2",
+        "lines": 99
+      },
+      {
+        "path": "engine/getittaxed/local_models.py",
+        "sha256": "09d990c9a8a3a82f2e45b2de6ffdc83b663797ef426c2d04764e123f8a86f320",
+        "lines": 1092
+      },
+      {
+        "path": "engine/getittaxed/model_acceptance.py",
+        "sha256": "72128c446cc7477022bc31624a2a42dc8252381c5b394721187384bc03c031b3",
+        "lines": 116
+      },
+      {
+        "path": "engine/getittaxed/model_catalog.py",
+        "sha256": "14cb3dd416a08ab96179535f2d3e2e09bdcf8fce7aaf02c8b6bc5db515f9a0c2",
+        "lines": 273
+      },
+      {
+        "path": "engine/getittaxed/paths.py",
+        "sha256": "6420111ebd0286855e199ae2714655654d15eba2c94dd5fbb6cd16ca7ff8a976",
+        "lines": 40
+      },
+      {
+        "path": "engine/getittaxed/platform_support.py",
+        "sha256": "cecca0e453926a96ec2db0bb363881e8c15984fc86fbdae7319cd79298347a4f",
+        "lines": 175
+      },
+      {
+        "path": "engine/getittaxed/providers.py",
+        "sha256": "507e7b4bcf4b72d82c6f46125dc2a268d35430e320145f5808ad8e12ded77191",
+        "lines": 375
+      },
+      {
+        "path": "engine/getittaxed/runtime_archives.py",
+        "sha256": "54b79c295b646ca5e69b9d33226cb0f85ab5ee126319c73a03eaa8caeef44cf7",
+        "lines": 210
+      },
+      {
+        "path": "engine/getittaxed/runtime_configuration.py",
+        "sha256": "1252561bac416158e86ce6fc4135dc00a73daaccb141bb8354fda82056b43823",
+        "lines": 76
+      },
+      {
+        "path": "engine/getittaxed/runtime_macho.py",
+        "sha256": "435d6a700759ae7f260d59312ca8046d09f2a4e1a2bf77fdbd89cc50f85e33f1",
+        "lines": 127
+      },
+      {
+        "path": "engine/getittaxed/token_counting.py",
+        "sha256": "98d80b2275b1d1d6b26a7ebac919b6dc17a6add4cdd0390b88e4f732dd752c38",
+        "lines": 123
+      },
+      {
+        "path": "engine/getittaxed/updates.py",
+        "sha256": "da5c08e555dbebd92cb26788c255f48bde7fafe4d12975bafc03a4b238469ca0",
+        "lines": 599
+      },
+      {
+        "path": "packaging/Launcher.cs",
+        "sha256": "b4bf4a5f4590ee8e146050ca93c318b143b20cb7dc08e354815d951a55406740",
+        "lines": 497
+      },
+      {
+        "path": "scripts/collect_upgrade_evidence.py",
+        "sha256": "406f151476901f5a94fcc4761e41b5a5cf50d065b4131f4c4e150ec514363446",
+        "lines": 44
+      },
+      {
+        "path": "scripts/combine_update_feeds.py",
+        "sha256": "baaa15c3444d7fd867568fd3704b12e10fc4f3343e57aeb57a5b2c7764e6de70",
+        "lines": 177
+      },
+      {
+        "path": "scripts/published_release_history.py",
+        "sha256": "a1c2eb5d384700bd266cc2e322058a94005a4b7ffa01cdefb0f6bf46cca2460b",
+        "lines": 179
+      },
+      {
+        "path": "scripts/select_build_targets.py",
+        "sha256": "a372b520cb8d01f1e04f49b51f5b95129aff0055325cabbe9b1c200304c2a24c",
+        "lines": 62
+      }
+    ],
+    "changed_files_at_checkpoint": [
+      "engine/getittaxed/providers.py"
+    ],
+    "provider_followup": {
+      "start_sha256": "507e7b4bcf4b72d82c6f46125dc2a268d35430e320145f5808ad8e12ded77191",
+      "reviewed_final_sha256": "538d807c8ac4e1ab33eecb7cb4e64eb09f31bf368bc8a5e1d7b85ab433e3cfd3",
+      "result": "Final frozen diff read: typed exhausted-budget, explicit capacity-limit and explicit incomplete-response errors; adapter stop/status enums and bounded numeric token metadata; completion rejection precedes JSON acceptance. Missing markers retain compatible-endpoint behavior, and custom JSON fields are not assigned native protocol semantics. No customer, branch, annexure, layout or financial threshold constants."
+    },
+    "files": [
+      {
+        "path": ".github/workflows/build.yml",
+        "sha256": "5184a2b3bdd9e4dcbcb3a16ef025723cfe00136a9e3c5c46c517dbf1db1e4b64",
+        "lines": 625,
+        "changed_since_start": false
+      },
+      {
+        "path": ".github/workflows/publish-update.yml",
+        "sha256": "8c47b5c0871225a8a5b36c793ba10cf1112d5e49bce03374e3ee51328d2eee90",
+        "lines": 342,
+        "changed_since_start": false
+      },
+      {
+        "path": "desktop/GetItTaxed.CrossPlatform/App.cs",
+        "sha256": "ea49e361d4b42c22936fc12bb74d583b1fdd1e3dc093f129a96f0eb63e040045",
+        "lines": 102,
+        "changed_since_start": false
+      },
+      {
+        "path": "desktop/GetItTaxed.CrossPlatform/MainWindow.Audit.cs",
+        "sha256": "7916f0bbbdb20e760e521ce20e9fa813a8ecf283ba7f3b26bb030d362cf2f868",
+        "lines": 235,
+        "changed_since_start": false
+      },
+      {
+        "path": "desktop/GetItTaxed.CrossPlatform/MainWindow.Integration.cs",
+        "sha256": "8a36b197d6b61645258f27b9de058b32238a902f0a4bbe353ded76d63abc2b9e",
+        "lines": 279,
+        "changed_since_start": false
+      },
+      {
+        "path": "desktop/GetItTaxed.CrossPlatform/MainWindow.LocalModels.cs",
+        "sha256": "56ac1c9d52425dee5d8bb69aa70926d77f276893a82d0c7e31220433064bbb05",
+        "lines": 185,
+        "changed_since_start": false
+      },
+      {
+        "path": "desktop/GetItTaxed.CrossPlatform/MainWindow.Memory.cs",
+        "sha256": "040ed98065eec7cb1297bf41ef6d21e8fd4f06340676c334cc9c52e1097e8f61",
+        "lines": 170,
+        "changed_since_start": false
+      },
+      {
+        "path": "desktop/GetItTaxed.CrossPlatform/MainWindow.Settings.cs",
+        "sha256": "01a56d4bab25e84ce84c7a488774c527ce745558885a604bbbf16b3a3e188dd4",
+        "lines": 473,
+        "changed_since_start": false
+      },
+      {
+        "path": "desktop/GetItTaxed.CrossPlatform/MainWindow.Updates.cs",
+        "sha256": "a23f69b84f8f81f6cb9e7deff4ed2571d3b50af386a257b341fd26b9016ac16b",
+        "lines": 137,
+        "changed_since_start": false
+      },
+      {
+        "path": "desktop/GetItTaxed.CrossPlatform/MainWindow.cs",
+        "sha256": "cc0dde5adbeebcebae60912a0dc1418dd36b9f71b606eee806abe925249fd958",
+        "lines": 264,
+        "changed_since_start": false
+      },
+      {
+        "path": "desktop/GetItTaxed.CrossPlatform/Program.cs",
+        "sha256": "c0b74a4f361ef342ef3f32d2d8d915ff88b909811b695cd3f278661d04438807",
+        "lines": 11,
+        "changed_since_start": false
+      },
+      {
+        "path": "desktop/GetItTaxed.CrossPlatform/StructuredFields.cs",
+        "sha256": "237c70778df64f6f1ee5ec818ab818db8ad725e776be4a457e0cc8da7d93b0aa",
+        "lines": 135,
+        "changed_since_start": false
+      },
+      {
+        "path": "desktop/GetItTaxed.Desktop/App.xaml",
+        "sha256": "9f0c24bb45e164fb12910073ff0816d95f995cae338040eaaa00a0927051ace2",
+        "lines": 170,
+        "changed_since_start": false
+      },
+      {
+        "path": "desktop/GetItTaxed.Desktop/App.xaml.cs",
+        "sha256": "ee575e42b501681d2d20882aa84225c3fca012d4960712ebcee52b5e1ed862e7",
+        "lines": 130,
+        "changed_since_start": false
+      },
+      {
+        "path": "desktop/GetItTaxed.Desktop/AuditModelRouting.cs",
+        "sha256": "6c366367aadde52abd229ec6a9b4a3ad5891b9433e234ff51c06f6a51d3ea512",
+        "lines": 25,
+        "changed_since_start": false
+      },
+      {
+        "path": "desktop/GetItTaxed.Desktop/DesktopArchitecture.cs",
+        "sha256": "a46314b813b5df4b4bd29a2e9e099c61707f08707398e0ae210c28da9dd42975",
+        "lines": 75,
+        "changed_since_start": false
+      },
+      {
+        "path": "desktop/GetItTaxed.Desktop/EngineClient.cs",
+        "sha256": "5e1e0e06454473a4261aa3c286144cfc56502817f2a27f057986e218066f519f",
+        "lines": 352,
+        "changed_since_start": false
+      },
+      {
+        "path": "desktop/GetItTaxed.Desktop/JsonFields.cs",
+        "sha256": "151d94accc20ebdc3dd90387a6aa40fb1ae7c4269b78839cb151a318f2253ce3",
+        "lines": 42,
+        "changed_since_start": false
+      },
+      {
+        "path": "desktop/GetItTaxed.Desktop/MainWindow.Acceptance.cs",
+        "sha256": "f43cd1e308ff595dd5bbd498f580c776c84e1647213d303f8e4da50829be7235",
+        "lines": 112,
+        "changed_since_start": false
+      },
+      {
+        "path": "desktop/GetItTaxed.Desktop/MainWindow.Audit.cs",
+        "sha256": "0a2d9a4c5d289c614154d090def99d4ea982453e4cdd894e88ce5b6a49fc6e77",
+        "lines": 565,
+        "changed_since_start": false
+      },
+      {
+        "path": "desktop/GetItTaxed.Desktop/MainWindow.Integration.cs",
+        "sha256": "46b78f2c7f97112cf09aa9907006981af6f09f64fb16be661d14bccd54cfd43b",
+        "lines": 245,
+        "changed_since_start": false
+      },
+      {
+        "path": "desktop/GetItTaxed.Desktop/MainWindow.LocalModels.cs",
+        "sha256": "833bd45225c6660c663ed7896b3c25cc36d30748a4139ff053dd656b3c7c31fc",
+        "lines": 383,
+        "changed_since_start": false
+      },
+      {
+        "path": "desktop/GetItTaxed.Desktop/MainWindow.Maintenance.cs",
+        "sha256": "51d9652658886af6bf3cc23b97a8f4c0f8aa1998cf3804da3a4c71e2704a9b1c",
+        "lines": 342,
+        "changed_since_start": false
+      },
+      {
+        "path": "desktop/GetItTaxed.Desktop/MainWindow.Memory.cs",
+        "sha256": "4d0496d807ce130821696a9d5e88b602ee619af3bf58162ef9bf17fccaf9d7c8",
+        "lines": 361,
+        "changed_since_start": false
+      },
+      {
+        "path": "desktop/GetItTaxed.Desktop/MainWindow.ModelDiscovery.cs",
+        "sha256": "598ddd05f6c1b6be07fa00a072d16237d36459388f4f019ad6a213a7f97acefd",
+        "lines": 369,
+        "changed_since_start": false
+      },
+      {
+        "path": "desktop/GetItTaxed.Desktop/MainWindow.Settings.cs",
+        "sha256": "8e939395cc26641224f63aa503248c35744c124317d63579d95a3065544601f4",
+        "lines": 872,
+        "changed_since_start": false
+      },
+      {
+        "path": "desktop/GetItTaxed.Desktop/MainWindow.xaml",
+        "sha256": "62030850cca5c8dc47d84ba679f0cf17375e07180f221270a339fc2579f7c4c1",
+        "lines": 489,
+        "changed_since_start": false
+      },
+      {
+        "path": "desktop/GetItTaxed.Desktop/MainWindow.xaml.cs",
+        "sha256": "ed4fe44afeb07a520d23ebc2686f8577f087320e3225583d82102178bfe31c72",
+        "lines": 304,
+        "changed_since_start": false
+      },
+      {
+        "path": "desktop/GetItTaxed.Desktop/ProviderFieldsEditor.cs",
+        "sha256": "dfbd2e80450db8f09cb6b7588b51ff846b97d291c00ac6377d1dee588b795894",
+        "lines": 211,
+        "changed_since_start": false
+      },
+      {
+        "path": "desktop/GetItTaxed.Desktop/UnavailableModelProbe.cs",
+        "sha256": "f2ddb34e308fd091ad37714ccf26876053220a05c5ac04223bf5d325743ec0ff",
+        "lines": 52,
+        "changed_since_start": false
+      },
+      {
+        "path": "engine/getittaxed/architecture.py",
+        "sha256": "b7a20ba668412ef38beb8cf72dc295bbd4361a6f4f372a365cb92ec1f74c7e87",
+        "lines": 480,
+        "changed_since_start": false
+      },
+      {
+        "path": "engine/getittaxed/config.py",
+        "sha256": "2a958b766972d2a90cda8391736584d42b4e8a6e9a26a075b16368611102bf06",
+        "lines": 387,
+        "changed_since_start": false
+      },
+      {
+        "path": "engine/getittaxed/credential_backends.py",
+        "sha256": "17176962dcb33ee1c91c8dc38c5c90d2c552825759153b63f7145e0c3eb748e8",
+        "lines": 322,
+        "changed_since_start": false
+      },
+      {
+        "path": "engine/getittaxed/hardware.py",
+        "sha256": "cf4ca9ffab0e4ea28b79263966211bf615e6b06a1dc943924634bd4cf612dc2e",
+        "lines": 497,
+        "changed_since_start": false
+      },
+      {
+        "path": "engine/getittaxed/hardware_devices.py",
+        "sha256": "057f504c7a950a50d8cea861511c964a930875eb67ccb2da17c520ebbaf60710",
+        "lines": 385,
+        "changed_since_start": false
+      },
+      {
+        "path": "engine/getittaxed/json_adapter.py",
+        "sha256": "1c57c2fc0197df49f3846f1acce6584ece587b7f8c5b27bc4d5a96f7ed2b63c2",
+        "lines": 99,
+        "changed_since_start": false
+      },
+      {
+        "path": "engine/getittaxed/local_models.py",
+        "sha256": "09d990c9a8a3a82f2e45b2de6ffdc83b663797ef426c2d04764e123f8a86f320",
+        "lines": 1092,
+        "changed_since_start": false
+      },
+      {
+        "path": "engine/getittaxed/model_acceptance.py",
+        "sha256": "72128c446cc7477022bc31624a2a42dc8252381c5b394721187384bc03c031b3",
+        "lines": 116,
+        "changed_since_start": false
+      },
+      {
+        "path": "engine/getittaxed/model_catalog.py",
+        "sha256": "14cb3dd416a08ab96179535f2d3e2e09bdcf8fce7aaf02c8b6bc5db515f9a0c2",
+        "lines": 273,
+        "changed_since_start": false
+      },
+      {
+        "path": "engine/getittaxed/paths.py",
+        "sha256": "6420111ebd0286855e199ae2714655654d15eba2c94dd5fbb6cd16ca7ff8a976",
+        "lines": 40,
+        "changed_since_start": false
+      },
+      {
+        "path": "engine/getittaxed/platform_support.py",
+        "sha256": "cecca0e453926a96ec2db0bb363881e8c15984fc86fbdae7319cd79298347a4f",
+        "lines": 175,
+        "changed_since_start": false
+      },
+      {
+        "path": "engine/getittaxed/providers.py",
+        "sha256": "538d807c8ac4e1ab33eecb7cb4e64eb09f31bf368bc8a5e1d7b85ab433e3cfd3",
+        "lines": 495,
+        "changed_since_start": true
+      },
+      {
+        "path": "engine/getittaxed/runtime_archives.py",
+        "sha256": "54b79c295b646ca5e69b9d33226cb0f85ab5ee126319c73a03eaa8caeef44cf7",
+        "lines": 210,
+        "changed_since_start": false
+      },
+      {
+        "path": "engine/getittaxed/runtime_configuration.py",
+        "sha256": "1252561bac416158e86ce6fc4135dc00a73daaccb141bb8354fda82056b43823",
+        "lines": 76,
+        "changed_since_start": false
+      },
+      {
+        "path": "engine/getittaxed/runtime_macho.py",
+        "sha256": "435d6a700759ae7f260d59312ca8046d09f2a4e1a2bf77fdbd89cc50f85e33f1",
+        "lines": 127,
+        "changed_since_start": false
+      },
+      {
+        "path": "engine/getittaxed/token_counting.py",
+        "sha256": "98d80b2275b1d1d6b26a7ebac919b6dc17a6add4cdd0390b88e4f732dd752c38",
+        "lines": 123,
+        "changed_since_start": false
+      },
+      {
+        "path": "engine/getittaxed/updates.py",
+        "sha256": "da5c08e555dbebd92cb26788c255f48bde7fafe4d12975bafc03a4b238469ca0",
+        "lines": 599,
+        "changed_since_start": false
+      },
+      {
+        "path": "packaging/Launcher.cs",
+        "sha256": "b4bf4a5f4590ee8e146050ca93c318b143b20cb7dc08e354815d951a55406740",
+        "lines": 497,
+        "changed_since_start": false
+      },
+      {
+        "path": "scripts/collect_upgrade_evidence.py",
+        "sha256": "406f151476901f5a94fcc4761e41b5a5cf50d065b4131f4c4e150ec514363446",
+        "lines": 44,
+        "changed_since_start": false
+      },
+      {
+        "path": "scripts/combine_update_feeds.py",
+        "sha256": "baaa15c3444d7fd867568fd3704b12e10fc4f3343e57aeb57a5b2c7764e6de70",
+        "lines": 177,
+        "changed_since_start": false
+      },
+      {
+        "path": "scripts/published_release_history.py",
+        "sha256": "a1c2eb5d384700bd266cc2e322058a94005a4b7ffa01cdefb0f6bf46cca2460b",
+        "lines": 179,
+        "changed_since_start": false
+      },
+      {
+        "path": "scripts/select_build_targets.py",
+        "sha256": "a372b520cb8d01f1e04f49b51f5b95129aff0055325cabbe9b1c200304c2a24c",
+        "lines": 62,
+        "changed_since_start": false
+      }
+    ],
+    "reviewed_lines": 14512
+  },
+  "root_delta_review": {
+    "files": [
+      "engine/getittaxed/architecture.py",
+      "engine/getittaxed/hardware.py",
+      "engine/getittaxed/platform_support.py",
+      "desktop/GetItTaxed.CrossPlatform/MainWindow.Settings.cs",
+      "desktop/GetItTaxed.Desktop/MainWindow.ModelDiscovery.cs"
+    ],
+    "result": "Root read the complete platform helper and modified architecture/hardware/UI patches; native/process ABI and implemented-package claims remain separate from observed prerequisites and successful execution. No business selection constants introduced."
+  },
+  "combined_engine_modules": 69,
+  "normal_audit_fixed_business_rules_found": false,
+  "formal_proof": false,
+  "actual_financial_acceptance": false
+}

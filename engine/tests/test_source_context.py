@@ -32,7 +32,8 @@ class SectionContextTests(unittest.TestCase):
         book.save(self.source / "unfixed-name.xlsx")
         template = Workbook()
         template.active.title = "Current report"
-        instruction = "List each reference, account name and area from its source section, with the current net amount."
+        instruction = ("List each transaction with its required net amount, reference, account name and area "
+                       "from its source section. A section has no net identifier.")
         template.active["A1"] = instruction
         self.template = self.root / "master.xlsx"
         template.save(self.template)
@@ -47,6 +48,8 @@ class SectionContextTests(unittest.TestCase):
                 "relation": {
                     "type": "source", "table_id": self.table["id"],
                     "fields": {"reference": "Reference", "net": "Net"},
+                    "detail_key": {"fields": ["net"], "exclude_roles": ["ambiguous_section"],
+                                   "requirement": {"sheet": "Current report", "cell": "A1", "text": instruction}},
                     "context_fields": {
                         "account": {"kind": "section", "column": 1, "prefix": "ACCOUNT = ", "before": " | AREA = "},
                         "area": {"kind": "section", "column": 1, "after": " | AREA = "},
@@ -81,7 +84,10 @@ class SectionContextTests(unittest.TestCase):
         self.assertEqual({"A3", "A6"}, {item["cell"] for item in evidence["sections"]})
         self.assertEqual({"Cove Outlet", "Orchard Office", "East", "West"},
                          {item["value"] for item in evidence["sections"]})
-        for field in ("sections", "records", "bindings"):
+        self.assertEqual([3, 6], result["evidence"]["inputs"][0]["excluded_rows"]["detail_key"])
+        self.assertEqual({3, 6}, {item["row"] for item in evidence["section_sources"]})
+        self.assertTrue(all(item["basis"] == "detail_key_exclusion" for item in evidence["section_sources"]))
+        for field in ("sections", "records", "bindings", "section_sources"):
             forged = copy.deepcopy(result)
             forged["evidence"]["inputs"][0]["context_evidence"][field] = []
             self.assertFalse(execution.verify_task(self.task, forged, self.context)["passed"])
@@ -92,7 +98,7 @@ class SectionContextTests(unittest.TestCase):
         result = self.query(task, {**self.context, "scope": {"branch": "East"}})
         self.assertEqual(["first", "second"], [row[0] for row in result["value"]])
         self.assertEqual([4, 5], result["evidence"]["inputs"][0]["selected_rows"])
-        self.assertEqual({"branch": [7]}, result["evidence"]["inputs"][0]["excluded_rows"])
+        self.assertEqual({"branch": [7], "detail_key": [3, 6]}, result["evidence"]["inputs"][0]["excluded_rows"])
 
     def test_application_discovers_branches_from_the_same_declared_context(self):
         from getittaxed.service import discover_scopes
@@ -105,7 +111,7 @@ class SectionContextTests(unittest.TestCase):
                            "task_id": task["id"], "reason": "Current requested table"}],
                 "tasks": [task], "issues": []}
         issues = []
-        scopes = discover_scopes(plan, self.inventory, issues)
+        scopes = discover_scopes(plan, self.inventory, issues, context=self.context)
         self.assertEqual(["East", "West"], [scope["branch"] for scope in scopes])
         self.assertEqual([], issues)
 
@@ -136,7 +142,9 @@ class SectionContextTests(unittest.TestCase):
         book.save(self.source / "unfixed-name.xlsx")
         inventory = sources.index_sources(self.source, self.root / "changed-cache")
         table = inventory["tables"][0]
-        context = SectionContext(table, self.task["operation"]["relation"]["context_fields"])
+        relation = self.task["operation"]["relation"]
+        context = SectionContext(table, relation["context_fields"], mapping=relation["fields"],
+                                 detail_key=relation["detail_key"])
         records = {record["row"]: record for record in sources.iter_records(inventory, table["id"])}
         self.assertEqual("ambiguous_section", records[6]["evidence"]["row_role"])
         self.assertEqual("Cove Outlet", context.resolve(records[4])[0]["account"])
@@ -165,7 +173,7 @@ class SectionContextTests(unittest.TestCase):
                            "task_id": task["id"], "reason": "Current requested table"}],
                 "tasks": [task], "issues": []}
         issues = []
-        discover_scopes(plan, self.inventory, issues)
+        discover_scopes(plan, self.inventory, issues, context=self.context)
         self.assertEqual({4, 5, 7}, {issue["row"] for issue in issues})
         self.assertTrue(all(issue["category"] == "scope_ambiguous" and issue["dimension"] == "branch"
                             for issue in issues))
@@ -185,7 +193,9 @@ class SectionContextTests(unittest.TestCase):
         book.save(self.source / "unfixed-name.xlsx")
         inventory = sources.index_sources(self.source, self.root / "ambiguous-cache")
         table = inventory["tables"][0]
-        context = SectionContext(table, self.task["operation"]["relation"]["context_fields"])
+        relation = self.task["operation"]["relation"]
+        context = SectionContext(table, relation["context_fields"], mapping=relation["fields"],
+                                 detail_key=relation["detail_key"])
         records = {record["row"]: record for record in sources.iter_records(inventory, table["id"])}
         values, unavailable = context.resolve(records[3])
         self.assertIsNone(values["account"])
@@ -193,6 +203,50 @@ class SectionContextTests(unittest.TestCase):
         values, unavailable = context.resolve(records[5])
         self.assertIsNone(values["area"])
         self.assertEqual("ambiguous", unavailable["area"]["category"])
+
+    def test_merged_layout_alone_cannot_promote_or_remove_source_records(self):
+        rows = list(sources.iter_records(self.inventory, self.table["id"]))
+        self.assertEqual([3, 4, 5, 6, 7], [row["row"] for row in rows])
+        self.assertTrue(rows[0]["evidence"]["section_candidate"])
+        task = copy.deepcopy(self.task)
+        del task["operation"]["relation"]["detail_key"]
+        result = execution.execute_task(task, self.context)
+        self.assertEqual("unresolved", result["status"], result)
+        self.assertEqual("ambiguous", result["category"])
+
+    def test_section_context_cannot_classify_its_own_detail_identifier(self):
+        task = copy.deepcopy(self.task)
+        task["operation"]["relation"]["detail_key"]["fields"] = ["account"]
+        result = execution.execute_task(task, self.context)
+        self.assertEqual("unresolved", result["status"], result)
+        self.assertIn("physical", result["reason"].lower())
+
+    def test_positive_detail_inclusion_does_not_create_a_section(self):
+        task = copy.deepcopy(self.task)
+        rule = task["operation"]["relation"]["detail_key"]
+        rule.update(fields=["reference"], exclude_roles=[], include_roles=["ambiguous_section"])
+        task["operation"]["columns"] = [{"heading": "Reference", "field": "reference", "value_type": "text"}]
+        result = self.query(task)
+        self.assertEqual(5, len(result["value"]))
+        context_evidence = result["evidence"]["inputs"][0]["context_evidence"]
+        self.assertEqual([], context_evidence["section_sources"])
+        self.assertEqual([], context_evidence["unresolved_boundaries"])
+
+    def test_excluded_single_text_summary_candidate_cannot_carry_stale_context(self):
+        book = load_workbook(self.source / "unfixed-name.xlsx")
+        book.active.unmerge_cells("A6:C6")
+        book.active["A6"] = "Total"
+        book.save(self.source / "unfixed-name.xlsx")
+        inventory = sources.index_sources(self.source, self.root / "single-text-boundary-cache")
+        task = copy.deepcopy(self.task)
+        relation = task["operation"]["relation"]
+        relation["table_id"] = inventory["tables"][0]["id"]
+        relation["detail_key"]["exclude_roles"].append("ambiguous_summary")
+        result = execution.execute_task(task, {**self.context, "inventory": inventory})
+        self.assertEqual("unresolved", result["status"], result)
+        self.assertEqual("ambiguous", result["category"])
+        context_evidence = result["evidence"]["inputs"][0]["context_evidence"]
+        self.assertEqual([{"row": 6, "role": "ambiguous_summary"}], context_evidence["unresolved_boundaries"])
 
 
 if __name__ == "__main__":

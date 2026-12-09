@@ -99,16 +99,20 @@ class SourceGridTests(unittest.TestCase):
         result = self.index()
         t = result["tables"][0]
         rows = list(sources.iter_records(result, t["id"]))
-        self.assertEqual(38, sum(int(r["values"]["Amount"]) for r in rows))
-        self.assertEqual([4, 5, 9], [r["row"] for r in rows])
-        self.assertEqual([3, 3, 8], [r["evidence"]["section_row"] for r in rows])
+        self.assertEqual(list(range(3, 11)), [r["row"] for r in rows])
+        ordinary = [r for r in rows if not r["evidence"].get("row_role")]
+        self.assertEqual([4, 5, 9], [r["row"] for r in ordinary])
+        self.assertEqual(38, sum(int(r["values"]["Amount"]) for r in ordinary))
+        self.assertTrue(all("section_row" not in r["evidence"] for r in rows))
         extra = list(sources.iter_structural_records(result, t["id"]))
-        self.assertEqual([(3,"section"),(6,"repeated_header"),(7,"summary"),(8,"section"),(10,"summary")],
+        self.assertEqual([(3,"ambiguous_section"),(6,"ambiguous_header"),(7,"ambiguous_summary"),
+                          (8,"ambiguous_section"),(10,"ambiguous_summary")],
                          [(r["row"], r["evidence"]["row_role"]) for r in extra])
         self.assertTrue(all(r["evidence"]["sha256"] == t["sha256"] and r["evidence"]["role_reason"] for r in extra))
         self.assertEqual("30", extra[2]["values"]["Amount"])
         self.assertEqual("=SUM(C4,C5,C9)", extra[-1]["evidence"]["unavailable_cells"]["C10"])
-        self.assertEqual(0, t["metadata"]["ambiguous_structure_count"])
+        self.assertEqual([3, 8], [r["row"] for r in extra if r["evidence"].get("section_candidate")])
+        self.assertEqual(5, t["metadata"]["ambiguous_structure_count"])
 
     def test_unreconciled_total_label_and_unlabelled_continuation_are_explicit(self):
         book = Workbook()
@@ -117,11 +121,11 @@ class SourceGridTests(unittest.TestCase):
         book.save(self.folder / "sums.xlsx")
         result = self.index()
         t = result["tables"][0]
-        self.assertEqual(2, t["metadata"]["ambiguous_structure_count"])
-        self.assertEqual(3, t["row_count"])
+        self.assertEqual(3, t["metadata"]["ambiguous_structure_count"])
+        self.assertEqual(4, t["row_count"])
         rows = list(sources.iter_records(result, t["id"]))
-        self.assertEqual([3,5,6], [r["row"] for r in rows])
-        self.assertEqual(["ambiguous_summary", "ambiguous_summary"], [r["evidence"]["row_role"] for r in rows[1:]])
+        self.assertEqual([3,4,5,6], [r["row"] for r in rows])
+        self.assertEqual(["ambiguous_summary"] * 3, [r["evidence"]["row_role"] for r in rows[1:]])
 
     def test_ordinary_row_matching_total_or_header_and_standalone_sum_never_disappear(self):
         (self.folder / "ambiguous.csv").write_text("Vendor,Amount\nA,100\nTotal,100\nVendor,Amount\n")

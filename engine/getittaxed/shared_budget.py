@@ -1,10 +1,11 @@
 """One durable model-request and reservation budget shared by every run process."""
 
+import json
 import sqlite3
 from contextlib import closing
 from pathlib import Path
 
-from .providers import ProviderError
+from .providers import ModelBudgetExhausted, ProviderError
 
 
 class SharedBudget:
@@ -56,7 +57,7 @@ class SharedBudget:
                 (cost, cost),
             )
             if changed.rowcount != 1:
-                raise ProviderError(
+                raise ModelBudgetExhausted(
                     "This run's model request or token budget is exhausted."
                 )
         return cost
@@ -71,3 +72,16 @@ class SharedBudget:
             "reserved_tokens": tokens,
             "token_accounting": "conservative UTF-8 bytes plus maximum output tokens",
         }
+
+    def record_response(self, metadata):
+        """Persist the gateway's already redacted stop/usage receipt additively.
+
+        This observation never changes reservations or substitutes provider
+        usage estimates for the run's conservative charged budget.
+        """
+        with closing(self._connect()) as db, db:
+            db.execute("""CREATE TABLE IF NOT EXISTS model_response_events(
+                          id INTEGER PRIMARY KEY, received_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                          metadata TEXT NOT NULL)""")
+            db.execute("INSERT INTO model_response_events(metadata) VALUES(?)",
+                       (json.dumps(metadata, ensure_ascii=True, sort_keys=True, allow_nan=False),))

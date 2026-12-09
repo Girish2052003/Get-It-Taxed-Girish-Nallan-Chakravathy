@@ -27,11 +27,12 @@ from .config import SettingsStore, atomic_json, redact
 from .contracts import PlanError, empty_table_result, fingerprint, validate_plan, query_is_tabular, query_output_offsets
 from .workers import execute_task, verify_task
 from .ledger import Ledger
-from .planning import PlanningContractIncompatible, PlanningPaused, TemplatePlanner, all_cells, attach_formula_dependencies, structural_plan_check
-from .providers import ProviderGateway, ProviderUnavailable
+from .planning import PlanningContractIncompatible, PlanningPaused, RequirementInventoryIncomplete, ScopeDeclarationsAmbiguous, TemplatePlanner, all_cells, attach_formula_dependencies, structural_plan_check
+from .providers import ModelResponseIncomplete, ProviderGateway, ProviderUnavailable
 from .shared_budget import SharedBudget
 from .scheduler import run_tasks
 from .sources import index_sources, iter_records, verify_inventory_integrity
+from .source_population_compatibility import SourcePopulationIncompatible, require_compatible_source_population
 from .updates import UpdateManager, sha256_file
 from .workbooks import inspect_template, number_format_issues, precision_issues, validation_issues, write_report
 from .execution import build_cell_input_policy, date_value, final_formula_issues
@@ -69,7 +70,7 @@ def _in_period(values, fields, scope, date_format=None):
     return (not start or observed >= date.fromisoformat(start)) and (not end or observed <= date.fromisoformat(end))
 
 
-def discover_scopes(plan, inventory, issues=None):
+def discover_scopes(plan, inventory, issues=None, *, context=None):
     base = plan["scope"]
     companies = base.get("companies") or [base]
     if not isinstance(companies, list) or not all(isinstance(value, dict) for value in companies):
@@ -80,23 +81,30 @@ def discover_scopes(plan, inventory, issues=None):
     tables = {t["id"]: t for t in inventory["tables"]}
     queries = []
     seen_queries = set()
+    def report_scope_issue(issue):
+        if issues is None:
+            raise PlanError(issue["reason"])
+        issues.append(issue)
+
     for task in plan["tasks"]:
         if task["kind"] not in {"aggregate", "table", "lookup"}:
             continue
         operation = task["operation"]
         try:
-            from .relations import query_scope_inputs
+            from .relations import _check_detail_rules, compile_query, query_scope_inputs
+            _check_detail_rules(compile_query(operation, inventory),
+                                {**(context or {}), "inventory": inventory}, task.get("requirement_refs", []))
             inputs = query_scope_inputs(operation, inventory)
         except (ValueError, KeyError) as exc:
-            if issues is not None:
-                issues.append({"category": "scope_ambiguous", "task_id": task["id"], "reason": str(exc)})
+            report_scope_issue({"category": "scope_ambiguous", "task_id": task["id"], "reason": str(exc)})
             continue
         for item in inputs:
             query = {"table_id": item["table"]["id"], "scope_fields": item["scope_fields"],
                      "date_format": item.get("date_format", operation.get("date_format")),
                      "scope_values": item.get("scope_values", {})}
-            if item.get("context_fields"):
-                query.update(fields=item["fields"], context_fields=item["context_fields"])
+            for name in ("fields", "context_fields", "detail_key"):
+                if name in item:
+                    query[name] = item[name]
             ident = fingerprint(query)
             if ident not in seen_queries:
                 queries.append(query)
@@ -111,27 +119,34 @@ def discover_scopes(plan, inventory, issues=None):
         if constants.get("company") and constants.get("branch") and (constants.get("date") or not (scope.get("period_start") or scope.get("period_end"))):
             yield {"row":None,"values":{},"evidence":{"scope_metadata":True}}
             return
-        section_context = None
-        if operation.get("context_fields"):
-            from .source_context import SectionContext
-
-            section_context = SectionContext(tables[operation["table_id"]], operation["context_fields"])
-        for record in iter_records(inventory, operation["table_id"]):
-            if not record.get("evidence", {}).get("row_role", "").startswith("ambiguous_"):
-                if section_context is not None:
-                    contextual, unavailable = section_context.resolve(record)
-                    mapped = {key: record["values"].get(field) for key, field in operation["fields"].items()}
-                    for dimension, field in operation.get("scope_fields", {}).items():
-                        identity = ("context", operation["table_id"], record["row"], dimension, field)
-                        if field in unavailable and issues is not None and identity not in reported:
-                            reported.add(identity)
-                            issues.append({"category": "scope_ambiguous", "table_id": operation["table_id"],
-                                           "row": record["row"], "dimension": dimension, "field": field,
-                                           "reason": f"The source section cannot establish {dimension} for row {record['row']}: "
-                                                     + unavailable[field]["detail"]})
-                    record = {**record, "values": {**mapped, **contextual},
-                              "evidence": {**record["evidence"], "context_unavailable": unavailable}}
-                yield record
+        from .relations import _source_population
+        table = tables[operation["table_id"]]
+        mapping = operation.get("fields") or {field: field for field in table["columns"]}
+        try:
+            _, body, _, _ = _source_population(table, mapping, operation.get("detail_key"),
+                                               operation.get("context_fields"))
+        except (ValueError, KeyError) as exc:
+            identity = ("population", fingerprint(operation))
+            if identity not in reported:
+                reported.add(identity)
+                report_scope_issue({"category": "scope_ambiguous", "table_id": table["id"],
+                                    "reason": "The complete source population could not establish its scopes: " + str(exc)})
+            return
+        for record in body:
+            unavailable = record["evidence"].get("unavailable_fields", {})
+            for dimension, field in operation.get("scope_fields", {}).items():
+                if dimension == "date":
+                    continue  # Period applicability below owns date uncertainty.
+                identity = ("source", table["id"], record["row"], dimension, field)
+                value = record["values"].get(field)
+                missing = value is None or isinstance(value, str) and not value.strip()
+                if (field in unavailable or missing) and identity not in reported:
+                    reported.add(identity)
+                    detail = unavailable.get(field, {}).get("detail", "The declared source scope field is blank")
+                    report_scope_issue({"category": "scope_ambiguous", "table_id": table["id"],
+                                        "row": record["row"], "dimension": dimension, "field": field,
+                                        "reason": f"The source cannot establish {dimension} for row {record['row']}: " + detail})
+            yield record
     def applicable(record, operation, scope):
         if operation.get("scope_values", {}).get("date"):
             from .relations import metadata_period_matches
@@ -168,7 +183,8 @@ def discover_scopes(plan, inventory, issues=None):
                     for record in scope_records(operation, scope):
                         if applicable(record, operation, scope) and scoped_value(record, operation, "company") not in (None, ""):
                             value = str(scoped_value(record, operation, "company")).strip()
-                            found.setdefault(_identity(value), value)
+                            if value:
+                                found.setdefault(_identity(value), value)
             if found:
                 company_names = [found[key] for key in sorted(found)]
         for company_name in company_names:
@@ -201,7 +217,8 @@ def discover_scopes(plan, inventory, issues=None):
                         if scoped_value(record, operation, "branch") not in (None, ""):
                             raw = str(scoped_value(record, operation, "branch")).strip()
                             value = inverse.get(_identity(raw), raw)
-                            found.setdefault(_identity(value), value)
+                            if value:
+                                found.setdefault(_identity(value), value)
                 branches = [found[key] for key in sorted(found)]
             else:
                 branches = list({_identity(inverse.get(_identity(v), v)): inverse.get(_identity(v), v) for v in branches}.values())
@@ -733,12 +750,21 @@ class Application:
         if self.local_models.is_busy:
             raise ValueError("Wait for local model provisioning to finish before resuming an audit.")
         record = self.record(run_id)
+        self._require_retained_population_compatible(run_id)
         if record.get("configuration_update_pending"):
             raise ValueError("An interrupted model switch must be resolved by reapplying the desired model settings before resuming.")
         if record["status"] == "verified":
             return {"run_id": run_id, "message": "This run is already verified; no repairs are needed."}
         self._launch(run_id)
         return {"run_id": run_id}
+
+    def _require_retained_population_compatible(self, run_id):
+        # Read-only preflight, including the already-verified early return and
+        # model reconfiguration. A historical report remains available without
+        # authorizing current-engine financial reuse of an old reduced body.
+        path = self._run_path(run_id) / "source-inventory.json"
+        if path.is_file():
+            require_compatible_source_population(json.loads(path.read_text(encoding="utf-8")))
 
     def reconfigure(self, run_id, requested):
         """Preserve a running or paused run while revising routing and resuming."""
@@ -749,6 +775,7 @@ class Application:
             if self.reconfiguring or self.local_models.is_busy:
                 raise ValueError("Wait for the current model operation to finish.")
             record = self.record(run_id)
+            self._require_retained_population_compatible(run_id)
             resumable = record.get("status") in {"waiting", "cancelled", "interrupted", "failed", "partial"}
             if run_id not in self.active and not record.get("configuration_update_pending") and not resumable:
                 raise ValueError("Select a running or resumable retained audit to apply new models.")
@@ -882,6 +909,7 @@ class Application:
             verify_inventory_integrity(inventory)
             from .relations import verify_catalog
             catalog_commitment = verify_catalog(inventory)
+            require_compatible_source_population(inventory)
             if not commitment:
                 commitment = current_commitment
                 atomic_json(commitment_path, commitment)
@@ -961,12 +989,21 @@ class Application:
                 except (ProviderUnavailable, PlanningPaused):
                     raise
                 except PlanError as exc:
+                    if not (directory / "requirement-manifest.json").exists():
+                        raise RequirementInventoryIncomplete([
+                            {"checkpoint": "inventory", "reason": str(exc)}]) from exc
                     from .planning_recovery import recover_interpretation
                     plan = recover_interpretation(planner, template, inventory, directory, str(exc))
                 atomic_json(plan_file, plan)
             if not commitment.get("plan_sha256"):
                 commitment["plan_sha256"] = sha256_file(plan_file)
                 atomic_json(commitment_path, commitment)
+            incomplete = [issue for issue in plan["issues"] if issue.get("category") == "requirement_inventory_incomplete"]
+            if incomplete:
+                raise RequirementInventoryIncomplete(incomplete)
+            conflicts = [issue for issue in plan["issues"] if issue.get("category") == "scope_ambiguous"]
+            if conflicts:
+                raise ScopeDeclarationsAmbiguous(conflicts)
             structural_plan_check(plan, template, inventory)
             policy_path = directory / "cell-input-policy.json"
             policy = build_cell_input_policy(plan, template)
@@ -980,7 +1017,8 @@ class Application:
             atomic_json(publication_path, {"plan": plan, "template": template})
             publication_policy = {"path": str(publication_path), "sha256": sha256_file(publication_path)}
             discovery_issues = []
-            scopes = discover_scopes(plan, inventory, discovery_issues)
+            scopes = discover_scopes(plan, inventory, discovery_issues,
+                                    context={"template_path": record["snapshot_path"], "cell_input_policy": policy_receipt})
             self._update(run_id, status="running")
             budget = max(1, settings["max_workers"])
             branch_workers = min(budget, max(1, len(scopes)))
@@ -1019,6 +1057,12 @@ class Application:
                     outcome = run_tasks(self.ledger, run_id, plan, context, execute_task=execute_task, verify_task=verify_task,
                                         branch_key=branch_key, cancel=cancel, emit=lambda data: self._progress(run_id, {**data, "branch": scope.get("branch"), "company": scope.get("company")}))
                     entries, writes, issues, summary = final_accountability(plan, template, outcome)
+                    if outcome["status"] == "waiting":
+                        # Verified sibling receipts remain in the durable
+                        # ledger. A request capacity pause is a paused branch, not a
+                        # completed financial report or a new repair phase.
+                        return {"report": None, "scope": scope, "summary": summary, "issues": issues,
+                                "index": index, "status": "waiting", "attempts": outcome["attempts"], "structure": None}
                     rejected = {issue["task_id"]: issue for issue in issues if issue.get("task_id") in outcome["results"]}
                     if not rejected or cancel.is_set():
                         break
@@ -1081,7 +1125,8 @@ class Application:
             summary["source_tables"] = len(inventory["tables"])
             if not summary["required_cells"]:
                 all_issues.append({"category": "no_audit_outputs", "reason": "No required audit outputs were defensibly identified."})
-            status = "cancelled" if cancel.is_set() else "partial" if all_issues or summary["unresolved_cells"] else "verified"
+            waiting = any(branch["status"] == "waiting" for branch in branch_summaries)
+            status = "cancelled" if cancel.is_set() else "waiting" if waiting else "partial" if all_issues or summary["unresolved_cells"] else "verified"
             manifest = {"run_id": run_id, "status": status, "engine_version": __version__, "template_sha256": template["sha256"],
                         "source_sha256": inventory["sha256"], "summary": summary, "reports": sorted(reports), "branches": branch_summaries,
                         "issues": all_issues, "model_configuration": redact(settings), "finished_at": now(), "demonstration": record["demonstration"],
@@ -1092,8 +1137,13 @@ class Application:
             atomic_json(output / "source-inventory.json", inventory)
             atomic_json(output / "audit-plan.json", plan)
             self._write_summary(output, manifest)
+            message = ("Verified audit complete." if status == "verified" else
+                       "Audit paused because a model request could not complete. Completed receipts and the current repair are retained." if status == "waiting" else
+                       "Run completed with explicit unresolved items.")
             self._update(run_id, status=status, reports=sorted(reports), summary=summary, issues=all_issues,
-                         progress={"message": "Verified audit complete." if status == "verified" else "Run completed with explicit unresolved items.", "completed": len(plan["tasks"]), "total": len(plan["tasks"])})
+                         progress={"message": message,
+                                   "completed": summary["verified_cells"] if status == "waiting" else len(plan["tasks"]),
+                                   "total": summary["required_cells"] if status == "waiting" else len(plan["tasks"])})
             if status == "verified":
                 # Timestamp only after the financial completion record is
                 # durable. Slow publication must not borrow optional-learning
@@ -1105,9 +1155,17 @@ class Application:
                     learning_result = {"learned": False, "reason": str(exc)}
                 self._update(run_id, learning=learning_result)
             self.emit({"event": "run.completed", "run_id": run_id, "data": self.record(run_id)})
+        except SourcePopulationIncompatible as exc:
+            issue = {"category": exc.category, "reason": str(exc), **exc.details}
+            previous = self.record(run_id)
+            retained = [item for item in previous.get("issues", []) if item.get("category") != exc.category]
+            self._update(run_id, status="cancelled" if cancel.is_set() else "waiting",
+                         issues=[*retained, issue], progress={"message": str(exc)})
+            self.emit({"event": "run.completed", "run_id": run_id, "data": self.record(run_id)})
         except ProviderUnavailable as exc:
             issue = {"category": "planning_waiting", "reason": str(exc)}
-            if isinstance(exc, PlanningContractIncompatible):
+            if isinstance(exc, (PlanningContractIncompatible, RequirementInventoryIncomplete, ScopeDeclarationsAmbiguous,
+                                ModelResponseIncomplete)):
                 issue.update(category=exc.category, **exc.details)
             self._update(run_id, status="cancelled" if cancel.is_set() else "waiting",
                          issues=[issue],

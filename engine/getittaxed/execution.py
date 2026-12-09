@@ -18,6 +18,7 @@ from . import expressions, percentages
 from .contracts import canonical, fingerprint, query_is_tabular, query_output_offsets, query_output_width
 from .calendar_math import parse_period, resolve_date_bound
 from .sources import iter_records
+from .source_population_compatibility import SourcePopulationIncompatible, require_compatible_source_population
 from .workbooks import address, bounds, coordinates, digest_file, inspect_template
 
 
@@ -1369,6 +1370,13 @@ def _failure_evidence(task, context, rows, excluded):
 
 def execute_task(task, context):
     from . import relations
+    try:
+        require_compatible_source_population(context.get("inventory", {}))
+    except SourcePopulationIncompatible as exc:
+        # Do not enter generic failure analysis: it would enumerate the same
+        # already reduced row population which cannot be accepted for this run.
+        return {"status": "unresolved", "category": exc.category, "reason": str(exc),
+                "value": None, "writes": [], "evidence": {"population_compatibility": exc.details}}
     rows, excluded, evidence = None, None, None
     try:
         op = task["operation"]
@@ -1473,6 +1481,12 @@ def execute_task(task, context):
 
 def verify_task(task, result, context):
     from . import relations
+    try:
+        require_compatible_source_population(context.get("inventory", {}))
+    except SourcePopulationIncompatible as exc:
+        return {"passed": False, "category": exc.category, "reason": str(exc),
+                "checks": [{"name": "source_population_compatibility", "passed": False}],
+                "evidence": {"population_compatibility": exc.details}}
     checks = []
 
     def check(name, passed):

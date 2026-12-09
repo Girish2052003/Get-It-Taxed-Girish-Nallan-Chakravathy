@@ -16,6 +16,7 @@ from openpyxl.formula.tokenizer import Tokenizer, TokenizerError
 from openpyxl.utils.cell import column_index_from_string, get_column_letter
 from .workbook_references import resolve_formula_reference
 from .number_formats import NumberFormatCatalog, WorksheetNumberFormats, SnapshotNumberFormats, check_write_format
+from .ooxml_text import decode_xstring, encode_xstring
 
 NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
@@ -95,7 +96,7 @@ def rich_text(node):
     if node is None:
         return ""
     return "".join(
-        t.text or "" for t in node.xpath("./m:t|./m:r/m:t", namespaces={"m": NS})
+        decode_xstring(t.text or "") for t in node.xpath("./m:t|./m:r/m:t", namespaces={"m": NS})
     )
 
 
@@ -116,6 +117,8 @@ def read_cell(cell, strings):
         if index < 0 or index >= len(strings):
             raise ValueError("Invalid shared string index")
         value = strings[index]
+    elif kind == "str" and value is not None:
+        value = decode_xstring(value)
     elif kind == "b" and value is not None:
         if value not in ("0", "1"):
             raise ValueError("Invalid workbook Boolean")
@@ -617,7 +620,7 @@ def patch_sheet(tree, writes, warnings):
             node.set("t", "inlineStr")
             new = ET.Element(tag("is"))
             text = ET.SubElement(new, tag("t"))
-            text.text = value
+            text.text = encode_xstring(value)
             if value != value.strip():
                 text.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
         else:
@@ -646,7 +649,7 @@ def patch_sheet(tree, writes, warnings):
                 text = "1" if cached else "0"
             elif kind == "text" and isinstance(cached, str):
                 node.set("t", "str")
-                text = cached
+                text = encode_xstring(cached)
             else:
                 raise ValueError(f"Invalid formula cache at {loc}")
             val_node = ET.Element(tag("v"))

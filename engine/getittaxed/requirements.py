@@ -263,6 +263,32 @@ def operation_output_columns(kind, operation):
     return []
 
 
+def _merge_table_layout(prior, current, entry, evidence):
+    """Merge evidence for an agreed layout, never different financial columns.
+
+    Blind and primary inventories need not choose identical original citations
+    or spell out an already implied contiguous offset. Compare the actual
+    headings, aggregation roles and physical positions; keep every grounded
+    citation and recheck the combined layout before accepting it.
+    """
+    message = "Conflicting output column inventories at the same requested table target."
+    if set(prior) != {"output_columns"} or set(current) != {"output_columns"}:
+        raise PlanError(message)
+    old, new = prior["output_columns"], current["output_columns"]
+    signature = lambda columns: [(column["heading"], column["role"], column.get("column_offset", index))
+                                 for index, column in enumerate(columns)]
+    if signature(old) != signature(new):
+        raise PlanError(message)
+    columns = []
+    for left, right in zip(old, new):
+        column = {**left, "refs": list(left["refs"])}
+        column["refs"].extend(ref for ref in right["refs"] if ref not in column["refs"])
+        if "column_offset" in right:
+            column["column_offset"] = right["column_offset"]
+        columns.append(column)
+    return _table_contract({**entry, "output_columns": columns}, evidence)
+
+
 def _normalized(entries, template, evidence):
     names = {s["name"] for s in template["sheets"]}
     by_key = {}
@@ -301,7 +327,7 @@ def _normalized(entries, template, evidence):
             layout = _table_contract(entry, evidence)
             prior = {k: v for k, v in item.items() if k in {"output_columns", "columns_unresolved"}}
             if prior and prior != layout:
-                raise PlanError("Conflicting output column inventories at the same requested table target.")
+                layout = _merge_table_layout(prior, layout, entry, evidence)
             item.update(layout)
             for column in layout.get("output_columns", []):
                 refs.extend(ref for ref in column["refs"] if ref not in refs)

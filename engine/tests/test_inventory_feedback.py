@@ -10,7 +10,7 @@ import httpx
 
 from getittaxed.config import DEFAULTS
 from getittaxed.contracts import PlanError, fingerprint
-from getittaxed.planning import TemplatePlanner
+from getittaxed.planning import RequirementInventoryIncomplete, TemplatePlanner
 from getittaxed.providers import ProviderGateway
 
 
@@ -71,18 +71,21 @@ class InventoryFeedback(unittest.TestCase):
 
     def test_persistent_rejection_still_stops_after_four_attempts_and_resume_never_refunds(self):
         gateway, calls = self.gateway(always_bad=True)
-        with self.assertRaises(PlanError):
+        with self.assertRaises(RequirementInventoryIncomplete):
             TemplatePlanner(gateway, self.root).inventory_requirements(self.template)
         checkpoint = json.loads((self.root / "planning-checkpoints.json").read_text())
         self.assertEqual(checkpoint["inventory:page:1"]["attempts"], 4)
         details = checkpoint["inventory:page:1"].get("failure_details", {})
         self.assertEqual(details.get("kind"), "inventory_validation")
         self.assertEqual(len(details["issues"]), 3)
-        self.assertEqual(len(calls), 4)
+        self.assertTrue(checkpoint["inventory:blind:page:1"]["accepted"])
+        # Four rejected primary attempts plus the separately budgeted blind
+        # discovery. Neither logical phase gets an extra attempt on resume.
+        self.assertEqual(len(calls), 5)
         budget = gateway.budget.snapshot()
-        with self.assertRaises(PlanError):
+        with self.assertRaises(RequirementInventoryIncomplete):
             TemplatePlanner(gateway, self.root).inventory_requirements(self.template)
-        self.assertEqual(len(calls), 4)
+        self.assertEqual(len(calls), 5)
         self.assertEqual(gateway.budget.snapshot(), budget)
 
     def test_large_diagnostic_set_is_retained_locally_with_explicit_bounded_feedback(self):
@@ -90,7 +93,7 @@ class InventoryFeedback(unittest.TestCase):
         many["requirements"] = [{**copy.deepcopy(self.bad["requirements"][0]), "target": f"D{number}"}
                                 for number in range(1, 61)]
         gateway, calls = self.gateway(always_bad=True, proposal=many)
-        with self.assertRaises(PlanError):
+        with self.assertRaises(RequirementInventoryIncomplete):
             TemplatePlanner(gateway, self.root).inventory_requirements(self.template)
         state = json.loads((self.root / "planning-checkpoints.json").read_text())["inventory:page:1"]
         self.assertLessEqual(len(state["failure"]), 2000)

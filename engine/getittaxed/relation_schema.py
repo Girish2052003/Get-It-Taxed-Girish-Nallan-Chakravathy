@@ -106,18 +106,25 @@ def _check_node(node):
         if "detail_key" in node:
             rule = node["detail_key"]
             require(
-                isinstance(rule, dict) and set(rule) == {"fields", "exclude_roles", "requirement"},
+                isinstance(rule, dict)
+                and {"fields", "exclude_roles", "requirement"} <= set(rule)
+                and set(rule) <= {"fields", "exclude_roles", "include_roles", "requirement"},
                 "Invalid detail-key rule",
             )
             fields, roles, ref = rule["fields"], rule["exclude_roles"], rule["requirement"]
+            include = rule.get("include_roles", [])
+            ambiguous_roles = {"ambiguous_section", "ambiguous_header", "ambiguous_summary"}
             require(
                 isinstance(fields, list)
                 and fields
                 and all(named(v) for v in fields)
                 and len(set(fields)) == len(fields)
                 and isinstance(roles, list)
-                and roles
-                and all(r in {"ambiguous_section", "ambiguous_header", "ambiguous_summary"} for r in roles)
+                and isinstance(include, list)
+                and (roles or include)
+                and all(isinstance(r, str) and r in ambiguous_roles for r in roles + include)
+                and len(set(roles)) == len(roles)
+                and len(set(include)) == len(include)
                 and isinstance(ref, dict)
                 and named(ref.get("sheet"))
                 and named(ref.get("text"))
@@ -424,9 +431,9 @@ def _build(spec, tables, scope_fields):
         demand(set(mapping).isdisjoint(context_fields), "ambiguous", "Context fields cannot replace physical source fields")
         columns = [*mapping, *context_fields]
         demand(
-            set(spec.get("detail_key", {}).get("fields", [])) <= set(columns),
+            set(spec.get("detail_key", {}).get("fields", [])) <= set(mapping),
             "missing",
-            "Detail key field is absent from the source mapping",
+            "Detail key identifiers must use physical source fields, never section context",
         )
         bindings = spec.get("scope_fields", scope_fields)
         demand(
@@ -659,10 +666,11 @@ def query_scope_inputs(op, inventory):
         result.append(
             {
                 "table": leaf.table,
-                "scope_fields": (leaf.scope_fields if leaf.spec.get("context_fields") else
+                "scope_fields": (leaf.scope_fields if leaf.spec.get("context_fields") or leaf.spec.get("detail_key") else
                                  {k: leaf.mapping[v] for k, v in leaf.scope_fields.items()}),
-                **({"fields": leaf.mapping, "context_fields": leaf.spec["context_fields"]}
-                   if leaf.spec.get("context_fields") else {}),
+                **({"fields": leaf.mapping} if leaf.spec.get("context_fields") or leaf.spec.get("detail_key") else {}),
+                **({"context_fields": leaf.spec["context_fields"]} if leaf.spec.get("context_fields") else {}),
+                **({"detail_key": leaf.spec["detail_key"]} if leaf.spec.get("detail_key") else {}),
                 "date_format": leaf.spec.get("date_format", op.get("date_format")),
                 "scope_values": dims,
             }

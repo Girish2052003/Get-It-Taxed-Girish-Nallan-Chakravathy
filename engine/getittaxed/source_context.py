@@ -1,8 +1,9 @@
 """Bind declared fields to captured section headings and retain their locations.
 
-Only structural section rows established by extraction can supply this context.
-Names and literal delimiters come from the current declarative source mapping;
-this module contains no business-specific labels or positional defaults.
+Fresh inferred headings remain candidate records. A section candidate can supply
+context only after the task's physical detail-key rule excludes it. Legacy
+captured section rows remain distinguishable in receipts. Names and delimiters
+come from the current mapping; no business labels or positions are assumed.
 """
 
 from bisect import bisect_left
@@ -11,7 +12,7 @@ from openpyxl.utils.cell import get_column_letter
 
 from .contracts import named, require
 from .relation_schema import RelationError, demand
-from .sources import iter_records, iter_structural_records
+from .sources import iter_structural_records
 
 
 def validate_context_fields(bindings):
@@ -71,25 +72,68 @@ def _reconstruct(raw, locator):
 
 
 class SectionContext:
-    def __init__(self, table, bindings):
+    def __init__(self, table, bindings, *, mapping=None, detail_key=None, verify=False):
         validate_context_fields(bindings)
         self.table, self.bindings = table, bindings
-        self.sections, self.used, self.records = {}, {}, {}
+        mapping = mapping if mapping is not None else {name: name for name in table["columns"]}
+        demand(set(mapping.values()) <= set(table["columns"]), "missing", "A physical source mapping is unavailable")
+        demand(set((detail_key or {}).get("fields", [])) <= set(mapping), "missing",
+               "Detail key identifiers must use physical source fields, never section context")
+        # Reproduce the decision from captured physical values. The API accepts
+        # a grounded rule, never a caller's asserted list of excluded headings.
+        from .relations import _mapped_source_records, _detail_records, _reconstruct_detail
+
+        self.mapped_records = _mapped_source_records(table, mapping)
+        classify = _reconstruct_detail if verify else _detail_records
+        self.detail_records, self.detail_exclusions = classify(self.mapped_records, detail_key)
+        accepted_details = {record["row"] for record in self.detail_records}
+        exclusions = {record["row"]: record for record in self.detail_exclusions}
+        candidates = {record["row"]: record for record in self.mapped_records
+                      if record["evidence"].get("section_candidate") is True}
+        self.sections, self.used, self.records, self.section_sources = {}, {}, {}, {}
+        legacy_sections = []
+        isolated_text_boundaries = set()
         for record in iter_structural_records({"tables": [table]}, table["id"]):
-            if record["evidence"].get("row_role") != "section":
-                continue
             row = record["row"]
+            role = record["evidence"].get("row_role")
+            if row in exclusions:
+                populated = [value for value in record["values"].values() if value not in (None, "")]
+                if (len(populated) == 1 and isinstance(populated[0], str) and populated[0].strip()
+                        and not record["evidence"].get("unavailable_fields")):
+                    # The classifier's label category does not establish that
+                    # an isolated text row cannot begin a different section.
+                    isolated_text_boundaries.add(row)
+            if role == "section":
+                legacy_sections.append(row)
+                basis = {"row": row, "basis": "legacy_index_section"}
+            elif (role == "ambiguous_section" and record["evidence"].get("section_candidate") is True
+                  and row in exclusions):
+                exclusion, candidate = exclusions[row], candidates.get(row)
+                demand(candidate is not None and exclusion["role"] == role
+                       and candidate["evidence"]["row_role"] == role
+                       and exclusion["reason"] == record["evidence"].get("role_reason")
+                       and exclusion["key"] == {name: record["values"].get(mapping[name])
+                                                for name in detail_key["fields"]},
+                       "input_integrity", "Section candidate differs from its captured physical-key decision")
+                basis = {"row": row, "basis": "detail_key_exclusion", "key": exclusion["key"],
+                         "requirement": detail_key["requirement"]}
+            else:
+                continue
             demand(type(row) is int and row > 0 and row not in self.sections,
                    "input_integrity", "Source sections have invalid or duplicate row identities")
             self.sections[row] = record
+            self.section_sources[row] = basis
         expected = table.get("metadata", {}).get("structural_counts", {}).get("section", 0)
-        demand(len(self.sections) == expected, "input_integrity", "Source sections differ from the captured structural count")
+        demand(len(legacy_sections) == expected, "input_integrity", "Source sections differ from the captured structural count")
+        self.legacy_section_rows = sorted(legacy_sections)
         self.section_rows = sorted(self.sections)
         # A potentially new heading cannot silently inherit the preceding
         # account merely because its row was excluded from the detail table.
         self.uncertain = [{"row": record["row"], "role": record["evidence"]["row_role"]}
-                          for record in iter_records({"tables": [table]}, table["id"])
-                          if record["evidence"].get("row_role") in {"ambiguous_section", "ambiguous_header"}]
+                          for record in self.mapped_records
+                          if (record["evidence"].get("row_role") in {"ambiguous_section", "ambiguous_header"}
+                              or record["row"] in isolated_text_boundaries)
+                          and record["row"] not in self.sections and record["row"] not in accepted_details]
         self.uncertain.sort(key=lambda item: item["row"])
         self.uncertain_rows = [item["row"] for item in self.uncertain]
         positions = table.get("metadata", {}).get("column_positions", {})
@@ -101,10 +145,13 @@ class SectionContext:
                 self.columns[position] = field
 
     def resolve(self, record, *, verify=False):
-        row, section = record["row"], record["evidence"].get("section_row")
+        row = record["row"]
+        legacy_position = bisect_left(self.legacy_section_rows, row)
+        legacy = self.legacy_section_rows[legacy_position-1] if legacy_position else None
+        demand(record["evidence"].get("section_row") == legacy,
+               "input_integrity", "A detail record's captured context differs from its legacy source section")
         position = bisect_left(self.section_rows, row)
-        nearest = self.section_rows[position-1] if position else None
-        demand(section == nearest, "input_integrity", "A detail record's context does not match its preceding source section")
+        section = self.section_rows[position-1] if position else None
         self.records[row] = {"row": row, "section_row": section}
         values, unavailable = {}, {}
         for name, locator in self.bindings.items():
@@ -147,6 +194,7 @@ class SectionContext:
 
     def receipt(self):
         return {"bindings": self.bindings,
+                "section_sources": [self.section_sources[row] for row in sorted(self.section_sources)],
                 "sections": sorted(({**proof, "detail_rows": sorted(proof["detail_rows"])}
                                     for proof in self.used.values()),
                                    key=lambda value: (value["row"] or 0, value["field"],

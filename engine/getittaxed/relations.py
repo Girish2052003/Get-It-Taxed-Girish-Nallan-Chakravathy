@@ -305,10 +305,13 @@ def _detail_records(mapped, rule):
                 ev.require_value(row, field)
         values = {k: row["values"][k] for k in keys}
         if role.startswith("ambiguous_"):
+            if role in rule.get("include_roles", []) and all(v not in ("", None) for v in values.values()):
+                body.append(row)
+                continue
             demand(
                 role in rule["exclude_roles"] and all(v in ("", None) for v in values.values()),
                 "ambiguous",
-                "Uncertain row has an unapproved role or populated detail identifier",
+                "Uncertain row is not authorized by its explicit include/exclude roles and complete detail identifier",
             )
             excluded.append(
                 {"row": row["row"], "role": role, "reason": row["evidence"]["role_reason"], "key": values}
@@ -327,19 +330,20 @@ def _reconstruct_detail(mapped, rule):
         demand(not uncertain, "ambiguous", "Verification found an unresolved structural row")
         return mapped, []
     genuine = [row for row in mapped if row["row"] not in uncertain]
-    for field in rule["fields"]:
-        for row in genuine:
+    for row in genuine:
+        for field in rule["fields"]:
             ev.require_value(row, field)
-        for row in uncertain.values():
-            demand(
-                field not in row["evidence"]["unavailable_fields"] and row["values"][field] in ("", None),
-                "ambiguous",
-                "Structural-row verifier could not prove an absent detail identifier",
-            )
-    demand(not uncertain or genuine, "ambiguous", "Unknown detail key population")
     removed = []
     for index, row in uncertain.items():
         evidence = row["evidence"]
+        for field in rule["fields"]:
+            if field in evidence["unavailable_fields"]:
+                ev.require_value(row, field)
+        present = [field for field in rule["fields"] if row["values"][field] not in ("", None)]
+        if len(present) == len(rule["fields"]) and evidence["row_role"] in rule.get("include_roles", []):
+            genuine.append(row)
+            continue
+        demand(not present, "ambiguous", "Structural-row verifier could not prove an absent detail identifier")
         demand(evidence["row_role"] in rule["exclude_roles"], "ambiguous", "Unexpected structural exclusion")
         removed.append(
             {
@@ -349,7 +353,63 @@ def _reconstruct_detail(mapped, rule):
                 "key": {field: row["values"][field] for field in rule["fields"]},
             }
         )
-    return genuine, removed
+    demand(not removed or genuine, "ambiguous", "Unknown detail key population")
+    selected = {row["row"] for row in genuine}
+    # Keep physical order, including explicitly admitted ambiguous records.
+    return [row for row in mapped if row["row"] in selected], removed
+
+
+def _mapped_source_records(table, mapping):
+    """Map captured physical cells before any inferred context can affect a key."""
+    mapped = []
+    for record in iter_records({"tables": [table]}, table["id"]):
+        missing = record["evidence"].get("unavailable_fields", {})
+        ref = [[table["id"], record["row"]]]
+        mapped.append(
+            {
+                "row": record["row"],
+                "refs": ref,
+                "values": {k: record["values"].get(v) for k, v in mapping.items()},
+                "evidence": {
+                    "row_role": record["evidence"].get("row_role", "detail"),
+                    "role_reason": record["evidence"].get("role_reason"),
+                    "unavailable_fields": {k: missing[v] for k, v in mapping.items() if v in missing},
+                    **{key: record["evidence"][key] for key in ("section_row", "section_candidate")
+                       if key in record["evidence"]},
+                },
+            }
+        )
+    demand(
+        len(mapped) == table["row_count"] and len({r["row"] for r in mapped}) == len(mapped),
+        "input_integrity",
+        "Actual source population differs from its indexed count or contains duplicate row identities",
+    )
+    return mapped
+
+
+def _source_population(table, mapping, detail_key=None, context_fields=None, *, verify=False):
+    """Use the same explicit physical population contract for execution and scopes.
+
+    Callers establish requirement grounding first. The verifier still uses the
+    separate detail reconstruction and section-text reconstruction paths.
+    """
+    section_context = None
+    if context_fields:
+        from .source_context import SectionContext
+
+        section_context = SectionContext(table, context_fields, mapping=mapping,
+                                         detail_key=detail_key, verify=verify)
+        mapped = section_context.mapped_records
+        body, structural = section_context.detail_records, section_context.detail_exclusions
+        for record in body:
+            contextual, unavailable = section_context.resolve(record, verify=verify)
+            record["values"].update(contextual)
+            record["evidence"]["unavailable_fields"].update(unavailable)
+    else:
+        mapped = _mapped_source_records(table, mapping)
+        classify = _reconstruct_detail if verify else _detail_records
+        body, structural = classify(mapped, detail_key)
+    return mapped, body, structural, section_context
 
 
 def _source(node, op, context, verify, trace, files, checked):
@@ -364,41 +424,14 @@ def _source(node, op, context, verify, trace, files, checked):
     dims, metadata = metadata_scope(table, node.spec.get("scope_evidence", {}))
     active, rejected = remaining_scope(context.get("scope", {}), dims)
     scoped = ev.predicates(source_operation, active, independent=verify)
-    context_fields = node.spec.get("context_fields")
     section_context = None
-    if context_fields:
-        from .source_context import SectionContext
-
-        section_context = SectionContext(table, context_fields)
-    mapped = []
-    for record in iter_records({"tables": [table]}, table["id"]):
-        missing = record["evidence"].get("unavailable_fields", {})
-        contextual, context_missing = section_context.resolve(record, verify=verify) if section_context else ({}, {})
-        ref = [[table["id"], record["row"]]]
-        mapped.append(
-            {
-                "row": record["row"],
-                "refs": ref,
-                "values": {**{k: record["values"].get(v) for k, v in node.mapping.items()}, **contextual},
-                "evidence": {
-                    "row_role": record["evidence"].get("row_role", "detail"),
-                    "role_reason": record["evidence"].get("role_reason"),
-                    "unavailable_fields": {**{k: missing[v] for k, v in node.mapping.items() if v in missing},
-                                           **context_missing},
-                },
-            }
-        )
-    demand(
-        len(mapped) == table["row_count"] and len({r["row"] for r in mapped}) == len(mapped),
-        "input_integrity",
-        "Actual source population differs from its indexed count or contains duplicate row identities",
-    )
     structural = []
     if rejected:
+        mapped = _mapped_source_records(table, node.mapping)
         kept, excluded = [], {"metadata_" + rejected: [r["row"] for r in mapped]}
     else:
-        classify = _reconstruct_detail if verify else _detail_records
-        body, structural = classify(mapped, node.spec.get("detail_key"))
+        mapped, body, structural, section_context = _source_population(
+            table, node.mapping, node.spec.get("detail_key"), node.spec.get("context_fields"), verify=verify)
         kept, excluded = selector(body, scoped, source_operation)
     if structural:
         excluded["detail_key"] = [r["row"] for r in structural]
