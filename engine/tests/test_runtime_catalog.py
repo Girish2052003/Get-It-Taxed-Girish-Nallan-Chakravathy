@@ -243,14 +243,21 @@ class RuntimeCatalogTests(unittest.TestCase):
 
     def test_both_native_gate_entrypoints_consume_ci_token_before_any_child_or_setting_write(self):
         from scripts import verify_managed_runtime, verify_managed_runtime_posix
-        for module in (verify_managed_runtime, verify_managed_runtime_posix):
+        for module, compatibility in ((verify_managed_runtime, False), (verify_managed_runtime, True),
+                                      (verify_managed_runtime_posix, False)):
             def observed_verify(*_, **kwargs):
                 self.assertNotIn("GETITTAXED_TEST_GITHUB_TOKEN", os.environ)
-                self.assertEqual(kwargs, {"release_metadata_token": "synthetic-ci-token"})
+                expected = {"release_metadata_token": "synthetic-ci-token"}
+                if module is verify_managed_runtime:
+                    expected["allow_wow64_controller"] = compatibility
+                self.assertEqual(kwargs, expected)
                 return {"passed": True, "boundary_fixture": True}
-            with self.subTest(module=module.__name__), patch.dict(os.environ, {"GETITTAXED_TEST_GITHUB_TOKEN": "synthetic-ci-token"}), \
+            arguments = ["gate", "--data-dir", "unused-data", "--evidence", "unused-receipt"]
+            if compatibility:
+                arguments.append("--allow-wow64-controller")
+            with self.subTest(module=module.__name__, compatibility=compatibility), patch.dict(os.environ, {"GETITTAXED_TEST_GITHUB_TOKEN": "synthetic-ci-token"}), \
                     patch.object(module, "verify", side_effect=observed_verify), \
-                    patch.object(sys, "argv", ["gate", "--data-dir", "unused-data", "--evidence", "unused-receipt"]), \
+                    patch.object(sys, "argv", arguments), \
                     redirect_stdout(io.StringIO()) as output:
                 self.assertEqual(module.main(), 0)
                 self.assertNotIn("synthetic-ci-token", output.getvalue())

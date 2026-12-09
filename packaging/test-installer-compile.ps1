@@ -19,7 +19,7 @@ try {
     $cases = @(
         @{ Name = 'x64-native'; Defines = @('/DAppArchitecture=x64', "/DSourceDir=$(Join-Path $work 'x64/app')") },
         @{ Name = 'arm64-native'; Defines = @('/DAppArchitecture=arm64', "/DSourceDir=$(Join-Path $work 'arm64/app')") },
-        @{ Name = 'x86'; Defines = @('/DAppArchitecture=x86', "/DSourceDir=$(Join-Path $work 'x86/app')") },
+        @{ Name = 'x86-native'; Defines = @('/DAppArchitecture=x86', "/DSourceDir=$(Join-Path $work 'x86/app')") },
         @{ Name = 'universal-native'; Defines = @('/DUniversalInstaller=1', "/DX64SourceDir=$(Join-Path $work 'x64/app')", "/DArm64SourceDir=$(Join-Path $work 'arm64/app')") },
         @{ Name = 'universal-compatibility'; Defines = @('/DUniversalInstaller=1', '/DAllowX64OnArm64=1', "/DX64SourceDir=$(Join-Path $work 'x64/app')", "/DArm64SourceDir=$(Join-Path $work 'arm64/app')") },
         @{ Name = 'universal-three-architectures'; Defines = @('/DUniversalInstaller=1', '/DAllowX64OnArm64=1', '/DIncludeX86=1', "/DX64SourceDir=$(Join-Path $work 'x64/app')", "/DArm64SourceDir=$(Join-Path $work 'arm64/app')", "/DX86SourceDir=$(Join-Path $work 'x86/app')") }
