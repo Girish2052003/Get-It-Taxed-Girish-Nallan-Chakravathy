@@ -9,6 +9,7 @@ import os
 import re
 import socket
 import tempfile
+import time
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -32,6 +33,22 @@ class ConfigurationError(ValueError):
     pass
 
 
+def _replace_with_retry(source, destination, *, seconds=1.0):
+    """Keep atomic replacement when a Windows reader briefly denies deletion."""
+    deadline = time.monotonic() + seconds
+    delay = .01
+    while True:
+        try:
+            os.replace(source, destination)
+            return
+        except PermissionError as error:
+            remaining = deadline - time.monotonic()
+            if getattr(error, "winerror", None) not in {5, 32, 33} or remaining <= 0:
+                raise
+            time.sleep(min(delay, remaining))
+            delay = min(.1, delay * 2)
+
+
 def atomic_json(path: Path, value) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(prefix=".writing-", dir=path.parent)
@@ -40,7 +57,7 @@ def atomic_json(path: Path, value) -> None:
             json.dump(value, handle, ensure_ascii=False, indent=2, allow_nan=False, default=str)
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(temporary, path)
+        _replace_with_retry(temporary, path)
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)

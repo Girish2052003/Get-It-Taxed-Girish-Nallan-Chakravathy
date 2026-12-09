@@ -7,6 +7,7 @@ from openpyxl.utils.cell import coordinate_to_tuple, get_column_letter
 
 from .contracts import PlanError, canonical, fingerprint
 from .requirements import instruction_id
+from .template_references import TemplateReferences
 
 PAGE_BYTES = 11000
 REQUEST_BYTES = 65536
@@ -75,7 +76,7 @@ def _areas(cells):
         yield start if (c1, r1) == (c2, r2) else f"{start}:{get_column_letter(c2)}{r2}"
 
 
-def sheet_records(sheet):
+def sheet_records(sheet, references=None):
     """Nonempty cells retain exact values/formulas. Geometry retains all original attributes."""
     blanks = defaultdict(list)
     yield {
@@ -96,7 +97,8 @@ def sheet_records(sheet):
     }
     for cell in sheet.get("cells", []):
         if cell.get("value") not in (None, "") or cell.get("formula"):
-            yield {"cell": cell}
+            record = {"cell": cell}
+            yield references.annotate(sheet["name"], record) if references is not None else record
         else:
             attrs = canonical({k: v for k, v in cell.items() if k != "address"})
             blanks[attrs].append(coordinate_to_tuple(cell["address"]))
@@ -117,7 +119,8 @@ def sheet_records(sheet):
         for record in sheet.get(key, []):
             if key == "instructions":
                 record = {**record, "instruction_id": instruction_id(record)}
-            yield {key: record}
+            entry = {key: record}
+            yield references.annotate(sheet["name"], entry) if references is not None else entry
 
 
 class PlanningDocuments:
@@ -126,9 +129,13 @@ class PlanningDocuments:
         self.docs = {}
         self.lazy_tables = {}
         self.workbook = []
+        # Source-only repair catalogues intentionally have no template cells or
+        # template hash. They cannot issue template reference handles.
+        self.references = TemplateReferences(template.get("sha256"))
+        self.template_documents = {"sheet:" + sheet["name"] for sheet in template["sheets"]}
         self.table_count = len(inventory.get("tables", []))
         for sheet in template["sheets"]:
-            self.add("sheet:" + sheet["name"], sheet_records(sheet))
+            self.add("sheet:" + sheet["name"], sheet_records(sheet, self.references))
             self.workbook.append({"name": sheet["name"], "pages": len(self.docs["sheet:" + sheet["name"]])})
         self.add("workbook-index", self.workbook)
         self.add(
@@ -207,6 +214,26 @@ class PlanningDocuments:
         if first["pages"] == 1 and wire_size(first) <= PAGE_BYTES // 4:
             return first
         return {"document": name, "pages": first["pages"], "inline": False}
+
+    def resolve_inventory_references(self, proposal, inline_pages, delivered):
+        """Use exact template pages, never model notes or copied source text."""
+        pages = set()
+        for page in inline_pages:
+            name, number = page.get("document"), page.get("page")
+            if name not in self.template_documents:
+                raise PlanError("An inventory page must belong to the current template.")
+            original = self.read(name, number)
+            if any(page.get(key) != original[key] for key in original):
+                raise PlanError("Delivered inventory page differs from the original template document.")
+            pages.add((name, number))
+        for name, number in delivered:
+            if name in self.template_documents or (
+                isinstance(name, str) and name.startswith("record:")
+                and self.references.is_template_record(name.removeprefix("record:"))
+            ):
+                pages.add((name, number))
+        records = (entry for name, number in pages for entry in self.read(name, number)["entries"])
+        return self.references.resolve_inventory(proposal, self.references.available(records))
 
     def sources(self):
         return {"family_index": self.directory("source-families"), "table_count": self.table_count}

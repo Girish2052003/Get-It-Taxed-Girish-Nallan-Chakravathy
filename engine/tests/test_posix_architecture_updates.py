@@ -1,12 +1,13 @@
 """Foreign-format, architecture and permission rejection; metadata fixtures are not native acceptance."""
 import base64
+import ctypes
+import errno
 import hashlib
 import io
 import json
 import os
 import stat
 import struct
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -19,7 +20,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from getittaxed import __version__
-from getittaxed.architecture import (ArchitectureError, SUPPORTED_PLATFORMS, _darwin_native_architecture, architecture_info,
+from getittaxed.architecture import (ArchitectureError, SUPPORTED_PLATFORMS, _darwin_native_architecture, _darwin_sysctl_int, architecture_info,
     binary_architectures, binary_identity, installed_platform, native_payload_files)
 from getittaxed.config import DEFAULTS, atomic_json
 from getittaxed.updates import UpdateError, UpdateManager, canonical, executable_files, sha256_file
@@ -28,14 +29,66 @@ from engine.tests.update_fixtures import elf_header, macho_header, pe_header, re
 
 class NativeIdentityTests(unittest.TestCase):
     def test_failed_or_ambiguous_macos_native_probe_never_claims_untranslated_x64(self):
-        for returncode, output in ((1, ""), (1, "0"), (0, ""), (0, "unknown"), (0, "0\n1"), (0, "2")):
-            with self.subTest(returncode=returncode, output=output), patch("getittaxed.architecture.subprocess.run", return_value=SimpleNamespace(returncode=returncode, stdout=output)):
+        base = {"hw.cputype": (0x01000007, 0), "hw.optional.arm64": (None, errno.ENOENT),
+                "sysctl.proc_translated": (None, errno.ENOENT)}
+        for name in base:
+            for value in ((None, errno.EPERM), (None, errno.EIO), (2, 0)):
+                observed = {**base, name: value}
+                with self.subTest(name=name, value=value), patch("getittaxed.architecture._darwin_sysctl_int", side_effect=observed.__getitem__):
+                    self.assertEqual(_darwin_native_architecture("x86_64")[0], "unknown")
+
+    def test_native_intel_missing_optional_nodes_and_rosetta_remain_distinct(self):
+        cases = (
+            (7, (None, errno.ENOENT), (None, errno.ENOENT), "x86_64", "x64"),
+            (0x01000007, (None, errno.ENOENT), (None, errno.ENOENT), "x86_64", "x64"),
+            (0x01000007, (0, 0), (0, 0), "x86_64", "x64"),
+            (0x0100000C, (1, 0), (0, 0), "arm64", "arm64"),
+            (0x01000007, (1, 0), (1, 0), "x86_64", "arm64"),
+            (0x0100000C, (1, 0), (1, 0), "x86_64", "arm64"),
+            (0x01000007, (1, 0), (0, 0), "x86_64", "unknown"),
+            (0x01000007, (0, 0), (1, 0), "x86_64", "unknown"),
+            (0x0100000C, (1, 0), (1, 0), "arm64", "unknown"),
+            (0x01000007, (0, 0), (0, 0), "arm64", "unknown"),
+        )
+        for cpu, arm, translated, measured, expected in cases:
+            observations = {"hw.cputype": (cpu, 0), "hw.optional.arm64": arm, "sysctl.proc_translated": translated,
+                            "hw.cpu64bit_capable": (1, 0)}
+            with self.subTest(observations=observations, measured=measured), patch("getittaxed.architecture._darwin_sysctl_int", side_effect=observations.__getitem__):
+                actual, source = _darwin_native_architecture(measured)
+                self.assertEqual(actual, expected)
+                self.assertIn("hw.cputype=", source)
+                self.assertIn("sysctl.proc_translated=", source)
+
+        for capability in ((0, 0), (2, 0), (None, errno.ENOENT), (None, errno.EPERM)):
+            observations = {"hw.cputype": (7, 0), "hw.optional.arm64": (None, errno.ENOENT),
+                            "sysctl.proc_translated": (None, errno.ENOENT), "hw.cpu64bit_capable": capability}
+            with self.subTest(capability=capability), patch("getittaxed.architecture._darwin_sysctl_int", side_effect=observations.__getitem__):
                 self.assertEqual(_darwin_native_architecture("x86_64")[0], "unknown")
-        with patch("getittaxed.architecture.subprocess.run", side_effect=subprocess.TimeoutExpired("sysctl", 3)):
-            self.assertEqual(_darwin_native_architecture("x86_64")[0], "unknown")
-        for value, measured, expected in (("0", "x86_64", "x64"), ("1", "x86_64", "arm64"), ("1", "arm64", "arm64"), ("0", "arm64", "unknown")):
-            with self.subTest(value=value, measured=measured), patch("getittaxed.architecture.subprocess.run", return_value=SimpleNamespace(returncode=0, stdout=value)):
-                self.assertEqual(_darwin_native_architecture(measured)[0], expected)
+
+    def test_native_sysctl_integer_read_preserves_errno_and_rejects_short_buffer(self):
+        def query(name, value, size, new_value, new_length):
+            self.assertEqual((name, new_value, new_length), (b"hw.cputype", None, 0))
+            ctypes.cast(value, ctypes.POINTER(ctypes.c_int))[0] = 0x01000007
+            return 0
+        with patch("getittaxed.architecture.ctypes.CDLL", return_value=SimpleNamespace(sysctlbyname=query)):
+            self.assertEqual(_darwin_sysctl_int("hw.cputype"), (0x01000007, 0))
+        def missing(*_):
+            ctypes.set_errno(errno.ENOENT)
+            return -1
+        with patch("getittaxed.architecture.ctypes.CDLL", return_value=SimpleNamespace(sysctlbyname=missing)):
+            self.assertEqual(_darwin_sysctl_int("hw.cputype"), (None, errno.ENOENT))
+        def short(name, value, size, new_value, new_length):
+            ctypes.cast(size, ctypes.POINTER(ctypes.c_size_t))[0] = 1
+            return 0
+        with patch("getittaxed.architecture.ctypes.CDLL", return_value=SimpleNamespace(sysctlbyname=short)):
+            self.assertEqual(_darwin_sysctl_int("hw.cputype"), (None, errno.EIO))
+
+    @unittest.skipUnless(sys.platform == "darwin", "Actual macOS sysctl identity requires a native Mac")
+    def test_actual_macos_cpu_and_translation_queries_establish_native_identity(self):
+        info = architecture_info()
+        self.assertIn(info["native_platform"], {"osx-x64", "osx-arm64"}, info["source"])
+        self.assertIn(info["process_platform"], {"osx-x64", "osx-arm64"})
+        self.assertIn("hw.cputype=", info["source"])
 
     def test_same_processor_never_conflates_three_operating_system_formats(self):
         for architecture in ("x64", "arm64"):

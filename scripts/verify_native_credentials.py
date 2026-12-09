@@ -17,6 +17,9 @@ import os
 import platform
 import secrets
 import shutil
+import socket
+import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -28,6 +31,52 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 from getittaxed.config import DEFAULTS, SettingsStore
 from getittaxed.credential_backends import CredentialError, LinuxSecretService, MacOSKeychain
+
+
+def unlock_owned_gnome_keyring(control, password, daemon_pid):
+    """Unlock only this gate's owned daemon, with its generated fixture password.
+
+    A second ``gnome-keyring-daemon --unlock`` is not a client of an existing
+    daemon. Use GNOME's own control protocol, as its PAM/client tests do:
+    https://github.com/GNOME/gnome-keyring/blob/main/daemon/control/gkd-control-client.c
+    https://github.com/GNOME/gnome-keyring/blob/main/daemon/control/gkd-control-codes.h
+    Production UI unlock continues to use Secret Service's OS-owned prompt.
+    """
+    if not isinstance(password, bytes) or not 1 <= len(password) <= 4096 or b"\x00" in password:
+        raise ValueError("The isolated keyring requires a bounded nonempty fixture password.")
+    if type(daemon_pid) is not int or daemon_pid <= 0:
+        raise ValueError("The owned fixture daemon process is required.")
+    path = Path(control) / "control"
+    identity = path.lstat()
+    uid = os.geteuid()
+    if not stat.S_ISSOCK(identity.st_mode) or identity.st_uid != uid:
+        raise RuntimeError("The isolated keyring control socket is not an owned ordinary socket.")
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as channel:
+        channel.settimeout(15)
+        channel.connect(str(path))
+        peer = channel.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("=iII"))
+        if len(peer) != struct.calcsize("=iII"):
+            raise RuntimeError("The isolated keyring peer could not be authenticated.")
+        peer_pid, peer_uid, _ = struct.unpack("=iII", peer)
+        if peer_pid != daemon_pid or peer_uid != uid:
+            raise RuntimeError("The keyring control peer is not this gate's owned daemon.")
+        # egg_unix_credentials_write sends one zero byte on Linux. All packet
+        # integers are big-endian: total length, UNLOCK=1, password byte length.
+        channel.sendall(b"\x00" + struct.pack(">III", 12 + len(password), 1, len(password)) + password)
+
+        def exact(count):
+            data = bytearray()
+            while len(data) < count:
+                part = channel.recv(count - len(data))
+                if not part:
+                    raise RuntimeError("The isolated keyring returned an incomplete unlock response.")
+                data.extend(part)
+            return bytes(data)
+
+        if struct.unpack(">I", exact(4))[0] != 8:
+            raise RuntimeError("The isolated keyring returned an invalid unlock response size.")
+        if struct.unpack(">I", exact(4))[0] != 0:
+            raise RuntimeError("The isolated keyring rejected its fixture password.")
 
 
 @contextmanager
@@ -61,13 +110,12 @@ def native_fixture(root, daemon):
                 with backend._collection() as collection:
                     collection.lock()
             def unlock():
-                # The test fixture knows only its generated synthetic password.
-                result = subprocess.run([target, "--unlock", "--control-directory", str(control)],
-                                        input=password, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=15)
-                if result.returncode:
-                    raise RuntimeError("The isolated keyring could not be unlocked.")
+                unlock_owned_gnome_keyring(control, password, process.pid)
+                if backend.status().get("locked") is not False:
+                    raise RuntimeError("The actual keyring remained locked after its authenticated unlock response.")
             yield lock, unlock, {"service": "GNOME Keyring", "private_dbus_session": True,
-                                 "password_protected_test_collection": True}
+                                 "password_protected_test_collection": True,
+                                 "unlock_method": "Owned daemon control protocol, peer PID/UID verified; generated test password only"}
         finally:
             process.terminate()
             try:
@@ -165,6 +213,9 @@ def main():
     parser.add_argument("--inside-session", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--read-hash", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.report:
+        args.report = args.report.resolve()
+        args.report.parent.mkdir(parents=True, exist_ok=True)
     if args.read_hash:
         os.environ.pop("GETITTAXED_DEVELOPMENT_CREDENTIALS", None)
         secret = SettingsStore(args.read_hash).credentials.get("isolated-gate")

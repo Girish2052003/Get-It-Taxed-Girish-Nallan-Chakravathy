@@ -17,6 +17,22 @@ from scripts.verify_managed_runtime_posix import child_processes, measured_proce
 
 
 class ManagedPosixGateTests(unittest.TestCase):
+    def test_apple_child_inventory_uses_pid_count_not_byte_count(self):
+        def list_children(pid, buffer, length):
+            self.assertEqual((pid, length), (17, 1024 * ctypes.sizeof(ctypes.c_int)))
+            buffer[0], buffer[1], buffer[2] = 201, 202, 203
+            return 3
+        library = SimpleNamespace(proc_listchildpids=list_children)
+        with patch("scripts.verify_managed_runtime_posix._libproc", return_value=library):
+            self.assertEqual(child_processes(17, "Darwin"), [201, 202, 203])
+            library.proc_listchildpids = lambda *_: 0
+            self.assertEqual(child_processes(17, "Darwin"), [])
+            for result in (-1, 1024, 1025):
+                with self.subTest(result=result):
+                    library.proc_listchildpids = lambda *_, value=result: value
+                    with self.assertRaisesRegex(RuntimeError, "complete bounded"):
+                        child_processes(17, "Darwin")
+
     @unittest.skipUnless(sys.platform.startswith("linux") or sys.platform == "darwin", "Native POSIX process API test")
     def test_actual_child_process_identity_and_parent_inventory(self):
         process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(20)"],

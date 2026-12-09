@@ -20,7 +20,9 @@ import uuid
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 import windows_runtime
+from getittaxed.paths import normalize_system_path
 
 PLATFORMS = ("win-x64", "win-arm64")
 MAX_MANIFEST_BYTES = 16 * 1024 * 1024
@@ -133,7 +135,7 @@ def inspect_portable(archive_path, expected_platform, version):
 
 
 def prepare_portable(archive_path, destination, expected_platform, version):
-    archive_path, destination = Path(archive_path), Path(destination).absolute()
+    archive_path, destination = Path(archive_path), normalize_system_path(destination)
     no_link_ancestors(destination)
     if destination.exists():
         raise ValueError("Portable preparation requires a new destination directory")

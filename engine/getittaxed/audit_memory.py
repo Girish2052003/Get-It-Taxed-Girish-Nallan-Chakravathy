@@ -27,6 +27,7 @@ from .audit_memory_patterns import (CORRECTIONS, historical_labels, history_patt
 from .audit_memory_style import historical_styles
 from .audit_memory_guidance import correction_guidance, validate_guidance
 from .contracts import canonical, fingerprint, valid_checks, valid_result, validate_plan
+from .paths import normalize_system_path
 from .workbooks import digest_file, inspect_template
 
 
@@ -65,7 +66,7 @@ def checked_path(value, *, directory=False, must_exist=True):
     supplied = Path(value)
     if ".." in supplied.parts:
         raise ValueError("Path traversal is not allowed in audit memory")
-    path = Path(os.path.abspath(supplied))
+    path = normalize_system_path(supplied)
     for candidate in [*reversed(path.parents), path]:
         if candidate.is_symlink():
             raise ValueError("Symbolic links are not allowed in audit memory imports")

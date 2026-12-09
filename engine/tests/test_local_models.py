@@ -47,15 +47,17 @@ class LocalModelTests(unittest.TestCase):
                 archive.writestr(key, value)
         return path
 
-    def run_job(self, action, params):
+    def run_job(self, action, params, *, wait_seconds=10):
         reply = self.manager.dispatch("models.local." + action, params)
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + wait_seconds
         while time.monotonic() < deadline:
             state = self.manager.status()["job"]
             if state["state"] != "running":
                 return state
             time.sleep(.02)
-        self.fail(f"Local model job {reply['job_id']} did not terminate")
+        runtime_log = self.manager.directory / "runtime.log"
+        diagnostic = runtime_log.read_text(errors="replace")[-2000:] if runtime_log.is_file() else "No runtime log"
+        self.fail(f"Local model job {reply['job_id']} did not terminate; state={state}; runtime={diagnostic}")
 
     def server(self):
         state = {"requests": [], "models": [], "blobs": {}, "fail_create": False}
@@ -439,7 +441,9 @@ class RuntimeFixture {
             port = available.getsockname()[1]
         os.environ["PRIVATE_API_KEY"] = "test-key-never-forward"
         self.addCleanup(os.environ.pop, "PRIVATE_API_KEY", None)
-        started = self.run_job("start", {"endpoint": f"http://127.0.0.1:{port}"})
+        # Observe the existing production 30-second startup deadline to its
+        # terminal state; a shorter fixture deadline hides the real OS error.
+        started = self.run_job("start", {"endpoint": f"http://127.0.0.1:{port}"}, wait_seconds=35)
         self.assertEqual(started["state"], "completed", started)
         state = self.manager.status()
         self.assertTrue(state["managed_running"])

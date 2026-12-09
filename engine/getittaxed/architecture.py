@@ -7,11 +7,11 @@ PE/ELF/Mach-O inspection validates identity only, not evidence that code ran.
 from __future__ import annotations
 
 import ctypes
+import errno
 import json
 import os
 import platform
 import struct
-import subprocess
 import sys
 from contextlib import nullcontext
 from pathlib import Path
@@ -286,20 +286,64 @@ def _windows_architecture(kernel32=None, executable=None):
     return native, process, "GetNativeSystemInfo+process_PE"
 
 
-def _darwin_native_architecture(measured):
-    """An x64 process/kernel label alone cannot exclude Rosetta translation."""
-    source = "sysctl hw.optional.arm64 and executable header"
+def _darwin_sysctl_int(name):
+    """Read exactly one native integer and preserve a missing-node errno."""
     try:
-        result = subprocess.run(["/usr/sbin/sysctl", "-n", "hw.optional.arm64"], capture_output=True,
-                                text=True, timeout=3, check=False)
-        value = result.stdout.strip()
-        if result.returncode == 0 and value == "1":
-            return "arm64", source
-        if result.returncode == 0 and value == "0" and measured in {"x86_64", "amd64"}:
-            return "x64", source
-    except (OSError, subprocess.SubprocessError):
-        pass
-    return "unknown", "macOS native architecture query unavailable or ambiguous; executable header identifies process only"
+        library = ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True)
+        query = library.sysctlbyname
+        query.argtypes = [ctypes.c_char_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_size_t), ctypes.c_void_p, ctypes.c_size_t]
+        query.restype = ctypes.c_int
+        value, size = ctypes.c_int(), ctypes.c_size_t(ctypes.sizeof(ctypes.c_int))
+        ctypes.set_errno(0)
+        result = query(name.encode("ascii"), ctypes.byref(value), ctypes.byref(size), None, 0)
+        if result != 0:
+            return None, ctypes.get_errno() or errno.EIO
+        if size.value != ctypes.sizeof(value):
+            return None, errno.EIO
+        return value.value, 0
+    except (AttributeError, OSError):
+        return None, errno.EIO
+
+
+def _darwin_native_architecture(measured):
+    """Use native CPU/translation facts; an x64 process label is insufficient.
+
+    Intel macOS can omit hw.optional.arm64. Apple explicitly distinguishes
+    ENOENT on sysctl.proc_translated (native) from other failures (unknown):
+    https://developer.apple.com/documentation/apple-silicon/about-the-rosetta-translation-environment
+    hw.cputype is the fixed-size hardware CPU-type query in XNU kern_mib.c.
+    """
+    names = ("hw.cputype", "hw.optional.arm64", "sysctl.proc_translated")
+    observations = {name: _darwin_sysctl_int(name) for name in names}
+    # Intel's hardware CPU family may be CPU_TYPE_X86 (7), unlike the
+    # executable's CPU_TYPE_X86_64. Measure its 64-bit capability separately.
+    if observations["hw.cputype"] == (7, 0):
+        observations["hw.cpu64bit_capable"] = _darwin_sysctl_int("hw.cpu64bit_capable")
+    source = "sysctlbyname " + "; ".join(
+        name + "=" + (str(value) if error == 0 else "errno:" + str(error))
+        for name, (value, error) in observations.items()) + "; executable header identifies process"
+    (cpu_type, cpu_error), (arm, arm_error), (translated, translated_error) = (
+        observations[name] for name in names)
+    if cpu_error or cpu_type not in {7, *_MACH_ARCHITECTURES}:
+        return "unknown", source
+    if cpu_type == 7 and observations["hw.cpu64bit_capable"] != (1, 0):
+        return "unknown", source
+    if arm_error not in {0, errno.ENOENT} or arm_error == 0 and arm not in {0, 1}:
+        return "unknown", source
+    if translated_error not in {0, errno.ENOENT} or translated_error == 0 and translated not in {0, 1}:
+        return "unknown", source
+    if translated_error == 0 and translated == 1:
+        # A positive Rosetta observation establishes Apple Silicon even if a
+        # translated hw.cputype reports x64. Explicit contradictory facts fail.
+        if arm_error == 0 and arm == 0 or measured not in {"x86_64", "amd64"}:
+            return "unknown", source
+        return "arm64", source
+    cpu_arch = "x64" if cpu_type == 7 else _MACH_ARCHITECTURES[cpu_type]
+    if cpu_arch == "x64" and (arm_error == errno.ENOENT or arm == 0) and measured in {"x86_64", "amd64"}:
+        return "x64", source
+    if cpu_arch == "arm64" and arm_error == 0 and arm == 1 and measured in {"arm64", "aarch64"}:
+        return "arm64", source
+    return "unknown", source
 
 
 def architecture_info():

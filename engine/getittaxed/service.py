@@ -421,6 +421,7 @@ class Application:
         self.emit = emit or (lambda value: None)
         self.active = {}
         self.supervisors = set()
+        self.supervisor_failures = {}
         self.reconfiguring = None
         self.lock = threading.RLock()
         self.state_lock = threading.RLock()
@@ -536,6 +537,28 @@ class Application:
             thread.start()
 
     def _supervise(self, run_id, cancel):
+        """A failed final checkpoint must never strand a dead invocation owner."""
+        current = threading.current_thread()
+        try:
+            self._supervise_invocation(run_id, cancel)
+        except Exception:
+            message = ("Get It Taxed could not save the final audit checkpoint. Restore access to its data folder "
+                       "and restart the application before resuming. Saved evidence and attempt limits remain retained.")
+            with self.lock:
+                owner = self.active.get(run_id)
+                if owner is not None and owner[1] is current:
+                    self.supervisor_failures[run_id] = message
+            # Do not rewrite or invent a completed durable checkpoint when its
+            # storage just failed. Restart recovery charges the retained
+            # invocation timestamp/budget before any further execution.
+        finally:
+            with self.lock:
+                owner = self.active.get(run_id)
+                if owner is not None and owner[1] is current:
+                    self.active.pop(run_id, None)
+                self.supervisors.discard(current)
+
+    def _supervise_invocation(self, run_id, cancel):
         record = self.record(run_id)
         elapsed = float(record.get("elapsed_seconds", 0))
         remaining = max(0, float(record["settings"]["run_timeout_seconds"]) - elapsed)
@@ -621,40 +644,40 @@ class Application:
             if reason == "interrupted":
                 self._update(run_id, issues=[{"category": "processing_failure", "reason": str(exc)}])
         finally:
-            if process.pid is not None:
-                if process.is_alive():
-                    process.kill()
-                    process.join()
-                process.close()
-            events.close()
-            events.join_thread()
-            changes = {"elapsed_seconds": elapsed + min(remaining, time.monotonic()-started), "invocation_started_at": None}
-            if reason:
-                message = {"deadline": "The whole-audit execution deadline was reached. Completed checkpoints are retained; this run has no execution time remaining.",
-                           "cancelled": "Audit cancelled. Completed checkpoints and remaining repair budgets are retained.",
-                           "interrupted": "The audit worker stopped unexpectedly; completed checkpoints are retained."}[reason]
-                previous = self.record(run_id)
-                changes.update(status="cancelled" if reason == "cancelled" else "failed" if reason == "deadline" else "interrupted",
-                               issues=[*previous.get("issues", []), {"category": "timeout" if reason == "deadline" else reason, "reason": message}],
-                               progress={"message": message})
-            self._update(run_id, **changes)
-            with self.lock:
-                self.active.pop(run_id, None)
-            # Failure observations are optional, bounded and based on the
-            # settled immutable attempt history, including watchdog-terminated
-            # invocations. They cannot award verified-method trust or change
-            # the financial status. A later successful resume may add further
-            # candidates without resurrecting invalidated ones.
             try:
-                experience = self.memory.learn_failures(self._run_path(run_id))
-            except Exception as exc:
-                experience = {"recorded": False, "candidate_ids": [], "reason": str(exc)}
-            self._update(run_id, experience_learning=experience)
-            if reason or optional_learning_stopped:
-                notify({"event": "run.completed", "run_id": run_id, "data": self.record(run_id)})
-            notifications_done.set()
-            with self.lock:
-                self.supervisors.discard(threading.current_thread())
+                if process.pid is not None:
+                    if process.is_alive():
+                        process.kill()
+                        process.join()
+                    process.close()
+                events.close()
+                events.join_thread()
+                changes = {"elapsed_seconds": elapsed + min(remaining, time.monotonic()-started), "invocation_started_at": None}
+                if reason:
+                    message = {"deadline": "The whole-audit execution deadline was reached. Completed checkpoints are retained; this run has no execution time remaining.",
+                               "cancelled": "Audit cancelled. Completed checkpoints and remaining repair budgets are retained.",
+                               "interrupted": "The audit worker stopped unexpectedly; completed checkpoints are retained."}[reason]
+                    previous = self.record(run_id)
+                    changes.update(status="cancelled" if reason == "cancelled" else "failed" if reason == "deadline" else "interrupted",
+                                   issues=[*previous.get("issues", []), {"category": "timeout" if reason == "deadline" else reason, "reason": message}],
+                                   progress={"message": message})
+                self._update(run_id, **changes)
+                with self.lock:
+                    self.active.pop(run_id, None)
+                # Failure observations are optional, bounded and based on the
+                # settled immutable attempt history, including watchdog-terminated
+                # invocations. They cannot award verified-method trust or change
+                # the financial status. A later successful resume may add further
+                # candidates without resurrecting invalidated ones.
+                try:
+                    experience = self.memory.learn_failures(self._run_path(run_id))
+                except Exception as exc:
+                    experience = {"recorded": False, "candidate_ids": [], "reason": str(exc)}
+                self._update(run_id, experience_learning=experience)
+                if reason or optional_learning_stopped:
+                    notify({"event": "run.completed", "run_id": run_id, "data": self.record(run_id)})
+            finally:
+                notifications_done.set()
 
     def cancel(self, run_id):
         with self.lock:
@@ -663,6 +686,8 @@ class Application:
         return {"run_id": run_id, "cancellation_requested": True}
 
     def resume(self, run_id):
+        if run_id in self.supervisor_failures:
+            raise ValueError(self.supervisor_failures[run_id])
         if self.local_models.is_busy:
             raise ValueError("Wait for local model provisioning to finish before resuming an audit.")
         record = self.record(run_id)
@@ -1183,6 +1208,11 @@ class Application:
             with self.lock:
                 record = self.record(params["run_id"])
                 invocation_active = params["run_id"] in self.active
+                checkpoint_error = self.supervisor_failures.get(params["run_id"])
+            if checkpoint_error:
+                record = {**record, "status": "interrupted", "checkpoint_error": checkpoint_error,
+                          "progress": {"message": checkpoint_error},
+                          "issues": [*record.get("issues", []), {"category": "processing_failure", "reason": checkpoint_error}]}
             return {**{key: value for key, value in record.items() if key != "settings"},
                     "invocation_active": invocation_active}
         if method == "history.list":

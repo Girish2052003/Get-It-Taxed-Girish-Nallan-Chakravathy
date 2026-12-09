@@ -4,6 +4,8 @@ These types constrain structure only. Original workbook citations, scope and
 financial meaning still pass the independent grounding and execution checks.
 """
 
+from .template_references import REFERENCE_ID_PATTERN
+
 TEXT = {"type": "string"}
 TEXTS = {"type": "array", "items": TEXT}
 # Syntax and worksheet bounds already enforced by contracts.address(). This
@@ -15,6 +17,8 @@ CELL_COORDINATE = {"type": "string", "pattern": (
 # Some constrained decoders treat oneOf as a grammar union. Keep the branches
 # disjoint so they enforce the same exactly-one-location rule as local checks.
 REFERENCE = {"type": "object", "oneOf": [
+    {"type": "object", "properties": {"ref_id": {"type": "string", "pattern": REFERENCE_ID_PATTERN}},
+     "required": ["ref_id"], "additionalProperties": False},
     {"type": "object", "properties": {"sheet": TEXT, "cell": TEXT, "text": TEXT},
      "required": ["sheet", "cell"], "additionalProperties": False},
     {"type": "object", "properties": {"sheet": TEXT, "instruction_id": TEXT, "text": TEXT},
@@ -50,3 +54,13 @@ INVENTORY_SCHEMA = {"type": "object", "properties": {
     "requirements": {"type": "array", "items": REQUIREMENT}, "scope": SCOPE,
     "issues": {"type": "array", "items": ISSUE}},
     "required": ["requirements", "scope", "issues"], "additionalProperties": False}
+
+
+def inventory_request_schema(read_schema):
+    """The two complete, closed branches need no duplicate outer properties.
+
+    This has the same accepted JSON set as the previous outer-properties plus
+    anyOf contract. Avoid repeating a large schema on every original page.
+    """
+    return {"type": "object", "anyOf": [INVENTORY_SCHEMA,
+        {**read_schema, "required": ["read"], "additionalProperties": False}]}

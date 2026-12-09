@@ -161,9 +161,12 @@ def child_processes(pid, system):
     if system == "Darwin":
         children = (ctypes.c_int * 1024)()
         received = _libproc().proc_listchildpids(pid, children, ctypes.sizeof(children))
-        if received < 0 or received % ctypes.sizeof(ctypes.c_int) or received >= ctypes.sizeof(children):
+        # Unlike proc_listpids, Apple's wrapper returns the number of PIDs,
+        # already divided by sizeof(int). A full buffer remains ambiguous and
+        # must fail rather than conceal potentially omitted runner processes.
+        if received < 0 or received >= len(children):
             raise RuntimeError("Apple libproc did not provide a complete bounded runtime child inventory.")
-        return [children[index] for index in range(received // ctypes.sizeof(ctypes.c_int)) if children[index] > 0]
+        return [children[index] for index in range(received) if children[index] > 0]
     raise RuntimeError("Unsupported process observation platform.")
 
 

@@ -31,7 +31,7 @@ sys.path.insert(0, str(ROOT / "engine"))
 from getittaxed import __version__
 from getittaxed.contracts import address
 from getittaxed.planning import READ_SCHEMA
-from getittaxed.planning_schemas import CELL_COORDINATE, INVENTORY_SCHEMA, REFERENCE
+from getittaxed.planning_schemas import CELL_COORDINATE, REFERENCE, inventory_request_schema
 from getittaxed.providers import _portable_schema
 
 SOURCE_URL = "https://github.com/ggml-org/llama.cpp/tree/b12977"
@@ -75,20 +75,23 @@ def prepare_headers(source, destination):
 def prepare_fixtures(destination):
     coordinates = [column + str(row) for column in COLUMNS for row in ROWS] + list(MALFORMED)
     expected = [bool(address(value) and value.upper() == value) for value in coordinates]
-    contract = {"type": "object", "properties": {**INVENTORY_SCHEMA["properties"], **READ_SCHEMA["properties"]},
-                "anyOf": [INVENTORY_SCHEMA, {**READ_SCHEMA, "required": ["read"], "additionalProperties": False}],
-                "additionalProperties": False}
-    wire = _portable_schema(contract)
+    wire = _portable_schema(inventory_request_schema(READ_SCHEMA))
     cases = [(accepted, coordinate) for coordinate, accepted in zip(coordinates, expected)]
     reference_cases = []
-    keys = ("sheet", "cell", "instruction_id", "text", "unexpected")
+    keys = ("sheet", "cell", "instruction_id", "text", "ref_id", "unexpected")
     for count in range(len(keys) + 1):
         for selected in itertools.combinations(keys, count):
             for malformed in (None, *selected):
-                reference = {key: (7 if key == malformed else "current-template-reference") for key in selected}
-                accepted = ("sheet" in selected and ("cell" in selected) != ("instruction_id" in selected)
-                            and "unexpected" not in selected and malformed is None)
+                reference = {key: (7 if key == malformed else "r_" + "A" * 22 if key == "ref_id"
+                                   else "current-template-reference") for key in selected}
+                legacy = ("sheet" in selected and ("cell" in selected) != ("instruction_id" in selected)
+                          and "ref_id" not in selected and "unexpected" not in selected)
+                accepted = (legacy or set(selected) == {"ref_id"}) and malformed is None
                 reference_cases.append((accepted, reference))
+    for malformed in ("", "r_", "r_" + "A" * 21, "r_" + "A" * 23, "R_" + "A" * 22,
+                      "r_" + "!" * 22, "r_" + "A" * 21 + "z", "r_" + "A" * 22 + "\n",
+                      " r_" + "A" * 22, "r_" + "A" * 22 + " ", "r_" + "Ａ" * 22):
+        reference_cases.append((False, {"ref_id": malformed}))
     schemas = {"coordinate": CELL_COORDINATE, "full-inventory-wire": wire,
                "reference": _portable_schema(REFERENCE), "full-inventory-references": wire}
     counts = {}
@@ -115,7 +118,7 @@ def build_receipt(runtime, work, results, runtime_version, measured_utc):
     # Only public source names, hashes and measurements belong in this receipt.
     return {
         "schema": 1, "product_release": __version__, "measured_utc": measured_utc,
-        "status": "passed", "claim": "Coordinate and exclusive citation JSON-schema conversion and actual decoder admission only",
+        "status": "passed", "claim": "Coordinate and exclusive citation/reference-ID JSON-schema conversion and actual decoder admission only",
         "runtime": {"name": "llama.cpp", "tag": "b12977", "build": BUILD, "commit": COMMIT,
                     "version_output": runtime_version.strip(), "platform": "Linux x86_64",
                     "binary_sha256": {name: sha256(runtime / name) for name in
@@ -123,7 +126,7 @@ def build_receipt(runtime, work, results, runtime_version, measured_utc):
         "method": {
             "converter": "Installed json_schema_to_grammar; default output equals forced GBNF output",
             "parser": "Installed llama_grammar_parser and llama_grammar_accept with no vocabulary/model",
-            "expected_contract": "Uppercase bounded A1 target; citation has required sheet plus exactly one of cell or instruction_id, optional text, all strings and no other fields",
+            "expected_contract": "Uppercase bounded A1 target; citation is either a lone r_ plus 22-character unpadded base64url reference ID (128-bit SHA-256 prefix, final character A/Q/g/w), or required sheet plus exactly one of cell or instruction_id with optional text; all strings and no other fields. Full identity collision rejection, template binding/delivery/grounding are checked separately by the application.",
             "headers_source": SOURCE_URL, "header_hash_normalization": "UTF-8, LF, one terminal newline",
             "header_sha256": HEADER_SHA256,
             "probe_source": "scripts/verify_local_decoder.cpp",
@@ -137,9 +140,9 @@ def build_receipt(runtime, work, results, runtime_version, measured_utc):
                        "malformed_categories": ["heading prose", "worksheet prefix", "range", "absolute dollar notation",
                            "lowercase", "leading zero", "surrounding whitespace", "newline/carriage return/tab",
                            "empty string", "Arabic numeral", "fullwidth Latin letter"],
-                       "reference_cases": 112,
+                       "reference_cases": next(r["cases_passed"] for r in results if r["schema"] == "reference"),
                        "references_applied_separately_to": ["reference", "full-inventory-references"],
-                       "reference_variations": "All subsets of sheet/cell/instruction_id/text/unexpected; each present field independently changed to an integer. Covers valid cell and instruction citations, both/neither locators, missing sheet, wrong types and extra keys."},
+                       "reference_variations": "All subsets of sheet/cell/instruction_id/text/ref_id/unexpected; each present field independently changed to an integer. Covers valid legacy citations and lone reference IDs, mixed ID/location/text, both/neither locators, missing sheet, wrong types, extra keys, and invalid ID length, prefix, alphabet or surrounding whitespace."},
         "results": results,
         "input_sha256": {entry["schema"] + suffix: sha256(work / (entry["schema"] + suffix))
                          for entry in results for suffix in (".json", ".tsv")},

@@ -23,6 +23,7 @@ from pathlib import Path, PurePosixPath
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "engine"))
 from getittaxed.architecture import architecture_info, binary_identity
+from getittaxed.paths import normalize_system_path
 
 
 def sha256(path):
@@ -110,7 +111,7 @@ def _link_target(member):
 
 
 def extract_runtime(archive_path, destination, *, exclude_prefixes=()):
-    destination = Path(destination).absolute()
+    destination = normalize_system_path(destination)
     if destination.exists() or any(parent.is_symlink() for parent in (destination, *destination.parents)):
         raise ValueError("Runtime extraction requires a new ordinary destination.")
     with tarfile.open(archive_path, "r:gz") as archive:

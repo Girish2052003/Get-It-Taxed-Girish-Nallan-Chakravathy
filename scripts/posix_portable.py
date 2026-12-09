@@ -13,6 +13,8 @@ import sys
 import tempfile
 import zipfile
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
+from getittaxed.paths import normalize_system_path
 
 PLATFORMS = ("linux-x64", "linux-arm64", "osx-x64", "osx-arm64")
 ROOT_FILES = {"GetItTaxed", "manifest.json", "install-manifest.json"}
@@ -123,7 +125,7 @@ def validate_portable(archive, platform, version):
 
 
 def prepare_portable(path, destination, platform, version):
-    path, destination = Path(path), Path(destination).absolute()
+    path, destination = Path(path), normalize_system_path(destination)
     no_links(destination)
     if destination.exists():
         raise ValueError("Portable preparation requires a new isolated destination")

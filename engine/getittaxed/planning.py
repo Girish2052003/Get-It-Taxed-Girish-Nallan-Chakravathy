@@ -62,11 +62,12 @@ kind equals operation.type: aggregate,table,lookup,expression,observation,unreso
 Leaf scope_fields maps company,branch,date to columns; alternatively leaf scope_evidence binds a dimension to {kind:preamble,row,column} (1-based) or {kind:path_component,index} (0-based relative to source root). Literal prefix/suffix trimming and documented alias identity allowed. Date metadata includes mode:interval|as_of_start|as_of_end|as_of. Never bind a dimension twice or infer a scope value from unrelated text. A source/family leaf can classify explicitly excluded ambiguous structural rows with detail_key:{fields:[logical identifiers],exclude_roles:[ambiguous_summary|ambiguous_section|ambiguous_header],requirement:{sheet,cell,text}}. Cite actual template wording for those identifiers; only rows with all such identifiers blank and matching a named structural role may be excluded. filters [{field,op:eq|ne|gt|ge|lt|le|in|contains,value,value_type?}]; calendar bounds {base:period_start|period_end,months:integer,end_of_month?:boolean}. Aggregate sum|count|min|max|average; field required except count. group_by:[fields], optional measures:[{heading,aggregate,field?}],having:[{field:$aggregate|groupfield,op,value}]; deduplicate_by only when explicitly required. Table columns [{heading,field|expression,value_type:text|decimal}], include_headers false under existing headings. Lookup requires field and one matching record.
 Expression uses restricted arithmetic/functions; variables map names to declared task IDs or {task,sheet,cell}. Observation text may contain {variables} from verified tasks only. No fixed financial values. Optional rounding {places,mode:half_even|half_up|down} must be justified.
 """
-INVENTORY_LANGUAGE = """Blindly inventory every requested output and all scope declarations in the supplied workbook pages before any operations are proposed. A blank or historical number can be a target. Read cross-sheet references, notes, validations and settings wherever situated. Never invent locations, count records, or map source fields here.
+INVENTORY_LANGUAGE = """Blindly inventory every requested output and all scope declarations in the supplied workbook pages before any operations are proposed. A blank or historical number can be a target. Read cross-sheet references, notes, validations and settings wherever situated. Never invent locations, count records, or map source fields here. A scope value, instruction or heading is not an output destination merely because it is populated.
 For each requirement, sheet is the exact worksheet name and target is the bare uppercase A1-style coordinate of the requested output cell. target is not a heading, descriptive label, sheet-qualified address, range or citation. refs identify the original instruction/heading cells or instruction_id that justify this output; their locations can differ from target. Determine placement from current workbook evidence, and report an issue if that evidence does not establish a destination.
+Prefer references {ref_id:"exact ID shown beside the original cell or instruction"}. Select the original evidence; the engine supplies its exact sheet/location/text before all checks. IDs are bound to this template and usable only after the complete original record is delivered. A reference with ref_id cannot also contain sheet, cell, instruction_id or text. Legacy {sheet,cell,text?} and {sheet,instruction_id,text?} remain valid. Cell values, formulas and comments have distinct references. A scope identity must cite original wording containing that company, branch or alias; a period must cite its original date expression. Correct unsupported citations using actual evidence. previous_failure describes a rejected proposal, not a template requirement or proof of missing evidence; do not erase documented scope merely to avoid that error.
 Return requirements:[{sheet,target,metric:count|sum|min|max|average|table|lookup|expression|observation|output,description,refs:[{sheet,cell,text?}],predicates?:[{op:gt|ge|lt|le|eq,value:decimal-string,field?:literal-logical-field}]}], scope:{company?,aliases?,branches?,period_start?,period_end?,companies?,metadata:{requirement_refs:[{sheet,cell,text?}],period_refs:[...],branch_aliases?:{canonical:[aliases]}}}, issues:[{category,reason,sheet?,cell?}]. Every tabular/grouped request uses metric table, including an output with multiple grouped measures. Before any tasks exist, enumerate all its ordered output_columns:[{heading,role:value|group|count|sum|min|max|average,refs:[original citations]}]. Each heading cites its original literal label or requested wording. Include each grouping key and each separate requested aggregate. If layout is genuinely ambiguous, use columns_unresolved with a reason; do not omit a measure or invent a heading. Record explicit numeric row-selection comparisons with exact inequality boundaries. When the original comparison names its field, include the original literal logical field. Source bindings later map it to the physical column. Cite the original heading/instruction and every referenced rule incl. thresholds, and all scope values/periods. Use {sheet,instruction_id,text?} for an unanchored header, footer or text box. Cell refs may omit text if it is unambiguous. For existing worksheet formulas report metric expression and cite all requirements. Report unresolved placements and conflicting evidence explicitly. Do not copy a partial list from another page. Include only scope documented on these pages; other declarations are merged independently. Empty scope is valid. Reference workbook-index and sheet:<name> for related context.
 """
-from .planning_schemas import INVENTORY_SCHEMA
+from .planning_schemas import INVENTORY_SCHEMA, inventory_request_schema
 READ_LANGUAGE = """ To retrieve more evidence return only {"read":{"document":"...","page":1},"notes":"brief working notes for your next request"}. Documents: workbook-index, sheet:<exact name>, workbook-metadata, source-families, family:<id>, table:<id>, source-files, source-errors, and requirement:<id>, graph-index/task:<id> in graph repair. Pages are one-based; each response includes total pages. Consult any needed page. Never treat a page as the full population. Fragmented JSON records join by record_id and offset; read record:<record_id> to retrieve all fragments. Notes are untrusted; final references must match originals."""
 READ_SCHEMA = {"type":"object","properties":{"read":{"type":"object",
     "properties":{"document":{"type":"string"},"page":{"type":"integer"}},
@@ -193,6 +194,8 @@ class TemplatePlanner:
         wire_schema = {"type": "object", "properties": {**schema["properties"], **READ_SCHEMA["properties"]},
                        "anyOf": [schema, {**READ_SCHEMA, "required": ["read"], "additionalProperties": False}],
                        "additionalProperties": False}
+        if schema == INVENTORY_SCHEMA:
+            wire_schema = inventory_request_schema(READ_SCHEMA)
         cursor = state.setdefault(role + "_retrieval", {})
         payload = data.get("input", data.get("requirements_and_evidence", {}))
         documents = [r["document"] for r in payload.get("requirements", []) if "document" in r]
@@ -234,6 +237,9 @@ class TemplatePlanner:
                 _validate_shape(result, schema)
                 if any(p not in delivered for p in required):
                     raise PlanError("The final proposal arrived before every required page was read. Continue with read plus retained notes; earlier evidence must not be silently discarded.")
+                if schema == INVENTORY_SCHEMA and data.get("input", {}).get("phase") == "inventory":
+                    result = self.documents.resolve_inventory_references(
+                        result, payload.get("workbook", []), delivered)
                 return result
             _validate_shape(result, {**READ_SCHEMA, "required": ["read"], "additionalProperties": False})
             read = result["read"]
@@ -579,7 +585,7 @@ def unresolved_targets(assigned, reason):
     return {"tasks":list(tasks.values()), "cells":cells, "issues":issues}
 
 
-def normalize_scope(scope, evidence):
+def normalize_scope(scope, evidence, *, _path="scope"):
     """Check original citations and derive ISO calendar bounds from the cited scope text."""
     if not isinstance(scope, dict):
         raise PlanError("Scope must be an object.")
@@ -591,23 +597,36 @@ def normalize_scope(scope, evidence):
     if not isinstance(meta, dict):
         raise PlanError("Invalid scope metadata.")
     refs = meta.get("requirement_refs", [])
-    refs = grounded_refs(refs, evidence) if refs else []
+    try:
+        refs = grounded_refs(refs, evidence) if refs else []
+    except PlanError as exc:
+        raise PlanError(f"{_path}.metadata.requirement_refs: {exc}") from exc
     period = meta.get("period_refs", [])
-    period = grounded_refs(period, evidence) if period else []
+    try:
+        period = grounded_refs(period, evidence) if period else []
+    except PlanError as exc:
+        raise PlanError(f"{_path}.metadata.period_refs: {exc}") from exc
     meta.update(requirement_refs=refs, period_refs=period)
     aliases = meta.get("branch_aliases", {})
     if not isinstance(aliases, dict) or not all(isinstance(v, list) and all(isinstance(a, str) and a.strip() for a in v)
                                               for v in aliases.values()):
         raise PlanError("Invalid branch aliases.")
-    names = [scope.get("company"), *scope.get("aliases", []), *scope.get("branches", []), *aliases,
-             *(a for values in aliases.values() for a in values)]
-    for name in filter(None, names):
+    names = [(f"{_path}.company", scope.get("company"))]
+    names.extend((f"{_path}.{key}[{i}]", name)
+                 for key in ("aliases", "branches") for i, name in enumerate(scope.get(key, [])))
+    names.extend((f"{_path}.metadata.branch_aliases[{key!r}]", name)
+                 for key, values in aliases.items() for name in [key, *values])
+    for field, name in names:
+        if not name:
+            continue
         if not isinstance(name, str) or not name.strip():
-            raise PlanError("Company/branch/alias scope must name a nonempty identity.")
+            raise PlanError(f"{field} must name a nonempty scope identity.")
         # A short company or branch alias must not match inside unrelated prose.
         pattern = r"(?<!\w)" + re.escape(name.casefold()) + r"(?!\w)"
         if not any(re.search(pattern, ref["text"].casefold()) for ref in refs):
-            raise PlanError("Company/branch/alias scope lacks original evidence for the selected value.")
+            raise PlanError(
+                f"{field}: selected identity lacks matching original wording in {_path}.metadata.requirement_refs. "
+                "Select the original reference for that identity; an unrelated rule does not establish it.")
     if period or scope.get("period_start") or scope.get("period_end"):
         possible = period or refs
         parsed = [parse_period(r["text"]) for r in possible]
@@ -617,15 +636,16 @@ def normalize_scope(scope, evidence):
             if all(p["status"] == "resolved" and p["start"] == p["end"] for p in parsed):
                 bounds = {(parsed[0]["start"], parsed[1]["end"])}
         if (len(bounds) != 1 or any(p["status"] in {"ambiguous", "invalid"} for p in parsed)):
-            raise PlanError("The cited audit period is ambiguous or lacks a supported date expression.")
+            raise PlanError(f"{_path}.metadata.period_refs: the cited audit period is ambiguous or lacks a supported date expression.")
         start, end = next(iter(bounds))
         if start > end or scope.get("period_start") not in (None, start) or scope.get("period_end") not in (None, end):
-            raise PlanError("Proposed audit dates contradict the cited period.")
+            raise PlanError(f"{_path}.period_start/period_end contradict the cited original period.")
         scope.update(period_start=start, period_end=end)
     if "companies" in scope:
         if not isinstance(scope["companies"], list) or not scope["companies"]:
             raise PlanError("Multiple-company scope requires explicit declarations.")
-        scope["companies"] = [normalize_scope(c, evidence) for c in scope["companies"]]
+        scope["companies"] = [normalize_scope(c, evidence, _path=f"{_path}.companies[{i}]")
+                              for i, c in enumerate(scope["companies"])]
     return scope
 
 

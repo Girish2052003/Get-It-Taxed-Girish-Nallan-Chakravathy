@@ -160,8 +160,9 @@ def verify_distribution(portable, workspace, evidence, *, platform, version, fee
         raise ValueError("Choose exactly one public feed or offline package.")
     if feed:
         public_https(feed)
-    # Imports remain stdlib-only; neither this harness nor prepare_portable
-    # imports the repository's current audit engine or provider libraries.
+    # Structural identity/path helpers need only the standard library. Actual
+    # update/provider modules are loaded solely by the released private Python
+    # probe below, which independently checks each module's installed origin.
     if platform.startswith("win-"):
         from verify_installer_architecture import prepare_portable
         from windows_runtime import native_process, require_native
