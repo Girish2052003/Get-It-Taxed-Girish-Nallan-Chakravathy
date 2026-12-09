@@ -67,7 +67,60 @@ def _attempt(task, context, execute_task, verify_task):
     return {"result": result, "verification": verification}
 
 
-def _worker(task, context, execute_task, verify_task, destination, deadline):
+def _readmit(task, result, context, verify_task):
+    """Check historical evidence without executing, claiming or charging it again."""
+    task_wire, result_wire, context_wire = canonical(task), canonical(result), canonical(context)
+    if not valid_result(result):
+        return {**_failure("verification_failed", "Retained result lacks the required value, writes or evidence"),
+                "readmission_rejected": True}
+    target = (task["sheet"].casefold(), task["target"].upper())
+    empty_table = query_is_tabular(result.get("effective_task", task)["operation"]) and empty_table_result(result)
+    if not empty_table and not any((w["sheet"].casefold(), w["cell"].upper()) == target for w in result["writes"]):
+        return {**_failure("verification_failed", "Retained result omits its declared output target"),
+                "readmission_rejected": True}
+    verify_context = json.loads(context_wire)
+    verify_context["retained_verification"] = True
+    approval = result.get("repair_receipt", {})
+    if context.get("attempt_number", 1) > 1 and isinstance(approval, dict):
+        settings = verify_context.get("settings", {})
+        roles = dict(settings.get("roles", {}))
+        if approval.get("mode") == "model_reviewed":
+            # These names are provenance, not current inference routing. The
+            # current worker must still reconstruct the exact receipt and find
+            # its authenticated digest in the retained approval database.
+            roles.update(repair=approval.get("repair_profile"), verifier=approval.get("verifier_profile"))
+        elif approval.get("mode") == "deterministic_reinspection":
+            roles.pop("repair", None)
+        verify_context["settings"] = {**settings, "roles": roles}
+    verification = verify_task(json.loads(task_wire), json.loads(result_wire), verify_context)
+    if not isinstance(verification, dict) or type(verification.get("passed")) is not bool:
+        return _failure("retained_verification_incomplete", "Current verifier did not return a completed check report")
+    if _tool_count(verification):
+        return _failure("retained_verification_incomplete", "Retained evidence requires a deterministic check without additional tool calls")
+    if verification.get("verification_incomplete") is True:
+        return _failure("retained_verification_incomplete", verification.get("reason") or "Current verification could not access its retained evidence")
+    if verification["passed"] is False:
+        checks, reason = verification.get("checks"), verification.get("reason")
+        complete = (isinstance(reason, str) and bool(reason.strip()) and isinstance(checks, list) and bool(checks)
+                    and all(isinstance(check, dict) and any(key in check for key in ("passed", "ok"))
+                            and all(type(check[key]) is bool for key in ("passed", "ok") if key in check)
+                            for check in checks))
+        if not complete:
+            return _failure("retained_verification_incomplete", "Current verifier returned an incomplete negative check report")
+        return {**_failure("verification_failed", verification.get("reason") or "Current independent checks rejected retained evidence",
+                           verification.get("evidence")), "readmission_rejected": True}
+    if not valid_checks(verification):
+        return _failure("retained_verification_incomplete", "Current verifier returned an incomplete or malformed check report")
+    from .publication import receipt_issues
+    publication_issues = receipt_issues(json.loads(task_wire), json.loads(result_wire), json.loads(context_wire))
+    if publication_issues:
+        return {**_failure(publication_issues[0]["category"], publication_issues[0]["reason"],
+                           {"publication_checks": publication_issues, "computed_evidence": result["evidence"]}),
+                "readmission_rejected": True}
+    return {"result": json.loads(result_wire), "verification": verification}
+
+
+def _worker(task, context, execute_task, verify_task, destination, deadline, retained=None):
     parent = mp.parent_process()
     if parent is not None:
         def watch_parent():
@@ -75,7 +128,8 @@ def _worker(task, context, execute_task, verify_task, destination, deadline):
             os._exit(3)
         threading.Thread(target=watch_parent, daemon=True).start()
     try:
-        payload = canonical(_attempt(task, context, execute_task, verify_task))
+        payload = canonical(_attempt(task, context, execute_task, verify_task) if retained is None
+                            else _readmit(task, retained, context, verify_task))
     except Exception as exc:
         payload = canonical(_failure("processing_failure", f"{type(exc).__name__}: {exc}"))
     if time.monotonic() >= deadline:
@@ -142,6 +196,8 @@ def run_tasks(ledger, run_id, plan, context, *, execute_task, verify_task, branc
 def _schedule(ledger, run, branch, plan, context, policy, logical, temp, execute_task, verify_task, cancel, emit):
     tasks = {t["id"]: t for t in plan["tasks"]}
     issues, results, active, remaining = {}, {}, {}, {}
+    retained = {}
+    dependencies = {k: list(task["depends_on"]) for k, task in tasks.items()}
     states = ledger.states(run, branch)
     attempts = {k: v["attempts"] for k, v in states.items()}
     last = {k: _failure(v["category"], v["reason"]) for k, v in states.items() if v["category"]}
@@ -151,20 +207,24 @@ def _schedule(ledger, run, branch, plan, context, policy, logical, temp, execute
     deadline = time.monotonic() + policy["run_timeout_seconds"]
     for k, v in states.items():
         if v["state"] == "verified":
-            results[k] = json.loads(v["receipt"])["result"]
+            retained[k] = json.loads(v["receipt"])["result"]
+            effective = retained[k].get("effective_task", {})
+            added = effective.get("depends_on", []) if isinstance(effective, dict) else []
+            if isinstance(added, list) and all(isinstance(dep, str) for dep in added):
+                dependencies[k] = list(dict.fromkeys([*dependencies[k], *added]))
         elif attempts[k] >= limit and v["state"] != "waiting":
             issues[k] = last.get(k, _failure("budget_exhausted", "All attempts consumed"))
-    for k, (category, reason) in graph_issues(plan["tasks"]).items():
+    for k, (category, reason) in graph_issues([{**task, "depends_on": dependencies[k]} for k, task in tasks.items()]).items():
         issues[k] = _failure(category, reason)
     parents = defaultdict(list)
     ready = deque()
     for k, task in tasks.items():
         if k in results or k in issues:
             continue
-        remaining[k] = sum(d not in results for d in task["depends_on"])
+        remaining[k] = sum(d not in results for d in dependencies[k])
         if remaining[k] == 0:
             ready.append(k)
-        for dep in task["depends_on"]:
+        for dep in dependencies[k]:
             parents[dep].append(k)
 
     def notify_terminal(key):
@@ -187,6 +247,26 @@ def _schedule(ledger, run, branch, plan, context, policy, logical, temp, execute
 
     def settle(k, payload):
         nonlocal status
+        if k in retained:
+            if "verification" in payload:
+                # The current checks admit the original result, never a new
+                # execution or a rewrite of the immutable historical receipt.
+                results[k] = retained[k]
+            else:
+                latest_evidence.pop(k, None)
+                if payload.get("readmission_rejected") is True:
+                    issues[k] = _failure(payload["category"], payload["reason"], payload.get("evidence"))
+                    ledger.reject_publication(run, branch, [{"task_id": k, **issues[k]}])
+                else:
+                    issues[k] = _failure("retained_verification_incomplete", payload["reason"])
+                    status = "waiting"
+            # A rejected parent's cached descendants are withheld, not revoked:
+            # their current verifier has not yet established a rejection.
+            notify_terminal(k)
+            if emit:
+                emit({"completed": len(results) + len(issues), "total": len(tasks),
+                      "message": f"{k}: " + ("retained evidence checked" if k in results else "retained evidence withheld")})
+            return
         if payload.get("paused") is True and payload.get("category") in {"model_budget_exhausted", "model_output_capacity", "model_response_incomplete"}:
             ledger.pause_attempt(run, branch, logical[k], attempts[k],
                                  category=payload["category"], reason=payload["reason"])
@@ -227,15 +307,16 @@ def _schedule(ledger, run, branch, plan, context, policy, logical, temp, execute
                 if k in issues or k in results:
                     continue
                 task = tasks[k]
-                attempts[k] = ledger.claim(run, branch, logical[k], limit)
-                tool_budget = min(task.get("max_tool_calls", policy["max_tool_calls"]), policy["max_tool_calls"])
-                local = {**context, "template_sha256": plan["template_sha256"], "upstream": {d: results[d] for d in task["depends_on"]}, "attempt_number": attempts[k],
+                if k not in retained:
+                    attempts[k] = ledger.claim(run, branch, logical[k], limit)
+                tool_budget = 0 if k in retained else min(task.get("max_tool_calls", policy["max_tool_calls"]), policy["max_tool_calls"])
+                local = {**context, "template_sha256": plan["template_sha256"], "upstream": {d: results[d] for d in dependencies[k]}, "attempt_number": attempts[k],
                          "available_upstream": results, "previous_failure": last.get(k), "max_tool_calls": tool_budget}
                 timeout = min(task.get("timeout_seconds", policy["task_timeout_seconds"]), policy["task_timeout_seconds"])
                 serial += 1
                 path = Path(temp) / f"{serial}.json"
                 end = time.monotonic() + timeout
-                process = ctx.Process(target=_worker, args=(task, local, execute_task, verify_task, str(path), end), daemon=True)
+                process = ctx.Process(target=_worker, args=(task, local, execute_task, verify_task, str(path), end, retained.get(k)), daemon=True)
                 try:
                     process.start()
                 except Exception as exc:
@@ -270,8 +351,9 @@ def _schedule(ledger, run, branch, plan, context, policy, logical, temp, execute
     finally:
         for k, (process, _, _) in active.items():
             _stop(process)
-            interrupted = _failure(status or "interrupted", "Attempt stopped before verification")
-            ledger.complete_attempt(run, branch, logical[k], attempts[k], **interrupted)
+            if k not in retained:
+                interrupted = _failure(status or "interrupted", "Attempt stopped before verification")
+                ledger.complete_attempt(run, branch, logical[k], attempts[k], **interrupted)
     for k in tasks.keys() - results.keys() - issues.keys():
         issues[k] = _failure(status or "dependency_blocked", "Run stopped before verification" if status else "Unresolved dependency")
     items = [{"task_id": k, **issues[k], **latest_evidence.get(k, {})} for k in tasks if k in issues]

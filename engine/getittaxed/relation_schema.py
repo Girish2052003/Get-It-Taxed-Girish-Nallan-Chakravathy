@@ -81,7 +81,7 @@ def _check_node(node):
     kind = node.get("type")
     if kind in ("source", "family"):
         key = "table_id" if kind == "source" else "family_id"
-        allowed = {"type", key, "fields", "scope_fields", "scope_evidence", "date_format", "detail_key", "context_fields"}
+        allowed = {"type", key, "fields", "scope_fields", "scope_evidence", "date_format", "detail_key", "context_fields", "header"}
         if kind == "family":
             allowed.add("member_label")
             if "member_label" in node:
@@ -103,6 +103,10 @@ def _check_node(node):
             from .source_context import validate_context_fields
 
             validate_context_fields(node["context_fields"])
+        if "header" in node:
+            from .source_headers import validate_header
+
+            validate_header(node["header"])
         if "detail_key" in node:
             rule = node["detail_key"]
             require(
@@ -422,6 +426,7 @@ def _build(spec, tables, scope_fields):
         demand(
             not table.get("metadata", {}).get("ambiguous_structure_count")
             or spec.get("detail_key")
+            or spec.get("header")
             or spec.get("scope_evidence"),
             "ambiguous",
             "Source structure contains unresolved detail or summary rows",
@@ -678,11 +683,12 @@ def query_scope_inputs(op, inventory):
         result.append(
             {
                 "table": leaf.table,
-                "scope_fields": (leaf.scope_fields if leaf.spec.get("context_fields") or leaf.spec.get("detail_key") else
+                "scope_fields": (leaf.scope_fields if leaf.spec.get("context_fields") or leaf.spec.get("detail_key") or leaf.spec.get("header") else
                                  {k: leaf.mapping[v] for k, v in leaf.scope_fields.items()}),
-                **({"fields": leaf.mapping} if leaf.spec.get("context_fields") or leaf.spec.get("detail_key") else {}),
+                **({"fields": leaf.mapping} if leaf.spec.get("context_fields") or leaf.spec.get("detail_key") or leaf.spec.get("header") else {}),
                 **({"context_fields": leaf.spec["context_fields"]} if leaf.spec.get("context_fields") else {}),
                 **({"detail_key": leaf.spec["detail_key"]} if leaf.spec.get("detail_key") else {}),
+                **({"header": leaf.spec["header"]} if leaf.spec.get("header") else {}),
                 "date_format": leaf.spec.get("date_format", op.get("date_format")),
                 "scope_values": dims,
             }

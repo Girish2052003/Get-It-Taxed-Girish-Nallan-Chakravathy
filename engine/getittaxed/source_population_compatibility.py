@@ -39,9 +39,20 @@ def require_compatible_source_population(inventory):
     """
     affected, examples = 0, []
     for table in inventory.get("tables", ()):
-        counts = table.get("metadata", {}).get("structural_counts", {})
+        metadata = table.get("metadata", {})
+        counts = metadata.get("structural_counts", {})
         removed = {role: counts[role] for role in _REMOVED_INFERRED_ROLES
                    if type(counts.get(role)) is int and counts[role] > 0}
+        # Older ordinary grids kept their inferred header and preamble only in
+        # metadata, outside records. A text/numeric transition cannot prove
+        # that these were not records. Current grids retain their candidates
+        # in records and have header_row=None; intrinsic named-record formats
+        # have no such omission, and native Table ranges declare their layout.
+        if (not metadata.get("native_range") and metadata.get("header_row") is not None
+                and isinstance(metadata.get("header_values"), list)):
+            removed["inferred_header"] = 1
+            if metadata.get("preamble"):
+                removed["inferred_preamble"] = len(metadata["preamble"])
         if not removed:
             continue
         affected += 1

@@ -16,6 +16,7 @@ from unittest.mock import patch
 from lxml import etree as ET
 from openpyxl import Workbook, load_workbook
 from openpyxl.worksheet.table import Table
+from engine.tests.source_layout_fixture import source_header, with_headers
 
 from getittaxed import execution, relations, sources, workbooks
 from getittaxed.catalog_proof import verify_catalog
@@ -72,6 +73,10 @@ class WorkbookComputationFeatureTests(unittest.TestCase):
         self.source.mkdir()
         self.cache = self.root / "cache"
         self.template = self.root / "template.xlsx"
+        # Literal captions authored by this fixture, not inferred from indexed
+        # columns. Individual physical-layout mutations update this declaration.
+        self.authored_headers = {"Evidence": ["ID", "Amount", "Independent"],
+                                 "Static": ["Reference", "Static value"]}
         book = Workbook()
         book.active.title = "Audit"
         book.active["A1"] = "Calculate the total of the selected source amounts."
@@ -102,7 +107,19 @@ class WorkbookComputationFeatureTests(unittest.TestCase):
     def rows(self, inventory, sheet="Evidence", *, structural=False):
         table = next(t for t in inventory["tables"] if t["sheet"] == sheet)
         reader = sources.iter_structural_records if structural else sources.iter_records
-        return table, list(reader(inventory, table["id"]))
+        captured = list(reader(inventory, table["id"]))
+        # These assertions concern the physical calculation body. V18 also
+        # retains the fixture's literal first-row captions; check that evidence
+        # explicitly before separating it from body assertions. Unavailable
+        # first-row values (for example a whole-grid query) remain in captured.
+        captions = [value for value in self.authored_headers.get(sheet, []) if value is not None]
+        for record in captured:
+            if (record["row"] == 1 and captions
+                    and [value for value in record["values"].values() if value is not None] == captions):
+                self.assertEqual("ambiguous_header", record["evidence"]["row_role"])
+                captured = [item for item in captured if item is not record]
+                break
+        return table, captured
 
     def aggregate(self, inventory, table, field, *, aggregate="sum"):
         operation = {"table_id": table["id"], "aggregate": aggregate}
@@ -111,6 +128,9 @@ class WorkbookComputationFeatureTests(unittest.TestCase):
         task = {"id": "total", "sheet": "Audit", "target": "B2", "kind": "aggregate", "depends_on": [],
                 "requirement_refs": [{"sheet": "Audit", "cell": "A1", "text": "Calculate the total of the selected source amounts."}],
                 "operation": operation}
+        if table.get("metadata", {}).get("header_candidate"):
+            task["operation"] = with_headers(operation, {table["id"]: source_header(
+                self.authored_headers[table["sheet"]], task["requirement_refs"][0])})
         context = {"inventory": inventory, "scope": {}, "template_path": str(self.template), "upstream": {}}
         result = execution.execute_task(task, context)
         return result, execution.verify_task(task, result, context)
@@ -300,7 +320,7 @@ class WorkbookComputationFeatureTests(unittest.TestCase):
         table, rows = self.rows(inventory)
         self.assertEqual([2, 4], [row["row"] for row in rows])
         self.assertEqual([None] * 2, [row["values"]["Amount"] for row in rows])
-        self.assertEqual({}, table["metadata"]["structural_counts"])
+        self.assertEqual({"ambiguous_header": 1}, table["metadata"]["structural_counts"])
         self.assertEqual(["B3", "B5"],
                          [issue["range"] for issue in table["metadata"]["unresolved_population_ranges"]])
         result, verified = self.aggregate(inventory, table, "Amount")
@@ -555,6 +575,7 @@ class WorkbookComputationFeatureTests(unittest.TestCase):
                                "xl/worksheets/_rels/sheet1.xml.rels": relation("pivotTable", "../custom/pivot.xml"),
                                "xl/custom/pivot.xml": ('<pivotTableDefinition xmlns="' + MAIN + '" name="Pivot" cacheId="1" dataCaption="Values">'
                                                        '<location ref="' + area + '" firstHeaderRow="0" firstDataRow="0" firstDataCol="0"/></pivotTableDefinition>').encode()})
+                self.authored_headers["Evidence"] = [None, "ID", "Amount", "Independent"]
                 inventory = self.index()
                 table, _ = self.rows(inventory)
                 if complete:
@@ -626,7 +647,7 @@ class WorkbookComputationFeatureTests(unittest.TestCase):
         self.assertEqual(original, sources.encoded(legacy))
         self.assertEqual(shard, Path(table["data_path"]).read_bytes())
         current = self.index()
-        self.assertEqual("v17", current["index_version"])
+        self.assertEqual("v18", current["index_version"])
         self.assertNotEqual(table["data_path"], self.rows(current)[0]["data_path"])
 
     def test_versionless_historical_catalog_checks_current_execution_but_plain_schemas_still_compile(self):

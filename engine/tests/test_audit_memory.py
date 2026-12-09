@@ -12,6 +12,7 @@ import zipfile
 from unittest.mock import patch
 
 from openpyxl import Workbook, load_workbook
+from engine.tests.source_layout_fixture import source_header, with_headers
 
 from getittaxed.audit_memory import MemoryStore
 from getittaxed.audit_memory_patterns import method_from_task
@@ -521,6 +522,8 @@ class AuditMemoryTests(unittest.TestCase):
                 "requirement_refs": [{"sheet": "Review", "cell": "A1", "text": "Sum Amount where Amount exceeds 25."}],
                 "operation": {"aggregate": "sum", "table_id": inventory["tables"][0]["id"], "field": "Amount",
                               "filters": [{"field": "Amount", "op": "gt", "value": "25"}]}}
+        task["operation"] = with_headers(task["operation"], {
+            inventory["tables"][0]["id"]: source_header(["Company", "Amount"], task["requirement_refs"][0])})
         scope = {"company": self.company, "branch": None, "period_start": None, "period_end": None}
         plan = {"version": 1, "template_sha256": template["sha256"], "scope": scope, "tasks": [task],
                 "cells": [{"sheet": "Review", "cell": "B2", "kind": "output", "reason": "Requested total", "task_id": "total"}], "issues": []}
@@ -622,7 +625,9 @@ class AuditMemoryTests(unittest.TestCase):
         # A new current audit uses a different threshold and different source
         # values. Reusing the prior filter or prior answers gives wrong figures.
         book = load_workbook(paths["template_path"])
-        book["Scope and instructions"]["B4"] = "Include transactions with Quantity > 50. Preserve all records; no deduplication."
+        current_rule = ("Include transactions with Quantity > 50. Preserve all records; no deduplication. "
+                        "Source row 1 contains column headings, not a transaction.")
+        book["Scope and instructions"]["B4"] = current_rule
         book["Selected transactions"]["A1"] = "Transactions with Quantity > 50"
         book.save(paths["template_path"])
         book.close()
@@ -637,6 +642,8 @@ class AuditMemoryTests(unittest.TestCase):
         for task in plan["tasks"]:
             for predicate in task["operation"].get("filters", []):
                 predicate["value"] = "50"
+            if task["operation"].get("relation", {}).get("header"):
+                task["operation"]["relation"]["header"]["requirement"]["text"] = current_rule
         plan["template_sha256"] = workbooks.digest_file(paths["template_path"])
         with planner_server(plan) as (port, second_requests):
             app.store.save(model_settings(port))

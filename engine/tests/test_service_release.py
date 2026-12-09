@@ -159,7 +159,7 @@ class ServiceReleaseTests(unittest.TestCase):
         root.mkdir()
         source = root / "SOURCE"
         source.mkdir()
-        (source / "records.csv").write_text("X,Y\n2,4\n", encoding="utf-8")
+        (source / "records.json").write_text(json.dumps([{"X": "2", "Y": "4"}]), encoding="utf-8")
         book = Workbook()
         sheet = book.active
         sheet.title = "Audit"
@@ -383,11 +383,9 @@ class ServiceReleaseTests(unittest.TestCase):
             handle.write("Example Trading, east ,2026-05-01,CASE,50,5.00\n")
             handle.write("Example Trading,Unknown date,not-a-date,UNKNOWN,50,5.00\n")
         inventory = index_sources(paths["source_path"], self.root / "scope-index")
-        for task in plan["tasks"]:
-            if task["operation"].get("table_id"):
-                task["operation"]["table_id"] = inventory["tables"][0]["id"]
+        context = {"template_path": paths["template_path"]}
         issues = []
-        scopes = discover_scopes(plan, inventory, issues)
+        scopes = discover_scopes(plan, inventory, issues, context=context)
         self.assertEqual([s["branch"] for s in scopes], ["East", "West"])
         self.assertEqual([issue["category"] for issue in issues], ["scope_ambiguous"])
         alternate = self.root / "date-format"
@@ -396,17 +394,16 @@ class ServiceReleaseTests(unittest.TestCase):
         alternate_inventory = index_sources(alternate, self.root / "date-format-index")
         alternate_plan = copy.deepcopy(plan)
         for task in alternate_plan["tasks"]:
-            if task["operation"].get("table_id"):
-                task["operation"]["table_id"] = alternate_inventory["tables"][0]["id"]
-                task["operation"]["date_format"] = "%d/%m/%Y"
-        self.assertEqual([scope["branch"] for scope in discover_scopes(alternate_plan, alternate_inventory)], ["North"])
+            if task["operation"].get("relation"):
+                task["operation"]["relation"]["date_format"] = "%d/%m/%Y"
+        self.assertEqual([scope["branch"] for scope in discover_scopes(alternate_plan, alternate_inventory, context=context)], ["North"])
         plan["scope"]["companies"] = [{"company": "Example Trading"}, {"company": "example trading"}]
         with self.assertRaisesRegex(PlanError, "overlapping"):
-            discover_scopes(plan, inventory)
+            discover_scopes(plan, inventory, context=context)
 
     def test_precision_failure_never_promotes_a_published_cell_to_verified(self):
         paths, _, _, _ = self.fixture()
-        (Path(paths["source_path"]) / "records.csv").write_text("X,Y\n12345678901234567,4\n")
+        (Path(paths["source_path"]) / "records.json").write_text(json.dumps([{"X": "12345678901234567", "Y": "4"}]))
         # Source identities are content-addressed, so update the declarative
         # source mapping after changing the test evidence.
         inventory = index_sources(paths["source_path"], self.root / "precision-index")
@@ -485,7 +482,7 @@ class ServiceReleaseTests(unittest.TestCase):
     def test_mutable_template_constant_and_numeric_citation_are_rejected(self):
         source = self.root / "constant-SOURCE"
         source.mkdir()
-        (source / "records.csv").write_text("Amount\n4\n")
+        (source / "records.json").write_text(json.dumps([{"Amount": "4"}]))
         book = Workbook()
         sheet = book.active
         sheet.title = "Audit"

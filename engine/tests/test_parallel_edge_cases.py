@@ -40,18 +40,23 @@ class PrefixBoundaryTests(unittest.TestCase):
                 self.assertEqual(first, records[1][1]["Column B"])
                 self.assertEqual("ambiguous_header", records[1][2]["row_role"])
 
-    def test_ordinary_header_after_prefix_remains_unchanged(self):
+    def test_ordinary_header_after_prefix_retains_every_physical_candidate(self):
         columns, meta, records = self.read([
             (1, ["Export title"], {}),
             (2, ["Identifier", "Amount"], {}),
             (3, ["Entry A", "10"], {}),
         ])
         self.assertEqual(["Identifier", "Amount"], columns)
-        self.assertEqual(2, meta["header_row"])
-        self.assertEqual([3], [r[0] for r in records])
-        self.assertEqual(0, meta["ambiguous_structure_count"])
+        self.assertIsNone(meta["header_row"])
+        self.assertEqual(2, meta["header_candidate"]["row"])
+        self.assertEqual([1, 2, 3], [r[0] for r in records])
+        self.assertEqual(["ambiguous_section", "ambiguous_header", "detail"],
+                         [r[2].get("row_role", "detail") for r in records])
+        self.assertEqual(2, meta["ambiguous_structure_count"])
+        self.assertEqual("Export title", records[0][1]["Identifier"])
+        self.assertEqual("Amount", records[1][1]["Amount"])
 
-    def test_first_mixed_row_and_hierarchical_headers_preserve_existing_contract(self):
+    def test_first_mixed_row_and_hierarchical_headers_retain_candidate_evidence(self):
         columns, meta, records = self.read([(1, ["Entry A", "10"], {}), (2, ["Entry B", "20"], {})])
         self.assertIsNone(meta["header_row"])
         self.assertEqual("ambiguous_header", records[0][2]["row_role"])
@@ -61,9 +66,13 @@ class PrefixBoundaryTests(unittest.TestCase):
             (3, ["Transaction", "Rate", "%", None], {"unavailable_cells": {"D3": "=1/0"}}),
             (4, ["Item", "5", "6", "8"], {}),
         ])
-        self.assertEqual(3, meta["header_row"])
+        self.assertIsNone(meta["header_row"])
+        self.assertEqual(3, meta["header_candidate"]["row"])
         self.assertEqual(["Transaction", "Rate", "%", "Column D"], columns)
-        self.assertEqual([4], [r[0] for r in records])
+        self.assertEqual([1, 2, 3, 4], [r[0] for r in records])
+        self.assertEqual(["ambiguous_section", "ambiguous_section", "ambiguous_header", "detail"],
+                         [r[2].get("row_role", "detail") for r in records])
+        self.assertIn("Column D", records[2][2]["unavailable_fields"])
 
 
 class CenturyBoundaryTests(unittest.TestCase):

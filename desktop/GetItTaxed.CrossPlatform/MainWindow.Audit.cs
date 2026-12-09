@@ -44,12 +44,13 @@ public sealed partial class MainWindow
         progress.Children.Add(auditStatus);
         var operations = Row(progress);
         Action(operations, "Cancel audit", () => ChangeRunAsync("audit.cancel", activeRun.Text("run_id")), () => ready && IsActiveRun(activeRun.Text("status")));
-        Action(operations, "Resume retained work", () => ChangeRunAsync("audit.resume", activeRun.Text("run_id")), () => ready && CanResume(activeRun.Text("status")));
+        Action(operations, "Resume or recheck audit", () => ChangeRunAsync("audit.resume", activeRun.Text("run_id")), () => Idle && CanResume(activeRun.Text("status")));
         Action(operations, "Refresh", RefreshActiveAsync);
         Action(operations, "Choose models for this audit", () => NavigateAsync("Providers"),
             () => ready && (RunIsBusy(activeRun) || AuditModelRouting.IsPaused(activeRun)));
         Action(operations, "Open output folder", () => { OpenLocal(activeRun.Text("output_dir")); return Task.CompletedTask; }, () => ready && Directory.Exists(activeRun.Text("output_dir")));
         progress.Children.Add(auditActivity);
+        progress.Children.Add(Hint("Rechecking uses the current verifier. Earlier reports remain historical until the checks finish; original attempts and spent budgets are retained."));
         refreshers["Audit"] = RefreshActiveAsync;
     }
 
@@ -82,6 +83,7 @@ public sealed partial class MainWindow
     private async Task ChangeRunAsync(string method, string id)
     {
         if (id.Length == 0) throw new InvalidOperationException("Choose an audit first.");
+        if (method == "audit.resume" && !Idle) throw new InvalidOperationException("Wait for the current audit or background operation to finish before resuming or rechecking.");
         if (changingRun) throw new InvalidOperationException("An audit start or state change is already in progress.");
         changingRun = true; long generation = ++activeGeneration; activeRequestRevision++; var client = engine;
         RefreshActions();
@@ -91,6 +93,22 @@ public sealed partial class MainWindow
         if (generation != activeGeneration || !ReferenceEquals(engine, client)) return;
         activeRequestRevision++; activeRun = new JsonObject { ["run_id"] = id, ["status"] = method == "audit.resume" ? "queued" : "cancelling" };
         await RefreshActiveAsync(); await RefreshHistoryAsync();
+        }
+        catch (Exception) when (method == "audit.resume")
+        {
+            // Current report acceptance can change before a retained-input
+            // rejection. Do not leave an earlier verified snapshot displayed.
+            if (generation == activeGeneration && ReferenceEquals(engine, client))
+            {
+                try
+                {
+                    if (activeRun.Text("run_id") == id) await RefreshActiveAsync();
+                    await RefreshHistoryAsync();
+                    if ((historyList.SelectedItem as HistoryItem)?.Id == id) await LoadHistoryAsync(id);
+                }
+                catch (Exception) { }
+            }
+            throw;
         }
         finally { changingRun = false; RefreshActions(); }
     }
@@ -151,7 +169,7 @@ public sealed partial class MainWindow
         var buttons = Row(details);
         Action(buttons, "Open selected report", () => { OpenLocal(SelectedReport()); return Task.CompletedTask; }, () => ready && reportList.SelectedItem is ReportItem);
         Action(buttons, "Open audit folder", () => { OpenLocal(selectedRun.Text("output_dir")); return Task.CompletedTask; }, () => ready && Directory.Exists(selectedRun.Text("output_dir")));
-        Action(buttons, "Resume this audit", () => ChangeRunAsync("audit.resume", selectedRun.Text("run_id")), () => Idle && CanResume(selectedRun.Text("status")));
+        Action(buttons, "Resume or recheck selected audit", () => ChangeRunAsync("audit.resume", selectedRun.Text("run_id")), () => Idle && CanResume(selectedRun.Text("status")));
         Action(buttons, "Choose models for selected audit", () => SelectRetainedModelsAsync(selectedRun.Text("run_id")),
             () => Idle && !savingSettings && AuditModelRouting.IsPaused(selectedRun));
         Action(buttons, "Cancel this audit", () => ChangeRunAsync("audit.cancel", selectedRun.Text("run_id")), () => ready && IsActiveRun(selectedRun.Text("status")));

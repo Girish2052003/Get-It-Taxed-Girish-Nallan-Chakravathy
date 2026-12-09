@@ -1,7 +1,6 @@
 """Independent output inventory, bounded context, and persistent repair regressions."""
 
 import copy
-import csv
 import json
 import os
 import tempfile
@@ -80,15 +79,10 @@ class Compiler(unittest.TestCase):
         sources = self.root / ("sources-" + field)
         sources.mkdir(exist_ok=True)
         for part in range(2):
-            with (sources / f"part{part}.csv").open("w") as out:
-                rows = csv.writer(out)
-                rows.writerows(
-                    [
-                        [field, "Customer", "Unit", "Day"],
-                        ["8", "Zephyr", "U1", "2024-12-01"],
-                        ["9", "Zephyr", "U1", "2024-12-02"],
-                    ]
-                )
+            (sources / f"part{part}.json").write_text(json.dumps([
+                {field: "8", "Customer": "Zephyr", "Unit": "U1", "Day": "2024-12-01"},
+                {field: "9", "Customer": "Zephyr", "Unit": "U1", "Day": "2024-12-02"},
+            ]), encoding="utf-8")
         inventory = index_sources(sources, self.root / "cache")
         workbook = Workbook()
         sheet = workbook.active

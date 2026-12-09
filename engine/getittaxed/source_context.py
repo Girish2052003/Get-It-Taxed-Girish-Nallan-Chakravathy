@@ -72,7 +72,7 @@ def _reconstruct(raw, locator):
 
 
 class SectionContext:
-    def __init__(self, table, bindings, *, mapping=None, detail_key=None, verify=False):
+    def __init__(self, table, bindings, *, mapping=None, detail_key=None, header=None, verify=False):
         validate_context_fields(bindings)
         self.table, self.bindings = table, bindings
         mapping = mapping if mapping is not None else {name: name for name in table["columns"]}
@@ -82,10 +82,12 @@ class SectionContext:
         # Reproduce the decision from captured physical values. The API accepts
         # a grounded rule, never a caller's asserted list of excluded headings.
         from .relations import _mapped_source_records, _detail_records, _reconstruct_detail
+        from .source_headers import interpret_header
 
         self.mapped_records = _mapped_source_records(table, mapping)
+        interpreted, self.header_decisions = interpret_header(table, self.mapped_records, header, verify=verify)
         classify = _reconstruct_detail if verify else _detail_records
-        self.detail_records, self.detail_exclusions = classify(self.mapped_records, detail_key)
+        self.detail_records, self.detail_exclusions = classify(interpreted, detail_key)
         accepted_details = {record["row"] for record in self.detail_records}
         exclusions = {record["row"]: record for record in self.detail_exclusions}
         candidates = {record["row"]: record for record in self.mapped_records
@@ -127,13 +129,15 @@ class SectionContext:
         demand(len(legacy_sections) == expected, "input_integrity", "Source sections differ from the captured structural count")
         self.legacy_section_rows = sorted(legacy_sections)
         self.section_rows = sorted(self.sections)
+        declared_headings = {item["row"] for item in self.header_decisions if item["mode"] == "header"}
         # A potentially new heading cannot silently inherit the preceding
         # account merely because its row was excluded from the detail table.
         self.uncertain = [{"row": record["row"], "role": record["evidence"]["row_role"]}
                           for record in self.mapped_records
                           if (record["evidence"].get("row_role") in {"ambiguous_section", "ambiguous_header"}
                               or record["row"] in isolated_text_boundaries)
-                          and record["row"] not in self.sections and record["row"] not in accepted_details]
+                          and record["row"] not in self.sections and record["row"] not in accepted_details
+                          and record["row"] not in declared_headings]
         self.uncertain.sort(key=lambda item: item["row"])
         self.uncertain_rows = [item["row"] for item in self.uncertain]
         positions = table.get("metadata", {}).get("column_positions", {})

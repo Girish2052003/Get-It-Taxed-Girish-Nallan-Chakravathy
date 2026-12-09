@@ -82,6 +82,7 @@ def prepare_contract(workspace):
         "A2": "Count every current detail record from every workbook in SOURCE.",
         "A3": "Sum Amount across the same complete current detail population.",
         "A4": "Average Amount per detail record: divide the current total by the current count.",
+        "A5": "Source row 1 contains the Record ID and Amount headings; it is not a transaction.",
     }
     for address, text in instructions.items():
         sheet[address] = text
@@ -94,17 +95,19 @@ def prepare_contract(workspace):
     template = inspect_template(master)
     family = schema_family_id({"columns": ["Record ID", "Amount"]})
     tasks, requirements = [], []
+    header_reference = {"sheet": SHEET, "cell": "A5", "text": instructions["A5"]}
     for row, aggregate in ((2, "count"), (3, "sum")):
         reference = {"sheet": SHEET, "cell": f"A{row}", "text": instructions[f"A{row}"]}
         operation = {"type": "aggregate", "aggregate": aggregate,
-                     "relation": {"type": "family", "family_id": family}}
+                     "relation": {"type": "family", "family_id": family,
+                                  "header": corpus.fixture_header(header_reference)}}
         if aggregate == "sum":
             operation["field"] = "Amount"
         tasks.append({"id": f"{SHEET}!B{row}", "sheet": SHEET, "target": f"B{row}",
                       "kind": "aggregate", "depends_on": [], "operation": operation,
-                      "requirement_refs": [reference]})
+                      "requirement_refs": [reference, header_reference]})
         requirements.append({"sheet": SHEET, "target": f"B{row}", "metric": aggregate,
-                             "description": instructions[f"A{row}"], "refs": [reference]})
+                             "description": instructions[f"A{row}"], "refs": [reference, header_reference]})
     cells = []
     for cell in template["sheets"][0]["cells"]:
         address = cell["address"]
@@ -141,7 +144,7 @@ def _numeric_cells(path):
 
 def _check_population(evidence, tables, files, rows):
     expected_count = files * rows
-    _need(evidence.get("source_count") == expected_count and evidence.get("selected_count") == expected_count
+    _need(evidence.get("source_count") == expected_count + files and evidence.get("selected_count") == expected_count
           and evidence.get("relation_count") == expected_count, "A financial result omitted source records")
     _need(not any(evidence.get("excluded_rows", {}).values()), "The full-population benchmark unexpectedly excluded records")
     inputs = evidence.get("inputs", [])
@@ -152,8 +155,13 @@ def _check_population(evidence, tables, files, rows):
         table = tables[entry["id"]]
         _need(entry["path"] == table["path"] and entry["sha256"] == table["sha256"],
               "Financial source identity differs from the independently checked workbook")
-        _need(entry.get("selected_rows") == expected_rows and not any(entry.get("excluded_rows", {}).values()),
+        _need(entry.get("row_count") == rows + 1 and entry.get("selected_rows") == expected_rows
+              and entry.get("excluded_rows") == {"source_header": [1]},
               "Financial input selection differs from the complete physical detail population")
+        decisions = entry.get("header_decisions", [])
+        _need(len(decisions) == 1 and decisions[0]["row"] == 1 and decisions[0]["mode"] == "header"
+              and decisions[0]["cells"] == corpus.HEADER_CELLS,
+              "Financial exclusion does not bind the exact synthetic source headings")
     # Bitmaps prove every selected compound row identity exactly once without
     # materializing another set of every source record in the benchmark itself.
     observed = {}
@@ -172,7 +180,8 @@ def _check_population(evidence, tables, files, rows):
     _need(len(observed) == files and all(value == complete for value in observed.values()),
           "Financial evidence leaves physical source records unaccounted")
     return {"source_workbooks": len(inputs), "selected_records": len(selected),
-            "every_physical_row_selected_once": True, "excluded_records": 0}
+            "every_physical_detail_row_selected_once": True, "excluded_records": 0,
+            "explicitly_excluded_heading_rows": files}
 
 
 def verify_execution(workspace, files, rows, run_id):

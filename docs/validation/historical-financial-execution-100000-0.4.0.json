@@ -1,0 +1,783 @@
+{
+  "schema": 1,
+  "kind": "source_bound_historical_synthetic_financial_scale_diagnostic",
+  "status": "passed_for_the_exact_historical_synthetic_workload",
+  "reviewed_at": "2026-12-09T17:16:32.346102+00:00",
+  "github": {
+    "repository": "Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy",
+    "run_id": 48353062674,
+    "job_id": 148478629816,
+    "conclusion": "success",
+    "artifact_id": 16309669831,
+    "artifact_name": "Financial-scale-diagnostic-48353062674",
+    "artifact_zip_bytes": 79413,
+    "artifact_zip_sha256": "c91a909e90580a3226b60b53420985e68b8ab4a7573ad03b56c3548f5c222675",
+    "published_digest_verified": true
+  },
+  "application_source": {
+    "commit": "28c7a50b2e544f67f2f6c8f811f1b1609768e8f5",
+    "source_index_version": "v14",
+    "engine_version": "0.4.0",
+    "engine_python_sources_sha256": "6912cc7d402efd27b45d2b3459419122192ccdccc3493bbf1a4475345b4740b1",
+    "engine_python_file_count": 69,
+    "benchmark_sha256": "e0ed87ab9686c23e08d638f98028cf03c348990b7ea982c2588925ed9b8ef619",
+    "before_after_unchanged": true,
+    "exact_manifest": {
+      "commit": "28c7a50b2e544f67f2f6c8f811f1b1609768e8f5",
+      "files": [
+        {
+          "path": "engine/getittaxed/__init__.py",
+          "sha256": "e364931a8afff672985ee99f795e6d8b20ff33c55d71d757ec211ec6689b3c19",
+          "bytes": 22
+        },
+        {
+          "path": "engine/getittaxed/__main__.py",
+          "sha256": "b3d51865d5d1350ba861b085fddc14bc45230b5483a358d211c85a6c84d45330",
+          "bytes": 3221
+        },
+        {
+          "path": "engine/getittaxed/acceptance.py",
+          "sha256": "2ebd7e13c26fd015278cb5e23676cc9ea2cf407b7f380e3a1de8d20f320e3c58",
+          "bytes": 15525
+        },
+        {
+          "path": "engine/getittaxed/architecture.py",
+          "sha256": "b7a20ba668412ef38beb8cf72dc295bbd4361a6f4f372a365cb92ec1f74c7e87",
+          "bytes": 26219
+        },
+        {
+          "path": "engine/getittaxed/audit_experience.py",
+          "sha256": "0f99f7038650f1677c94d61a8fe733dcb2bf1d1231f1676c25e10996163c4ca8",
+          "bytes": 18827
+        },
+        {
+          "path": "engine/getittaxed/audit_memory.py",
+          "sha256": "12fd7500b00c2064cb0595b98bfecc7084f852350d9501c459b97c6a999e7d60",
+          "bytes": 83645
+        },
+        {
+          "path": "engine/getittaxed/audit_memory_guidance.py",
+          "sha256": "714786875382d816cdd96bebc126421347dbab5880dd1d94b2eb4d36ed1cbfb2",
+          "bytes": 4718
+        },
+        {
+          "path": "engine/getittaxed/audit_memory_patterns.py",
+          "sha256": "570f72e2613a86b1a87ee18177e0cd0fa80aec88bfd97d070bbb98599175bd82",
+          "bytes": 17950
+        },
+        {
+          "path": "engine/getittaxed/audit_memory_style.py",
+          "sha256": "ed6812c9477b279ffb119325f384499f757639a0aa2102579188a72dd8276649",
+          "bytes": 4817
+        },
+        {
+          "path": "engine/getittaxed/calendar_math.py",
+          "sha256": "3f6ff37fdd53c06db9fe16a52dabd7838fad0bdcb8e01ad2f9c8d190327d9853",
+          "bytes": 7730
+        },
+        {
+          "path": "engine/getittaxed/catalog_proof.py",
+          "sha256": "d58ea2baf0b205ba05fdaac98bb207b36545ad13175fc3b5abbb39400bd30b70",
+          "bytes": 4185
+        },
+        {
+          "path": "engine/getittaxed/config.py",
+          "sha256": "2a958b766972d2a90cda8391736584d42b4e8a6e9a26a075b16368611102bf06",
+          "bytes": 19572
+        },
+        {
+          "path": "engine/getittaxed/contracts.py",
+          "sha256": "a36398059e37f4132fdae5b22efecae3bad90a2c84f7f39ac68c1f8aac120dfd",
+          "bytes": 15205
+        },
+        {
+          "path": "engine/getittaxed/credential_backends.py",
+          "sha256": "17176962dcb33ee1c91c8dc38c5c90d2c552825759153b63f7145e0c3eb748e8",
+          "bytes": 15163
+        },
+        {
+          "path": "engine/getittaxed/demo.py",
+          "sha256": "ee8d83fdba06219384d0495833fcecee05dbec28b5d31b2893c7899fa74aca45",
+          "bytes": 7448
+        },
+        {
+          "path": "engine/getittaxed/execution.py",
+          "sha256": "614a40bb84bc003ed5514fb3b8110e76a320ff3c2eb5f1892f55b61d50501de0",
+          "bytes": 75421
+        },
+        {
+          "path": "engine/getittaxed/expressions.py",
+          "sha256": "c4bd43fb728214855e17465eda280c90e5cb5b883c968b2a2a96bc8e3e9edfd2",
+          "bytes": 19347
+        },
+        {
+          "path": "engine/getittaxed/formula_extended.py",
+          "sha256": "5e37143c60ffaa1ed5fc65d06565d97b18cfc300ab5dfb80a4c05c502fd8042c",
+          "bytes": 23042
+        },
+        {
+          "path": "engine/getittaxed/formula_functions.py",
+          "sha256": "ef485cb05d24baa2e8e3910b5e315c68eaa29630102480ab5152043795005cd3",
+          "bytes": 15833
+        },
+        {
+          "path": "engine/getittaxed/formula_wildcards.py",
+          "sha256": "4ec50d9546effa0e1694bd2a3bbf67257dae210220dcf12af7bd38aca11f32fa",
+          "bytes": 1230
+        },
+        {
+          "path": "engine/getittaxed/hardware.py",
+          "sha256": "cf4ca9ffab0e4ea28b79263966211bf615e6b06a1dc943924634bd4cf612dc2e",
+          "bytes": 28251
+        },
+        {
+          "path": "engine/getittaxed/hardware_devices.py",
+          "sha256": "057f504c7a950a50d8cea861511c964a930875eb67ccb2da17c520ebbaf60710",
+          "bytes": 19163
+        },
+        {
+          "path": "engine/getittaxed/json_adapter.py",
+          "sha256": "1c57c2fc0197df49f3846f1acce6584ece587b7f8c5b27bc4d5a96f7ed2b63c2",
+          "bytes": 5282
+        },
+        {
+          "path": "engine/getittaxed/learning_context.py",
+          "sha256": "58cc0e3583cc41a7daff8143fe14e9bf81e9cbc274ef0b97ea7939eb6db4e6ad",
+          "bytes": 1531
+        },
+        {
+          "path": "engine/getittaxed/ledger.py",
+          "sha256": "49136c611bbead04a9aebe6f30b042ccb29e6dc1d4566eb7f9c3149d8e748085",
+          "bytes": 17102
+        },
+        {
+          "path": "engine/getittaxed/local_models.py",
+          "sha256": "09d990c9a8a3a82f2e45b2de6ffdc83b663797ef426c2d04764e123f8a86f320",
+          "bytes": 64095
+        },
+        {
+          "path": "engine/getittaxed/model_acceptance.py",
+          "sha256": "72128c446cc7477022bc31624a2a42dc8252381c5b394721187384bc03c031b3",
+          "bytes": 4702
+        },
+        {
+          "path": "engine/getittaxed/model_catalog.py",
+          "sha256": "14cb3dd416a08ab96179535f2d3e2e09bdcf8fce7aaf02c8b6bc5db515f9a0c2",
+          "bytes": 15443
+        },
+        {
+          "path": "engine/getittaxed/number_formats.py",
+          "sha256": "195bc7b77d62607f83ad739740a6d32480537e2ef2abb58dffbee47a5f4fc19d",
+          "bytes": 17210
+        },
+        {
+          "path": "engine/getittaxed/ooxml_text.py",
+          "sha256": "dc39193b434d86cb45acd54a6c0263233052f85e7d1987418d831475d32b6201",
+          "bytes": 1836
+        },
+        {
+          "path": "engine/getittaxed/paths.py",
+          "sha256": "6420111ebd0286855e199ae2714655654d15eba2c94dd5fbb6cd16ca7ff8a976",
+          "bytes": 1846
+        },
+        {
+          "path": "engine/getittaxed/percentages.py",
+          "sha256": "017c1eda35679128413c3177fddd3c3700bb505bc80035be816b586dc2a44b76",
+          "bytes": 5926
+        },
+        {
+          "path": "engine/getittaxed/planning.py",
+          "sha256": "8ca8a4f2f07e79e58af1bd83d5f72d10838ba796417a0aae1dffbb1cf507a9a7",
+          "bytes": 71268
+        },
+        {
+          "path": "engine/getittaxed/planning_context.py",
+          "sha256": "4adf4a587cf511a58ea83655bf680102281ecf1d02f3c8e34a1ee4a02ae3e81d",
+          "bytes": 13176
+        },
+        {
+          "path": "engine/getittaxed/planning_recovery.py",
+          "sha256": "40541bb90ad376f1971b4cd49a79c3d35150e7b7ac44bcc4f95cecb048e15cc9",
+          "bytes": 6132
+        },
+        {
+          "path": "engine/getittaxed/planning_schemas.py",
+          "sha256": "e15ebc6014dababf42dd75d469a8aa3d15529cd36d1160d2e8f6ce4fe3af3fd7",
+          "bytes": 6328
+        },
+        {
+          "path": "engine/getittaxed/planning_selection.py",
+          "sha256": "1590844e925fb00337b2a1760dee4ea78f4aada869513e2ef8f95b39d1f3b44f",
+          "bytes": 6653
+        },
+        {
+          "path": "engine/getittaxed/platform_support.py",
+          "sha256": "cecca0e453926a96ec2db0bb363881e8c15984fc86fbdae7319cd79298347a4f",
+          "bytes": 8949
+        },
+        {
+          "path": "engine/getittaxed/prompt_encoding.py",
+          "sha256": "2db1578f2f6db62c8436d77991cd0d8e0084140273177abd863fddc577d81de5",
+          "bytes": 3518
+        },
+        {
+          "path": "engine/getittaxed/providers.py",
+          "sha256": "538d807c8ac4e1ab33eecb7cb4e64eb09f31bf368bc8a5e1d7b85ab433e3cfd3",
+          "bytes": 28228
+        },
+        {
+          "path": "engine/getittaxed/publication.py",
+          "sha256": "7a0b87bb6040b3d2d6c9d5bad051cff54788b644813d0664e1496bd504dabef2",
+          "bytes": 22785
+        },
+        {
+          "path": "engine/getittaxed/relation_schema.py",
+          "sha256": "9932ad06be6b924035837a7c0225c32451a2d18f6d382c11db14a8d382dd94b7",
+          "bytes": 29331
+        },
+        {
+          "path": "engine/getittaxed/relation_stages.py",
+          "sha256": "3f0b4e7278988838a82650679bb1d6c8d308f4c3c275788ab780b439d0b83c0a",
+          "bytes": 9681
+        },
+        {
+          "path": "engine/getittaxed/relations.py",
+          "sha256": "3b90a71b07c10bae401dfb695589ac1387a5bfd89ecb2132a24aa7757a37a071",
+          "bytes": 26588
+        },
+        {
+          "path": "engine/getittaxed/release-public-key.txt",
+          "sha256": "131de3fd4a1620244baecaa81d3137504c52f1a37eabfef4bb90f97ab1b99467",
+          "bytes": 45
+        },
+        {
+          "path": "engine/getittaxed/repair_context.py",
+          "sha256": "8fcac50e44921cdd98bbe1da8438b684095a46c9d0dd0ec961927aa88b21a22b",
+          "bytes": 9367
+        },
+        {
+          "path": "engine/getittaxed/requirements.py",
+          "sha256": "89ffeed426d3f76e40aad2b4761b33df8636771375309db2786427352cbcac20",
+          "bytes": 23021
+        },
+        {
+          "path": "engine/getittaxed/runtime_archives.py",
+          "sha256": "54b79c295b646ca5e69b9d33226cb0f85ab5ee126319c73a03eaa8caeef44cf7",
+          "bytes": 11248
+        },
+        {
+          "path": "engine/getittaxed/runtime_configuration.py",
+          "sha256": "1252561bac416158e86ce6fc4135dc00a73daaccb141bb8354fda82056b43823",
+          "bytes": 3951
+        },
+        {
+          "path": "engine/getittaxed/runtime_macho.py",
+          "sha256": "435d6a700759ae7f260d59312ca8046d09f2a4e1a2bf77fdbd89cc50f85e33f1",
+          "bytes": 6645
+        },
+        {
+          "path": "engine/getittaxed/scheduler.py",
+          "sha256": "5a3d88c70464cbe6986b1040f62fda46313709c7298410861d67d5019d9b84d3",
+          "bytes": 14841
+        },
+        {
+          "path": "engine/getittaxed/service.py",
+          "sha256": "3532cbbefd2ab18bfcefbdf85a247495decfaa838ef0b7b1101e08074c7c9e1e",
+          "bytes": 97239
+        },
+        {
+          "path": "engine/getittaxed/shared_budget.py",
+          "sha256": "31aade6a8f6e1fa7911596deb74140ccad81ce9295afded9e94056bfd28767b0",
+          "bytes": 4184
+        },
+        {
+          "path": "engine/getittaxed/source_binary.py",
+          "sha256": "9ec4822dffd03aa393f64e42f4f0e6ad5d68496e7f62911510829d1f7f34d92c",
+          "bytes": 8653
+        },
+        {
+          "path": "engine/getittaxed/source_context.py",
+          "sha256": "478f00d242d502c79fb892306b0ae273798faad74f874dc445e42c4b67bd1e16",
+          "bytes": 12596
+        },
+        {
+          "path": "engine/getittaxed/source_grid.py",
+          "sha256": "57e5ee9c2478223d1c217d3d37f0a1b0112923c133230b40c39639a18c22a877",
+          "bytes": 12192
+        },
+        {
+          "path": "engine/getittaxed/source_interchange.py",
+          "sha256": "a807521ebfa0a1d1274184cd0acfaa2f4c7237f5c6d9fa72182c7bb6d480e514",
+          "bytes": 9436
+        },
+        {
+          "path": "engine/getittaxed/source_json.py",
+          "sha256": "9178f029065889a80874c871af09462d82bd18c07ba743fd0bfc3388c723dda5",
+          "bytes": 1671
+        },
+        {
+          "path": "engine/getittaxed/source_population_compatibility.py",
+          "sha256": "9379c74f164a7af7e7e8d3ba61a7abc574b171783b6596699783fee253403540",
+          "bytes": 2624
+        },
+        {
+          "path": "engine/getittaxed/source_scope.py",
+          "sha256": "2bb112ac3dfc352ed81e3866037d43584c3983c6538743ce93187983a7a8a00a",
+          "bytes": 7322
+        },
+        {
+          "path": "engine/getittaxed/source_store.py",
+          "sha256": "972af71c8ee5965ea74f52e0f96d4787f87865f23c9cb822d159f7e049a70935",
+          "bytes": 17212
+        },
+        {
+          "path": "engine/getittaxed/sources.py",
+          "sha256": "1450939a7cd82f0814b846a90481b35ff792edcd37ba4759221ceea479708e6a",
+          "bytes": 33118
+        },
+        {
+          "path": "engine/getittaxed/template_references.py",
+          "sha256": "1a71256dd46d09df5c0c7da12e62e5d497817d6db3abf154805be7556da41a9e",
+          "bytes": 7767
+        },
+        {
+          "path": "engine/getittaxed/token_counting.py",
+          "sha256": "98d80b2275b1d1d6b26a7ebac919b6dc17a6add4cdd0390b88e4f732dd752c38",
+          "bytes": 7194
+        },
+        {
+          "path": "engine/getittaxed/updates.py",
+          "sha256": "da5c08e555dbebd92cb26788c255f48bde7fafe4d12975bafc03a4b238469ca0",
+          "bytes": 37217
+        },
+        {
+          "path": "engine/getittaxed/workbook_instructions.py",
+          "sha256": "a991def9fdc5fb933413970edb91e11da76c654abd5961d3c46dc0f8f59de003",
+          "bytes": 3602
+        },
+        {
+          "path": "engine/getittaxed/workbook_notes.py",
+          "sha256": "c4c097309d6430612ec079f73aa6428a8cd0f9360d8168bd6442b5578ca711ae",
+          "bytes": 12598
+        },
+        {
+          "path": "engine/getittaxed/workbook_references.py",
+          "sha256": "c57a75d796b91372c73dc790b9b60771afb1869aa148c8e058bf2334fdd66d50",
+          "bytes": 9064
+        },
+        {
+          "path": "engine/getittaxed/workbooks.py",
+          "sha256": "955b627926131a2bdd963d6561b63964fa05a06b031f7716cee70f19724c8695",
+          "bytes": 42212
+        },
+        {
+          "path": "engine/getittaxed/workers.py",
+          "sha256": "6f9f63d527dad89c8ccf99879e2595cbd09249ed0171a46c8eaaf5336a0bb6f0",
+          "bytes": 22050
+        },
+        {
+          "path": "engine/requirements.txt",
+          "sha256": "0eef40d35a625b8c8d88a3e5c36806a4745f1d3ece8fac362f70296150bf31d3",
+          "bytes": 206
+        },
+        {
+          "path": "scripts/benchmark_financial_execution.py",
+          "sha256": "e0ed87ab9686c23e08d638f98028cf03c348990b7ea982c2588925ed9b8ef619",
+          "bytes": 21586
+        },
+        {
+          "path": "scripts/benchmark_unique_workbooks.py",
+          "sha256": "aee66dd657e31440b855c5e79d6d5b8cba43d8b462524e4566f11d41b8b582c2",
+          "bytes": 20509
+        }
+      ],
+      "manifest_sha256": "8a5035b2ccc05eea9c82c98939859efbce81d17a61b1b987073a748d11568c20"
+    }
+  },
+  "observer_source": {
+    "commit": "8439caffa738e2011e3732806efa8566e935c23b",
+    "path": "scripts/scale-diagnostic/benchmark_scale_diagnostic.py",
+    "sha256": "cdae58ec5048cab8994ead94e6fda53ff9ac2e23839bf673bf4293c789cc04dc",
+    "matches_committed_source": true,
+    "before_after_unchanged": true
+  },
+  "host": {
+    "system": "Linux",
+    "release": "7.0.0-1020-azure",
+    "machine": "x86_64",
+    "python": "3.12.16",
+    "logical_cpus": 4
+  },
+  "dependencies": [
+    {
+      "name": "anyio",
+      "version": "4.16.0"
+    },
+    {
+      "name": "certifi",
+      "version": "2026.11.20"
+    },
+    {
+      "name": "cffi",
+      "version": "2.1.1"
+    },
+    {
+      "name": "cryptography",
+      "version": "46.0.3"
+    },
+    {
+      "name": "duckdb",
+      "version": "1.4.3"
+    },
+    {
+      "name": "et_xmlfile",
+      "version": "2.0.0"
+    },
+    {
+      "name": "h11",
+      "version": "0.16.0"
+    },
+    {
+      "name": "httpcore",
+      "version": "1.0.9"
+    },
+    {
+      "name": "httpx",
+      "version": "0.28.1"
+    },
+    {
+      "name": "idna",
+      "version": "3.21"
+    },
+    {
+      "name": "jeepney",
+      "version": "0.9.0"
+    },
+    {
+      "name": "lxml",
+      "version": "6.0.2"
+    },
+    {
+      "name": "openpyxl",
+      "version": "3.1.5"
+    },
+    {
+      "name": "pip",
+      "version": "26.3"
+    },
+    {
+      "name": "pycparser",
+      "version": "3.12"
+    },
+    {
+      "name": "pypdf",
+      "version": "6.1.1"
+    },
+    {
+      "name": "SecretStorage",
+      "version": "3.5.0"
+    },
+    {
+      "name": "typing_extensions",
+      "version": "4.16.0"
+    },
+    {
+      "name": "xlrd",
+      "version": "2.0.2"
+    },
+    {
+      "name": "zstandard",
+      "version": "0.26.0"
+    }
+  ],
+  "execution_settings": {
+    "max_workers": 1,
+    "repair_limit": 0,
+    "network_mode": "offline",
+    "task_timeout_seconds": 1200,
+    "run_timeout_seconds": 1800
+  },
+  "workload": {
+    "physical_xlsx_files": 100000,
+    "distinct_semantic_contents": 100000,
+    "rows_per_file": 2,
+    "detail_records": 200000,
+    "aggregate_tasks": 2,
+    "dependent_formula_tasks": 1
+  },
+  "financial_values": {
+    "B2": {
+      "expected": "200000",
+      "saved": "200000"
+    },
+    "B3": {
+      "expected": "200001000",
+      "saved": "200001000"
+    },
+    "B4": {
+      "expected": "1000.005",
+      "saved": "1000.005"
+    }
+  },
+  "source_accounting": {
+    "raw_detail_records": 200000,
+    "indexed_detail_records": 200000,
+    "raw_decimal_sum": "200001000.00",
+    "indexed_decimal_sum": "200001000.00",
+    "expected_decimal_sum": "200001000",
+    "distinct_source_hashes": 100000,
+    "catalog_verification_seconds": 46.87965,
+    "independent_accounting_seconds": 62.735942
+  },
+  "aggregate_populations": {
+    "B2": {
+      "source_workbooks": 100000,
+      "selected_records": 200000,
+      "every_physical_row_selected_once": true,
+      "excluded_records": 0
+    },
+    "B3": {
+      "source_workbooks": 100000,
+      "selected_records": 200000,
+      "every_physical_row_selected_once": true,
+      "excluded_records": 0
+    }
+  },
+  "outcome": {
+    "application_status": "verified",
+    "verified_tasks": 3,
+    "published_reports": 1,
+    "model_requests": 0,
+    "benchmark_passed": true,
+    "wrapper_passed": true,
+    "original_independent_verification_ran": true,
+    "report_sha256": "c80b1d194800efad25a478711ae1bc7258988231228a9a7a7bec9bfe3a830b69",
+    "accountability_sha256": "0dd9ce6f0342e5523d1eaa49f1518c441a78e11a624702f9bdf2aebc47d31538",
+    "source_inventory_sha256": "e004b6b812ea442ec2228d8956a64044cc11dcfd0f930062aa40965979feb02a"
+  },
+  "elapsed_seconds": {
+    "generation": 17.191972,
+    "application": 796.761096,
+    "independent_verification": 113.13136,
+    "target_total": 927.174267,
+    "supervisor_including_1000_file_pilot": 942.0468676200001
+  },
+  "inclusive_target_stages": {
+    "inventory_integrity": {
+      "completed_calls": 4,
+      "inclusive_seconds": 14.939152873999944,
+      "max_seconds": 3.7680298270000208,
+      "raised_calls": 0
+    },
+    "independent_benchmark_verification": {
+      "completed_calls": 1,
+      "inclusive_seconds": 113.13108472500005,
+      "max_seconds": 113.13108472500005,
+      "raised_calls": 0
+    },
+    "complete_benchmark_case": {
+      "completed_calls": 1,
+      "inclusive_seconds": 930.611439897,
+      "max_seconds": 930.611439897,
+      "raised_calls": 0
+    },
+    "source_index": {
+      "completed_calls": 1,
+      "inclusive_seconds": 303.41868824,
+      "max_seconds": 303.41868824,
+      "raised_calls": 0
+    },
+    "catalog_verification": {
+      "completed_calls": 1,
+      "inclusive_seconds": 46.254375401000004,
+      "max_seconds": 46.254375401000004,
+      "raised_calls": 0
+    },
+    "structural_plan_check": {
+      "completed_calls": 2,
+      "inclusive_seconds": 13.312950864000015,
+      "max_seconds": 6.658739131000004,
+      "raised_calls": 0
+    },
+    "scope_discovery": {
+      "completed_calls": 1,
+      "inclusive_seconds": 14.403641993999997,
+      "max_seconds": 14.403641993999997,
+      "raised_calls": 0
+    },
+    "final_accountability": {
+      "completed_calls": 4,
+      "inclusive_seconds": 36.50937621200012,
+      "max_seconds": 13.582041231000062,
+      "raised_calls": 0
+    },
+    "saved_workbook_publication": {
+      "completed_calls": 1,
+      "inclusive_seconds": 0.015362105000008341,
+      "max_seconds": 0.015362105000008341,
+      "raised_calls": 0
+    },
+    "relation_selection": {
+      "completed_calls": 4,
+      "inclusive_seconds": 287.1193645389999,
+      "max_seconds": 95.46699339299994,
+      "raised_calls": 0
+    },
+    "financial_execution": {
+      "completed_calls": 3,
+      "inclusive_seconds": 100.50852629799999,
+      "max_seconds": 51.42608904999997,
+      "raised_calls": 0
+    },
+    "financial_verification": {
+      "completed_calls": 3,
+      "inclusive_seconds": 195.5173830939999,
+      "max_seconds": 99.68712541699995,
+      "raised_calls": 0
+    }
+  },
+  "memory_observation": {
+    "method": "Approximately one-second samples of the child process tree from Linux /proc; recorded cgroup counters have a broader scope.",
+    "samples": 933,
+    "sample_intervals_seconds": {
+      "min": 1.0054903449999983,
+      "mean": 1.009692726467811,
+      "max": 1.5634658870000067
+    },
+    "peak_process_tree_rss_bytes": 5586538496,
+    "minimum_visible_mem_available_bytes": 9902505984,
+    "cgroup_before": {
+      "available": true,
+      "scope": "The observed cgroup can include processes outside this benchmark",
+      "memory.current": 619577344,
+      "memory.peak": 751517696,
+      "memory.max": "max",
+      "memory.events": {
+        "low": 0,
+        "high": 0,
+        "max": 0,
+        "oom": 0,
+        "oom_kill": 0,
+        "oom_group_kill": 0,
+        "sock_throttled": 0
+      },
+      "memory.events.local": {
+        "low": 0,
+        "high": 0,
+        "max": 0,
+        "oom": 0,
+        "oom_kill": 0,
+        "oom_group_kill": 0,
+        "sock_throttled": 0
+      }
+    },
+    "cgroup_after": {
+      "available": true,
+      "scope": "The observed cgroup can include processes outside this benchmark",
+      "memory.current": 3112574976,
+      "memory.peak": 8236916736,
+      "memory.max": "max",
+      "memory.events": {
+        "low": 0,
+        "high": 0,
+        "max": 0,
+        "oom": 0,
+        "oom_kill": 0,
+        "oom_group_kill": 0,
+        "sock_throttled": 0
+      },
+      "memory.events.local": {
+        "low": 0,
+        "high": 0,
+        "max": 0,
+        "oom": 0,
+        "oom_kill": 0,
+        "oom_group_kill": 0,
+        "sock_throttled": 0
+      }
+    },
+    "cgroup_event_deltas": {
+      "memory.events": {
+        "low": 0,
+        "high": 0,
+        "max": 0,
+        "oom": 0,
+        "oom_kill": 0,
+        "oom_group_kill": 0,
+        "sock_throttled": 0
+      },
+      "memory.events.local": {
+        "low": 0,
+        "high": 0,
+        "max": 0,
+        "oom": 0,
+        "oom_kill": 0,
+        "oom_group_kill": 0,
+        "sock_throttled": 0
+      }
+    },
+    "sampled_peak_overlaps_final_accountability": true,
+    "unreadable_proc_entry_total": 0,
+    "maximum_observed_process_count": 4
+  },
+  "workspace_footprint": {
+    "files": 200418,
+    "logical_bytes": 1498128702,
+    "allocated_bytes": 2027315200
+  },
+  "preflight": {
+    "pilot_files": 1000,
+    "requested_files": 100000,
+    "rows_per_file": 2,
+    "pilot_passed": true,
+    "pilot_application_seconds": 8.619771,
+    "pilot_workspace_footprint": {
+      "files": 2031,
+      "logical_bytes": 15204752,
+      "allocated_bytes": 20574208
+    },
+    "estimated_full_workload_bytes": 2571776000,
+    "storage_safety_multiplier": 1.25,
+    "reserved_free_bytes": 2147483648,
+    "observed_free_bytes": 90808918016,
+    "storage_estimate_fits": true,
+    "estimate_scope": "A complete synthetic application pilot, including sources, snapshots, row stores, task receipts and saved reports. Linear storage projection is not a memory/performance guarantee or acceptance of the requested full workload."
+  },
+  "independent_receipt_review": {
+    "all_73_source_manifest_entries_matched_exact_git_objects": true,
+    "exact_tracked_source_path_coverage": true,
+    "source_manifest_hash_recomputed": true,
+    "engine_aggregate_hash_recomputed": true,
+    "observer_committed_hash_recomputed": true,
+    "benchmark_receipt_hash_verified": true,
+    "closed_form_financial_values_recomputed": true,
+    "memory_samples_reconciled": 933,
+    "matched_timing_start_end_pairs": 52,
+    "stage_aggregate_groups_reconciled": 24,
+    "invalid_or_incomplete_stage_calls": 0,
+    "reviewer_reran_scale_workload": false,
+    "retained_ci_observer_tests": {
+      "passed": 8,
+      "seconds": 10.438
+    }
+  },
+  "retained_receipt_sha256": {
+    "diagnostic-receipt.json": "26f54637d36eecc63c751d79d60d5629873fd8ec6d09a9a3f94426f5301aff4c",
+    "benchmark-result.json": "44e9a3415f57a3e013edf037f92681a830bf217118467babbaa8dac2558accdb",
+    "source-before.json": "a65788f8ee03fa5d5fc4d9802101f641a3000346fc589a2ada17624ac680b126",
+    "source-after.json": "a65788f8ee03fa5d5fc4d9802101f641a3000346fc589a2ada17624ac680b126",
+    "memory-samples.jsonl": "05e3aa5f98fc56eeed126c0d3115d26b7b97c1d0da7fc6d76424972356e21db8"
+  },
+  "measurement_limits": [
+    "This exact result belongs to pinned historical commit 28c7a50b2e544f67f2f6c8f811f1b1609768e8f5 and source index v14. It does not validate the current v18 source-header contract.",
+    "The workload uses an independently authored synthetic plan and makes zero model requests; it does not establish live AI interpretation or actual-client financial acceptance.",
+    "This is 100,000 unique source workbooks with 200,000 known detail records and three financial tasks, not one million complete financial files or a large dependency graph.",
+    "One Linux x86_64 runner with one worker was observed; results do not establish Windows, universal hardware, GPU or future-template performance.",
+    "Raw source accounting explicitly covers the generated detail rows; it does not claim that heading rows are financial records.",
+    "Timing wrappers introduce observation overhead; nested/concurrent inclusive stage durations overlap and must not be added as wall time.",
+    "The target total excludes the separate 1,000-file storage pilot and some supervisor setup/teardown. Storage projection is not a memory guarantee.",
+    "RSS sums may count shared pages more than once, and sampling can miss shorter peaks. MemAvailable is the visible host view.",
+    "Cgroup counters can include other processes; cumulative memory.peak can predate the run. Zero observed OOM counters do not establish an arbitrary future workload capacity.",
+    "The retained artifact contains receipts, logs, manifests and telemetry, not all generated workbooks or the saved report bytes. Independent local review checked the source-bound CI evidence; it did not rerun original-file reconciliation."
+  ]
+}

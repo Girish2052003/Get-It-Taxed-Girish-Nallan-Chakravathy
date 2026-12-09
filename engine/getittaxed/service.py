@@ -63,12 +63,72 @@ def _atomic_output_text(path, encoding="utf-8"):
         os.replace(staging, path)
 
 
+def _withheld_notice_process(record, result):
+    """Refresh history labels without reading rejected inputs or following reports.
+
+    Output folders may be network shares. All path checks and writes stay in a
+    bounded child, including notices for an invocation that cannot start.
+    """
+    try:
+        output = Path(record["output_dir"])
+        if not output.is_absolute():
+            raise PlanError("The retained output folder is not an absolute path.")
+        identity = _output_identity(output)
+        paths = [record.get(key) for key in ("source_path", "template_path", "snapshot_path", "snapshot_source_path", "run_dir")]
+        paths.append(record.get("source_capture", {}).get("path"))
+        for value in filter(None, paths):
+            path = Path(value)
+            if not path.is_absolute():
+                raise PlanError("A retained protected input path is invalid.")
+            if output.is_relative_to(path) or output.is_relative_to(path.resolve()):
+                raise PlanError("The retained output folder overlaps protected audit inputs.")
+
+        def recheck():
+            if _output_identity(output) != identity:
+                raise PlanError("The output folder changed while its history notice was being written.")
+
+        status = "rechecking" if record["status"] == "queued" else record["status"]
+        notice = {"run_id": record["run_id"], "status": status, "current_reports": [],
+                  "historical_reports": record["historical_reports"]}
+        recheck()
+        with _atomic_output_text(output / "Report status.json") as handle:
+            json.dump(notice, handle, indent=2, ensure_ascii=False)
+            handle.write("\n")
+            recheck()
+        esc = html.escape
+        items = "".join(f'<li>{esc(Path(item["path"]).name)} — {esc(item["reason"])}</li>'
+                        for item in record["historical_reports"])
+        page = ('<!doctype html><html lang="en"><meta charset="utf-8">'
+                '<meta name="viewport" content="width=device-width"><title>Get It Taxed report status</title>'
+                '<style>body{font:16px system-ui;max-width:1000px;margin:48px auto;padding:24px}</style>'
+                f'<h1>Get It Taxed</h1><h2>{esc(status.upper())}</h2>'
+                '<p>No earlier report is currently accepted by this invocation.</p>'
+                '<h2>Historical reports</h2><p>These files are retained for history and are not current accepted outputs. '
+                'Their original contents and verification labels describe the earlier publication.</p>'
+                f'<ul>{items}</ul><p>{esc(record.get("progress", {}).get("message", ""))}</p>'
+                '<p><a href="Report status.json">Current and historical report status</a> · '
+                '<a href="run-manifest.json">Previous publication manifest</a></p>'
+                f'<p>Run {esc(record["run_id"])}</p></html>')
+        recheck()
+        with _atomic_output_text(output / "Audit Summary.html") as handle:
+            handle.write(page)
+            recheck()
+        result.send({"ok": True})
+    except Exception as exc:
+        result.send({"ok": False, "reason": str(exc)})
+    finally:
+        result.close()
+
+
 def _read_input_commitment(path):
     if path.is_symlink():
         raise PlanError("The retained audit has an invalid input integrity commitment.")
     if not path.exists():
         return {}
-    commitment = json.loads(path.read_text(encoding="utf-8"))
+    try:
+        commitment = json.loads(path.read_text(encoding="utf-8"))
+    except (ValueError, UnicodeError) as exc:
+        raise PlanError("The retained audit has an unreadable input integrity commitment.") from exc
     if not isinstance(commitment, dict) or any(
         not re.fullmatch(r"[a-f0-9]{64}", str(commitment.get(key)))
         for key in ("template_sha256", "inventory_file_sha256")
@@ -83,7 +143,13 @@ def _read_committed_inventory(path, expected_digest):
     retained = path.read_bytes()
     if hashlib.sha256(retained).hexdigest() != expected_digest:
         raise PlanError("The retained source inventory failed the run's input integrity commitment.")
-    return json.loads(retained)
+    try:
+        inventory = json.loads(retained)
+    except (ValueError, UnicodeError) as exc:
+        raise PlanError("The retained source inventory is not readable JSON.") from exc
+    if not isinstance(inventory, dict):
+        raise PlanError("The retained source inventory is not a catalog object.")
+    return inventory
 
 
 def _read_run_record(path, *, seconds=1.0):
@@ -235,7 +301,7 @@ def discover_scopes(plan, inventory, issues=None, *, context=None):
             query = {"table_id": item["table"]["id"], "scope_fields": item["scope_fields"],
                      "date_format": item.get("date_format", operation.get("date_format")),
                      "scope_values": item.get("scope_values", {})}
-            for name in ("fields", "context_fields", "detail_key"):
+            for name in ("fields", "context_fields", "detail_key", "header"):
                 if name in item:
                     query[name] = item[name]
             ident = fingerprint(query)
@@ -256,8 +322,8 @@ def discover_scopes(plan, inventory, issues=None, *, context=None):
         table = tables[operation["table_id"]]
         mapping = operation.get("fields") or {field: field for field in table["columns"]}
         try:
-            _, body, _, _ = _source_population(table, mapping, operation.get("detail_key"),
-                                               operation.get("context_fields"))
+            _, body, _, _, _ = _source_population(table, mapping, operation.get("detail_key"),
+                                                  operation.get("context_fields"), header=operation.get("header"))
         except (ValueError, KeyError) as exc:
             identity = ("population", fingerprint(operation))
             if identity not in reported:
@@ -342,10 +408,19 @@ def discover_scopes(plan, inventory, issues=None, *, context=None):
                     if not field or operation.get("table_id") not in tables:
                         continue
                     for record in scope_records(operation, current):
-                        values = record["values"]
-                        if allowed and _identity(scoped_value(record, operation, "company") or "") not in allowed:
+                        company_value = scoped_value(record, operation, "company")
+                        company_field = fields.get("company")
+                        company_unknown = (company_value is None
+                            or isinstance(company_value, str) and not company_value.strip()
+                            or company_field in record["evidence"].get("unavailable_fields", {}))
+                        # A known different company establishes exclusion. A
+                        # missing/unavailable identity must reach the period
+                        # and scope checks before it can be left undiscovered.
+                        if allowed and not company_unknown and _identity(company_value) not in allowed:
                             continue
                         if not applicable(record, operation, current):
+                            continue
+                        if allowed and company_unknown:
                             continue
                         if scoped_value(record, operation, "branch") not in (None, ""):
                             raw = str(scoped_value(record, operation, "branch")).strip()
@@ -579,6 +654,27 @@ def final_accountability(plan, template, outcome, *, provisional_task=None):
         if key not in seen:
             entries.append({"sheet": key[0], "cell": key[1], "kind": "output", "status": "verified", "task_id": task_id,
                             "reason": "Dynamically generated table output", "evidence_ref": "tasks.results."+task_id+".evidence"})
+    inventory_issues = [*plan.get("issues", []), *plan.get("requirement_manifest", {}).get("issues", [])]
+    if provisional_task is None and any(issue.get("category") in {
+            "inventory_page_unresolved", "requirement_inventory_incomplete"} for issue in inventory_issues):
+        # A failed discovery pass can hide a global company, period or selection
+        # rule. Keep internally checked candidates, but they cannot authorize
+        # any intended financial output until discovery is complete. This is a
+        # publication hold, not a failed task or another semantic repair.
+        reason = ("Requirement discovery is incomplete; unreviewed template instructions may control the entire audit. "
+                  "Retained calculations are provisional and cannot be accepted as intended financial outputs.")
+        issues.append({"category": "inventory_publication_blocked", "reason": reason,
+                       "publication_only": True})
+        for entry in entries:
+            if entry["status"] in {"verified", "no_matching_records"}:
+                entry.update(status="unresolved", candidate_status="provisional", reason=reason)
+        withheld = []
+        for write in writes:
+            original = originals.get((write["sheet"], write["cell"]), {})
+            withheld.append({"sheet": write["sheet"], "cell": write["cell"],
+                             "kind": "formula" if original.get("formula") else "value",
+                             "value": original.get("formula") or None})
+        writes = withheld
     summary = {"accounted_cells": len(entries), "verified_cells": sum(c["status"] == "verified" for c in entries),
                "unresolved_cells": sum(c["status"] == "unresolved" for c in entries),
                "preserved_cells": sum(c["status"] in {"preserved", "intentionally_blank"} for c in entries),
@@ -724,7 +820,17 @@ class Application:
             thread = threading.Thread(target=self._supervise, args=(run_id, cancel), daemon=True, name="audit-supervisor")
             self.active[run_id] = (cancel, thread)
             self.supervisors.add(thread)
-            thread.start()
+            try:
+                thread.start()
+            except Exception:
+                # A failed start must not leave an owner that no thread can
+                # release. Never remove a different or already started owner.
+                if thread.ident is None:
+                    owner = self.active.get(run_id)
+                    if owner is not None and owner[1] is thread:
+                        self.active.pop(run_id, None)
+                    self.supervisors.discard(thread)
+                raise
 
     def _supervise(self, run_id, cancel):
         """A failed final checkpoint must never strand a dead invocation owner."""
@@ -749,7 +855,7 @@ class Application:
                 self.supervisors.discard(current)
 
     def _supervise_invocation(self, run_id, cancel):
-        record = self.record(run_id)
+        record = self._hold_previous_reports(run_id)
         elapsed = float(record.get("elapsed_seconds", 0))
         remaining = max(0, float(record["settings"]["run_timeout_seconds"]) - elapsed)
         started = time.monotonic()
@@ -852,6 +958,8 @@ class Application:
                                    issues=[*previous.get("issues", []), {"category": "timeout" if reason == "deadline" else reason, "reason": message}],
                                    progress={"message": message})
                 self._update(run_id, **changes)
+                if reason:
+                    self._refresh_withheld_report_notice(run_id)
                 with self.lock:
                     self.active.pop(run_id, None)
                 # Failure observations are optional, bounded and based on the
@@ -880,14 +988,93 @@ class Application:
             raise ValueError(self.supervisor_failures[run_id])
         if self.local_models.is_busy:
             raise ValueError("Wait for local model provisioning to finish before resuming an audit.")
+        with self.lock:
+            if self.active or self.reconfiguring:
+                raise ValueError("An audit is already active. Its branches and tasks execute concurrently; finish it before starting another run.")
         record = self.record(run_id)
-        self._require_retained_population_compatible(run_id, record)
-        if record.get("configuration_update_pending"):
-            raise ValueError("An interrupted model switch must be resolved by reapplying the desired model settings before resuming.")
-        if record["status"] == "verified":
-            return {"run_id": run_id, "message": "This run is already verified; no repairs are needed."}
-        self._launch(run_id)
+        had_previous_reports = bool(record.get("reports") or record.get("historical_reports"))
+        if had_previous_reports:
+            record = self._hold_previous_reports(run_id, refresh=False)
+        launching = False
+        try:
+            self._require_retained_population_compatible(run_id, record)
+            if record.get("configuration_update_pending"):
+                raise ValueError("An interrupted model switch must be resolved by reapplying the desired model settings before resuming.")
+            if had_previous_reports:
+                self._refresh_withheld_report_notice(run_id)
+            # Explicit resume rechecks even a formerly completed run. The
+            # scheduler admits saved receipts without executing or charging
+            # them again. A launch failure must retain the withdrawal too.
+            launching = True
+            self._launch(run_id)
+        except Exception as exc:
+            if had_previous_reports:
+                category = "processing_failure" if launching else getattr(
+                    exc, "category", "retained_input_unavailable" if isinstance(exc, OSError) else "retained_input_invalid")
+                self._update(run_id, status="waiting",
+                             issues=[*record.get("issues", []), {"category": category, "reason": str(exc)}],
+                             progress={"message": str(exc)})
+                self._refresh_withheld_report_notice(run_id)
+                try:
+                    self.emit({"event": "run.completed", "run_id": run_id, "data": self.record(run_id)})
+                except Exception:
+                    pass
+            raise
         return {"run_id": run_id}
+
+    def _hold_previous_reports(self, run_id, *, refresh=True):
+        """Keep old files as history until the current invocation readmits them."""
+        record = self.record(run_id)
+        if not record.get("reports"):
+            return self._refresh_withheld_report_notice(run_id) if refresh else record
+        historical = {item["path"]: item for item in record.get("historical_reports", [])}
+        for path in record["reports"]:
+            historical[path] = {"path": path, "previous_status": record["status"],
+                "current_acceptance": "withheld",
+                "reason": "This file belongs to an earlier publication. It is not a current accepted output unless the current checks readmit it."}
+        record = self._update(run_id, status="queued", reports=[], historical_reports=list(historical.values()),
+                            summary={}, completed_branches=[],
+                            progress={"message": "Rechecking retained evidence. Earlier report files remain historical until current verification completes."})
+        return self._refresh_withheld_report_notice(run_id) if refresh else record
+
+    def _refresh_withheld_report_notice(self, run_id):
+        record = self.record(run_id)
+        if record.get("reports") or not record.get("historical_reports"):
+            return record
+        payload = {key: record[key] for key in ("run_id", "status", "output_dir", "historical_reports",
+                   "source_path", "template_path", "snapshot_path", "progress")}
+        payload.update({key: record[key] for key in ("snapshot_source_path", "source_capture") if key in record})
+        payload["run_dir"] = str(self._run_path(run_id))
+        context = mp.get_context("spawn")
+        received, sent = context.Pipe(duplex=False)
+        process = context.Process(target=_withheld_notice_process, args=(payload, sent), name="report-history-notice")
+        outcome = {"ok": False, "reason": "The output status notice did not finish within five seconds."}
+        try:
+            process.start()
+            sent.close()
+            if received.poll(5):
+                outcome = received.recv()
+        except Exception as exc:
+            outcome = {"ok": False, "reason": str(exc)}
+        finally:
+            if process.pid is not None:
+                process.join(.1)
+                if process.is_alive():
+                    process.terminate()
+                    process.join(.2)
+                if process.is_alive():
+                    process.kill()
+                    process.join(.2)
+                if not process.is_alive():
+                    process.close()
+            received.close()
+            sent.close()
+        issues = [item for item in record.get("issues", []) if item.get("category") != "report_status_unavailable"]
+        if not outcome.get("ok"):
+            issues.append({"category": "report_status_unavailable", "reason":
+                "Earlier reports are withheld. The output folder's previous status page could not be refreshed: "
+                + outcome.get("reason", "The notice writer stopped unexpectedly.")})
+        return self._update(run_id, issues=issues) if issues != record.get("issues", []) else record
 
     def _require_retained_population_compatible(self, run_id, record):
         # A capture interrupted before commitment is recaptured by the worker.
@@ -992,7 +1179,7 @@ class Application:
                 self.reconfiguring = None
 
     def _run(self, run_id, cancel):
-        directory, record = self._run_path(run_id), self.record(run_id)
+        directory, record = self._run_path(run_id), self._hold_previous_reports(run_id)
         settings, output = record["settings"], Path(record["output_dir"])
         privacy = _network_policy(settings, self.store.get())
         try:
@@ -1268,8 +1455,11 @@ class Application:
                     status = "partial" if issues or not clean else "verified"
                 formatting = [{"sheet": sh["name"], "range": value, "status": "preserved", "reason": "Original row/column formatting preserved by package patching."} for sh in template["sheets"] for value in sh.get("formatted_ranges", [])]
                 recheck_output()
+                publication_hold = next((issue for issue in issues if issue.get("category") == "inventory_publication_blocked"), None)
                 atomic_json(output / (name + "-accountability.json"), {"status": status, "scope": scope, "cells": entries, "formatting_ranges": formatting,
-                           "issues": issues, "summary": summary, "tasks": outcome, "structure": structure})
+                           "issues": issues, "summary": summary, "tasks": outcome, "structure": structure,
+                           **({"publication": {"status": "blocked_incomplete_inventory", "candidate_receipt_status": "provisional",
+                                                "reason": publication_hold["reason"]}} if publication_hold else {})})
                 self._write_evidence_index(output / evidence_file, name + "-accountability.json", plan, outcome, entries, inventory)
                 return {"report": str(report_path), "scope": scope, "summary": summary, "issues": issues, "index": index,
                         "status": status, "attempts": outcome["attempts"], "structure": structure}
@@ -1304,8 +1494,10 @@ class Application:
                 all_issues.append({"category": "no_audit_outputs", "reason": "No required audit outputs were defensibly identified."})
             waiting = any(branch["status"] == "waiting" for branch in branch_summaries)
             status = "cancelled" if cancel.is_set() else "waiting" if waiting else "partial" if all_issues or summary["unresolved_cells"] else "verified"
+            historical = [item for item in record.get("historical_reports", []) if item["path"] not in reports]
             manifest = {"run_id": run_id, "status": status, "engine_version": __version__, "template_sha256": template["sha256"],
                         "source_sha256": inventory["sha256"], "summary": summary, "reports": sorted(reports), "branches": branch_summaries,
+                        "historical_reports": historical,
                         "issues": all_issues, "model_configuration": redact(settings), "finished_at": now(), "demonstration": record["demonstration"],
                         "model_acceptance":record.get("model_acceptance",False),
                         "planning_selection": record.get("planning_selection"),
@@ -1318,7 +1510,7 @@ class Application:
             message = ("Verified audit complete." if status == "verified" else
                        "Audit paused because a model request could not complete. Completed receipts and the current repair are retained." if status == "waiting" else
                        "Run completed with explicit unresolved items.")
-            self._update(run_id, status=status, reports=sorted(reports), summary=summary, issues=all_issues,
+            self._update(run_id, status=status, reports=sorted(reports), historical_reports=historical, summary=summary, issues=all_issues,
                          progress={"message": message,
                                    "completed": summary["verified_cells"] if status == "waiting" else len(plan["tasks"]),
                                    "total": summary["required_cells"] if status == "waiting" else len(plan["tasks"])})
@@ -1355,6 +1547,7 @@ class Application:
             (directory / "failure.txt").write_text(traceback.format_exc(), encoding="utf-8")
             self.emit({"event": "run.failed", "run_id": run_id, "data": {"message": str(exc)}})
         finally:
+            self._refresh_withheld_report_notice(run_id)
             with self.lock:
                 self.active.pop(run_id, None)
 
@@ -1450,14 +1643,20 @@ class Application:
 
     def _write_summary(self, output, manifest):
         esc = html.escape
+        historical = manifest.get("historical_reports", [])
+        atomic_json(output / "Report status.json", {"run_id": manifest["run_id"], "status": manifest["status"],
+            "current_reports": manifest["reports"], "historical_reports": historical})
+        historical_section = ("<h2>Historical reports</h2><p>These files are retained for history and are not current accepted outputs. "
+            "Their original contents and verification labels describe the earlier publication.</p><ul>" + "".join(
+                f'<li>{esc(Path(item["path"]).name)} — {esc(item["reason"])}</li>' for item in historical) + "</ul>") if historical else ""
         report_links = "".join(f'<li><a href="{esc(Path(path).name, quote=True)}">{esc(Path(path).name)}</a></li>' for path in manifest["reports"])
         issue_rows = "".join(f'<tr><td>{esc(str(i.get("category", "")))}</td><td>{esc(str(i.get("sheet", "")))}</td><td>{esc(str(i.get("cell", "")))}</td><td>{esc(str(i.get("reason", "")))}</td></tr>' for i in manifest["issues"])
         page = f'''<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Get It Taxed audit result</title>
 <style>body{{font:16px system-ui;max-width:1100px;margin:48px auto;padding:24px;color:#16342c;background:#f6faf8}}h1{{font-size:36px}}.status{{font-weight:700;font-size:24px}}table{{border-collapse:collapse;width:100%;background:white}}td,th{{border:1px solid #d5e1dc;padding:12px;text-align:left}}pre{{white-space:pre-wrap}}</style>
 <h1>Get It Taxed</h1><p class="status">{esc(manifest['status'].upper())}{' — SYNTHETIC DEMONSTRATION' if manifest['demonstration'] else ''}</p>
-<p>Every report has a separate cell accountability file. Partial reports contain unresolved requirements and must be reviewed.</p><h2>Reports</h2><ul>{report_links}</ul>
+<p>Every report has a separate cell accountability file. Partial reports contain unresolved requirements and must be reviewed.</p><h2>Reports</h2><ul>{report_links}</ul>{historical_section}
 <h2>Coverage</h2><pre>{esc(json.dumps(manifest['summary'], indent=2))}</pre><h2>Issues</h2><table><tr><th>Category</th><th>Worksheet</th><th>Cell</th><th>Evidence-backed reason</th></tr>{issue_rows}</table>
-<p>Run {esc(manifest['run_id'])} · engine {esc(__version__)}</p><p><a href="run-manifest.json">Run manifest</a> · <a href="source-inventory.json">Source inventory</a> · <a href="audit-plan.json">Interpreted audit requirements</a></p></html>'''
+<p>Run {esc(manifest['run_id'])} · engine {esc(__version__)}</p><p><a href="run-manifest.json">Run manifest</a> · <a href="Report status.json">Current and historical report status</a> · <a href="source-inventory.json">Source inventory</a> · <a href="audit-plan.json">Interpreted audit requirements</a></p></html>'''
         with _atomic_output_text(output / "Audit Summary.html") as handle:
             handle.write(page)
         with _atomic_output_text(output / "Unresolved issues.csv", "utf-8-sig") as handle:

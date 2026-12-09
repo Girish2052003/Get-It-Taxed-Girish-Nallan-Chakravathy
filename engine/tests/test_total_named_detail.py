@@ -7,6 +7,7 @@ from pathlib import Path
 from openpyxl import Workbook
 
 from getittaxed import execution, sources
+from engine.tests.source_layout_fixture import source_header
 
 
 class TotalNamedDetailTests(unittest.TestCase):
@@ -24,8 +25,12 @@ class TotalNamedDetailTests(unittest.TestCase):
         book = Workbook()
         book.active.title = "Audit"
         book.active["A1"] = self.statement
+        self.layout = "The export begins with its title and column headings; exclude only those exactly bound structural rows."
+        book.active["A2"] = self.layout
         book.save(self.template)
         self.reference = {"sheet": "Audit", "cell": "A1", "text": self.statement}
+        self.header_ref = {"sheet": "Audit", "cell": "A2", "text": self.layout}
+        self.captions = ["Customer", "Amount"]
 
     def capture(self, value=10):
         book = Workbook()
@@ -46,13 +51,15 @@ class TotalNamedDetailTests(unittest.TestCase):
     def task(self, relation=False, rule=None):
         operation = {"aggregate": "sum", "field": "Amount"}
         if relation:
-            operation["relation"] = {"type": "source", "table_id": self.table["id"]}
+            operation["relation"] = {"type": "source", "table_id": self.table["id"],
+                "header": source_header(self.captions, self.header_ref, row=2,
+                    preamble=[{"row": 1, "mode": "header", "cells": [{"column": 1, "value": "Customer transactions"}]}])}
             if rule is not None:
                 operation["relation"]["detail_key"] = rule
         else:
             operation["table_id"] = self.table["id"]
         return {"id": "sum", "sheet": "Audit", "target": "B1", "kind": "aggregate",
-                "depends_on": [], "requirement_refs": [self.reference], "operation": operation}
+                "depends_on": [], "requirement_refs": [self.reference, self.header_ref], "operation": operation}
 
     def rule(self):
         return {"fields": ["Customer"], "exclude_roles": [],
@@ -61,7 +68,7 @@ class TotalNamedDetailTests(unittest.TestCase):
     def test_numeric_coincidence_cannot_silently_exclude_named_customer(self):
         inventory = self.capture()
         rows = list(sources.iter_records(inventory, self.table["id"]))
-        self.assertEqual([3, 4], [row["row"] for row in rows])
+        self.assertEqual([1, 2, 3, 4], [row["row"] for row in rows])
         self.assertEqual("ambiguous_summary", rows[-1]["evidence"]["row_role"])
         for relational in (False, True):
             with self.subTest(relational=relational):
@@ -85,7 +92,7 @@ class TotalNamedDetailTests(unittest.TestCase):
     def test_calculated_named_detail_remains_unavailable_instead_of_disappearing(self):
         inventory = self.capture("=SUM(B3)")
         rows = list(sources.iter_records(inventory, self.table["id"]))
-        self.assertEqual([3, 4], [row["row"] for row in rows])
+        self.assertEqual([1, 2, 3, 4], [row["row"] for row in rows])
         self.assertEqual("=SUM(B3)", rows[-1]["evidence"]["unavailable_cells"]["B4"])
         task = self.task(True, self.rule())
         result = execution.execute_task(task, self.context)
@@ -115,6 +122,7 @@ class TotalNamedDetailTests(unittest.TestCase):
                 master = Workbook()
                 master.active.title = "Audit"
                 master.active["A1"] = instruction
+                master.active["A2"] = self.layout
                 master.save(self.template)
                 self.reference = {"sheet": "Audit", "cell": "A1", "text": instruction}
                 book = Workbook()
@@ -122,6 +130,7 @@ class TotalNamedDetailTests(unittest.TestCase):
                 sheet.append(["Customer transactions"])
                 sheet.merge_cells("A1:B1")
                 sheet.append(["Customer", "Category"])
+                self.captions = ["Customer", "Category"]
                 sheet.append(["Alice", "Ordinary"])
                 sheet.append(last)
                 if kind == "merged":
@@ -131,7 +140,7 @@ class TotalNamedDetailTests(unittest.TestCase):
                 self.table = inventory["tables"][0]
                 self.context = {"inventory": inventory, "scope": {}, "template_path": str(self.template)}
                 rows = list(sources.iter_records(inventory, self.table["id"]))
-                self.assertEqual([3, 4], [row["row"] for row in rows])
+                self.assertEqual([1, 2, 3, 4], [row["row"] for row in rows])
                 self.assertEqual(expected_role, rows[-1]["evidence"]["row_role"])
                 for relational in (False, True):
                     task = self.task(relational)

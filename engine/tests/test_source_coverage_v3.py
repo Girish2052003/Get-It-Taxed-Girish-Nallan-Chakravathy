@@ -45,7 +45,8 @@ class SourceCoverageTests(unittest.TestCase):
         other = next(t for t in result["tables"] if not t["metadata"].get("native_name"))
         self.assertEqual(["100", "200"], [r["values"]["Amount"] for r in sources.iter_records(result, native["id"])])
         self.assertEqual(6, other["metadata"]["column_positions"]["Adjustment"])
-        self.assertEqual([(2, "7"), (3, "11")], [(r["row"], r["values"]["Adjustment"]) for r in sources.iter_records(result, other["id"])])
+        self.assertEqual([(1, "Adjustment"), (2, "7"), (3, "11")],
+                         [(r["row"], r["values"]["Adjustment"]) for r in sources.iter_records(result, other["id"])])
         self.assertTrue(all(r["values"].get("Column A") is None for r in sources.iter_records(result, other["id"])))
 
     def test_native_table_retains_context_and_later_population_without_duplication(self):
@@ -62,29 +63,33 @@ class SourceCoverageTests(unittest.TestCase):
         native = next(t for t in result["tables"] if t["metadata"].get("native_name"))
         self.assertEqual("Aster Trading", native["metadata"]["preamble"][0]["values"][0])
         later = next(t for t in result["tables"] if "Credit" in t["columns"])
-        self.assertEqual([(9, "9")], [(r["row"], r["values"]["Credit"]) for r in sources.iter_records(result, later["id"])])
+        self.assertEqual([(1, None), (2, None), (8, "Credit"), (9, "9")],
+                         [(r["row"], r["values"]["Credit"]) for r in sources.iter_records(result, later["id"])])
 
     def test_bom_utf16_csv_and_explicit_separator_keep_original_line_numbers(self):
         (self.folder / "wide.csv").write_text('sep=;\nID;Amount;Description\n001;19.95;"contains, comma"\n002;0.05;plain\n', encoding="utf-16")
         result = self.index()
         table = result["tables"][0]
         self.assertEqual(["ID", "Amount", "Description"], table["columns"])
-        self.assertEqual([(3, "001", "19.95"), (4, "002", "0.05")], [(r["row"], r["values"]["ID"], r["values"]["Amount"]) for r in sources.iter_records(result, table["id"])])
+        self.assertEqual([(1, "sep=", ""), (2, "ID", "Amount"), (3, "001", "19.95"), (4, "002", "0.05")],
+                         [(r["row"], r["values"]["ID"], r["values"]["Amount"]) for r in sources.iter_records(result, table["id"])])
 
     def test_semicolon_csv_without_directive_preserves_quoted_delimiters(self):
         (self.folder / "regional.csv").write_text('ID;Description;Amount\n001;"A,B";3.25\n002;"C;D";7.75\n', encoding="utf-8")
         result = self.index()
         table = result["tables"][0]
         self.assertEqual(["ID", "Description", "Amount"], table["columns"])
-        self.assertEqual(["A,B", "C;D"], [r["values"]["Description"] for r in sources.iter_records(result, table["id"])])
+        self.assertEqual(["Description", "A,B", "C;D"], [r["values"]["Description"] for r in sources.iter_records(result, table["id"])])
 
     def test_semicolon_export_preamble_does_not_split_decimal_comma_amounts(self):
         (self.folder / "regional.csv").write_text("Regional export\nID;Amount\n001;1,20\n002;2,40\n", encoding="utf-8")
         result = self.index()
         table = result["tables"][0]
         self.assertEqual(["ID", "Amount"], table["columns"])
-        self.assertEqual(2, table["metadata"]["header_row"])
-        self.assertEqual(["1,20", "2,40"], [r["values"]["Amount"] for r in sources.iter_records(result, table["id"])])
+        self.assertIsNone(table["metadata"]["header_row"])
+        self.assertEqual(2, table["metadata"]["header_candidate"]["row"])
+        self.assertEqual([None, "Amount", "1,20", "2,40"],
+                         [r["values"]["Amount"] for r in sources.iter_records(result, table["id"])])
 
     def test_numeric_residual_is_evidence_not_a_consumed_heading(self):
         book = Workbook()
@@ -139,19 +144,24 @@ class SourceCoverageTests(unittest.TestCase):
         table = result["tables"][0]
         rows = list(sources.iter_records(result, table["id"]))
         self.assertEqual("Entries", table["sheet"])
-        self.assertEqual([(2, "001", "0.10", "2026-04-30"), (3, "001", "0.10", "2026-04-30")], [(r["row"], r["values"]["ID"], r["values"]["Amount"], r["values"]["Day"]) for r in rows[:2]])
-        self.assertIsNone(rows[2]["values"]["Amount"])
-        self.assertEqual("unsupported", rows[2]["evidence"]["unavailable_fields"]["Amount"]["category"])
+        self.assertEqual([1, 2, 3, 4], [r["row"] for r in rows])
+        self.assertEqual("ambiguous_header", rows[0]["evidence"]["row_role"])
+        self.assertEqual([(2, "001", "0.10", "2026-04-30"), (3, "001", "0.10", "2026-04-30")], [(r["row"], r["values"]["ID"], r["values"]["Amount"], r["values"]["Day"]) for r in rows[1:3]])
+        self.assertIsNone(rows[3]["values"]["Amount"])
+        self.assertEqual("unsupported", rows[3]["evidence"]["unavailable_fields"]["Amount"]["category"])
 
     def test_excel_xml_sparse_coordinates_and_decimal_strings(self):
         xml = '''<?xml version="1.0"?><Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet"><Worksheet ss:Name="Entries"><Table><Row ss:Index="3"><Cell><Data ss:Type="String">ID</Data></Cell><Cell ss:Index="3"><Data ss:Type="String">Amount</Data></Cell></Row><Row><Cell><Data ss:Type="String">0001</Data></Cell><Cell ss:Index="3"><Data ss:Type="Number">123456789012345.67</Data></Cell></Row></Table></Worksheet></Workbook>'''
         (self.folder / "legacy.xml").write_text(xml, encoding="utf-8")
         result = self.index()
         table = result["tables"][0]
-        self.assertEqual(3, table["metadata"]["header_row"])
+        self.assertIsNone(table["metadata"]["header_row"])
+        self.assertEqual(3, table["metadata"]["header_candidate"]["row"])
         self.assertEqual(3, table["metadata"]["column_positions"]["Amount"])
         rows = list(sources.iter_records(result, table["id"]))
-        self.assertEqual((4, "0001", "123456789012345.67"), (rows[0]["row"], rows[0]["values"]["ID"], rows[0]["values"]["Amount"]))
+        self.assertEqual([3, 4], [r["row"] for r in rows])
+        self.assertEqual("ambiguous_header", rows[0]["evidence"]["row_role"])
+        self.assertEqual((4, "0001", "123456789012345.67"), (rows[1]["row"], rows[1]["values"]["ID"], rows[1]["values"]["Amount"]))
 
     def test_duplicate_content_keeps_every_physical_identity_and_cache_tampering_is_rejected(self):
         for i in range(10):
@@ -160,7 +170,12 @@ class SourceCoverageTests(unittest.TestCase):
         self.assertEqual(10, len(result["tables"]))
         self.assertEqual(10, len({t["id"] for t in result["tables"]}))
         self.assertEqual(1, len({t["data_path"] for t in result["tables"]}))
-        self.assertEqual(10, sum(t["row_count"] for t in result["tables"]))
+        self.assertEqual(20, sum(t["row_count"] for t in result["tables"]))
+        for table in result["tables"]:
+            rows = list(sources.iter_records(result, table["id"]))
+            self.assertEqual([1, 2], [r["row"] for r in rows])
+            self.assertEqual("ambiguous_header", rows[0]["evidence"]["row_role"])
+            self.assertEqual("1.25", rows[1]["values"]["Amount"])
         Path(result["files"][0]["snapshot_path"]).write_bytes(b"corrupted")
         bad = sources.index_sources(self.folder, self.cache)
         self.assertEqual(10, len(bad["errors"]))

@@ -168,14 +168,14 @@ class SourceHeaderCompatibilityTests(unittest.TestCase):
                     sources.verify_inventory_integrity(legacy, require_current_reader=True)
                 self.assertEqual("inferred_header_boundary", caught.exception.details["dependency"]["feature"])
                 self.assertEqual("v15", caught.exception.details["recorded_index_version"])
-                proof = self.assert_unresolved(legacy, table, "source_contract_incompatible")
+                proof = self.assert_unresolved(legacy, table, "source_population_incompatible")
                 self.assertIn("new audit", proof["reason"])
                 self.assertEqual(original, sources.encoded(legacy))
                 for filename, contents in artifact_bytes.items():
                     self.assertEqual(contents, Path(filename).read_bytes())
                 verify_catalog(legacy)
                 current, current_table = self.index()
-                self.assertEqual("v17", current["index_version"])
+                self.assertEqual("v18", current["index_version"])
                 self.assertNotEqual(table["data_path"], current_table["data_path"])
                 self.assertEqual([1, 2], [record["row"] for record in sources.iter_records(current, current_table["id"])])
 
@@ -190,14 +190,14 @@ class SourceHeaderCompatibilityTests(unittest.TestCase):
                     inventory, table = self.legacy(path, version="v14", header_row=1, header_values=header,
                                                    columns=["Export title", "Column B"] if title else None, records=body)
                     sources.verify_inventory_integrity(inventory)
-                    self.assert_unresolved(inventory, table, "source_contract_incompatible")
+                    self.assert_unresolved(inventory, table, "source_population_incompatible")
 
     def test_retained_v15_unavailable_preamble_is_checked_before_valid_header(self):
         path = self.source([["T-1", "=UNKNOWN()"], ["Identifier", "Amount"], ["T-2", 20]])
         inventory, table = self.legacy(path, version="v15", header_row=2, header_values=["Identifier", "Amount"],
                                       preamble=[{"row": 1, "values": ["T-1", None], "unavailable_cells": {"B1": "=UNKNOWN()"}}],
                                       records=[(3, ["T-2", "20"], {})])
-        self.assert_unresolved(inventory, table, "source_contract_incompatible")
+        self.assert_unresolved(inventory, table, "source_population_incompatible")
 
     def test_versionless_historical_header_keeps_readback_but_cannot_verify_current_count(self):
         try:
@@ -224,14 +224,14 @@ class SourceHeaderCompatibilityTests(unittest.TestCase):
         original = sources.encoded(inventory)
         verify_catalog(inventory)
         self.assertEqual([2], [record["row"] for record in sources.iter_records(inventory, table["id"])])
-        self.assert_unresolved(inventory, table, "source_contract_incompatible")
+        self.assert_unresolved(inventory, table, "source_population_incompatible")
         self.assertEqual(original, sources.encoded(inventory))
         verify_catalog(inventory)
 
-    def test_retained_single_column_header_lookahead_is_bounded(self):
-        self.source([["Identifier"]] + [[f"entry-{i}"] for i in range(1000)], ".csv")
-        with patch.object(sources, "INDEX_VERSION", "v15"):
-            inventory, _ = self.index()
+    def test_retained_single_column_header_is_rejected_without_scanning_body(self):
+        path = self.source([["Identifier"]] + [[f"entry-{i}"] for i in range(1000)], ".csv")
+        inventory, _ = self.legacy(path, version="v15", header_row=1, header_values=["Identifier"],
+            records=[(i + 2, [f"entry-{i}"], {}) for i in range(1000)])
         original_reader, inspected = sources.iter_records, []
         def bounded_records(*args):
             for record in original_reader(*args):
@@ -239,37 +239,54 @@ class SourceHeaderCompatibilityTests(unittest.TestCase):
                 if len(inspected) > 63:
                     raise AssertionError("Compatibility rescanned beyond the original 64-row heading window")
                 yield record
-        with patch.object(sources, "iter_records", bounded_records):
+        with patch.object(sources, "iter_records", bounded_records), self.assertRaises(sources.SourceCompatibilityError):
             sources.verify_inventory_integrity(inventory, require_current_reader=True)
-        self.assertEqual(list(range(2, 65)), inspected)
+        self.assertEqual([], inspected)
 
-    def test_safe_static_and_declared_legacy_headers_keep_current_execution(self):
+    def test_inferred_legacy_headers_require_new_capture_but_native_declarations_remain_valid(self):
         for suffix, native, heading in ((".csv", False, ["Identifier", "Amount"]),
                                         (".xlsx", False, ["Identifier", "Amount"]),
                                         (".xlsx", True, ["Identifier", "2030"])):
             with self.subTest(suffix=suffix, native=native):
-                self.source([heading, ["T-1", 10], ["T-2", 20]], suffix, native=native)
-                with patch.object(sources, "INDEX_VERSION", "v15"):
-                    inventory, table = self.index()
+                path = self.source([heading, ["T-1", 10], ["T-2", 20]], suffix, native=native)
+                if native:
+                    # The intrinsic table declaration has the same row contract.
+                    with patch.object(sources, "INDEX_VERSION", "v15"):
+                        inventory, table = self.index()
+                else:
+                    inventory, table = self.legacy(path, version="v15", header_row=1, header_values=heading,
+                        records=[(2, ["T-1", "10"], {}), (3, ["T-2", "20"], {})])
                 original = sources.encoded(inventory)
-                sources.verify_inventory_integrity(inventory, require_current_reader=True)
-                task, context = self.task_context(inventory, table)
-                result = execution.execute_task(task, context)
-                self.assertEqual("2", result["value"], result)
-                self.assertTrue(execution.verify_task(task, result, context)["passed"])
+                if native:
+                    sources.verify_inventory_integrity(inventory, require_current_reader=True)
+                else:
+                    with self.assertRaises(sources.SourceCompatibilityError):
+                        sources.verify_inventory_integrity(inventory, require_current_reader=True)
+                if native:
+                    task, context = self.task_context(inventory, table)
+                    result = execution.execute_task(task, context)
+                    self.assertEqual("2", result["value"], result)
+                    self.assertTrue(execution.verify_task(task, result, context)["passed"])
+                else:
+                    self.assertEqual([2, 3], [r["row"] for r in sources.iter_records(inventory, table["id"])])
+                    self.assert_unresolved(inventory, table, "source_population_incompatible")
                 self.assertEqual(original, sources.encoded(inventory))
 
-    def test_two_text_labels_with_a_header_error_keep_the_explicit_leaf_evidence(self):
-        self.source([["Identifier", "Amount", "=UNKNOWN()"], ["T-1", 10, 4], ["T-2", 20, 5]])
+    def test_two_text_labels_with_a_header_error_keep_the_entire_candidate_unresolved(self):
+        path = self.source([["Identifier", "Amount", "=UNKNOWN()"], ["T-1", 10, 4], ["T-2", 20, 5]])
+        current, current_table = self.index()
+        self.assertIsNone(current_table["metadata"]["header_row"])
+        self.assertEqual([1, 2, 3], [r["row"] for r in sources.iter_records(current, current_table["id"])])
+        self.assertIn("C1", current_table["metadata"]["header_evidence"]["unavailable_cells"])
+        self.assert_unresolved(current, current_table, "ambiguous")
         for version in ("v15", "v16", "v17"):
-            with self.subTest(version=version), patch.object(sources, "INDEX_VERSION", version):
-                inventory, table = self.index()
-            self.assertEqual(1, table["metadata"]["header_row"])
-            self.assertIn("C1", table["metadata"]["header_evidence"]["unavailable_cells"])
-            task, context = self.task_context(inventory, table)
-            result = execution.execute_task(task, context)
-            self.assertEqual("2", result["value"], result)
-            self.assertTrue(execution.verify_task(task, result, context)["passed"])
+            with self.subTest(version=version):
+                inventory, table = self.legacy(path, version=version, header_row=1,
+                    header_values=["Identifier", "Amount", None],
+                    header_evidence={"unavailable_cells": {"C1": "=UNKNOWN()"}},
+                    records=[(2, ["T-1", "10", "4"], {}), (3, ["T-2", "20", "5"], {})])
+                self.assertEqual([2, 3], [r["row"] for r in sources.iter_records(inventory, table["id"])])
+                self.assert_unresolved(inventory, table, "source_population_incompatible")
 
     def test_multiple_text_values_and_repeated_unavailable_shape_do_not_prove_a_header(self):
         for suffix in (".xlsx", ".xlsb"):
@@ -302,7 +319,7 @@ class SourceHeaderCompatibilityTests(unittest.TestCase):
                     inventory, table = self.legacy(path, version="v15", header_row=1,
                         header_values=["T-1", "West", None], header_evidence={"unavailable_cells": {"C1": "=UNKNOWN()"}},
                         records=records)
-                    self.assert_unresolved(inventory, table, "source_contract_incompatible")
+                    self.assert_unresolved(inventory, table, "source_population_incompatible")
                     verify_catalog(inventory)
 
     def test_multi_label_unavailable_only_row_cannot_certify_an_empty_population(self):
@@ -311,7 +328,7 @@ class SourceHeaderCompatibilityTests(unittest.TestCase):
         self.assertEqual([1], [record["row"] for record in sources.iter_records(inventory, table["id"])])
         self.assert_unresolved(inventory, table, "ambiguous")
 
-    def test_numeric_merged_hierarchy_can_ground_a_text_leaf_with_unavailable_caption(self):
+    def test_numeric_merged_hierarchy_does_not_authorize_an_unavailable_header(self):
         path = self.source([["Export"], ["2025", None, "2026"],
                             ["Transaction", "Rate", "%", "=UNKNOWN()"], ["Item", "low", "percent", "result"]])
         book = load_workbook(path)
@@ -319,15 +336,21 @@ class SourceHeaderCompatibilityTests(unittest.TestCase):
         book.active.merge_cells("A2:B2")
         book.active.merge_cells("C2:D2")
         book.save(path)
+        current, current_table = self.index()
+        self.assertIsNone(current_table["metadata"]["header_row"])
+        self.assertEqual(3, current_table["metadata"]["header_candidate"]["row"])
+        self.assertEqual([1, 2, 3, 4], [r["row"] for r in sources.iter_records(current, current_table["id"])])
+        self.assert_unresolved(current, current_table, "ambiguous")
         for version in ("v15", "v16", "v17"):
-            with self.subTest(version=version), patch.object(sources, "INDEX_VERSION", version):
-                inventory, table = self.index()
-            self.assertEqual(3, table["metadata"]["header_row"])
-            self.assertEqual([4], [record["row"] for record in sources.iter_records(inventory, table["id"])])
-            task, context = self.task_context(inventory, table)
-            result = execution.execute_task(task, context)
-            self.assertEqual("1", result["value"], result)
-            self.assertTrue(execution.verify_task(task, result, context)["passed"])
+            with self.subTest(version=version):
+                inventory, table = self.legacy(path, version=version, header_row=3,
+                    header_values=["Transaction", "Rate", "%", None],
+                    header_evidence={"unavailable_cells": {"D3": "=UNKNOWN()"}},
+                    preamble=[{"row": 1, "values": ["Export"], "horizontal_merges": ["A1:D1"]},
+                              {"row": 2, "values": ["2025", None, "2026"], "horizontal_merges": ["A2:B2", "C2:D2"]}],
+                    records=[(4, ["Item", "low", "percent", "result"], {})])
+                self.assertEqual([4], [r["row"] for r in sources.iter_records(inventory, table["id"])])
+                self.assert_unresolved(inventory, table, "source_population_incompatible")
 
 
 if __name__ == "__main__":

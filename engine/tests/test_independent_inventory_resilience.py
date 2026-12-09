@@ -259,7 +259,7 @@ class IndependentInventoryResilience(unittest.TestCase):
             self.assertIn(requirement["id"], json.dumps(pages["planner"]))
         self.assertTrue(all(wire_size(entries) <= 2048 for entries in pages["planner"].values()))
 
-    def test_application_publishes_partial_report_with_independently_recovered_sum(self):
+    def test_application_retains_recovered_sum_as_provisional_while_inventory_is_partial(self):
         import threading
         from openpyxl import Workbook, load_workbook
         from getittaxed.providers import ProviderGateway
@@ -275,7 +275,9 @@ class IndependentInventoryResilience(unittest.TestCase):
         book.save(master)
         source = self.directory / "source"
         source.mkdir()
-        (source / "records.csv").write_text("Item,Charge\na,1.05\nb,2.25\n", encoding="utf-8")
+        (source / "records.json").write_text(json.dumps([
+            {"Item": "a", "Charge": "1.05"}, {"Item": "b", "Charge": "2.25"},
+        ]), encoding="utf-8")
         app = Application(self.directory / "app")
         settings = app.store.get()
         settings["profiles"] = [{"id": "test", "protocol": "openai_chat", "model": "fixture",
@@ -310,9 +312,12 @@ class IndependentInventoryResilience(unittest.TestCase):
         report, = record["reports"]
         saved = load_workbook(report, data_only=True)
         self.addCleanup(saved.close)
-        self.assertEqual(3.30, saved["Current"]["B2"].value)
+        self.assertIsNone(saved["Current"]["B2"].value)
         self.assertEqual(sheet["A3"].value, saved["Current"]["A3"].value)
         ledger = json.loads(next(Path(record["output_dir"]).glob("*-accountability.json")).read_text())
         statuses = {c["cell"]: c["status"] for c in ledger["cells"]}
         self.assertEqual("unresolved", statuses["A3"])
-        self.assertEqual("verified", statuses["B2"])
+        self.assertEqual("unresolved", statuses["B2"])
+        self.assertEqual("3.3", ledger["tasks"]["results"]["Current!B2"]["value"])
+        self.assertEqual("provisional", ledger["publication"]["candidate_receipt_status"])
+        self.assertEqual(0, ledger["summary"]["verified_cells"])

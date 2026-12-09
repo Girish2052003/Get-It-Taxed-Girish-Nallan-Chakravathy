@@ -1,5 +1,6 @@
 """Protect retained source admission and period-specific scope discovery."""
 import hashlib
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -50,9 +51,11 @@ class ServiceResumeScopeTests(unittest.TestCase):
             root = Path(temporary)
             incoming = root / "incoming"
             incoming.mkdir()
-            (incoming / "transactions.csv").write_text(
-                "Company,Branch,Date\nACME,East,2026-03-01\nACME,,2025-03-01\n"
-                "ACME,,2026-04-01\nACME,,unknown\n", encoding="utf-8")
+            (incoming / "transactions.json").write_text(json.dumps([
+                {"Company": "ACME", "Branch": branch, "Date": date}
+                for branch, date in (("East", "2026-03-01"), ("", "2025-03-01"),
+                                     ("", "2026-04-01"), ("", "unknown"))
+            ]), encoding="utf-8")
             inventory = sources.index_sources(incoming, root / "cache")
             plan = {"version": 1, "template_sha256": "a" * 64, "cells": [], "issues": [],
                     "scope": {"period_start": "2026-01-01", "period_end": "2026-06-30"},
@@ -63,5 +66,5 @@ class ServiceResumeScopeTests(unittest.TestCase):
             issues = []
             scopes = service.discover_scopes(plan, inventory, issues)
             self.assertEqual([("ACME", "East")], [(scope["company"], scope["branch"]) for scope in scopes])
-            self.assertCountEqual([(4, "branch"), (5, None)],
+            self.assertCountEqual([(3, "branch"), (4, None)],
                              [(issue["row"], issue.get("dimension")) for issue in issues])

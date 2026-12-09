@@ -35,6 +35,13 @@ from getittaxed.hardware import discover_hardware
 GIB = 1024 ** 3
 NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 SCHEMA = 1
+HEADER_CELLS = [{"column": 1, "value": "Record ID"}, {"column": 2, "value": "Amount"}]
+
+
+def fixture_header(requirement):
+    """The synthetic author declares the generated source's exact first row."""
+    return {"mode": "header", "row": 1, "cells": [dict(cell) for cell in HEADER_CELLS],
+            "requirement": dict(requirement)}
 
 
 def _positive(value, name):
@@ -229,7 +236,14 @@ def _verify(inventory, folder, files, rows):
     for table in inventory["tables"]:
         ordinal = int(Path(table["path"]).stem.removeprefix("source-"))
         count = 0
+        header_count = 0
         for record in sources.iter_records({"tables": [table]}, table["id"]):
+            if record["row"] == 1:
+                if (header_count or record["values"] != {"Record ID": "Record ID", "Amount": "Amount"}
+                        or record["evidence"].get("row_role") != "ambiguous_header"):
+                    raise AssertionError("The retained synthetic header differs from the original physical first row")
+                header_count += 1
+                continue
             if record["row"] != count + 2 or record["values"].get("Record ID") != f"txn-{ordinal}-{count}":
                 raise AssertionError("The indexed record identity or source row differs")
             amount = decimal.Decimal(str(record["values"]["Amount"]))
@@ -237,7 +251,7 @@ def _verify(inventory, folder, files, rows):
                 raise AssertionError("An indexed amount differs from its physical transaction")
             indexed_total += amount
             count += 1
-        if count != rows:
+        if count != rows or header_count != 1 or table["row_count"] != rows + 1:
             raise AssertionError("An indexed workbook lost or repeated detail records")
         indexed_count += count
     expected_count = files * rows
@@ -245,6 +259,7 @@ def _verify(inventory, folder, files, rows):
     if raw_count != indexed_count or raw_count != expected_count or raw_total != indexed_total or raw_total != expected_total:
         raise AssertionError("Independent physical, indexed and closed-form totals do not reconcile")
     return {"raw_detail_records": raw_count, "indexed_detail_records": indexed_count,
+            "retained_inferred_heading_rows": files,
             "raw_decimal_sum": str(raw_total), "indexed_decimal_sum": str(indexed_total),
             "expected_decimal_sum": str(expected_total), "distinct_source_hashes": len(hashes),
             "catalog_verification_seconds": round(catalog_seconds, 6),

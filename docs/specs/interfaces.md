@@ -7,7 +7,7 @@ All wire values are JSON, money/decimal values represented as strings. No secret
 `sources.index_sources(root: str, cache_dir: str, emit=None) -> dict` inventory {root,sha256,files:[{path,sha256,status,error,table_ids}],tables:[{id,path,sheet,columns,row_count,data_path,metadata}],errors:[]}. data_path persistent local rows/parquet/db. No content hardcoded. Cache keyed by hashes.
 `sources.iter_records(inventory: dict, table_id: str)` yields {row:int,values:{column:JSON value},evidence:{path,sheet,row,sha256}}. Values preserve identifiers and decimal spellings.
 
-Source extraction version `v17` inventories declared OOXML computation dependencies,
+Source extraction version `v18` inventories declared OOXML computation dependencies,
 including array/data-table result ranges, native-table calculated columns/totals,
 pivot output ranges and query-owned tables. Stored cached values in affected
 placements are unavailable evidence; preserving their workbook parts does not
@@ -15,13 +15,24 @@ execute their calculation. Ordinary constants outside those placements remain
 available. A present but unused macro or ordinary hyperlink alone does not make
 all source values unavailable.
 
-Ordinary grids retain mixed or insufficiently explained unavailable first rows,
-including earlier unavailable rows before a later textual heading, as unresolved
-physical evidence. Native table declarations and sufficient textual leaf-heading
-evidence retain their existing header contract. Missing declared computation rows
-and refresh-owned populations remain symbolic unresolved ranges rather than
-invented cached records. The combined reader includes streamed named JSON arrays
-and the bounded ordinary-grid XLSB adapter.
+Ordinary grids retain every undeclared inferred heading and its earlier populated
+preamble in the physical record population. Text labels may provide descriptive
+field aliases, but their appearance or a following numeric row does not authorize
+excluding them. The initial candidate is `ambiguous_header`; retained preamble
+rows are `ambiguous_section`. A source/family leaf can declare `header` with
+`mode: record|header`, the exact physical row and all occupied cells, plus the
+original template requirement. Each explicitly bound preamble row has its own
+mode. Only those exact rows are admitted or excluded; repeated later rows keep
+their existing ambiguity. Families may supply bounded alternative layouts, with
+exactly one full physical match required for each member. Citation and cell
+matching establish provenance, while ordinary semantic review remains responsible
+for interpreting the instruction. See [source-header-decisions.md](source-header-decisions.md).
+
+Native Excel Table declarations retain their explicit header and totals contract;
+intrinsically named-record formats have no inferred heading row. Missing declared
+computation rows and refresh-owned populations remain symbolic unresolved ranges
+rather than invented cached records. The reader includes streamed named JSON
+arrays and the bounded ordinary-grid XLSB adapter.
 
 `sources.verify_inventory_integrity(inventory, *, require_current_reader=False)`
 retains historical integrity/readback behavior by default. New audit execution
@@ -33,15 +44,13 @@ recorded/current reader versions, source path and dependency details. The servic
 records `waiting` before financial dispatch or publication, retaining existing
 receipts, hashes and attempts. A new audit captures the editable current inputs;
 the guard does not silently rewrite an old audit's evidence or reset its budget.
-The header check uses captured header/preamble metadata and, for singleton or
-unavailable-caption candidates, indexed rows within the original 64-row inference
-window. Multiple text values beside an unavailable cell require an observed
-transition to data values in the first following substantive row or a declared
-merged numeric hierarchy; a later transition cannot erase conflicting earlier
-row evidence. Readable
-versionless historical indexes receive the same execution guard. Safe static
-headers, explicit native headers and known previously withheld singleton formula
-anchors remain eligible for current execution after the normal integrity checks.
+The header check uses captured non-native header/preamble metadata to identify
+an inferred exclusion; a text-to-number transition does not establish that the
+omitted row was structural. Readable versionless historical indexes receive the
+same execution guard. Explicit native headers, intrinsically named records and
+older populations that retained their candidate rows remain eligible after the
+normal integrity and computation checks. A version label alone does not determine
+whether the population is compatible.
 
 Current-reader admission also streams retained OOXML literal text for changed
 ST_Xstring identities. A changed inline string, referenced shared string or
@@ -49,14 +58,19 @@ nonformula text-result cell requires a new capture; unused shared entries,
 already unavailable formula caches and unchanged rich-text runs remain usable.
 The original old raw-text inventory and source bytes remain readable and intact.
 
-Fresh inferred summary, section and repeated-heading clues remain ambiguous
-physical candidates. A separate whole-catalog population guard rejects retained
-captures with proven old inferred exclusions before task attempts or receipt
-reuse, while native declared totals and safe old static populations retain their
-contracts. It does not depend on a version label or silently reindex history.
-The v17 namespace ensures a new audit can extract these formerly omitted records
-without reusing a v16 cache. Explicit cited physical detail identifiers govern
-positive inclusion, blank-key exclusion and promotion of section context.
+Fresh inferred summary, section and repeated-heading clues also remain ambiguous
+physical candidates. The metadata-only whole-catalog population guard raises
+`SourcePopulationIncompatible`, category `source_population_incompatible`, for
+proven old inferred exclusions before task attempts or receipt reuse. It includes
+omitted non-native heading/preamble rows and older inferred summary, section and
+repeated-heading exclusions. Native declared totals and safe old named-record
+populations retain their contracts. The guard preserves historical reads and
+requires a fresh audit from current original sources without reindexing an old
+run, changing its counters or refunding spent budgets. The `v18` cache namespace
+prevents fresh extraction from reusing an earlier population contract. Existing
+cited physical detail identifiers still govern positive inclusion, blank-key
+exclusion and promotion of section context; a header declaration does not relax
+those separate controls.
 
 ## Audit plan
 plan = {version:1, template_sha256:str, scope:{company:str|None,aliases:[],branches:[],period_start:ISO|None,period_end:ISO|None, metadata:{}}, cells:[{sheet,cell,kind:static|blank|output|formula|observation|unresolved,reason,task_id?:str}], tasks:[...], issues:[]}

@@ -75,12 +75,16 @@ class SourceHeaderBoundaryTests(unittest.TestCase):
         self.assertEqual(2, table["row_count"])
         self.assertEqual([2, 3], [row["row"] for row in sources.iter_records(inventory, table["id"])])
 
-    def test_ordinary_text_headings_are_still_recognized(self):
+    def test_ordinary_text_headings_are_recognized_without_excluding_their_rows(self):
         inventory, table = self.save(".xlsx", [["Identifier", "Amount"], ["A", "10"], ["B", "20"]])
         self.assertEqual(["Identifier", "Amount"], table["columns"])
-        self.assertEqual(1, table["metadata"]["header_row"])
-        self.assertEqual(0, table["metadata"]["ambiguous_structure_count"])
-        self.assertEqual([2, 3], [row["row"] for row in sources.iter_records(inventory, table["id"])])
+        self.assertIsNone(table["metadata"]["header_row"])
+        self.assertEqual(1, table["metadata"]["header_candidate"]["row"])
+        self.assertEqual(1, table["metadata"]["ambiguous_structure_count"])
+        records = list(sources.iter_records(inventory, table["id"]))
+        self.assertEqual([1, 2, 3], [row["row"] for row in records])
+        self.assertEqual({"Identifier": "Identifier", "Amount": "Amount"}, records[0]["values"])
+        self.assertEqual("ambiguous_header", records[0]["evidence"]["row_role"])
 
 
 if __name__ == "__main__":

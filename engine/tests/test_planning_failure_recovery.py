@@ -30,7 +30,9 @@ class FailureRecoveryTests(unittest.TestCase):
         sheet["C2"] = 888
         book.save(self.template)
         (self.root / "source").mkdir()
-        (self.root / "source" / "records.csv").write_text("ID,Value\np,5\nq,10\n")
+        (self.root / "source" / "records.json").write_text(json.dumps([
+            {"ID": "p", "Value": "5"}, {"ID": "q", "Value": "10"},
+        ]))
         self.refs = [{"sheet": "Sheet", "cell": cell, "text": sheet[cell].value} for cell in ("A1", "A2")]
         self.template_meta = inspect_template(self.template)
         self.manifest = make_manifest(

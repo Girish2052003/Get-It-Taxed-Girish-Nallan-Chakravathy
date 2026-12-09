@@ -174,6 +174,9 @@ public sealed partial class MainWindow
             historyList.SelectedItem = historyList.ItemsSource!.Cast<HistoryItem>().Single(item => item.Id == demo.Text("run_id"));
             await LoadHistoryAsync(demo.Text("run_id"));
             Require(reportList.ItemCount == 2 && selectedRun.Text("status") == "verified", "The history controls did not load the actual saved branch reports.");
+            Require(actions.Single(item => item.Button.Content?.ToString() == "Resume or recheck selected audit").Button.IsEnabled,
+                "A completed unowned audit did not expose current-verifier rechecking.");
+            evidence["completed_audit_recheck_binding"] = true;
             evidence["history_report_bindings"] = true;
 
             // Hold a genuine completed-A status response at the UI boundary,
@@ -201,6 +204,8 @@ public sealed partial class MainWindow
             finally { beforeApplyProbeSnapshot = null; release.TrySetResult(); await oldResponse; }
             await VerifyRetainedModelControlsAsync(demo, dataDirectory);
             evidence["paused_model_switch_explicit_action_and_future_settings_separation"] = true;
+            await VerifyRejectedCompletedRecheckAsync(demo, dataDirectory);
+            evidence["rejected_completed_recheck_refreshes_current_reports"] = true;
             return evidence;
         }
         finally
@@ -211,6 +216,47 @@ public sealed partial class MainWindow
             ready = false; engine = null; RefreshActions();
         }
     }
+    private async Task VerifyRejectedCompletedRecheckAsync(JsonObject demo, string dataDirectory)
+    {
+        string id = demo.Text("run_id");
+        activeGeneration++; activeRequestRevision++; activeRun = (JsonObject)demo.DeepClone();
+        await RefreshHistoryAsync();
+        historyList.SelectedItem = historyList.ItemsSource!.Cast<HistoryItem>().Single(item => item.Id == id);
+        await LoadHistoryAsync(id); RefreshActions();
+        string inventoryPath = Path.Combine(dataDirectory, "runs", id, "source-inventory.json");
+        byte[] inventory = await File.ReadAllBytesAsync(inventoryPath);
+        var reports = new Dictionary<string, byte[]>();
+        foreach (var report in demo["reports"].Entries())
+        {
+            string path = report.TextValue(report.Text("path"));
+            reports[path] = await File.ReadAllBytesAsync(path);
+        }
+        try
+        {
+            await File.WriteAllBytesAsync(inventoryPath, inventory.Concat(new byte[] { 10 }).ToArray());
+            bool rejected = false;
+            try { await InvokeBindingAsync("Resume or recheck selected audit"); }
+            catch (Exception exception) when (exception.Message.Contains("integrity commitment", StringComparison.Ordinal)) { rejected = true; }
+            Require(rejected && activeRun.Text("status") == "waiting" && !activeRun["reports"].Entries().Any()
+                && selectedRun.Text("status") == "waiting" && !selectedRun["reports"].Entries().Any() && reportList.ItemCount == 0,
+                "A rejected completed-run recheck left an earlier verified report displayed as current.");
+            foreach (var report in reports)
+                Require(report.Value.SequenceEqual(await File.ReadAllBytesAsync(report.Key)), "Rechecking rewrote an original saved workbook.");
+        }
+        finally { await File.WriteAllBytesAsync(inventoryPath, inventory); }
+        await InvokeBindingAsync("Resume or recheck selected audit");
+        var deadline = Stopwatch.StartNew();
+        while (RunIsBusy(activeRun))
+        {
+            if (deadline.Elapsed > TimeSpan.FromMinutes(2)) throw new TimeoutException("The completed synthetic recheck did not finish.");
+            await Task.Delay(100); await RefreshActiveAsync();
+        }
+        Require(activeRun.Text("status") == "verified" && activeRun["reports"].Entries().Count() == reports.Count,
+            "Restoring the original synthetic input did not readmit its unchanged completed reports.");
+        foreach (var report in reports)
+            Require(report.Value.SequenceEqual(await File.ReadAllBytesAsync(report.Key)), "Readmission rewrote an original saved workbook.");
+    }
+
     private async Task VerifyRetainedModelControlsAsync(JsonObject demo, string dataDirectory)
     {
         await using var unavailable = new UnavailableModelProbe();

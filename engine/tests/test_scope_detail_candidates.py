@@ -9,6 +9,7 @@ from openpyxl import Workbook
 from getittaxed import execution, sources
 from getittaxed.service import discover_scopes
 from getittaxed.workbooks import inspect_template
+from engine.tests.source_layout_fixture import source_header
 
 
 class ScopeDetailCandidateTests(unittest.TestCase):
@@ -27,12 +28,16 @@ class ScopeDetailCandidateTests(unittest.TestCase):
         book = Workbook()
         book.active.title = "Audit"
         book.active["A1"] = text
+        layout = "Exclude the source title and column headings only at their exactly bound locations. Repeated later caption text may be a record."
+        book.active["A2"] = layout
+        self.header_ref = {"sheet": "Audit", "cell": "A2", "text": layout}
         book.save(self.template)
         ref = {"sheet": "Audit", "cell": "A1", "text": text}
         self.task = {"id": "count", "sheet": "Audit", "target": "B1", "kind": "aggregate",
-                     "depends_on": [], "requirement_refs": [ref],
+                     "depends_on": [], "requirement_refs": [ref, self.header_ref],
                      "operation": {"aggregate": "count", "relation": {
                          "type": "source", "table_id": table["id"],
+                         "header": source_header(["Company", "Branch"], self.header_ref),
                          "scope_fields": {"company": "Company", "branch": "Branch"},
                          "detail_key": {"fields": ["Company", "Branch"], "exclude_roles": [],
                                         "include_roles": ["ambiguous_header"], "requirement": ref}}}}
@@ -99,6 +104,8 @@ class ScopeDetailCandidateTests(unittest.TestCase):
                 plan = copy.deepcopy(self.plan)
                 relation = plan["tasks"][0]["operation"]["relation"]
                 relation["table_id"] = table["id"]
+                relation["header"] = source_header(["Company", "Branch", "Amount"], self.header_ref, row=2,
+                    preamble=[{"row": 1, "mode": "header", "cells": [{"column": 1, "value": "Current report"}]}])
                 relation["detail_key"]["include_roles"] = [role]
                 issues = []
                 discover_scopes(plan, inventory, issues, context=self.context)
@@ -115,7 +122,7 @@ class ScopeDetailCandidateTests(unittest.TestCase):
         relation["table_id"] = inventory["tables"][0]["id"]
         del relation["detail_key"]
         issues = []
-        scopes = discover_scopes(plan, inventory, issues)
+        scopes = discover_scopes(plan, inventory, issues, context=self.context)
         self.assertEqual([("ACME", "East")], [(scope["company"], scope["branch"]) for scope in scopes])
         self.assertEqual({(3, "company")}, {(issue["row"], issue["dimension"]) for issue in issues})
 

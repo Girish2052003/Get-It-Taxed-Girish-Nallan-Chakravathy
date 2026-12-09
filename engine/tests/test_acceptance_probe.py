@@ -5,6 +5,7 @@ from pathlib import Path
 
 from getittaxed import relations, sources
 from openpyxl import Workbook
+from engine.tests.source_layout_fixture import source_header
 
 script = Path(__file__).resolve().parents[2] / "scripts" / "acceptance_probe.py"
 spec = importlib.util.spec_from_file_location("acceptance_probe", script)
@@ -33,9 +34,12 @@ class IndependentProbeTests(unittest.TestCase):
             template = Workbook()
             text = "Group by category. Each detail row must have a Ref. Omit summary rows with a blank Ref."
             template.active["A1"] = text
+            layout = "The Entry register title and Ref, Category, Quantity heading row are structural source rows."
+            template.active["A2"] = layout
             template.save(base / "check.xlsx")
             inventory = sources.index_sources(source, base / "cache")
             ref = {"sheet": "Sheet", "cell": "A1", "text": text}
+            header_ref = {"sheet": "Sheet", "cell": "A2", "text": layout}
             measures = [
                 {"heading": "N", "aggregate": "count"},
                 {"heading": "Units", "aggregate": "sum", "field": "Q"},
@@ -44,6 +48,8 @@ class IndependentProbeTests(unittest.TestCase):
                 "relation": {
                     "type": "source",
                     "table_id": inventory["tables"][0]["id"],
+                    "header": source_header(["Ref", "Category", "Quantity"], header_ref, row=2,
+                        preamble=[{"row": 1, "mode": "header", "cells": [{"column": 1, "value": "Entry register"}]}]),
                     "fields": {"Ref": "Ref", "K": "Category", "Q": "Quantity"},
                     "detail_key": {
                         "fields": ["Ref"],
@@ -61,7 +67,7 @@ class IndependentProbeTests(unittest.TestCase):
                 "depends_on": [],
                 "kind": "aggregate",
                 "operation": op,
-                "requirement_refs": [ref],
+                "requirement_refs": [ref, header_ref],
             }
             oracle = {
                 "sources": [

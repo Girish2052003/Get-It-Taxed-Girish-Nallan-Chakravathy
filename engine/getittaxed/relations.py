@@ -258,6 +258,11 @@ class Population:
 
 
 def _check_detail_rules(root, context, requirement_refs):
+    from .source_headers import check_header_grounding
+
+    for leaf in leaves(root):
+        if "header" in leaf.spec:
+            check_header_grounding(leaf.spec["header"], context, requirement_refs)
     rules = [n.spec["detail_key"] for n in leaves(root) if "detail_key" in n.spec]
     if not rules:
         return
@@ -361,6 +366,8 @@ def _reconstruct_detail(mapped, rule):
 
 def _mapped_source_records(table, mapping):
     """Map captured physical cells before any inferred context can affect a key."""
+    from .source_headers import candidate_cells
+
     mapped = []
     for record in iter_records({"tables": [table]}, table["id"]):
         missing = record["evidence"].get("unavailable_fields", {})
@@ -376,6 +383,7 @@ def _mapped_source_records(table, mapping):
                     "unavailable_fields": {k: missing[v] for k, v in mapping.items() if v in missing},
                     **{key: record["evidence"][key] for key in ("section_row", "section_candidate")
                        if key in record["evidence"]},
+                    **candidate_cells(table, record),
                 },
             }
         )
@@ -387,7 +395,7 @@ def _mapped_source_records(table, mapping):
     return mapped
 
 
-def _source_population(table, mapping, detail_key=None, context_fields=None, *, verify=False):
+def _source_population(table, mapping, detail_key=None, context_fields=None, *, header=None, verify=False):
     """Use the same explicit physical population contract for execution and scopes.
 
     Callers establish requirement grounding first. The verifier still uses the
@@ -398,18 +406,22 @@ def _source_population(table, mapping, detail_key=None, context_fields=None, *, 
         from .source_context import SectionContext
 
         section_context = SectionContext(table, context_fields, mapping=mapping,
-                                         detail_key=detail_key, verify=verify)
+                                         detail_key=detail_key, header=header, verify=verify)
         mapped = section_context.mapped_records
+        heading = section_context.header_decisions
         body, structural = section_context.detail_records, section_context.detail_exclusions
         for record in body:
             contextual, unavailable = section_context.resolve(record, verify=verify)
             record["values"].update(contextual)
             record["evidence"]["unavailable_fields"].update(unavailable)
     else:
+        from .source_headers import interpret_header
+
         mapped = _mapped_source_records(table, mapping)
+        interpreted, heading = interpret_header(table, mapped, header, verify=verify)
         classify = _reconstruct_detail if verify else _detail_records
-        body, structural = classify(mapped, detail_key)
-    return mapped, body, structural, section_context
+        body, structural = classify(interpreted, detail_key)
+    return mapped, body, structural, section_context, heading
 
 
 def _source(node, op, context, verify, trace, files, checked):
@@ -426,13 +438,25 @@ def _source(node, op, context, verify, trace, files, checked):
     scoped = ev.predicates(source_operation, active, independent=verify)
     section_context = None
     structural = []
+    heading = []
     if rejected:
         mapped = _mapped_source_records(table, node.mapping)
+        if node.spec.get("header"):
+            from .source_headers import interpret_header
+
+            # A proved table-wide scope exclusion does not make an invalid
+            # supplied header declaration true. Check its cells, while keeping
+            # every physical row attributed to the actual scope exclusion.
+            _, heading = interpret_header(table, mapped, node.spec["header"], verify=verify)
         kept, excluded = [], {"metadata_" + rejected: [r["row"] for r in mapped]}
     else:
-        mapped, body, structural, section_context = _source_population(
-            table, node.mapping, node.spec.get("detail_key"), node.spec.get("context_fields"), verify=verify)
+        mapped, body, structural, section_context, heading = _source_population(
+            table, node.mapping, node.spec.get("detail_key"), node.spec.get("context_fields"),
+            header=node.spec.get("header"), verify=verify)
         kept, excluded = selector(body, scoped, source_operation)
+        omitted_headers = [item["row"] for item in heading if item["mode"] == "header"]
+        if omitted_headers:
+            excluded["source_header"] = omitted_headers
     if structural:
         excluded["detail_key"] = [r["row"] for r in structural]
     demand(
@@ -454,6 +478,7 @@ def _source(node, op, context, verify, trace, files, checked):
             "scope_evidence": metadata,
             "metadata_applies": rejected is None,
             "detail_key_exclusions": structural,
+            **({"header_decisions": heading} if heading else {}),
             **({"context_evidence": section_context.receipt()} if section_context else {}),
         }
     )

@@ -16,7 +16,7 @@ The generated template requests three financial outputs:
 | Total amount | Sum `Amount` over that complete family | Sum of all physical source amounts, also checked against the closed form |
 | Average amount | Preserve and execute the template formula `=B3/B2` after both upstream tasks pass verification | Physical total divided by physical count |
 
-The authored plan binds a source schema family, not a list of selected filenames. The benchmark independently checks that both aggregate receipts include every physical workbook and select each physical detail row exactly once, with no excluded rows. A duplicated row fails this check even if the aggregate values remain unchanged.
+The authored plan binds a source schema family. Under the v18 reader, the first heading row remains in each physical candidate population. The synthetic template explicitly declares that row's role, and the plan binds its exact `Record ID` and `Amount` cells. The benchmark checks the physical row count, that one exact heading exclusion per workbook, and every detail row selected exactly once. No transaction may be excluded. A duplicated row or an additional excluded record fails even if the aggregate values remain unchanged. Earlier receipts retain the population semantics of their recorded reader version.
 
 The application must report `verified`, retain all three verified task receipts, finish workbook publication and produce a complete cell-accountability ledger. The benchmark then reads the saved XLSX numeric cells directly from OOXML and compares them with independent expectations. It also checks the preserved formula's two declared upstream dependencies. Network policy is offline and no model profiles or roles are configured.
 
@@ -72,3 +72,29 @@ The [retained synthetic execution receipt](validation/synthetic-financial-execut
 | Allocated complete workspace | 20,578,304 bytes |
 
 Both aggregate receipts selected all 1,000 source workbooks and each of the 2,000 physical detail rows exactly once. No records were excluded. The saved workbook values, task results and independent physical-source expectations agreed. This is successful synthetic financial execution, with the limitations described above; it is not live-model or actual-client acceptance.
+
+## Historical 100,000-workbook diagnostic
+
+[Run 48353062674](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/actions/runs/48353062674)
+completed the unchanged benchmark at historical commit
+`28c7a50b2e544f67f2f6c8f811f1b1609768e8f5`, source index **v14**.
+It produced one report from three verified tasks over **100,000 distinct XLSX
+workbooks and 200,000 detail records**, with zero model calls. The saved count
+was 200,000, exact sum 200,001,000.00 and mean 1,000.005; the independent source
+and saved-output checks agreed, and each detail row was selected once.
+
+The target measurement took 927.174 seconds: source generation 17.192 seconds,
+Application execution 796.761 seconds and independent verification 113.131
+seconds. The separate 1,000-file pilot and supervisor overhead are excluded
+from that target total. Approximately one-second samples observed a process-tree
+RSS peak of 5,586,538,496 bytes (5.203 GiB). Shared pages can be counted more than
+once and shorter peaks can be missed; this is not a memory guarantee.
+
+The artifact digest, all 73 bound source entries, source hashes and raw stage
+and memory journals were independently reconciled. The local review examined
+the retained CI evidence; it did not rerun the generated corpus. See the
+[complete diagnostic receipt](validation/historical-financial-execution-100000-0.4.0.json).
+This establishes the specified historical synthetic workload. It does not
+validate v18, live AI interpretation, actual client reports or a complete
+one-million-workbook financial audit. The interrupted million-file attempt
+remains an unsuccessful separate measurement.

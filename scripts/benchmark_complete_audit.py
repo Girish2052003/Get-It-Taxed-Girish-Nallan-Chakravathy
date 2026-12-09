@@ -37,7 +37,7 @@ from getittaxed.updates import sha256_file
 from getittaxed.workbooks import inspect_template
 from scripts.benchmark_unique_workbooks import (
     GIB, _peak_rss, _positive, _verify, footprint, generate_corpus, raw_records,
-    storage_preflight,
+    storage_preflight, fixture_header,
 )
 
 
@@ -73,7 +73,8 @@ def create_case(workspace, threshold, *, sheet_name="Measured outputs", output_c
     sheet = book.active
     sheet.title = sheet_name
     sheet["A1"] = (f"Use every source workbook and preserve every transaction without deduplication. "
-                   f"Select records with Amount > {threshold}. Count them in {target}2 and sum Amount in {target}3.")
+                   f"Select records with Amount > {threshold}. Count them in {target}2 and sum Amount in {target}3. "
+                   "Source row 1 contains the Record ID and Amount headings, not a transaction.")
     sheet[f"{label}2"] = "Number of selected transactions"
     sheet[f"{label}3"] = "Total amount of selected transactions"
     sheet[f"{label}4"] = "Mean amount of selected transactions"
@@ -110,6 +111,7 @@ def create_case(workspace, threshold, *, sheet_name="Measured outputs", output_c
                     if reference not in cited:
                         cited.append(reference)
         task["requirement_refs"] = cited
+        task["operation"]["relation"]["header"] = fixture_header(next(ref for ref in cited if ref.get("cell") == "A1"))
     targets = {task["target"]: task["id"] for task in tasks}
     cells = []
     for cell in inventory["sheets"][0]["cells"]:

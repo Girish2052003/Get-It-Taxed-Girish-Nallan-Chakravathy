@@ -35,8 +35,10 @@ class Binary12CatalogTests(unittest.TestCase):
         for table in inv["tables"]:
             self.assertEqual("BIFF12", table["metadata"]["binary_format"])
             records = list(sources.iter_records(inv, table["id"]))
-            self.assertEqual(1, len(records))
-            record = records[0]
+            self.assertEqual([1, 5], [record["row"] for record in records])
+            self.assertEqual("ambiguous_header", records[0]["evidence"]["row_role"])
+            self.assertEqual({"ID": "ID", "Amount": "Amount", "Calculated": "Calculated"}, records[0]["values"])
+            record = records[1]
             self.assertEqual(5, record["row"])
             self.assertEqual({"ID": "00017", "Amount": "2.5", "Calculated": None}, record["values"])
             issue = record["evidence"]["unavailable_fields"]["Calculated"]

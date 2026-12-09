@@ -8,6 +8,7 @@ from pathlib import Path
 from openpyxl import Workbook, load_workbook
 
 from getittaxed import execution, sources
+from engine.tests.source_layout_fixture import source_header
 
 
 class SectionContextTests(unittest.TestCase):
@@ -35,6 +36,9 @@ class SectionContextTests(unittest.TestCase):
         instruction = ("List each transaction with its required net amount, reference, account name and area "
                        "from its source section. A section has no net identifier.")
         template.active["A1"] = instruction
+        layout = "The source title and column headings before its account sections are structural rows; exclude only their exactly bound cells."
+        template.active["A2"] = layout
+        header_ref = {"sheet": "Current report", "cell": "A2", "text": layout}
         self.template = self.root / "master.xlsx"
         template.save(self.template)
         self.inventory = sources.index_sources(self.source, self.root / "cache")
@@ -42,11 +46,13 @@ class SectionContextTests(unittest.TestCase):
         self.context = {"inventory": self.inventory, "scope": {}, "template_path": str(self.template)}
         self.task = {
             "id": "Current report!A3", "sheet": "Current report", "target": "A3", "kind": "table",
-            "depends_on": [], "requirement_refs": [{"sheet": "Current report", "cell": "A1", "text": instruction}],
+            "depends_on": [], "requirement_refs": [{"sheet": "Current report", "cell": "A1", "text": instruction}, header_ref],
             "operation": {
                 "type": "table", "include_headers": False,
                 "relation": {
                     "type": "source", "table_id": self.table["id"],
+                    "header": source_header(["Reference", "Units", "Net"], header_ref, row=2,
+                        preamble=[{"row": 1, "mode": "header", "cells": [{"column": 1, "value": "Current transaction report"}]}]),
                     "fields": {"reference": "Reference", "net": "Net"},
                     "detail_key": {"fields": ["net"], "exclude_roles": ["ambiguous_section"],
                                    "requirement": {"sheet": "Current report", "cell": "A1", "text": instruction}},
@@ -98,7 +104,8 @@ class SectionContextTests(unittest.TestCase):
         result = self.query(task, {**self.context, "scope": {"branch": "East"}})
         self.assertEqual(["first", "second"], [row[0] for row in result["value"]])
         self.assertEqual([4, 5], result["evidence"]["inputs"][0]["selected_rows"])
-        self.assertEqual({"branch": [7], "detail_key": [3, 6]}, result["evidence"]["inputs"][0]["excluded_rows"])
+        self.assertEqual({"branch": [7], "detail_key": [3, 6], "source_header": [1, 2]},
+                         result["evidence"]["inputs"][0]["excluded_rows"])
 
     def test_application_discovers_branches_from_the_same_declared_context(self):
         from getittaxed.service import discover_scopes
@@ -144,7 +151,7 @@ class SectionContextTests(unittest.TestCase):
         table = inventory["tables"][0]
         relation = self.task["operation"]["relation"]
         context = SectionContext(table, relation["context_fields"], mapping=relation["fields"],
-                                 detail_key=relation["detail_key"])
+                                 detail_key=relation["detail_key"], header=relation["header"])
         records = {record["row"]: record for record in sources.iter_records(inventory, table["id"])}
         self.assertEqual("ambiguous_section", records[6]["evidence"]["row_role"])
         self.assertEqual("Cove Outlet", context.resolve(records[4])[0]["account"])
@@ -195,7 +202,7 @@ class SectionContextTests(unittest.TestCase):
         table = inventory["tables"][0]
         relation = self.task["operation"]["relation"]
         context = SectionContext(table, relation["context_fields"], mapping=relation["fields"],
-                                 detail_key=relation["detail_key"])
+                                 detail_key=relation["detail_key"], header=relation["header"])
         records = {record["row"]: record for record in sources.iter_records(inventory, table["id"])}
         values, unavailable = context.resolve(records[3])
         self.assertIsNone(values["account"])
@@ -206,8 +213,8 @@ class SectionContextTests(unittest.TestCase):
 
     def test_merged_layout_alone_cannot_promote_or_remove_source_records(self):
         rows = list(sources.iter_records(self.inventory, self.table["id"]))
-        self.assertEqual([3, 4, 5, 6, 7], [row["row"] for row in rows])
-        self.assertTrue(rows[0]["evidence"]["section_candidate"])
+        self.assertEqual([1, 2, 3, 4, 5, 6, 7], [row["row"] for row in rows])
+        self.assertTrue(rows[2]["evidence"]["section_candidate"])
         task = copy.deepcopy(self.task)
         del task["operation"]["relation"]["detail_key"]
         result = execution.execute_task(task, self.context)

@@ -4,6 +4,7 @@ import datetime as dt
 import json
 import operator
 import re
+import sqlite3
 import string
 import unicodedata
 from collections import Counter, defaultdict
@@ -194,7 +195,9 @@ def predicates(op, scope, *, independent=False, bound_scope=None):
 
 def coerce(val, mode, fmt=None):
     if mode == "fold":
-        return str(val).strip().casefold()
+        identity = str(val).strip().casefold()
+        need(bool(identity), "missing", "A company or branch scope identity contains only whitespace")
+        return identity
     if mode in ("decimal", "number"):
         return number(val)
     if mode == "percentage":
@@ -1598,7 +1601,9 @@ def verify_task(task, result, context):
             "reason": "Evidence and output reconstructed",
         }
     except Exception as exc:
-        return {"passed": False, "checks": checks, "reason": str(exc)}
+        return {"passed": False, "checks": checks, "reason": str(exc),
+                **({"verification_incomplete": True} if context.get("retained_verification")
+                   and isinstance(exc, (OSError, sqlite3.Error)) else {})}
 
 
 def final_formula_issues(template_path, results, tasks, *, cell_policy=None):

@@ -1,6 +1,7 @@
 """Reconcile independently requested table projections and grouped measures."""
 
 import copy
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -25,7 +26,10 @@ class OutputContract(unittest.TestCase):
         self.root = Path(temp.name)
         sources = self.root / "source"
         sources.mkdir()
-        (sources / "rows.csv").write_text("Location,Units,Net\nNorth,2,5.50\nNorth,3,7.25\nSouth,1,9.00\n")
+        (sources / "rows.json").write_text(json.dumps([
+            {"Location": "North", "Units": "2", "Net": "5.50"},
+            {"Location": "North", "Units": "3", "Net": "7.25"},
+            {"Location": "South", "Units": "1", "Net": "9.00"}]))
         self.catalog = index_sources(sources, self.root / "cache")
         book = Workbook()
         sheet = book.active

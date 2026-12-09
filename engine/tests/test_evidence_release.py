@@ -1,5 +1,6 @@
 """Release regressions for numerical provenance and the final workbook boundary."""
 import copy
+import json
 import tempfile
 import unittest
 import zipfile
@@ -43,7 +44,7 @@ class ReleaseEvidenceTests(unittest.TestCase):
         }
 
     def index(self):
-        (self.source / "rows.csv").write_text("X,Y\n2,4\n", encoding="utf-8")
+        (self.source / "rows.json").write_text(json.dumps([{"X": "2", "Y": "4"}]), encoding="utf-8")
         self.context["inventory"] = sources.index_sources(self.source, self.root / "index")
         return self.context["inventory"]["tables"][0]["id"]
 
@@ -132,7 +133,7 @@ class ReleaseEvidenceTests(unittest.TestCase):
         inventory = self.context["inventory"]
         sources.verify_inventory_integrity(inventory)
         # Current user sources can change; retained inputs may not.
-        (self.source / "rows.csv").write_text("new source version")
+        (self.source / "rows.json").write_text("new source version")
         sources.verify_inventory_integrity(inventory)
         snapshot = Path(inventory["files"][0]["snapshot_path"])
         original = snapshot.read_bytes()

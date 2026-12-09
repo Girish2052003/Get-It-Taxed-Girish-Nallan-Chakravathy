@@ -108,33 +108,19 @@ def _uncertain_heading(sample, chosen):
 
 
 def retained_header_candidate(metadata, following_rows):
-    """Check the captured header boundary with bounded, read-only lookahead.
+    """An omitted inferred heading cannot authorize a current population.
 
-    Explicit native headers and already-retained uncertain rows keep their own
-    contracts. Older ordinary-grid descriptors preserve the exact header and
-    preamble; singleton or unavailable-caption candidates need bounded indexed
-    body lookahead, shared with the current reader's exact boundary assessment.
+    Native declarations and already-retained candidates remain readable. For
+    an older ordinary grid, even a text-to-number transition cannot prove that
+    its first text row was not a record. The committed descriptor establishes
+    that physical omission without scanning any body rows or source workbook.
+    ``following_rows`` remains accepted for historical callers; it is not read.
     """
     if (metadata.get("native_range") or metadata.get("header_row") is None
             or not isinstance(metadata.get("header_values"), list)):
         return None
-    sample = [(item["row"], item["values"], {k: v for k, v in item.items() if k not in {"row", "values"}})
-              for item in metadata.get("preamble", ())]
-    chosen = len(sample)
-    sample.append((metadata["header_row"], metadata["header_values"], metadata.get("header_evidence", {})))
-    following = iter(itertools.islice(following_rows, max(0, 64 - len(sample))))
-    if len(_occupied(sample[chosen][1], sample[chosen][2])) <= 1:
-        for item in following:
-            sample.append(item)
-            if len(_occupied(item[1], item[2])) >= 2:
-                break
-    index = _candidate_index(sample, chosen)
-    if (sample[index][2].get("unavailable_cells") and sum(_label(value) for value in sample[index][1]) >= 2
-            and index + 1 == len(sample)):
-        item = next(following, None)
-        if item is not None:
-            sample.append(item)
-    return _uncertain_heading(sample, chosen)
+    return {"row": metadata["header_row"], "values": metadata["header_values"],
+            **metadata.get("header_evidence", {})}
 
 
 def _numeric(value):
@@ -254,6 +240,10 @@ def grid_tables(rows, sheet, fmt):
     first_width = len(values)
     has_heading = any(_label(value) for value in values)
     uncertain_header = _uncertain_heading(sample, i)
+    candidate = uncertain_header or ({"row": rn, "values": values, **header_info} if has_heading else None)
+    # Captions are descriptive field aliases, never an exclusion permission.
+    # Preserve the existing physical names for mixed/unknown captions and the
+    # observed labels for ordinary captions; both populations retain every row.
     if uncertain_header:
         # Retain the candidate and any preceding uncertain sections instead
         # of treating a title as a confirmed heading or a detail record.
@@ -263,16 +253,16 @@ def grid_tables(rows, sheet, fmt):
         # evidence under physical generated headings, including the first row.
         i, rn, values, header_info = -1, None, [], {}
     columns, synthetic, seen = [], [], set()
-    meta = {"format": fmt, "record_type": "table", "header_row": rn, "column_positions": {},
+    preamble_rows = [item for item in sample if candidate and item[0] < candidate["row"]]
+    meta = {"format": fmt, "record_type": "table", "header_row": None, "column_positions": {},
             "header_values": values, "generated_headings": synthetic, "preamble": [
-                {"row": n, "values": v, **extra} for n, v, extra in (sample[:i] if has_heading else ())],
-            "header_inference": ("Mixed or unavailable values have no confirmed header boundary; all rows retained and candidate role unresolved"
-                                 if uncertain_header else "Earliest plausible multi-column header in first 64 nonempty rows, with physical merged preamble and positional columns retained"
-                                 if has_heading else "No textual heading found; generated physical column names retain every numeric or formula source row"),
+                {"row": n, "values": v, **extra} for n, v, extra in preamble_rows],
+            "header_inference": ("Inferred headings and preamble remain physical records; their role requires an exact grounded source-header or detail decision"
+                                 if candidate else "No textual heading found; generated physical column names retain every numeric or formula source row"),
             "header_evidence": header_info,
             "structural_counts": {}, "ambiguous_structure_count": 0}
-    if uncertain_header:
-        meta["header_candidate"] = uncertain_header
+    if candidate:
+        meta["header_candidate"] = candidate
     original_names = {str(v).strip() for v in values if _present(v)}
 
     def extend(width):
@@ -296,8 +286,8 @@ def grid_tables(rows, sheet, fmt):
         sums, group, counts = {}, {}, Counter()
         last_summary = set()
         section = None
-        preamble = {tuple(p[1]) for p in sample[:i]} if has_heading else set()
-        for n, vals, extra in itertools.chain(sample[i+1:], rows):
+        preamble = {tuple(p[1]) for p in preamble_rows}
+        for n, vals, extra in itertools.chain(sample, rows):
             extend(len(vals))
             unavailable = extra.get("unavailable_cells", {})
             if unavailable:
@@ -308,9 +298,9 @@ def grid_tables(rows, sheet, fmt):
             numeric = _numeric_fields(vals)
             role, reason = _row_role(vals, extra, values, rn or 0, preamble, numeric, sums, group, last_summary,
                                      sheet is not None and bool(preamble))
-            if uncertain_header and n == uncertain_header["row"]:
-                role, reason = "ambiguous_header", "Mixed or unavailable values may belong to a detail record or an undeclared header"
-            elif uncertain_header and n < uncertain_header["row"]:
+            if candidate and n == candidate["row"]:
+                role, reason = "ambiguous_header", "An undeclared heading candidate can also be a source record; only an explicit grounded decision establishes its role"
+            elif candidate and n < candidate["row"]:
                 role, reason = "ambiguous_section", "Possible preamble before an uncertain heading; original row retained"
             elif (role == "detail" and len(vals) > len(values)
                     and sum(_label(v) for v in vals) >= 2 and all(_label(v) for v in vals if _present(v))):

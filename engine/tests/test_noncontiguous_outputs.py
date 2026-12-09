@@ -1,6 +1,7 @@
 """Physical output columns come from current template coordinates, including gaps."""
 
 import copy
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -20,7 +21,9 @@ class NoncontiguousOutputs(unittest.TestCase):
         self.root = Path(temporary.name)
         source = self.root / "source"
         source.mkdir()
-        (source / "rows.csv").write_text("Code,Units,Rate\n001,2,0.30\n002,5,0.20\n")
+        (source / "rows.json").write_text(json.dumps([
+            {"Code": "001", "Units": "2", "Rate": "0.30"},
+            {"Code": "002", "Units": "5", "Rate": "0.20"}]))
         self.inventory = sources.index_sources(source, self.root / "cache")
         book = Workbook()
         sheet = book.active

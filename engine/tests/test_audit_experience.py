@@ -56,9 +56,10 @@ class AuditExperienceTests(unittest.TestCase):
         folder.mkdir()
         source = folder / "source"
         source.mkdir()
-        (source / "transactions.csv").write_text(
-            "Company,Branch,Code,Amount\n" + "".join(
-                f"{self.company},East,item-X,{value}\n" for value in amounts), encoding="utf-8")
+        (source / "transactions.json").write_text(json.dumps([
+            {"Company": self.company, "Branch": "East", "Code": "item-X", "Amount": value}
+            for value in amounts
+        ]), encoding="utf-8")
         template_path = folder / "template.xlsx"
         instruction = f"Return the single Amount where Code equals item-X and Amount exceeds {threshold}."
         book = Workbook()
@@ -111,7 +112,7 @@ class AuditExperienceTests(unittest.TestCase):
             self.assertEqual("previous_attempt_failed", candidate["pattern"]["disposition"])
             self.assertEqual(digest_file(directory / "plan.json"), candidate["provenance"]["plan_sha256"])
             wire = canonical(candidate["pattern"])
-            for old in ("31.17", "42.29", '"25"', "987654321", "item-X", "transactions.csv", self.company, "Review", "B2"):
+            for old in ("31.17", "42.29", '"25"', "987654321", "item-X", "transactions.csv", "transactions.json", self.company, "Review", "B2"):
                 self.assertNotIn(old, wire)
         memory = MemoryStore(self.app.data_dir)
         learned = memory.learn_failures(directory, record)

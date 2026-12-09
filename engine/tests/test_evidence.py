@@ -12,6 +12,7 @@ from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font
 from openpyxl.worksheet.table import Table
 from pypdf import PdfWriter
+from engine.tests.source_layout_fixture import source_header, with_headers
 
 
 class EvidenceTests(unittest.TestCase):
@@ -56,24 +57,32 @@ class EvidenceTests(unittest.TestCase):
         table = next(t for t in inventory["tables"] if t["path"] == name)
         self.ctx = {"inventory": inventory, "scope": self.scope, "upstream": {}}
         self.set_requirement("Select records with Gross greater than 100.")
-        self.op = {
+        self.authored_layout = layout
+        self.op = with_headers({
             "table_id": table["id"],
             "aggregate": "sum",
             "field": "Gross",
             "scope_fields": {"company": "Entity", "branch": "Unit", "date": "Date"},
             "filters": [{"field": "Gross", "op": "gt", "value": "100"}],
-        }
+        }, {table["id"]: self.header(layout)})
         return dest, table
+
+    def header(self, layout):
+        return source_header(layout, self.requirement_refs[1], row=2, preamble=[{
+            "row": 1, "mode": "header", "cells": [{"column": 1, "value": "Generated transaction extract"}]}])
 
     def set_requirement(self, text):
         """Real user-authored fixture input, separate from the proposed operation."""
         book = Workbook()
         book.active.title = "Results"
         book.active["A1"] = text
+        structure = "Treat the source column captions as headings and the preceding export title as report metadata."
+        book.active["A2"] = structure
         path = self.base / "fixture-template.xlsx"
         book.save(path)
         self.ctx["template_path"] = str(path)
-        self.requirement_refs = [{"sheet": "Results", "cell": "A1", "text": text}]
+        self.requirement_refs = [{"sheet": "Results", "cell": "A1", "text": text},
+                                 {"sheet": "Results", "cell": "A2", "text": structure}]
 
     def task(self, kind="aggregate", op=None):
         return {
@@ -94,27 +103,32 @@ class EvidenceTests(unittest.TestCase):
         return result
 
     def test_scoped_threshold_duplicates_lineage(self):
-        self.transaction_file()
+        _, table = self.transaction_file()
         task = self.task()
         gt = self.computed(task)
         self.assertEqual("202.5", gt["value"])
-        self.assertEqual([4, 5], gt["evidence"]["selected_rows"])
+        self.assertEqual([[[table["id"], 4]], [[table["id"], 5]]], gt["evidence"]["selected_rows"])
+        self.assertEqual({"filter_0": [[[table["id"], 3]]]}, gt["evidence"]["excluded_rows"])
+        source, = gt["evidence"]["inputs"]
+        self.assertEqual(table["id"], source["id"])
+        self.assertEqual(9, source["row_count"])
+        self.assertEqual([3, 4, 5], source["selected_rows"])
         self.assertEqual(
             {
-                "filter_0": [3],
                 "branch": [6],
                 "period_start": [7],
                 "period_end": [8],
                 "company": [9],
+                "source_header": [1, 2],
             },
-            gt["evidence"]["excluded_rows"],
+            source["excluded_rows"],
         )
         self.op["filters"][0]["op"] = "ge"
         self.assertEqual("302.5", self.computed(task)["value"])
         self.op["deduplicate"] = True
         dedup = self.computed(task)
         self.assertEqual("201.25", dedup["value"])
-        self.assertEqual([5], dedup["evidence"]["excluded_rows"]["duplicate"])
+        self.assertEqual([[[table["id"], 5]]], dedup["evidence"]["excluded_rows"]["duplicate"])
 
     def test_changes_to_names_headings_order_and_period(self):
         path, table = self.transaction_file(
@@ -134,7 +148,10 @@ class EvidenceTests(unittest.TestCase):
         t = self.ctx["inventory"]["tables"][0]
         self.assertNotEqual(prev, self.ctx["inventory"]["sha256"])
         self.assertEqual("sub/moved.csv", t["path"])
-        self.op.update(table_id=t["id"], field="Settlement value")
+        self.op["field"] = "Settlement value"
+        self.authored_layout = tuple({"Gross": "Settlement value", "Unit": "Location"}.get(name, name)
+                                     for name in self.authored_layout)
+        self.op["relation"].update(table_id=t["id"], header=self.header(self.authored_layout))
         self.op["filters"][0]["field"] = "Settlement value"
         self.op["scope_fields"]["branch"] = "Location"
         self.ctx["scope"]["period_end"] = "2024-01-01"
@@ -180,7 +197,7 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(
             "missing", execution.execute_task(self.task(), self.ctx)["category"]
         )
-        self.op["table_id"] = "unavailable"
+        self.op["relation"]["table_id"] = "unavailable"
         self.assertEqual(
             "missing", execution.execute_task(self.task(), self.ctx)["category"]
         )
@@ -202,7 +219,8 @@ class EvidenceTests(unittest.TestCase):
             if field == "value":
                 changed["value"] = "17"
             if field == "evidence":
-                changed["evidence"]["selected_rows"] = [3, 4]
+                identity = task["operation"]["relation"]["table_id"]
+                changed["evidence"]["selected_rows"] = [[[identity, 3]], [[identity, 4]]]
             self.assertFalse(execution.verify_task(task, changed, self.ctx)["passed"])
         Path(self.ctx["inventory"]["files"][0]["snapshot_path"]).write_text("altered")
         self.assertFalse(execution.verify_task(task, result, self.ctx)["passed"])
@@ -274,10 +292,9 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(3, rows[1]["row"])
         self.assertEqual("0001", rows[0]["values"]["code"])
         self.assertEqual("items", tables["nested.json"]["sheet"])
-        self.assertEqual(
-            "01",
-            next(sources.iter_records(inv, tables["tab.tsv"]["id"]))["values"]["id"],
-        )
+        tsv_rows = list(sources.iter_records(inv, tables["tab.tsv"]["id"]))
+        self.assertEqual([(1, "id"), (2, "01")], [(r["row"], r["values"]["id"]) for r in tsv_rows])
+        self.assertEqual("ambiguous_header", tsv_rows[0]["evidence"]["row_role"])
         for name in ["notes.txt", "scan.pdf", "notice.docx"]:
             self.assertEqual("text_only", files[name]["status"])
         self.assertEqual(
@@ -317,15 +334,19 @@ class EvidenceTests(unittest.TestCase):
         inv = sources.index_sources(self.folder, self.cache)
         table = inv["tables"][0]
         self.assertEqual(2, len(inv["tables"]))
-        self.assertEqual(3, table["metadata"]["header_row"])
+        self.assertIsNone(table["metadata"]["header_row"])
+        self.assertEqual(3, table["metadata"]["header_candidate"]["row"])
         self.assertEqual(4, table["metadata"]["column_positions"]["Amount"])
         rows = list(sources.iter_records(inv, table["id"]))
-        self.assertEqual([4, 5], [r["row"] for r in rows])
-        self.assertIn("D4", rows[0]["evidence"]["unavailable_cells"])
-        self.assertTrue(rows[0]["values"]["Date"].startswith("2024-01-01"))
+        self.assertEqual([1, 3, 4, 5], [r["row"] for r in rows])
+        self.assertIn("D4", rows[2]["evidence"]["unavailable_cells"])
+        self.assertTrue(rows[2]["values"]["Date"].startswith("2024-01-01"))
         self.ctx = {"scope": {}, "inventory": inv}
+        self.set_requirement("Sum Amount for the source records.")
         task = self.task(
-            op={"aggregate": "sum", "field": "Amount", "table_id": table["id"]}
+            op=with_headers({"aggregate": "sum", "field": "Amount", "table_id": table["id"]}, {
+                table["id"]: source_header(["Key", "Date", "Qty", "Amount"], self.requirement_refs[1], row=3,
+                    preamble=[{"row": 1, "mode": "header", "cells": [{"column": 1, "value": "report"}]}])})
         )
         self.assertEqual(
             "unsupported", execution.execute_task(task, self.ctx)["category"]
@@ -355,8 +376,12 @@ class EvidenceTests(unittest.TestCase):
         sheet.add_table(Table(displayName="RightTable", ref="H3:I4"))
         book.save(self.folder / "layout.xlsx")
         inv = sources.index_sources(self.folder, self.cache)
-        tables = {t["metadata"]["native_name"]: t for t in inv["tables"]}
+        tables = {t["metadata"]["native_name"]: t for t in inv["tables"] if t["metadata"].get("native_name")}
         self.assertEqual({"LeftTable", "RightTable"}, set(tables))
+        residual, = [t for t in inv["tables"] if not t["metadata"].get("native_name")]
+        retained = list(sources.iter_records(inv, residual["id"]))
+        self.assertEqual([1], [row["row"] for row in retained])
+        self.assertEqual("Two unrelated extracts", retained[0]["values"]["Two unrelated extracts"])
         left = tables["LeftTable"]
         self.assertEqual(4, left["metadata"]["column_positions"]["Amount"])
         self.assertEqual(3, left["metadata"]["header_row"])

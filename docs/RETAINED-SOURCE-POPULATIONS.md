@@ -15,9 +15,12 @@ automatically excluded inferred roles:
 | `section` | A merged or isolated caption did not establish that the row could be removed from the financial population. |
 | `repeated_header` | A legitimate record could contain the same values as the headings. |
 | `repeated_preamble` | Repeated report text alone did not establish a safe exclusion. |
+| Ordinary inferred `header_row` and its preamble | Text captions, even before numeric rows, did not establish permission to omit the first physical records. |
 
 The gate depends on the recorded exclusions, **not solely on the extraction
-version**. A safe retained CSV population remains executable. Native Excel
+version**. Intrinsically named JSON records and native Excel Table layouts
+remain executable when their actual population is compatible. An old plain CSV
+whose inferred heading was omitted requires fresh extraction. Native Excel
 table totals use the distinct `declared_total` role and remain supported.
 Current `ambiguous_*` candidates are already retained in the row body; their
 ordinary grounded inclusion/exclusion rules still apply.
@@ -26,13 +29,19 @@ ordinary grounded inclusion/exclusion rules still apply.
 
 Existing inventories, indexed body rows, structural evidence, reports, and
 receipts remain readable as historical evidence. The compatibility gate does
-not edit, migrate, reindex, delete, or relabel those artifacts.
+not edit, migrate, reindex, delete, or relabel those original artifacts. An
+explicit recheck updates current run links and output status notices so an old
+report is clearly historical until current admission succeeds.
 
 An affected retained run cannot execute or independently verify financial
 results under the current engine. The scheduler checks before ledger ownership,
 attempt claims, or reuse of old verified receipts. Application resume and model
-reconfiguration check before changing saved settings, run artifacts, counters,
-or budgets, including the early return for an already verified historical run.
+reconfiguration check before changing saved settings, counters or budgets.
+Explicit resume also checks formerly verified runs; there is no completed-run
+shortcut. It first withholds current report links, then authenticates retained
+inputs. A failed or unavailable preflight preserves the original report bytes,
+receipts, task attempts and model charges while recording the current waiting
+state and historical-output status.
 The supervised invocation also checks after the normal committed-catalog
 integrity proof and before planning or financial reuse.
 
@@ -67,9 +76,14 @@ direct-table and relational operations. The scheduler also reused that retained
 numerical receipt, and ordinary resume/model switching proceeded.
 
 The regression suite verifies that those financial paths now refuse the old
-population while safe legacy CSV and native declared totals still execute and
-verify. It also checks read-only history access, unchanged retained artifacts
+population while named JSON records and native declared totals still execute
+and verify. Old ordinary CSV headers are separately covered as omitted rows.
+It also checks read-only history access, unchanged original artifacts
 and durable counters, rejection before model repair spending, bounded metadata
 diagnostics, and the internal Application barrier after catalog verification.
 These are synthetic compatibility regressions, not acceptance of an actual
 customer audit.
+
+See [source heading decisions](specs/source-header-decisions.md) for v18 fresh
+populations and [retained result rechecking](RETAINED-RESULT-RECHECKING.md) for
+bounded receipt admission and current/historical report presentation.

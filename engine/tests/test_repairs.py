@@ -64,8 +64,10 @@ class RepairTests(unittest.TestCase):
         self.root = Path(temp.name)
         sources = self.root / "sources"
         sources.mkdir()
-        (sources / "rows.csv").write_text(
-            "Unit,Code,Amount\nEast,X,6.20\nEast,Y,17.50\nWest,Y,80.90\n",
+        (sources / "rows.json").write_text(
+            json.dumps([{"Unit": "East", "Code": "X", "Amount": "6.20"},
+                        {"Unit": "East", "Code": "Y", "Amount": "17.50"},
+                        {"Unit": "West", "Code": "Y", "Amount": "80.90"}]),
             encoding="utf-8",
         )
         self.inventory = index_sources(str(sources), str(self.root / "index"))

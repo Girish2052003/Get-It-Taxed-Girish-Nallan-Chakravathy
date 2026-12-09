@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 from lxml import etree as ET
 from openpyxl import Workbook
+from openpyxl.worksheet.table import Table
 
 from getittaxed import execution, sources, workbooks as wb
 from getittaxed.catalog_proof import verify_catalog
@@ -32,6 +33,9 @@ class SourceTextCompatibilityTests(unittest.TestCase):
         book.active.title = "Entries"
         book.active.append(["ID", "Branch", "Amount"])
         book.active.append(["row-1", "plain", 5])
+        # Isolate the historical text decoder from ordinary-header ambiguity:
+        # this fixture declares its physical header in the native workbook.
+        book.active.add_table(Table(displayName="DeclaredEntries", ref="A1:C2"))
         book.save(path)
         def cells(raw):
             tree = ET.fromstring(raw)
@@ -98,7 +102,7 @@ class SourceTextCompatibilityTests(unittest.TestCase):
                     self.assertEqual(hashes, {name: wb.digest_file(name) for name in hashes})
                     current = sources.index_sources(self.incoming, self.cache)
                     fresh = current["tables"][0]
-                    self.assertEqual("v17", current["index_version"])
+                    self.assertEqual("v18", current["index_version"])
                     self.assertNotEqual(table["data_path"], fresh["data_path"])
                     self.assertEqual(decoded, next(sources.iter_records(current, fresh["id"]))["values"]["Branch"])
                     self.assertTrue(self.calculate(current, fresh)[1]["passed"])
@@ -117,7 +121,7 @@ class SourceTextCompatibilityTests(unittest.TestCase):
         old, _ = self.capture("shared", "_x0041_")
         original = wb.xml
         def bounded_xml(package, part):
-            if part == "xl/sharedStrings.xml" or part.startswith("xl/worksheets/"):
+            if part == "xl/sharedStrings.xml" or (part.startswith("xl/worksheets/") and "/_rels/" not in part):
                 raise AssertionError("Retained text compatibility must stream source text parts")
             return original(package, part)
         with patch.object(wb, "xml", bounded_xml), self.assertRaises(sources.SourceCompatibilityError):

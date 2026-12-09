@@ -112,8 +112,10 @@ class OoxmlTextTests(unittest.TestCase):
         self.assertEqual("Preamble\rSecond line", current["tables"][0]["metadata"]["preamble"][0]["values"][0])
         old_rows = list(sources.iter_records(old, old["tables"][0]["id"]))
         new_rows = list(sources.iter_records(current, current["tables"][0]["id"]))
-        self.assertEqual("Shared _x005F_x0041_ _xD83D__xDE00_", old_rows[0]["values"]["Key"])
-        self.assertEqual("Shared _x0041_ 😀", new_rows[0]["values"]["Key"])
+        self.assertEqual([1, 2, 3, 4, 5], [r["row"] for r in old_rows])
+        self.assertEqual([1, 2, 3, 4, 5], [r["row"] for r in new_rows])
+        self.assertEqual("Shared _x005F_x0041_ _xD83D__xDE00_", old_rows[2]["values"]["Key"])
+        self.assertEqual("Shared _x0041_ 😀", new_rows[2]["values"]["Key"])
         for inventory in (old, current):
             sources.verify_inventory_integrity(inventory)
             self.assertEqual(original, inventory["files"][0]["sha256"])

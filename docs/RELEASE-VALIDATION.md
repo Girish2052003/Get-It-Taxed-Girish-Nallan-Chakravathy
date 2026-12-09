@@ -8,6 +8,36 @@ The [0.4.0 request register](USER-REQUESTS-0.4.0.md) preserves the complete scop
 
 ## Integrated source and release status
 
+### Current financial integrity follow-up
+
+The follow-up based on `8d8d767fc127e223b19781b072a2172f6dd7128f`
+retains all ordinary inferred headings and preamble rows as v18 population
+candidates. Exact current-instruction header decisions, including complete
+alternative family layouts, must account for them. It also checks previously
+accepted receipts before current dependency/report use and withdraws current
+report notices when an explicit completed-run recheck cannot finish.
+
+The frozen local integration suite completed **1,190 cases: 1,173 passed,
+17 environment-specific skips, zero failures or errors**, in 326.336 seconds.
+All 343 captured inputs were unchanged during the run. The subsequent adoption
+of main's 0.4.1 identity changed exactly five version fields; the remaining
+338 captured inputs are byte-identical. This is local implementation evidence.
+The final candidate still requires its own Windows/Linux, installer and saved
+financial-output CI; earlier native results do not certify these later changes.
+
+[Exact local suite and version transition](validation/engine-suite-financial-integrity-0.4.1.json)
+· [Follow-up review](validation/financial-integrity-review-0.4.1.json)
+· [Header decisions](specs/source-header-decisions.md)
+· [Retained result rechecking](RETAINED-RESULT-RECHECKING.md)
+
+Independent raw-OOXML reconciliation matched all **13,143,697 populated cells**
+and all **906,348 populated physical rows** across 182 original workbooks against
+the frozen v18 reader, with zero mismatched, extra or unvalidated cells. These
+are retained candidates, not an accepted transaction population or completed
+client audit. [Extraction receipt](validation/source-extraction-v18-followup-0.4.0.json)
+
+### Earlier publication checkpoint
+
 The 0.4.0 candidate passed the source-bound build and staged a draft. The
 publisher validated all six historical upgrade receipts and all five current
 package inspections. A new remote benchmark branch appeared before promotion,

@@ -199,9 +199,18 @@ class EndToEndTests(unittest.TestCase):
                     self.assertEqual(book["Summary"]["B1"].value, 2)
                     self.assertIn(str(book["Summary"]["B2"].value), {"300.3", "550.55"})
                     self.assertEqual(load_workbook(path)["Summary"]["B3"].value, "=B2/B1")
+                started_attempts = sum(event["kind"] == "attempt.started" for event in app.ledger.events(run))
                 same = app.resume(run)
-                self.assertIn("already verified", same["message"])
+                self.assertEqual(same["run_id"], run)
+                deadline = time.monotonic() + 90
+                while run in app.active and time.monotonic() < deadline:
+                    time.sleep(.05)
                 self.assertNotIn(run, app.active)
+                readmitted = app.record(run)
+                self.assertEqual("verified", readmitted["status"], readmitted.get("issues"))
+                self.assertEqual(record["reports"], readmitted["reports"])
+                self.assertEqual(started_attempts,
+                                 sum(event["kind"] == "attempt.started" for event in app.ledger.events(run)))
                 diagnostics = Path(temp) / "support.zip"
                 app.dispatch("diagnostics.export", {"output_path": str(diagnostics)})
                 with zipfile.ZipFile(diagnostics) as z:

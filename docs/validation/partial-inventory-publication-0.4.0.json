@@ -1,0 +1,84 @@
+{
+  "schema_version": 1,
+  "status": "synthetic_publication_quarantine_verified",
+  "integration_base_commit": "a346805c77f2c19ac25d28b2c3fc1a582e7458ce",
+  "evidence_kind": "Controlled synthetic provider responses with actual Application, spawned task execution, independent verification, saved workbook and ordinary resume. Not live AI or actual H1 acceptance.",
+  "reproduction": {
+    "known_missing_control": "Original global company, branch and period instructions were omitted by the accepted blind inventory while the primary inventory exhausted its four attempts.",
+    "independently_expected_scoped_sum": "1.05",
+    "before": {
+      "saved_sum": 3.3,
+      "cell_status": "verified",
+      "run_status": "partial",
+      "raw_receipt_sha256": "4d3332d2e1d9330352f4c7f3ed4dcd2df99e1fb963bba9ba19cd1d8038765ba6"
+    },
+    "after": {
+      "saved_sum": null,
+      "cell_status": "unresolved",
+      "run_status": "partial",
+      "raw_receipt_sha256": "2fa56f5902a6eb242e4fb4a4ea00e4095f8fc940b1d1501b056f646c761f465d"
+    },
+    "unchanged_planning_attempts": {
+      "inventory:page:1": 4,
+      "inventory:blind:page:1": 1,
+      "plan:page:1": 1
+    },
+    "unchanged_model_budget": {
+      "calls": 7,
+      "reserved_tokens": 203,
+      "token_accounting": "conservative UTF-8 bytes plus maximum output tokens"
+    },
+    "ordinary_resume": {
+      "new_model_calls": 0,
+      "budget_unchanged": true,
+      "immutable_state_unchanged": true,
+      "report_bytes_unchanged": true,
+      "accountability_status": "partial"
+    }
+  },
+  "implemented_boundary": {
+    "final_publication_only": true,
+    "provisional_task_gate_unchanged": true,
+    "candidate_receipts_retained": true,
+    "quarantine_issue_has_task_id": false,
+    "intended_values_written": false,
+    "original_formula_text_preserved": true,
+    "formula_caches_cleared": true,
+    "dynamic_table_headers_and_rows_withheld": true,
+    "verified_absence_claims_withheld": true,
+    "published_candidate_status": "provisional",
+    "unseen_instructions_preserved": true
+  },
+  "focused_validation": {
+    "command": "PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=engine python -B -m unittest engine.tests.test_service_release engine.tests.test_partial_inventory_publication engine.tests.test_independent_inventory_resilience engine.tests.test_publication_integrity -v",
+    "tests_run": 36,
+    "passed": 36,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "duration_seconds": 39.964,
+    "log_sha256": "de4d057f2f468a45afd69d2c2eb4d741b43e32218be1f24b8ae4375258843d62",
+    "new_regression_coverage": [
+      "Actual saved scalar and descendant formula after omitted global controls; task and model budget, immutable candidate receipts and unchanged report bytes after ordinary resume.",
+      "Dynamic table growth, emitted headers, known stale tail and original spacer/instruction preservation.",
+      "Empty population is unresolved, not a verified absence.",
+      "Descendant observation remains a provisional candidate.",
+      "Complete-inventory control retains ordinary output publication despite unrelated unresolved cells."
+    ]
+  },
+  "source_recorded_after_validation": {
+    "engine/getittaxed/service.py": "3083c2a435b18a7a402879fa7f2a5dd35b42fb1ee1e38c21d237620005536e70",
+    "engine/tests/test_partial_inventory_publication.py": "f43a91225a3491f6512fa25afef4a360b6e0acf48e30e34fc4d6b1ca16adac8d",
+    "engine/tests/test_independent_inventory_resilience.py": "528b6ae66a17c0cd9ea5db8d6d1cd18c875999bba5f1fc011b7834097610d492",
+    "docs/GENERATED-INVENTORY-CONTRACT.md": "2a89b2ccab9bc66907f8ec2e9f116f36041527bad3729ceca5fc7db48d9fb0af",
+    "docs/WINDOWS-LINUX-COMPLETION-2026-12-09.md": "bb09cf624e85375d6eefe55239b25b3c0d88e837eca30451797cb79759768865",
+    "docs/USER-REQUESTS-0.4.0.md": "1f10f9cc1b622426c55526cf48fb899080bef96869e76050bdc2ee996c419999",
+    "docs/specs/template-compiler.md": "62c25bb0f9a86dece135ed2ab6f8ca47b261f02163c79dee543174231b0ea810"
+  },
+  "final_accountability_sha256": "29be60c05b76a83cf63e205a3a537f46d14d59dae8c52af468d179fd531e3114",
+  "limitations": [
+    "This hold does not establish a correct interpretation or invent the missing scope. It prevents known-incomplete discovery from publishing potentially wrong intended outputs.",
+    "A complete inventory and any compatible receipt-readmission requirements remain necessary for financial acceptance.",
+    "This receipt does not replace the combined full regression suite or Windows/Linux native gates."
+  ]
+}

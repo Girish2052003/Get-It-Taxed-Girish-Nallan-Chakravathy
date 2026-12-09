@@ -11,7 +11,7 @@ from unittest.mock import patch
 from openpyxl import Workbook
 
 from getittaxed.config import DEFAULTS
-from getittaxed.contracts import fingerprint
+from getittaxed.contracts import PlanError, fingerprint
 from getittaxed.planning import (
     BLIND_INVENTORY_LANGUAGE, INVENTORY_LANGUAGE, READ_LANGUAGE, READ_SCHEMA,
     SECURITY, PlanningBudgetInsufficient, PlanningPaused, TemplatePlanner, inventory_inputs,
@@ -72,7 +72,8 @@ class InventoryCapacity(unittest.TestCase):
             body = {"input": {**data, "inventory_origin": "blind_verifier"},
                     "previous_failure": None, "attempt": 1}
             prompt = SECURITY + INVENTORY_LANGUAGE + BLIND_INVENTORY_LANGUAGE + READ_LANGUAGE
-            size = len(prompt.encode("utf-8")) + wire_size(body) + wire_size(inventory_request_schema(READ_SCHEMA, (sheet["name"] for sheet in source["sheets"]))) + 70
+            schema = inventory_request_schema(READ_SCHEMA, (sheet["name"] for sheet in documents.workbook))
+            size = len(prompt.encode("utf-8")) + wire_size(body) + wire_size(schema) + 70
             self.assertLessEqual(size, REQUEST_BYTES)
         gateway = InventoryGateway()
         with tempfile.TemporaryDirectory() as directory:
@@ -81,6 +82,45 @@ class InventoryCapacity(unittest.TestCase):
         self.assertEqual([], manifest["requirements"])
         self.assertEqual(3 * len(inputs), len(gateway.requests))
         self.assertEqual(before, source)
+
+    def test_many_current_worksheet_names_are_counted_in_lossless_native_batching(self):
+        sheets = [{"name": f"Current output {number:03d} ".ljust(31, "Z"), "cells": [
+            {"address": "A1", "value": "Current evidence. " + "x" * 600}]} for number in range(100)]
+        source = {"sha256": fingerprint(sheets), "sheets": sheets}
+        before = copy.deepcopy(source)
+        documents = PlanningDocuments(source, {}, 22000)
+        original_pages = [page for batch in documents.workbook_pages() for page in batch]
+        batches = list(inventory_inputs(documents))
+        self.assertEqual(original_pages, [page for data in batches for page in data["workbook"]])
+        schema = inventory_request_schema(READ_SCHEMA, (sheet["name"] for sheet in documents.workbook))
+        prompt = SECURITY + INVENTORY_LANGUAGE + BLIND_INVENTORY_LANGUAGE + READ_LANGUAGE
+        for data in batches:
+            body = {"input": {**data, "inventory_origin": "blind_verifier"},
+                    "previous_failure": None, "attempt": 1}
+            self.assertLessEqual(len(prompt.encode("utf-8")) + wire_size(body) + wire_size(schema) + 70,
+                                 REQUEST_BYTES)
+        gateway = InventoryGateway()
+        with tempfile.TemporaryDirectory() as directory:
+            manifest, _, issues = TemplatePlanner(gateway, directory).inventory_requirements(source)
+        self.assertEqual([], manifest["requirements"])
+        self.assertEqual([], issues)
+        self.assertEqual(3 * len(batches), len(gateway.requests))
+        self.assertTrue(all(body["attempt"] == 1 for _, _, body, _ in gateway.requests if "input" in body))
+        self.assertEqual(source, before)
+
+    def test_generated_contract_that_cannot_fit_one_original_page_spends_no_attempt_or_call(self):
+        sheets = [{"name": f"Current output {number:03d} ".ljust(31, "Z"), "cells": [
+            {"address": "A1", "value": "Current original context."}]} for number in range(400)]
+        source = {"sha256": fingerprint(sheets), "sheets": sheets}
+        gateway = InventoryGateway()
+        with tempfile.TemporaryDirectory() as directory:
+            planner = TemplatePlanner(gateway, directory)
+            with self.assertRaisesRegex(PlanError, "original inventory document page.*native request limit"):
+                planner.inventory_requirements(source)
+            self.assertFalse((Path(directory) / "planning-checkpoints.json").exists())
+        self.assertEqual(gateway.requests, [])
+        self.assertEqual(gateway.budget.calls, 0)
+        self.assertEqual(gateway.settings["planning_page_bytes"], 22000)
 
     def test_large_worksheet_enum_is_counted_before_dispatching_either_inventory_pass(self):
         sheets = [{"name": "帳" * 22 + str(number),

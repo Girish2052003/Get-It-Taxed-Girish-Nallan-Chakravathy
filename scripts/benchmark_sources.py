@@ -112,6 +112,11 @@ def benchmark(workspace, file_count, groups, rows_per_file, reuse=False, progres
     for key, count in multiplicities.items():
         table = descriptors[key]
         records = list(sources.iter_records({"tables": [table]}, table["id"]))
+        if (len(records) != rows_per_file + 1 or records[0]["row"] != 1
+                or records[0]["values"] != {"ID": "ID", "Amount": "Amount"}
+                or records[0]["evidence"].get("row_role") != "ambiguous_header"):
+            raise AssertionError("The indexed first row differs from the explicit synthetic CSV heading")
+        records = records[1:]
         indexed_rows += count * len(records)
         indexed_total += count * sum((decimal.Decimal(row["values"]["Amount"]) for row in records), decimal.Decimal(0))
     if raw_rows != indexed_rows or raw_total != indexed_total:
@@ -140,6 +145,7 @@ def benchmark(workspace, file_count, groups, rows_per_file, reuse=False, progres
         "final_process_peak_rss_mb": peak_memory_mb(),
         "raw_detail_records": raw_rows,
         "indexed_detail_records": indexed_rows,
+        "retained_inferred_heading_rows": file_count,
         "raw_decimal_sum": str(raw_total),
         "indexed_decimal_sum": str(indexed_total),
         "extraction_errors": 0,

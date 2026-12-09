@@ -148,6 +148,13 @@ Its source review reproduced financial failures beyond the original build icons:
 - Incomplete inventory or conflicting global scope could reach financial repair
   through generic plan recovery. Dedicated pauses and retained-plan guards block
   that path while preserving discoveries and counters.
+- Current ordinary planning retains partial candidates when another discovery
+  pass accepted the page. A reproduced missed global instruction showed that
+  those candidates could still populate a wrong financial cell under a partial
+  report label. Final publication now withholds intended values, table outputs
+  and formula caches until discovery is complete. Retained candidates remain
+  explicitly provisional without consuming another semantic repair or changing
+  paid request history.
 - A refused global model reservation could consume all remaining repair attempts
   without sending requests. The durable ledger now resumes the same waiting
   attempt and preserves charged requests and verified sibling receipts.
@@ -171,6 +178,6 @@ reference handles without changing evidence grounding. Measured planning selecti
 now retain a request-contract fingerprint; incompatible old measurements pause
 before inference without resetting charges or attempts. Linux, DXGI and Metal child
 probes import the already-loaded engine in an isolated interpreter rather than
-trusting the caller's working directory. The combined local follow-up suite recorded
+trusting the caller's working directory. The pre-integration local follow-up suite recorded
 854 passes, 14 explicit skips and zero failures/errors before a narrow test-only
 SQLite connection cleanup. Native acceptance of the final source remains separate.

@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "kind": "million_unique_workbook_financial_run_incomplete",
+  "run_id": 48327324847,
+  "job_id": 148385901979,
+  "workflow_url": "https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/actions/runs/48327324847",
+  "source_commit": "28c7a50b2e544f67f2f6c8f811f1b1609768e8f5",
+  "index_version": "v14",
+  "requested_unique_workbooks": 1000000,
+  "expected_detail_records": 2000000,
+  "authored_synthetic_plan": true,
+  "live_model_acceptance": false,
+  "financial_acceptance": false,
+  "retained_evidence": "Complete GitHub job log downloaded after runner shutdown; no final benchmark artifact or saved-report verification receipt was returned.",
+  "last_observation": {
+    "at_utc": "2026-12-09T15:57:00.1821465Z",
+    "application_elapsed_seconds": 4124.657,
+    "application_status": "running",
+    "last_reported_indexed_files": 1000000
+  },
+  "termination": {
+    "at_utc": "2026-12-09T15:57:05.5529402Z",
+    "exit_code": 143,
+    "runner_message": "The runner has received a shutdown signal. This can happen when the runner service is stopped, or a manually started runner is canceled.",
+    "root_cause": "Runner shutdown was reported. Who or what initiated it was not established; no application arithmetic failure or successful financial completion can be inferred."
+  },
+  "log_sha256": "773adffd665cec5a3812ce200b4218879096f9c3b9f8abeaead71dfe8b92aa76",
+  "scope_limits": [
+    "Last reported indexing progress is not a final independently reconciled inventory receipt.",
+    "This run does not replace the separately successful million-file source-index benchmark.",
+    "No complete million-workbook saved financial report was verified in this run."
+  ]
+}

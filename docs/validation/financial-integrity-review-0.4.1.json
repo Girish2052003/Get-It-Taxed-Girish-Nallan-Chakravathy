@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "kind": "source_header_and_retained_result_followup",
+  "created_at_utc": "2026-12-09T17:16:23.271545+00:00",
+  "base_commit": "8d8d767fc127e223b19781b072a2172f6dd7128f",
+  "source_index_version": "v18",
+  "behavior": [
+    "Ordinary inferred headings and preceding rows remain financial population candidates until exact physical row/cell decisions bind to current original instructions.",
+    "Each schema-family member requires exactly one complete declared layout match; no implicit permission extends to later repeated rows.",
+    "Whitespace-only scope identities remain missing evidence rather than becoming known foreign companies or branches.",
+    "Retained accepted receipts undergo bounded current verification in dependency order without new execution, model calls, attempt claims or publication repairs.",
+    "Incomplete verification withholds current use without revoking durable history; completed negative checks withdraw current acceptance.",
+    "Explicit completed-run rechecking updates current/historical report lists and output notices even when input preflight or launch fails.",
+    "A supervisor thread start failure releases only its unstarted owner and preserves a later retry; it is classified as a processing failure.",
+    "Incomplete requirement inventories cannot publish intended financial values or cached formulas as accepted results."
+  ],
+  "source_bound_local_suite": "engine-suite-financial-integrity-0.4.1.json",
+  "review_packet_sha256": {
+    "completed-run-independent-review-e21.json": "f916a2b9985ac0c189a582b767199c6e88d8dc8ae8ef86c4f009b14ec264c1bc",
+    "independent-extraction-fixture-review.json": "b9865ef10bbfbe6e77251b3b0a3b76027db09439157299580c05d419a31f4292",
+    "independent-evidence-fixture-review.json": "3b04b180f256f72045f377b2b4a7a0e3c5277de6637d99054902ce42dbb0cb7c",
+    "review.json": "60086bd8ed3f6bc0d944bf97649310104f28787fb04f120ccfd897c358a894e9"
+  },
+  "broad_business_rule_review": {
+    "files": 175,
+    "bytes": 2627320,
+    "method": "Five rg search families, Python exact cell/sheet literal AST checks, and traced ordinary financial/input/memory/installer paths.",
+    "result": "No additional confirmed customer/company/branch/annexure/file/threshold override was found. The material inferred-header omission was recorded and separately corrected.",
+    "boundary": "Bounded source review, not an absolute no-hardcoding proof. The author of the v18 correction did not independently certify that correction."
+  },
+  "native_validation": "Pending for the exact new candidate commit.",
+  "financial_acceptance": "Actual H1 financial outputs and successful live-model interpretation remain unestablished."
+}

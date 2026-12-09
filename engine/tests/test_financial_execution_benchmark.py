@@ -46,8 +46,9 @@ class FinancialExecutionBenchmark(unittest.TestCase):
             "B4": {"expected": "0.05", "saved": "0.05"},
         })
         for population in result["populations"].values():
-            self.assertEqual(population, {"source_workbooks": 3, "selected_records": 9,
-                                           "every_physical_row_selected_once": True, "excluded_records": 0})
+                self.assertEqual(population, {"source_workbooks": 3, "selected_records": 9,
+                    "every_physical_detail_row_selected_once": True, "excluded_records": 0,
+                    "explicitly_excluded_heading_rows": 3})
         self.assertGreater(result["application_seconds"], 0)
         self.assertNotIn(str(self.root), json.dumps(result))
 

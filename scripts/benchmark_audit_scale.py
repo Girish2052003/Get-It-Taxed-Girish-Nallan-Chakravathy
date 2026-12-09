@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "engine"))
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from benchmark_unique_workbooks import NS, _positive, _source_path, footprint, raw_records
+from benchmark_unique_workbooks import NS, _positive, _source_path, footprint, raw_records, fixture_header, HEADER_CELLS
 from getittaxed import __version__
 from getittaxed.config import atomic_json
 from getittaxed.relations import schema_family_id
@@ -123,7 +123,8 @@ def prepare_workload(workspace, source):
     workbook = Workbook()
     sheet = workbook.active
     sheet.title = SHEET
-    sheet["A1"] = "Include every transaction in every SOURCE workbook; preserve every record without deduplication."
+    sheet["A1"] = ("Include every transaction in every SOURCE workbook; preserve every record without deduplication. "
+                   "Source row 1 contains the Record ID and Amount headings, not a transaction.")
     sheet["A2"] = "Count of all source transactions"
     sheet["A3"] = "Sum of all source Amount values"
     sheet["A4"] = "Mean Amount for the complete population"
@@ -144,7 +145,8 @@ def prepare_workload(workspace, source):
         {"sheet": SHEET, "target": "B3", "metric": "sum", "description": references["A3"]["text"],
          "refs": [references["A1"], references["A3"]]},
     ])
-    relation = {"type": "family", "family_id": schema_family_id({"columns": ["Record ID", "Amount"]})}
+    relation = {"type": "family", "family_id": schema_family_id({"columns": ["Record ID", "Amount"]}),
+                "header": fixture_header(references["A1"])}
     tasks = []
     for target, metric, instruction in (("B2", "count", "A2"), ("B3", "sum", "A3")):
         operation = {"type": "aggregate", "relation": relation, "aggregate": metric,
@@ -216,7 +218,7 @@ def verify_inventory(inventory, database, files, rows):
             if updated != 1:
                 raise AssertionError("Application source inventory differs from the independent physical-file manifest")
         for table in inventory["tables"]:
-            if (table["sheet"] != "Transactions" or table["row_count"] != rows
+            if (table["sheet"] != "Transactions" or table["row_count"] != rows + 1
                     or set(table["columns"]) != {"Record ID", "Amount"}):
                 raise AssertionError("Application transaction table differs from the independent source shape")
             updated = db.execute("UPDATE original_files SET table_id=? WHERE path=? AND sha256=? AND table_id IS NULL",
@@ -229,7 +231,7 @@ def verify_inventory(inventory, database, files, rows):
 
 def verify_population_evidence(evidence, database, files, rows):
     count = files * rows
-    if (evidence.get("source_count") != count or evidence.get("matching_records") != count
+    if (evidence.get("source_count") != count + files or evidence.get("matching_records") != count
             or evidence.get("relation_count") != count or evidence.get("selected_count") != count
             or len(evidence.get("inputs", [])) != files or len(evidence.get("selected_rows", [])) != count
             or any(evidence.get("excluded_rows", {}).values()) or evidence.get("population_exclusions")):
@@ -239,10 +241,14 @@ def verify_population_evidence(evidence, database, files, rows):
         db.execute("CREATE TEMP TABLE source_inputs(table_id TEXT PRIMARY KEY)")
         for item in evidence["inputs"]:
             original = db.execute("SELECT path,sha256,rows FROM original_files WHERE table_id=?", (item["id"],)).fetchone()
-            if (original != (item["path"], item["sha256"], item["row_count"])
+            if (original != (item["path"], item["sha256"], item["row_count"] - 1)
                     or item["sheet"] != "Transactions" or item["selected_rows"] != list(range(2, rows + 2))
-                    or any(item["excluded_rows"].values()) or item.get("detail_key_exclusions")):
+                    or item["excluded_rows"] != {"source_header": [1]} or item.get("detail_key_exclusions")):
                 raise AssertionError("A receipt input changed source identity, row inclusion, or exclusions")
+            decisions = item.get("header_decisions", [])
+            if (len(decisions) != 1 or decisions[0]["row"] != 1 or decisions[0]["mode"] != "header"
+                    or decisions[0]["cells"] != HEADER_CELLS):
+                raise AssertionError("A receipt changed the exactly authored synthetic heading exclusion")
             try:
                 db.execute("INSERT INTO source_inputs VALUES(?)", (item["id"],))
             except sqlite3.IntegrityError as exc:

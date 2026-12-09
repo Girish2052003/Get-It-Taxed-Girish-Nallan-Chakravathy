@@ -253,8 +253,11 @@ def _approval(context, receipt, *, record=False):
     # This database stores digests, so free-form model responses and prompts stay out.
     path = Path(context["run_dir"]) / "repair-reviews.sqlite"
     if not record and not path.is_file():
+        if context.get("retained_verification"):
+            raise FileNotFoundError("The retained repair approval database is unavailable.")
         return False
-    with closing(sqlite3.connect(str(path), timeout=30)) as db, db:
+    location = str(path) if record else path.resolve().as_uri() + "?mode=ro"
+    with closing(sqlite3.connect(location, uri=not record, timeout=30)) as db, db:
         if record:
             db.execute("CREATE TABLE IF NOT EXISTS approved(digest TEXT PRIMARY KEY)")
             db.execute("INSERT OR IGNORE INTO approved VALUES(?)", (fingerprint(receipt),))
@@ -524,4 +527,6 @@ def verify_task(task, result, context):
             "passed": False,
             "checks": [{"name": "repair_identity_and_review", "passed": False}],
             "reason": str(exc)[:1200],
+            **({"verification_incomplete": True} if context.get("retained_verification")
+               and isinstance(exc, (OSError, sqlite3.Error)) else {}),
         }

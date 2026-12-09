@@ -1,5 +1,11 @@
 # Preserve mixed heading candidates as source evidence
 
+This document records the earlier mixed-heading correction. The v18
+[explicit source-header contract](source-header-decisions.md) now also retains
+all undeclared textual candidates, including text followed by numeric rows and
+single-record sources. Its exact physical decisions supersede the earlier
+ordinary textual-header exception described below.
+
 The ordinary source grid formerly interpreted the first mixed numeric/text row
 as headings, including headerless transactions. A title followed by such a row
 could also be treated as a singleton heading. The new reader retains the original

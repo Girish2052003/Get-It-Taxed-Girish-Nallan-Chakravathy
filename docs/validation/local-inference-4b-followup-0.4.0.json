@@ -1,0 +1,142 @@
+{
+  "schema": 1,
+  "kind": "synthetic_live_financial_model_followup",
+  "source_manifest_sha256": "d95203612084797b454b44e43b397c4e16fdb24ef6df697a6c24626bbe898ee8",
+  "source_equivalent_production_commit": "69c7a1652b1c7f1b2f5abb94531527d0712801df",
+  "source_scope": "Frozen follow-up source based on 176ba0c; excludes later a346 integration and scheduler/scope/publication corrections.",
+  "model": {
+    "repository": "unsloth/Qwen3.5-4B-GGUF",
+    "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
+    "file": "Qwen3.5-4B-Q4_K_M.gguf",
+    "size_bytes": 2740937888,
+    "sha256": "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4"
+  },
+  "runtime": {
+    "llama_cpp_release": "b12977",
+    "cpu_threads": 4,
+    "cpu_batch_threads": 6,
+    "gpu_layers": 0
+  },
+  "startup_trial": {
+    "started_at": "2026-12-09T15:14:34.398965+00:00",
+    "finished_at": "2026-12-09T15:14:48.790990+00:00",
+    "context_tokens": 32768,
+    "audit_started": false,
+    "server_ready": false,
+    "observed_error": "Model server exited with -9",
+    "financial_acceptance": false,
+    "cause": "Process exit -9 observed before readiness; the underlying cause was not established."
+  },
+  "financial_trial": {
+    "started_at": "2026-12-09T15:15:48.822412+00:00",
+    "finished_at": "2026-12-09T15:40:57.850163+00:00",
+    "elapsed_seconds": 1500.2534836020022,
+    "context_tokens": 16384,
+    "max_output_tokens": 8192,
+    "temperature": 1.0,
+    "sampling": {
+      "seed": 42,
+      "chat_template_kwargs": {
+        "enable_thinking": false
+      },
+      "top_p": 1.0,
+      "top_k": 20,
+      "min_p": 0.0,
+      "presence_penalty": 2.0,
+      "repeat_penalty": 1.0
+    },
+    "sampling_reference": "https://huggingface.co/Qwen/Qwen3.5-4B",
+    "request_timeout_seconds": 1800,
+    "run_timeout_seconds": 3600,
+    "network_scope": "loopback",
+    "remote_ai_enabled": false,
+    "authored_plan_supplied": false,
+    "status": "waiting",
+    "issues": [
+      {
+        "category": "planning_waiting",
+        "reason": "The model request failed or returned unreadable data. No result was accepted."
+      }
+    ],
+    "reports": 0,
+    "accepted_inventory_checkpoints": 0,
+    "charged_budget": {
+      "calls": 7,
+      "reserved_tokens": 193416,
+      "token_accounting": "conservative UTF-8 bytes plus maximum output tokens"
+    },
+    "checkpoints": [
+      {
+        "attempts": 2,
+        "in_flight": true,
+        "failure": "Correct these independent inventory errors against the original workbook: {\"issues\": [{\"path\": \"scope\", \"reason\": \"scope.company: selected identity lacks matching original wording in scope.metadata.requirement_refs. Select the original reference for that identity; an unrelated rule does not establish it.\"}], \"remaining\": 0}",
+        "failure_details": {
+          "kind": "inventory_validation",
+          "attempt": 1,
+          "issues": [
+            {
+              "path": "scope",
+              "reason": "scope.company: selected identity lacks matching original wording in scope.metadata.requirement_refs. Select the original reference for that identity; an unrelated rule does not establish it."
+            }
+          ]
+        },
+        "waiting_reason": "The model request failed or returned unreadable data. No result was accepted."
+      }
+    ],
+    "measurement": {
+      "coverage": "initial_inventory_and_blind_inventory",
+      "future_proposals_and_repairs_counted": false,
+      "checked_requests": [
+        {
+          "role": "planner",
+          "page": 1,
+          "request_sha256": "ba95812737e67ad15063c56288c8e1c3e6732f0b2e1aac0a5980e23d0b470483",
+          "input_tokens": 3970,
+          "source": "provider_count_api",
+          "precision": "provider_count",
+          "input_capacity": 8192
+        },
+        {
+          "role": "verifier",
+          "page": 1,
+          "request_sha256": "f9c1294f62b996fab0174150c72bb7c59dfceea12335f7a3566c68f87bd78981",
+          "input_tokens": 3999,
+          "source": "provider_count_api",
+          "precision": "provider_count",
+          "input_capacity": 8192
+        },
+        {
+          "role": "planner",
+          "page": 2,
+          "request_sha256": "eb350b30905d7ed31f8ba7aeb3d298334cea58b1fc643c3bef6428295633555e",
+          "input_tokens": 4173,
+          "source": "provider_count_api",
+          "precision": "provider_count",
+          "input_capacity": 8192
+        },
+        {
+          "role": "verifier",
+          "page": 2,
+          "request_sha256": "e91b0f385f8606f5662a2663a834573e8406f7203593462e30ca48790123a67b",
+          "input_tokens": 4202,
+          "source": "provider_count_api",
+          "precision": "provider_count",
+          "input_capacity": 8192
+        }
+      ],
+      "generation_contract_sha256": "655b8886dc11608942e7394c0e6173b3ae780e3ddd6f15f4101bad0cf150e9c0"
+    },
+    "financial_acceptance": false,
+    "interpretation": "The first proposal failed original-evidence grounding. A later proposal was retained when its review request failed or returned unreadable data. No inventory or report was accepted. This receipt does not diagnose the final transport failure as a timeout or out-of-memory event."
+  },
+  "raw_receipt_sha256": {
+    "live-evaluation-4b-e21": "d1e7b4bc3e216fac7170c7e2b87ae0d541143d904202b063351803f6a1afa46a",
+    "live-evaluation-4b-16k-e21": "3566eeceea4e1d8d3d732dcb191cc8901c146830b3af85d1bc3f262fdf427482"
+  },
+  "limits": [
+    "Synthetic sample only; not the actual H1 financial audit.",
+    "CPU-only execution; no GPU or Anna-hardware performance claim.",
+    "This run is excluded from client learning.",
+    "No success claimed for another provider or larger model."
+  ]
+}

@@ -30,7 +30,7 @@ public partial class MainWindow
     internal static bool RunIsBusy(JsonObject? run) => IsActiveStatus(run.Text("status")) || run.Flag("invocation_active");
 
     private static bool CanResumeStatus(string status) =>
-        status is "cancelled" or "interrupted" or "failed" or "partial" or "waiting";
+        status is "cancelled" or "interrupted" or "failed" or "partial" or "waiting" or "verified";
 
     private bool TrackedAuditActive => RunIsBusy(activeRun) || RunIsBusy(historyRun);
     private bool AuditOwnsWorkspace => startingRun || changingRuns.Count > 0 || TrackedAuditActive
@@ -67,6 +67,8 @@ public partial class MainWindow
         string activeStatus = activeRun.Text("status");
         CancelAuditButton.IsEnabled = activeMutable && RunIsBusy(activeRun);
         ResumeAuditButton.IsEnabled = activeMutable && CanRunIdleOperation && CanResumeStatus(activeStatus);
+        ResumeAuditButton.Content = activeStatus == "verified" ? "Recheck audit" : "Resume audit";
+        ResumeAuditButton.ToolTip = "Recheck saved results with the current verifier. Earlier reports remain historical until the checks finish; original attempts and spent budgets are retained.";
         RetainedModelsButton.IsEnabled = activeMutable && CanRunIdleOperation && AuditModelRouting.IsPaused(activeRun);
 
         string historyId = historyRun.Text("run_id");
@@ -74,6 +76,8 @@ public partial class MainWindow
         string historyStatus = historyRun.Text("status");
         HistoryCancelButton.IsEnabled = historyMutable && RunIsBusy(historyRun);
         HistoryResumeButton.IsEnabled = historyMutable && CanRunIdleOperation && CanResumeStatus(historyStatus);
+        HistoryResumeButton.Content = historyStatus == "verified" ? "Recheck audit" : "Resume audit";
+        HistoryResumeButton.ToolTip = ResumeAuditButton.ToolTip;
         HistoryModelsButton.IsEnabled = historyMutable && CanRunIdleOperation && AuditModelRouting.IsPaused(historyRun);
     }
 
@@ -261,6 +265,7 @@ public partial class MainWindow
             return;
         }
         RefreshAvailability();
+        var client = engine;
         try
         {
             await RequestAsync(action, RunParams(runId));
@@ -284,6 +289,18 @@ public partial class MainWindow
             {
                 await RefreshHistoryAsync();
             }
+        }
+        catch (Exception) when (action == "audit.resume")
+        {
+            // A rejected recheck may have durably withdrawn earlier reports.
+            // Refresh the displayed record even though the RPC returned an
+            // error; retain the original error if the refresh also fails.
+            if (ReferenceEquals(client, engine))
+            {
+                try { await RefreshRunAsync(runId); await RefreshHistoryAsync(); }
+                catch (Exception exception) when (IsUiException(exception)) { }
+            }
+            throw;
         }
         finally
         {

@@ -26,7 +26,7 @@ from . import workbooks as wb
 from .source_grid import grid_tables as _grid_tables, retained_header_candidate
 from .source_store import ShardWriter, iter_rows, publish_content
 
-INDEX_VERSION = "v17"
+INDEX_VERSION = "v18"
 FORMATS = {
     ".xls",
     ".xlsb",

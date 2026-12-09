@@ -10,11 +10,12 @@ The source starts at `98b009724bbf742c0ed04c3cb88aee4d8068a962`. Private workboo
 
 | Reproduced problem | Implemented behavior |
 | --- | --- |
-| A legitimate customer called `Total`, a repeated heading, or a merged detail row disappeared before execution. Both calculation and verification could agree on the reduced population. | Fresh v17 indexes retain ordinary inferred structural rows as ambiguous body candidates. A grounded physical-identifier rule must explicitly include or exclude them. Ambiguous, partial, or unavailable keys remain unresolved. |
+| A legitimate customer called `Total`, a repeated heading, or a merged detail row disappeared before execution. Both calculation and verification could agree on the reduced population. | Fresh v18 indexes retain ordinary inferred structural rows, including the initial inferred heading and preamble, as ambiguous body candidates. A grounded physical-identifier rule must explicitly include or exclude them. Ambiguous, partial, or unavailable keys remain unresolved. |
 | Source section formatting could classify its own key or carry an earlier account through an unresolved heading. | Physical key classification occurs before context extraction. Only an explicitly excluded section candidate supplies section context; unresolved boundaries interrupt inherited context. |
 | Scope discovery skipped a retained candidate and omitted its company/branch. | Scope discovery uses the same physical population contract. An explicitly included candidate participates in company/branch discovery. Empty or unresolved identities produce issues. |
 | An old run could reuse a population from which inferred rows had already been removed. | A whole-catalog compatibility gate refuses financial execution or recertification when retained metadata records those exclusions. Historical reports and counters stay intact; a fresh audit from original sources is required. |
-| A failed inventory page stopped inspection of independent later pages. | Page failures retain their own attempt histories while later and blind inventory work remains inspectable. Incomplete inventories and conflicting global scope still block financial dispatch. |
+| A failed inventory page stopped inspection of independent later pages. | Page failures retain their own attempt histories while later and blind inventory work remains inspectable. The earlier strict guard blocked execution after any incomplete pass. Current ordinary planning can retain partial work when another pass accepted the page; both-pass failure or conflicting global scope still pauses execution. Unresolved cells and incomplete inventory remain explicit, and this policy is not full financial acceptance. |
+| An incomplete inventory allowed an internally consistent candidate to appear as a verified financial cell even though an unread global instruction changed its scope. | Final publication withholds all intended values and table outputs and clears formula caches while retaining original formula text. Candidate evidence remains provisional, with unchanged task attempts and model charges; partial diagnostics stay available. |
 | A model budget or output-capacity stop could consume repair attempts or accept valid-looking truncated output. | Typed budget/capacity/incomplete-response pauses retain the current logical attempt and charge every request. Explicit native failure/filter/refusal/unfinished metadata is checked before JSON acceptance. |
 | Equivalent table layouts differed in incidental metadata and did not reconcile. | Physical headings, roles and offsets reconcile while each original citation remains retained. |
 | OOXML escaped text did not round-trip faithfully. | Single-pass ST_Xstring decoding and safe encoding preserve literal escape-looking text and valid UTF-16 pairs; invalid unmatched pairs remain explicit errors. |
@@ -25,6 +26,39 @@ These are general operations. No customer name, branch list, annexure name, sour
 
 The finite supported operation grammar and explicit evidence contracts remain necessary. The engine does not infer a missing amount as zero or publish a complete financial result from an incomplete requirement inventory.
 
+## Current retained-result and source-header follow-up
+
+The v18 heading decision binds the exact physical row, every occupied source
+cell, the current original instruction, and an explicit header or record mode.
+Optional preamble rows each have their own decision. Reordered schema-family
+members can use a bounded set of complete declared layouts; exactly one must
+match each member. Later repeated text receives no implicit permission.
+
+Whitespace-only company/branch identities remain missing evidence. Discovery
+cannot silently exclude them as a different known company. Known foreign
+identities and known out-of-period discovery rows retain their explicit scope
+handling.
+
+Previously accepted receipts now pass bounded current-verifier admission
+before feeding dependencies or current reports. Success preserves original
+receipts, actual attempt numbers and model charges; incomplete checking pauses
+without revoking durable history. Completed negative checks withdraw current
+acceptance. Explicit completed-run rechecking updates current/historical report
+links and output notices even when input validation fails before execution.
+Windows and Linux interfaces expose the recheck and refresh failed-RPC status.
+See [retained result rechecking](RETAINED-RESULT-RECHECKING.md).
+
+These later changes require their own combined-source and native validation.
+The earlier counts below describe their original frozen sources.
+
+The later complete local suite ran 1,190 cases: **1,173 passed, 17 explicit
+environment-specific skips, zero failures or errors**, in 326.336 seconds.
+Its 343 captured inputs stayed unchanged. Main's subsequent 0.4.1 release
+identity changes exactly five version fields; all other 338 captured inputs
+remain byte-identical. See
+`validation/engine-suite-financial-integrity-0.4.1.json`. Fresh native gates
+for the final candidate remain separate from this local result.
+
 ## Pre-integration local regression result
 
 The source published at `176ba0c5f7d61398ee8b6a9b29144621c8fdac60` completed 852 discovered engine cases: **838 passed, 14 explicit environment/platform skips, zero failures or errors**, in 269.970 seconds. All 281 production, test, packaging and workflow inputs were byte-identical before and after that run. Its receipt remains in `validation/engine-suite-followup-0.4.0.json`.
@@ -33,13 +67,13 @@ The follow-up generation-contract and hardware-import branch completed **868 cas
 
 ## Physical evidence from the current source workbooks
 
-The independent raw-OOXML comparison of the fresh v14 extraction measured:
+The latest independent raw-OOXML comparison of the fresh v18 extraction measured:
 
 | Measurement | Result |
 | --- | ---: |
 | Original workbooks compared | 182 / 182 |
 | Populated cells compared and matched | 13,143,697 / 13,143,697 |
-| Physical body rows retained as candidates | 905,340 |
+| Populated physical rows retained as candidates | 906,348 |
 | Exact numeric cells compared | 6,322,791 |
 | Literal text cells compared | 6,613,498 |
 | Date/time cells compared | 206,365 |
@@ -47,15 +81,22 @@ The independent raw-OOXML comparison of the fresh v14 extraction measured:
 | Error-unavailable markers preserved | 1 |
 | Mismatches, unvalidated values, or extra indexed values | 0 |
 
-The original file population and bytes are unchanged. The additional 126,583 retained body rows are **candidates**, not asserted extra transactions: they include inferred headings and totals that require an explicit classification contract. The 139,098 ambiguous rows also appear in the structural relation; those copies were checked for equality and counted once in the physical population.
+The original file population and bytes are unchanged. Every populated physical row is retained as a **candidate**, not an asserted transaction. The 140,106 ambiguous rows also appear in the structural relation; those copies were checked for equality and counted once in the physical population. A further 3,737 copied heading/preamble metadata cells were independently checked without counting the original cells or numeric checksums twice. Indexing took 342.308 seconds and independent reconciliation took 175.350 seconds on the recorded host.
 
-This establishes faithful extraction of those cells. It does not establish that the model selected every relevant transaction, interpreted every audit request correctly, or produced accepted branch reports. See `validation/source-xml-followup-0.4.0.json`.
+This establishes faithful extraction of those cells. It does not establish that the model selected every relevant transaction, interpreted every audit request correctly, or produced accepted branch reports. See `validation/source-extraction-v18-followup-0.4.0.json`. Earlier v14/v17 receipts remain historical.
 
 ## Model execution and repair accounting
 
 The retained actual H1 experiment used a real local Qwen3.5-2B model through the ordinary application pipeline. It reached its 1,800-second run deadline with zero accepted requirement inventories and zero reports. Its unsuccessful result is retained in `validation/actual-h1-local-inference-followup-0.4.0.json`.
 
 Two subsequent synthetic trials used an 8,192-token output allowance, 32,768-token context and the model's published non-thinking sampling settings. The first retained normally completed but ungrounded inventories before a later explicit output limit. The second, with the amended generation contract, reached the output limit on its first inventory response after 510.232 seconds. Neither produced an accepted inventory or report. See `validation/local-inference-sampled-followup-0.4.0.json` and `validation/local-inference-contract-followup-0.4.0.json`. A schema improvement is not evidence that a particular small model can complete the financial job.
+
+A further Qwen3.5-4B trial also produced no accepted inventory or report. The
+32,768-context startup exited with -9 before readiness; the cause was not
+established. A 16,384-context financial trial ended waiting after 1,500.253
+seconds, with an earlier rejected scope citation and unreadable/failed model
+request. These observations are not proof that all models fail, nor acceptance
+of an untested alternative. See `validation/local-inference-4b-followup-0.4.0.json`.
 
 Subsequent implementation checks reproduce both explicit output limits and normally completed but semantically wrong responses. A finished HTTP request is not financial acceptance. A JSON object with an explicit unfinished or filtered status cannot establish a complete inventory.
 
@@ -88,7 +129,7 @@ The required CI job passed the same complete financial exercise over **10,000 un
 
 The separate source benchmark passed **1,000,000 physically distinct, semantically unique XLSX files and 2,000,000 rows**, with zero extraction errors and independent raw/index/closed-form sums of 20,000,010,000.00. Cold indexing took 1,574.308 seconds and warm indexing 850.097 seconds. This benchmark used source commit `3bfc08721d39aaff147ad05c6c11644425730910` and index format v12; it is not retroactively a v14 run. Its bounded two-record workbooks, resource use and exact evidence are retained in `validation/unique-workbooks-1000000-followup-0.4.0.json`.
 
-A separate full synthetic financial run over one million unique workbooks is recorded under [run 48327324847](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/actions/runs/48327324847). Its result must be read from its final receipt; a started run is not a pass. Neither indexing nor an authored synthetic plan proves autonomous model interpretation of arbitrary million-file audits.
+A separate full synthetic financial run over one million unique workbooks is recorded under [run 48327324847](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/actions/runs/48327324847). It received a runner shutdown signal and exited 143 without a final financial receipt. It is not a pass; the retained log does not establish an OOM cause. See `validation/million-financial-interrupted-0.4.0.json`. A bounded 100,000-file diagnostic separately observes the unchanged historical application at 28c7; it cannot establish v18 acceptance. Neither indexing nor an authored synthetic plan proves autonomous model interpretation of arbitrary million-file audits.
 
 ## Outstanding acceptance work
 
@@ -97,6 +138,6 @@ A separate full synthetic financial run over one million unique workbooks is rec
 - Complete Excel/VBA/add-in compatibility, Linux x86, native 32-bit Windows OS, ARM32, RISC-V and native ChromeOS execution are not established by this patch.
 - The available host provides CPU inference evidence; actual GPU performance and Anna's own hardware have not been measured.
 - Retrieval-based memory and its preservation tests do not establish improved actual H1 financial accuracy or continuous model training.
-- A signed v0.4.0 release requires successful publication gates; a development branch or partial native matrix is not a released update.
+- A signed current release requires successful publication gates; a development branch or partial native matrix is not a released update. The 0.4.0 draft was not promoted, and main's current candidate identity is 0.4.1.
 
 The owner prioritizes Windows and Linux. Windows publisher certification, Apple notarization and continuous ML retraining remain outside this round.

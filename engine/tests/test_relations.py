@@ -7,6 +7,8 @@ from unittest.mock import patch
 
 from getittaxed import contracts, execution, sources
 from openpyxl import Workbook
+from engine.tests.source_layout_fixture import source_header, with_headers
+from getittaxed.relation_schema import relation_specs, schema_family_id
 
 
 class RelationCases(unittest.TestCase):
@@ -17,16 +19,26 @@ class RelationCases(unittest.TestCase):
         self.data = self.root / "source"
         self.data.mkdir()
         self.book = self.root / "template.xlsx"
+        self.layouts = {}
         self.requirement("List groups whose sum exceeds 100. Use the same calendar month plus 3 months.")
 
     def requirement(self, statement):
         book = Workbook()
         book.active.title = "Report"
         book.active["A1"] = statement
+        layout = "Source exports use a column heading row and any explicitly bound preceding report title, company or period metadata. Exclude only those declared structural rows."
+        book.active["A2"] = layout
         book.save(self.book)
-        self.refs = [{"sheet": "Report", "cell": "A1", "text": statement}]
+        self.header_ref = {"sheet": "Report", "cell": "A2", "text": layout}
+        self.refs = [{"sheet": "Report", "cell": "A1", "text": statement}, self.header_ref]
 
-    def source(self, name, columns, *rows):
+    def source(self, name, columns, *rows, header_row=1):
+        authored = [columns, *rows]
+        self.layouts[name] = source_header(authored[header_row - 1], self.header_ref, row=header_row,
+            preamble=[{"row": number, "mode": "header",
+                       "cells": [{"column": column, "value": value} for column, value in enumerate(values, 1)
+                                 if value is not None and value != ""]}
+                      for number, values in enumerate(authored[:header_row - 1], 1)])
         with (self.data / name).open("w", newline="", encoding="utf-8") as file:
             csv.writer(file).writerows([columns, *rows])
 
@@ -39,10 +51,24 @@ class RelationCases(unittest.TestCase):
         return {
             "type": "source",
             "table_id": self.tables[filename]["id"],
+            "header": copy.deepcopy(self.layouts[filename]),
             **({"fields": fields} if fields else {}),
         }
 
     def run_query(self, kind, op, ok=True):
+        declarations = {}
+        if "table_id" in op:
+            table = next(t for t in self.tables.values() if t["id"] == op["table_id"])
+            declarations[table["id"]] = self.layouts[table["path"]]
+        for node in relation_specs(op.get("relation")):
+            if node["type"] != "family" or "header" in node:
+                continue
+            layouts = {contracts.canonical({k: v for k, v in self.layouts[table["path"]].items() if k != "requirement"})
+                       for table in self.tables.values() if schema_family_id(table) == node["family_id"]}
+            import json
+            declarations[node["family_id"]] = {"layouts": [json.loads(value) for value in sorted(layouts)],
+                                                "requirement": self.header_ref}
+        operation = with_headers(op, declarations) if declarations else copy.deepcopy(op)
         task = {
             "id": "test",
             "sheet": "Report",
@@ -50,7 +76,7 @@ class RelationCases(unittest.TestCase):
             "kind": kind,
             "depends_on": [],
             "requirement_refs": self.refs,
-            "operation": op,
+            "operation": operation,
         }
         result = execution.execute_task(task, self.ctx)
         if ok:
@@ -206,6 +232,7 @@ class RelationCases(unittest.TestCase):
                 ["FROM:01-Apr-26 TO:30-Sep-2026"],
                 ["Company", "Amount"],
                 ["Different manufacturer", amount],
+                header_row=3,
             )
         self.index(company="Northwind", branch="West", period_start="2026-04-01", period_end="2026-09-30")
         from getittaxed.relations import query_scope_inputs, schema_family_id
@@ -224,11 +251,13 @@ class RelationCases(unittest.TestCase):
         self.assertEqual({"West", "East", "Else"}, {x["scope_values"]["branch"] for x in bindings})
         _task, result = self.run_query("aggregate", op)
         self.assertEqual("105", result["value"])
-        self.assertEqual([1, 1, 1], [t["row_count"] for t in result["evidence"]["inputs"]])
+        self.assertEqual([4, 4, 4], [t["row_count"] for t in result["evidence"]["inputs"]])
+        self.assertEqual([4], next(t for t in result["evidence"]["inputs"] if t["path"] == "West/rows.csv")["selected_rows"])
         self.ctx["scope"]["period_start"] = "2026-05-01"
         self.assertEqual("ambiguous", self.run_query("aggregate", op, False)[1]["category"])
         for path in self.data.rglob("rows.csv"):
             path.write_text(path.read_text().replace("FROM:01-Apr-26 TO:30-Sep-2026", "AS ON:30-Sep-2026"))
+            self.layouts[path.relative_to(self.data).as_posix()]["preamble"][1]["cells"][0]["value"] = "AS ON:30-Sep-2026"
         self.index(company="Northwind", branch="West", period_start="2026-05-01", period_end="2026-09-30")
         family["scope_evidence"]["date"]["mode"] = "as_of_end"
         self.assertEqual("105", self.run_query("aggregate", op)[1]["value"])
@@ -236,8 +265,8 @@ class RelationCases(unittest.TestCase):
         self.assertEqual("missing", self.run_query("aggregate", op, False)[1]["category"])
 
     def test_classification_requires_actual_distinguishing_labels_and_this_requirement(self):
-        self.source("a.csv", ["Outbound orders"], ["ID", "Value"], ["1", "100"])
-        self.source("b.csv", ["Return credits"], ["ID", "Value"], ["1", "200"])
+        self.source("a.csv", ["Outbound orders"], ["ID", "Value"], ["1", "100"], header_row=2)
+        self.source("b.csv", ["Return credits"], ["ID", "Value"], ["1", "200"], header_row=2)
         self.index()
         self.requirement("Calculate the total Value of Outbound orders.")
         rule = {
@@ -350,7 +379,7 @@ class RelationCases(unittest.TestCase):
     def test_interval_partition_gap_and_covering_union(self):
         for name, end in (("a.csv", "2026-03-31"), ("b.csv", "2026-06-30")):
             start = "2026-01-01" if name == "a.csv" else "2026-04-02"
-            self.source(name, [f"{start} to {end}"], ["Key", "Amount"], [name, "120"])
+            self.source(name, [f"{start} to {end}"], ["Key", "Amount"], [name, "120"], header_row=2)
         self.index(period_start="2026-01-01", period_end="2026-06-30")
         from getittaxed.relations import schema_family_id
 
@@ -363,6 +392,7 @@ class RelationCases(unittest.TestCase):
         self.assertIn("uncovered", self.run_query("aggregate", op, False)[1]["reason"])
         path = self.data / "b.csv"
         path.write_text(path.read_text().replace("2026-04-02", "2026-04-01"))
+        self.layouts["b.csv"]["preamble"][0]["cells"][0]["value"] = "2026-04-01 to 2026-06-30"
         self.index(period_start="2026-01-01", period_end="2026-06-30")
         self.assertEqual("240", self.run_query("aggregate", op)[1]["value"])
 
@@ -415,6 +445,8 @@ class RelationCases(unittest.TestCase):
         ):
             book.active.append(row)
         book.save(self.data / "grouped.xlsx")
+        self.layouts["grouped.xlsx"] = source_header(["Description", "Invoice", "Value"], self.header_ref, row=2,
+            preamble=[{"row": 1, "mode": "header", "cells": [{"column": 1, "value": "Export of entries"}]}])
         self.index()
         self.requirement("Count detail entries with an Invoice; omit summary lines with blank Invoice.")
         rule = {"fields": ["Invoice"], "exclude_roles": ["ambiguous_summary"], "requirement": self.refs[0]}
@@ -446,7 +478,7 @@ class RelationCases(unittest.TestCase):
         for folder in ("East", "West"):
             (self.data / folder).mkdir()
             self.source(
-                folder + "/window.csv", ["2026-01-01 to 2026-01-31"], ["ID", "Amount"], ["first", "100"]
+                folder + "/window.csv", ["2026-01-01 to 2026-01-31"], ["ID", "Amount"], ["first", "100"], header_row=2
             )
         self.index(branches=["East", "West"])
         from getittaxed.relations import schema_family_id
@@ -459,7 +491,7 @@ class RelationCases(unittest.TestCase):
         op = {"relation": family, "aggregate": "count"}
         self.assertEqual("ambiguous", self.run_query("aggregate", op, False)[1]["category"])
         self.index(branch="East", period_start="2026-01-01", period_end="2026-02-28")
-        self.source("East/sidecar.csv", ["2026-02-28"], ["ID", "Amount"], ["second", "200"])
+        self.source("East/sidecar.csv", ["2026-02-28"], ["ID", "Amount"], ["second", "200"], header_row=2)
         self.index(branch="East", period_start="2026-01-01", period_end="2026-02-28")
         inputs = []
         for path in self.tables:

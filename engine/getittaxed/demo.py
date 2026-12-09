@@ -9,6 +9,7 @@ from openpyxl.styles import Font, PatternFill
 from .config import atomic_json
 from .workbooks import inspect_template
 from .requirements import make_manifest
+from .relation_schema import schema_family_id
 
 
 def create_demo(directory):
@@ -22,7 +23,7 @@ def create_demo(directory):
     settings.append(["Example audit settings", "Value"])
     settings.append(["Company", "Example Trading"])
     settings.append(["Sample period", "2026-04-01 to 2026-06-30"])
-    settings.append(["Requirement", "Include transactions with Quantity > 25. Preserve all records; no deduplication."])
+    settings.append(["Requirement", "Include transactions with Quantity > 25. Preserve all records; no deduplication. Source row 1 contains column headings, not a transaction."])
     settings.append(["Branches", "Discover from applicable source records and report separately."])
     transactions = workbook.create_sheet("Selected transactions")
     transactions.append(["Transactions with Quantity > 25"])
@@ -58,11 +59,14 @@ def create_demo(directory):
         writer.writerow(fields)
         writer.writerows(records)
     inspected = inspect_template(str(template))
-    common = {"table_id": "@synthetic-transactions", "expected_columns": fields,
+    requirement = [{"sheet": "Scope and instructions", "cell": "B4", "text": settings["B4"].value}]
+    common = {"relation": {"type": "family", "family_id": schema_family_id({"columns": fields}),
+                          "header": {"mode": "header", "row": 1,
+                                     "cells": [{"column": column, "value": name} for column, name in enumerate(fields, 1)],
+                                     "requirement": requirement[0]}},
               "filters": [{"field": "Quantity", "op": "gt", "value": "25"}],
               "scope_fields": {"company": "Company", "branch": "Branch", "date": "Date"},
               "deduplicate": False}
-    requirement = [{"sheet": "Scope and instructions", "cell": "B4", "text": settings["B4"].value}]
     tasks = [
         {"id": "Selected transactions!A3", "sheet": "Selected transactions", "target": "A3", "kind": "table", "depends_on": [], "requirement_refs": requirement,
          "operation": {**common, "type": "table", "include_headers": False, "columns": [{"heading": "Reference", "field": "Transaction"}, {"heading": "Units", "field": "Quantity", "value_type": "decimal"}, {"heading": "Net value", "field": "Amount", "value_type": "decimal"}]}},

@@ -58,10 +58,12 @@ class HeaderlessGridTests(unittest.TestCase):
             (3, ["T-1", "12.50"], {}),
             (4, ["T-2", "7.50"], {}),
         ])
-        self.assertEqual(2, meta["header_row"])
+        self.assertIsNone(meta["header_row"])
+        self.assertEqual(2, meta["header_candidate"]["row"])
         self.assertEqual(["ID", "Amount"], columns)
-        self.assertEqual([3, 4], [r[0] for r in rows])
-        self.assertEqual(0, meta["ambiguous_structure_count"])
+        self.assertEqual([1, 2, 3, 4], [r[0] for r in rows])
+        self.assertEqual(["ambiguous_section", "ambiguous_header"], [r[2]["row_role"] for r in rows[:2]])
+        self.assertEqual(2, meta["ambiguous_structure_count"])
         self.assertEqual("Export title", meta["preamble"][0]["values"][0])
 
     def test_hierarchical_numeric_headings_keep_the_textual_leaf(self):
@@ -71,11 +73,14 @@ class HeaderlessGridTests(unittest.TestCase):
             (3, ["Transaction", "Rate", "%", None], {"unavailable_cells": {"D3": "=1/0"}}),
             (4, ["Item", "5", "6", "8"], {}),
         ])
-        self.assertEqual(3, meta["header_row"])
+        self.assertIsNone(meta["header_row"])
+        self.assertEqual(3, meta["header_candidate"]["row"])
         self.assertEqual(["Transaction", "Rate", "%", "Column D"], columns)
-        self.assertEqual([4], [r[0] for r in rows])
+        self.assertEqual([1, 2, 3, 4], [r[0] for r in rows])
         self.assertEqual("=1/0", meta["header_evidence"]["unavailable_cells"]["D3"])
-        self.assertEqual(0, meta["ambiguous_structure_count"])
+        self.assertEqual(["ambiguous_section", "ambiguous_section", "ambiguous_header"],
+                         [r[2]["row_role"] for r in rows[:3]])
+        self.assertEqual(3, meta["ambiguous_structure_count"])
 
     def test_numeric_only_grid_retains_all_rows(self):
         columns, meta, rows = self.grid([(1, ["1", "2"], {}), (2, ["3", "4"], {})])

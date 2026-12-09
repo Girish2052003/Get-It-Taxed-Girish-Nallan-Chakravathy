@@ -35,10 +35,12 @@ class SourceGridTests(unittest.TestCase):
         result = self.index()
         self.assertEqual([], result["errors"])
         for t in result["tables"]:
-            self.assertEqual(14, t["metadata"]["header_row"])
+            self.assertIsNone(t["metadata"]["header_row"])
+            self.assertEqual(14, t["metadata"]["header_candidate"]["row"])
             self.assertEqual(13, len(t["metadata"]["preamble"]))
             self.assertEqual(["Identifier", "Units", "Net amount", "Note"], t["columns"])
-            self.assertEqual(1 if t["path"] == "few.xlsx" else 0, t["row_count"])
+            self.assertEqual(15 if t["path"] == "few.xlsx" else 14, t["row_count"])
+            self.assertEqual(14, t["metadata"]["ambiguous_structure_count"])
 
     def test_grouped_numeric_headings_and_unavailable_caption_keep_actual_anchor(self):
         book = Workbook()
@@ -52,13 +54,15 @@ class SourceGridTests(unittest.TestCase):
         (self.folder / "dupes.csv").write_text("Name,Name\nAlpha,Beta\nGamma,Delta\n")
         result = self.index()
         t = next(t for t in result["tables"] if t["path"] == "grouped.xlsx")
-        self.assertEqual(3, t["metadata"]["header_row"])
+        self.assertIsNone(t["metadata"]["header_row"])
+        self.assertEqual(3, t["metadata"]["header_candidate"]["row"])
         self.assertEqual("=1/0", t["metadata"]["header_evidence"]["unavailable_cells"]["D3"])
         self.assertEqual(["Transaction", "Rate", "%", "Column D"], t["columns"])
-        self.assertEqual(1, t["row_count"])
+        self.assertEqual(4, t["row_count"])
         other = next(t for t in result["tables"] if t["path"] == "dupes.csv")
-        self.assertEqual(1, other["metadata"]["header_row"])
-        self.assertEqual(2, other["row_count"])
+        self.assertIsNone(other["metadata"]["header_row"])
+        self.assertEqual(1, other["metadata"]["header_candidate"]["row"])
+        self.assertEqual(3, other["row_count"])
 
     def test_wide_late_column_retained_with_exact_coordinate_and_consistent_shape(self):
         book = Workbook()
@@ -71,7 +75,7 @@ class SourceGridTests(unittest.TestCase):
         book.save(self.folder / "long.xlsx")
         result = self.index()
         t = result["tables"][0]
-        self.assertEqual(80, t["row_count"])
+        self.assertEqual(81, t["row_count"])
         self.assertEqual(11, len(t["columns"]))
         self.assertEqual(8, t["metadata"]["column_positions"]["Column H"])
         rows = list(sources.iter_records(result, t["id"]))
@@ -99,20 +103,20 @@ class SourceGridTests(unittest.TestCase):
         result = self.index()
         t = result["tables"][0]
         rows = list(sources.iter_records(result, t["id"]))
-        self.assertEqual(list(range(3, 11)), [r["row"] for r in rows])
+        self.assertEqual(list(range(1, 11)), [r["row"] for r in rows])
         ordinary = [r for r in rows if not r["evidence"].get("row_role")]
         self.assertEqual([4, 5, 9], [r["row"] for r in ordinary])
         self.assertEqual(38, sum(int(r["values"]["Amount"]) for r in ordinary))
         self.assertTrue(all("section_row" not in r["evidence"] for r in rows))
         extra = list(sources.iter_structural_records(result, t["id"]))
-        self.assertEqual([(3,"ambiguous_section"),(6,"ambiguous_header"),(7,"ambiguous_summary"),
+        self.assertEqual([(1,"ambiguous_section"),(2,"ambiguous_header"),(3,"ambiguous_section"),(6,"ambiguous_header"),(7,"ambiguous_summary"),
                           (8,"ambiguous_section"),(10,"ambiguous_summary")],
                          [(r["row"], r["evidence"]["row_role"]) for r in extra])
         self.assertTrue(all(r["evidence"]["sha256"] == t["sha256"] and r["evidence"]["role_reason"] for r in extra))
-        self.assertEqual("30", extra[2]["values"]["Amount"])
+        self.assertEqual("30", next(r for r in extra if r["row"] == 7)["values"]["Amount"])
         self.assertEqual("=SUM(C4,C5,C9)", extra[-1]["evidence"]["unavailable_cells"]["C10"])
         self.assertEqual([3, 8], [r["row"] for r in extra if r["evidence"].get("section_candidate")])
-        self.assertEqual(5, t["metadata"]["ambiguous_structure_count"])
+        self.assertEqual(7, t["metadata"]["ambiguous_structure_count"])
 
     def test_unreconciled_total_label_and_unlabelled_continuation_are_explicit(self):
         book = Workbook()
@@ -121,11 +125,11 @@ class SourceGridTests(unittest.TestCase):
         book.save(self.folder / "sums.xlsx")
         result = self.index()
         t = result["tables"][0]
-        self.assertEqual(3, t["metadata"]["ambiguous_structure_count"])
-        self.assertEqual(4, t["row_count"])
+        self.assertEqual(5, t["metadata"]["ambiguous_structure_count"])
+        self.assertEqual(6, t["row_count"])
         rows = list(sources.iter_records(result, t["id"]))
-        self.assertEqual([3,4,5,6], [r["row"] for r in rows])
-        self.assertEqual(["ambiguous_summary"] * 3, [r["evidence"]["row_role"] for r in rows[1:]])
+        self.assertEqual([1,2,3,4,5,6], [r["row"] for r in rows])
+        self.assertEqual(["ambiguous_summary"] * 3, [r["evidence"]["row_role"] for r in rows[3:]])
 
     def test_ordinary_row_matching_total_or_header_and_standalone_sum_never_disappear(self):
         (self.folder / "ambiguous.csv").write_text("Vendor,Amount\nA,100\nTotal,100\nVendor,Amount\n")
@@ -136,9 +140,9 @@ class SourceGridTests(unittest.TestCase):
         book.save(self.folder / "formulas.xlsx")
         result = self.index()
         for t in result["tables"]:
-            self.assertEqual(3, t["row_count"])
-            self.assertEqual(2, t["metadata"]["ambiguous_structure_count"])
-            self.assertEqual([2,3,4], [r["row"] for r in sources.iter_records(result, t["id"])])
+            self.assertEqual(4, t["row_count"])
+            self.assertEqual(3, t["metadata"]["ambiguous_structure_count"])
+            self.assertEqual([1,2,3,4], [r["row"] for r in sources.iter_records(result, t["id"])])
 
     def test_declared_native_total_preserves_its_evidence(self):
         book = Workbook()
@@ -164,14 +168,14 @@ class SourceGridTests(unittest.TestCase):
         result = self.index()
         table = result["tables"][0]
         rows = list(sources.iter_records(result, table["id"]))
-        self.assertEqual([3, 4, 5], [r["row"] for r in rows])
-        self.assertNotIn("row_role", rows[0]["evidence"])
+        self.assertEqual([1, 2, 3, 4, 5], [r["row"] for r in rows])
+        self.assertNotIn("row_role", rows[2]["evidence"])
         self.assertEqual("ambiguous_summary", rows[-1]["evidence"].get("row_role"))
-        self.assertEqual(1, table["metadata"]["ambiguous_structure_count"])
+        self.assertEqual(3, table["metadata"]["ambiguous_structure_count"])
         self.assertEqual("Exported: 2026-03-31", rows[-1]["values"]["Transaction"])
         self.assertEqual("=SUM(C3:C4)", rows[-1]["evidence"]["unavailable_cells"]["C5"])
         retained = list(sources.iter_structural_records(result, table["id"]))
-        self.assertEqual([5], [r["row"] for r in retained])
+        self.assertEqual([1, 2, 5], [r["row"] for r in retained])
 
     def test_qualified_formula_footer_preserves_unreconciled_numeric_evidence(self):
         book = Workbook()
@@ -184,7 +188,7 @@ class SourceGridTests(unittest.TestCase):
         rows = list(sources.iter_records(result, table["id"]))
         self.assertEqual("ambiguous_summary", rows[-1]["evidence"].get("row_role"))
         self.assertEqual("999", rows[-1]["values"]["Quantity"])
-        self.assertEqual(3, table["row_count"])
+        self.assertEqual(5, table["row_count"])
 
     def test_total_named_transactions_with_partial_or_unrelated_formulas_remain_detail(self):
         book = Workbook()
@@ -198,8 +202,10 @@ class SourceGridTests(unittest.TestCase):
         result = self.index()
         table = result["tables"][0]
         rows = list(sources.iter_records(result, table["id"]))
-        self.assertEqual([3, 4, 5, 6, 7], [r["row"] for r in rows])
-        self.assertTrue(all("row_role" not in r["evidence"] for r in rows))
+        self.assertEqual([1, 2, 3, 4, 5, 6, 7], [r["row"] for r in rows])
+        self.assertEqual(["ambiguous_section", "ambiguous_header"],
+                         [r["evidence"]["row_role"] for r in rows[:2]])
+        self.assertTrue(all("row_role" not in r["evidence"] for r in rows[2:]))
 
     def test_owner_metadata_has_both_ansi_and_unicode_signature_not_just_name(self):
         display = "Test User"

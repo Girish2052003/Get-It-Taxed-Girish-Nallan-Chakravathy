@@ -29,11 +29,18 @@ either discovery pass exhausts its semantic attempts, the other pass and later
 batches still run within the retained run budget. Their accepted declarations
 remain available for explicit recovery. `inventory-progress.json` records each
 pass's document pages, checkpoint, attempts and outcome; its `complete` flag stays
-false until every pass and the combined manifest validate. An incomplete pass can
-hide a global scope declaration or cross-sheet rule, so no complete requirement
-manifest or financial task plan is accepted from that partial inventory. Recovery
-marks discovered targets unresolved and unseen classifications unknown. Transport
-failures, cancellation and incompatible retained contracts pause immediately.
+false until every pass and the combined manifest validate. Ordinary planning can
+retain partial candidate work when another pass accepted that page; failure of
+both passes or conflicting global scope pauses execution. Imported plans require
+the strict, complete inventory contract. Recovery preserves unresolved targets
+and unknown classifications. An incomplete pass can hide a global scope
+declaration or cross-sheet rule, so final publication withholds every intended
+financial value, including dynamic table outputs and verified-absence claims.
+Original formulas remain intact with their caches cleared. Internally checked
+candidate receipts remain explicitly provisional outside the intended cells.
+This publication hold does not revoke those receipts, consume semantic repairs,
+or change paid request history. Transport failures, cancellation and incompatible
+retained contracts pause immediately.
 
 ## Bounded interpretation and retrieval
 

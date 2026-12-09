@@ -1,7 +1,7 @@
 """Deferred SOURCE discovery and explicit expected branches remain distinct."""
 
 import copy
-import csv
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -27,12 +27,13 @@ class DeferredBranchInventory(unittest.TestCase):
                     root = Path(temporary) / str(number)
                     source = root / "current-evidence"
                     source.mkdir(parents=True)
-                    with (source / "fresh-export.csv").open("w", newline="", encoding="utf-8") as handle:
-                        writer = csv.writer(handle)
-                        writer.writerow([entity, branch_field, day])
-                        writer.writerows([(company, first, "2027-02-02"), (company, second, "2027-03-03"),
-                                          (company, "Outside period", "2026-03-03"),
-                                          ("Other business", "Foreign location", "2027-02-02")])
+                    (source / "fresh-export.json").write_text(json.dumps([
+                        {entity: owner, branch_field: office, day: date}
+                        for owner, office, date in (
+                            (company, first, "2027-02-02"), (company, second, "2027-03-03"),
+                            (company, "Outside period", "2026-03-03"),
+                            ("Other business", "Foreign location", "2027-02-02"))
+                    ]), encoding="utf-8")
                     inventory = index_sources(source, root / "cache")
                     sheet = "Renamed administration"
                     cells = [{"address": "G9", "value": company},

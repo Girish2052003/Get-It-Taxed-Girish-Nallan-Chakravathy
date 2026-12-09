@@ -69,8 +69,9 @@ class SourceStructureDocuments(unittest.TestCase):
             self.assertEqual(rows.call_count, 1)
             self.assertGreater(documents.read(link["document"])["pages"], 1)
         records = [item["source_record"] for item in entries]
-        self.assertEqual({item["row"] for item in records}, set(range(3, 27, 2)))
-        self.assertEqual([item["values"]["Reference"] for item in sorted(records, key=lambda value: value["row"])], self.labels)
+        self.assertEqual({item["row"] for item in records}, {1, 2, *range(3, 27, 2)})
+        self.assertEqual([item["values"]["Reference"] for item in sorted(records, key=lambda value: value["row"])],
+                         ["Current report", "Reference", *self.labels])
         for item in entries:
             record = item["source_record"]
             self.assertEqual(item["physical_cells"]["Reference"], "A" + str(record["row"]))
@@ -116,7 +117,8 @@ class SourceStructureDocuments(unittest.TestCase):
         first = repair.read(name, 1)
         repair_records = restore([entry for page in range(1, first["pages"] + 1) for entry in repair.read(name, page)["entries"]])
         self.assertEqual(planner_records, repair_records)
-        self.assertEqual({item["source_record"]["values"]["Reference"] for item in planner_records}, set(self.labels))
+        self.assertEqual({item["source_record"]["values"]["Reference"] for item in planner_records},
+                         {"Current report", "Reference", *self.labels})
 
 
 if __name__ == "__main__":

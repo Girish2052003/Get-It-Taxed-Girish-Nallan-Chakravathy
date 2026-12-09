@@ -138,6 +138,14 @@ Presentation rounding can change a threshold result and must be declared at the 
 
 ## Detail records in grouped exports
 
+Ordinary inferred headings and preceding preamble remain candidate records in
+v18. A source/family `header` decision binds exact physical rows/cells to the
+current requirement with explicit `record` or `header` modes. This interpretation
+precedes detail-key classification and scope/context derivation; it does not
+weaken the existing identifier rules below. See
+[the source-header contract](source-header-decisions.md) for closed fields,
+independent reconstruction, family checks and retained-inventory compatibility.
+
 The index retains candidate section, header and summary records with their physical row and the reason for uncertainty. Source/family leaves can define a positive detail identifier for a reviewed task:
 
 ```json

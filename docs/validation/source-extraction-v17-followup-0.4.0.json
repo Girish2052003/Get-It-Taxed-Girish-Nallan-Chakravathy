@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "kind": "private_source_extraction_independent_reconciliation",
+  "extractor_commit": "a346805c77f2c19ac25d28b2c3fc1a582e7458ce",
+  "index_version": "v17",
+  "original_source_population_and_bytes_unchanged": true,
+  "source_workbooks": 182,
+  "inventory_files": 183,
+  "non_source_owner_files": 1,
+  "extraction_errors": 0,
+  "indexing_seconds": 325.02,
+  "oracle_seconds": 160.592,
+  "tables_checked": 182,
+  "tables_passed": 182,
+  "physical_populated_cells": 13143697,
+  "matched_cells": 13143697,
+  "candidate_detail_rows": 905358,
+  "ambiguous_rows_retained_in_both_relations": 139116,
+  "mismatches": 0,
+  "issues": {},
+  "passed": true,
+  "scope": {
+    "complete_inventory_table_population": true,
+    "source_files_checked": 182,
+    "tables_checked": 182,
+    "inventory_files": 183,
+    "file_status_counts": {
+      "indexed": 182,
+      "non_source": 1
+    },
+    "index_stores_hash_verified": 8,
+    "originals_read_only": true,
+    "numeric_comparison": "Exact Decimal-to-Fraction equality; no binary floating point",
+    "date_comparison": "Independent rational Excel serial conversion rounded to milliseconds; serial 60 explicitly unvalidated",
+    "text_comparison": "Literal XML/shared-string/inline-string equality with independent single-pass ST_Xstring decoding",
+    "text_encoding_reference": "https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/d34ae755-c53f-4a44-a363-c6dd3ee018a4",
+    "formula_and_error_comparison": "Exact unavailable cell and field markers; cached formula values are not accepted as calculated evidence",
+    "header_boundary": "The index-declared physical header is checked, not endorsed as semantically correct",
+    "structural_rows": "Retained rows and values checked, including equality of ambiguous rows intentionally present in both relations; role decisions and financial exclusion correctness not accepted",
+    "financial_selection_verified": false,
+    "financial_report_accuracy_verified": false
+  },
+  "raw_receipt_sha256": "fac8bc3a5eb627acd5109e15d565244a4a17fbfdf7d99c9dc0b8192aaf735a56",
+  "oracle_script_sha256": "4675bdad465177bce9b11a2cc506cbfe0ec06a3e52a175ff35ef2bb50f3dad35",
+  "limits": [
+    "This verifies retained physical cell values and unavailable formula/error markers, not financial selection or arithmetic output.",
+    "The declared header/structural interpretation is not semantically endorsed.",
+    "The candidate row count is not a transaction count.",
+    "Original workbooks, filenames and financial detail remain private.",
+    "The later header-inference correction, if applied, requires its own extraction receipt."
+  ]
+}

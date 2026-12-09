@@ -37,6 +37,13 @@ class SourceRowStore(unittest.TestCase):
     def records(self, table):
         return list(sources.iter_records({"tables": [table]}, table["id"]))
 
+    def authored_body(self, table):
+        rows = self.records(table)
+        self.assertEqual([1, 2], [row["row"] for row in rows])
+        self.assertEqual({"Record ID": "Record ID", "Amount": "Amount"}, rows[0]["values"])
+        self.assertEqual("ambiguous_header", rows[0]["evidence"]["row_role"])
+        return rows[1]
+
     def test_distinct_sources_share_storage_without_crossing_namespaces(self):
         for index in range(10):
             self.write(f"source-{index}.csv", f"{index}.25")
@@ -49,7 +56,7 @@ class SourceRowStore(unittest.TestCase):
         files = {f["path"]: f for f in inventory["files"]}
         for table in inventory["tables"]:
             self.assertEqual(table["table_no"], 0)
-            row = self.records(table)[0]
+            row = self.authored_body(table)
             self.assertEqual(row["values"]["Record ID"], table["path"])
             self.assertEqual(row["evidence"]["path"], table["path"])
             self.assertEqual(len(read_catalog(table)), 1)
@@ -65,7 +72,7 @@ class SourceRowStore(unittest.TestCase):
         first, second = inventory["tables"]
         self.assertEqual(first["index_member"], second["index_member"])
         self.assertNotEqual(first["id"], second["id"])
-        self.assertEqual([self.records(table)[0]["evidence"]["path"] for table in inventory["tables"]], ["a.csv", "b.csv"])
+        self.assertEqual([self.authored_body(table)["evidence"]["path"] for table in inventory["tables"]], ["a.csv", "b.csv"])
         verify_catalog(inventory)
 
     def test_new_and_changed_sources_preserve_prior_run_bytes_and_values(self):
@@ -77,8 +84,8 @@ class SourceRowStore(unittest.TestCase):
         self.write("b.csv", "25.00")
         current = sources.index_sources(self.folder, self.cache)
         self.assertEqual(Path(old_table["data_path"]).read_bytes(), before)
-        self.assertEqual(self.records(old_table)[0]["values"]["Amount"], "10.00")
-        self.assertEqual([self.records(t)[0]["values"]["Amount"] for t in current["tables"]], ["35.00", "25.00"])
+        self.assertEqual(self.authored_body(old_table)["values"]["Amount"], "10.00")
+        self.assertEqual([self.authored_body(t)["values"]["Amount"] for t in current["tables"]], ["35.00", "25.00"])
         self.assertNotEqual(old_table["index_member"], current["tables"][0]["index_member"])
         verify_catalog(old)
         verify_catalog(current)
@@ -230,7 +237,7 @@ class SourceRowStore(unittest.TestCase):
         with patch.object(source_store.os, "replace", side_effect=simultaneous):
             inventory = sources.index_sources(self.folder, self.cache)
         self.assertEqual([], inventory["errors"])
-        self.assertEqual("12.30", self.records(inventory["tables"][0])[0]["values"]["Amount"])
+        self.assertEqual("12.30", self.authored_body(inventory["tables"][0])["values"]["Amount"])
         self.assertEqual(digest_file(source), inventory["files"][0]["sha256"])
         verify_catalog(inventory)
 
@@ -245,7 +252,7 @@ class SourceRowStore(unittest.TestCase):
 
         with patch("builtins.__import__", side_effect=guarded):
             inventory = sources.index_sources(self.folder, self.cache)
-            self.assertEqual(self.records(inventory["tables"][0])[0]["values"]["Amount"], "12.30")
+            self.assertEqual(self.authored_body(inventory["tables"][0])["values"]["Amount"], "12.30")
             verify_catalog(inventory)
 
     def test_application_health_check_does_not_require_legacy_native_database(self):

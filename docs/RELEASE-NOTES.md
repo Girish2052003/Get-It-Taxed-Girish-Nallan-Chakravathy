@@ -14,6 +14,28 @@ change the current audit verifier.
 
 [Historical benchmark observer](../scripts/scale-diagnostic/README.md)
 
+## Financial completeness and retained results
+
+- Ordinary inferred source headings and preamble rows stay in the candidate
+  population until a current, exact physical row/cell decision accounts for
+  them. Complete alternative layouts support reordered source-family columns
+  without silently omitting a possible first record.
+- Whitespace-only company or branch identities remain unresolved evidence.
+- Saved verified receipts undergo bounded current verification before supplying
+  dependencies or current reports. Successful rechecks preserve original
+  attempts, receipt bytes and model charges; incomplete checks retain history
+  for retry.
+- Both desktop interfaces expose rechecking a completed audit. Rejected input
+  and launch errors refresh current/historical report lists, while original
+  workbook bytes remain intact. A failed supervisor start no longer strands an
+  active owner and blocks the next retry.
+- Incomplete requirement discovery cannot publish intended financial values or
+  stale formula caches as currently accepted output.
+
+These changes require the final candidate's native build and installation
+checks. They do not establish complete actual-client or live-model financial
+acceptance. [Current evidence](RELEASE-VALIDATION.md)
+
 ## Model configuration and recovery
 
 - Automatic planning capacity measures the actual initial planner and independent

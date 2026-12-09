@@ -12,6 +12,7 @@ from openpyxl import Workbook
 
 from getittaxed import contracts, execution, sources
 from getittaxed.relation_schema import compile_query
+from engine.tests.source_layout_fixture import source_header
 
 
 class RelationStageTests(unittest.TestCase):
@@ -22,6 +23,7 @@ class RelationStageTests(unittest.TestCase):
         self.data = self.root / "source"
         self.data.mkdir()
         self.template = self.root / "template.xlsx"
+        self.layouts = {}
         self.requirement(
             "Group each population by Item and sum its amounts before joining. "
             "Calculate ABS(Returns) / Sales * 100, include ratios greater than 25. "
@@ -32,10 +34,14 @@ class RelationStageTests(unittest.TestCase):
         book = Workbook()
         book.active.title = "Review"
         book.active["A1"] = statement
+        layout = "Every source export starts with its column heading row; exclude that explicitly bound structural row."
+        book.active["A2"] = layout
         book.save(self.template)
-        self.refs = [{"sheet": "Review", "cell": "A1", "text": statement}]
+        self.header_ref = {"sheet": "Review", "cell": "A2", "text": layout}
+        self.refs = [{"sheet": "Review", "cell": "A1", "text": statement}, self.header_ref]
 
     def source(self, name, columns, *rows):
+        self.layouts[name] = list(columns)
         with (self.data / name).open("w", encoding="utf-8", newline="") as handle:
             csv.writer(handle).writerows([columns, *rows])
 
@@ -46,6 +52,7 @@ class RelationStageTests(unittest.TestCase):
 
     def leaf(self, filename, **fields):
         return {"type": "source", "table_id": self.tables[filename]["id"],
+                "header": source_header(self.layouts[filename], self.header_ref),
                 **({"fields": fields} if fields else {})}
 
     def run_query(self, relation, *, filters=None, columns=None, success=True):
@@ -100,7 +107,8 @@ class RelationStageTests(unittest.TestCase):
                                       columns=columns)
         self.assertEqual([["A", "100", "-30", "30.00", "13"]], result["value"])
         receipt = result["evidence"]
-        self.assertEqual(5, receipt["source_count"])
+        self.assertEqual(7, receipt["source_count"])
+        self.assertEqual([[1], [1]], [item["excluded_rows"]["source_header"] for item in receipt["inputs"]])
         self.assertEqual(2, receipt["relation_count"])
         self.assertEqual(1, receipt["selected_count"])
         self.assertTrue(all(w.get("value_type") == "decimal" for w in result["writes"][1:]))
@@ -152,6 +160,7 @@ class RelationStageTests(unittest.TestCase):
         book.active.append(["A", 10, "=1+1"])
         book.active.append(["A", 10, "=3+3"])
         book.save(self.data / "entries.xlsx")
+        self.layouts["entries.xlsx"] = ["Item", "Amount", "Unknown"]
         self.index()
         relation = {"type": "group", "input": self.leaf("entries.xlsx"), "group_by": ["Item"],
                     "deduplicate": True,

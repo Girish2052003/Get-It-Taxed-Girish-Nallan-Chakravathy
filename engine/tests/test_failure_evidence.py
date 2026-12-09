@@ -1,7 +1,9 @@
-import csv
 import tempfile
 import unittest
 from pathlib import Path
+
+from openpyxl import Workbook
+from openpyxl.worksheet.table import Table
 
 from getittaxed import execution
 from getittaxed.ledger import Ledger
@@ -26,14 +28,18 @@ class FailureEvidenceTests(unittest.TestCase):
         (sources / "memos.txt").write_text("Synthetic notes without a structured table.")
         (sources / "unreadable.xyz").write_bytes(b"Unsupported format.")
         self.absent_ids = {0, 4, 9, 20, 40, 62, 85}
-        with (sources / "sales.csv").open("w", newline="") as stream:
-            writer = csv.writer(stream)
-            writer.writerow(["Branch", "ID", "Net", "Tax", "Optional", "Memo"])
-            for i in range(89):
-                writer.writerow(["A" if i < 86 else "B", f"item-{i}", "" if i in self.absent_ids else "17",
-                                 "" if i in (0, 4) else "3", "", ""])
+        # A native declaration preserves the original physical row/column
+        # missing-value assertions without inferring away an ordinary header.
+        book = Workbook()
+        book.active.append(["Branch", "ID", "Net", "Tax", "Optional", "Memo"])
+        for i in range(89):
+            book.active.append(["A" if i < 86 else "B", f"item-{i}", "" if i in self.absent_ids else "17",
+                                "" if i in (0, 4) else "3", "", ""])
+        book.active.add_table(Table(displayName="DeclaredSales", ref="A1:F90"))
+        book.save(sources / "sales.xlsx")
+        book.close()
         self.inventory = index_sources(str(sources), str(self.root / "cache"))
-        self.table = next(t for t in self.inventory["tables"] if t["path"] == "sales.csv")
+        self.table = next(t for t in self.inventory["tables"] if t["path"] == "sales.xlsx")
         self.ctx = {"scope": {"branch": "A"}, "inventory": self.inventory, "run_dir": str(self.root),
                     "settings": {"repair_limit": 3, "max_workers": 1}}
         self.task = {"id": "total", "kind": "aggregate", "sheet": "Summary", "target": "B1", "depends_on": [],
@@ -63,7 +69,7 @@ class FailureEvidenceTests(unittest.TestCase):
         self.assertFalse(e["missing_locations_truncated"])
         self.assertEqual(e["excluded_counts"], {"branch": 3})
         self.assertEqual(e["excluded_rows"]["branch"], [88, 89, 90])
-        self.assertEqual((e["table_id"], e["path"], e["sha256"]), (self.table["id"], "sales.csv", self.table["sha256"]))
+        self.assertEqual((e["table_id"], e["path"], e["sha256"]), (self.table["id"], "sales.xlsx", self.table["sha256"]))
         self.assertEqual(e["scope"], {"branch": "A"})
         self.assertEqual((e["inventory"]["inventoried_files"], e["inventory"]["readable_files"],
                           e["inventory"]["unsupported_files"], e["other_catalog_tables_not_examined"]), (3, 2, 1, 1))

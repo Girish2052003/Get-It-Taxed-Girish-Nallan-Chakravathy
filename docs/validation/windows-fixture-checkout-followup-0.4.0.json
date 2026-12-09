@@ -1,0 +1,156 @@
+{
+  "schema_version": 1,
+  "status": "local_checkout_regression_fixed_native_rerun_pending",
+  "native_failure_source_commit": "69c7a1652b1c7f1b2f5abb94531527d0712801df",
+  "native_workflow_run_id": 48334267403,
+  "integration_base_commit": "a346805c77f2c19ac25d28b2c3fc1a582e7458ce",
+  "diagnosis": "Git checkout converted the byte-verified historical Python fixture from LF to CRLF. All three native engine jobs failed the unchanged historical-source SHA256 assertion; no SQLite handle cleanup error occurred.",
+  "native_observations": [
+    {
+      "architecture": "x64",
+      "workflow_job_id": 148410825769,
+      "log_artifact_id": 16303025869,
+      "archive_sha256": "1778cba769ba6294acd3eac890afea7b8762b92ef448f15145d7c6ad139dd73c",
+      "log_sha256": "2885da22f3efab33459fde99c2c0c1b111b4925a53e60a92564991b937d95efc",
+      "tests_run": 868,
+      "failures": 1,
+      "errors": 0,
+      "skipped": 41,
+      "sole_failure": "test_actual_historical_measurement_without_checkpoint_pauses_before_changed_request_dispatch (test_planning_selection_contract.PlanningSelectionContractTests.test_actual_historical_measurement_without_checkpoint_pauses_before_changed_request_dispatch)",
+      "sqlite_cleanup_errors": 0
+    },
+    {
+      "architecture": "arm64",
+      "workflow_job_id": 148410825892,
+      "log_artifact_id": 16301866716,
+      "archive_sha256": "a6cfcdcf4dde686713f28d8007ea3563fb0a74e6700024079a40ba557490b9d3",
+      "log_sha256": "3018f0610b081c2f3a11864016580bc10ef3197a8ced3c73306b8216e190b7f1",
+      "tests_run": 868,
+      "failures": 1,
+      "errors": 0,
+      "skipped": 41,
+      "sole_failure": "test_actual_historical_measurement_without_checkpoint_pauses_before_changed_request_dispatch (test_planning_selection_contract.PlanningSelectionContractTests.test_actual_historical_measurement_without_checkpoint_pauses_before_changed_request_dispatch)",
+      "sqlite_cleanup_errors": 0
+    },
+    {
+      "architecture": "x86",
+      "workflow_job_id": 148410825437,
+      "log_artifact_id": 16299754279,
+      "archive_sha256": "0afe65204cd43bc377a84d43d3d2fb1b0157add84e3663fc8328ea71a84caad1",
+      "log_sha256": "cfdff5302fd42ea38ee39327d0e9541434a9d7379971ee5a012a9d96c6838c5b",
+      "tests_run": 868,
+      "failures": 1,
+      "errors": 0,
+      "skipped": 43,
+      "sole_failure": "test_actual_historical_measurement_without_checkpoint_pauses_before_changed_request_dispatch (test_planning_selection_contract.PlanningSelectionContractTests.test_actual_historical_measurement_without_checkpoint_pauses_before_changed_request_dispatch)",
+      "sqlite_cleanup_errors": 0
+    }
+  ],
+  "fix": {
+    "path": ".gitattributes",
+    "rule": "engine/tests/fixtures/historical_planning_selection.py text eol=lf",
+    "sha256": "66f73eab0fe727d333a3fc82517a5720b255cdc8a443b204739d3fbee314529f",
+    "production_files_changed": 0,
+    "fixture_code_changed": false,
+    "assertions_changed": false,
+    "cleanup_relaxed": false
+  },
+  "git_checkout_reproduction": {
+    "checkout_configuration": {
+      "core.autocrlf": "true",
+      "core.eol": "crlf"
+    },
+    "method": "test_actual_historical_measurement_without_checkpoint_pauses_before_changed_request_dispatch",
+    "fixture_blob_unchanged": true,
+    "assertions_unchanged": true,
+    "procedure": [
+      "Create an isolated Git repository with core.autocrlf=true and core.eol=crlf.",
+      "Add the unchanged regression module, historical contract and historical source fixture using the original repository attributes.",
+      "Remove the working files and restore them with git checkout-index, then run the unchanged historical measurement regression.",
+      "Add the narrow LF attribute, restore the same indexed blobs again, and rerun the identical regression."
+    ],
+    "results": [
+      {
+        "label": "before",
+        "fixture_sha256": "4479f930240a2a6ed2f9a6bf22066fb7d10917a61c037133b488aad716590fa7",
+        "crlf_count": 109,
+        "lf_count": 109,
+        "tests_run": 1,
+        "failures": 1,
+        "errors": 0,
+        "skips": 0,
+        "passed": false
+      },
+      {
+        "label": "after",
+        "fixture_sha256": "1590844e925fb00337b2a1760dee4ea78f4aada869513e2ef8f95b39d1f3b44f",
+        "crlf_count": 0,
+        "lf_count": 109,
+        "tests_run": 1,
+        "failures": 0,
+        "errors": 0,
+        "skips": 0,
+        "passed": true
+      }
+    ],
+    "raw_receipt_sha256": "61a072397fcb8df0b3548fd450443d21df00afa7baa742a680b007a0e96624ce",
+    "reproduction_harness_sha256": "1bbd0470d5b7926d2defcf92764b02f5b379927d63b712d9cda984ca1f493f0a"
+  },
+  "focused_validation": {
+    "command": "PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=engine python -B -m unittest engine.tests.test_planning_selection_contract engine.tests.test_model_budget_pause engine.tests.test_provider_output_capacity -v",
+    "tests_run": 12,
+    "passed": 12,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "duration_seconds": 0.216,
+    "log_sha256": "f5aee7a7008838d5166399a5b30cb6135d01db5f0bcb7120846bb8d994b43abd"
+  },
+  "unchanged_fixture_sha256": "1590844e925fb00337b2a1760dee4ea78f4aada869513e2ef8f95b39d1f3b44f",
+  "unchanged_regression_module_sha256": "586953db9a04be7ef39f27ea8d6381f35f7786c62e9d107b45cc9e12d78b0edd",
+  "limitations": [
+    "The local reproduction uses real Git newline conversion on Linux; it does not replace a native Windows CI rerun.",
+    "Earlier source-bound integration evidence remains historical. This checkout-only change provides no additional financial or live-model acceptance."
+  ],
+  "integration_followup": {
+    "base_commit": "7f5e8d93128dcda273bdc4fdb37e8c95b0a1dd93",
+    "adopted_main_fix_commit": "cb8b6663fd08ef3522a871f6e0905b191753a1b8",
+    "rule": "engine/tests/fixtures/historical_planning_selection.py -text",
+    "rationale": "Current main independently adopted raw byte preservation. The earlier narrow LF correction remains retained as its original experiment.",
+    "current_attributes_sha256": "e4dc6c3c213f8c720a58ae9887d7ad606523928c65a4fc6713f82d0c8ef90d3f",
+    "actual_git_checkout_reproduction": {
+      "checkout_configuration": {
+        "core.autocrlf": "true",
+        "core.eol": "crlf"
+      },
+      "method": "test_actual_historical_measurement_without_checkpoint_pauses_before_changed_request_dispatch",
+      "fixture_blob_unchanged": true,
+      "assertions_unchanged": true
+    },
+    "results": [
+      {
+        "label": "before",
+        "fixture_sha256": "4479f930240a2a6ed2f9a6bf22066fb7d10917a61c037133b488aad716590fa7",
+        "crlf_count": 109,
+        "lf_count": 109,
+        "tests_run": 1,
+        "failures": 1,
+        "errors": 0,
+        "skips": 0,
+        "passed": false
+      },
+      {
+        "label": "after",
+        "fixture_sha256": "1590844e925fb00337b2a1760dee4ea78f4aada869513e2ef8f95b39d1f3b44f",
+        "crlf_count": 0,
+        "lf_count": 109,
+        "tests_run": 1,
+        "failures": 0,
+        "errors": 0,
+        "skips": 0,
+        "passed": true
+      }
+    ],
+    "raw_receipt_sha256": "a31d79e0f67fdbf5e89065f8da9fe32029ded33fb6c845758b19f30abcee63b8"
+  }
+}

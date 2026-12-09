@@ -9,10 +9,21 @@ must cite the date-value evidence, rather than only the nearby period label.
 
 The original template-reference resolver remains authoritative: schema-valid JSON
 does not establish that a citation supports a claim. This change does not invent
-references, turn ambiguous instructions into facts, or accept an incomplete
-inventory. Imported historical coordinate/instruction citations keep their
+references, turn ambiguous instructions into facts, or certify an incomplete
+inventory as complete. Current ordinary planning separately permits partial work
+when another pass accepted a page; both-pass failure or conflicting global scope
+still pauses execution. Unresolved cells and incomplete inventory remain explicit,
+and this policy is not full financial acceptance. If any inventory pass remains
+incomplete, the final publication gate withholds all intended financial values,
+table outputs and formula caches. Internally checked receipts remain provisional
+evidence; they do not earn verified output labels or additional repair attempts.
+Imported historical
+coordinate/instruction citations keep their
 existing compatibility path. The model's generated schema does not enumerate all
 workbook reference identifiers, so its size is not proportional to every cell.
+Lossless inventory batching includes this generated schema, including the current
+worksheet-name set, in the engine's request-size check. Budget preflight and
+request dispatch use the same checkpoint fingerprint.
 
 ## A measured page selection belongs to its original requests
 
@@ -45,6 +56,6 @@ budget refund.
 
 Independent review covered pending and accepted checkpoint incompatibility,
 same-contract model changes, manual/unknown selection status and cancellation.
-The combined Linux suite recorded 854 passing tests and 14 explicit environment
+The pre-integration Linux follow-up suite recorded 854 passing tests and 14 explicit environment
 skips in `validation/engine-suite-contract-followup-0.4.0.json`. A live model must
 still demonstrate complete financial interpretation separately.

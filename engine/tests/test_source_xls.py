@@ -35,10 +35,13 @@ class BinarySourceTests(unittest.TestCase):
         result = self.index()
         table = result["tables"][0]
         rows = list(sources.iter_records(result, table["id"]))
-        self.assertEqual(("Entries", 4), (table["sheet"], table["metadata"]["header_row"]))
+        self.assertEqual(("Entries", None), (table["sheet"], table["metadata"]["header_row"]))
+        self.assertEqual(4, table["metadata"]["header_candidate"]["row"])
+        self.assertEqual([4, 5], [r["row"] for r in rows])
+        self.assertEqual("ambiguous_header", rows[0]["evidence"]["row_role"])
         self.assertEqual((5, "00017", "1.25", "2024-02-29", True),
-                         (rows[0]["row"], rows[0]["values"]["ID"], rows[0]["values"]["Amount"],
-                          rows[0]["values"]["Day"], rows[0]["values"]["Enabled"]))
+                         (rows[1]["row"], rows[1]["values"]["ID"], rows[1]["values"]["Amount"],
+                          rows[1]["values"]["Day"], rows[1]["values"]["Enabled"]))
         self.assertEqual(1, table["metadata"]["sheet_visibility"])
 
     def test_numeric_string_boolean_formula_caches_are_unavailable(self):
@@ -52,8 +55,9 @@ class BinarySourceTests(unittest.TestCase):
             self.assertEqual([999, "old answer", 1], [book.sheet_by_index(0).cell_value(r, 1) for r in range(1, 4)])
         result = self.index()
         rows = list(sources.iter_records(result, result["tables"][0]["id"]))
-        self.assertEqual(3, len(rows))
-        for row in rows:
+        self.assertEqual([1, 2, 3, 4], [r["row"] for r in rows])
+        self.assertEqual("ambiguous_header", rows[0]["evidence"]["row_role"])
+        for row in rows[1:]:
             self.assertIsNone(row["values"]["Amount"])
             unavailable = row["evidence"]["unavailable_fields"]["Amount"]
             self.assertEqual("unsupported", unavailable["category"])
@@ -64,9 +68,11 @@ class BinarySourceTests(unittest.TestCase):
         (self.folder / "unavailable.xls").write_bytes(workbook_bytes([{"name": "Values", "cells": cells}]))
         result = self.index()
         rows = list(sources.iter_records(result, result["tables"][0]["id"]))
-        self.assertEqual([3, 4], [r["row"] for r in rows])
+        self.assertEqual([1, 3, 4], [r["row"] for r in rows])
+        self.assertEqual("Amount", rows[0]["values"]["Amount"])
+        self.assertEqual("ambiguous_header", rows[0]["evidence"]["row_role"])
         self.assertEqual(["unsupported", "processing_failure"],
-                         [r["evidence"]["unavailable_fields"]["Amount"]["category"] for r in rows])
+                         [r["evidence"]["unavailable_fields"]["Amount"]["category"] for r in rows[1:]])
 
     def test_duplicate_cell_cannot_disguise_a_formula_as_a_constant(self):
         cells = [("text", 0, 0, "ID"), ("text", 0, 1, "Amount"),
@@ -86,8 +92,10 @@ class BinarySourceTests(unittest.TestCase):
         result = self.index()
         table = result["tables"][0]
         rows = list(sources.iter_records(result, table["id"]))
-        self.assertEqual([(6, "a", "1.5"), (8, "b", "2.5")],
+        self.assertEqual([(1, "Branch export", None), (5, "ID", "Amount"), (6, "a", "1.5"), (8, "b", "2.5")],
                          [(r["row"], r["values"]["ID"], r["values"]["Amount"]) for r in rows])
+        self.assertEqual(["ambiguous_section", "ambiguous_header"],
+                         [r["evidence"]["row_role"] for r in rows[:2]])
         self.assertEqual(["A1:C1"], table["metadata"]["preamble"][0]["horizontal_merges"])
 
     def test_multiple_sheets_and_1904_epoch_have_separate_formula_coordinates(self):
@@ -97,8 +105,11 @@ class BinarySourceTests(unittest.TestCase):
         (self.folder / "two.xls").write_bytes(workbook_bytes(sheets, date_system=1, compound=False))
         result = self.index()
         first, second = result["tables"]
-        self.assertIsNone(next(sources.iter_records(result, first["id"]))["values"]["Day"])
-        self.assertEqual("1904-01-02", next(sources.iter_records(result, second["id"]))["values"]["Day"])
+        first_rows, second_rows = (list(sources.iter_records(result, t["id"])) for t in (first, second))
+        self.assertEqual([1, 2], [r["row"] for r in first_rows])
+        self.assertEqual([1, 2], [r["row"] for r in second_rows])
+        self.assertIsNone(first_rows[1]["values"]["Day"])
+        self.assertEqual("1904-01-02", second_rows[1]["values"]["Day"])
 
     def test_truncated_workbook_fails_instead_of_accepting_partial_rows(self):
         cells = [("text", 0, 0, "ID"), ("text", 0, 1, "Amount"),

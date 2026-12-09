@@ -1,6 +1,8 @@
 """Independent citations to the same company must not duplicate audit branches."""
 
 import copy
+import csv
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -38,7 +40,8 @@ class ScopeReconciliation(unittest.TestCase):
             root = Path(temporary)
             source = root / "current-source"
             source.mkdir()
-            (source / "records.csv").write_text("Company,Office,Day\n" + "\n".join(rows) + "\n")
+            (source / "records.json").write_text(json.dumps([
+                dict(zip(("Company", "Office", "Day"), values)) for values in csv.reader(rows)]))
             inventory = index_sources(source, root / "cache")
             task = {"id": "count", "kind": "aggregate", "sheet": "Current output", "target": "D9",
                     "depends_on": [], "requirement_refs": [], "operation": {"type": "aggregate", "aggregate": "count",
@@ -191,9 +194,10 @@ class ScopeReconciliation(unittest.TestCase):
             root = Path(directory)
             sources = root / "sources"
             sources.mkdir()
-            (sources / "current.csv").write_text(
-                "Company,Amount\nCopper Supply,10.00\ncopper   supply,20.00\nOther Company,90.00\n",
-                encoding="utf-8")
+            (sources / "current.json").write_text(json.dumps([
+                {"Company": "Copper Supply", "Amount": "10.00"},
+                {"Company": "copper   supply", "Amount": "20.00"},
+                {"Company": "Other Company", "Amount": "90.00"}]), encoding="utf-8")
             inventory = index_sources(str(sources), str(root / "index"))
             book = Workbook()
             book.active.title = "Summary"

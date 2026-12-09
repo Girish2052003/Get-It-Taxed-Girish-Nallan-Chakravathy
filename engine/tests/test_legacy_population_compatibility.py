@@ -1,6 +1,7 @@
 """Old inferred row omissions remain historical evidence, never new financial proof."""
 
 import copy
+from collections import Counter
 import hashlib
 import json
 import tempfile
@@ -23,6 +24,7 @@ from getittaxed.service import Application
 from getittaxed.shared_budget import SharedBudget
 from getittaxed.source_population_compatibility import SourcePopulationIncompatible, require_compatible_source_population
 from getittaxed.workbooks import inspect_template
+from engine.tests.source_layout_fixture import source_header
 
 
 class LegacyPopulationCompatibility(unittest.TestCase):
@@ -43,7 +45,10 @@ class LegacyPopulationCompatibility(unittest.TestCase):
         directory = self.root / str(self.number)
         incoming = directory / "SOURCE"
         incoming.mkdir(parents=True)
-        if safe == "csv":
+        if safe == "json":
+            (incoming / "records.json").write_text(json.dumps([
+                {"Customer": "Alice", "Amount": "10"}, {"Customer": "Bob", "Amount": "20"}]))
+        elif safe == "csv":
             (incoming / "records.csv").write_text("Customer,Amount\nAlice,10\nBob,20\n")
         else:
             book = Workbook()
@@ -72,7 +77,40 @@ class LegacyPopulationCompatibility(unittest.TestCase):
             # the non-ambiguous inferred role went to structural, not records.
             return (role, reason) if not safe and inferred.startswith("ambiguous_") else (inferred, reason)
 
-        with patch.object(sources, "INDEX_VERSION", version), patch.object(source_grid, "_row_role", historical_role):
+        current_tables = sources._tables
+
+        def historical_tables(path, fmt):
+            # Reproduce the complete former storage contract, including its
+            # omitted first header/preamble. Merely changing today's version
+            # label would incorrectly retain those rows in this old receipt.
+            for sheet, columns, metadata, rows in current_tables(path, fmt):
+                if safe in {"native", "json"}:
+                    yield sheet, columns, metadata, rows
+                    continue
+                header_row = 1 if safe == "csv" else 2
+                historical = copy.deepcopy(metadata)
+                historical.pop("header_candidate", None)
+                historical.update(header_row=header_row, header_values=["Customer", "Amount"],
+                                  header_inference="Historical fixture: inferred heading and preamble excluded",
+                                  structural_counts={}, ambiguous_structure_count=0)
+
+                def body():
+                    counts = Counter()
+                    for number, values, evidence in rows:
+                        if number <= header_row:
+                            continue
+                        if evidence.get("row_role"):
+                            counts[evidence["row_role"]] += 1
+                        yield number, values, evidence
+                    historical["structural_counts"] = dict(counts)
+                    historical["ambiguous_structure_count"] = sum(
+                        count for name, count in counts.items() if name.startswith("ambiguous_"))
+
+                yield sheet, columns, historical, body()
+
+        with patch.object(sources, "INDEX_VERSION", version), \
+             patch.object(source_grid, "_row_role", historical_role), \
+             patch.object(sources, "_tables", historical_tables):
             inventory = sources.index_sources(incoming, directory / "cache")
         relations.verify_catalog(inventory)
         return inventory
@@ -97,7 +135,16 @@ class LegacyPopulationCompatibility(unittest.TestCase):
         table = context["inventory"]["tables"][0]
         operation = task["operation"]
         if "relation" in operation:
-            rows, evidence = relations.select_relation(operation, context, requirement_refs=task["requirement_refs"])
+            archived_integrity = sources.verify_inventory_integrity
+
+            def historical_reader(inventory, **_kwargs):
+                # Only this old-receipt constructor uses the archival contract.
+                # Current execution and verifier calls below keep every current
+                # compatibility check; they must reject this retained result.
+                return archived_integrity(inventory)
+
+            with patch.object(sources, "verify_inventory_integrity", historical_reader):
+                rows, evidence = relations.select_relation(operation, context, requirement_refs=task["requirement_refs"])
         else:
             rows = list(sources.iter_records(context["inventory"], table["id"]))
             evidence = execution.lineage(table, rows, {}, operation, {})
@@ -167,9 +214,9 @@ class LegacyPopulationCompatibility(unittest.TestCase):
                 result = execution.execute_task(task, context)
                 self.assertEqual(result.get("category"), "source_population_incompatible")
 
-    def test_safe_legacy_csv_and_native_declared_totals_remain_executable_and_verifiable(self):
+    def test_legacy_named_records_and_native_declared_totals_remain_executable_and_verifiable(self):
         for version in ("v12", "v13", "v16"):
-            for kind in ("csv", "native"):
+            for kind in ("json", "native"):
                 inventory = self.corpus(version, safe=kind)
                 for relation in (False, True):
                     with self.subTest(version=version, kind=kind, relation=relation):
@@ -181,6 +228,21 @@ class LegacyPopulationCompatibility(unittest.TestCase):
                     table = inventory["tables"][0]
                     self.assertEqual(table["metadata"]["structural_counts"], {"declared_total": 1})
 
+    def test_legacy_plain_csv_with_an_inferred_header_requires_a_fresh_population(self):
+        for version in ("v12", "v13", "v16"):
+            inventory = self.corpus(version, safe="csv")
+            table = inventory["tables"][0]
+            original = sources.encoded(inventory)
+            self.assertEqual([2, 3], [r["row"] for r in sources.iter_records(inventory, table["id"])])
+            for relation in (False, True):
+                with self.subTest(version=version, relation=relation):
+                    task, context = self.task_context(inventory, relation=relation)
+                    result = execution.execute_task(task, context)
+                    self.assertEqual("source_population_incompatible", result["category"], result)
+                    self.assertEqual([], result["writes"])
+                    self.assertFalse(execution.verify_task(task, self.historical_result(task, context), context)["passed"])
+            self.assertEqual(original, sources.encoded(inventory))
+
     def test_new_audit_bypasses_omitted_v16_population_in_the_same_cache(self):
         old = self.corpus("v16")
         original = sources.encoded(old)
@@ -188,11 +250,14 @@ class LegacyPopulationCompatibility(unittest.TestCase):
         old_shard = Path(old_table["data_path"]).read_bytes()
         current = sources.index_sources(old["root"], Path(old["root"]).parent / "cache")
         table = current["tables"][0]
-        self.assertEqual([3, 4], [record["row"] for record in sources.iter_records(current, table["id"])])
-        self.assertEqual("v17", current["index_version"])
+        self.assertEqual([1, 2, 3, 4], [record["row"] for record in sources.iter_records(current, table["id"])])
+        self.assertEqual("v18", current["index_version"])
         self.assertNotEqual(old_table["data_path"], table["data_path"])
         require_compatible_source_population(current)
         task, context = self.task_context(current, relation=True)
+        task["operation"]["relation"]["header"] = source_header(
+            ["Customer", "Amount"], task["requirement_refs"][0], row=2,
+            preamble=[{"row": 1, "mode": "header", "cells": [{"column": 1, "value": "Customer transactions"}]}])
         task["operation"]["relation"]["detail_key"] = {
             "fields": ["Customer"], "exclude_roles": [], "include_roles": ["ambiguous_summary"],
             "requirement": task["requirement_refs"][0]}
@@ -273,7 +338,9 @@ class LegacyPopulationCompatibility(unittest.TestCase):
         atomic_json(directory / "source-inventory.json", inventory)
         record = app.record(run)
         Path(record["snapshot_path"]).write_bytes(self.template_path.read_bytes())
-        report = directory / "historical-report.xlsx"
+        output = Path(record["output_dir"])
+        output.mkdir(parents=True)
+        report = output / "historical-report.xlsx"
         report.write_bytes(self.template_path.read_bytes())
         app._update(run, status="verified", reports=[str(report)], snapshot_sha256=self.template["sha256"],
                     source_capture={"path": inventory["root"], "inventory_file_sha256":
@@ -292,27 +359,31 @@ class LegacyPopulationCompatibility(unittest.TestCase):
         for action in ("resume", "reconfigure"):
             with self.subTest(action=action):
                 before = {path.name: hashlib.sha256(path.read_bytes()).hexdigest()
-                          for path in directory.iterdir() if path.is_file()}
+                          for path in directory.iterdir() if path.is_file() and path.name != "run.json"}
                 events, states, spent = app.ledger.events(run), app.ledger.states(run, ""), budget.snapshot()
                 with patch.object(app, "_launch") as launch, self.assertRaises(PlanError) as caught:
                     if action == "resume":
                         app.resume(run)
                     else:
                         app._update(run, status="partial")
-                        before["run.json"] = hashlib.sha256((directory / "run.json").read_bytes()).hexdigest()
                         app.reconfigure(run, app.store.get())
                 self.assertEqual(getattr(caught.exception, "category", None), "source_population_incompatible")
                 launch.assert_not_called()
                 self.assertEqual({path.name: hashlib.sha256(path.read_bytes()).hexdigest()
-                                  for path in directory.iterdir() if path.is_file()}, before)
+                                  for path in directory.iterdir() if path.is_file() and path.name != "run.json"}, before)
                 self.assertEqual(app.ledger.events(run), events)
                 self.assertEqual(app.ledger.states(run, ""), states)
                 self.assertEqual(budget.snapshot(), spent)
                 self.assertTrue(report.is_file())
-                self.assertEqual(app.record(run)["reports"], [str(report)])
+                self.assertEqual(app.record(run)["reports"], [])
+                self.assertEqual([str(report)], [item["path"] for item in app.record(run)["historical_reports"]])
+                self.assertEqual(self.template_path.read_bytes(), report.read_bytes())
 
     def test_internal_application_invocation_stops_after_catalog_proof_before_planning_or_reuse(self):
-        inventory = self.corpus()
+        # A current version label cannot bless positive historical omission
+        # metadata. This specifically reaches the independent population gate
+        # after catalog proof, rather than the older-reader preflight guard.
+        inventory = self.corpus(sources.INDEX_VERSION)
         app, run, report, budget = self.application_record(inventory)
         directory = app._run_path(run)
         plan_bytes = Path(app.record(run)["imported_plan_path"]).read_bytes()
@@ -333,7 +404,8 @@ class LegacyPopulationCompatibility(unittest.TestCase):
         self.assertEqual(record["issues"][-1]["affected_table_count"], 1)
         self.assertEqual((directory / "source-inventory.json").read_bytes(), before_source)
         self.assertEqual(report.read_bytes(), before_report)
-        self.assertEqual(record["reports"], [str(report)])
+        self.assertEqual(record["reports"], [])
+        self.assertEqual([str(report)], [item["path"] for item in record["historical_reports"]])
         self.assertEqual(app.ledger.events(run), events)
         self.assertEqual(app.ledger.states(run, ""), states)
         self.assertEqual(budget.snapshot(), spent)

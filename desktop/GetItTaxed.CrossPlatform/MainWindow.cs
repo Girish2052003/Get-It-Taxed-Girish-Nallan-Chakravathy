@@ -91,7 +91,7 @@ public sealed partial class MainWindow : Window
     internal void AllowClose() { closeAllowed = true; pollTimer.Stop(); }
     internal static bool IsActiveRun(string state) => state is "queued" or "running" or "planning" or "indexing" or "reporting" or "started" or "cancelling";
     internal static bool RunIsBusy(JsonObject record) => IsActiveRun(record.Text("status")) || record.Flag("invocation_active");
-    private static bool CanResume(string state) => state is "interrupted" or "cancelled" or "waiting" or "partial" or "failed";
+    private static bool CanResume(string state) => state is "interrupted" or "cancelled" or "waiting" or "partial" or "failed" or "verified";
     private bool Idle => ready && !closing && !changingRun && !RunIsBusy(activeRun);
 
     private async Task ConnectAsync()
