@@ -21,8 +21,24 @@ import threading
 import zipfile
 
 
-def extract_assets(archive_path, destination):
-    """The admitted universal build artifacts contain only flat regular assets."""
+def checked_name(name, *, flat):
+    path = PurePosixPath(name)
+    if (not name or not path.parts or str(path) != name or path.is_absolute() or any(part in {".", ".."} for part in path.parts) or
+            any(char in name for char in ("\\", ":")) or any(ord(char) < 32 for char in name) or
+            (flat and path.name != name)):
+        raise ValueError("A diagnostic artifact contains an unsafe asset path.")
+    return path
+
+
+def extract_assets(archive_path, destination, *, member=None):
+    """Validate every entry, then extract flat assets or one exact named member.
+
+    Selection permits the original evidence ZIP to retain its safely named
+    nested evidence files. It does not invent a receipt, flatten arbitrary paths
+    or admit links/traversal in unselected entries.
+    """
+    if member is not None:
+        checked_name(member, flat=True)
     destination = Path(destination)
     if destination.exists() or destination.is_symlink():
         raise ValueError("An existing artifact destination will not be overwritten.")
@@ -30,9 +46,8 @@ def extract_assets(archive_path, destination):
         members, names, size = [], set(), 0
         for item in archive.infolist():
             name, mode = item.filename, item.external_attr >> 16
-            if (not name or PurePosixPath(name).name != name or name in {".", ".."} or
-                    any(char in name for char in ("\\", ":")) or any(ord(char) < 32 for char in name) or
-                    item.is_dir() or stat.S_IFMT(mode) not in {0, stat.S_IFREG} or mode & 0o7000 or
+            checked_name(name, flat=member is None)
+            if (item.is_dir() or stat.S_IFMT(mode) not in {0, stat.S_IFREG} or mode & 0o7000 or
                     name.casefold() in names or item.flag_bits & 1):
                 raise ValueError("A diagnostic artifact contains an unsafe, linked, duplicate or non-regular asset.")
             names.add(name.casefold())
@@ -42,6 +57,12 @@ def extract_assets(archive_path, destination):
             members.append(item)
         if not members:
             raise ValueError("The admitted artifact is empty.")
+        if any(str(parent) in names for name in names for parent in PurePosixPath(name).parents if str(parent) != "."):
+            raise ValueError("A diagnostic artifact has a file and directory path collision.")
+        if member is not None:
+            members = [item for item in members if item.filename == member]
+            if len(members) != 1:
+                raise ValueError("The admitted artifact lacks the exact requested existing member.")
         destination.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix=".diagnostic-assets-", dir=destination.parent) as temporary:
             staged = Path(temporary) / "files"
@@ -56,7 +77,7 @@ def extract_assets(archive_path, destination):
     return len(members)
 
 
-def download(repository, proof, destination, *, timeout=600):
+def download(repository, proof, destination, *, timeout=600, member=None):
     if (not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository) or
             not isinstance(proof, dict) or set(proof) != {"id", "bytes", "sha256"} or
             type(proof.get("id")) is not int or proof["id"] <= 0 or
@@ -105,18 +126,20 @@ def download(repository, proof, destination, *, timeout=600):
                 process.kill()
             process.wait(timeout=5)
             process.stdout.close()
-        files = extract_assets(archive, destination)
+        files = extract_assets(archive, destination, member=member)
     return {"artifact_id": proof["id"], "archive_bytes": count, "archive_sha256": digest.hexdigest(),
-            "exact_admitted_digest_verified_before_extraction": True, "regular_assets": files}
+            "exact_admitted_digest_verified_before_extraction": True, "regular_assets": files,
+            "selected_existing_member": member}
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repository", required=True)
     parser.add_argument("--destination", type=Path, required=True)
+    parser.add_argument("--member", help="Extract only this exact existing flat member, after validating every archive path.")
     args = parser.parse_args(argv)
     proof = json.loads(os.environ["GETITTAXED_ARTIFACT_PROOF"])
-    print(json.dumps(download(args.repository, proof, args.destination), sort_keys=True))
+    print(json.dumps(download(args.repository, proof, args.destination, member=args.member), sort_keys=True))
 
 
 if __name__ == "__main__":

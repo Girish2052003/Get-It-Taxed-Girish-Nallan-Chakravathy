@@ -1,7 +1,7 @@
 /* Installer-only hardware probe. It does not read or change application data.
  * Apple documents sysctl.proc_translated and ENOENT separately from errors:
  * https://developer.apple.com/documentation/apple-silicon/about-the-rosetta-translation-environment
- * system.run executes this named program from the product's Resources folder.
+ * productbuild --scripts embeds this named program for distribution system.run.
  * Exit codes for --select: 10=x64, 20=arm64, 70=unknown/error. No overrides.
  */
 #include <errno.h>

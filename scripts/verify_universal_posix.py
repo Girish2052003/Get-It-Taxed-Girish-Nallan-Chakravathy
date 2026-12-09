@@ -29,7 +29,6 @@ from posix_portable import no_links, safe_member, sha256_file
 from posix_runtime import native_host
 from getittaxed import __version__
 from getittaxed.__main__ import default_data_dir
-from getittaxed.architecture import binary_identity
 
 
 def builder():
@@ -255,9 +254,7 @@ def verify(args):
                     raise ValueError("An application bundle already exists; use a fresh native first-install job.")
                 expanded = work / "product"
                 run(["/usr/sbin/pkgutil", "--expand", installer, expanded])
-                selector = expanded / "Resources" / builder().SELECTOR_NAME
-                if selector.is_symlink() or binary_identity(selector) != ("Mach-O", {"x64", "arm64"}) or sha256_file(selector) != receipt["selector"]["sha256"]:
-                    raise ValueError("The actual product resource lacks the exact universal native selector.")
+                selector = builder().checked_packaged_mac_selector(expanded, receipt["selector"]["sha256"])
                 helper = json.loads(run([selector, "--json"], capture=True))
                 if helper.get("native_arch") != host["native_arch"] or helper.get("process_arch") != host["native_arch"]:
                     raise ValueError("The actual universal installer helper did not execute natively.")

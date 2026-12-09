@@ -13,20 +13,6 @@ name: Diagnose exact universal native installers
         required: true
         type: string
         default: 9fc54b1bc19078b41ac5dda0be93ad12531bfc46
-  push:
-    branches:
-    - diagnostics/managed-model
-    paths:
-    - .github/workflows/universal-installer-diagnostics.yml
-    - scripts/verify_universal_diagnostic_source.py
-    - scripts/verify_universal_posix.py
-    - packaging/build-universal-posix.py
-    - packaging/posix/macos-native-selector.c
-    - scripts/verify_installer_architecture.py
-    - scripts/posix_portable.py
-    - scripts/posix_runtime.py
-    - engine/tests/test_universal_diagnostic_source.py
-    - scripts/download_diagnostic_artifact.py
 permissions:
   contents: read
   actions: read

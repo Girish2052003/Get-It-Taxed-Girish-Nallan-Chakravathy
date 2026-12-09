@@ -17,6 +17,7 @@ from pathlib import Path
 import plistlib
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -26,7 +27,7 @@ from xml.sax.saxutils import escape
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "engine"))
-from posix_portable import prepare_portable, sha256_file
+from posix_portable import no_links, prepare_portable, sha256_file
 from posix_runtime import normalize_tree, verify_native_files
 from getittaxed import __version__
 from getittaxed.architecture import architecture_info, binary_identity
@@ -107,7 +108,7 @@ def linux_entry(*, portable=False):
 
 
 def mac_selection_script():
-    return '''// Apple system.run executes a named executable from this product's Resources.
+    return '''// productbuild --scripts embeds the executable used by Apple system.run.
 // Its exit status is authoritative; undefined/other failures never select a CPU.
 var nativeSelectionCache = null;
 function optionalObservation(name) {
@@ -168,7 +169,7 @@ def mac_distribution(version):
 '''
 
 
-def compile_mac_selector(resources, work):
+def compile_mac_selector(scripts, work):
     source = ROOT / "packaging/posix/macos-native-selector.c"
     slices = []
     for architecture, compiler_name in (("x64", "x86_64"), ("arm64", "arm64")):
@@ -178,7 +179,7 @@ def compile_mac_selector(resources, work):
         if binary_identity(output) != ("Mach-O", {architecture}):
             raise ValueError("The native selector compiler produced a different architecture.")
         slices.append(output)
-    target = resources / SELECTOR_NAME
+    target = scripts / SELECTOR_NAME
     run(["xcrun", "lipo", "-create", *slices, "-output", target])
     target.chmod(0o755)
     if binary_identity(target) != ("Mach-O", {"x64", "arm64"}):
@@ -194,6 +195,37 @@ def compile_mac_selector(resources, work):
             "build_host_execution": actual,
             "run_api": "https://developer.apple.com/documentation/installer_js/system/1812364-run",
             "sysctl_api": "https://developer.apple.com/documentation/installer_js/system/1812308-sysctl"}
+
+
+def checked_packaged_mac_selector(expanded, expected_sha256):
+    """Require the actual product's exact executable after native pkgutil expansion.
+
+    productbuild(1) specifies --scripts for distribution system.run() programs.
+    The producer and native installation gate each observe this postcondition;
+    an omitted or differently packaged helper is an error, never a fallback.
+    """
+    scripts = Path(expanded) / "Scripts"
+    target = scripts / SELECTOR_NAME
+    no_links(target)
+    if (not scripts.is_dir() or sorted(path.name for path in scripts.iterdir()) != [SELECTOR_NAME] or
+            not target.is_file() or stat.S_IMODE(target.stat().st_mode) != 0o755 or
+            binary_identity(target) != ("Mach-O", {"x64", "arm64"}) or
+            sha256_file(target) != expected_sha256):
+        raise ValueError("The emitted product lacks its exact executable universal selector in Scripts.")
+    return target
+
+
+def inspect_mac_product(installer, expanded, selector):
+    run(["/usr/sbin/pkgutil", "--expand", installer, expanded])
+    target = checked_packaged_mac_selector(expanded, selector["sha256"])
+    actual = json.loads(run([target, "--json"], capture=True))
+    host = architecture_info()
+    if (actual.get("native_arch") != host["native_arch"] or
+            actual.get("process_arch") != host["native_arch"] or host["emulated"]):
+        raise ValueError("The selector extracted from the emitted product did not execute natively.")
+    return {"member": "Scripts/" + SELECTOR_NAME, "sha256": sha256_file(target),
+            "executable_mode": "0755", "slices": ["x64", "arm64"],
+            "actual_product_expanded": True, "build_host_execution": actual}
 
 
 def mac_wrapper(application, version, metadata):
@@ -264,9 +296,9 @@ Description: Get It Taxed automatic native audit workspace installer
 
 
 def assemble_macos(work, output, version, metadata):
-    resources = work / "Resources"
-    resources.mkdir()
-    selector = compile_mac_selector(resources, work)
+    scripts = work / "Scripts"
+    scripts.mkdir()
+    selector = compile_mac_selector(scripts, work)
     for architecture in ("x64", "arm64"):
         stage = work / ("pkg-root-" + architecture)
         mac_wrapper(stage / "Applications/Get It Taxed.app", version, metadata)
@@ -283,9 +315,11 @@ def assemble_macos(work, output, version, metadata):
     distribution = work / "Distribution.xml"
     distribution.write_text(mac_distribution(version), encoding="utf-8")
     installer = output / f"GetItTaxed-{version}-macOS-Universal.pkg"
-    run(["productbuild", "--distribution", distribution, "--package-path", work, "--resources", resources, installer])
+    run(["productbuild", "--distribution", distribution, "--package-path", work, "--scripts", scripts, installer])
+    packaged_selector = inspect_mac_product(installer, work / "emitted-product", selector)
     return [installer], {"automatic_selection": "Universal native sysctlbyname probe with errno; Installer JS closed choices and cross-checks",
-                         "selector": selector, "distribution_sha256": sha256_file(distribution)}
+                         "selector": selector, "packaged_selector": packaged_selector,
+                         "distribution_sha256": sha256_file(distribution)}
 
 
 def main(argv=None):

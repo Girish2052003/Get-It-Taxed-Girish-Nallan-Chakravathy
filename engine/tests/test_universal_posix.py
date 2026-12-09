@@ -10,6 +10,7 @@ from pathlib import Path
 import plistlib
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 import tarfile
@@ -151,6 +152,75 @@ class UniversalPosixTests(unittest.TestCase):
             choice = next(choice for choice in document.findall("choice") if choice.attrib["id"] == "native-" + architecture)
             self.assertEqual(choice.attrib["selected"], "nativeSelected('" + architecture + "')")
             self.assertEqual((choice.attrib["visible"], choice.attrib["enabled"]), ("false", "false"))
+
+    @staticmethod
+    def universal_selector_header():
+        # Structural only: the native gate must run the real compiled helper.
+        return (struct.pack(">II", 0xcafebabe, 2) +
+                struct.pack(">IIIII", 0x01000007, 0, 48, 32, 0) +
+                struct.pack(">IIIII", 0x0100000c, 0, 80, 32, 0) +
+                macho_header("x64") + macho_header("arm64"))
+
+    @unittest.skipIf(os.name == "nt", "The product executable mode is a POSIX contract")
+    def test_actual_product_must_contain_exact_executable_selector_in_scripts(self):
+        content = self.universal_selector_header()
+        expected = hashlib.sha256(content).hexdigest()
+        for variant in ("correct", "resources_only", "changed", "single_slice", "nonexecutable", "extra", "linked"):
+            with self.subTest(variant=variant):
+                expanded = self.root / variant
+                scripts = expanded / ("Resources" if variant == "resources_only" else "Scripts")
+                scripts.mkdir(parents=True)
+                target = scripts / BUILD.SELECTOR_NAME
+                target.write_bytes(macho_header("x64") if variant == "single_slice" else content)
+                target.chmod(0o644 if variant == "nonexecutable" else 0o755)
+                if variant == "changed": target.write_bytes(content + b"changed")
+                if variant == "extra": (scripts / "unlisted-helper").write_bytes(content)
+                if variant == "linked":
+                    outside = self.root / "linked-outside"
+                    target.rename(outside)
+                    target.symlink_to(outside)
+                if variant == "correct":
+                    self.assertEqual(BUILD.checked_packaged_mac_selector(expanded, expected), target)
+                else:
+                    with self.assertRaises(ValueError):
+                        BUILD.checked_packaged_mac_selector(expanded, expected)
+
+    @unittest.skipIf(os.name == "nt", "The product executable mode is a POSIX contract")
+    def test_mac_producer_uses_scripts_and_reopens_emitted_product_before_success(self):
+        work, output = self.root / "work", self.root / "artifacts"
+        work.mkdir()
+        output.mkdir()
+        for arch in ("x64", "arm64"):
+            (work / ("pkg-root-" + arch) / "Applications/Get It Taxed.app/Contents/Resources/runtime").mkdir(parents=True)
+        content = self.universal_selector_header()
+        expected = hashlib.sha256(content).hexdigest()
+        native = {"native_arch": "arm64", "process_arch": "arm64"}
+        def compile_fixture(scripts, _work):
+            target = scripts / BUILD.SELECTOR_NAME
+            target.write_bytes(content)
+            target.chmod(0o755)
+            return {"sha256": expected}
+        def execute(command, *, capture=False, timeout=600):
+            if command[0] == "pkgbuild" and "--analyze" in command:
+                Path(command[-1]).write_bytes(plistlib.dumps([]))
+            elif command[0] == "productbuild":
+                self.assertIn("--scripts", command)
+                self.assertNotIn("--resources", command)
+                self.assertEqual(command[command.index("--scripts") + 1], work / "Scripts")
+                Path(command[-1]).write_bytes(b"non-native synthetic product")
+            elif command[:2] == ["/usr/sbin/pkgutil", "--expand"]:
+                shutil.copytree(work / "Scripts", Path(command[-1]) / "Scripts")
+            elif command[-1] == "--json":
+                self.assertEqual(Path(command[0]), work / "emitted-product/Scripts" / BUILD.SELECTOR_NAME)
+                return json.dumps(native)
+        with patch.object(BUILD, "compile_mac_selector", side_effect=compile_fixture), \
+                patch.object(BUILD, "run", side_effect=execute) as commands, \
+                patch.object(BUILD, "architecture_info", return_value={**native, "emulated": False}):
+            _, receipt = BUILD.assemble_macos(work, output, __version__, {})
+        self.assertTrue(receipt["packaged_selector"]["actual_product_expanded"])
+        self.assertEqual(receipt["packaged_selector"]["sha256"], expected)
+        self.assertEqual(receipt["packaged_selector"]["build_host_execution"], native)
+        self.assertTrue(any(call.args[0][:2] == ["/usr/sbin/pkgutil", "--expand"] for call in commands.call_args_list))
 
     @unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("dpkg-deb"), "Actual Debian archive assembly requires Linux dpkg-deb")
     def test_real_deb_and_tar_assembly_preserve_both_structural_fixture_populations(self):
