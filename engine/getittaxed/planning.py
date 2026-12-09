@@ -397,31 +397,62 @@ class TemplatePlanner:
         self.evidence = evidence_index(template)
         self.input_identity = [template["sha256"], inventory.get("sha256") or fingerprint(inventory)]
 
-    def inventory_requirements(self, template):
-        """Read all workbook pages before proposing any executable task."""
+    def inventory_requirements(self, template, *, allow_partial=False):
+        """Read all workbook pages before proposing any executable task.
+
+        Strict callers still receive a semantic rejection. The audit pipeline
+        may retain independently accepted pages after an exhausted rejection,
+        but it must never certify the resulting inventory as complete.
+        Transport failures, cancellation and changed checkpoint contracts still
+        pause the original run; no attempt or provider budget is replenished.
+        """
         if not hasattr(self, "documents") or self.input_identity[0] != template["sha256"]:
             self._prepare(template, {})
         declarations, issues, scopes = [], [], []
-        self.reviewed_inventory = {"requirements":declarations, "issues":issues, "scopes":scopes}
+        self.reviewed_inventory = {"requirements": declarations, "issues": issues, "scopes": scopes}
         for i, data in enumerate(inventory_inputs(self.documents), 1):
             def check(proposal):
                 validate_inventory_proposal(template, proposal, self.evidence)
 
-            result = self._checked_request(f"inventory:page:{i}", INVENTORY_LANGUAGE, data, INVENTORY_SCHEMA, check)
-            declarations.extend(result["requirements"])
-            issues.extend(result["issues"])
-            scopes.append(normalize_scope(result["scope"], self.evidence))
-            # A review of an existing proposal is vulnerable to its omissions.
-            # This independent request contains only the original workbook pages,
-            # never the first list, its classifications or its review verdict.
-            blind = self._checked_request(
-                f"inventory:blind:page:{i}",
-                INVENTORY_LANGUAGE + BLIND_INVENTORY_LANGUAGE,
-                {**data, "inventory_origin": "blind_verifier"}, INVENTORY_SCHEMA, check,
-                proposal_role="verifier", review_role=None)
-            declarations.extend(blind["requirements"])
-            issues.extend(issue for issue in blind["issues"] if issue not in issues)
-            scopes.append(normalize_scope(blind["scope"], self.evidence))
+            accepted = 0
+            passes = (
+                (f"inventory:page:{i}", "planner", "verifier", INVENTORY_LANGUAGE, data),
+                (f"inventory:blind:page:{i}", "verifier", None,
+                 INVENTORY_LANGUAGE + BLIND_INVENTORY_LANGUAGE,
+                 {**data, "inventory_origin": "blind_verifier"}),
+            )
+            # The blind pass has the same original evidence, never the first
+            # inventory's list or failure. A rejected page cannot suppress it
+            # or prevent independent later pages from being inventoried.
+            pages = [{"document": page["document"], "page": page["page"]}
+                     for page in data["workbook"]]
+            for identity, role, reviewer, language, payload in passes:
+                try:
+                    result = self._checked_request(identity, language, payload, INVENTORY_SCHEMA, check,
+                                                   proposal_role=role, review_role=reviewer)
+                    scope = normalize_scope(result["scope"], self.evidence)
+                except PlanError as exc:
+                    if not allow_partial:
+                        raise
+                    checkpoint = self.state.get(identity, {})
+                    # Do not silently downgrade an unexpected local compiler
+                    # error to an exhausted model decision.
+                    if checkpoint.get("accepted") or checkpoint.get("in_flight") or checkpoint.get("attempts", 0) < 4:
+                        raise
+                    issues.append({"category": "inventory_page_unresolved", "checkpoint": identity,
+                                   "role": role, "attempts": checkpoint["attempts"], "template_pages": pages,
+                                   "reason": "Independent requirement interpretation remains incomplete: " + str(exc)})
+                    continue
+                accepted += 1
+                declarations.extend(result["requirements"])
+                issues.extend(issue for issue in result["issues"] if issue not in issues)
+                scopes.append(scope)
+            if not accepted:
+                # A page may contain controlling company/period/branch rules.
+                # Neither role established its scope, so a subset must not be
+                # used as a complete scope for a financial calculation.
+                issues.append({"category": "scope_ambiguous", "template_pages": pages,
+                               "reason": "Neither independent inventory accepted this template page; controlling scope instructions may be unresolved."})
         scope, conflicts = merge_scopes(scopes)
         issues.extend(conflicts)
         manifest = make_manifest(template, declarations, issues=issues)
@@ -457,7 +488,7 @@ class TemplatePlanner:
 
     def build(self, template, inventory):
         self._prepare(template, inventory)
-        manifest, scope, issues = self.inventory_requirements(template)
+        manifest, scope, issues = self.inventory_requirements(template, allow_partial=True)
         from .learning_context import retained_guidance
         learning = retained_guidance(self.memory_store, self.run_dir, template, inventory, scope, phase="planning")
         self.reviewed_scope = copy.deepcopy(scope)
@@ -506,11 +537,20 @@ class TemplatePlanner:
             plan["issues"].extend(partial["issues"])
             for c in partial["cells"]:
                 classified[c["sheet"], c["cell"]] = c
+        incomplete_inventory = any(issue.get("category") == "inventory_page_unresolved" for issue in issues)
         for key, cell in original.items():
             if key not in classified:
-                classified[key] = {"sheet": key[0], "cell": key[1],
-                                   "kind": "static" if cell.get("value") not in (None, "") else "blank",
-                                   "reason": "Preserve original cell after independent requirement inventory."}
+                if incomplete_inventory:
+                    # An unreviewed instruction may refer to another sheet.
+                    # Retain unknown cells rather than erase potential inputs
+                    # or falsely classify historical values as static.
+                    classified[key] = {"sheet": key[0], "cell": key[1], "kind": "unresolved",
+                                       "classification_unknown": True,
+                                       "reason": "Independent inventory is incomplete; this cell's role is not established."}
+                else:
+                    classified[key] = {"sheet": key[0], "cell": key[1],
+                                       "kind": "static" if cell.get("value") not in (None, "") else "blank",
+                                       "reason": "Preserve original cell after independent requirement inventory."}
         plan["cells"] = list(classified.values())
         attach_formula_dependencies(plan, template)
         formula_tasks = {(t["sheet"],t["target"]):t for t in plan["tasks"] if original.get((t["sheet"], t["target"]), {}).get("formula")}

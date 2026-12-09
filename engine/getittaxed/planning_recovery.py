@@ -20,14 +20,17 @@ def recover_interpretation(planner, template, inventory, directory, reason):
     scope, conflicts = merge_scopes(observed.get("scopes", []))
     scope = getattr(planner, "reviewed_scope", scope)
     path = directory / "requirement-manifest.json"
-    inventory_complete = path.exists()
-    if inventory_complete:
+    inventory_present = path.exists()
+    if inventory_present:
         manifest = json.loads(path.read_text(encoding="utf-8"))
         validate_requirement_manifest(manifest, template)
     else:
         manifest = make_manifest(
             template, observed.get("requirements", []), issues=[*observed.get("issues", []), *conflicts]
         )
+    inventory_complete = inventory_present and not any(
+        issue.get("category") == "inventory_page_unresolved" for issue in manifest["issues"]
+    )
     plan = {
         "version": 1,
         "template_sha256": template["sha256"],
