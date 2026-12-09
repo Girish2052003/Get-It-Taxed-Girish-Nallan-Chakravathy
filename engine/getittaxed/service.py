@@ -596,7 +596,7 @@ class Application:
             self._update(run_id, status="queued", invocation_started_at=now(), invocation_budget_seconds=remaining,
                          execution_completed_monotonic=None)
             self.local_models.ensure_for_settings(record["settings"], cancel=cancel,
-                                                   deadline_seconds=min(30, remaining))
+                                                   deadline_seconds=max(0, remaining - (time.monotonic() - started)))
             if cancel.is_set() or time.monotonic() - started >= remaining:
                 reason = "cancelled" if cancel.is_set() else "deadline"
                 return

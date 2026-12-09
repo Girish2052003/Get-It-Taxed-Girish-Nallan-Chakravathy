@@ -80,6 +80,33 @@ public sealed partial class MainWindow
             Require(recommendationDetails.Text?.Length > 0, "Local-model recommendation controls did not render the measured engine response.");
             evidence["local_model_status_and_recommendation_read"] = true;
             evidence["local_model_installation_or_inference_tested_by_forms"] = false;
+            var originalRuntime = await RequestAsync("models.local.status");
+            try
+            {
+                string settingsBeforeRuntimeChange = await File.ReadAllTextAsync(Path.Combine(dataDirectory, "settings.json"));
+                localStartupTimeout.Text = "90";
+                await InvokeBindingAsync("Save runtime options");
+                var registry = JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(dataDirectory, "local-models", "registry.json")))!;
+                Require(registry.NumberText("startup_timeout_seconds") == "90" && Text(localStartupTimeout) == "90",
+                    "The runtime startup policy control did not persist through the real engine.");
+                localStartupTimeout.Text = "120";
+                await RefreshLocalModelsAsync();
+                Require(Text(localStartupTimeout) == "120", "Runtime status refresh erased an unsaved startup timeout.");
+                localStartupTimeout.Text = "301";
+                bool rejectedTimeout = false;
+                try { await InvokeBindingAsync("Save runtime options"); } catch (InvalidOperationException) { rejectedTimeout = true; }
+                registry = JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(dataDirectory, "local-models", "registry.json")))!;
+                Require(rejectedTimeout && registry.NumberText("startup_timeout_seconds") == "90"
+                    && await File.ReadAllTextAsync(Path.Combine(dataDirectory, "settings.json")) == settingsBeforeRuntimeChange,
+                    "Invalid runtime timeout changed the saved policy or financial/provider settings.");
+                evidence["runtime_startup_policy_round_trip_validation_and_draft_preservation"] = true;
+            }
+            finally
+            {
+                await RequestAsync("models.local.configure", new JsonObject { ["endpoint"] = originalRuntime.Text("endpoint"),
+                    ["startup_timeout_seconds"] = originalRuntime["startup_timeout_seconds"]!.DeepClone() });
+                localOptionsDirty = false; localOptionsRevision++; ApplyLocalRuntimeOptions(originalRuntime);
+            }
             LoadSettings(original);
 
             await NavigateAsync("Audit memory"); memoryEnabled.IsChecked = true; memoryAutoLearn.IsChecked = false;

@@ -22,7 +22,8 @@ from unittest.mock import patch
 from engine.tests.update_fixtures import pe_header, elf_header, macho_header
 from getittaxed.architecture import architecture_info, pe_architecture
 from getittaxed.config import DEFAULTS, SettingsStore
-from getittaxed.local_models import LocalModelError, LocalModelManager, _official_windows_asset, _validate_windows_runtime
+from getittaxed.local_models import (DEFAULT_STARTUP_TIMEOUT_SECONDS, LocalModelError, LocalModelManager,
+                                    _official_windows_asset, _validate_windows_runtime)
 
 
 class LocalModelTests(unittest.TestCase):
@@ -111,6 +112,40 @@ class LocalModelTests(unittest.TestCase):
         self.addCleanup(server.shutdown)
         self.manager.configure_endpoint(f"http://127.0.0.1:{server.server_port}")
         return state
+
+    def test_runtime_startup_policy_is_validated_atomic_durable_and_legacy_safe(self):
+        self.assertEqual(self.manager.status(probe=False)["startup_timeout_seconds"], 60)
+        previous = self.manager.status(probe=False)
+        for value in (True, False, None, "90", 0, .5, 301, float("nan"), float("inf")):
+            with self.subTest(value=value), self.assertRaises(LocalModelError):
+                self.manager.dispatch("models.local.configure", {
+                    "endpoint": "http://127.0.0.1:12349", "startup_timeout_seconds": value})
+            self.assertEqual(self.manager.status(probe=False), previous)
+        options = self.manager.dispatch("models.local.configure", {
+            "endpoint": "http://127.0.0.1:12349", "startup_timeout_seconds": 180})
+        self.assertEqual(options, {"endpoint": "http://127.0.0.1:12349", "startup_timeout_seconds": 180})
+        reopened = LocalModelManager(self.root / "app", self.store.get)
+        self.addCleanup(reopened.close)
+        self.assertEqual(reopened.status(probe=False)["startup_timeout_seconds"], 180)
+        self.assertEqual(reopened._startup_budget(), 180)
+        self.assertEqual(reopened._startup_budget(.04), .04)
+        self.assertEqual(reopened._startup_budget(500), 180)
+        # A previous installation has no new registry field, and remains usable.
+        legacy = json.loads(self.manager.path.read_text())
+        legacy.pop("startup_timeout_seconds")
+        self.manager.path.write_text(json.dumps(legacy))
+        migrated = LocalModelManager(self.root / "app", self.store.get)
+        self.addCleanup(migrated.close)
+        self.assertEqual(migrated.status(probe=False)["startup_timeout_seconds"], DEFAULT_STARTUP_TIMEOUT_SECONDS)
+
+    def test_runtime_startup_policy_cannot_change_during_provisioning(self):
+        self.manager._starting = True
+        try:
+            with self.assertRaises(LocalModelError):
+                self.manager.dispatch("models.local.configure", {"startup_timeout_seconds": 120})
+        finally:
+            self.manager._starting = False
+        self.assertEqual(self.manager.state["startup_timeout_seconds"], 60)
 
     def test_recommendations_read_actual_local_catalogue_and_loaded_metadata_without_mutation(self):
         state = self.server()
@@ -461,9 +496,9 @@ class RuntimeFixture {
         self.addCleanup(os.environ.pop, "PRIVATE_API_KEY", None)
         startup_events = []
         self.manager.emit = startup_events.append
-        # Observe the existing production 30-second startup deadline to its
+        # Observe the production startup deadline to its
         # terminal state; a shorter fixture deadline hides the real OS error.
-        started = self.run_job("start", {"endpoint": f"http://127.0.0.1:{port}"}, wait_seconds=35)
+        started = self.run_job("start", {"endpoint": f"http://127.0.0.1:{port}"}, wait_seconds=65)
         # This archive is an explicitly synthetic fixture. Its bounded stage
         # markers contain no user data. Keep them on terminal startup failure,
         # before TemporaryDirectory cleanup removes the native runner evidence.
@@ -475,6 +510,7 @@ class RuntimeFixture {
         self.assertIn("readiness", phases)
         self.assertEqual(phases[-1], "ready")
         self.assertEqual(started["progress"]["runtime_files_verified"], len(self.manager.state["runtime"]["files"]))
+        self.assertEqual(started["progress"]["configured_startup_timeout_seconds"], 60)
         self.assertNotIn("test-key-never-forward", json.dumps(startup_events))
         state = self.manager.status()
         self.assertTrue(state["managed_running"])
@@ -512,6 +548,26 @@ class RuntimeFixture {
             self.assertIsNone(self.manager.runtime_log)
             self.assertFalse(self.manager.status()["reachable"])
         self.manager.emit = startup_events.append
+        # The real owned fixture process must be stopped on both an exhausted
+        # smaller audit budget and explicit cancellation, regardless of the
+        # user's longer startup preference. Only its health result is withheld.
+        self.manager.dispatch("models.local.configure", {"startup_timeout_seconds": 180})
+        for outcome in ("deadline", "cancel"):
+            stopped_children.clear()
+            def unavailable(*_args, **_kwargs):
+                if outcome == "cancel" and self.manager.process:
+                    self.manager.cancelled.set()
+                raise LocalModelError("Synthetic fixture readiness withheld")
+            with patch.object(self.manager, "_http", side_effect=unavailable), \
+                    patch.object(self.manager, "stop", side_effect=capture_stop):
+                failed = self.run_job("start", {"deadline_seconds": .25 if outcome == "deadline" else 180})
+            self.assertEqual(failed["state"], "failed" if outcome == "deadline" else "cancelled")
+            self.assertEqual(len(stopped_children), 1)
+            self.assertIsNotNone(stopped_children[0].poll())
+            self.assertIsNone(self.manager.process)
+            self.assertIsNone(self.manager.runtime_log)
+            if outcome == "deadline":
+                self.assertLessEqual(failed["progress"]["startup_budget_seconds"], .25)
         self.assertTrue(self.manager.ensure_for_settings(selected["settings"])["ready"])
         self.manager.close()
         self.assertIsNone(self.manager.process)
@@ -525,6 +581,33 @@ class RuntimeFixture {
         self.assertEqual(result["state"], "failed")
         self.assertIn("integrity", result["error"].lower())
         self.assertIsNone(self.manager.process)
+
+    def test_default_startup_budget_accepts_health_after_old_fixed_thirty_second_cutoff(self):
+        # A controlled monotonic clock reproduces the observed startup interval;
+        # real process lifetime and live vendor inference have separate gates.
+        self.assertEqual(self.run_job("runtime.import", {"path": str(self.archive())})["state"], "completed")
+        with socket.socket() as available:
+            available.bind(("127.0.0.1", 0))
+            port = available.getsockname()[1]
+        clock = [100.0]
+        running = SimpleNamespace(poll=lambda: None)
+        def delayed_health(*_args, **_kwargs):
+            clock[0] = 131.0
+            self.manager._check_cancel()
+            return {"version": "synthetic-boundary"}
+        try:
+            with patch("getittaxed.local_models.time.monotonic", side_effect=lambda: clock[0]), \
+                    patch("getittaxed.local_models.subprocess.Popen", return_value=running), \
+                    patch.object(self.manager, "_http", side_effect=delayed_health):
+                result = self.manager._start({"endpoint": f"http://127.0.0.1:{port}"})
+            self.assertTrue(result["managed_running"])
+            self.assertEqual(self.manager._startup_deadline, 160)
+        finally:
+            self.manager.process = None
+            self.manager._startup_deadline = None
+            if self.manager.runtime_log:
+                self.manager.runtime_log.close()
+                self.manager.runtime_log = None
 
     def test_failed_runtime_start_records_completed_integrity_and_actual_exit_classification(self):
         # Native headers/import remain real. Only immediate child exit is a
@@ -543,7 +626,7 @@ class RuntimeFixture {
         self.assertEqual(progress["process_exit_code"], 17)
         self.assertEqual(progress["readiness_attempts"], 0)
         self.assertGreaterEqual(progress["native_validation_completed_seconds"], progress["integrity_completed_seconds"])
-        self.assertLessEqual(progress["startup_budget_seconds"], 30)
+        self.assertLessEqual(progress["startup_budget_seconds"], DEFAULT_STARTUP_TIMEOUT_SECONDS)
         self.assertIsNone(self.manager.process)
 
     def test_existing_runtime_health_check_obeys_remaining_audit_startup_budget(self):
@@ -563,6 +646,17 @@ class RuntimeFixture {
         self.assertLess(time.monotonic()-began,1.0)
         self.assertFalse(self.manager.is_busy)
         self.assertIsNone(self.manager._startup_deadline)
+
+    def test_invalid_remaining_startup_budget_never_leaves_busy_or_launches_a_process(self):
+        profile = {"id": "selected", "protocol": "ollama", "model": "fixture",
+                   "base_url": self.manager.state["endpoint"], "managed_local": True}
+        settings = {"profiles": [profile], "roles": {"planner": "selected"}}
+        for remaining in (0, -1, True, float("nan"), float("inf"), "90"):
+            with self.subTest(remaining=remaining), self.assertRaises(LocalModelError):
+                self.manager.ensure_for_settings(settings, deadline_seconds=remaining)
+            self.assertFalse(self.manager.is_busy)
+            self.assertIsNone(self.manager.process)
+            self.assertIsNone(self.manager._startup_deadline)
 
     def test_interrupted_job_recovers_as_interrupted_not_completed(self):
         self.manager.state["job"] = {"id": "interrupted-fixture", "state": "running"}

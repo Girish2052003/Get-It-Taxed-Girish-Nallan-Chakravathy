@@ -8,11 +8,12 @@ public sealed partial class MainWindow
 {
     private readonly TextBlock localStatus = Hint("Refresh to inspect the managed runtime."), localProgress = Hint("");
     private readonly ComboBox installedModels = new();
-    private readonly TextBox localModelName = Input(), localEndpoint = Input("http://127.0.0.1:11435"), runtimeChecksum = Input(), runtimeDownloadUrl = Input();
+    private readonly TextBox localModelName = Input(), localEndpoint = Input("http://127.0.0.1:11435"), localStartupTimeout = Input("60"), runtimeChecksum = Input(), runtimeDownloadUrl = Input();
     private readonly ListBox modelRecommendations = new() { MinHeight = 100, MaxHeight = 260 };
     private readonly TextBlock recommendationSummary = Hint("Model recommendations use observed model sizes and current hardware. They do not certify financial audit quality.");
     private readonly TextBox recommendationDetails = Readout();
-    private bool localJobRunning, refreshingLocal;
+    private bool localJobRunning, refreshingLocal, localOptionsDirty, applyingLocalOptions;
+    private int localOptionsRevision;
     private string localJobId = "";
     private sealed record ModelSuggestion(string Id, string Description) { public override string ToString() => Description; }
     private static string Bytes(JsonNode? parent, string field)
@@ -27,10 +28,15 @@ public sealed partial class MainWindow
         var operations = Row(runtime);
         Action(operations, "Install official native runtime", () => StartLocalJobAsync("runtime.install", new()), () => Idle && !localJobRunning);
         Action(operations, "Import runtime archive…", ImportRuntimeAsync, () => Idle && !localJobRunning);
-        Action(operations, "Start runtime", () => StartLocalJobAsync("start", new JsonObject { ["endpoint"] = Text(localEndpoint) }), () => Idle && !localJobRunning);
+        Action(operations, "Start runtime", StartLocalRuntimeAsync, () => Idle && !localJobRunning);
         Action(operations, "Stop runtime", async () => { await RequestAsync("models.local.stop"); await RefreshLocalModelsAsync(); }, () => Idle && !localJobRunning);
         Action(operations, "Refresh", RefreshLocalModelsAsync);
         Field(runtime, "Managed loopback endpoint", localEndpoint);
+        Field(runtime, "Runtime startup timeout in seconds (1–300)", localStartupTimeout);
+        runtime.Children.Add(Hint("Default: 60 seconds, including integrity checks and runtime initialization. An audit's remaining time can shorten this limit. Provider request timeouts and financial repair budgets are unchanged."));
+        Action(Row(runtime), "Save runtime options", SaveLocalRuntimeOptionsAsync, () => Idle && !localJobRunning);
+        localEndpoint.TextChanged += (_, _) => LocalOptionsChanged();
+        localStartupTimeout.TextChanged += (_, _) => LocalOptionsChanged();
         runtime.Children.Add(Hint("Downloads require your saved online policy. Offline archive and GGUF import remain available. Runtime compatibility and model inference are measured separately."));
         var models = Section(page, "Installed models"); Field(models, "Selected model", installedModels);
         var manage = Row(models);
@@ -75,6 +81,7 @@ public sealed partial class MainWindow
         refreshingLocal = true;
         try
         {
+            int revision = localOptionsRevision;
             var status = await RequestAsync("models.local.status");
             localStatus.Text = status.Flag("reachable") ? $"Ready · {status.Text("server_version", "version unknown")} · {status.Text("endpoint")}" :
                 status["runtime"] is JsonObject ? "Runtime installed. Start it to load or use a local model." : "No managed runtime is installed.";
@@ -84,7 +91,7 @@ public sealed partial class MainWindow
             string? selected = installedModels.SelectedItem as string;
             var models = status["models"].Entries().Select(m => m.Text("name")).Where(m => m.Length > 0).ToArray();
             installedModels.ItemsSource = models; installedModels.SelectedItem = models.Contains(selected) ? selected : models.FirstOrDefault();
-            if (!localEndpoint.IsFocused) localEndpoint.Text = status.Text("endpoint", localEndpoint.Text ?? "");
+            if (revision == localOptionsRevision) ApplyLocalRuntimeOptions(status);
             if (status["job"] is JsonObject job)
             {
                 localJobRunning = job.Text("state") == "running";
@@ -104,6 +111,42 @@ public sealed partial class MainWindow
         var response = await RequestAsync("models.local." + action, input);
         localJobId = response.Text("job_id"); localJobRunning = localJobId.Length > 0;
         await RefreshLocalModelsAsync();
+    }
+    private void LocalOptionsChanged()
+    {
+        if (applyingLocalOptions) return;
+        localOptionsDirty = true; localOptionsRevision++;
+    }
+    private JsonObject LocalRuntimeOptions()
+    {
+        if (!int.TryParse(Text(localStartupTimeout), NumberStyles.None, CultureInfo.InvariantCulture, out int timeout) || timeout is < 1 or > 300)
+            throw new InvalidOperationException("Runtime startup timeout must be a whole number between 1 and 300 seconds.");
+        return new JsonObject { ["endpoint"] = Text(localEndpoint), ["startup_timeout_seconds"] = timeout };
+    }
+    private void ApplyLocalRuntimeOptions(JsonObject status)
+    {
+        if (localOptionsDirty) return;
+        applyingLocalOptions = true;
+        try
+        {
+            localEndpoint.Text = status.Text("endpoint", localEndpoint.Text ?? "");
+            localStartupTimeout.Text = status.NumberText("startup_timeout_seconds", "60");
+        }
+        finally { applyingLocalOptions = false; }
+    }
+    private Task SaveLocalRuntimeOptionsAsync() => SaveLocalRuntimeOptionsCoreAsync(showNotice: true);
+    private async Task StartLocalRuntimeAsync()
+    {
+        await SaveLocalRuntimeOptionsCoreAsync(showNotice: false);
+        await StartLocalJobAsync("start", new JsonObject());
+    }
+    private async Task SaveLocalRuntimeOptionsCoreAsync(bool showNotice)
+    {
+        if (!Idle || localJobRunning) throw new InvalidOperationException("Finish the active audit or provisioning operation before changing runtime options.");
+        int revision = localOptionsRevision;
+        var saved = await RequestAsync("models.local.configure", LocalRuntimeOptions());
+        if (revision == localOptionsRevision) { localOptionsDirty = false; localOptionsRevision++; ApplyLocalRuntimeOptions(saved); }
+        if (showNotice) ShowNotice("Runtime options saved. They will be used for manual and automatic local-runtime startup.");
     }
     private async Task ImportRuntimeAsync()
     {

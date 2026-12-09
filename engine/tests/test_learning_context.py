@@ -1,11 +1,14 @@
 """Optional learning must respect the completed audit and its original deadline."""
 import copy
 import json
+import multiprocessing
+import os
 import tempfile
 import threading
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from openpyxl import load_workbook
@@ -27,8 +30,8 @@ def _slow_optional_learning_worker(data_dir, run_id, cancel, events):
     def delayed(store, run_dir, record=None, **kwargs):
         # Native calculation, independent verification and saved publication have
         # already finished; only this optional learning operation is delayed.
-        Path(run_dir, "learning-entered.json").write_text(json.dumps({
-            "status": record["status"], "reports": record["reports"]}), encoding="utf-8")
+        service.atomic_json(Path(run_dir, "learning-entered.json"), {
+            "status": record["status"], "reports": record["reports"], "worker_pid": os.getpid()})
         time.sleep(30)
         return {"learned": False, "reason": "Test delay completed"}
 
@@ -97,16 +100,38 @@ class LearningContextTests(unittest.TestCase):
         self.assertEqual({"300.3", "550.55"}, values)
 
     def test_optional_learning_deadline_keeps_verified_reports_and_emits_completion(self):
-        run = self.begin("learning-deadline", 6, _slow_optional_learning_worker)
-        record = fixtures.wait_for(self.app, run, 12)
-        marker = self.app._run_path(run) / "learning-entered.json"
-        self.assertTrue(marker.exists(), "Financial work must finish before the delayed optional phase.")
-        self.assertEqual("verified", json.loads(marker.read_text())["status"])
+        # This verifies the optional-phase deadline contract, not whether a
+        # native CI machine can spawn workers and publish two reports in 6s.
+        # Only the parent watchdog clock advances, and only AFTER the actual
+        # worker has durably published verified financial reports. The child
+        # executes its real calculation/verification/publication on real time.
+        budget, expire = 60, threading.Event()
+
+        def supervisor_clock():
+            offset = budget + 1 if expire.is_set() and threading.current_thread().name == "audit-supervisor" else 0
+            return time.monotonic() + offset
+
+        with patch.object(service, "time", SimpleNamespace(monotonic=supervisor_clock)):
+            run = self.begin("learning-deadline", budget, _slow_optional_learning_worker)
+            marker = self.app._run_path(run) / "learning-entered.json"
+            until = time.monotonic() + 45
+            while not marker.exists() and run in self.app.active and time.monotonic() < until:
+                time.sleep(.025)
+            self.assertTrue(marker.exists(), "Real financial publication did not reach optional learning: " +
+                            json.dumps(self.app.record(run).get("issues", [])))
+            entered = json.loads(marker.read_text(encoding="utf-8"))
+            self.assertEqual("verified", entered["status"])
+            self.assert_actual_reports(self.app.record(run))
+            expire.set()
+            record = fixtures.wait_for(self.app, run, 5)
         self.assert_actual_reports(record)
+        self.assertEqual(budget, record["elapsed_seconds"])
         self.assertFalse(record["learning"]["learned"])
         self.assertIn("Optional", record["learning"]["reason"])
         self.assertNotIn("timeout", {issue.get("category") for issue in record["issues"]})
         self.assertEqual("verified", self.completion(run)["data"]["status"])
+        self.assertNotIn(run, self.app.active)
+        self.assertNotIn(entered["worker_pid"], {child.pid for child in multiprocessing.active_children()})
 
     def test_cancel_during_optional_learning_keeps_completed_financial_receipts(self):
         run = self.begin("learning-cancel", 15, _slow_optional_learning_worker)

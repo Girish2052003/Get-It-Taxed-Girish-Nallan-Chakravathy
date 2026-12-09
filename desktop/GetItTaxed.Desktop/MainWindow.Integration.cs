@@ -141,6 +141,33 @@ public partial class MainWindow
             BindingRequire(localRecommendationDetails!.Text.Length > 0, "The local model recommendation result was not rendered.");
             evidence["measured_local_model_recommendation_read"] = true;
             evidence["model_weights_installation_or_assignment_tested_by_forms"] = false;
+            var originalRuntime = await RequestAsync("models.local.status");
+            try
+            {
+                string settingsBeforeRuntimeChange = await File.ReadAllTextAsync(Path.Combine(dataDirectory, "settings.json"));
+                localStartupTimeout!.Text = "90";
+                await SaveLocalRuntimeOptionsAsync();
+                var registry = JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(dataDirectory, "local-models", "registry.json")))!;
+                BindingRequire(registry.NumberText("startup_timeout_seconds") == "90" && localStartupTimeout.Text == "90",
+                    "The runtime startup timeout control did not persist through the real engine.");
+                localStartupTimeout.Text = "120";
+                await RefreshLocalModelsAsync();
+                BindingRequire(localStartupTimeout.Text == "120", "Runtime status refresh erased an unsaved startup timeout.");
+                localStartupTimeout.Text = "301";
+                bool rejectedTimeout = false;
+                try { await SaveLocalRuntimeOptionsAsync(); } catch (UserInputException) { rejectedTimeout = true; }
+                registry = JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(dataDirectory, "local-models", "registry.json")))!;
+                BindingRequire(rejectedTimeout && registry.NumberText("startup_timeout_seconds") == "90"
+                    && await File.ReadAllTextAsync(Path.Combine(dataDirectory, "settings.json")) == settingsBeforeRuntimeChange,
+                    "Invalid runtime timeout changed the saved policy or financial/provider settings.");
+                evidence["runtime_startup_policy_round_trip_validation_and_draft_preservation"] = true;
+            }
+            finally
+            {
+                await RequestAsync("models.local.configure", new JsonObject { ["endpoint"] = originalRuntime.Text("endpoint"),
+                    ["startup_timeout_seconds"] = originalRuntime["startup_timeout_seconds"]!.DeepClone() });
+                localOptionsDirty = false; localOptionsRevision++; ApplyLocalRuntimeOptions(originalRuntime);
+            }
 
             ProfileProtocol.SelectedValue = "openai_chat"; ProfileModel.Text = "synthetic-old-model"; ProfileTimeout.Text = "10";
             await VerifyStaleFailedProbeAsync();

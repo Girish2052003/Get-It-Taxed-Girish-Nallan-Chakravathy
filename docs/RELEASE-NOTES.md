@@ -18,6 +18,7 @@ Version **0.3.0** retains the original Windows application and update identity, 
 ## Model freedom and operation
 
 - Optional managed local inference supports native Windows, Linux and macOS runtime download/import, integrity verification, owned process startup/shutdown, model download/import/list/delete and profile creation. ZIP, TAR, TGZ and TAR.ZST imports use confined extraction from the same verified snapshot, preserve required executable helpers and reject unsafe links/files. Model selection remains the user's choice; no model weights or mandatory provider are built into the installer.
+- The local-runtime panel saves a configurable startup timeout of 1–300 seconds, defaulting to 60 seconds. Integrity checks and vendor hardware initialization share that budget, and automatic startup also respects the audit's actual remaining time. Cancellation and owned-process cleanup remain enforced; financial and model-request budgets are unchanged.
 - Model catalogues have a configurable refresh interval, caching and complete-page retrieval. An incomplete refresh retains the last complete catalogue and exposes the error.
 - Capability controls use actual provider metadata, custom metadata mappings or an explicit synthetic probe. Unknown capabilities are not guessed from a model name. A successful JSON probe is not a financial-audit acceptance result.
 - A declarative synchronous JSON/HTTP adapter maps request/response fields for compatible additional protocols without executing model-supplied code.

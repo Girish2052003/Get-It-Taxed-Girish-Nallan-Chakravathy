@@ -1,4 +1,5 @@
 using Microsoft.Win32;
+using System.Globalization;
 using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Controls;
@@ -14,6 +15,9 @@ public partial class MainWindow
     private ComboBox? localInstalledModels;
     private TextBox? localModelName;
     private TextBox? localEndpoint;
+    private TextBox? localStartupTimeout;
+    private bool localOptionsDirty, applyingLocalOptions;
+    private int localOptionsRevision;
     private TextBox? runtimeChecksum;
     private TextBox? runtimeDownloadUrl;
     private readonly List<Button> localMutationButtons = [];
@@ -45,7 +49,7 @@ public partial class MainWindow
         var runtimeButtons = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
         AddLocalButton(runtimeButtons, "Install official native Ollama runtime", async () => await LocalJobAsync("runtime.install", new()));
         AddLocalButton(runtimeButtons, "Import runtime ZIP", ImportLocalRuntimeAsync);
-        AddLocalButton(runtimeButtons, "Start runtime", async () => await LocalJobAsync("start", new JsonObject { ["endpoint"] = localEndpoint!.Text.Trim() }));
+        AddLocalButton(runtimeButtons, "Start runtime", StartLocalRuntimeAsync);
         AddLocalButton(runtimeButtons, "Stop runtime", StopLocalRuntimeAsync);
         localRefreshButton = AddLocalButton(runtimeButtons, "Refresh", RefreshLocalModelsAsync, mutation: false);
         localModelsPanel.Children.Add(runtimeButtons);
@@ -97,6 +101,15 @@ public partial class MainWindow
         advanced.Children.Add(LocalLabel("Managed loopback endpoint"));
         localEndpoint = new TextBox { Text = "http://127.0.0.1:11435" };
         advanced.Children.Add(localEndpoint);
+        advanced.Children.Add(LocalLabel("Runtime startup timeout in seconds (1–300)"));
+        localStartupTimeout = new TextBox { Text = "60" };
+        advanced.Children.Add(localStartupTimeout);
+        advanced.Children.Add(new TextBlock { Text = "Default: 60 seconds, including integrity checks and runtime initialization. An audit's remaining time can shorten this limit. Provider request timeouts and financial repair budgets are unchanged.", Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap });
+        var runtimeOptions = new WrapPanel();
+        AddLocalButton(runtimeOptions, "Save runtime options", SaveLocalRuntimeOptionsAsync);
+        advanced.Children.Add(runtimeOptions);
+        localEndpoint.TextChanged += (_, _) => LocalOptionsChanged();
+        localStartupTimeout.TextChanged += (_, _) => LocalOptionsChanged();
         advanced.Children.Add(LocalLabel("Publisher SHA-256 (optional for imported ZIP, required for custom download)"));
         runtimeChecksum = new TextBox();
         advanced.Children.Add(runtimeChecksum);
@@ -143,8 +156,9 @@ public partial class MainWindow
 
     private async Task RefreshLocalModelsAsync()
     {
+        int revision = localOptionsRevision;
         JsonObject status = await RequestAsync("models.local.status");
-        ApplyLocalModelsStatus(status);
+        ApplyLocalModelsStatus(status, revision);
     }
 
     private async Task UseLocalModelAsync()
@@ -209,7 +223,7 @@ public partial class MainWindow
         ShowNotice("Recommendation selected. Review it, then use ‘Use for all agent roles’ while idle. You can still choose any other installed model.");
     }
 
-    private void ApplyLocalModelsStatus(JsonObject status)
+    private void ApplyLocalModelsStatus(JsonObject status, int optionsRevision)
     {
         if (localModelsStatus is null || localInstalledModels is null || localModelsProgress is null) return;
         bool installed = status["runtime"] is JsonObject;
@@ -239,7 +253,7 @@ public partial class MainWindow
                 _ => message
             };
         }
-        if (localEndpoint is not null && !localEndpoint.IsKeyboardFocused) localEndpoint.Text = status.Text("endpoint", localEndpoint.Text);
+        if (optionsRevision == localOptionsRevision) ApplyLocalRuntimeOptions(status);
     }
 
     private async Task LocalJobAsync(string action, JsonObject parameters)
@@ -253,8 +267,9 @@ public partial class MainWindow
             string jobId = started.Text("job_id");
             while (!closing)
             {
+                int revision = localOptionsRevision;
                 JsonObject status = await RequestAsync("models.local.status");
-                ApplyLocalModelsStatus(status);
+                ApplyLocalModelsStatus(status, revision);
                 JsonNode? job = status["job"];
                 if (job.Text("id") != jobId) throw new UserInputException("The provisioning operation changed. Refresh its status before continuing.");
                 string state = job.Text("state");
@@ -271,6 +286,49 @@ public partial class MainWindow
             localModelsBusy = false;
             RefreshAvailability();
         }
+    }
+
+    private void LocalOptionsChanged()
+    {
+        if (applyingLocalOptions) return;
+        localOptionsDirty = true; localOptionsRevision++;
+    }
+
+    private JsonObject LocalRuntimeOptions()
+    {
+        if (!int.TryParse(localStartupTimeout!.Text.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out int timeout) || timeout is < 1 or > 300)
+            throw new UserInputException("Runtime startup timeout must be a whole number between 1 and 300 seconds.");
+        return new JsonObject { ["endpoint"] = localEndpoint!.Text.Trim(), ["startup_timeout_seconds"] = timeout };
+    }
+
+    private void ApplyLocalRuntimeOptions(JsonObject status)
+    {
+        if (localOptionsDirty || localEndpoint is null || localStartupTimeout is null) return;
+        applyingLocalOptions = true;
+        try
+        {
+            localEndpoint.Text = status.Text("endpoint", localEndpoint.Text);
+            localStartupTimeout.Text = status.NumberText("startup_timeout_seconds", "60");
+        }
+        finally { applyingLocalOptions = false; }
+    }
+
+    private Task SaveLocalRuntimeOptionsAsync() => SaveLocalRuntimeOptionsCoreAsync(showNotice: true);
+
+    private async Task StartLocalRuntimeAsync()
+    {
+        await SaveLocalRuntimeOptionsCoreAsync(showNotice: false);
+        await LocalJobAsync("start", new JsonObject());
+    }
+
+    private async Task SaveLocalRuntimeOptionsCoreAsync(bool showNotice)
+    {
+        RequireIdleOperation();
+        if (localModelsBusy) throw new UserInputException("Finish local model provisioning before changing runtime options.");
+        int revision = localOptionsRevision;
+        JsonObject saved = await RequestAsync("models.local.configure", LocalRuntimeOptions());
+        if (revision == localOptionsRevision) { localOptionsDirty = false; localOptionsRevision++; ApplyLocalRuntimeOptions(saved); }
+        if (showNotice) ShowNotice("Runtime options saved. They will be used for manual and automatic local-runtime startup.");
     }
 
     private async Task ImportLocalRuntimeAsync()

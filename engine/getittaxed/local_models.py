@@ -49,6 +49,15 @@ _OFFICIAL_RELEASE_URL = "https://api.github.com/repos/ollama/ollama/releases/lat
 _CATALOG_BYTES = 4 * 1024**2
 _CATALOG_ATTEMPTS = 3
 _CATALOG_SECONDS = 90
+DEFAULT_STARTUP_TIMEOUT_SECONDS = 60
+MAX_STARTUP_TIMEOUT_SECONDS = 300
+
+
+def _startup_timeout(value):
+    if (isinstance(value, bool) or not isinstance(value, (int, float)) or
+            not 1 <= value <= MAX_STARTUP_TIMEOUT_SECONDS or not math.isfinite(value)):
+        raise LocalModelError("Local runtime startup timeout must be between 1 and 300 seconds.")
+    return value
 
 
 def _catalog_retry_delay(status, headers, body, attempt):
@@ -336,13 +345,15 @@ class LocalModelManager:
         self._starting = False
         self._audit_cancel = None
         self._startup_deadline = None
-        self.state = {"version": 1, "endpoint": "http://127.0.0.1:11435", "runtime": None, "imports": [], "job": None}
+        self.state = {"version": 1, "endpoint": "http://127.0.0.1:11435", "runtime": None, "imports": [], "job": None,
+                      "startup_timeout_seconds": DEFAULT_STARTUP_TIMEOUT_SECONDS}
         if self.path.exists():
             previous = json.loads(self.path.read_text(encoding="utf-8"))
             if previous.get("version") != 1:
                 raise LocalModelError("This local-model registry belongs to an unsupported version.")
             self.state.update(previous)
         self._validate_endpoint(self.state["endpoint"])
+        _startup_timeout(self.state["startup_timeout_seconds"])
         if (self.state.get("job") or {}).get("state") == "running":
             self.state["job"].update(state="interrupted", error="The application stopped before this operation completed.", finished_at=_now())
             self._save()
@@ -375,6 +386,26 @@ class LocalModelManager:
             self.state["endpoint"] = endpoint.rstrip("/")
             self._save()
         return self.state["endpoint"]
+
+    def _configure_runtime(self, params):
+        endpoint = params.get("endpoint", self.state["endpoint"])
+        self._validate_endpoint(endpoint)
+        timeout = _startup_timeout(params.get("startup_timeout_seconds", self.state["startup_timeout_seconds"]))
+        with self.lock:
+            if self.process and self.process.poll() is None and endpoint.rstrip("/") != self.state["endpoint"]:
+                raise LocalModelError("Stop the managed runtime before changing its endpoint.")
+            self.state.update(endpoint=endpoint.rstrip("/"), startup_timeout_seconds=timeout)
+            self._save()
+        return {"endpoint": self.state["endpoint"], "startup_timeout_seconds": timeout}
+
+    def _startup_budget(self, remaining=None):
+        budget = _startup_timeout(self.state["startup_timeout_seconds"])
+        if remaining is not None:
+            if (isinstance(remaining, bool) or not isinstance(remaining, (int, float)) or
+                    remaining <= 0 or isinstance(remaining, float) and not math.isfinite(remaining)):
+                raise LocalModelError("Local inference startup has no valid remaining time budget.")
+            budget = min(budget, remaining)
+        return budget
 
     def _check_cancel(self):
         if self.cancelled.is_set() or self.closed or (self._audit_cancel is not None and self._audit_cancel.is_set()):
@@ -721,15 +752,16 @@ class LocalModelManager:
 
     def _start(self, params):
         started = time.monotonic()
-        proposed_deadline = started + min(30, max(.1, float(params.get("deadline_seconds", 30))))
+        if "endpoint" in params or "startup_timeout_seconds" in params:
+            self._configure_runtime(params)
+        proposed_deadline = started + self._startup_budget(params.get("deadline_seconds"))
         self._startup_deadline = min(self._startup_deadline, proposed_deadline) if self._startup_deadline is not None else proposed_deadline
-        measurements = {"startup_budget_seconds": round(self._startup_deadline - started, 3)}
+        measurements = {"startup_budget_seconds": round(self._startup_deadline - started, 3),
+                        "configured_startup_timeout_seconds": self.state["startup_timeout_seconds"]}
         def progress(phase, message, **details):
             measurements.update(details)
             self._progress(message, startup_phase=phase,
                            startup_elapsed_seconds=round(time.monotonic() - started, 3), **measurements)
-        if params.get("endpoint"):
-            self.configure_endpoint(params["endpoint"])
         with self.lock:
             if self.process and self.process.poll() is None:
                 return self.status()
@@ -818,7 +850,7 @@ class LocalModelManager:
                     progress("ready", "Local inference runtime ready", readiness_attempts=attempts,
                              process_exit_code=self.process.poll(), startup_outcome="ready")
                     return {"endpoint": self.state["endpoint"], "managed_running": True}
-            raise LocalModelError("The inference runtime did not become ready within 30 seconds.")
+            raise LocalModelError(f"The inference runtime did not become ready within its {measurements['startup_budget_seconds']:g}-second startup budget.")
         except Exception as exc:
             try:
                 progress("readiness", "Local inference runtime startup did not complete", readiness_attempts=attempts,
@@ -858,7 +890,7 @@ class LocalModelManager:
             self.runtime_log = None
         return self.status(probe=False)
 
-    def ensure_for_settings(self, settings, *, cancel=None, deadline_seconds=30):
+    def ensure_for_settings(self, settings, *, cancel=None, deadline_seconds=None):
         """Parent-process startup before an audit, so the killable worker never owns inference."""
         role_ids = set(settings.get("roles", {}).values())
         profiles = [p for p in settings.get("profiles", []) if p.get("id") in role_ids and p.get("managed_local")]
@@ -869,9 +901,10 @@ class LocalModelManager:
         with self.lock:
             if self.is_busy:
                 raise LocalModelError("Finish local model provisioning before starting an audit.")
+            budget = self._startup_budget(deadline_seconds)
             self._starting = True
             self._audit_cancel = cancel
-            self._startup_deadline = time.monotonic() + min(30, max(.1, float(deadline_seconds)))
+            self._startup_deadline = time.monotonic() + budget
             self.cancelled.clear()
         try:
             if not self.process or self.process.poll() is not None:
@@ -1018,6 +1051,11 @@ class LocalModelManager:
             return self.status()
         if action == "recommendations":
             return self.recommendations()
+        if action == "configure":
+            with self.lock:
+                if self.closed or self.is_busy:
+                    raise LocalModelError("Finish local model provisioning before changing runtime options.")
+                return self._configure_runtime(params)
         if action == "cancel":
             with self.lock:
                 pending = bool(self.thread and self.thread.is_alive())

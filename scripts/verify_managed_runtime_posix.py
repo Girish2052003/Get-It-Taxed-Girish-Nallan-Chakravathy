@@ -248,6 +248,9 @@ def verify(data_dir, evidence, timeout_seconds=1800, model_file=None, *, release
             if state["state"] != "running":
                 if manager.thread:
                     manager.thread.join(timeout=min(2, remaining()))
+                if action == "start":
+                    receipt.setdefault("startup_attempts", []).append({key: state.get(key) for key in
+                        ("state", "progress", "started_at", "finished_at")})
                 if state["state"] != "completed":
                     receipt["failed_job"] = {key: state.get(key) for key in ("action", "state", "error", "error_type", "progress", "started_at", "finished_at")}
                     raise RuntimeError("Managed " + action + " failed: " + state.get("error", state["state"]))

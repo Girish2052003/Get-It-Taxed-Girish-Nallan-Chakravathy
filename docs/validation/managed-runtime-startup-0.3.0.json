@@ -1,0 +1,85 @@
+{
+  "schema": 1,
+  "kind": "preserved failed integrated native startup observation",
+  "source_commit": "27729b2ae8d00fc1aa62e96352f420db0cf32d0b",
+  "workflow_run": 48234492964,
+  "workflow_url": "https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/actions/runs/48234492964",
+  "job_id": 148066116350,
+  "artifact": {
+    "id": 16251148392,
+    "bytes": 4586,
+    "sha256": "de64bb31b7da2db0c642ab56467334f86de4a58c9edb158baea87e44d89ce865"
+  },
+  "receipt_sha256": "270c614ecf0a3a407228f48f6a365e9bf251ce31f826d3648b3e1e2315db1bf6",
+  "platform": "osx-arm64",
+  "host": {
+    "emulated": false,
+    "native_arch": "arm64",
+    "native_platform": "osx-arm64",
+    "process_arch": "arm64",
+    "process_platform": "osx-arm64",
+    "source": "sysctlbyname hw.cputype=16777228; hw.optional.arm64=1; sysctl.proc_translated=0; executable header identifies process",
+    "system": "Darwin"
+  },
+  "passed": false,
+  "inference_requests": 0,
+  "failed_job": {
+    "action": "start",
+    "error": "The inference runtime did not become ready within 30 seconds.",
+    "error_type": "LocalModelError",
+    "finished_at": "2026-12-09T05:19:09.192073+00:00",
+    "progress": {
+      "integrity_completed_seconds": 2.154,
+      "last_readiness_error": {
+        "cause_type": "ReadTimeout",
+        "error_type": "LocalModelError"
+      },
+      "message": "Local inference runtime startup did not complete",
+      "native_validation_completed_seconds": 2.164,
+      "process_exit_code": null,
+      "process_launched_seconds": 2.251,
+      "readiness_attempts": 24,
+      "runtime_files_expected": 57,
+      "runtime_files_verified": 57,
+      "startup_budget_seconds": 30.0,
+      "startup_elapsed_seconds": 30.26,
+      "startup_error_type": "LocalModelError",
+      "startup_outcome": "failed",
+      "startup_phase": "readiness"
+    },
+    "started_at": "2026-12-09T05:18:38.922237+00:00",
+    "state": "failed"
+  },
+  "metadata_lookup": {
+    "attempts": [
+      {
+        "attempt": 1,
+        "http_status": 200,
+        "outcome": "accepted",
+        "received_bytes": 29205
+      }
+    ],
+    "authentication": "explicit scoped metadata token",
+    "elapsed_seconds": 0.38,
+    "fetched_at": "2026-12-09T05:18:23.399219+00:00",
+    "url": "https://api.github.com/repos/ollama/ollama/releases/latest"
+  },
+  "runtime_release_tag": "v0.40.21",
+  "runtime_log": {
+    "file_bytes": 4443,
+    "tail_sha256": "9f018d8870c13fd5d2af88ad8da78e757993e0b85718ea6dabb443a056302ef3",
+    "truncated": false,
+    "observed_lines": [
+      "time=2026-12-09T05:18:41.549Z level=INFO source=routes.go:2574 msg=\"Listening on 127.0.0.1:49459 (version 0.40.21)\"",
+      "time=2026-12-09T05:18:41.551Z level=INFO source=runner.go:60 msg=\"discovering available GPUs...\"",
+      "time=2026-12-09T05:19:09.163Z level=INFO source=types.go:32 msg=\"inference compute\" id=0 filter_id=0 library=Metal compute=0.0 name=MTL0 description=\"Apple Paravirtual device\" libdirs=\"\" driver=0.0 pci_id=\"\" type=iGPU total=\"4.7 GiB\" available=\"4.7 GiB\"",
+      "time=2026-12-09T05:19:09.164Z level=INFO source=routes.go:2624 msg=\"vram-based default context\" total_vram=\"4.7 GiB\" default_num_ctx=4096"
+    ]
+  },
+  "observed_gpu_discovery_interval_seconds": 27.612,
+  "cleanup": {
+    "owned_servers_exited": true,
+    "isolated_runtime_removed": true
+  },
+  "scope": "The retained log locates this invocation's readiness delay during vendor GPU discovery. It does not establish GPU acceleration quality or the cause of earlier unlogged failures. The failed result remains unchanged."
+}

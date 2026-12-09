@@ -26,6 +26,14 @@ application owns the inference process, including when an audit worker is
 cancelled. Active audits block managed-runtime mutations. Read-only hardware and
 recommendation requests run outside the audit ownership lock.
 
+Managed startup has a saved timeout, configurable in both desktop interfaces
+from 1 to 300 seconds with a 60-second default. Integrity checks, native
+validation and vendor hardware initialization consume that same bounded time.
+Automatic startup also respects the audit's actual remaining deadline. A
+timeout produces a failed operation with measured progress and owned-process
+cleanup; it does not reset financial budgets, select another model or infer
+that reported GPU hardware provides verified acceleration.
+
 ## Hardware observations
 
 `hardware.discover` calls `discover_hardware(application_data_directory)`.
