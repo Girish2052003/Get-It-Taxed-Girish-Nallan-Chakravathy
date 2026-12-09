@@ -1,4 +1,4 @@
-# Get It Taxed 0.4.0 — implementation and acceptance evidence
+# Get It Taxed 0.4.1 — implementation and acceptance evidence
 
 This record distinguishes executable implementation, measured local behavior,
 exact-source native deployment and professional financial acceptance. A larger
@@ -8,8 +8,19 @@ The [0.4.0 request register](USER-REQUESTS-0.4.0.md) preserves the complete scop
 
 ## Integrated source and release status
 
-All 23 reviewed remote branch heads are ancestors of the local integration
-checkpoint, including the concurrent `69c7a16` follow-up discovered after the first
+The 0.4.0 candidate passed the source-bound build and staged a draft. The
+publisher validated all six historical upgrade receipts and all five current
+package inspections. A new remote benchmark branch appeared before promotion,
+so the sole-main check stopped publication and the stable feed stayed on the
+existing public release. The 0.4.1 candidate merges that branch's standalone
+historical observer and requires fresh exact-source build, cleanup, signature,
+upgrade and public-delivery evidence. Earlier receipts retain their original
+source and version identities.
+
+[0.4.0 build and cleanup run](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/actions/runs/48343288478) · [0.4.0 publisher run](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/actions/runs/48352299651)
+
+At the earlier integration checkpoint, all 23 reviewed remote branch heads were ancestors of the local integration
+commit, including the concurrent `69c7a16` follow-up discovered after the first
 publication to main. The audit preserves PRs #1 through #4 and the three historical
 release tags. The combined source reader is v17.
 
@@ -74,7 +85,7 @@ Authenticated upgrade and rollback remain separate publication requirements.
 ## Native deployment and update gates
 
 The owner's 9 December 2026 instruction makes Windows/Linux the current delivery
-scope. A public 0.4.0 release requires all five payload jobs: Windows x86/x64/ARM64
+scope. A public 0.4.1 release requires all five payload jobs: Windows x86/x64/ARM64
 and Linux x64/ARM64, their universal assemblies and the eight current installer
 cases (four Windows choices and four Linux package/processor combinations).
 Windows x86 is exercised as an actual 32-bit desktop/private-engine process on

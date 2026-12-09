@@ -1,0 +1,84 @@
+name: Observe bounded historical financial scale
+
+on:
+  push:
+    branches:
+    - benchmark/financial-diagnostic/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: financial-diagnostic-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  observe:
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/benchmark/financial-diagnostic/'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+    - name: Check out the observer
+      uses: actions/checkout@v4
+      with:
+        path: diagnostic
+        persist-credentials: false
+    - name: Check out the historical measured application
+      uses: actions/checkout@v4
+      with:
+        ref: 28c7a50b2e544f67f2f6c8f811f1b1609768e8f5
+        path: baseline
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Install the historical application dependencies
+      run: python -m pip install -r baseline/engine/requirements.txt
+    - name: Record diagnostic identity and installed dependency versions
+      run: |
+        mkdir -p artifacts
+        python - <<'PY'
+        import importlib.metadata, json, os, platform
+        from pathlib import Path
+        Path('artifacts/execution-context.json').write_text(json.dumps({
+            'observer_checkout': os.environ['GITHUB_SHA'],
+            'application_checkout': '28c7a50b2e544f67f2f6c8f811f1b1609768e8f5',
+            'run_id': os.environ['GITHUB_RUN_ID'],
+            'python': platform.python_version(),
+            'platform': platform.platform(),
+            'dependencies': sorted([{'name': item.metadata['Name'], 'version': item.version}
+                                    for item in importlib.metadata.distributions()], key=lambda item: item['name'].lower()),
+            'workload': '100000 distinct XLSX, 200000 physical records, one worker, authored synthetic plan',
+            'limits': 'Historical v14 execution diagnostic; no live AI or actual-audit acceptance, and no v18 acceptance'
+        }, indent=2) + '\n')
+        PY
+    - name: Validate the observer with a tiny real workload and interruption controls
+      timeout-minutes: 3
+      env:
+        GETITTAXED_DIAGNOSTIC_TEST_BASELINE: ${{ github.workspace }}/baseline
+      shell: bash
+      run: |
+        set -o pipefail
+        python -I -B diagnostic/scripts/scale-diagnostic/test_benchmark_scale_diagnostic.py \
+          2>&1 | tee artifacts/observer-tests.log
+    - name: Observe the unchanged complete financial benchmark
+      shell: bash
+      run: |
+        python -I -B diagnostic/scripts/scale-diagnostic/benchmark_scale_diagnostic.py \
+          --source-root "$GITHUB_WORKSPACE/baseline" \
+          --source-commit 28c7a50b2e544f67f2f6c8f811f1b1609768e8f5 \
+          --workspace "$RUNNER_TEMP/getittaxed-financial-diagnostic-100000" \
+          --output-dir "$GITHUB_WORKSPACE/artifacts/observation" \
+          --files 100000 --rows-per-file 2 --pilot-files 1000 --workers 1 \
+          --reserve-bytes 2147483648 \
+          --timeout-seconds 1800 --task-timeout-seconds 1200 \
+          --wall-timeout-seconds 2400 --sample-interval 1 --termination-grace-seconds 10
+    - name: Retain completed or incomplete observations
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: Financial-scale-diagnostic-${{ github.run_id }}
+        path: artifacts/
+        if-no-files-found: error
+        retention-days: 14

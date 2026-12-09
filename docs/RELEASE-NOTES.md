@@ -1,10 +1,18 @@
-# Get It Taxed 0.4.0
+# Get It Taxed 0.4.1
 
-Version **0.4.0** extends the existing application with measured planning capacity,
+Version **0.4.1** extends the existing application with measured planning capacity,
 additional grounded financial transformations, report-only historical learning,
 sparse workbook output layouts, sharded source storage and a Windows x86 payload.
 The original user stories remain the acceptance authority. Package identity,
 implementation coverage and actual financial acceptance are separate facts.
+
+The 0.4.1 candidate incorporates the standalone historical benchmark observer
+that arrived during publication checks. The 0.4.0 draft was never published.
+The new source revision requires fresh matching build, upgrade and publication
+receipts. The observer measures a pinned historical application and does not
+change the current audit verifier.
+
+[Historical benchmark observer](../scripts/scale-diagnostic/README.md)
 
 ## Model configuration and recovery
 
@@ -80,7 +88,7 @@ size of the knowledge base.
   `win-x64`, `win-arm64`, `linux-x64` and `linux-arm64`. Installers and updates
   select matching payloads; normal updates retain the installed architecture.
   Historical Apple packages, signed metadata and optional diagnostic paths remain
-  retained, but do not authorize or block this publication or promise a 0.4.0
+  retained, but do not authorize or block this publication or promise a 0.4.1
   Apple package.
 - The Windows x86 execution gate measures an actual 32-bit process under WOW64
   on x64 Windows. It does not establish native 32-bit Windows OS acceptance.
