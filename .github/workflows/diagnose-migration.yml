@@ -1,0 +1,54 @@
+name: Diagnose explicit ARM64 to x64 migration
+on:
+  push:
+    branches: ['diagnostics/arm-migration']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  diagnose:
+    runs-on: windows-11-arm
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: 3.12.10
+        architecture: arm64
+    - run: python -m pip install -r engine/requirements.txt
+    - uses: actions/download-artifact@v4
+      with:
+        name: GetItTaxed-Universal
+        path: tested
+        run-id: 48208373774
+        github-token: ${{ github.token }}
+    - name: Reproduce migration and retain complete startup diagnostics
+      shell: pwsh
+      run: |
+        $setup = (Get-ChildItem tested/GetItTaxed-*-Setup.exe).FullName
+        python scripts/verify_installer_architecture.py $setup installed-universal tested/migration.json --architecture x64 --expected-platform win-x64
+        $gateExit = $LASTEXITCODE
+        if (Test-Path installed-universal/update-recovery.log) { Get-Content installed-universal/update-recovery.log }
+        @'
+        using System;
+        using System.Runtime.InteropServices;
+        class NativeProbe {
+          [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+          [DllImport("kernel32.dll",SetLastError=true)] static extern bool IsWow64Process2(IntPtr handle,out ushort process,out ushort native);
+          static void Main() { ushort process,native; bool ok=IsWow64Process2(GetCurrentProcess(),out process,out native); Console.WriteLine("success={0}; processMachine={1:X}; nativeMachine={2:X}; pointerBits={3}; clr={4}",ok,process,native,IntPtr.Size*8,Environment.Version); }
+        }
+        '@ | Set-Content native-probe.cs
+        $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+        & $compiler /nologo /platform:x64 /target:exe /out:native-probe.exe native-probe.cs
+        if ($LASTEXITCODE -eq 0) { ./native-probe.exe }
+        if (Test-Path installed-universal/update-recovery.log) { Copy-Item installed-universal/update-recovery.log tested/recovery.log }
+        if ($gateExit -ne 0) { throw 'Migration was reproduced; see preserved native measurements.' }
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: migration-diagnostics
+        path: |
+          tested/*.json
+          tested/recovery.log
+          tested/migration-logs/**
