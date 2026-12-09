@@ -169,6 +169,22 @@ public partial class MainWindow
                 localOptionsDirty = false; localOptionsRevision++; ApplyLocalRuntimeOptions(originalRuntime);
             }
 
+            RuntimeNavigation.IsChecked = true;
+            memoryCompany.Text = "Example Trading"; memoryHistoryTitle.Text = "Synthetic Windows report-only example";
+            historicalTemplate.Text = ""; historicalSource.Text = "";
+            historicalReports.Text = string.Join(Environment.NewLine, demonstration["reports"].Entries().Select(r => r.TextValue(r.Text("path"))));
+            BindingRequire(historicalTemplate.IsVisible && historicalSource.IsVisible && historicalReports.IsVisible,
+                "Optional historical input controls were not attached to the displayed Windows page.");
+            await ImportHistoricalMemoryAsync();
+            var importedReport = memoryEntries.ItemsSource.Cast<MemoryRow>().Single(row => row.Layer == "episodic" && row.Title == "Synthetic Windows report-only example");
+            var importedDetails = await RequestAsync("memory.get", new JsonObject { ["id"] = importedReport.Id });
+            BindingRequire(importedDetails.Text("trust") == "pending" && !importedDetails["payload"].Flag("independently_verified")
+                && importedDetails["provenance"]?["historical_context"].Text("template") == "not_provided"
+                && importedDetails["provenance"]?["historical_context"].Text("source") == "not_provided"
+                && importedDetails["provenance"]?["template_sha256"] is null && importedDetails["provenance"]?["source_sha256"] is null,
+                "Windows report-only import lost missing historical context or granted premature trust.");
+            evidence["report_only_memory_optional_controls_and_real_import"] = true;
+
             ProfileProtocol.SelectedValue = "openai_chat"; ProfileModel.Text = "synthetic-old-model"; ProfileTimeout.Text = "10";
             await VerifyStaleFailedProbeAsync();
             evidence["stale_failed_model_test_discarded"] = true;

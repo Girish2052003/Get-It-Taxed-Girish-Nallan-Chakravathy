@@ -1,0 +1,80 @@
+"""Run the Linux publisher's activation step against an isolated Git remote."""
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import textwrap
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+@unittest.skipUnless(os.name == "posix" and shutil.which("bash"), "Linux publisher requires a POSIX shell")
+class FeedPublicationGate(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        self.remote, self.repo = root / "remote.git", root / "work"
+        self.git(root, "init", "--bare", "--initial-branch=main", self.remote)
+        self.git(root, "init", "--initial-branch=main", self.repo)
+        self.git(self.repo, "remote", "add", "origin", self.remote)
+        self.git(self.repo, "commit", "--allow-empty", "-m", "Original")
+        self.base = self.git(self.repo, "rev-parse", "HEAD")
+        (self.repo / "scripts").mkdir()
+        shutil.copy(ROOT / "scripts/delete_merged_branches.py", self.repo / "scripts")
+        feed = self.repo / "publisher/v1/feed.json"
+        feed.parent.mkdir(parents=True)
+        feed.write_text('{"test": true}\n')
+        self.git(self.repo, "add", ".")
+        self.git(self.repo, "commit", "-m", "Tested publisher inputs")
+        self.tested = self.git(self.repo, "rev-parse", "HEAD")
+        self.git(self.repo, "push", "origin", "main")
+
+    @staticmethod
+    def git(repo, *args):
+        return subprocess.run(
+            ["git", "-C", str(repo), "-c", "user.name=Feed test", "-c",
+             "user.email=feed@example.invalid", *map(str, args)],
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()
+
+    def activate(self):
+        workflow = (ROOT / ".github/workflows/publish-update.yml").read_text()
+        step = workflow.split("      - name: Activate feed after published asset verification\n", 1)[1]
+        block = step.split("        run: |\n", 1)[1]
+        lines = []
+        for line in block.splitlines():
+            if line.strip() and not line.startswith("          "):
+                break
+            lines.append(line)
+        return subprocess.run(
+            ["bash", "-eo", "pipefail", "-c", textwrap.dedent("\n".join(lines))],
+            cwd=self.repo, capture_output=True, text=True,
+            env={**os.environ, "VERSION": "1", "TESTED_MAIN": self.tested, "ORIGINAL_MAIN": self.base},
+        )
+
+    def test_exact_tested_parent_can_publish_feed(self):
+        result = self.activate()
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(self.tested, self.git(self.remote, "rev-parse", "refs/heads/main^"))
+        self.assertEqual('{"test": true}', self.git(self.remote, "show", "refs/heads/main:updates/stable.json"))
+
+    def test_rewind_after_check_keeps_remote_at_rewound_commit(self):
+        hook = self.repo / ".git/hooks/post-commit"
+        hook.write_text('#!/bin/sh\ngit --git-dir="$(git remote get-url origin)" update-ref '
+                        'refs/heads/main "$ORIGINAL_MAIN" "$TESTED_MAIN"\n')
+        hook.chmod(0o755)
+        result = self.activate()
+        self.assertNotEqual(0, result.returncode)
+        self.assertEqual(self.base, self.git(self.remote, "rev-parse", "refs/heads/main"))
+        self.assertEqual(self.tested, self.git(self.repo, "rev-parse", "HEAD^"))
+        self.assertIn("stale info", result.stderr)
+
+    def test_unrelated_local_checkout_cannot_publish(self):
+        self.git(self.repo, "commit", "--allow-empty", "-m", "Untested local change")
+        result = self.activate()
+        self.assertNotEqual(0, result.returncode)
+        self.assertEqual(self.tested, self.git(self.remote, "rev-parse", "refs/heads/main"))

@@ -6,6 +6,7 @@ and engine are the actual packaged binaries, while all audits/data are synthetic
 from __future__ import annotations
 
 import json
+import argparse
 import os
 import shutil
 import subprocess
@@ -17,19 +18,27 @@ from getittaxed.config import DEFAULTS, atomic_json
 from getittaxed import __version__
 from getittaxed.architecture import architecture_info, installed_platform
 from getittaxed.updates import UpdateError, UpdateManager, sha256_file
+from windows_runtime import require_execution
 
 
 def main():
     if os.name != "nt":
         raise SystemExit("Native Windows update tests require Windows.")
-    root = Path(sys.argv[1]).resolve()
-    evidence_path = Path(sys.argv[2]).resolve()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("root", type=Path)
+    parser.add_argument("evidence", type=Path)
+    parser.add_argument("--allow-emulation", action="store_true")
+    args = parser.parse_args()
+    root = args.root.resolve()
+    evidence_path = args.evidence.resolve()
     app = root / "app"
     launcher = root / "GetItTaxed.Launcher.exe"
     payload_platform = installed_platform(app)
     runtime = architecture_info()
-    if runtime["native_platform"] != payload_platform or runtime["process_platform"] != payload_platform or runtime["emulated"] is not False:
-        raise AssertionError("This native release gate requires the tested payload's real native Windows architecture.")
+    expected_arch = payload_platform.removeprefix("win-")
+    execution_mode = require_execution(runtime, expected_arch, args.allow_emulation)
+    if runtime["process_platform"] != payload_platform:
+        raise AssertionError("The verification interpreter and installed application differ in architecture.")
     manager = UpdateManager(root / "update-test-data", DEFAULTS, install_root=root)
     manager._current_receipt(root)
     original = sha256_file(app / "engine/getittaxed/__main__.py")
@@ -43,10 +52,10 @@ def main():
     architecture_path = root / "launcher-update-architecture.json"
     run("--architecture", str(architecture_path))
     launcher_architecture = json.loads(architecture_path.read_text(encoding="utf-8"))
-    expected_arch = payload_platform.removeprefix("win-")
-    assert launcher_architecture["native_arch"] == expected_arch
+    assert launcher_architecture["native_arch"] == runtime["native_arch"]
     assert launcher_architecture["process_arch"] == expected_arch
-    assert launcher_architecture["emulated"] is False
+    assert launcher_architecture["emulated"] is runtime["emulated"]
+    assert require_execution(launcher_architecture, expected_arch, args.allow_emulation) == execution_mode
     assert launcher_architecture["payload_platform"] == payload_platform
 
     def stage(change=None):
@@ -154,6 +163,7 @@ def main():
     shutil.rmtree(root / ".update-staging", ignore_errors=True)
     atomic_json(evidence_path, {"status": "passed", "platform": sys.platform, "checks": checks,
                                "payload_platform": payload_platform, "runtime_architecture": runtime,
+                               "execution_mode": execution_mode, "native_execution": execution_mode == "native",
                                "launcher_architecture": launcher_architecture,
                                "launcher_sha256": sha256_file(launcher)})
     print(json.dumps({"native_update_checks": len(checks), "status": "passed", "evidence": str(evidence_path)}))

@@ -1,0 +1,66 @@
+{
+  "scope": "public test XLSB only; no private data, no actual financial audit",
+  "external_fixture": {
+    "repository": "tafia/calamine",
+    "commit": "89850f232f0128fb886dc82201f9bb2c7c53dfbf",
+    "path": "tests/date_rk_int.xlsb",
+    "git_blob": "70c4b51d27219e1b50fc2e021dcd7ff6969faaf6",
+    "sha256": "977479291f68e06457b4e7d4b88fb039cb7821c081ae9dd1017a55dbd9794b13",
+    "bytes": 5537
+  },
+  "prior_reader": {
+    "outcome": "unsupported",
+    "reason": "The package is not a recognized Excel binary workbook"
+  },
+  "new_reader": {
+    "source_sha256": "44cbae95ef86ae41b202ab6246fd211c35841266ac2563650478ad30131e056f",
+    "test_sha256": "4f50602c39c51f66af7b3129b62cb2fe7f238afbe62e3fac159d0ba5fb5f43f9",
+    "reader_tests_passed": 14,
+    "reader_tests_failed": 0
+  },
+  "oracle": {
+    "application": "LibreOffice 25.2.3.2",
+    "method": "Headless XLSB to XLSX conversion, independently read with openpyxl",
+    "sheet": "Sheet1",
+    "comparisons": 6,
+    "matches": 6,
+    "observed_values": [
+      [
+        "A1",
+        "2021-01-01"
+      ],
+      [
+        "B1",
+        15
+      ],
+      [
+        "A2",
+        "2021-01-02"
+      ],
+      [
+        "B2",
+        16
+      ],
+      [
+        "A3",
+        "P10DT15H10M10S"
+      ],
+      [
+        "B3",
+        17
+      ]
+    ],
+    "elapsed_seconds": 918610,
+    "stored_elapsed_serial_days": "10.6320601851852"
+  },
+  "prior_commit_catalogue_ci": {
+    "commit": "4ffed14e0554cc6e5cb18f9d8ffa8e4fc7533d5e",
+    "run_id": 48313864406,
+    "job_id": 148337908557,
+    "tests": 773,
+    "passed": 761,
+    "skipped": 12,
+    "new_parser_and_catalogue_tests_passed": 13
+  },
+  "boundary": "Corrects finite ordinary-grid forms; does not establish full XLSB semantics, full Excel compatibility, native acceptance of the revised commit or live financial correctness."
+}

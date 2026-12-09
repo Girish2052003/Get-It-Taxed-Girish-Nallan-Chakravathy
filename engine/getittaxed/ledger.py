@@ -148,6 +148,13 @@ class Ledger:
 
     def claim(self, run, branch, logical, limit):
         with self._transaction() as db:
+            resumed = db.execute("""UPDATE audit_tasks SET state='running'
+                                    WHERE run=? AND branch=? AND logical=? AND state='waiting'
+                                    AND attempts BETWEEN 1 AND ? RETURNING task_id,attempts""",
+                                 (run, branch, logical, min(limit, 4))).fetchone()
+            if resumed is not None:
+                self._event(db, run, branch, resumed["task_id"], "attempt.resumed", {"attempt": resumed["attempts"]})
+                return resumed["attempts"]
             row = db.execute("""UPDATE audit_tasks SET state='running',attempts=attempts+1
                                 WHERE run=? AND branch=? AND logical=? AND attempts<? AND state IN ('pending','failed')
                                 RETURNING task_id,attempts""", (run, branch, logical, min(limit, 4))).fetchone()
@@ -155,6 +162,23 @@ class Ledger:
                 raise LedgerError("Attempt cannot be claimed")
             self._event(db, run, branch, row["task_id"], "attempt.started", {"attempt": row["attempts"]})
             return row["attempts"]
+
+    def pause_attempt(self, run, branch, logical, attempt, *, category, reason):
+        """Retain an incomplete attempt and its previous semantic failure.
+
+        This does not refund any attempt or model reservation. The same attempt
+        number can resume after the run can reserve and complete its request.
+        """
+        if category not in {"model_budget_exhausted", "model_output_capacity", "model_response_incomplete"}:
+            raise LedgerError("Only an explicit model budget, capacity, or incomplete-response condition can pause an attempt")
+        with self._transaction() as db:
+            row = db.execute("""UPDATE audit_tasks SET state='waiting'
+                                WHERE run=? AND branch=? AND logical=? AND attempts=? AND state='running'
+                                RETURNING task_id""", (run, branch, logical, attempt)).fetchone()
+            if row is None:
+                raise LedgerError("Attempt is not active")
+            self._event(db, run, branch, row["task_id"], "attempt.waiting",
+                        {"attempt": attempt, "category": category, "reason": reason})
 
     def complete_attempt(self, run, branch, logical, attempt, *, result=None, verification=None, category="", reason="", evidence=None):
         passed = isinstance(verification, dict) and verification.get("passed") is True

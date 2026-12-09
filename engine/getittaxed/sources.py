@@ -1,8 +1,9 @@
-"""Content-addressed, local evidence snapshots and a read-only DuckDB row catalog."""
+"""Local evidence snapshots and source-isolated, versioned row catalogs."""
 
 import csv
 import datetime as dt
 import hashlib
+import heapq
 import io
 import itertools
 import json
@@ -13,19 +14,22 @@ import stat
 import tempfile
 import zipfile
 from collections import OrderedDict
+from contextlib import closing
 from pathlib import Path
 
-import duckdb
 from lxml import etree as ET
 from openpyxl.styles.numbers import BUILTIN_FORMATS, is_date_format
 from openpyxl.utils.cell import get_column_letter
 from openpyxl.utils.datetime import CALENDAR_MAC_1904, CALENDAR_WINDOWS_1900, from_excel
 
 from . import workbooks as wb
-from .source_grid import grid_tables as _grid_tables
+from .source_grid import grid_tables as _grid_tables, retained_header_candidate
+from .source_store import ShardWriter, iter_rows, publish_content
 
-INDEX_VERSION = "v10"
+INDEX_VERSION = "v17"
 FORMATS = {
+    ".xls",
+    ".xlsb",
     ".xlsx",
     ".xlsm",
     ".xltx",
@@ -41,6 +45,20 @@ FORMATS = {
     ".ods",
     ".xml",
 }
+
+
+class SourceCompatibilityError(ValueError):
+    """Retained bytes are intact but their old extraction is unsafe to reuse."""
+
+    category = "source_contract_incompatible"
+
+    def __init__(self, recorded_version, path, feature):
+        self.details = {"recorded_index_version": recorded_version, "required_index_version": INDEX_VERSION,
+                        "source_path": path, "dependency": feature}
+        super().__init__(
+            f"Retained source {path!r} used extraction {recorded_version or 'legacy'}, which did not account for "
+            f"the current {feature['feature']} dependency. Start a new audit to extract this source under "
+            f"{INDEX_VERSION}; the previous evidence, receipts and attempt budgets remain unchanged.")
 
 
 def encoded(value):
@@ -170,7 +188,62 @@ def _merged_headers(package, part):
     return result
 
 
-def _worksheet_rows(package, part, strings, date_styles, epoch, merged=None):
+def _worksheet_rows(package, part, strings, date_styles, epoch, merged=None, computations=()):
+    from .workbook_features import RowDependencies, unavailable_detail
+
+    dependencies = RowDependencies(computations)
+
+    def read_row(rn, row):
+        cells, previous_col = [], 0
+        for node in row.findall(wb.tag("c")):
+            location = node.get("r")
+            n, col = wb.coordinates(location)
+            if n != rn or col <= previous_col:
+                raise ValueError("Source worksheet cell coordinate differs from its row or repeats an earlier column")
+            previous_col = col
+            cells.append((node, location, col))
+
+        # Determine ownership before interpreting a cached value. Invalid date,
+        # shared-string or Boolean caches owned by an unsupported calculation
+        # are unavailable evidence, not a reason to discard unrelated tables.
+        ownership = tuple(dependencies.for_row(rn))
+        vals, unavailable = [], {}
+        for node, location, col in cells:
+            formula = node.find(wb.tag("f"))
+            # A formatting-only cell does not establish a population member.
+            # Preserve formula anchors and actual cached/stored content, while
+            # representing wholly absent owned values through table metadata.
+            if (formula is None and node.get("t") != "e" and node.findtext(wb.tag("v")) is None
+                    and not any(text.text for text in node.iter(wb.tag("t")))):
+                continue
+            owner = next((feature for first, last, feature in ownership if first <= col <= last), None)
+            if formula is not None or owner is not None:
+                unavailable[location] = ("=" + (formula.text or "") if formula is not None
+                                         else unavailable_detail(owner))
+                val = None
+            else:
+                c = wb.read_cell(node, strings)
+                val = c["value"]
+                if c["data_type"] == "e":
+                    unavailable[location] = str(val)
+                    val = None
+                elif val is None:
+                    continue
+                elif c["data_type"] == "n" and c["style"] in date_styles:
+                    stamp = from_excel(float(val), epoch)
+                    val = (
+                        stamp.date().isoformat()
+                        if isinstance(stamp, dt.datetime) and stamp.time() == dt.time()
+                        else stamp.isoformat()
+                    )
+            if col > len(vals):
+                vals.extend([None] * (col - len(vals)))
+            vals[col - 1] = val
+        info = {"unavailable_cells": unavailable} if unavailable else {}
+        if merged and rn in merged:
+            info["horizontal_merges"] = merged[rn]
+        return rn, vals, info
+
     with package.open(part) as stream:
         previous_row = 0
         for _, row in ET.iterparse(
@@ -185,41 +258,19 @@ def _worksheet_rows(package, part, strings, date_styles, epoch, merged=None):
             if not previous_row < rn <= 1048576:
                 raise ValueError("Source worksheet contains repeated, unordered or out-of-range rows")
             previous_row = rn
-            vals, unavailable, previous_col = [], {}, 0
-            for node in row.findall(wb.tag("c")):
-                c = wb.read_cell(node, strings)
-                n, col = wb.coordinates(c["address"])
-                if n != rn or col <= previous_col:
-                    raise ValueError("Source worksheet cell coordinate differs from its row or repeats an earlier column")
-                previous_col = col
-                val = c["value"]
-                if c["formula"] or c["data_type"] == "e":
-                    unavailable[c["address"]] = c["formula"] or str(val)
-                    val = None
-                elif val is None:
-                    continue
-                elif c["data_type"] == "n" and c["style"] in date_styles:
-                    stamp = from_excel(float(val), epoch)
-                    val = (
-                        stamp.date().isoformat()
-                        if isinstance(stamp, dt.datetime) and stamp.time() == dt.time()
-                        else stamp.isoformat()
-                    )
-                if col > len(vals):
-                    vals.extend([None] * (col - len(vals)))
-                vals[col - 1] = val
+            result = read_row(rn, row)
             row.clear()
             while row.getprevious() is not None:
                 del row.getparent()[0]
-            info = {"unavailable_cells": unavailable} if unavailable else {}
-            if merged and rn in merged:
-                info["horizontal_merges"] = merged[rn]
-            yield rn, vals, info
+            yield result
 
 
 def _xlsx_tables(path, fmt):
+    from .workbook_features import RowCoverage, RowDependencies, inspect_computations, unavailable_detail, unresolved_populations
+
     with zipfile.ZipFile(path) as package:
         root, links, layout = wb.package_layout(package)
+        workbook_features = wb.uninterpreted_parts(package)
         strings = wb.shared_strings(package, links)
         props = root.find(wb.tag("workbookPr"))
         epoch = (
@@ -249,30 +300,93 @@ def _xlsx_tables(path, fmt):
             if kind != "worksheet":
                 continue
 
-            def sheet_rows():
-                return _worksheet_rows(package, part, strings, date_styles, epoch)
-
             folder, base = posixpath.split(part)
             relpath = posixpath.join(folder, "_rels", base + ".rels")
             links = (
                 wb.relationships(package, part) if relpath in package.namelist() else {}
             )
-            native = [
-                wb.xml(package, target)
+            table_parts = [
+                (target, wb.xml(package, target))
                 for rel, target in links.values()
                 if rel == "table"
             ]
+            native = [node for _, node in table_parts]
+            computations, merged = inspect_computations(package, part, table_parts)
+
+            def sheet_rows():
+                return _worksheet_rows(package, part, strings, date_styles, epoch, merged, computations)
+
+            def with_features(entries, *, native_part=None, native_body=None, excluded=()):
+                def population_metadata(metadata, coverage):
+                    if native_part is not None:
+                        ownership = body = native_body
+                        if body is not None and coverage.left is not None:
+                            body = (body[0], coverage.left, body[2], coverage.right)
+                    else:
+                        first = (metadata.get("header_row") or 0) + 1
+                        ownership = (first, 1, 1048576, 16384)
+                        last = coverage.ends[-1] if coverage.ends else 0
+                        body_first = first if metadata.get("header_row") else coverage.spans[0][0] if coverage.spans else first
+                        body = ((body_first, coverage.left, last, coverage.right)
+                                if body_first <= last and coverage.left is not None else None)
+                    unresolved = unresolved_populations(computations, coverage, ownership=ownership, body=body,
+                                                        table_part=native_part, excluded=excluded)
+                    if unresolved:
+                        metadata["unresolved_population_ranges"] = unresolved
+
+                yielded = False
+                for sheet, columns, metadata, records in entries:
+                    yielded = True
+                    if workbook_features:
+                        metadata["workbook_features"] = workbook_features
+                    if computations:
+                        metadata["computation_features"] = computations
+
+                    def retained_records(records=records, metadata=metadata):
+                        dependencies = RowDependencies(computations)
+                        coverage = RowCoverage()
+                        for row, values, evidence in records:
+                            # Generated padding and known structural rows are
+                            # not independent source fields. Observe substantive
+                            # columns before adding absent owned-field markers.
+                            role = evidence.get("row_role", "detail")
+                            observed = (column for field, column in metadata.get("column_positions", {}).items()
+                                        if _exists(values.get(field)) or field in evidence.get("unavailable_fields", {}))
+                            coverage.observe(row, observed if role == "detail" or role.startswith("ambiguous_") else ())
+                            # A known field can be absent beyond this row's last
+                            # stored cell. Mask its declared ownership without
+                            # creating every intervening worksheet column.
+                            for first, last, feature in dependencies.for_row(row):
+                                for field, column in metadata.get("column_positions", {}).items():
+                                    if first <= column <= last:
+                                        values[field] = None
+                                        evidence.setdefault("unavailable_fields", {}).setdefault(field, {
+                                            "cell": wb.address(row, column), "category": "unsupported",
+                                            "detail": unavailable_detail(feature)})
+                            yield row, values, evidence
+                        population_metadata(metadata, coverage)
+
+                    yield sheet, columns, metadata, retained_records()
+                if not yielded:
+                    metadata = {"format": fmt[1:], "record_type": "table", "header_row": None,
+                                "column_positions": {}, "preamble": [], "structural_counts": {},
+                                "ambiguous_structure_count": 0}
+                    population_metadata(metadata, RowCoverage())
+                    if metadata.get("unresolved_population_ranges"):
+                        metadata["computation_features"] = computations
+                        if workbook_features:
+                            metadata["workbook_features"] = workbook_features
+                        yield name, [], metadata, iter(())
+
             if not native:
-                merged = _merged_headers(package, part)
-                rows = _worksheet_rows(package, part, strings, date_styles, epoch, merged)
-                yield from _grid_tables(rows, name, fmt[1:])
+                yield from with_features(_grid_tables(sheet_rows(), name, fmt[1:]))
                 continue
             ranges = [wb.bounds(tbl.get("ref")) for tbl in native]
             for i, (ar1, ac1, ar2, ac2) in enumerate(ranges):
                 if any(ar1 <= br2 and ar2 >= br1 and ac1 <= bc2 and ac2 >= bc1
                        for br1, bc1, br2, bc2 in ranges[i + 1:]):
                     raise ValueError("Overlapping native Excel tables duplicate source cells")
-            for tbl in native:
+            for table_part, tbl in table_parts:
                 r1, c1, r2, c2 = wb.bounds(tbl.get("ref"))
                 header_count = int(tbl.get("headerRowCount", "1"))
                 totals = int(tbl.get("totalsRowCount", "0"))
@@ -332,22 +446,22 @@ def _xlsx_tables(path, fmt):
                                 meta["structural_counts"]["declared_total"] = 1
                             yield row, record, evidence
 
-                yield name, headings, meta, records()
+                body = (r1 + header_count, c1, r2 - totals, c2) if r1 + header_count <= r2 - totals else None
+                yield from with_features([(name, headings, meta, records())], native_part=table_part, native_body=body)
             # A named table does not turn the rest of the worksheet into an
             # authorized exclusion. Mask only declared cells, leaving physical
             # positions and unavailable formula locations intact.
-            merged = _merged_headers(package, part)
             outside = (
                 _outside_native_row(row, ranges)
-                for row in _worksheet_rows(package, part, strings, date_styles, epoch, merged)
+                for row in sheet_rows()
             )
-            for sheet, columns, meta, records in _grid_tables(outside, name, fmt[1:]):
+            for sheet, columns, meta, records in with_features(_grid_tables(outside, name, fmt[1:]), excluded=ranges):
                 first = next(records, None)
                 # A sole title above all native ranges already exists verbatim
                 # in each native table's preamble. It is context, not a second
                 # empty transaction population. Every other residual stays.
                 context_only = (
-                    first is None and meta["header_row"] < min(r[0] for r in ranges)
+                    first is None and meta["header_row"] is not None and meta["header_row"] < min(r[0] for r in ranges)
                     and sum(_exists(v) for v in meta["header_values"]) == 1
                     and not meta.get("header_evidence", {}).get("unavailable_cells")
                 )
@@ -426,6 +540,13 @@ def _json_tables(path, fmt):
 
             yield table(None, enumerate(iter_array(source, _json_decoder()), 1))
             return
+        if first == "{":
+            from .source_json import has_named_arrays, iter_named_arrays
+
+            if has_named_arrays(source, _json_decoder()):
+                for name, rows in iter_named_arrays(source, _json_decoder()):
+                    yield table(name, enumerate(rows, 1))
+                return
         payload = _load_json(source.read())
         if (
             isinstance(payload, dict)
@@ -491,6 +612,14 @@ def _text_tables(path, fmt):
 def _tables(path, fmt):
     if fmt in {".csv", ".tsv"}:
         return _csv_tables(path, fmt)
+    if fmt == ".xls":
+        from .source_binary import binary_tables
+
+        return binary_tables(path)
+    if fmt == ".xlsb":
+        from .source_xlsb import xlsb_tables
+
+        return xlsb_tables(path)
     if fmt in {".xlsx", ".xlsm", ".xltx", ".xltm"}:
         return _xlsx_tables(path, fmt)
     if fmt in {".json", ".jsonl", ".ndjson"}:
@@ -502,50 +631,8 @@ def _tables(path, fmt):
     return _text_tables(path, fmt)
 
 
-def _build_index(snapshot, fmt, target):
-    if target.exists():
-        return
-    with tempfile.TemporaryDirectory(dir=target.parent) as temp:
-        staged = Path(temp) / "rows.duckdb"
-        db = duckdb.connect(str(staged), config={"threads": 1})
-        try:
-            db.execute(
-                "CREATE TABLE records (table_no INTEGER, row_no BIGINT, payload VARCHAR, location VARCHAR)"
-            )
-            db.execute("CREATE TABLE structural AS SELECT * FROM records WHERE FALSE")
-            db.execute("CREATE TABLE catalog (table_no INTEGER, details VARCHAR)")
-            for n, (sheet, columns, meta, records) in enumerate(_tables(snapshot, fmt)):
-                count = 0
-                while chunk := list(itertools.islice(records, 2048)):
-                    body, structural = [], []
-                    for row_no, values, evidence in chunk:
-                        item = (row_no, encoded(values), encoded(evidence))
-                        role = evidence.get("row_role", "detail")
-                        if role != "detail":
-                            structural.append(item)
-                        if role == "detail" or role.startswith("ambiguous_"):
-                            body.append(item)
-                    for relation, batch in (("records", body), ("structural", structural)):
-                        if batch:
-                            numbers, payload, loc = zip(*batch)
-                            db.execute(
-                                f"INSERT INTO {relation} SELECT ?, unnest(?::BIGINT[]), unnest(?::VARCHAR[]), unnest(?::VARCHAR[])",
-                                [n, list(numbers), list(payload), list(loc)],
-                            )
-                    count += len(body)
-                if len(columns) != len(set(columns)):
-                    raise ValueError("Ambiguous column names")
-                info = {
-                    "sheet": sheet,
-                    "columns": columns,
-                    "metadata": meta,
-                    "row_count": count,
-                }
-                db.execute("INSERT INTO catalog VALUES (?,?)", [n, encoded(info)])
-        finally:
-            db.close()
-        if not target.exists():
-            os.replace(staged, target)
+def _build_index(snapshot, fmt, storage, sha):
+    return storage.add(sha, fmt, _tables(snapshot, fmt))
 
 
 def _stat_identity(value):
@@ -598,7 +685,7 @@ def _snapshot(path, cache, verified=None):
                 name.unlink(missing_ok=True)
                 raise
         try:
-            os.replace(name, target)
+            publish_content(name, target, sha)
         finally:
             name.unlink(missing_ok=True)
         stamp = _stat_identity(target.stat())
@@ -614,7 +701,7 @@ def _snapshot(path, cache, verified=None):
 
 def _office_owner_record(name, snapshot):
     """Excel's fixed owner record: length + 54 ANSI bytes, WCHAR length + 54 WCHARs."""
-    if not name.startswith("~$") or not name.lower().endswith((".xlsx", ".xlsm", ".xltx", ".xltm")):
+    if not name.startswith("~$") or not name.lower().endswith((".xlsx", ".xlsm", ".xltx", ".xltm", ".xlsb")):
         return False
     if snapshot.stat().st_size != 165:
         return False
@@ -632,6 +719,20 @@ def _office_owner_record(name, snapshot):
 
 
 def index_sources(root, cache_dir, emit=None):
+    folder, cache = Path(root).resolve(), Path(cache_dir).resolve()
+    if folder == cache:
+        raise ValueError("Source and cache must be separate directories")
+    if not folder.is_dir():
+        raise ValueError("Source root is not an accessible directory")
+    cache.mkdir(parents=True, exist_ok=True)
+    # Returning inside the context still finalizes every pending descriptor
+    # before the caller can consume the inventory. Failed shard publication
+    # raises instead of returning tables with incomplete commitments.
+    with ShardWriter(cache, INDEX_VERSION) as storage:
+        return _index_sources(folder, cache, storage, emit)
+
+
+def _index_sources(root, cache_dir, storage, emit=None):
     folder = Path(root).resolve()
     cache = Path(cache_dir).resolve()
     cache.mkdir(parents=True, exist_ok=True)
@@ -694,19 +795,15 @@ def index_sources(root, cache_dir, emit=None):
                     key = (sha, fmt)
                     cached = descriptors.get(key)
                     if cached is None:
-                        target = cache / (sha + "-" + fmt[1:] + "-" + INDEX_VERSION + ".duckdb")
-                        _build_index(snapshot, fmt, target)
-                        with duckdb.connect(str(target), read_only=True, config={"threads": 1}) as db:
-                            details = [(n, json.loads(description)) for n, description in db.execute(
-                                "SELECT table_no,details FROM catalog ORDER BY table_no"
-                            ).fetchall()]
-                        cached = (str(target), wb.digest_file(target), details)
+                        cached = storage.find(sha, fmt)
+                        if cached is None:
+                            cached = _build_index(snapshot, fmt, storage, sha)
                         descriptors[key] = cached
                         if len(descriptors) > 256:
                             descriptors.popitem(last=False)
                     else:
                         descriptors.move_to_end(key)
-                    target_path, index_digest, details = cached
+                    details = cached.details
                     for n, description in details:
                         table_id = hashlib.sha256(
                             encoded([rel, sha, n]).encode()
@@ -716,10 +813,9 @@ def index_sources(root, cache_dir, emit=None):
                             "id": table_id,
                             "path": rel,
                             "sha256": sha,
-                            "data_path": target_path,
-                            "index_sha256": index_digest,
                             "table_no": n,
                         }
+                        cached.bind(table)
                         tables.append(table)
                         entry["table_ids"].append(table_id)
                     if not details:
@@ -729,7 +825,10 @@ def index_sources(root, cache_dir, emit=None):
                     elif fmt in {".pdf", ".docx", ".txt"}:
                         entry.update(status="text_only")
             except Exception as exc:
-                entry.update(status="processing_failure", error=str(exc))
+                from .source_binary import UnsupportedBinaryWorkbook
+                from .source_xlsb import UnsupportedXlsbWorkbook
+                entry.update(status="unsupported" if isinstance(exc, (UnsupportedBinaryWorkbook, UnsupportedXlsbWorkbook)) else "processing_failure",
+                             error=str(exc))
             if entry["error"]:
                 errors.append(
                     {
@@ -773,36 +872,59 @@ def _indexed_records(inventory, table_id, relation):
         raise KeyError(f"Unknown source table {table_id}")
     if relation == "structural" and not table.get("metadata", {}).get("structural_counts"):
         return
-    db = duckdb.connect(table["data_path"], read_only=True, config={"threads": 1})
+    for row, values, extra in iter_rows(table, relation):
+        yield {
+            "row": row,
+            "values": {**dict.fromkeys(table["columns"]), **json.loads(values)},
+            "evidence": {
+                "path": table["path"],
+                "sheet": table["sheet"],
+                "row": row,
+                "sha256": table["sha256"],
+                **json.loads(extra),
+            },
+        }
+
+
+def _retained_grid_rows(inventory, table):
+    """Reconstruct only requested physical rows from the captured row store."""
+    positions = table.get("metadata", {}).get("column_positions", {})
+    if any(type(position) is not int or not 1 <= position <= 16384 for position in positions.values()):
+        raise ValueError("Retained source header contains an invalid physical column")
+    width = max(positions.values(), default=0)
+    readers = (iter_records(inventory, table["id"]), iter_structural_records(inventory, table["id"]))
+    previous = None
     try:
-        query = db.execute(
-            f"SELECT row_no,payload,location FROM {relation} WHERE table_no=? ORDER BY row_no",
-            [table["table_no"]],
-        )
-        while batch := query.fetchmany(2048):
-            for row, values, extra in batch:
-                yield {
-                    "row": row,
-                    "values": {**dict.fromkeys(table["columns"]), **json.loads(values)},
-                    "evidence": {
-                        "path": table["path"],
-                        "sheet": table["sheet"],
-                        "row": row,
-                        "sha256": table["sha256"],
-                        **json.loads(extra),
-                    },
-                }
+        for record in heapq.merge(*readers, key=lambda item: item["row"]):
+            if record["row"] == previous:
+                continue  # An ambiguous row belongs to both captured relations.
+            previous = record["row"]
+            values = [None] * width
+            for name, position in positions.items():
+                values[position - 1] = record["values"].get(name)
+            evidence = dict(record["evidence"])
+            evidence["unavailable_cells"] = {
+                **{detail["cell"]: detail["detail"] for detail in evidence.get("unavailable_fields", {}).values()},
+                **evidence.get("unavailable_cells", {}),
+            }
+            yield record["row"], values, evidence
     finally:
-        db.close()
+        for reader in readers:
+            reader.close()
 
 
-def verify_inventory_integrity(inventory):
+def verify_inventory_integrity(inventory, *, require_current_reader=False):
     """Check every persisted evidence and index byte before receipt reuse or commit.
 
     The application separately commits the inventory JSON itself. Original user
     source files may change after a run begins; the run's retained snapshots may not.
     Unsupported/text-only files are included because they belong to the inspected
     population even when no executable table refers to them.
+
+    Ordinary historical readback keeps its byte-integrity contract. Execution
+    and publication additionally set ``require_current_reader`` so an older
+    extraction cannot silently reuse newly recognized computational caches or
+    a header boundary that omitted possible source records.
     """
     files = inventory.get("files", [])
     expected_inventory = inventory_fingerprint(files, inventory.get("errors", []), inventory.get("index_version"))
@@ -843,3 +965,31 @@ def verify_inventory_integrity(inventory):
         verify(table.get("data_path"), table.get("index_sha256"), f"Source index {table['path']}")
     if table_ids != {ident for source in files for ident in source.get("table_ids", [])}:
         raise ValueError("Evidence inventory has missing table identities")
+    if require_current_reader and inventory.get("index_version") != INDEX_VERSION:
+        from .workbook_features import first_snapshot_computation, first_snapshot_text_difference
+
+        inspected = set()
+        for source in files:
+            fmt = Path(source["path"]).suffix.lower()
+            identity = (source.get("sha256"), fmt)
+            if (not source.get("table_ids") or fmt not in {".xlsx", ".xlsm", ".xltx", ".xltm"}
+                    or identity in inspected):
+                continue
+            inspected.add(identity)
+            try:
+                feature = first_snapshot_computation(source["snapshot_path"],
+                                                     previous_index_version=inventory.get("index_version"))
+                if feature is None:
+                    feature = first_snapshot_text_difference(source["snapshot_path"])
+            except (ValueError, KeyError, ET.XMLSyntaxError, zipfile.BadZipFile) as exc:
+                feature = {"feature": "uninterpretable_source_declaration", "reason": str(exc)}
+            if feature is not None:
+                raise SourceCompatibilityError(inventory.get("index_version"), source["path"], feature)
+        for table in inventory.get("tables", []):
+            with closing(_retained_grid_rows(inventory, table)) as rows:
+                candidate = retained_header_candidate(table.get("metadata", {}), rows)
+            if candidate is not None:
+                feature = {"feature": "inferred_header_boundary", "sheet": table.get("sheet"),
+                           "row": candidate["row"], "table_id": table["id"],
+                           "reason": "The retained header or preamble may contain source records omitted by its reader"}
+                raise SourceCompatibilityError(inventory.get("index_version"), table["path"], feature)

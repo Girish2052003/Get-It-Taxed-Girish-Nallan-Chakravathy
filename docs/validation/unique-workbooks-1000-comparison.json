@@ -1,0 +1,178 @@
+{
+  "schema": 1,
+  "measured_date": "2026-12-09",
+  "measurement": "Same-host before/after indexing and independent accounting of 1,000 genuinely unique XLSX files",
+  "receipts": [
+    {
+      "file": "unique-workbooks-1000-before.json",
+      "sha256": "1e3981d795238192932de8188da44bf37d070c6a1c2f99256ad9876397eb9f4b"
+    },
+    {
+      "file": "unique-workbooks-1000-after.json",
+      "sha256": "4c3b8680abe6c231a11207c4a60fc1b0e1c5c1ca0d679762d7c9d713e5e48091"
+    }
+  ],
+  "source_originals": {
+    "physical_files": 1000,
+    "distinct_sha256_values": 1000,
+    "all_relative_paths_and_bytes_match": true,
+    "sorted_path_hash_pairs_sha256": "d0c4ce28c7718421827f37b6fcdcb8c6fb9786eec3e9bc9beeb1e8aabcde13c6",
+    "manifest_encoding": "UTF-8 JSON sorted list of [relative path, sha256] pairs, ensure_ascii=False, separators=(comma,colon)"
+  },
+  "previous": {
+    "index_version": "v10",
+    "workload": {
+      "format": "xlsx",
+      "physical_files": 1000,
+      "distinct_semantic_contents": 1000,
+      "rows_per_file": 2,
+      "generated_detail_records": 2000
+    },
+    "phases": [
+      {
+        "phase": "cold",
+        "cache_before": {
+          "files": 0,
+          "logical_bytes": 0,
+          "allocated_bytes": 0
+        },
+        "cache_after": {
+          "files": 2000,
+          "logical_bytes": 800175267,
+          "allocated_bytes": 802816000
+        },
+        "index_seconds": 38.739386,
+        "index_cpu_seconds": 28.697467,
+        "index_files_per_second": 25.814,
+        "process_peak_rss_bytes": 135581696,
+        "source_inventory_sha256": "dde0e9789a68282f861fc573ad06f3a721321c61115261ab0bbd09b1a10ce887",
+        "index_version": "v10",
+        "row_store_files": 1000,
+        "extraction_errors": 0,
+        "raw_detail_records": 2000,
+        "indexed_detail_records": 2000,
+        "raw_decimal_sum": "20010.00",
+        "indexed_decimal_sum": "20010.00",
+        "expected_decimal_sum": "20010",
+        "distinct_source_hashes": 1000,
+        "catalog_verification_seconds": 8.856043,
+        "independent_accounting_seconds": 9.016665,
+        "passed": true
+      },
+      {
+        "phase": "warm",
+        "cache_before": {
+          "files": 2000,
+          "logical_bytes": 800175267,
+          "allocated_bytes": 802816000
+        },
+        "cache_after": {
+          "files": 2000,
+          "logical_bytes": 800175267,
+          "allocated_bytes": 802816000
+        },
+        "index_seconds": 10.304357,
+        "index_cpu_seconds": 10.303774,
+        "index_files_per_second": 97.046,
+        "process_peak_rss_bytes": 135581696,
+        "source_inventory_sha256": "dde0e9789a68282f861fc573ad06f3a721321c61115261ab0bbd09b1a10ce887",
+        "index_version": "v10",
+        "row_store_files": 1000,
+        "extraction_errors": 0,
+        "raw_detail_records": 2000,
+        "indexed_detail_records": 2000,
+        "raw_decimal_sum": "20010.00",
+        "indexed_decimal_sum": "20010.00",
+        "expected_decimal_sum": "20010",
+        "distinct_source_hashes": 1000,
+        "catalog_verification_seconds": 9.223116,
+        "independent_accounting_seconds": 11.768766,
+        "passed": true
+      }
+    ]
+  },
+  "candidate": {
+    "index_version": "v12",
+    "workload": {
+      "format": "xlsx",
+      "physical_files": 1000,
+      "distinct_semantic_contents": 1000,
+      "rows_per_file": 2,
+      "generated_detail_records": 2000
+    },
+    "phases": [
+      {
+        "phase": "cold",
+        "cache_before": {
+          "files": 0,
+          "logical_bytes": 0,
+          "allocated_bytes": 0
+        },
+        "cache_after": {
+          "files": 1005,
+          "logical_bytes": 3351715,
+          "allocated_bytes": 6008832
+        },
+        "index_seconds": 1.19101,
+        "index_cpu_seconds": 1.094806,
+        "index_files_per_second": 839.624,
+        "process_peak_rss_bytes": 45105152,
+        "source_inventory_sha256": "51ab7f7969f2ae86db250500c94ebaa814a87fe7d19a7ebd922ac105c2a77e20",
+        "index_version": "v12",
+        "row_store_files": 4,
+        "extraction_errors": 0,
+        "raw_detail_records": 2000,
+        "indexed_detail_records": 2000,
+        "raw_decimal_sum": "20010.00",
+        "indexed_decimal_sum": "20010.00",
+        "expected_decimal_sum": "20010",
+        "distinct_source_hashes": 1000,
+        "catalog_verification_seconds": 0.287786,
+        "independent_accounting_seconds": 0.389678,
+        "passed": true
+      },
+      {
+        "phase": "warm",
+        "cache_before": {
+          "files": 1005,
+          "logical_bytes": 3351715,
+          "allocated_bytes": 6008832
+        },
+        "cache_after": {
+          "files": 1005,
+          "logical_bytes": 3351715,
+          "allocated_bytes": 6008832
+        },
+        "index_seconds": 0.351287,
+        "index_cpu_seconds": 0.351266,
+        "index_files_per_second": 2846.677,
+        "process_peak_rss_bytes": 46809088,
+        "source_inventory_sha256": "51ab7f7969f2ae86db250500c94ebaa814a87fe7d19a7ebd922ac105c2a77e20",
+        "index_version": "v12",
+        "row_store_files": 4,
+        "extraction_errors": 0,
+        "raw_detail_records": 2000,
+        "indexed_detail_records": 2000,
+        "raw_decimal_sum": "20010.00",
+        "indexed_decimal_sum": "20010.00",
+        "expected_decimal_sum": "20010",
+        "distinct_source_hashes": 1000,
+        "catalog_verification_seconds": 0.362982,
+        "independent_accounting_seconds": 0.487723,
+        "passed": true
+      }
+    ]
+  },
+  "comparisons": {
+    "cold_index_speedup": 32.52649935768802,
+    "warm_index_speedup": 29.33315778836108,
+    "allocated_cache_reduction_percent": 99.25153061224489,
+    "logical_cache_reduction_percent": 99.58112739318148
+  },
+  "boundaries": [
+    "Cold means empty application cache; host filesystem caches were not forcibly dropped.",
+    "Each file has two detail records and a distinct transaction identity and amount.",
+    "AI planning, large task graphs, report publication, Anna hardware, GPU performance and million-distinct-file execution were not measured."
+  ],
+  "passed": true
+}

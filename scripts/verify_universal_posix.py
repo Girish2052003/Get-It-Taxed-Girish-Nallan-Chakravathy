@@ -29,6 +29,7 @@ from posix_portable import no_links, safe_member, sha256_file
 from posix_runtime import native_host
 from getittaxed import __version__
 from getittaxed.__main__ import default_data_dir
+from getittaxed.architecture import matching_environment
 
 
 def builder():
@@ -82,7 +83,20 @@ def checked_assembly(receipt_path, installer, platform, version):
     matches = [item for item in receipt.get("artifacts", []) if item.get("name") == installer.name]
     if len(matches) != 1 or matches[0].get("bytes") != installer.stat().st_size or matches[0].get("sha256") != sha256_file(installer):
         raise ValueError("The installer bytes differ from the universal assembly receipt.")
+    if os_name == "linux":
+        linux_payload_requirements(receipt)
     return receipt
+
+
+def linux_payload_requirements(receipt):
+    requirements = receipt.get("payload_glibc_requirements")
+    if (not isinstance(requirements, dict) or set(requirements) != set(receipt.get("inputs", {}))
+            or not requirements):
+        raise ValueError("The Linux assembly receipt must contain measured GLIBC requirements for every included payload.")
+    # Validate the same bounded target/version grammar used during assembly.
+    # Missing receipt observations must never inherit selector defaults.
+    builder().linux_selection_code(requirements)
+    return requirements
 
 
 def expected_metadata(receipt):
@@ -160,7 +174,7 @@ def checked_bundle(root, receipt, *, tar=False):
     if tar:
         population.add("Install Get It Taxed.sh")
         entry = root / "Install Get It Taxed.sh"
-        if entry.read_text() != builder().linux_entry(portable=True) or stat.S_IMODE(entry.stat().st_mode) != 0o755:
+        if entry.read_text() != builder().linux_entry(portable=True, requirements=linux_payload_requirements(receipt)) or stat.S_IMODE(entry.stat().st_mode) != 0o755:
             raise ValueError("The combined tar's native selection entry was changed.")
     actual = set()
     for path in root.rglob("*"):
@@ -236,7 +250,7 @@ def verify(args):
                     seed_root = Path("/usr/lib/get-it-taxed")
                     inspected = checked_bundle(seed_root, receipt)
                     entry = Path("/usr/bin/get-it-taxed")
-                    if entry.read_text() != builder().linux_entry() or stat.S_IMODE(entry.stat().st_mode) != 0o755:
+                    if entry.read_text() != builder().linux_entry(requirements=linux_payload_requirements(receipt)) or stat.S_IMODE(entry.stat().st_mode) != 0o755:
                         raise ValueError("The installed Debian native-selection wrapper differs from this build.")
                 else:
                     seed_root = safe_tar_extract(installer, work / "tar", __version__)
@@ -280,11 +294,12 @@ def verify(args):
             if (desktop.get("native_window_opened") is not True or desktop.get("private_engine_handshake") is not True or
                     desktop.get("desktop_version") != __version__ or desktop.get("engine_hello", {}).get("version") != __version__ or
                     snapshot.get("native_arch") != arch or snapshot.get("process_arch") != arch or
-                    snapshot.get("payload_platform") != args.platform or snapshot.get("emulated") is not False):
+                    snapshot.get("payload_platform") != args.platform or
+                    "emulated" not in snapshot or snapshot["emulated"] is not (None if args.platform.startswith("linux-") else False)):
                 raise ValueError("The installed desktop did not demonstrate the actual native architecture and private engine handshake.")
             code = "import json;from getittaxed.architecture import architecture_info,installed_platform;x=architecture_info();x['payload_platform']=installed_platform();print(json.dumps(x))"
             engine = json.loads(run([installed / "app/engine/runtime/bin/python3.12", "-I", "-B", "-c", code], capture=True))
-            if any(engine.get(key) != args.platform for key in ("native_platform", "process_platform", "payload_platform")) or engine.get("emulated") is not False:
+            if engine.get("payload_platform") != args.platform or not matching_environment(engine, args.platform):
                 raise ValueError("The installed private engine is not native for the selected payload and operating system.")
             if installed.stat().st_uid != os.getuid():
                 raise ValueError("The ordinary user does not own the installed application.")

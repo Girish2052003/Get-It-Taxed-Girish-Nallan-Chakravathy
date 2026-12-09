@@ -154,12 +154,41 @@ passed its independent financial/publication checks.
 
 ## Historical import and portable backup
 
-Historical import accepts a master workbook, its SOURCE folder, one or more
-completed workbooks and an explicit company. It snapshots and hashes every source
-file recursively, as well as the template and reports. Candidate header mappings
-are extracted from the retained population and compared against its committed
-file hashes. Template/report comparison counts changed cells and extracts safe
-formula shapes; it does not infer a report's correctness from its appearance.
+Historical import requires one or more completed workbooks and an explicit
+company. The original historical master and SOURCE folder are independently
+optional; omitted, null or empty paths mean unavailable. A supplied but unreadable
+or invalid path fails rather than silently being discarded. Current audit inputs
+must never be substituted for missing historical files. Both desktops expose
+these optional inputs and permit a report-only import.
+
+Every supplied report, template and source file is snapshotted and hashed.
+When original SOURCE is supplied, all its files are retained recursively and
+the indexed population must match the committed hashes. Pending header mappings
+are proposed only when both the original master and SOURCE exist. A supplied
+master permits the existing template/report changed-cell comparison. Without
+it, the import extracts only observed formula grammar with fresh-input slots;
+it records no changed-cell count, template shape commitment or inferred source
+mapping. An absent SOURCE has no source hash or file/table count. None of these
+imports establishes financial-answer correctness or a same-period baseline.
+
+New imports carry bounded `historical_context` metadata with separate
+`template`/`source` values of `provided` or `not_provided`. These values must agree
+with the retained commitments and artifacts. They remain visible in approved
+planning hints, deidentified global methods and portable backups; approval never
+turns missing inputs into provided evidence. A workbook without usable formula
+or text-style candidates is still retained as an episode, without inventing a
+reusable method. Existing historical entries without this metadata remain valid.
+
+A current template may describe a calculation in text while leaving its cells
+without formulas. With current source tables and textual requirement evidence
+(including workbook instruction objects), approved historical formula patterns
+can be offered as `current_context_method_candidate` hints. Their
+`applicability:not_established` flag requires the planner and verifier to establish
+the method against the current requirements and records; retrieval does not
+manufacture a source mapping or approve an old answer. For equal relevance,
+corrective guidance retains priority and reusable method content ranks before
+style recency. A large set of later style approvals therefore cannot alone evict
+the corresponding method; remaining retrieval capacity still includes styles.
 
 The original files remain untouched. Symbolic links, junctions/reparse points,
 path traversal and nonregular inputs are rejected. A file that changes while
@@ -171,8 +200,12 @@ until that concurrent job commits a permanent reference or releases its pending
 reference. Existing referenced memory is retained.
 
 Observation format learning uses verified observation tasks or narrative cells
-whose text actually changed from the historical template. Unchanged instructions,
-short headings and numerical cells are not narrative examples. Extraction returns
+whose text actually changed from a supplied historical template. With no original
+master, it offers explicitly unclassified report-text style candidates: the app
+cannot establish whether a sentence was an instruction or an authored observation.
+The missing-template limitation travels with those hints. Unchanged instructions
+in a supplied master, short headings and numerical cells are not narrative
+examples. Extraction returns
 only finite categories; source prose, company names, amounts, thresholds and
 literal record references never appear in style hints. Formality/evidence features
 are observable language markers, not certification of a professional writing
@@ -246,7 +279,7 @@ Public RPC uses `store.dispatch(method, params)`:
 | `memory.configure` | `enabled?`, `auto_learn?` booleans |
 | `memory.list` | `layer?`, `state?`, `company?`, `offset?`, `limit?` (1–500 per page) |
 | `memory.get` | `id` |
-| `memory.import_history` | `template_path`, `source_path`, `report_paths`, `company`, `title?` |
+| `memory.import_history` | `report_paths`, `company`, `template_path?`, `source_path?`, `title?` |
 | `memory.approve` | `id`, `scope?` (`company` or `global`) |
 | `memory.add_mapping` | `company`, `mapping_kind` (`field`, `scope`, `alias`), `logical`, `physical`, `schema_headers?` |
 | `memory.invalidate` | `id`, `reason?` |

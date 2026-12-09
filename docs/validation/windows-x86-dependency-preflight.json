@@ -1,0 +1,748 @@
+{
+  "schema": 1,
+  "observed_date": "2026-12-09",
+  "target": "win-x86",
+  "host": "Linux x64; structural and dependency-resolution checks only",
+  "python_hash_source": "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-win32.zip.spdx.json",
+  "python_archive_matches_official_spdx_sha256": true,
+  "resolver_arguments": [
+    "--only-binary=:all:",
+    "--platform",
+    "win32",
+    "--implementation",
+    "cp",
+    "--python-version",
+    "3.12",
+    "--abi",
+    "cp312"
+  ],
+  "excluded_dependency": {
+    "name": "duckdb",
+    "version": "1.4.3",
+    "reason": "No official Windows x86 wheel; retained historical indexes require a separately available legacy reader. New source indexing uses SQLite."
+  },
+  "archives": [
+    {
+      "archive": "python-3.12.10-embed-win32.zip",
+      "sha256": "084b9eb24cb848605c895d05b738fbc2572efc8b4c18c415a824065864a2b853",
+      "bytes": 9960069,
+      "native_files": [
+        {
+          "path": "python.exe",
+          "sha256": "afadcb9072665e6d780df6d8ea146e129ac785ea6429ad1dfdae2f330d69c72e",
+          "pe_machine": "0x014c",
+          "imports": [
+            "api-ms-win-crt-heap-l1-1-0.dll",
+            "api-ms-win-crt-locale-l1-1-0.dll",
+            "api-ms-win-crt-math-l1-1-0.dll",
+            "api-ms-win-crt-runtime-l1-1-0.dll",
+            "api-ms-win-crt-stdio-l1-1-0.dll",
+            "kernel32.dll",
+            "python312.dll",
+            "vcruntime140.dll"
+          ]
+        },
+        {
+          "path": "pythonw.exe",
+          "sha256": "91c221e54362c846bbef1ae13de242d933de782d3ba5eb1ab773e6a5b0bc8502",
+          "pe_machine": "0x014c",
+          "imports": [
+            "api-ms-win-crt-heap-l1-1-0.dll",
+            "api-ms-win-crt-locale-l1-1-0.dll",
+            "api-ms-win-crt-math-l1-1-0.dll",
+            "api-ms-win-crt-runtime-l1-1-0.dll",
+            "api-ms-win-crt-stdio-l1-1-0.dll",
+            "kernel32.dll",
+            "python312.dll",
+            "vcruntime140.dll"
+          ]
+        },
+        {
+          "path": "python312.dll",
+          "sha256": "b01f825acede393d33cc857f15e658e927081f8d888b7d483f5461db21830942",
+          "pe_machine": "0x014c",
+          "imports": [
+            "advapi32.dll",
+            "api-ms-win-core-path-l1-1-0.dll",
+            "api-ms-win-crt-conio-l1-1-0.dll",
+            "api-ms-win-crt-convert-l1-1-0.dll",
+            "api-ms-win-crt-environment-l1-1-0.dll",
+            "api-ms-win-crt-filesystem-l1-1-0.dll",
+            "api-ms-win-crt-heap-l1-1-0.dll",
+            "api-ms-win-crt-locale-l1-1-0.dll",
+            "api-ms-win-crt-math-l1-1-0.dll",
+            "api-ms-win-crt-process-l1-1-0.dll",
+            "api-ms-win-crt-runtime-l1-1-0.dll",
+            "api-ms-win-crt-stdio-l1-1-0.dll",
+            "api-ms-win-crt-string-l1-1-0.dll",
+            "api-ms-win-crt-time-l1-1-0.dll",
+            "bcrypt.dll",
+            "kernel32.dll",
+            "vcruntime140.dll",
+            "version.dll",
+            "ws2_32.dll"
+          ]
+        },
+        {
+          "path": "python3.dll",
+          "sha256": "c36c64b7981595114e81c64e150ffd96670d0fa046cba8d523e7c3c2dc73bea1",
+          "pe_machine": "0x014c",
+          "imports": []
+        },
+        {
+          "path": "vcruntime140.dll",
+          "sha256": "bf33857f46e56ea7930c1eea25c5f7175a6aaa3df36bf8301a785e6ca726a0b9",
+          "pe_machine": "0x014c",
+          "imports": [
+            "api-ms-win-crt-convert-l1-1-0.dll",
+            "api-ms-win-crt-heap-l1-1-0.dll",
+            "api-ms-win-crt-runtime-l1-1-0.dll",
+            "api-ms-win-crt-stdio-l1-1-0.dll",
+            "api-ms-win-crt-string-l1-1-0.dll",
+            "kernel32.dll"
+          ]
+        },
+        {
+          "path": "pyexpat.pyd",
+          "sha256": "49000c7caaf7bed8ae6d8b4e78d0f21bfea4e8b5b37c4d82cd81f14365bb726e",
+          "pe_machine": "0x014c",
+          "imports": [
+            "api-ms-win-crt-convert-l1-1-0.dll",
+            "api-ms-win-crt-environment-l1-1-0.dll",
+            "api-ms-win-crt-heap-l1-1-0.dll",
+            "api-ms-win-crt-runtime-l1-1-0.dll",
+            "api-ms-win-crt-stdio-l1-1-0.dll",
+            "api-ms-win-crt-utility-l1-1-0.dll",
+            "kernel32.dll",
+            "python312.dll",
+            "vcruntime140.dll"
+          ]
+        },
+        {
+          "path": "select.pyd",
+          "sha256": "bfe252c338b9cac6731d7c3acf3ee39acf296cb36696e3c0c3d0a31b729dda7d",
+          "pe_machine": "0x014c",
+          "imports": [
+            "api-ms-win-crt-runtime-l1-1-0.dll",
+            "kernel32.dll",
+            "python312.dll",
+            "vcruntime140.dll",
+            "ws2_32.dll"
+          ]
+        },
+        {
+          "path": "unicodedata.pyd",
+          "sha256": "b2381a0c2710828c799865175c10ac9b989200b1df505362c3549e3b2f0f3425",
+          "pe_machine": "0x014c",
+          "imports": [
+            "api-ms-win-crt-runtime-l1-1-0.dll",
+            "api-ms-win-crt-stdio-l1-1-0.dll",
+            "api-ms-win-crt-string-l1-1-0.dll",
+            "kernel32.dll",
+            "python312.dll",
+            "vcruntime140.dll"
+          ]
+        },
+        {
+          "path": "winsound.pyd",
+          "sha256": "559719bbffdf7e8d35744338d1c05582a56925e3d854fad481c5e61906fc9791",
+          "pe_machine": "0x014c",
+          "imports": [
+            "api-ms-win-crt-runtime-l1-1-0.dll",
+            "kernel32.dll",
+            "python312.dll",
+            "user32.dll",
+            "vcruntime140.dll",
+            "winmm.dll"
+          ]
+        },
+        {
+          "path": "_asyncio.pyd",
+          "sha256": "ac237b231d4ef7faea43867c7cd55415349a22364cd4cd6302733953b69942de",
+          "pe_machine": "0x014c",
+          "imports": [
+            "api-ms-win-crt-runtime-l1-1-0.dll",
+            "kernel32.dll",
+            "python312.dll",
+            "vcruntime140.dll"
+          ]
+        },
+        {
+          "path": "_bz2.pyd",
+          "sha256": "1668ed01d5a98c78affae5ede595b6a8a88bcedc960b55ae0647b5019c01f644",
+          "pe_machine": "0x014c",
+          "imports": [
+            "api-ms-win-crt-heap-l1-1-0.dll",
+            "api-ms-win-crt-runtime-l1-1-0.dll",
+            "api-ms-win-crt-stdio-l1-1-0.dll",
+            "kernel32.dll",
+            "python312.dll",
+            "vcruntime140.dll"
+          ]
+        },
+        {
+          "path": "_ctypes.pyd",
+          "sha256": "bab71ca9e43ce40a1153c892505b5586d27fb242ff0ee53c86bc56bb987c8528",
+          "pe_machine": "0x014c",
+          "imports": [
+            "api-ms-win-crt-runtime-l1-1-0.dll",
+            "api-ms-win-crt-stdio-l1-1-0.dll",
+            "api-ms-win-crt-string-l1-1-0.dll",
+            "kernel32.dll",
+            "libffi-8.dll",
+            "ole32.dll",
+            "oleaut32.dll",
+            "python312.dll",
+            "vcruntime140.dll"
+          ]
+        },
+        {
+          "path": "_decimal.pyd",
+          "sha256": "4e2ef0a7d660451e16667dd9763e860b2ccf3e14027faf96a366560550784b36",
+          "pe_machine": "0x014c",
+          "imports": [
+            "api-ms-win-crt-convert-l1-1-0.dll",
+            "api-ms-win-crt-heap-l1-1-0.dll",
+            "api-ms-win-crt-locale-l1-1-0.dll",
+            "api-ms-win-crt-math-l1-1-0.dll",
+            "api-ms-win-crt-runtime-l1-1-0.dll",
+            "api-ms-win-crt-stdio-l1-1-0.dll",
+            "api-ms-win-crt-string-l1-1-0.dll",
+            "kernel32.dll",
+            "python312.dll",
+            "vcruntime140.dll"
+          ]
+        },
+        {
+          "path": "_elementtree.pyd",
+          "sha256": "27654fd23414e4b02ed2f704be6d766a620df0c46d24e1472d42d4a5a94ac18e",
+          "pe_machine": "0x014c",
+          "imports": [
+            "api-ms-win-crt-runtime-l1-1-0.dll",
+            "api-ms-win-crt-string-l1-1-0.dll",
+            "kernel32.dll",
+            "python312.dll",
+            "vcruntime140.dll"
+          ]
+        },
+        {
+          "path": "_hashlib.pyd",
+          "sha256": "4eb5aeb29773bd64a26d67a70b786f849de4c2f3c6c9f203293275d12718a295",
+          "pe_machine": "0x014c",
+          "imports": [
+            "api-ms-win-crt-runtime-l1-1-0.dll",
+            "api-ms-win-crt-string-l1-1-0.dll",
+            "kernel32.dll",
+            "libcrypto-3.dll",
+            "python312.dll",
+            "vcruntime140.dll"
+          ]
+        },
+        {
+          "path": "_lzma.pyd",
+          "sha256": "c7adc87bea40c23fe6fbc16a897e988399a4cc393a6b2576780132d2849a05b0",
+          "pe_machine": "0x014c",
+          "imports": [
+            "api-ms-win-crt-heap-l1-1-0.dll",
+            "api-ms-win-crt-runtime-l1-1-0.dll",
+            "kernel32.dll",
+            "python312.dll",
+            "vcruntime140.dll"
+          ]
+        },
+        {
+          "path": "_msi.pyd",
+          "sha256": "19c7c5431ae75c1f4cf1c160f849ddfd7d9f635334bc47d724f3c22e056b4c12",
+          "pe_machine": "0x014c",
+          "imports": [
+            "api-ms-win-crt-filesystem-l1-1-0.dll",
+            "api-ms-win-crt-heap-l1-1-0.dll",
+            "api-ms-win-crt-runtime-l1-1-0.dll",
+            "api-ms-win-crt-stdio-l1-1-0.dll",
+            "api-ms-win-crt-string-l1-1-0.dll",
+            "cabinet.dll",
+            "kernel32.dll",
+            "msi.dll",
+            "python312.dll",
+            "rpcrt4.dll",
+            "vcruntime140.dll"
+          ]
+        },
+        {
+          "path": "_multiprocessing.pyd",
+          "sha256": "acf980c886a219fe80be64474dbc2128da9aee3deba9750bfa88d18c68a99ef4",
+          "pe_machine": "0x014c",
+          "imports": [
+            "api-ms-win-crt-runtime-l1-1-0.dll",
+            "kernel32.dll",
+            "python312.dll",
+            "vcruntime140.dll",
+            "ws2_32.dll"
+          ]
+        },
+        {
+          "path": "_overlapped.pyd",
+          "sha256": "ded79a43bdb5358c3a642180854bbd22156a0b906c20cadaa78115d97654620f",
+          "pe_machine": "0x014c",
+          "imports": [
+            "api-ms-win-crt-runtime-l1-1-0.dll",
+            "api-ms-win-crt-string-l1-1-0.dll",
+            "kernel32.dll",
+            "python312.dll",
+            "vcruntime140.dll",
+            "ws2_32.dll"
+          ]
+        },
+        {
+          "path": "_queue.pyd",
+          "sha256": "10ee690b31e30a7753669159df109d52e3150ea65d06b68e14adbfb185cb97ca",
+          "pe_machine": "0x014c",
+          "imports": [
+            "api-ms-win-crt-runtime-l1-1-0.dll",
+            "kernel32.dll",
+            "python312.dll",
+            "vcruntime140.dll"
+          ]
+        },
+        {
+          "path": "_socket.pyd",
+          "sha256": "c2e92ea277a10e189a3efe90a805b4300b3e0b7a4fc1cde30c552f8b4254baa9",
+          "pe_machine": "0x014c",
+          "imports": [
+            "api-ms-win-crt-runtime-l1-1-0.dll",
+            "api-ms-win-crt-stdio-l1-1-0.dll",
+            "iphlpapi.dll",
+            "kernel32.dll",
+            "python312.dll",
+            "rpcrt4.dll",
+            "vcruntime140.dll",
+            "ws2_32.dll"
+          ]
+        },
+        {
+          "path": "_sqlite3.pyd",
+          "sha256": "50e8c193933628151c86fee7c73081503c92433a619c75467deba8d92cf8425f",
+          "pe_machine": "0x014c",
+          "imports": [
+            "api-ms-win-crt-runtime-l1-1-0.dll",
+            "api-ms-win-crt-string-l1-1-0.dll",
+            "kernel32.dll",
+            "python312.dll",
+            "sqlite3.dll",
+            "vcruntime140.dll"
+          ]
+        },
+        {
+          "path": "_ssl.pyd",
+          "sha256": "0b00b216369e380855e69c9c3c74cd932071480e4c2954ba4420ca71aafc29ca",
+          "pe_machine": "0x014c",
+          "imports": [
+            "api-ms-win-crt-runtime-l1-1-0.dll",
+            "api-ms-win-crt-stdio-l1-1-0.dll",
+            "crypt32.dll",
+            "kernel32.dll",
+            "libcrypto-3.dll",
+            "libssl-3.dll",
+            "python312.dll",
+            "vcruntime140.dll",
+            "ws2_32.dll"
+          ]
+        },
+        {
+          "path": "_uuid.pyd",
+          "sha256": "9ae94273540ea7ccf0569366d0653e25af33b391742188f1dcdfc55a9a73fce4",
+          "pe_machine": "0x014c",
+          "imports": [
+            "api-ms-win-crt-runtime-l1-1-0.dll",
+            "kernel32.dll",
+            "python312.dll",
+            "rpcrt4.dll",
+            "vcruntime140.dll"
+          ]
+        },
+        {
+          "path": "_wmi.pyd",
+          "sha256": "0ec09519a9e31dc8e3087bfa9f400f20296971730558a5822dbe31cfd0bd1a60",
+          "pe_machine": "0x014c",
+          "imports": [
+            "api-ms-win-crt-heap-l1-1-0.dll",
+            "api-ms-win-crt-runtime-l1-1-0.dll",
+            "api-ms-win-crt-string-l1-1-0.dll",
+            "kernel32.dll",
+            "ole32.dll",
+            "oleaut32.dll",
+            "propsys.dll",
+            "python312.dll",
+            "vcruntime140.dll"
+          ]
+        },
+        {
+          "path": "_zoneinfo.pyd",
+          "sha256": "2d2728e180cfacd7d0f9897ba7096740856938e43258caa683032809b92da3b0",
+          "pe_machine": "0x014c",
+          "imports": [
+            "api-ms-win-crt-runtime-l1-1-0.dll",
+            "api-ms-win-crt-string-l1-1-0.dll",
+            "kernel32.dll",
+            "python312.dll",
+            "vcruntime140.dll"
+          ]
+        },
+        {
+          "path": "libcrypto-3.dll",
+          "sha256": "d86d229f944d8a12a19405b95e99a6c5a3fd5ed245ff62470ed91fa613b48add",
+          "pe_machine": "0x014c",
+          "imports": [
+            "advapi32.dll",
+            "api-ms-win-crt-convert-l1-1-0.dll",
+            "api-ms-win-crt-environment-l1-1-0.dll",
+            "api-ms-win-crt-filesystem-l1-1-0.dll",
+            "api-ms-win-crt-heap-l1-1-0.dll",
+            "api-ms-win-crt-math-l1-1-0.dll",
+            "api-ms-win-crt-runtime-l1-1-0.dll",
+            "api-ms-win-crt-stdio-l1-1-0.dll",
+            "api-ms-win-crt-string-l1-1-0.dll",
+            "api-ms-win-crt-time-l1-1-0.dll",
+            "api-ms-win-crt-utility-l1-1-0.dll",
+            "bcrypt.dll",
+            "kernel32.dll",
+            "user32.dll",
+            "vcruntime140.dll",
+            "ws2_32.dll"
+          ]
+        },
+        {
+          "path": "libffi-8.dll",
+          "sha256": "b982741576a050860c3f3608c7b269dbd35ab296429192b8afa53f1f190069c0",
+          "pe_machine": "0x014c",
+          "imports": [
+            "api-ms-win-crt-runtime-l1-1-0.dll",
+            "kernel32.dll",
+            "vcruntime140.dll"
+          ]
+        },
+        {
+          "path": "libssl-3.dll",
+          "sha256": "c1e7bbda0534fb7f15e1fc98a787999d3883fb16e428d264637888cf364f2d31",
+          "pe_machine": "0x014c",
+          "imports": [
+            "api-ms-win-crt-convert-l1-1-0.dll",
+            "api-ms-win-crt-filesystem-l1-1-0.dll",
+            "api-ms-win-crt-runtime-l1-1-0.dll",
+            "api-ms-win-crt-stdio-l1-1-0.dll",
+            "api-ms-win-crt-string-l1-1-0.dll",
+            "api-ms-win-crt-time-l1-1-0.dll",
+            "api-ms-win-crt-utility-l1-1-0.dll",
+            "kernel32.dll",
+            "libcrypto-3.dll",
+            "vcruntime140.dll"
+          ]
+        },
+        {
+          "path": "sqlite3.dll",
+          "sha256": "a02a999133b61d53d6ffe635340765ebc400995259ba5f7217690ca4c32bbf63",
+          "pe_machine": "0x014c",
+          "imports": [
+            "api-ms-win-crt-heap-l1-1-0.dll",
+            "api-ms-win-crt-math-l1-1-0.dll",
+            "api-ms-win-crt-runtime-l1-1-0.dll",
+            "api-ms-win-crt-string-l1-1-0.dll",
+            "api-ms-win-crt-time-l1-1-0.dll",
+            "api-ms-win-crt-utility-l1-1-0.dll",
+            "kernel32.dll",
+            "vcruntime140.dll"
+          ]
+        }
+      ]
+    },
+    {
+      "archive": "anyio-4.16.0-py3-none-any.whl",
+      "sha256": "c66ae634e0b8228396b801741beb3294326d4b6102f7bba4041c0dfb58c29026",
+      "bytes": 134521,
+      "native_files": []
+    },
+    {
+      "archive": "certifi-2026.11.20-py3-none-any.whl",
+      "sha256": "7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f",
+      "bytes": 127913,
+      "native_files": []
+    },
+    {
+      "archive": "cffi-2.1.1-cp312-cp312-win32.whl",
+      "sha256": "046bfc24911b37851ee1b51aab8bffe713d89c68c6a057b09484ce9fd5f69b4e",
+      "bytes": 175292,
+      "native_files": [
+        {
+          "path": "_cffi_backend.cp312-win32.pyd",
+          "sha256": "494f3fa2f862a53ae5df8182a731de87811d5e81309fe99b2facc66cd69d2655",
+          "pe_machine": "0x014c",
+          "imports": [
+            "api-ms-win-crt-convert-l1-1-0.dll",
+            "api-ms-win-crt-heap-l1-1-0.dll",
+            "api-ms-win-crt-math-l1-1-0.dll",
+            "api-ms-win-crt-runtime-l1-1-0.dll",
+            "api-ms-win-crt-stdio-l1-1-0.dll",
+            "api-ms-win-crt-string-l1-1-0.dll",
+            "kernel32.dll",
+            "python312.dll",
+            "user32.dll",
+            "vcruntime140.dll"
+          ]
+        }
+      ]
+    },
+    {
+      "archive": "cryptography-46.0.3-cp311-abi3-win32.whl",
+      "sha256": "f260d0d41e9b4da1ed1e0f1ce571f97fe370b152ab18778e9e8f67d6af432018",
+      "bytes": 3055988,
+      "native_files": [
+        {
+          "path": "cryptography/hazmat/bindings/_rust.pyd",
+          "sha256": "b141279a2cd7d418110f2b8f5d1defbbd71ed83e71f27dc3408de3370c60e81d",
+          "pe_machine": "0x014c",
+          "imports": [
+            "advapi32.dll",
+            "api-ms-win-core-synch-l1-2-0.dll",
+            "api-ms-win-crt-convert-l1-1-0.dll",
+            "api-ms-win-crt-environment-l1-1-0.dll",
+            "api-ms-win-crt-filesystem-l1-1-0.dll",
+            "api-ms-win-crt-heap-l1-1-0.dll",
+            "api-ms-win-crt-runtime-l1-1-0.dll",
+            "api-ms-win-crt-stdio-l1-1-0.dll",
+            "api-ms-win-crt-string-l1-1-0.dll",
+            "api-ms-win-crt-time-l1-1-0.dll",
+            "api-ms-win-crt-utility-l1-1-0.dll",
+            "bcryptprimitives.dll",
+            "crypt32.dll",
+            "kernel32.dll",
+            "ntdll.dll",
+            "python3.dll",
+            "user32.dll",
+            "vcruntime140.dll",
+            "ws2_32.dll"
+          ]
+        }
+      ]
+    },
+    {
+      "archive": "et_xmlfile-2.0.0-py3-none-any.whl",
+      "sha256": "7a91720bc756843502c3b7504c77b8fe44217c85c537d85037f0f536151b2caa",
+      "bytes": 18059,
+      "native_files": []
+    },
+    {
+      "archive": "h11-0.16.0-py3-none-any.whl",
+      "sha256": "63cf8bbe7522de3bf65932fda1d9c2772064ffb3dae62d55932da54b31cb6c86",
+      "bytes": 37515,
+      "native_files": []
+    },
+    {
+      "archive": "httpcore-1.0.9-py3-none-any.whl",
+      "sha256": "2d400746a40668fc9dec9810239072b40b4484b640a8c38fd654a024c7a1bf55",
+      "bytes": 78784,
+      "native_files": []
+    },
+    {
+      "archive": "httpx-0.28.1-py3-none-any.whl",
+      "sha256": "d909fcccc110f8c7faf814ca82a9a4d816bc5a6dbfea25d6591d6985b8ba59ad",
+      "bytes": 73517,
+      "native_files": []
+    },
+    {
+      "archive": "idna-3.21-py3-none-any.whl",
+      "sha256": "387ab0bbea1ee7a196ea5b24eb007bad0242cc3127fe96713939942bc9e720d7",
+      "bytes": 69750,
+      "native_files": []
+    },
+    {
+      "archive": "jeepney-0.9.0-py3-none-any.whl",
+      "sha256": "97e5714520c16fc0a45695e5365a2e11b81ea79bba796e26f9f1d178cb182683",
+      "bytes": 49010,
+      "native_files": []
+    },
+    {
+      "archive": "lxml-6.0.2-cp312-cp312-win32.whl",
+      "sha256": "3ae2ce7d6fedfb3414a2b6c5e20b249c4c607f72cb8d2bb7cc9c6ec7c6f4e849",
+      "bytes": 3611456,
+      "native_files": [
+        {
+          "path": "lxml/_elementpath.cp312-win32.pyd",
+          "sha256": "fe57b64806408cdb410682ab7a1d944b8ebba04b891702fa70f7ad748b6fa4d3",
+          "pe_machine": "0x014c",
+          "imports": [
+            "api-ms-win-crt-runtime-l1-1-0.dll",
+            "kernel32.dll",
+            "python312.dll",
+            "vcruntime140.dll"
+          ]
+        },
+        {
+          "path": "lxml/builder.cp312-win32.pyd",
+          "sha256": "b50d857e1a4da8f509b24b42263fdaea70a52a0295fd32d065c1caa3932531bb",
+          "pe_machine": "0x014c",
+          "imports": [
+            "api-ms-win-crt-runtime-l1-1-0.dll",
+            "kernel32.dll",
+            "python312.dll",
+            "vcruntime140.dll"
+          ]
+        },
+        {
+          "path": "lxml/etree.cp312-win32.pyd",
+          "sha256": "e9638c719c59003917110fdbf42f8f9d6c0301a65949e1120c27a567001e208e",
+          "pe_machine": "0x014c",
+          "imports": [
+            "advapi32.dll",
+            "api-ms-win-crt-convert-l1-1-0.dll",
+            "api-ms-win-crt-environment-l1-1-0.dll",
+            "api-ms-win-crt-filesystem-l1-1-0.dll",
+            "api-ms-win-crt-heap-l1-1-0.dll",
+            "api-ms-win-crt-locale-l1-1-0.dll",
+            "api-ms-win-crt-math-l1-1-0.dll",
+            "api-ms-win-crt-runtime-l1-1-0.dll",
+            "api-ms-win-crt-stdio-l1-1-0.dll",
+            "api-ms-win-crt-string-l1-1-0.dll",
+            "api-ms-win-crt-time-l1-1-0.dll",
+            "api-ms-win-crt-utility-l1-1-0.dll",
+            "kernel32.dll",
+            "python312.dll",
+            "vcruntime140.dll",
+            "ws2_32.dll"
+          ]
+        },
+        {
+          "path": "lxml/objectify.cp312-win32.pyd",
+          "sha256": "3880ad0439508813dbe37cbaddddbf85ec3737863ebc28e10a213cd12d4ebb16",
+          "pe_machine": "0x014c",
+          "imports": [
+            "api-ms-win-crt-convert-l1-1-0.dll",
+            "api-ms-win-crt-environment-l1-1-0.dll",
+            "api-ms-win-crt-filesystem-l1-1-0.dll",
+            "api-ms-win-crt-heap-l1-1-0.dll",
+            "api-ms-win-crt-locale-l1-1-0.dll",
+            "api-ms-win-crt-runtime-l1-1-0.dll",
+            "api-ms-win-crt-stdio-l1-1-0.dll",
+            "api-ms-win-crt-string-l1-1-0.dll",
+            "api-ms-win-crt-time-l1-1-0.dll",
+            "api-ms-win-crt-utility-l1-1-0.dll",
+            "kernel32.dll",
+            "python312.dll",
+            "vcruntime140.dll",
+            "ws2_32.dll"
+          ]
+        },
+        {
+          "path": "lxml/sax.cp312-win32.pyd",
+          "sha256": "e471200f679c2e9b9d7b3685d5397279574ce2f00061a17f1bf8b6e6dfa04d5e",
+          "pe_machine": "0x014c",
+          "imports": [
+            "api-ms-win-crt-runtime-l1-1-0.dll",
+            "kernel32.dll",
+            "python312.dll",
+            "vcruntime140.dll"
+          ]
+        },
+        {
+          "path": "lxml/html/_difflib.cp312-win32.pyd",
+          "sha256": "e859ba79c980dda1de5c5cb2c5ed45fba803f202c118a330aa4527282e4320d6",
+          "pe_machine": "0x014c",
+          "imports": [
+            "api-ms-win-crt-runtime-l1-1-0.dll",
+            "kernel32.dll",
+            "python312.dll",
+            "vcruntime140.dll"
+          ]
+        },
+        {
+          "path": "lxml/html/diff.cp312-win32.pyd",
+          "sha256": "28668f44c95e9dd0c9cd0d110e8597f5169d92f01b98e5ec0f236749ea7dd53a",
+          "pe_machine": "0x014c",
+          "imports": [
+            "api-ms-win-crt-runtime-l1-1-0.dll",
+            "kernel32.dll",
+            "python312.dll",
+            "vcruntime140.dll"
+          ]
+        }
+      ]
+    },
+    {
+      "archive": "openpyxl-3.1.5-py2.py3-none-any.whl",
+      "sha256": "5282c12b107bffeef825f4617dc029afaf41d0ea60823bbb665ef3079dc79de2",
+      "bytes": 250910,
+      "native_files": []
+    },
+    {
+      "archive": "pycparser-3.12-py3-none-any.whl",
+      "sha256": "a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e",
+      "bytes": 62600,
+      "native_files": []
+    },
+    {
+      "archive": "pypdf-6.1.1-py3-none-any.whl",
+      "sha256": "7781f99493208a37a7d4275601d883e19af24e62a525c25844d22157c2e4cde7",
+      "bytes": 323455,
+      "native_files": []
+    },
+    {
+      "archive": "secretstorage-3.5.0-py3-none-any.whl",
+      "sha256": "0ce65888c0725fcb2c5bc0fdb8e5438eece02c523557ea40ce0703c266248137",
+      "bytes": 15554,
+      "native_files": []
+    },
+    {
+      "archive": "typing_extensions-4.16.0-py3-none-any.whl",
+      "sha256": "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8",
+      "bytes": 45571,
+      "native_files": []
+    },
+    {
+      "archive": "xlrd-2.0.2-py2.py3-none-any.whl",
+      "sha256": "ea762c3d29f4cca48d82df517b6d89fbce4db3107f9d78713e48cd321d5c9aa9",
+      "bytes": 96555,
+      "native_files": []
+    },
+    {
+      "archive": "zstandard-0.26.0-cp312-cp312-win32.whl",
+      "sha256": "e3b8c6961ed400d3c3788f9c43dd2b5d413ee1c71756801a2ba2a27b11ff5e3c",
+      "bytes": 448681,
+      "native_files": [
+        {
+          "path": "zstandard/_cffi.cp312-win32.pyd",
+          "sha256": "f2e413f7b8d26cb3218466ced9e98d5b3880bf742672943e94c5b74aaf1bbb50",
+          "pe_machine": "0x014c",
+          "imports": [
+            "api-ms-win-crt-heap-l1-1-0.dll",
+            "api-ms-win-crt-runtime-l1-1-0.dll",
+            "api-ms-win-crt-stdio-l1-1-0.dll",
+            "api-ms-win-crt-time-l1-1-0.dll",
+            "api-ms-win-crt-utility-l1-1-0.dll",
+            "kernel32.dll",
+            "python3.dll",
+            "vcruntime140.dll"
+          ]
+        },
+        {
+          "path": "zstandard/backend_c.cp312-win32.pyd",
+          "sha256": "f1d47b68c2c349dff1c734462a258bb56a2e9c26a71514da1eba073bef1448f4",
+          "pe_machine": "0x014c",
+          "imports": [
+            "api-ms-win-crt-heap-l1-1-0.dll",
+            "api-ms-win-crt-runtime-l1-1-0.dll",
+            "api-ms-win-crt-stdio-l1-1-0.dll",
+            "api-ms-win-crt-time-l1-1-0.dll",
+            "kernel32.dll",
+            "python312.dll",
+            "vcruntime140.dll"
+          ]
+        }
+      ]
+    }
+  ],
+  "native_files_inspected": 41,
+  "binary_only_resolution_passed": true,
+  "all_native_pe_machines_x86": true,
+  "native_execution_tested": false,
+  "installation_tested": false,
+  "note": "Cross-platform pip marker evaluation also fetched Linux-only pure Python packages from the Linux verification host; native Windows packaging evaluates those markers on Windows."
+}

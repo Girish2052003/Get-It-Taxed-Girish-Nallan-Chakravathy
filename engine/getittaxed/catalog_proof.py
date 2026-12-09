@@ -1,13 +1,13 @@
 """Reconcile catalog membership and descriptors against retained indexed sources."""
 
 import hashlib
-import json
-
-import duckdb
+from collections import OrderedDict
+from pathlib import Path
 
 from .contracts import canonical
 from .relation_schema import demand
 from .sources import encoded, verify_inventory_integrity
+from .source_store import BACKEND, member_key, read_catalog
 
 
 def catalog_commitment(inv):
@@ -41,7 +41,7 @@ def verify_catalog(inventory):
             "Catalog table identity differs from source path, hash or ordinal",
         )
         by_file[path][ordinal] = table
-    scanned = {}
+    scanned = OrderedDict()
     for path, members in by_file.items():
         if not members:
             demand(
@@ -53,15 +53,31 @@ def verify_catalog(inventory):
         databases = {t["data_path"] for t in members.values()}
         demand(len(databases) == 1, "input_integrity", "File members refer to different index databases")
         database = databases.pop()
-        if database not in scanned:
-            with duckdb.connect(database, read_only=True, config={"threads": 1}) as db:
-                records = db.execute("SELECT table_no,details FROM catalog").fetchall()
-            catalog = {ordinal: json.loads(detail) for ordinal, detail in records}
+        exemplar = next(iter(members.values()))
+        if exemplar.get("index_backend") == BACKEND:
+            expected_member = member_key(sources[path]["sha256"], Path(path).suffix.lower(), inventory["index_version"])
+            demand(all(table.get("index_member") == expected_member
+                       and table.get("index_backend") == BACKEND
+                       and table.get("index_version") == inventory["index_version"] for table in members.values()),
+                   "input_integrity", "Source table namespace differs from its captured source and extraction version")
+        else:
+            demand(all(table.get("index_backend") == exemplar.get("index_backend")
+                       and table.get("index_member") == exemplar.get("index_member")
+                       and table.get("index_version") == exemplar.get("index_version") for table in members.values()),
+                   "input_integrity", "Source table row-store declarations conflict")
+        identity = (database, exemplar.get("index_backend"), exemplar.get("index_member"))
+        if identity not in scanned:
+            records = read_catalog(exemplar)
+            catalog = dict(records)
             demand(
                 len(records) == len(catalog), "input_integrity", "Index repeats a physical catalog ordinal"
             )
-            scanned[database] = catalog
-        catalog = scanned[database]
+            scanned[identity] = catalog
+            if len(scanned) > 256:
+                scanned.popitem(last=False)
+        else:
+            scanned.move_to_end(identity)
+        catalog = scanned[identity]
         demand(
             members.keys() == catalog.keys(),
             "input_integrity",
@@ -71,6 +87,6 @@ def verify_catalog(inventory):
             demand(
                 all(table.get(k) == v for k, v in catalog[ordinal].items()),
                 "input_integrity",
-                "Catalog descriptor differs from the immutable source index",
+                "Catalog descriptor differs from the captured source index",
             )
     return catalog_commitment(inventory)

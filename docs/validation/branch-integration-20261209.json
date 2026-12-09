@@ -1,0 +1,164 @@
+{
+  "review_date": "2026-12-09",
+  "reviewed_head_count": 23,
+  "reviewed_heads": {
+    "benchmark/financial-workbooks/e21": {
+      "sha": "28c7a50b2e544f67f2f6c8f811f1b1609768e8f5",
+      "ancestor": true,
+      "decision": "Preserve the isolated million-workbook financial experiment and independently source-bound 10,000-workbook and live-model receipts.",
+      "reachable_via_merge_parent": "28c7a50b2e544f67f2f6c8f811f1b1609768e8f5"
+    },
+    "benchmark/unique-workbooks/e21": {
+      "sha": "3bfc08721d39aaff147ad05c6c11644425730910",
+      "ancestor": true,
+      "decision": "Preserve the independent unique-workbook benchmark and its workflow.",
+      "reachable_via_merge_parent": "9f22403a24eaef19732d7b879bbb85bee469a1cf"
+    },
+    "build/0.3.0-audit-memory": {
+      "sha": "f8ac00ac756cc4e4c60f136f9f0be70b7ee9fcc5",
+      "ancestor": true,
+      "decision": "Already reachable from the reviewed main.",
+      "reachable_via_merge_parent": "9f22403a24eaef19732d7b879bbb85bee469a1cf"
+    },
+    "build/0.3.0-crt-probe": {
+      "sha": "19b769535f417f8c76506126d74bcea081f31faa",
+      "ancestor": true,
+      "decision": "Already reachable from the reviewed main.",
+      "reachable_via_merge_parent": "9f22403a24eaef19732d7b879bbb85bee469a1cf"
+    },
+    "build/0.3.0-native-final": {
+      "sha": "b4e282298137be141a5130c913c9a1ac78fe325f",
+      "ancestor": true,
+      "decision": "Already reachable from the reviewed main.",
+      "reachable_via_merge_parent": "9f22403a24eaef19732d7b879bbb85bee469a1cf"
+    },
+    "build/0.3.0-platforms": {
+      "sha": "9fc54b1bc19078b41ac5dda0be93ad12531bfc46",
+      "ancestor": true,
+      "decision": "Already reachable from the reviewed main.",
+      "reachable_via_merge_parent": "9f22403a24eaef19732d7b879bbb85bee469a1cf"
+    },
+    "build/0.4.0-acceptance": {
+      "sha": "98b009724bbf742c0ed04c3cb88aee4d8068a962",
+      "ancestor": true,
+      "decision": "Preserve acceptance work through the combined financial history.",
+      "reachable_via_merge_parent": "9f22403a24eaef19732d7b879bbb85bee469a1cf"
+    },
+    "build/0.4.0-acceptance-combined": {
+      "sha": "0215a80fe3c4bb006981d62ebba9b50d231f87d2",
+      "ancestor": true,
+      "decision": "Preserve the combined acceptance history, shared with the financial branch.",
+      "reachable_via_merge_parent": "9f22403a24eaef19732d7b879bbb85bee469a1cf"
+    },
+    "build/first-deployment": {
+      "sha": "76096871104d9b10893df1ade761e2cf53d938bc",
+      "ancestor": true,
+      "decision": "Already reachable and retained by v0.1.0.",
+      "reachable_via_merge_parent": "9f22403a24eaef19732d7b879bbb85bee469a1cf"
+    },
+    "build/release-0.2.0": {
+      "sha": "58d0068804fc4270e8b0472d641f9628a1a756da",
+      "ancestor": true,
+      "decision": "Already reachable and retained by v0.2.0.",
+      "reachable_via_merge_parent": "9f22403a24eaef19732d7b879bbb85bee469a1cf"
+    },
+    "build/verified-platform-e21": {
+      "sha": "edd15e544dc86d84648f381cd21a8d730958d381",
+      "ancestor": true,
+      "decision": "Integrate runtime library observations and credential fixture coverage.",
+      "reachable_via_merge_parent": "9f22403a24eaef19732d7b879bbb85bee469a1cf"
+    },
+    "build/windows-linux-completion-20261209": {
+      "sha": "412ada041a60b096a8873f84027edc75899b01da",
+      "ancestor": true,
+      "decision": "Integrate Windows/Linux compatibility and installer work, checkpoint retry, and benchmark cleanup.",
+      "reachable_via_merge_parent": "9f22403a24eaef19732d7b879bbb85bee469a1cf"
+    },
+    "build/windows-linux/verified-completion-e21": {
+      "sha": "176ba0c5f7d61398ee8b6a9b29144621c8fdac60",
+      "ancestor": true,
+      "decision": "Integrate capacity-aware repair accounting, source population and text fidelity, and the hosted financial-scale gate.",
+      "reachable_via_merge_parent": "9f22403a24eaef19732d7b879bbb85bee469a1cf"
+    },
+    "diagnostics/arm-migration": {
+      "sha": "300a92ae6b6d0c025b959177ec24559632ef8be0",
+      "ancestor": true,
+      "decision": "Preserve the historical ARM migration diagnostic workflow.",
+      "reachable_via_merge_parent": "9f22403a24eaef19732d7b879bbb85bee469a1cf"
+    },
+    "diagnostics/mac-readiness": {
+      "sha": "729ef6c171c4a71f76f10d6cb7797e6012be0b12",
+      "ancestor": true,
+      "decision": "Preserve the historical Mac diagnostic outside current release acceptance.",
+      "reachable_via_merge_parent": "9f22403a24eaef19732d7b879bbb85bee469a1cf"
+    },
+    "diagnostics/managed-model": {
+      "sha": "8a243cb800e61805e8b78481215578f8972f49f7",
+      "ancestor": true,
+      "decision": "Already reachable from the reviewed main.",
+      "reachable_via_merge_parent": "9f22403a24eaef19732d7b879bbb85bee469a1cf"
+    },
+    "main": {
+      "sha": "4d8576e4df0fb93e7187e63a845629614732171f",
+      "ancestor": true,
+      "decision": "Retain the primary branch and its published history.",
+      "reachable_via_merge_parent": "9f22403a24eaef19732d7b879bbb85bee469a1cf"
+    },
+    "review/0.4.0-combined-edge-cases": {
+      "sha": "8d57e3eac92a908003899bf6b7bab0c9ca2ca5c6",
+      "ancestor": true,
+      "decision": "Preserve PR #4 prefix-row and explicitly anchored century handling and tests.",
+      "pull_request": 4,
+      "reachable_via_merge_parent": "9f22403a24eaef19732d7b879bbb85bee469a1cf"
+    },
+    "work/0.4.0-financial-acceptance": {
+      "sha": "0215a80fe3c4bb006981d62ebba9b50d231f87d2",
+      "ancestor": true,
+      "decision": "Preserve the combined acceptance history and reviewed financial planning behavior.",
+      "reachable_via_merge_parent": "9f22403a24eaef19732d7b879bbb85bee469a1cf"
+    },
+    "work/0.4.0-mixed-heading-evidence": {
+      "sha": "fc9f24616366e289bfc67104328cca50d92e3570",
+      "ancestor": true,
+      "decision": "Preserve PR #2 evidence and tests with the broader combined heading implementation.",
+      "pull_request": 2,
+      "reachable_via_merge_parent": "9f22403a24eaef19732d7b879bbb85bee469a1cf"
+    },
+    "work/0.4.0-streamed-json-source": {
+      "sha": "252c0a74e3da934fc32d9787cf8c5b4e63c23020",
+      "ancestor": true,
+      "decision": "Preserve PR #1 streamed named JSON ingestion and tests.",
+      "pull_request": 1,
+      "reachable_via_merge_parent": "9f22403a24eaef19732d7b879bbb85bee469a1cf"
+    },
+    "work/0.4.0-xlsb-evidence": {
+      "sha": "6aa7880fa8ff700aab546fb81426c232eb1f6c48",
+      "ancestor": true,
+      "decision": "Preserve PR #3 source-only XLSB parsing, evidence, and interoperability tests.",
+      "pull_request": 3,
+      "reachable_via_merge_parent": "9f22403a24eaef19732d7b879bbb85bee469a1cf"
+    },
+    "work/corrective-0.2.0": {
+      "sha": "37e04df7b4905ddd3464195d29b59831420de3f5",
+      "ancestor": true,
+      "decision": "Already reachable from the reviewed main.",
+      "reachable_via_merge_parent": "9f22403a24eaef19732d7b879bbb85bee469a1cf"
+    }
+  },
+  "retained_release_tags": {
+    "v0.1.0": "76096871104d9b10893df1ade761e2cf53d938bc",
+    "v0.2.0": "58d0068804fc4270e8b0472d641f9628a1a756da",
+    "v0.3.0": "62339d7e1fdfb9e3ba3ed5a9cc03dd307a9451dc"
+  },
+  "deployment_evidence": {
+    "native_validation": "requires_exact_source_workflow_receipt",
+    "remote_branch_cleanup": "requires_exact_source_workflow_receipt",
+    "release_publication": "requires_separate_publication_receipt"
+  },
+  "integration_merge_parents": [
+    "9f22403a24eaef19732d7b879bbb85bee469a1cf",
+    "28c7a50b2e544f67f2f6c8f811f1b1609768e8f5"
+  ],
+  "integration_checkpoint_scope": "Local integration ancestry review; the publication commit must preserve the reviewed tree and every original remote head, and is independently identified by exact-source build and cleanup receipts.",
+  "integration_checkpoint": "1800e42b59407aacdc0007480d41c213c078ace0"
+}

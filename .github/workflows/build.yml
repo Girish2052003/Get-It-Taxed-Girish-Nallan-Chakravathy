@@ -1,10 +1,33 @@
+# Current release gates cover Windows and Linux; Apple diagnostics are optional.
 name: Test and build native deployments
 permissions:
   contents: read
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  AVALONIA_TELEMETRY_OPTOUT: '1'
 concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  targets:
+    name: Select current native evidence targets
+    runs-on: ubuntu-latest
+    outputs:
+      posix: ${{ steps.select.outputs.posix }}
+      universal_posix_build: ${{ steps.select.outputs.universal_posix_build }}
+      universal_posix_install: ${{ steps.select.outputs.universal_posix_install }}
+      publication_allowed: ${{ steps.select.outputs.publication_allowed }}
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Select complete current platform gates
+      id: select
+      env:
+        BUILD_EVENT: ${{ github.event_name }}
+        BUILD_SCOPE: ${{ inputs.platform_scope || 'windows-linux' }}
+      run: python scripts/select_build_targets.py --event "$BUILD_EVENT" --scope "$BUILD_SCOPE" --github-output "$GITHUB_OUTPUT"
   engine:
     runs-on: ubuntu-latest
     steps:
@@ -37,6 +60,48 @@ jobs:
         name: Desktop-form-validation
         path: artifacts/desktop-form-validation/headless-*
         if-no-files-found: warn
+  financial-scale:
+    name: Verify saved financial results across 10000 unique workbooks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - run: python -m pip install -r engine/requirements.txt
+    - name: Run the complete synthetic application and independent source/report checks
+      shell: bash
+      run: |
+        set -o pipefail
+        mkdir -p artifacts
+        python scripts/benchmark_financial_execution.py \
+          --workspace "$RUNNER_TEMP/getittaxed-financial-10000" \
+          --report artifacts/financial-execution-10000.json \
+          --files 10000 --rows-per-file 2 --pilot-files 100 \
+          --reserve-bytes 1073741824 --workers 2 \
+          --timeout-seconds 1800 --task-timeout-seconds 600 \
+          2>&1 | tee artifacts/financial-execution.log
+    - name: Require receipt for this test revision and complete workload
+      shell: bash
+      run: |
+        python - <<'PYCODE'
+        import json, os
+        from pathlib import Path
+        evidence = json.loads(Path('artifacts/financial-execution-10000.json').read_text())
+        assert evidence['passed'] is True
+        assert evidence['code_identity']['git_head'] == os.environ['GITHUB_SHA']
+        assert evidence['workload']['physical_xlsx_files'] == 10000
+        assert evidence['workload']['detail_records'] == 20000
+        assert evidence['verified_tasks'] == 3 and evidence['published_reports'] == 1
+        PYCODE
+    - name: Preserve complete or unsuccessful financial measurement
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: Financial-scale-validation
+        path: artifacts/
+        if-no-files-found: error
   windows:
     runs-on: ${{ matrix.runner }}
     steps:
@@ -53,7 +118,12 @@ jobs:
       run: ./packaging/check-crt.ps1 -Architecture ${{ matrix.architecture }} -EvidencePath artifacts/crt-preflight.json
     - name: Install build dependencies
       id: dependencies
-      run: python -m pip install -r engine/requirements.txt
+      shell: pwsh
+      run: |
+        python scripts/windows_runtime.py requirements --architecture '${{ matrix.architecture }}' --requirements engine/requirements.txt --output artifacts/windows-build-requirements.txt
+        if ($LASTEXITCODE -ne 0) { throw 'Windows dependency selection failed.' }
+        python -m pip install -r artifacts/windows-build-requirements.txt
+        if ($LASTEXITCODE -ne 0) { throw 'Windows build dependency installation failed.' }
     - name: Ensure installer compiler
       shell: pwsh
       run: |
@@ -63,16 +133,28 @@ jobs:
       shell: pwsh
       run: ./packaging/test-installer-compile.ps1
     - name: Run Windows engine tests
-      run: python -m unittest discover -s engine/tests -v
+      shell: pwsh
+      run: |
+        python -m unittest discover -s engine/tests -v 2>&1 | Tee-Object -FilePath artifacts/windows-engine-regression.log
+        if ($LASTEXITCODE -ne 0) { throw 'Windows engine regression failed; the complete diagnostic log is retained.' }
       env:
         PYTHONPATH: engine
-    - name: Install and exercise official native model runtime
+    - name: Preserve Windows regression diagnostics before installation
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: Windows-regression-log-${{ matrix.architecture }}
+        path: artifacts/windows-engine-regression.log
+        if-no-files-found: warn
+    - name: Exercise local runtime with measured controller and inference architectures
       if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
       env:
         GETITTAXED_TEST_GITHUB_TOKEN: ${{ github.token }}
       shell: pwsh
       run: |
-        python scripts/verify_managed_runtime.py --data-dir artifacts/managed-runtime-check --evidence artifacts/managed-runtime-validation.json
+        $options = @()
+        if ('${{ matrix.architecture }}' -eq 'x86') { $options += '--allow-wow64-controller' }
+        python scripts/verify_managed_runtime.py --data-dir artifacts/managed-runtime-check --evidence artifacts/managed-runtime-validation.json @options
         if ($LASTEXITCODE -ne 0) { throw 'Official native runtime lifecycle acceptance failed.' }
     - name: Preserve native model evidence before packaging
       if: always()
@@ -85,7 +167,10 @@ jobs:
       id: native-build
       if: ${{ !cancelled() && steps.dependencies.outcome == 'success' && steps.installer-choices.outcome == 'success' }}
       shell: pwsh
-      run: ./packaging/build.ps1 -Architecture ${{ matrix.architecture }}
+      run: |
+        $options = @{}
+        if ('${{ matrix.architecture }}' -eq 'x86') { $options.AllowCompatibilityHost = $true }
+        ./packaging/build.ps1 -Architecture ${{ matrix.architecture }} @options
     - name: Save tested deployment
       if: ${{ !cancelled() && steps.native-build.outcome == 'success' }}
       uses: actions/upload-artifact@v4
@@ -101,7 +186,7 @@ jobs:
       uses: actions/upload-artifact@v4
       with:
         name: Windows-validation-evidence-${{ matrix.architecture }}
-        path: |-
+        path: |
           artifacts/windows-demo/**/run-manifest.json
           artifacts/installed-demo/**/run-manifest.json
           artifacts/installed-demo/desktop-integration.json
@@ -114,15 +199,17 @@ jobs:
           artifacts/installed-native-architecture.json
           artifacts/runtime-preparation.json
           artifacts/python-dependency-install.json
+          artifacts/dependency-selection.json
           artifacts/managed-runtime-validation.json
           artifacts/crt-preflight.json
           artifacts/crt-bundle-validation.json
+          artifacts/desktop-coordination.json
           artifacts/portable-integrity.json
           artifacts/*-engine.json
           artifacts/*-launcher.json
           artifacts/*-update-recovery.log
         if-no-files-found: ignore
-    name: Windows (${{ matrix.architecture }})
+    name: Windows (${{ matrix.architecture }}; ${{ matrix.execution }})
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -130,28 +217,20 @@ jobs:
         include:
         - architecture: x64
           runner: windows-2022
+          execution: native
         - architecture: arm64
           runner: windows-11-arm
+          execution: native
+        - architecture: x86
+          runner: windows-2022
+          execution: WOW64 on x64
   posix:
     name: Native desktop (${{ matrix.platform }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 75
     strategy:
       fail-fast: false
-      matrix:
-        include:
-        - platform: linux-x64
-          runner: ubuntu-24.04
-          architecture: x64
-        - platform: linux-arm64
-          runner: ubuntu-24.04-arm
-          architecture: arm64
-        - platform: osx-x64
-          runner: macos-15-intel
-          architecture: x64
-        - platform: osx-arm64
-          runner: macos-15
-          architecture: arm64
+      matrix: ${{ fromJson(needs.targets.outputs.posix) }}
     steps:
     - uses: actions/checkout@v4
     - uses: actions/setup-python@v5
@@ -241,19 +320,45 @@ jobs:
           artifacts/installed-demo/desktop-health-failed.txt
           artifacts/installed-demo/**/run-manifest.json
         if-no-files-found: warn
+    needs:
+    - targets
+  cleanup:
+    needs: [targets, engine, financial-scale, windows, posix, universal-build, universal-install, universal-posix-build, universal-posix-install]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.targets.outputs.publication_allowed == 'true'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/delete-merged-branches.yml
+    with:
+      tested_main_sha: ${{ github.sha }}
   release:
     needs:
     - engine
+    - financial-scale
     - windows
     - posix
     - universal-install
     - universal-posix-install
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    - targets
+    - universal-build
+    - universal-posix-build
+    - cleanup
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.targets.outputs.publication_allowed == 'true' && needs.cleanup.outputs.verified_main_sha == github.sha
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
     - uses: actions/checkout@v4
+      with:
+        ref: ${{ github.sha }}
+    - uses: actions/download-artifact@v4
+      with:
+        name: branch-cleanup-${{ github.run_id }}-${{ github.run_attempt }}
+        path: release-files
+    - uses: actions/download-artifact@v4
+      with:
+        name: Financial-scale-validation
+        path: financial-scale-evidence
+    - run: cp financial-scale-evidence/financial-execution-10000.json release-files/financial-execution-10000.json
     - uses: actions/download-artifact@v4
       with:
         pattern: GetItTaxed-*
@@ -279,12 +384,12 @@ jobs:
         path: native-evidence
     - name: Retain native execution evidence
       run: |
-        for architecture in x64 arm64; do
+        for architecture in x64 arm64 x86; do
           for evidence in native-architecture installed-native-architecture update-validation managed-runtime-validation runtime-preparation crt-bundle-validation portable-integrity; do
             cp "native-evidence/Windows-validation-evidence-$architecture/$evidence.json" "release-files/$evidence-$architecture.json"
           done
         done
-        for platform in linux-x64 linux-arm64 osx-x64 osx-arm64; do
+        for platform in linux-x64 linux-arm64; do
           for evidence in native-credentials managed-runtime-validation runtime-preparation native-architecture installed-native-architecture portable-integrity installer-validation update-validation posix-build; do
             cp "native-evidence/POSIX-validation-evidence-$platform/$evidence.json" "release-files/$evidence-$platform.json"
           done
@@ -296,6 +401,7 @@ jobs:
         RELEASE_COMMIT: ${{ github.sha }}
         RELEASE_RUN_ID: ${{ github.run_id }}
       run: |
+        python scripts/delete_merged_branches.py --tested-main "$RELEASE_COMMIT" --require-only-main --receipt release-files/branch-publication-check.json
         version=$(PYTHONPATH=engine python -c 'from getittaxed import __version__; print(__version__)')
         tag="v$version"
         if gh release view "$tag" --json isDraft,targetCommitish > existing-release.json 2>/dev/null; then
@@ -312,7 +418,7 @@ jobs:
         print('Retaining the exact existing draft for this source commit; authenticated upgrade gates still control publication.')
         PY
           else
-            echo "Release $tag already exists; published binaries are immutable."
+            echo "Release $tag already exists; use a new version for different application bytes."
           fi
           exit 0
         fi
@@ -321,7 +427,6 @@ jobs:
         cd release-files
         cp "GetItTaxed-$version-Setup.exe" GetItTaxed-Setup.exe
         cp "GetItTaxed-$version-Linux-Universal.deb" GetItTaxed-Linux.deb
-        cp "GetItTaxed-$version-macOS-Universal.pkg" GetItTaxed-macOS.pkg
         python - <<'PY'
         import hashlib
         from pathlib import Path
@@ -331,12 +436,15 @@ jobs:
                 with path.open('rb') as source:
                     output.write(hashlib.file_digest(source, 'sha256').hexdigest() + '  ' + path.name + '\n')
         PY
-        printf '%s\n' "Product: Get It Taxed" "Version: $version" "Source commit: $RELEASE_COMMIT" "Successful workflow: https://github.com/$GH_REPO/actions/runs/$RELEASE_RUN_ID" "Required jobs: engine, six native Windows/Linux/macOS targets, universal Windows installer x64/ARM64/manual x64-on-ARM64, universal Linux deb/tar on x64/ARM64, universal macOS pkg on Intel/Apple Silicon" "Native checks: installed desktop/private-engine audit, independent workbook oracle, secure credentials, local inference lifecycle, update/recovery and architecture rejection" "Binary hashes: SHA256SUMS.txt" > BUILD-RECEIPT.txt
+        printf '%s\n' "Product: Get It Taxed" "Version: $version" "Source commit: $RELEASE_COMMIT" "Successful workflow: https://github.com/$GH_REPO/actions/runs/$RELEASE_RUN_ID" "Required jobs: engine, complete synthetic financial-scale validation (10000 unique workbooks), native Windows x64/ARM64 and Linux x64/ARM64, Windows x86 execution on x64 under WOW64, universal Windows automatic and explicit compatibility cases, universal Linux deb/tar on x64/ARM64" "Execution checks: installed desktop/private-engine audit, independent workbook oracle, secure credentials, local inference lifecycle, update/recovery and architecture rejection" "x86 boundary: WOW64 execution does not establish a native 32-bit Windows OS or native 32-bit inference runtime" "Binary hashes: SHA256SUMS.txt" > BUILD-RECEIPT.txt
         python - <<'PY'
-        import os, subprocess
+        import os, subprocess, sys
         from pathlib import Path
         assets = sorted(str(p) for p in Path('.').iterdir() if p.is_file() and (p.name.startswith('GetItTaxed-') or p.suffix == '.json' or p.name in {'FIRST-START.md', 'RELEASE-VALIDATION.md', 'SHA256SUMS.txt', 'BUILD-RECEIPT.txt'}))
         version = next(line.split(': ', 1)[1] for line in Path('BUILD-RECEIPT.txt').read_text().splitlines() if line.startswith('Version: '))
+        subprocess.run([sys.executable, '../scripts/delete_merged_branches.py', '--repo', '..',
+                        '--tested-main', os.environ['RELEASE_COMMIT'], '--require-only-main',
+                        '--receipt', 'branch-publication-check.json'], check=True)
         subprocess.run(['gh', 'release', 'create', 'v' + version, '--draft', '--target', os.environ['RELEASE_COMMIT'], '--title', 'Get It Taxed ' + version, '--notes-file', '../docs/RELEASE-NOTES.md', *assets], check=True)
         PY
   universal-build:
@@ -360,6 +468,10 @@ jobs:
       with:
         name: GetItTaxed-Windows-arm64
         path: tested/arm64
+    - uses: actions/download-artifact@v4
+      with:
+        name: GetItTaxed-Windows-x86
+        path: tested/x86
     - name: Ensure installer compiler
       shell: pwsh
       run: |
@@ -368,7 +480,7 @@ jobs:
       shell: pwsh
       run: |-
         $version = (Get-Content engine/getittaxed/__init__.py -Raw | Select-String '"(\d+\.\d+\.\d+)"').Matches[0].Groups[1].Value
-        ./packaging/build-universal.ps1 -Version $version -X64Portable "tested/x64/GetItTaxed-$version-Windows-x64.zip" -Arm64Portable "tested/arm64/GetItTaxed-$version-Windows-arm64.zip" -OutputDirectory artifacts -EnableX64OnArm64
+        ./packaging/build-universal.ps1 -Version $version -X64Portable "tested/x64/GetItTaxed-$version-Windows-x64.zip" -Arm64Portable "tested/arm64/GetItTaxed-$version-Windows-arm64.zip" -X86Portable "tested/x86/GetItTaxed-$version-Windows-x86.zip" -OutputDirectory artifacts -EnableX64OnArm64
     - uses: actions/upload-artifact@v4
       with:
         name: GetItTaxed-Universal
@@ -401,6 +513,11 @@ jobs:
           python: arm64
           choice: x64
           platform: win-x64
+        - case: x64-compatible-x86
+          runner: windows-2022
+          python: x64
+          choice: x86
+          platform: win-x86
     steps:
     - uses: actions/checkout@v4
     - uses: actions/setup-python@v5
@@ -416,7 +533,7 @@ jobs:
       shell: pwsh
       run: |-
         $setup = (Get-ChildItem tested/GetItTaxed-*-Setup.exe).FullName
-        python scripts/verify_installer_architecture.py $setup installed-universal tested/universal-${{ matrix.case }}.json --architecture ${{ matrix.choice }} --expected-platform ${{ matrix.platform }}
+        python scripts/verify_installer_architecture.py $setup installed-universal tested/universal-${{ matrix.case }}.json --architecture ${{ matrix.choice }} --expected-platform ${{ matrix.platform }} --x86-included
         if ($LASTEXITCODE -ne 0) { throw 'Universal installer acceptance failed.' }
     - uses: actions/upload-artifact@v4
       if: always()
@@ -434,18 +551,12 @@ jobs:
     if: ${{ !cancelled() }}
     needs:
     - posix
+    - targets
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      matrix:
-        include:
-        - os: linux
-          label: Linux
-          runner: ubuntu-24.04
-        - os: osx
-          label: macOS
-          runner: macos-15
+      matrix: ${{ fromJson(needs.targets.outputs.universal_posix_build) }}
     steps:
     - uses: actions/checkout@v4
     - uses: actions/setup-python@v5
@@ -486,51 +597,17 @@ jobs:
         retention-days: 30
   universal-posix-install:
     name: Universal installer (${{ matrix.case }})
-    if: ${{ !cancelled() && needs['universal-posix-build'].result == 'success' }}
+    # Each requested case must use its own exact assembly. Optional historical
+    # diagnostics cannot suppress independent Linux evidence on a manual run.
+    if: ${{ !cancelled() && needs.targets.result == 'success' }}
     needs:
     - universal-posix-build
+    - targets
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
     strategy:
       fail-fast: false
-      matrix:
-        include:
-        - case: linux-x64-deb
-          os: linux
-          platform: linux-x64
-          label: Linux
-          form: deb
-          runner: ubuntu-24.04
-        - case: linux-arm64-deb
-          os: linux
-          platform: linux-arm64
-          label: Linux
-          form: deb
-          runner: ubuntu-24.04-arm
-        - case: linux-x64-tar
-          os: linux
-          platform: linux-x64
-          label: Linux
-          form: tar.gz
-          runner: ubuntu-24.04
-        - case: linux-arm64-tar
-          os: linux
-          platform: linux-arm64
-          label: Linux
-          form: tar.gz
-          runner: ubuntu-24.04-arm
-        - case: osx-x64-pkg
-          os: osx
-          platform: osx-x64
-          label: macOS
-          form: pkg
-          runner: macos-15-intel
-        - case: osx-arm64-pkg
-          os: osx
-          platform: osx-arm64
-          label: macOS
-          form: pkg
-          runner: macos-15
+      matrix: ${{ fromJson(needs.targets.outputs.universal_posix_install) }}
     steps:
     - uses: actions/checkout@v4
     - uses: actions/setup-python@v5
@@ -575,4 +652,13 @@ jobs:
     - publisher/**
     - updates/**
   pull_request: null
-  workflow_dispatch: null
+  workflow_dispatch:
+    inputs:
+      platform_scope:
+        description: Current Windows/Linux acceptance; all also runs historical Apple diagnostics
+        type: choice
+        required: true
+        default: windows-linux
+        options:
+        - windows-linux
+        - all

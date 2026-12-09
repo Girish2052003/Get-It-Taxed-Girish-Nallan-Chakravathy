@@ -10,6 +10,7 @@ from multiprocessing.connection import wait
 from pathlib import Path
 
 from .contracts import PlanError, canonical, empty_table_result, fingerprint, graph_issues, positive_number, valid_checks, valid_result, validate_plan, query_is_tabular
+from .source_population_compatibility import require_compatible_source_population
 
 
 def _failure(category, reason, evidence=None):
@@ -35,6 +36,9 @@ def _attempt(task, context, execute_task, verify_task):
     calls = _tool_count(result)
     if calls > context["max_tool_calls"]:
         return _failure("budget_exhausted", "Execution exceeded the attempt's tool budget")
+    if result.get("status") == "waiting" and result.get("category") in {"model_budget_exhausted", "model_output_capacity", "model_response_incomplete"}:
+        return {**_failure(result["category"], result.get("reason") or "The model request could not complete within its capacity"),
+                "paused": True}
     if result.get("status") == "unresolved":
         return _failure(str(result.get("category") or "unresolved"), result.get("reason") or "Executor reported an unresolved result", result.get("evidence"))
     if not valid_result(result):
@@ -114,6 +118,9 @@ def _policy(settings):
 
 def run_tasks(ledger, run_id, plan, context, *, execute_task, verify_task, branch_key="", cancel=None, emit=None):
     """Run one branch and return verified receipts and task-scoped unresolved issues."""
+    # This gate precedes ledger ownership/begin: even a fully cached old branch
+    # cannot be recertified, claimed or have its counters changed by a resume.
+    require_compatible_source_population(context.get("inventory", {}))
     validate_plan(plan)
     if not isinstance(run_id, str) or not run_id.strip() or not isinstance(branch_key, str):
         raise PlanError("run_id and branch_key must be strings")
@@ -145,7 +152,7 @@ def _schedule(ledger, run, branch, plan, context, policy, logical, temp, execute
     for k, v in states.items():
         if v["state"] == "verified":
             results[k] = json.loads(v["receipt"])["result"]
-        elif attempts[k] >= limit:
+        elif attempts[k] >= limit and v["state"] != "waiting":
             issues[k] = last.get(k, _failure("budget_exhausted", "All attempts consumed"))
     for k, (category, reason) in graph_issues(plan["tasks"]).items():
         issues[k] = _failure(category, reason)
@@ -179,6 +186,15 @@ def _schedule(ledger, run, branch, plan, context, policy, logical, temp, execute
         notify_terminal(k)
 
     def settle(k, payload):
+        nonlocal status
+        if payload.get("paused") is True and payload.get("category") in {"model_budget_exhausted", "model_output_capacity", "model_response_incomplete"}:
+            ledger.pause_attempt(run, branch, logical[k], attempts[k],
+                                 category=payload["category"], reason=payload["reason"])
+            issues[k] = _failure(payload["category"], payload["reason"])
+            status = "waiting"
+            if emit:
+                emit({"completed": len(results), "total": len(tasks), "message": f"{k}: waiting for model budget or capacity"})
+            return
         if "verification" in payload:
             ledger.complete_attempt(run, branch, logical[k], attempts[k], result=payload["result"], verification=payload["verification"])
             results[k] = payload["result"]
@@ -204,7 +220,7 @@ def _schedule(ledger, run, branch, plan, context, policy, logical, temp, execute
             if _cancelled(cancel) or now >= deadline:
                 status = "deadline" if now >= deadline else "cancelled"
                 break
-            while ready and len(active) < policy["max_workers"]:
+            while ready and status != "waiting" and len(active) < policy["max_workers"]:
                 if _cancelled(cancel) or time.monotonic() >= deadline:
                     break
                 k = ready.popleft()
@@ -228,6 +244,8 @@ def _schedule(ledger, run, branch, plan, context, policy, logical, temp, execute
                 else:
                     active[k] = (process, end, path)
             if not active:
+                if status == "waiting":
+                    break
                 continue
             interval = max(0, min(0.05, deadline - time.monotonic(), min(end for _, end, _ in active.values()) - time.monotonic()))
             # Poll every worker below, limiting each Windows wait set to 60 handles.

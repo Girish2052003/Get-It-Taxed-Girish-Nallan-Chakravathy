@@ -4,6 +4,7 @@ from datetime import date
 import re
 
 from . import calendar_math as dates
+from .formula_wildcards import wildcard_pattern
 
 AGGREGATES = {"SUM", "PRODUCT", "AVERAGE", "COUNT", "COUNTA", "MIN", "MAX"}
 CRITERIA = {"COUNTIF", "COUNTIFS", "SUMIF", "SUMIFS", "AVERAGEIF", "AVERAGEIFS", "MINIFS", "MAXIFS"}
@@ -144,22 +145,16 @@ def _criterion(ev, criterion):
     except ValueError:
         value = operand.casefold()
     if isinstance(value, str) and any(c in value for c in "*?~"):
-        if (operator not in {"=", "<>"} or "?" in value or "~" in value or "*" in value.strip("*")):
-            raise ValueError("Only leading/trailing asterisk text criteria are supported")
-        pattern = value.strip("*")
+        if operator not in {"=", "<>"}:
+            raise ValueError("Wildcard text criteria require equality or inequality")
+        pattern = re.compile(wildcard_pattern(value))
 
         def wildcard(item):
             if not isinstance(item, str):
                 if operator == "<>":
                     raise ValueError("Mixed-type inequality criteria are unsupported")
                 return False
-            text = item.casefold()
-            if value.startswith("*") and value.endswith("*"):
-                hit = pattern in text
-            elif value.startswith("*"):
-                hit = text.endswith(pattern)
-            else:
-                hit = text.startswith(pattern)
+            hit = pattern.fullmatch(item.casefold()) is not None
             return hit if operator == "=" else not hit
         return wildcard
 
@@ -261,6 +256,7 @@ def _lookup(ev, name, args):
         if not (1 <= row <= len(matrix) and 1 <= col <= len(matrix[0])):
             raise ValueError("INDEX is outside the verified range")
         return matrix[row-1][col-1]
+    match_mode, search_mode = 0, 1
     if name in {"VLOOKUP", "HLOOKUP"}:
         _arity(name, args, 4)
         if args[3] is not False and (type(args[3]) is bool or _integer(args[3]) != 0):
@@ -274,25 +270,40 @@ def _lookup(ev, name, args):
         keys = [r[0] for r in matrix]
         returned = [r[col] for r in matrix]
     else:
-        _arity(name, args, 3, 4 if name == "XLOOKUP" else 3)
+        _arity(name, args, 3, 6 if name == "XLOOKUP" else 3)
         keys = _vector(args[1])
         returned = _vector(args[2]) if name == "XLOOKUP" else None
         if name == "MATCH" and _integer(args[2]) != 0:
             raise ValueError("MATCH supports explicit exact matching only")
         if returned is not None and (len(keys) != len(returned) or len(_matrix(args[1])) != len(_matrix(args[2]))):
             raise ValueError("Lookup and return ranges differ in length")
-    if name != "XLOOKUP" and isinstance(args[0], str) and any(c in args[0] for c in "*?~"):
-        raise ValueError("Wildcard lookup keys are unsupported")
-    wanted = _key(args[0])
-    if ev.independent:
-        positions = [i for i, v in enumerate(keys) if _key(v) == wanted]
-        index = min(positions, default=None)
+        if name == "XLOOKUP":
+            match_mode = _integer(args[4]) if len(args) >= 5 else 0
+            search_mode = _integer(args[5]) if len(args) == 6 else 1
+            if match_mode not in (0, 2):
+                raise ValueError("XLOOKUP supports exact or explicit wildcard matching only")
+            if search_mode not in (1, -1):
+                raise ValueError("XLOOKUP supports forward or reverse linear search only")
+            if match_mode == 2 and not isinstance(args[0], str):
+                raise ValueError("XLOOKUP wildcard mode requires a text lookup key")
+    wildcard = isinstance(args[0], str) and (
+        match_mode == 2 or (name != "XLOOKUP" and any(c in args[0] for c in "*?~")))
+    if wildcard:
+        pattern = re.compile(wildcard_pattern(args[0].casefold()))
+        matches = lambda value: isinstance(value, str) and pattern.fullmatch(value.casefold()) is not None
     else:
-        index = next((i for i, k in enumerate(keys) if _key(k) == wanted), None)
+        wanted = _key(args[0])
+        matches = lambda value: _key(value) == wanted
+    if ev.independent:
+        positions = [i for i, value in enumerate(keys) if matches(value)]
+        index = (max if search_mode == -1 else min)(positions, default=None)
+    else:
+        order = range(len(keys) - 1, -1, -1) if search_mode == -1 else range(len(keys))
+        index = next((i for i in order if matches(keys[i])), None)
     if index is None:
-        if name == "XLOOKUP" and len(args) == 4:
+        if name == "XLOOKUP" and len(args) >= 4:
             return args[3]
-        raise FormulaError("#N/A", "Exact lookup has no matching value")
+        raise FormulaError("#N/A", "Lookup has no matching value")
     return ev.number(index + 1) if name == "MATCH" else returned[index]
 
 

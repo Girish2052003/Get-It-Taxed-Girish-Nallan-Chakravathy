@@ -7,7 +7,8 @@ financial meaning still pass the independent grounding and execution checks.
 from .template_references import REFERENCE_ID_PATTERN
 
 TEXT = {"type": "string"}
-TEXTS = {"type": "array", "items": TEXT}
+NAMED_TEXT = {"type": "string", "minLength": 1}
+TEXTS = {"type": "array", "items": NAMED_TEXT}
 # Syntax and worksheet bounds already enforced by contracts.address(). This
 # tells constrained decoders the same target type; it selects no output cells.
 CELL_COORDINATE = {"type": "string", "pattern": (
@@ -19,17 +20,20 @@ CELL_COORDINATE = {"type": "string", "pattern": (
 REFERENCE = {"type": "object", "oneOf": [
     {"type": "object", "properties": {"ref_id": {"type": "string", "pattern": REFERENCE_ID_PATTERN}},
      "required": ["ref_id"], "additionalProperties": False},
-    {"type": "object", "properties": {"sheet": TEXT, "cell": TEXT, "text": TEXT},
+    {"type": "object", "properties": {"sheet": NAMED_TEXT, "cell": {**CELL_COORDINATE,
+        "description": "Bare uppercase A1-style coordinate of the original cited cell. This evidence location is separate from the requirement's output target."}, "text": NAMED_TEXT},
      "required": ["sheet", "cell"], "additionalProperties": False},
-    {"type": "object", "properties": {"sheet": TEXT, "instruction_id": TEXT, "text": TEXT},
+    {"type": "object", "properties": {"sheet": NAMED_TEXT,
+        "instruction_id": NAMED_TEXT, "text": NAMED_TEXT},
      "required": ["sheet", "instruction_id"], "additionalProperties": False},
 ]}
 OPTIONAL_REFERENCES = {"type": "array", "items": REFERENCE}
 REFERENCES = {**OPTIONAL_REFERENCES, "minItems": 1}
 ISSUE = {"type": "object", "properties": {
-    "category": TEXT, "reason": TEXT, "sheet": TEXT, "cell": TEXT}, "required": ["category", "reason"]}
+    "category": TEXT, "reason": NAMED_TEXT, "sheet": TEXT, "cell": TEXT}, "required": ["category", "reason"]}
 SCOPE_FIELDS = {
-    "company": {"type": ["string", "null"]}, "aliases": TEXTS, "branches": TEXTS,
+    "company": {"type": ["string", "null"], "description": "Company identity from this original workbook page. Cite it in metadata.requirement_refs in this same scope object. For one company, use this field and omit companies."}, "aliases": TEXTS,
+    "branches": {**TEXTS, "description": "Explicitly expected branch names grounded in current template citations. When the template requests branch discovery from SOURCE, omit this field or use [] to defer discovery to the later source-planning phase; that deferral alone is not ambiguity or missing evidence. Preserve any explicit expected-branch list and its citations instead of replacing it with discovery."},
     "period_start": {"type": ["string", "null"]}, "period_end": {"type": ["string", "null"]},
     # Scope can omit a dimension entirely. Its unused metadata reference lists
     # remain empty; actual named identities and dates require grounded refs.
@@ -37,19 +41,48 @@ SCOPE_FIELDS = {
         "branch_aliases": {"type": "object", "additionalProperties": TEXTS}}},
 }
 SCOPE = {"type": "object", "properties": {**SCOPE_FIELDS,
-    "companies": {"type": "array", "minItems": 1, "items": {"type": "object", "properties": SCOPE_FIELDS}}}}
-REQUIREMENT = {"type": "object", "properties": {
-    "id": TEXT, "sheet": TEXT, "target": CELL_COORDINATE, "description": TEXT,
-    "metric": {"type": "string", "enum": ["count", "sum", "min", "max", "average", "table", "lookup", "expression", "observation", "output"]},
+    "companies": {"type": "array", "minItems": 1, "description": "Use only for an explicitly multi-company audit. Each company is declared once with its own scope and citations; do not repeat it for individual requirements. Omit for a single company.", "items": {"type": "object", "properties": SCOPE_FIELDS}}}}
+REQUIREMENT_FIELDS = {
+    "id": TEXT, "sheet": NAMED_TEXT, "target": CELL_COORDINATE, "description": NAMED_TEXT,
     "refs": REFERENCES,
     "predicates": {"type": "array", "items": {"type": "object", "properties": {
-        "op": {"type": "string", "enum": ["gt", "ge", "lt", "le", "eq"]}, "value": TEXT, "field": TEXT},
+        "op": {"type": "string", "enum": ["gt", "ge", "lt", "le", "eq"]}, "value": NAMED_TEXT, "field": NAMED_TEXT,
+        "value_type": {"type": "string", "enum": ["decimal", "percentage"],
+                       "description": "Use percentage only with an explicit percentage literal, such as 7.5%, grounded in the cited original field and comparison. Omission retains a plain decimal predicate."}},
         "required": ["op", "value"], "additionalProperties": False}},
-    "output_columns": {"type": "array", "minItems": 1, "items": {"type": "object", "properties": {
-        "heading": TEXT, "role": {"type": "string", "enum": ["value", "group", "count", "sum", "min", "max", "average"]},
-        "refs": REFERENCES}, "required": ["heading", "role", "refs"], "additionalProperties": False}},
-    "columns_unresolved": TEXT,
-}, "required": ["sheet", "target", "metric", "description", "refs"], "additionalProperties": False}
+}
+REQUIRED_FIELDS = ["sheet", "target", "metric", "description", "refs"]
+
+
+def _column(roles):
+    return {"type": "object", "properties": {
+        "heading": NAMED_TEXT, "role": {"type": "string", "enum": roles}, "refs": REFERENCES,
+        "column_offset": {"type": "integer", "minimum": 0, "maximum": 16383,
+            "description": "Zero-based physical column offset from this table's output target, grounded in this heading's own exact template cell. Preserve actual spacer columns; ordered offsets begin at zero and strictly increase."}},
+        "required": ["heading", "role", "refs"], "additionalProperties": False}
+
+
+# A detail table projects value columns. A grouped table uses grouping keys
+# and aggregates; the original local check additionally enforces their order
+# and requires at least one of each. No model-specific conditional keywords.
+OUTPUT_COLUMNS = {"oneOf": [
+    {"type": "array", "minItems": 1, "items": _column(["value"])},
+    {"type": "array", "minItems": 2, "items": _column(["group", "count", "sum", "min", "max", "average"])},
+]}
+
+# Each branch is complete for grammar-constrained endpoints. A scalar cannot
+# acquire table-layout fields; a table supplies exactly one layout outcome.
+REQUIREMENT = {"type": "object", "oneOf": [
+    {"type": "object", "properties": {**REQUIREMENT_FIELDS,
+        "metric": {"type": "string", "enum": ["count", "sum", "min", "max", "average", "lookup", "expression", "observation", "output"]}},
+     "required": REQUIRED_FIELDS, "additionalProperties": False},
+    {"type": "object", "properties": {**REQUIREMENT_FIELDS,
+        "metric": {"type": "string", "enum": ["table"]}, "output_columns": OUTPUT_COLUMNS},
+     "required": [*REQUIRED_FIELDS, "output_columns"], "additionalProperties": False},
+    {"type": "object", "properties": {**REQUIREMENT_FIELDS,
+        "metric": {"type": "string", "enum": ["table"]}, "columns_unresolved": NAMED_TEXT},
+     "required": [*REQUIRED_FIELDS, "columns_unresolved"], "additionalProperties": False},
+]}
 INVENTORY_SCHEMA = {"type": "object", "properties": {
     "requirements": {"type": "array", "items": REQUIREMENT}, "scope": SCOPE,
     "issues": {"type": "array", "items": ISSUE}},

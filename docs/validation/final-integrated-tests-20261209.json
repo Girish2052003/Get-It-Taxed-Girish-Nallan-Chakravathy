@@ -1,0 +1,91 @@
+{
+  "schema": 1,
+  "observed_date": "2026-12-09",
+  "tested_local_commit": "9f22403a24eaef19732d7b879bbb85bee469a1cf",
+  "tested_tree": "ea5bba0edd6474d9f36eaf6b04cb5c354a6203aa",
+  "command": "PYTHONPATH=engine python -m unittest discover -s engine/tests -v",
+  "python": "3.12.16 (main, Oct 26 2026, 14:08:45) [Clang 23.1.3 ]",
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "reader_revision": "v17",
+  "tests_run": 1110,
+  "passed": 1093,
+  "skipped": 17,
+  "failures": 0,
+  "errors": 0,
+  "seconds": 196.366,
+  "exit_code": 0,
+  "successful": true,
+  "skip_details": [
+    {
+      "test": "test_actual_windows_api_matches_the_running_native_executable (test_architecture.ArchitectureTests.test_actual_windows_api_matches_the_running_native_executable)",
+      "reason": "'Native Windows API verification requires Windows'"
+    },
+    {
+      "test": "test_real_windows_reader_temporarily_denies_rename_without_losing_state (test_atomic_state.AtomicStateTests.test_real_windows_reader_temporarily_denies_rename_without_losing_state)",
+      "reason": "'Actual native Windows file-sharing gate'"
+    },
+    {
+      "test": "test_windows_short_path_aliases_preserve_run_confinement (test_audit_memory.AuditMemoryTests.test_windows_short_path_aliases_preserve_run_confinement)",
+      "reason": "'Windows short-path identity requires the Windows filesystem API'"
+    },
+    {
+      "test": "test_private_master_budget (test_compiler_v2.Compiler.test_private_master_budget)",
+      "reason": "'optional private template envelope measurement'"
+    },
+    {
+      "test": "test_native_windows_dpapi_persists_without_plaintext (test_credentials.CredentialTests.test_native_windows_dpapi_persists_without_plaintext)",
+      "reason": "'Native DPAPI verification requires Windows.'"
+    },
+    {
+      "test": "test_copy_requires_complete_payload_proof_before_inspection (test_crt_policy.CrtPublisherPolicyTests.test_copy_requires_complete_payload_proof_before_inspection)",
+      "reason": "'PowerShell is unavailable on this development host.'"
+    },
+    {
+      "test": "test_known_microsoft_signers_require_valid_status_and_exact_der_organization (test_crt_policy.CrtPublisherPolicyTests.test_known_microsoft_signers_require_valid_status_and_exact_der_organization)",
+      "reason": "'PowerShell is unavailable on this development host.'"
+    },
+    {
+      "test": "test_generated_macro_free_workbook_matches_fresh_native_calculations (test_formula_wildcards.WildcardFormulaTests.test_generated_macro_free_workbook_matches_fresh_native_calculations)",
+      "reason": "'Set GETITTAXED_NATIVE_CALC_ORACLE to an installed soffice executable'"
+    },
+    {
+      "test": "test_windows_native_physical_memory_is_actually_observed (test_hardware.HardwareTests.test_windows_native_physical_memory_is_actually_observed)",
+      "reason": "'Native Windows APIs require Windows'"
+    },
+    {
+      "test": "test_actual_macos_memory_and_metal_enumeration (test_hardware_discovery.HardwareDiscoveryTests.test_actual_macos_memory_and_metal_enumeration)",
+      "reason": "'Native Apple APIs require macOS'"
+    },
+    {
+      "test": "test_actual_windows_adapter_enumeration (test_hardware_discovery.HardwareDiscoveryTests.test_actual_windows_adapter_enumeration)",
+      "reason": "'Native DXGI APIs require Windows'"
+    },
+    {
+      "test": "test_authenticated_bus_with_stalled_hello_is_killed_at_complete_deadline (test_keyring_startup_gate.KeyringStartupGate.test_authenticated_bus_with_stalled_hello_is_killed_at_complete_deadline)",
+      "reason": "'This environment does not permit the native local socket fixture'"
+    },
+    {
+      "test": "test_isolated_bus_cannot_autostart_an_unowned_keyring (test_linux_keyring_fixture.LinuxKeyringFixtureTests.test_isolated_bus_cannot_autostart_an_unowned_keyring)",
+      "reason": "'This environment prohibits UNIX sockets; the real bus gate runs on native Linux CI.'"
+    },
+    {
+      "test": "test_actual_child_process_identity_parent_inventory_and_exit_handle (test_managed_runtime_windows_gate.NativeWindowsProcessTests.test_actual_child_process_identity_parent_inventory_and_exit_handle)",
+      "reason": "'Actual native Windows process APIs'"
+    },
+    {
+      "test": "test_actual_macos_cpu_and_translation_queries_establish_native_identity (test_posix_architecture_updates.NativeIdentityTests.test_actual_macos_cpu_and_translation_queries_establish_native_identity)",
+      "reason": "'Actual macOS sysctl identity requires a native Mac'"
+    },
+    {
+      "test": "test_spawned_worker_read_conflict_retains_complete_records (test_service_record_concurrency.RunRecordConcurrencyTests.test_spawned_worker_read_conflict_retains_complete_records)",
+      "reason": "'Actual Windows cross-process read-sharing gate'"
+    },
+    {
+      "test": "test_actual_macos_temporary_memory_roundtrip_uses_canonical_directory (test_system_paths.SystemPathTests.test_actual_macos_temporary_memory_roundtrip_uses_canonical_directory)",
+      "reason": "'Actual OS alias acceptance runs on both native Mac hosts'"
+    }
+  ],
+  "log_sha256": "0c5138551523bf0c1b0fead1bb442a1face2affa8f06547c03b9307434247816",
+  "subsequent_merge": "28c7a50b2e544f67f2f6c8f811f1b1609768e8f5 added only an optional benchmark workflow and historical receipts; no engine or test files changed.",
+  "boundary": "Local integrated checks. Native Windows/Linux installation, protected credential store, runtime and publication acceptance require separate exact-source workflow receipts."
+}

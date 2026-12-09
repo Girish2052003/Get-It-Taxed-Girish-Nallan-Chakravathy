@@ -42,19 +42,33 @@ def _slow_optional_learning_worker(data_dir, run_id, cancel, events):
 def _late_financial_commit_worker(data_dir, run_id, cancel, events):
     original = Application._update
     directory = Path(data_dir) / "runs" / run_id
-    until = float((Path(data_dir) / "late-commit-clock").read_text())
+    clock = Path(data_dir) / "late-commit-clock"
+    offset = float(clock.read_text(encoding="ascii"))
+    entered = directory / "financial-commit-entered"
+    release = directory / "financial-commit-release"
 
     def delayed_commit(app, identity, **changes):
         late = changes.get("status") == "verified" and "summary" in changes
         if late:
-            (directory / "financial-commit-entered").write_text("ready", encoding="ascii")
-            time.sleep(max(0, until - time.monotonic()))
+            entered.write_text("ready", encoding="ascii")
+            until = time.monotonic() + 30
+            while not release.exists() and time.monotonic() < until:
+                time.sleep(.025)
+            if not release.exists():
+                raise TimeoutError("The watchdog did not observe the injected financial write.")
         result = original(app, identity, **changes)
         if late:
             (directory / "financial-commit-finished").write_text(result["status"], encoding="ascii")
         return result
 
-    with patch.object(Application, "_update", delayed_commit):
+    # Advance only the service's clock after the financial write begins. The
+    # actual calculation, worker processes and workbook publication use real
+    # time; the test does not depend on their speed on a native ARM runner.
+    def worker_clock():
+        return time.monotonic() + (offset if entered.exists() else 0)
+
+    with patch.object(Application, "_update", delayed_commit), \
+            patch.object(service, "time", SimpleNamespace(monotonic=worker_clock)):
         _slow_optional_learning_worker(data_dir, run_id, cancel, events)
 
 
@@ -154,27 +168,46 @@ class LearningContextTests(unittest.TestCase):
         self.assertEqual("failed", self.completion(run)["data"]["status"])
 
     def test_delayed_financial_commit_cannot_borrow_the_optional_learning_exception(self):
-        # Simulate both a slow durable write and a delayed watchdog observation.
-        # The result really verifies, but its commit happens AFTER the deadline;
-        # a timestamp captured before that write must not qualify as acceptance.
-        (self.app.data_dir / "late-commit-clock").write_text(str(time.monotonic() + 8), encoding="ascii")
+        # Both processes use the same simulated clock advance, triggered by a
+        # real attempted financial write, not by a fixed wall-clock sleep.
+        # The watchdog must observe the actually completed late write. A
+        # timestamp captured before the write would incorrectly accept it.
+        budget, expire = 120, threading.Event()
+        (self.app.data_dir / "late-commit-clock").write_text(str(budget + 1), encoding="ascii")
         original_record = self.app.record
+
+        def supervisor_clock():
+            offset = budget + 1 if expire.is_set() and threading.current_thread().name == "audit-supervisor" else 0
+            return time.monotonic() + offset
 
         def delayed_observation(identity):
             directory = self.app._run_path(identity)
-            entered, finished = directory / "financial-commit-entered", directory / "financial-commit-finished"
-            if threading.current_thread().name == "audit-supervisor" and entered.exists() and not finished.exists():
-                until = time.monotonic() + 10
-                while not finished.exists() and time.monotonic() < until:
+            entered = directory / "financial-commit-entered"
+            if threading.current_thread().name == "audit-supervisor" and expire.is_set() and entered.exists():
+                (directory / "financial-commit-release").write_text("observed", encoding="ascii")
+                # The optional-learning marker is emitted only after the actual
+                # financial record and its completion timestamp are durable.
+                marker = directory / "learning-entered.json"
+                until = time.monotonic() + 20
+                while not marker.exists() and time.monotonic() < until:
                     time.sleep(.025)
             return original_record(identity)
 
-        with patch.object(self.app, "record", side_effect=delayed_observation):
-            run = self.begin("late-financial-commit", 6, _late_financial_commit_worker)
-            record = fixtures.wait_for(self.app, run, 15)
-        finished = self.app._run_path(run) / "financial-commit-finished"
+        with patch.object(service, "time", SimpleNamespace(monotonic=supervisor_clock)), \
+                patch.object(self.app, "record", side_effect=delayed_observation):
+            run = self.begin("late-financial-commit", budget, _late_financial_commit_worker)
+            directory = self.app._run_path(run)
+            entered = directory / "financial-commit-entered"
+            until = time.monotonic() + 90
+            while not entered.exists() and run in self.app.active and time.monotonic() < until:
+                time.sleep(.025)
+            self.assertTrue(entered.exists(), "Real financial publication did not enter the injected write.")
+            expire.set()
+            record = fixtures.wait_for(self.app, run, 35)
+        finished = directory / "financial-commit-finished"
         self.assertTrue(finished.exists(), "The injected late commit must actually occur.")
-        self.assertEqual("verified", finished.read_text())
+        self.assertTrue((directory / "learning-entered.json").exists(), "Financial timestamp was not durably recorded.")
+        self.assertEqual("verified", finished.read_text(encoding="ascii"))
         self.assertEqual(2, len(record["reports"]))
         self.assertEqual("failed", record["status"])
         self.assertIn("timeout", {issue.get("category") for issue in record["issues"]})

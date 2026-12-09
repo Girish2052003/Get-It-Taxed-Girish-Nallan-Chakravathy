@@ -288,6 +288,41 @@ def _native_probe(kind):
         return [], ["The native graphics query returned invalid metadata."]
 
 
+def _storage_usage(path):
+    """Resolve and query the data volume only in the probe child."""
+    location = Path(path).expanduser().resolve()
+    while not location.exists() and location != location.parent:
+        location = location.parent
+    usage = shutil.disk_usage(location)
+    return {"path": str(location), "total_bytes": usage.total,
+            "used_bytes": usage.used, "available_bytes": usage.free}
+
+
+def observe_storage(path):
+    """Return a version-1 storage observation even if the volume stalls."""
+    requested = os.fsdecode(path) if path is not None else "."
+    storage = {"status": "unknown", "path": requested, "total_bytes": None,
+               "used_bytes": None, "available_bytes": None, "source": "shutil.disk_usage"}
+    text, error = bounded_command(
+        [sys.executable, "-B", "-m", "getittaxed.hardware_devices", "storage", requested], timeout=5
+    )
+    if error:
+        return storage, error
+    try:
+        result = json.loads(text)
+        location = result["path"]
+        total, used, available = (result[key] for key in ("total_bytes", "used_bytes", "available_bytes"))
+        if (not isinstance(location, str) or not Path(location).is_absolute()
+                or any(type(count) is not int or count < 0 for count in (total, used, available))
+                or used + available > total):
+            raise ValueError("Invalid storage sample")
+    except (ValueError, KeyError, TypeError):
+        return storage, "The read-only hardware query returned an invalid storage observation."
+    storage.update(status="observed", path=location, total_bytes=total,
+                   used_bytes=used, available_bytes=available)
+    return storage, None
+
+
 def _apple_display_memory(text):
     value = json.loads(text)
     rows = value.get("SPDisplaysDataType") if isinstance(value, dict) else None
@@ -376,10 +411,14 @@ def discover_devices():
 
 if __name__ == "__main__":
     probes = {"windows-dxgi": _windows_devices, "apple-metal": _metal_devices}
-    if len(sys.argv) != 2 or sys.argv[1] not in probes:
-        raise SystemExit(2)
     try:
-        found, issues = probes[sys.argv[1]]()
-        print(json.dumps({"devices": found, "warnings": issues}, allow_nan=False))
+        if len(sys.argv) == 3 and sys.argv[1] == "storage":
+            result = _storage_usage(sys.argv[2])
+        elif len(sys.argv) == 2 and sys.argv[1] in probes:
+            found, issues = probes[sys.argv[1]]()
+            result = {"devices": found, "warnings": issues}
+        else:
+            raise SystemExit(2)
+        print(json.dumps(result, allow_nan=False))
     except Exception:
         raise SystemExit(1)

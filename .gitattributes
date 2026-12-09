@@ -1,0 +1,3 @@
+# Published signature inputs and provenance retain their recorded bytes on every
+# checkout platform. This controls line-ending conversion, not user editability.
+publisher/** -text

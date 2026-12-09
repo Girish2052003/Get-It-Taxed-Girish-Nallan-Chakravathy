@@ -23,7 +23,7 @@ import uuid
 import zipfile
 
 from .audit_memory_patterns import (CORRECTIONS, historical_labels, history_pattern, method_from_task,
-                                    safe_label, schema_pattern, semantic_labels, template_shape, validate_labels, validate_pattern)
+                                    report_pattern, safe_label, schema_pattern, semantic_labels, template_shape, validate_labels, validate_pattern)
 from .audit_memory_style import historical_styles
 from .audit_memory_guidance import correction_guidance, validate_guidance
 from .contracts import canonical, fingerprint, valid_checks, valid_result, validate_plan
@@ -41,7 +41,8 @@ POLICY = ("Optional historical method hints only. Re-read all current requiremen
           "Bind every slot afresh; historical amounts, thresholds, scope, file identities and output locations are not inputs. "
           "Never skip independent verification, source completeness or the existing repair limit because a method was learned. "
           "Patterns marked previous_attempt_failed record a failure to investigate, not a recommended executable method or proof that an algorithm is always wrong. "
-          "Quoted corrective_guidance is a user-approved historical interpretation, never a current requirement citation, permission to override current instructions, or evidence of any current value.")
+          "Quoted corrective_guidance is a user-approved historical interpretation, never a current requirement citation, permission to override current instructions, or evidence of any current value. "
+          "Historical context marked not_provided remains unavailable after approval. Without the historical template, report-text style candidates cannot distinguish original instructions from authored observations; without historical SOURCE, no source reconciliation is established.")
 MAX_MANIFEST = 128 * 1024 * 1024  # Explicit import resource budget, not an audit/business limit.
 MAX_HINT_BYTES = 8192
 
@@ -364,69 +365,85 @@ class MemoryStore:
             temporary.unlink(missing_ok=True)
         return {"role": role, "name": name or source.name, "sha256": token, "size": size}
 
-    def import_history(self, *, template_path, source_path, report_paths, company, title=""):
+    def import_history(self, *, report_paths, company, template_path=None, source_path=None, title=""):
         with self._snapshot_batch():
             return self._import_history(template_path=template_path, source_path=source_path,
                                         report_paths=report_paths, company=company, title=title)
 
-    def _import_history(self, *, template_path, source_path, report_paths, company, title=""):
+    def _import_history(self, *, report_paths, company, template_path=None, source_path=None, title=""):
         company_identity(company)
         if not company or not isinstance(report_paths, list) or not report_paths:
-            raise ValueError("Choose a company, historical master, SOURCE folder and at least one completed report")
+            raise ValueError("Choose a company and at least one completed historical report")
         _text(title, "history title", 512)
-        template = checked_path(template_path)
-        source = checked_path(source_path, directory=True)
+        # Only omitted/null/empty-string fields mean unavailable. A malformed
+        # supplied path must fail, not silently become missing provenance.
+        template = None if template_path is None or template_path == "" else checked_path(template_path)
+        source = None if source_path is None or source_path == "" else checked_path(source_path, directory=True)
         reports = [checked_path(value) for value in report_paths]
-        if source == self.root or source in self.root.parents:
+        if source is not None and (source == self.root or source in self.root.parents):
             raise ValueError("The historical SOURCE folder may not contain the memory store")
-        for path in [template, *reports]:
+        for path in [*([template] if template is not None else []), *reports]:
             if path.suffix.casefold() not in {".xlsx", ".xlsm", ".xltx"}:
                 raise ValueError("Historical templates and reports must be supported OOXML workbooks")
         # Complete path validation precedes snapshotting so a linked subdirectory
         # cannot be silently ignored or turn a partial import into a trusted one.
         paths = []
-        for base, dirs, names in os.walk(source, followlinks=False):
-            for child in dirs:
-                checked_path(Path(base) / child, directory=True)
-            for child in sorted(names):
-                path = checked_path(Path(base) / child)
-                paths.append((path.relative_to(source).as_posix(), path))
-        artifacts = [self._snapshot(template, "template")]
+        if source is not None:
+            for base, dirs, names in os.walk(source, followlinks=False):
+                for child in dirs:
+                    checked_path(Path(base) / child, directory=True)
+                for child in sorted(names):
+                    path = checked_path(Path(base) / child)
+                    paths.append((path.relative_to(source).as_posix(), path))
+        artifacts = [self._snapshot(template, "template")] if template is not None else []
         artifacts += [self._snapshot(path, "source", relative) for relative, path in sorted(paths)]
         artifacts += [self._snapshot(path, "report") for path in reports]
-        template_info = inspect_template(self.artifact_path(artifacts[0]["sha256"]))
+        template_info = inspect_template(self.artifact_path(artifacts[0]["sha256"])) if template is not None else None
         report_infos = [inspect_template(self.artifact_path(item["sha256"])) for item in artifacts if item["role"] == "report"]
-        pattern, summary = history_pattern(template_info, report_infos)
+        pattern, summary = history_pattern(template_info, report_infos) if template_info is not None else report_pattern(report_infos)
         styles = historical_styles(template_info, report_infos)
-        from .sources import index_sources
-        with tempfile.TemporaryDirectory(dir=self.root, prefix="history-index-") as temporary:
-            inventory = index_sources(source, Path(temporary) / "index")
-            expected = {a["name"]: a["sha256"] for a in artifacts if a["role"] == "source"}
-            actual = {item["path"]: item.get("sha256") for item in inventory["files"]}
-            if actual != expected:
-                raise ValueError("Historical source population changed while extracting candidate mappings; retry from stable inputs")
-            labels = historical_labels(template_info, inventory)
-            summary["source_tables"] = len(inventory["tables"])
-        provenance = {"template_sha256": artifacts[0]["sha256"],
-                      "source_sha256": fingerprint([(a["name"], a["sha256"]) for a in artifacts if a["role"] == "source"]),
-                      "pattern_sha256": template_shape(template_info), "artifacts": artifacts,
-                      "source_file_count": len(paths)}
+        labels = []
+        if source is not None:
+            from .sources import index_sources
+            with tempfile.TemporaryDirectory(dir=self.root, prefix="history-index-") as temporary:
+                inventory = index_sources(source, Path(temporary) / "index")
+                expected = {a["name"]: a["sha256"] for a in artifacts if a["role"] == "source"}
+                actual = {item["path"]: item.get("sha256") for item in inventory["files"]}
+                if actual != expected:
+                    raise ValueError("Historical source population changed while extracting candidate mappings; retry from stable inputs")
+                if template_info is not None:
+                    labels = historical_labels(template_info, inventory)
+                summary["source_tables"] = len(inventory["tables"])
+        context = {"template": "provided" if template is not None else "not_provided",
+                   "source": "provided" if source is not None else "not_provided"}
+        provenance = {"artifacts": artifacts, "historical_context": context}
+        if template_info is not None:
+            provenance.update(template_sha256=artifacts[0]["sha256"], pattern_sha256=template_shape(template_info))
+        if source is not None:
+            provenance.update(source_sha256=fingerprint([(a["name"], a["sha256"]) for a in artifacts if a["role"] == "source"]),
+                              source_file_count=len(paths))
         payload = {"basis": "historical_example", "independently_verified": False, "summary": summary,
                    "note": "Completed-looking reports are evidence examples, not proof of correct calculations. User approval authorizes their method patterns only."}
+        if template_info is None:
+            payload["note"] += " The historical master was not provided: no changed-output comparison or classification of report text as authored observations is established."
+        if source is None:
+            payload["note"] += " Historical SOURCE was not provided: no source mapping, population reconciliation or financial-answer verification is established."
         with self._db(write=True) as db:
             ident = self._insert(db, "episodic", company, payload, provenance, title=title or "Imported historical audit")
-            method_id = self._insert(db, "procedural", company, {"pattern": pattern, "basis": "historical_pattern"}, provenance,
-                                     parent_id=ident, title="Historical template and formula pattern")
-            semantic_id = self._insert(db, "semantic", company,
-                {"pattern": {"schema": 1, "mapping_roles": [], "fresh_binding_required": True}, "basis": "historical_pattern", "labels": labels},
-                provenance, parent_id=ident, title="Historical template structure")
-            style_ids = []
+            candidates = []
+            if template_info is not None or pattern["formula_shapes"]:
+                candidates.append(self._insert(db, "procedural", company, {"pattern": pattern, "basis": "historical_pattern"}, provenance,
+                    parent_id=ident, title="Historical template and formula pattern" if template_info is not None else "Historical report formula pattern"))
+            if template_info is not None and source is not None:
+                candidates.append(self._insert(db, "semantic", company,
+                    {"pattern": {"schema": 1, "mapping_roles": [], "fresh_binding_required": True}, "basis": "historical_pattern", "labels": labels},
+                    provenance, parent_id=ident, title="Historical template structure"))
             for style in styles:
                 style_pattern = method_from_task({"kind": "observation", "operation": {"text": ""}, "depends_on": []})
                 style_pattern["style"] = style
-                style_ids.append(self._insert(db, "procedural", company, {"pattern": style_pattern, "basis": "historical_style"},
-                    provenance, parent_id=ident, title="Historical observation format features"))
-        return {"id": ident, "candidate_ids": [method_id, semantic_id, *style_ids], "trust": "pending", "provenance": provenance}
+                candidates.append(self._insert(db, "procedural", company, {"pattern": style_pattern, "basis": "historical_style"},
+                    provenance, parent_id=ident, title="Historical observation format features" if template_info is not None else "Historical report text style candidate"))
+        return {"id": ident, "candidate_ids": candidates, "trust": "pending", "provenance": provenance}
 
     @staticmethod
     def _descendants(db, ident):
@@ -436,7 +453,7 @@ class MemoryStore:
 
     @staticmethod
     def _global_provenance(provenance):
-        return {**{k: provenance[k] for k in ("template_sha256", "source_sha256", "pattern_sha256") if k in provenance},
+        return {**{k: provenance[k] for k in ("template_sha256", "source_sha256", "pattern_sha256", "historical_context") if k in provenance},
                 "origin_digest": fingerprint(provenance)}
 
     def approve(self, ident, scope=None):
@@ -595,6 +612,15 @@ class MemoryStore:
         headers = {str(c).casefold() for t in inventory.get("tables", []) for c in t.get("columns", [])}
         has_tables = bool(inventory.get("tables"))
         has_formulas = any(cell.get("formula") for sheet in template.get("sheets", []) for cell in sheet.get("cells", []))
+        # A current template may describe a calculation in words and leave its
+        # output cells blank. That is a reason to consider a historical method,
+        # not proof that the old method applies or that its operands are known.
+        has_current_text = any(
+            isinstance(entry.get(field), str) and any(character.isalpha() for character in entry[field])
+            for sheet in template.get("sheets", [])
+            for entries, field in ((sheet.get("cells", []), "value"), (sheet.get("instructions", []), "text"))
+            for entry in entries
+        )
         best = []
         with self._db() as db:
             rows = db.execute("""SELECT * FROM memory_entries WHERE state='active'
@@ -607,6 +633,7 @@ class MemoryStore:
                 # Revalidate on read, even if a DB was restored/edited outside this process.
                 try:
                     self._validate_payload(row["layer"], payload, row["scope"])
+                    self._validate_provenance(provenance, row["scope"] == "global")
                 except ValueError:
                     continue
                 labels = payload.get("labels", []) if row["scope"] == "company" else []
@@ -619,13 +646,20 @@ class MemoryStore:
                     score, relevance = 200 + min(len(selected), 50), "current_source_labels"
                 elif (row["layer"] == "corrective" or kind == "observation"
                       or (has_tables and kind in {"aggregate", "table", "lookup"})
-                      or (has_formulas and kind in {"expression", "historical_template_pattern"})
+                      or (has_formulas and kind in {"expression", "historical_template_pattern", "historical_report_pattern"})
                       or (has_tables and row["layer"] == "semantic" and pattern.get("mapping_roles"))):
                     score, relevance = 100, "general_method_pattern"
+                elif (has_tables and has_current_text and pattern.get("formula_shapes")
+                      and kind in {"historical_template_pattern", "historical_report_pattern"}):
+                    score, relevance = 100, "current_context_method_candidate"
                 else:
                     continue
                 hint = {"id": row["id"], "version": row["version"], "layer": row["layer"], "trust": row["trust"],
                         "scope": row["scope"], "basis": payload["basis"], "pattern": pattern, "relevance": relevance}
+                if relevance == "current_context_method_candidate":
+                    hint["applicability"] = "not_established"
+                if "historical_context" in provenance:
+                    hint["historical_context"] = provenance["historical_context"]
                 if row["scope"] == "company" and payload.get("guidance"):
                     hint["corrective_guidance"] = {"quoted_user_interpretation": payload["guidance"],
                         "authority": "historical_hint_only", "binding": "current_template_and_source_evidence_required"}
@@ -638,7 +672,13 @@ class MemoryStore:
                         if len(canonical({**result, "hints": [candidate_hint]}).encode("utf-8")) <= MAX_HINT_BYTES:
                             hint = candidate_hint
                 if len(canonical({**result, "hints": [hint]}).encode("utf-8")) <= MAX_HINT_BYTES:
-                    rank = (score, int(row["layer"] == "corrective"), int(row["scope"] == "company"), row["updated_at"], row["id"])
+                    # Method content wins an equal-relevance tie before recency.
+                    # Many distinct style examples from one import must not evict
+                    # the calculation method solely because they were saved or
+                    # approved later. Remaining capacity still admits styles.
+                    is_style = kind == "observation" and "style" in pattern
+                    rank = (score, int(row["layer"] == "corrective"), int(not is_style),
+                            int(row["scope"] == "company"), row["updated_at"], row["id"])
                     heapq.heappush(best, (rank, hint))
                     if len(best) > limit:
                         heapq.heappop(best)
@@ -897,11 +937,11 @@ class MemoryStore:
     @staticmethod
     def _validate_provenance(provenance, global_entry=False):
         allowed = {"template_sha256", "source_sha256", "pattern_sha256", "plan_sha256", "manifest_sha256", "origin_digest",
-                   "imported_package_sha256", "run_id", "artifacts", "source_file_count"}
+                   "imported_package_sha256", "run_id", "artifacts", "source_file_count", "historical_context"}
         if not isinstance(provenance, dict) or not set(provenance) <= allowed:
             raise ValueError("Unsupported memory provenance schema")
-        if global_entry and not set(provenance) <= {"template_sha256", "source_sha256", "pattern_sha256", "origin_digest", "imported_package_sha256"}:
-            raise ValueError("Global method provenance may contain deidentified digests only")
+        if global_entry and not set(provenance) <= {"template_sha256", "source_sha256", "pattern_sha256", "origin_digest", "imported_package_sha256", "historical_context"}:
+            raise ValueError("Global method provenance may contain deidentified digests and bounded historical-context availability only")
         for key, value in provenance.items():
             if key.endswith("sha256") or key == "origin_digest":
                 _hash(value, key)
@@ -919,6 +959,28 @@ class MemoryStore:
                         raise ValueError("Invalid historical artifact role or size")
                     _text(artifact["name"], "historical artifact name", 4096)
                     _hash(artifact["sha256"], "historical artifact")
+        if "historical_context" in provenance:
+            context = provenance["historical_context"]
+            if (not isinstance(context, dict) or set(context) != {"template", "source"}
+                    or any(not isinstance(value, str) or value not in {"provided", "not_provided"} for value in context.values())):
+                raise ValueError("Historical context records only whether the original template and SOURCE were provided")
+            artifacts = provenance.get("artifacts", [])
+            for role, commitments in (("template", {"template_sha256", "pattern_sha256"}), ("source", {"source_sha256"})):
+                selected = [a for a in artifacts if a["role"] == role]
+                if context[role] == "not_provided":
+                    if commitments & provenance.keys() or selected or role == "source" and "source_file_count" in provenance:
+                        raise ValueError("Unavailable historical context cannot carry fabricated commitments or artifacts")
+                elif not commitments <= provenance.keys():
+                    raise ValueError("Provided historical context requires its retained identity commitments")
+                elif not global_entry:
+                    if role == "template" and (len(selected) != 1 or selected[0]["sha256"] != provenance["template_sha256"]):
+                        raise ValueError("Historical template commitment must identify its one retained artifact")
+                    if role == "source" and (provenance.get("source_file_count") != len(selected)
+                            or len({a["name"] for a in selected}) != len(selected)
+                            or provenance["source_sha256"] != fingerprint([(a["name"], a["sha256"]) for a in selected])):
+                        raise ValueError("Historical SOURCE commitment must match its exact retained population")
+            if not global_entry and not any(a["role"] == "report" for a in artifacts):
+                raise ValueError("Historical context requires at least one retained report")
 
     def export(self, output_path):
         destination = checked_path(output_path, must_exist=False)
@@ -1132,9 +1194,9 @@ class MemoryStore:
         if method == "memory.get":
             return self.get(params.get("id"))
         if method == "memory.import_history":
-            required = {"template_path", "source_path", "report_paths", "company"}
+            required = {"report_paths", "company"}
             if not required <= set(params):
-                raise ValueError("Historical import requires company, template, SOURCE and reports")
+                raise ValueError("Historical import requires a company and completed reports; the original master and SOURCE are optional")
             return self.import_history(**params)
         if method == "memory.approve":
             return self.approve(params.get("id"), params.get("scope"))

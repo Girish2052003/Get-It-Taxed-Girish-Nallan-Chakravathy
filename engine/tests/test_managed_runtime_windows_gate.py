@@ -16,7 +16,7 @@ from unittest.mock import patch
 
 from engine.tests.update_fixtures import pe_header
 from getittaxed.architecture import architecture_info
-from scripts.verify_managed_runtime import verify
+from scripts.verify_managed_runtime import controller_execution, verify
 from scripts.windows_process_probe import (FileTime, ObservedProcess, ProcessEntry, _console_signature,
                                           descendant_processes, observe_descendant_processes,
                                           system_directory, verify_console_host)
@@ -118,6 +118,16 @@ class WindowsApiFixture:
 
 
 class ManagedWindowsGateTests(unittest.TestCase):
+    def test_wow64_controller_does_not_establish_a_native_32bit_inference_server(self):
+        observed = {"system": "Windows", "native_arch": "x64", "process_arch": "x86", "emulated": True}
+        with self.assertRaises(RuntimeError):
+            controller_execution(observed)
+        self.assertEqual(controller_execution(observed, True), "wow64_compatibility")
+        for altered in ({**observed, "native_arch": "x86", "emulated": False},
+                        {**observed, "system": "Linux"}, {**observed, "emulated": False}):
+            with self.subTest(altered=altered), self.assertRaises(RuntimeError):
+                controller_execution(altered, True)
+
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
@@ -128,12 +138,50 @@ class ManagedWindowsGateTests(unittest.TestCase):
         kernel = patch("scripts.windows_process_probe._kernel32", return_value=self.api)
         error = patch("scripts.windows_process_probe._last_error", side_effect=lambda: self.api.last_error)
         native_error = patch("ctypes.get_last_error", side_effect=lambda: self.api.last_error, create=True)
+        # These fixtures declare an ARM64 boundary regardless of the machine
+        # running the test suite. WOW64 routing has its own explicit case below.
+        redirector = patch("scripts.windows_process_probe._uses_wow64_redirector", return_value=False)
         kernel.start()
         error.start()
         native_error.start()
+        redirector.start()
         self.addCleanup(kernel.stop)
         self.addCleanup(error.stop)
         self.addCleanup(native_error.stop)
+        self.addCleanup(redirector.stop)
+
+    def test_wow64_file_checks_read_native_alias_without_relabelling_the_process_path(self):
+        directory = Path(self.directory.name).resolve()
+        canonical = directory / "System32"
+        native_access = directory / "Sysnative"
+        canonical.mkdir()
+        native_access.mkdir()
+        image = canonical / "conhost.exe"
+        image.write_bytes(pe_header("x86", b"redirected 32-bit file"))
+        actual = native_access / "conhost.exe"
+        actual.write_bytes(pe_header("x64", b"native OS image"))
+        self.api.path, self.api.system_path = str(image), str(canonical)
+        self.api.native = self.api.actual_machine = 0x8664
+        self.api.machine = 0
+        host = {"system": "Windows", "native_arch": "x64", "process_arch": "x86", "emulated": True}
+        powershell = native_access / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+        powershell.parent.mkdir(parents=True)
+        powershell.write_bytes(b"not executed: native-system command fixture")
+        with patch("scripts.windows_process_probe._uses_wow64_redirector", return_value=True):
+            self.assertEqual(system_directory(), canonical)
+            with ObservedProcess(11) as process:
+                self.assertEqual(process.image_path(), image)
+                measured = process.measure(image, host)
+                self.assertEqual(measured["process_arch"], "x64")
+                self.assertFalse(measured["emulated"])
+                self.assertEqual(measured["executable_sha256"], hashlib.sha256(actual.read_bytes()).hexdigest())
+            returned = subprocess.CompletedProcess([], 0, "{}", "")
+            with patch("scripts.windows_process_probe.subprocess.run", return_value=returned) as run:
+                _console_signature(image, canonical, 30)
+            arguments, options = run.call_args
+            self.assertEqual(arguments[0][0], str(powershell))
+            self.assertEqual(arguments[0][-2:], ["-LiteralPath", str(image)])
+            self.assertEqual(options["env"]["PSModulePath"], str(canonical / "WindowsPowerShell/v1.0/Modules"))
 
     def test_retained_handle_binds_actual_image_architecture_hash_and_exit(self):
         with ObservedProcess(11) as process:
@@ -253,11 +301,12 @@ class NativeWindowsProcessTests(unittest.TestCase):
         try:
             host = architecture_info()
             self.assertIn(host["native_arch"], {"x64", "arm64"})
-            self.assertIs(host["emulated"], False)
+            self.assertIn(host["process_arch"], {"x86", "x64", "arm64"})
+            self.assertEqual(host["emulated"], host["native_arch"] != host["process_arch"])
             with ObservedProcess(process.pid) as observed:
                 result = observed.measure(sys.executable, host)
-                self.assertEqual(result["process_arch"], host["native_arch"])
-                self.assertIs(result["emulated"], False)
+                self.assertEqual(result["process_arch"], host["process_arch"])
+                self.assertIs(result["emulated"], host["emulated"])
                 self.assertEqual(len(result["executable_sha256"]), 64)
                 self.assertIn(process.pid, {row["pid"] for row in descendant_processes(os.getpid())})
                 with ObservedProcess(os.getpid()) as parent:
@@ -272,7 +321,7 @@ class NativeWindowsProcessTests(unittest.TestCase):
                 process.terminate()
                 process.wait(timeout=5)
                 self.assertFalse(observed.alive())
-            self.assertEqual(ctypes.sizeof(ProcessEntry), 568)
+            self.assertEqual(ctypes.sizeof(ProcessEntry), 568 if ctypes.sizeof(ctypes.c_void_p) == 8 else 556)
         finally:
             if process.poll() is None:
                 process.terminate()
@@ -328,6 +377,30 @@ class ConsoleHostTrustTests(unittest.TestCase):
             self.assertNotIn("signer_certificate_der", result)
             self.assertIn("not an inference runner", result["role"])
             self.assertTrue(process.alive())
+
+    def test_native_access_alias_keeps_exact_signature_path_and_file_identity(self):
+        # Model only the documented Sysnative access alias: a native process and
+        # verifier identify System32, but the WOW64 caller must open its alias.
+        # Both names belong to this test's owned temporary directory. The
+        # canonical fixture already sits at that root, not in a System32 child.
+        alias = Path(self.directory.name).resolve() / "Sysnative" / "conhost.exe"
+        self.assertTrue(alias.is_relative_to(Path(self.directory.name).resolve()))
+        alias.parent.mkdir()
+        os.link(self.console, alias)
+        self.assertNotEqual(alias.resolve(), self.console)
+        self.assertTrue(alias.samefile(self.console))
+        def access(path, directory=None):
+            return alias if Path(path) == self.console else Path(path)
+        with patch("scripts.windows_process_probe._native_file_access", side_effect=access), \
+                patch("scripts.windows_process_probe._console_signature", return_value=self.signature), \
+                ObservedProcess(11, allow_cleanup_termination=True) as process:
+            measurement = process.measure(self.console, self.host)
+            receipt = verify_console_host(process, self.host, measurement)
+            self.assertTrue(receipt["admitted"])
+            self.assertEqual(["Microsoft Corporation"], receipt["publisher_organizations"])
+            with patch("scripts.windows_process_probe._console_signature",
+                       return_value={**self.signature, "path": str(alias)}), self.assertRaisesRegex(RuntimeError, "publisher"):
+                verify_console_host(process, self.host, measurement)
 
     def test_identical_console_copy_or_other_system_executable_is_not_admitted(self):
         other = self.console.with_name("not-conhost.exe")

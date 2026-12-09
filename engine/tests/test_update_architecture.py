@@ -48,7 +48,7 @@ class UpdateArchitectureTests(unittest.TestCase):
 
     def feed(self):
         value = self.envelope(self.release())
-        value["releases"] = {p: self.envelope(self.release(p)) for p in ("win-x64", "win-arm64")}
+        value["releases"] = {p: self.envelope(self.release(p)) for p in ("win-x64", "win-arm64", "win-x86")}
         return value
 
     def serve(self, data, package=None):
@@ -73,7 +73,7 @@ class UpdateArchitectureTests(unittest.TestCase):
 
     def test_extended_feed_selects_installed_payload_and_verifies_each_signature(self):
         feed = self.feed()
-        for platform in ("win-x64", "win-arm64"):
+        for platform in ("win-x64", "win-arm64", "win-x86"):
             manager = self.manager(platform)
             with self.serve(feed):
                 result = manager.check()
@@ -98,6 +98,19 @@ class UpdateArchitectureTests(unittest.TestCase):
         with self.serve(self.envelope(self.release())):
             self.assertEqual(manager.check()["platform"], "win-x64")
         self.assertTrue(manager.inspect(self.package("win-x64", marker=False))["verified"])
+
+    def test_x86_signed_updates_keep_the_installed_architecture_and_reject_x64_relabelling(self):
+        manager = self.manager("win-x86")
+        self.assertTrue(manager.inspect(self.package("win-x86"))["verified"])
+        with self.serve(self.envelope(self.release())), self.assertRaisesRegex(UpdateError, "No signed update"):
+            manager.check()
+        for override in ({"app/engine/python.exe": pe_header("x64")},
+                         {"app/" + PLATFORM_MARKER: b"win-x64\n"}):
+            with self.subTest(override=list(override)), self.assertRaises(UpdateError):
+                manager.inspect(self.package("win-x86", overrides=override))
+        manager.install(self.package("win-x86"))
+        journal = manager.install_root / "update-transaction.json"
+        self.assertEqual(json.loads(journal.read_text())["platform"], "win-x86")
 
     def test_signed_manifest_cannot_relabel_native_components_or_marker(self):
         manager = self.manager("win-arm64")

@@ -14,10 +14,11 @@ from pathlib import Path
 from openpyxl.formula.tokenizer import Tokenizer
 from openpyxl.utils.cell import get_column_letter
 
-from . import expressions
-from .contracts import canonical, fingerprint, query_is_tabular, query_output_width
+from . import expressions, percentages
+from .contracts import canonical, fingerprint, query_is_tabular, query_output_offsets, query_output_width
 from .calendar_math import parse_period, resolve_date_bound
 from .sources import iter_records
+from .source_population_compatibility import SourcePopulationIncompatible, require_compatible_source_population
 from .workbooks import address, bounds, coordinates, digest_file, inspect_template
 
 
@@ -170,7 +171,7 @@ def predicates(op, scope, *, independent=False, bound_scope=None):
             "value_type", "decimal" if opn in {"gt", "ge", "lt", "le"} else "exact"
         )
         need(
-            mode in {"exact", "text", "decimal", "number", "date"},
+            mode in {"exact", "text", "decimal", "number", "date", "percentage"},
             "unsupported",
             f"Unsupported predicate type {mode}",
         )
@@ -180,12 +181,13 @@ def predicates(op, scope, *, independent=False, bound_scope=None):
                 "ambiguous",
                 "Membership filter requires a list",
             )
-            exp = [coerce(resolve_date_bound(v, scope if bound_scope is None else bound_scope, independent=independent)
+            exp = [percentages.percentage_literal(v) if mode == "percentage" else
+                   coerce(resolve_date_bound(v, scope if bound_scope is None else bound_scope, independent=independent)
                           if mode == "date" else v, mode) for v in expected]
         else:
             if mode == "date":
                 expected = resolve_date_bound(expected, scope if bound_scope is None else bound_scope, independent=independent)
-            exp = coerce(expected, mode)
+            exp = percentages.percentage_literal(expected) if mode == "percentage" else coerce(expected, mode)
         clauses.append((f"filter_{i}", f["field"], opn, exp, mode))
     return clauses
 
@@ -195,6 +197,8 @@ def coerce(val, mode, fmt=None):
         return str(val).strip().casefold()
     if mode in ("decimal", "number"):
         return number(val)
+    if mode == "percentage":
+        return percentages.percentage_operand(val)
     if mode == "date":
         return date_value(val, fmt)
     if mode == "text":
@@ -215,7 +219,9 @@ OPS = {
 
 
 _CITED_NUMBER = re.compile(
-    r"(?<![\w.])([+-]?(?:(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]{1,2}(?:,[0-9]{2})+,[0-9]{3}|[0-9]+)(?:\.[0-9]*)?|\.[0-9]+)(?:[Ee][+-]?[0-9]+)?)(?![\w.])"
+    # A sentence-ending period is punctuation, while a following dotted word
+    # or number remains part of an identifier (for example 1.2.3 or 0.05.csv).
+    r"(?<![\w.])([+-]?(?:(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]{1,2}(?:,[0-9]{2})+,[0-9]{3}|[0-9]+)(?:\.[0-9]*)?|\.[0-9]+)(?:[Ee][+-]?[0-9]+)?)(?!\w|\.[\w.])"
 )
 
 
@@ -276,8 +282,10 @@ def build_cell_input_policy(plan, template):
     for task in plan["tasks"]:
         if query_is_tabular(task["operation"]):
             row, col = coordinates(task["target"])
+            offsets = query_output_offsets(task["operation"])
             bands.append({"sheet": task["sheet"].casefold(), "row": row, "column": col,
-                          "width": query_output_width(task["operation"]), "task_id": task["id"]})
+                          "width": query_output_width(task["operation"]), "task_id": task["id"],
+                          **({"column_offsets": offsets} if offsets != list(range(len(offsets))) else {})})
     return {"version": 1, "template_sha256": template["sha256"], "static_cells": sorted(set(static)),
             "verified_blank_cells": sorted(set(verified_blanks)),
             "table_bands": bands, "written_cells": []}
@@ -305,7 +313,9 @@ def static_input_allowed(sheet, cell, policy):
         return False
     row, col = coordinates(cell)
     return not any(b["sheet"] == str(sheet).casefold() and row >= b["row"]
-                   and b["column"] <= col < b["column"] + b["width"] for b in policy["table_bands"])
+                   and (col - b["column"] in b["column_offsets"] if "column_offsets" in b
+                        else b["column"] <= col < b["column"] + b["width"])
+                   for b in policy["table_bands"])
 
 
 def _numeric_template_reference(source):
@@ -367,8 +377,13 @@ def validate_task_grounding(task, context=None, *, template_cells=None, cell_pol
         need(stored.get("formula") == op["excel_formula"], "contradictory", "Requested formula differs from template")
         return
     literal_values, used, traced_strings = [], set(), []
+    percentage_values, percentage_function = [], False
+    from .relation_schema import relation_specs
+
+    stages = list(relation_specs(op.get("relation")))
     if kind == "expression":
         info = expressions.inspect_expression(op["expression"])
+        percentage_function = "PERCENT_POINTS" in info["functions"]
         used.update(info["variables"])
         if set(info.get("functions", ())) - {"ABS", "ROUND", "IF", "SUM", "MIN", "MAX"}:
             traced_strings.extend(info["strings"])
@@ -384,10 +399,14 @@ def validate_task_grounding(task, context=None, *, template_cells=None, cell_pol
             used == (set(op.get("variables", {})) | set(op.get("constants", {}))),
             "ungrounded_requirement", "Observation bindings must all be used",
         )
-    elif kind == "table":
-        for column in op.get("columns", []):
+    elif kind in ("table", "aggregate", "lookup"):
+        projected = [*(op.get("columns", []) if kind == "table" else []),
+                     *(column for stage in stages if stage.get("type") == "project"
+                       for column in stage.get("columns", []))]
+        for column in projected:
             if column.get("expression"):
                 info = expressions.inspect_expression(column["expression"])
+                percentage_function |= "PERCENT_POINTS" in info["functions"]
                 used.update(info["variables"])
                 if set(info.get("functions", ())) - {"ABS", "ROUND", "IF", "SUM", "MIN", "MAX"}:
                     traced_strings.extend(info["strings"])
@@ -398,8 +417,11 @@ def validate_task_grounding(task, context=None, *, template_cells=None, cell_pol
     # Exact/text identity filters may contain numeric-looking identifiers. Only
     # predicates explicitly interpreted numerically are financial literals here.
     offsets, fixed_dates = [], []
-    for clause in [*op.get("filters", []), *op.get("having", [])]:
-        numeric_default = clause["op"] in {"gt", "ge", "lt", "le"} or clause.get("field") in {"$aggregate", *(m["heading"] for m in op.get("measures", []))}
+    selections = [(op, clause) for clause in [*op.get("filters", []), *op.get("having", [])]]
+    selections.extend(({}, clause) for stage in stages if stage.get("type") == "group"
+                      for clause in stage.get("filters", []))
+    for owner, clause in selections:
+        numeric_default = clause["op"] in {"gt", "ge", "lt", "le"} or clause.get("field") in {"$aggregate", *(m["heading"] for m in owner.get("measures", []))}
         mode = clause.get("value_type", "decimal" if numeric_default else "exact")
         if mode == "date":
             bounds = clause["value"] if clause["op"] == "in" else [clause["value"]]
@@ -408,7 +430,10 @@ def validate_task_grounding(task, context=None, *, template_cells=None, cell_pol
         if mode in {"decimal", "number"}:
             value = clause["value"]
             literal_values.extend(value if clause["op"] == "in" else [value])
-    if not literal_values and not offsets and not fixed_dates and not traced_strings and not op.get("constants") and not op.get("constant_refs"):
+        if mode == "percentage":
+            values = clause["value"] if clause["op"] == "in" else [clause["value"]]
+            percentage_values.extend(percentages.percentage_literal(value) for value in values)
+    if not literal_values and not offsets and not fixed_dates and not traced_strings and not percentage_values and not percentage_function and not op.get("constants") and not op.get("constant_refs"):
         return
     cells = _template_cells(context, template_cells)
     constants = _validated_constants(op, cells, policy)
@@ -428,6 +453,13 @@ def validate_task_grounding(task, context=None, *, template_cells=None, cell_pol
             need(static_input_allowed(ref.get("sheet"), str(ref.get("cell", "")).upper(), policy),
                  "dependency_blocked", "A required, unresolved, or potentially written cell cannot supply a fixed numeric literal; bind its verified task result instead")
         permitted.update(cited_numbers)
+    if percentage_function:
+        need(any(percentages.has_percentage_word(text) for text in cited_text), "ungrounded_requirement",
+             "Percentage-point calculation needs actual percentage wording in the cited template")
+    if percentage_values:
+        permitted_percentages = set().union(*(percentages.cited_percentage_values(text) for text in cited_text))
+        need(all(value in permitted_percentages for value in percentage_values), "ungrounded_requirement",
+             "A percentage threshold differs from all cited template percentage values")
     if fixed_dates:
         periods = [parse_period(text) for text in cited_text]
         cited_days = {p[k] for p in periods if p["status"] == "resolved" for k in ("start","end")}
@@ -455,7 +487,8 @@ def choose(rows, clauses, op):
     for row in rows:
         for label, field, comparison, expected, mode in clauses:
             try:
-                val = coerce(require_value(row, field), mode, op.get("date_format"))
+                val = (percentages.percentage_operand(require_value(row, field), row.get("units", {}).get(field))
+                       if mode == "percentage" else coerce(require_value(row, field), mode, op.get("date_format")))
             except EvidenceError as exc:
                 exc.source_location = {"row": row["row"], "field": field, "predicate": label}
                 raise
@@ -465,7 +498,15 @@ def choose(rows, clauses, op):
         else:
             if op.get("deduplicate") or op.get("deduplicate_by"):
                 fields = op.get("deduplicate_by")
-                key = canonical([require_value(row, f) for f in fields] if fields else row["values"])
+                if not fields:
+                    # Null cached formula results are unknown, not observed equal
+                    # values. Ordinary physically blank cells remain comparable.
+                    for field in row.get("evidence", {}).get("unavailable_fields", {}):
+                        if field in row["values"]:
+                            require_value(row, field)
+                values = [require_value(row, f) for f in fields] if fields else row["values"]
+                units = ([row.get("units", {}).get(f) for f in fields] if fields else row.get("units", {}))
+                key = canonical([values, units])
                 if key in seen:
                     excluded["duplicate"].append(row["row"])
                     continue
@@ -482,7 +523,8 @@ def reconstruct_selection(rows, clauses, op):
         remaining = []
         removed = []
         for record in candidates:
-            actual = coerce(require_value(record, field), mode, op.get("date_format"))
+            actual = (percentages.percentage_operand(require_value(record, field), record.get("units", {}).get(field))
+                      if mode == "percentage" else coerce(require_value(record, field), mode, op.get("date_format")))
             if comparison == "in":
                 accepted = any(actual == item for item in expected)
             elif comparison == "contains":
@@ -509,7 +551,14 @@ def reconstruct_selection(rows, clauses, op):
         dup = []
         for record in candidates:
             fields = op.get("deduplicate_by", [])
-            key = canonical([require_value(record, f) for f in fields] if fields else record["values"])
+            if not fields:
+                unavailable = record.get("evidence", {}).get("unavailable_fields", {})
+                for field in record["values"]:
+                    if field in unavailable:
+                        require_value(record, field)
+            values = [require_value(record, f) for f in fields] if fields else record["values"]
+            units = ([record.get("units", {}).get(f) for f in fields] if fields else record.get("units", {}))
+            key = canonical([values, units])
             if key in first:
                 dup.append(record["row"])
             else:
@@ -701,7 +750,7 @@ def observation(text, variables):
     return "".join(output)
 
 
-def scalar(value, task, value_type=None):
+def scalar(value, task, value_type=None, unit=None):
     if isinstance(value, Decimal):
         value = decimal_string(value)
         value_type = "decimal"
@@ -713,7 +762,52 @@ def scalar(value, task, value_type=None):
     }
     if value_type:
         write["value_type"] = value_type
+    if unit is not None:
+        need(value_type in ("decimal", "number") and value is not None, "ambiguous",
+             "Percentage units require an observed numeric output")
+        write["unit"] = percentages.checked_unit(unit)
     return value, [write]
+
+
+def expression_output_unit(task, context):
+    op = task["operation"]
+    inputs = {}
+    for name, selector in op.get("variables", {}).items():
+        dependency = selector.get("task") if isinstance(selector, dict) else selector
+        receipt = context["upstream"][dependency]
+        receipt = receipt.get("result", receipt)
+        writes = receipt.get("writes", [])
+        if isinstance(selector, dict):
+            writes = [write for write in writes if write["sheet"] == selector["sheet"]
+                      and write["cell"].upper() == selector["cell"].upper()]
+        if len(writes) == 1:
+            inputs[name] = writes[0].get("unit")
+    return percentages.checked_unit(op.get("unit"), percentages.infer_expression_unit(op["expression"], inputs))
+
+
+def projection_output_unit(row, column):
+    inferred = (row.get("units", {}).get(column["field"]) if column.get("field") else
+                percentages.infer_expression_unit(column["expression"], row.get("units", {})))
+    return percentages.checked_unit(column.get("unit"), inferred)
+
+
+def reduction_output_unit(rows, operation):
+    if operation.get("aggregate") == "count":
+        need(operation.get("unit") is None, "ambiguous", "A transaction count does not itself produce a percentage")
+        return None
+    field = operation.get("field")
+    observed = {row.get("units", {}).get(field) for row in rows}
+    need(len(observed) <= 1, "contradictory", "Reduced operands have conflicting or partly unknown percentage units")
+    return percentages.checked_unit(operation.get("unit"), next(iter(observed), None))
+
+
+def grouped_key_cells(rows, names, values):
+    result = []
+    for name, value in zip(names, values):
+        unit = reduction_output_unit(rows, {"field": name})
+        result.append((decimal_string(number(value)) if unit is not None else value,
+                       "decimal" if unit is not None else None, unit))
+    return result
 
 
 def formula_result(task, context, evaluate):
@@ -875,19 +969,27 @@ def formula_result(task, context, evaluate):
     )
 
 
-def grid(task, rows, types):
+def grid(task, rows, types, units=None, *, operation):
     r, c = coordinates(task["target"].upper())
+    offsets = query_output_offsets(operation)
     writes = []
     for i, row in enumerate(rows):
+        need(len(row) == len(offsets), "ambiguous", "Output row differs from its declared physical columns")
         for j, value in enumerate(row):
+            column = c + offsets[j]
+            need(r + i <= 1048576 and column <= 16384, "unsupported", "Output exceeds worksheet grid")
             write = {
                 "sheet": task["sheet"],
-                "cell": address(r + i, c + j),
+                "cell": address(r + i, column),
                 "value": value,
                 "kind": "value",
             }
             if types[i][j]:
                 write["value_type"] = types[i][j]
+            if units is not None and units[i][j] is not None:
+                need(types[i][j] in ("decimal", "number") and value is not None, "ambiguous",
+                     "Percentage units require an observed numeric output")
+                write["unit"] = percentages.checked_unit(units[i][j])
             writes.append(write)
     return rows, writes
 
@@ -905,12 +1007,15 @@ def table_output(task, op, rows, evaluator):
     heads = [col["heading"] for col in cols]
     matrix = []
     types = []
+    units = []
     if op.get("include_headers", True):
         matrix.append(heads)
         types.append([None] * len(cols))
+        units.append([None] * len(cols))
     for row in rows:
         vals = []
         kinds = []
+        quantities = []
         for col in cols:
             need(
                 bool(col.get("field")) != bool(col.get("expression")),
@@ -925,16 +1030,20 @@ def table_output(task, op, rows, evaluator):
                 )
             )
             kind = col.get("value_type")
+            unit = projection_output_unit(row, col)
             if value is None:
                 kind = None
-            elif isinstance(value, Decimal) or kind in ("decimal", "number"):
+                unit = None
+            elif isinstance(value, Decimal) or kind in ("decimal", "number") or unit is not None:
                 value = decimal_string(number(value))
                 kind = "decimal"
             vals.append(value)
             kinds.append(kind)
+            quantities.append(unit)
         matrix.append(vals)
         types.append(kinds)
-    return grid(task, matrix, types)
+        units.append(quantities)
+    return grid(task, matrix, types, units, operation=op)
 
 
 def group_filter_clauses(op, scope, independent=False):
@@ -952,7 +1061,7 @@ def query_output(task, op, rows, total, evaluator, *, group_evidence=None, scope
         and op.get("aggregate") == "count"
         and not op.get("group_by")
     ):
-        return scalar("0", task, "decimal")
+        return scalar("0", task, "decimal", reduction_output_unit(rows, op))
     if which == "table" and not op.get("group_by"):
         return table_output(task, op, rows, evaluator)
     if op.get("group_by"):
@@ -967,35 +1076,45 @@ def query_output(task, op, rows, total, evaluator, *, group_evidence=None, scope
             groups[tuple(require_value(r, k) for k in keys)].append(r)
         mat = []
         types = []
+        units = []
         if op.get("include_headers", True):
             headings = [m["heading"] for m in op["measures"]] if "measures" in op else [op.get("heading", op["aggregate"])]
             mat.append([*keys, *headings])
             types.append([None] * len(mat[0]))
+            units.append([None] * len(mat[0]))
         clauses = group_filter_clauses(op, scope)
         for key, items in groups.items():
+            key_cells = grouped_key_cells(items, keys, key)
             totals = ({m["heading"]:total(items, {**m, "rounding":op.get("rounding")}) for m in op["measures"]}
                       if "measures" in op else {"$aggregate":total(items, op)})
-            group = {"row": list(key), "values": {**dict(zip(keys, key)), **totals}}
+            quantity_units = ({m["heading"]: reduction_output_unit(items, m) for m in op["measures"]}
+                              if "measures" in op else {"$aggregate": reduction_output_unit(items, op)})
+            group = {"row": list(key), "values": {**dict(zip(keys, key)), **totals},
+                     "units": {name: unit for name, unit in {
+                         **{name: cell[2] for name, cell in zip(keys, key_cells)}, **quantity_units}.items() if unit is not None}}
             kept, _ = choose([group], clauses, {})
             if group_evidence is not None:
                 group_evidence.append({"key": list(key), "rows":[r["row"] for r in items], "included": bool(kept)})
             if not kept:
                 continue
-            mat.append([*key, *totals.values()])
-            types.append([None] * len(keys) + ["decimal"] * len(totals))
-        return grid(task, mat, types)
+            mat.append([*[cell[0] for cell in key_cells], *totals.values()])
+            types.append([cell[1] for cell in key_cells] + ["decimal"] * len(totals))
+            units.append([cell[2] for cell in key_cells] + list(quantity_units.values()))
+        return grid(task, mat, types, units, operation=op)
     need(rows, "missing", "No matching source records")
     if which == "aggregate":
-        return scalar(total(rows, op), task, "decimal")
+        return scalar(total(rows, op), task, "decimal", reduction_output_unit(rows, op))
     if which == "lookup":
         need(
             len(rows) == 1, "ambiguous", "Lookup must resolve to exactly one source row"
         )
         val = require_value(rows[0], op["field"])
         kind = op.get("value_type")
-        if kind in ("number", "decimal"):
+        unit = percentages.checked_unit(op.get("unit"), rows[0].get("units", {}).get(op["field"]))
+        if kind in ("number", "decimal") or unit is not None:
             val = decimal_string(number(val))
-        return scalar(val, task, kind)
+            kind = "decimal"
+        return scalar(val, task, kind, unit)
     raise EvidenceError("unsupported", f"Unsupported query type {which}")
 
 
@@ -1009,11 +1128,13 @@ def rebuild_query_writes(task, op, selected, *, group_evidence=None, scope=None)
         )
         kind_hint = op.get("value_type")
         v = require_value(selected[0], op["field"])
-        if kind_hint in ("number", "decimal"):
+        unit = percentages.checked_unit(op.get("unit"), selected[0].get("units", {}).get(op["field"]))
+        if kind_hint in ("number", "decimal") or unit is not None:
             v = decimal_string(number(v))
-        typed_rows = [[(v, kind_hint)]]
+            kind_hint = "decimal"
+        typed_rows = [[(v, kind_hint, unit)]]
     elif kind == "aggregate" and not groups:
-        typed_rows = [[(independently_total(selected, op), "decimal")]]
+        typed_rows = [[(independently_total(selected, op), "decimal", reduction_output_unit(selected, op))]]
     elif kind == "aggregate":
         unique = {}
         for rec in selected:
@@ -1022,25 +1143,30 @@ def rebuild_query_writes(task, op, selected, *, group_evidence=None, scope=None)
         typed_rows = []
         if op.get("include_headers", True):
             headings = [m["heading"] for m in op["measures"]] if "measures" in op else [op.get("heading", op["aggregate"])]
-            typed_rows.append([(h, None) for h in [*groups, *headings]])
+            typed_rows.append([(h, None, None) for h in [*groups, *headings]])
         checked_filters = group_filter_clauses(op, scope, independent=True)
         for key, records in unique.items():
+            key_cells = grouped_key_cells(records, groups, key)
             fields = dict(zip(groups, key))
             numeric_cells = []
+            quantity_units = {name: cell[2] for name, cell in zip(groups, key_cells)}
             for measure in op.get("measures", [op]):
                 label = measure["heading"] if "measures" in op else "$aggregate"
                 fields[label] = independently_total(records, {**measure, "rounding":op.get("rounding")})
-                numeric_cells.append((fields[label], "decimal"))
-            accepted, _ = reconstruct_selection([{"row": list(key), "values": fields}], checked_filters, {})
+                unit = reduction_output_unit(records, measure)
+                quantity_units[label] = unit
+                numeric_cells.append((fields[label], "decimal", unit))
+            accepted, _ = reconstruct_selection([{"row": list(key), "values": fields,
+                                                  "units": {name: unit for name, unit in quantity_units.items() if unit is not None}}], checked_filters, {})
             if group_evidence is not None:
                 group_evidence.append({"key":list(key), "rows":[r["row"] for r in records], "included":bool(accepted)})
             if accepted:
-                typed_rows.append([*[(k, None) for k in key], *numeric_cells])
+                typed_rows.append([*key_cells, *numeric_cells])
     elif kind == "table":
         specs = op["columns"]
         need(specs and not groups, "unsupported", "Unrecognized table projection")
         typed_rows = (
-            [[(c["heading"], None) for c in specs]]
+            [[(c["heading"], None, None) for c in specs]]
             if op.get("include_headers", True)
             else []
         )
@@ -1057,19 +1183,24 @@ def rebuild_query_writes(task, op, selected, *, group_evidence=None, scope=None)
                     )
                 else:
                     value = projected_field(rec, col)
+                unit = projection_output_unit(rec, col)
                 if value is None:
                     dtype = None
-                elif isinstance(value, Decimal) or dtype in ("number", "decimal"):
+                    unit = None
+                elif isinstance(value, Decimal) or dtype in ("number", "decimal") or unit is not None:
                     value = decimal_string(number(value))
                     dtype = "decimal"
-                record.append((value, dtype))
+                record.append((value, dtype, unit))
             typed_rows.append(record)
     else:
         raise EvidenceError("unsupported", f"Unexpected verification operation {kind}")
     r, c = coordinates(task["target"].upper())
+    offsets = query_output_offsets(op)
     writes = []
     for i, rec in enumerate(typed_rows, r):
-        for j, (value, kind_hint) in enumerate(rec, c):
+        need(len(rec) == len(offsets), "ambiguous", "Verified output differs from declared physical columns")
+        for ordinal, (value, kind_hint, unit) in enumerate(rec):
+            j = c + offsets[ordinal]
             need(
                 i <= 1048576 and j <= 16384,
                 "unsupported",
@@ -1083,9 +1214,13 @@ def rebuild_query_writes(task, op, selected, *, group_evidence=None, scope=None)
             }
             if kind_hint:
                 write["value_type"] = kind_hint
+            if unit is not None:
+                need(kind_hint in ("decimal", "number") and value is not None, "ambiguous",
+                     "Percentage units require an observed numeric output")
+                write["unit"] = percentages.checked_unit(unit)
             writes.append(write)
     return (
-        [[v for v, _ in row] for row in typed_rows]
+        [[v for v, _, _ in row] for row in typed_rows]
         if kind == "table" or groups
         else typed_rows[0][0][0]
     ), writes
@@ -1237,6 +1372,13 @@ def _failure_evidence(task, context, rows, excluded):
 
 def execute_task(task, context):
     from . import relations
+    try:
+        require_compatible_source_population(context.get("inventory", {}))
+    except SourcePopulationIncompatible as exc:
+        # Do not enter generic failure analysis: it would enumerate the same
+        # already reduced row population which cannot be accepted for this run.
+        return {"status": "unresolved", "category": exc.category, "reason": str(exc),
+                "value": None, "writes": [], "evidence": {"population_compatibility": exc.details}}
     rows, excluded, evidence = None, None, None
     try:
         op = task["operation"]
@@ -1261,7 +1403,8 @@ def execute_task(task, context):
                     op["expression"], variables, rounding=op.get("rounding")
                 )
             )
-            value, writes = scalar(value, task)
+            unit = expression_output_unit(task, context) if kind == "expression" else None
+            value, writes = scalar(value, task, unit=unit)
             evidence = {
                 "operation": op,
                 "variables": variables,
@@ -1340,6 +1483,12 @@ def execute_task(task, context):
 
 def verify_task(task, result, context):
     from . import relations
+    try:
+        require_compatible_source_population(context.get("inventory", {}))
+    except SourcePopulationIncompatible as exc:
+        return {"passed": False, "category": exc.category, "reason": str(exc),
+                "checks": [{"name": "source_population_compatibility", "passed": False}],
+                "evidence": {"population_compatibility": exc.details}}
     checks = []
 
     def check(name, passed):
@@ -1367,7 +1516,8 @@ def verify_task(task, result, context):
             else:
                 observation(op["text"], variables)
                 calculated = op["text"].format_map(variables)
-            expected, writes = scalar(calculated, task)
+            unit = expression_output_unit(task, context) if task["kind"] == "expression" else None
+            expected, writes = scalar(calculated, task, unit=unit)
             evidence = {
                 "operation": op,
                 "variables": variables,

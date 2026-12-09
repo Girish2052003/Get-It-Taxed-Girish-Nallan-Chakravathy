@@ -13,7 +13,12 @@
       "sha256": "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3",
       "hash_source": "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip.spdx.json",
       "unused_foreign_files": {},
-      "crt_unused_foreign_files": {}
+      "crt_unused_foreign_files": {},
+      "legacy_duckdb_reader": true,
+      "required_loaded_crt": [
+        "msvcp140.dll",
+        "vcruntime140.dll"
+      ]
     },
     "arm64": {
       "platform": "win-arm64",
@@ -37,7 +42,26 @@
           "architecture": "x64",
           "reason": "The official ARM64 archive contains this x64 extra. Remove only these exact bytes after proving no bundled native module imports it. Matching Microsoft CRT files are bundled separately."
         }
-      }
+      },
+      "legacy_duckdb_reader": true,
+      "required_loaded_crt": [
+        "msvcp140.dll",
+        "vcruntime140.dll"
+      ]
+    },
+    "x86": {
+      "platform": "win-x86",
+      "wheel_platform": "win32",
+      "filename": "python-3.12.10-embed-win32.zip",
+      "url": "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-win32.zip",
+      "sha256": "084b9eb24cb848605c895d05b738fbc2572efc8b4c18c415a824065864a2b853",
+      "hash_source": "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-win32.zip.spdx.json",
+      "unused_foreign_files": {},
+      "crt_unused_foreign_files": {},
+      "legacy_duckdb_reader": false,
+      "required_loaded_crt": [
+        "vcruntime140.dll"
+      ]
     }
   }
 }

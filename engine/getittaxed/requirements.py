@@ -4,7 +4,10 @@ import re
 from collections import defaultdict
 from decimal import Decimal, InvalidOperation
 
-from .contracts import PlanError, address, fingerprint
+from openpyxl.utils.cell import coordinate_to_tuple, get_column_letter
+
+from .contracts import PlanError, address, fingerprint, query_output_offsets
+from .percentages import percentage_literal, percentage_occurrences
 
 METRICS = {"count", "sum", "min", "max", "average", "table", "lookup", "expression", "observation", "output"}
 AGGREGATES = {"count", "sum", "min", "max", "average"}
@@ -121,12 +124,14 @@ def checked_predicates(raw, refs):
     for predicate in raw:
         if (
             not isinstance(predicate, dict)
-            or set(predicate) not in ({"op", "value"}, {"op", "value", "field"})
+            or not {"op", "value"} <= set(predicate) <= {"op", "value", "field", "value_type"}
             or predicate.get("op") not in _COMPARATORS
+            or predicate.get("value_type", "decimal") not in {"decimal", "percentage"}
         ):
             raise PlanError("Invalid independent numeric predicate.")
         try:
-            number = Decimal(str(predicate["value"]))
+            mode = predicate.get("value_type", "decimal")
+            number = percentage_literal(predicate["value"]) if mode == "percentage" else Decimal(str(predicate["value"]))
             if not number.is_finite():
                 raise InvalidOperation
         except (InvalidOperation, ValueError):
@@ -142,15 +147,28 @@ def checked_predicates(raw, refs):
         ]
         for ref in refs:
             text = ref["text"].casefold()
-            matches = [m for m in _NUMBER.finditer(text) if Decimal(m.group().replace(",", "")) == number]
-            if any(any(re.search(pattern, text[: m.start()]) for pattern in tokens) for m in matches):
+            positions = ([start for start, _, value in percentage_occurrences(text) if value == number]
+                         if mode == "percentage" else
+                         [m.start() for m in _NUMBER.finditer(text) if Decimal(m.group().replace(",", "")) == number])
+            if any(any(re.search(pattern, text[:start]) for pattern in tokens) for start in positions):
                 break
         else:
             raise PlanError("The cited original wording does not ground the numeric predicate and comparator.")
         checked.append(
-            {"op": predicate["op"], "value": str(predicate["value"]), **({"field": field} if field else {})}
+            {"op": predicate["op"], "value": str(predicate["value"]), **({"field": field} if field else {}),
+             **({"value_type": mode} if "value_type" in predicate else {})}
         )
     return checked
+
+
+def _population_signature(predicates):
+    """Compare grounded numeric predicates independently of spelling and order."""
+    clauses = set()
+    for clause in predicates:
+        mode = clause.get("value_type", "decimal")
+        value = percentage_literal(clause["value"]) if mode == "percentage" else Decimal(clause["value"])
+        clauses.add((clause.get("field", "").casefold(), clause["op"], mode, value))
+    return frozenset(clauses)
 
 
 def _table_contract(entry, evidence):
@@ -166,7 +184,8 @@ def _table_contract(entry, evidence):
         )
     checked = []
     for column in columns:
-        if not isinstance(column, dict) or set(column) != {"heading", "role", "refs"}:
+        if (not isinstance(column, dict) or not {"heading", "role", "refs"} <= set(column)
+                or set(column) - {"heading", "role", "refs", "column_offset"}):
             raise PlanError("Each requested table column needs its heading, role and original citations.")
         role, heading = column["role"], column["heading"]
         if (
@@ -180,7 +199,8 @@ def _table_contract(entry, evidence):
         pattern = r"(?<!\w)" + re.escape(heading) + r"(?!\w)"
         if not any(re.search(pattern, ref["text"]) for ref in refs):
             raise PlanError("A requested table heading must be present in its own cited original wording.")
-        checked.append({"heading": heading, "role": role, "refs": refs})
+        checked.append({"heading": heading, "role": role, "refs": refs,
+                        **({"column_offset": column["column_offset"]} if "column_offset" in column else {})})
     roles = [c["role"] for c in checked]
     if roles != ["value"] * len(roles):
         group_count = roles.count("group")
@@ -190,7 +210,79 @@ def _table_contract(entry, evidence):
             and all(role in AGGREGATES for role in roles[group_count:])
         ):
             raise PlanError("Grouped requirements need ordered grouping columns followed by named measures.")
+    _bind_column_positions(entry, checked)
     return {"output_columns": checked}
+
+
+def _bind_column_positions(entry, columns):
+    """Use actual header coordinates, never a heading's ordinal in model prose.
+
+    A complete, uniquely cited header row aligned to the declared table origin
+    gives the physical positions even if the proposal omitted their offsets.
+    Narrative-only and relocated legacy declarations retain their old layout.
+    An explicit new offset always needs its own exact physical header citation.
+    """
+    row, origin = coordinate_to_tuple(entry["target"])
+    anchors, all_anchors = [], []
+    for column in columns:
+        cited = {coordinate_to_tuple(ref["cell"]) for ref in column["refs"]
+                 if ref["sheet"] == entry["sheet"] and address(ref.get("cell"))
+                 and ref["text"].strip() == column["heading"].strip()}
+        all_anchors.append(cited)
+        anchors.append({position for position in cited if position[0] <= row})
+
+    def position_error(index, offset, fallback):
+        later = sorted(position for position in all_anchors[index]
+                       if position[0] > row and position[1] == origin + offset)
+        if not anchors[index] and later:
+            locations = ", ".join(f"{entry['sheet']}!{get_column_letter(col)}{r}" for r, col in later)
+            return (f"The output target {entry['sheet']}!{entry['target']} precedes its own cited heading "
+                    f"{columns[index]['heading']!r} at {locations}. Select the actual output location at or below "
+                    "the cited header according to the current workbook; a title or instruction is not automatically a destination.")
+        return fallback
+
+    # A missing peer citation or optional offset cannot erase a resolved
+    # physical heading. Even a partial header establishes that its own output
+    # cannot begin above it. This rejects the proposed row without guessing
+    # missing column positions or changing narrative-only projection layouts.
+    for index, choices in enumerate(all_anchors):
+        if choices and all(position[0] > row for position in choices):
+            position = min(choices)
+            raise PlanError(position_error(index, position[1] - origin,
+                "The output target precedes its own cited heading."))
+    unique = [next(iter(choices)) if len(choices) == 1 else None for choices in anchors]
+    inferred = None
+    if (all(position is not None for position in unique) and unique[0][1] == origin
+            and len({position[0] for position in unique}) == 1):
+        inferred = [position[1] - origin for position in unique]
+    offsets = []
+    explicit = False
+    for index, (column, choices) in enumerate(zip(columns, anchors)):
+        if "column_offset" in column:
+            explicit = True
+            offset = column["column_offset"]
+            if type(offset) is not int or not 0 <= offset < 16384 or origin + offset > 16384:
+                raise PlanError("A requested output column offset must identify an Excel column from its table origin.")
+            if {position[1] for position in choices} != {origin + offset}:
+                raise PlanError(position_error(index, offset,
+                    "A requested output column offset needs an unambiguous exact heading citation at that physical column."))
+        else:
+            offset = inferred[index] if inferred is not None else index
+            if choices and {position[1] for position in choices} != {origin + offset}:
+                raise PlanError(
+                    "A cited physical heading contradicts the default contiguous output layout. "
+                    "Provide the remaining exact column citations or a grounded explicit layout; "
+                    "a known column position cannot be silently replaced by the default.")
+        offsets.append(offset)
+    query_output_offsets({"type": "table", "columns": columns, "column_offsets": offsets})
+    if origin + offsets[-1] > 16384:
+        raise PlanError("Requested output column positions exceed Excel bounds.")
+    if explicit or offsets != list(range(len(columns))):
+        for index, (column, offset, choices) in enumerate(zip(columns, offsets, anchors)):
+            if {position[1] for position in choices} != {origin + offset}:
+                raise PlanError(position_error(index, offset,
+                    "Every explicitly positioned output column needs its own exact heading citation."))
+            column["column_offset"] = offset
 
 
 def operation_output_columns(kind, operation):
@@ -206,6 +298,32 @@ def operation_output_columns(kind, operation):
     if kind == "table":
         return [("value", c.get("heading")) for c in operation.get("columns", [])]
     return []
+
+
+def _merge_table_layout(prior, current, entry, evidence):
+    """Merge evidence for an agreed layout, never different financial columns.
+
+    Blind and primary inventories need not choose identical original citations
+    or spell out an already implied contiguous offset. Compare the actual
+    headings, aggregation roles and physical positions; keep every grounded
+    citation and recheck the combined layout before accepting it.
+    """
+    message = "Conflicting output column inventories at the same requested table target."
+    if set(prior) != {"output_columns"} or set(current) != {"output_columns"}:
+        raise PlanError(message)
+    old, new = prior["output_columns"], current["output_columns"]
+    signature = lambda columns: [(column["heading"], column["role"], column.get("column_offset", index))
+                                 for index, column in enumerate(columns)]
+    if signature(old) != signature(new):
+        raise PlanError(message)
+    columns = []
+    for left, right in zip(old, new):
+        column = {**left, "refs": list(left["refs"])}
+        column["refs"].extend(ref for ref in right["refs"] if ref not in column["refs"])
+        if "column_offset" in right:
+            column["column_offset"] = right["column_offset"]
+        columns.append(column)
+    return _table_contract({**entry, "output_columns": columns}, evidence)
 
 
 def _normalized(entries, template, evidence):
@@ -245,20 +363,26 @@ def _normalized(entries, template, evidence):
         if metric == "table":
             layout = _table_contract(entry, evidence)
             prior = {k: v for k, v in item.items() if k in {"output_columns", "columns_unresolved"}}
-            if prior and prior != layout:
-                raise PlanError("Conflicting output column inventories at the same requested table target.")
-            item.update(layout)
             for column in layout.get("output_columns", []):
                 refs.extend(ref for ref in column["refs"] if ref not in refs)
-        elif "output_columns" in entry or "columns_unresolved" in entry:
-            raise PlanError("Only a tabular output requirement can declare a table layout.")
+            predicates = checked_predicates(entry.get("predicates", []), refs)
+            if prior and _population_signature(item.get("predicates", [])) != _population_signature(predicates):
+                raise PlanError("Conflicting table population predicates at the same requested table target.")
+            if prior and prior != layout:
+                layout = _merge_table_layout(prior, layout, entry, evidence)
+            item.update(layout)
+            if predicates and not prior:
+                item["predicates"] = predicates
+        else:
+            if "output_columns" in entry or "columns_unresolved" in entry:
+                raise PlanError("Only a tabular output requirement can declare a table layout.")
+            predicates = checked_predicates(entry.get("predicates", []), refs)
+            if predicates:
+                dest = item.setdefault("predicates", [])
+                dest.extend(p for p in predicates if p not in dest)
         for ref in refs:
             if ref not in item["refs"]:
                 item["refs"].append(ref)
-        predicates = checked_predicates(entry.get("predicates", []), refs)
-        if predicates:
-            dest = item.setdefault("predicates", [])
-            dest.extend(p for p in predicates if p not in dest)
     return list(by_key.values())
 
 
@@ -272,6 +396,95 @@ def make_manifest(template, requirements, *, issues=None):
         "issues": list(issues or []),
     }
     return {**body, "sha256": fingerprint(body)}
+
+
+def uncertain_output_cells(template, issues):
+    """Unclassified cells cannot become verified inputs inside a disputed table."""
+    if any(issue.get("category") == "inventory_page_unresolved" for issue in issues):
+        return {(sheet["name"], cell["address"]) for sheet in template["sheets"] for cell in sheet["cells"]}
+    disputed = defaultdict(list)
+    for issue in issues:
+        if issue.get("category") != "inventory_conflict" or not issue.get("declarations"):
+            continue
+        row, start = coordinate_to_tuple(issue["cell"])
+        columns = set()
+        for declaration in issue["declarations"]:
+            if declaration.get("columns_unresolved"):
+                columns = None
+                break
+            columns.update(start + column.get("column_offset", i)
+                           for i, column in enumerate(declaration["output_columns"]))
+        disputed[issue["sheet"]].append((row, start, columns))
+    unknown = set()
+    for sheet in template["sheets"]:
+        bands = disputed.get(sheet["name"])
+        if not bands:
+            continue
+        for cell in sheet["cells"]:
+            row, col = coordinate_to_tuple(cell["address"])
+            if any(row >= top and col >= start and (columns is None or col in columns)
+                   for top, start, columns in bands):
+                unknown.add((sheet["name"], cell["address"]))
+    return unknown
+
+
+def reconciled_inventory(template, declarations, issues):
+    """Preserve incompatible reviewed layouts without choosing either output."""
+    grouped = defaultdict(list)
+    for declaration in declarations:
+        if declaration["metric"] == "table":
+            grouped[declaration["sheet"], declaration["target"]].append(declaration)
+    comparisons = [(target, entries) for target, entries in grouped.items()
+                   if any(entry != entries[0] for entry in entries[1:])]
+    if not comparisons:
+        return make_manifest(template, declarations, issues=issues)
+    evidence = evidence_index(template)
+    replacements = {}
+    issues = list(issues)
+    for (sheet, target), entries in comparisons:
+        candidates = []
+        layouts = set()
+        for entry in entries:
+            candidate, = _normalized([entry], template, evidence)
+            layout = {key: candidate[key] for key in ("output_columns", "columns_unresolved") if key in candidate}
+            layouts.add(fingerprint(layout))
+            if candidate not in candidates:
+                candidates.append(candidate)
+        populations = {_population_signature(candidate.get("predicates", [])) for candidate in candidates}
+        if len(layouts) == 1 and len(populations) == 1:
+            continue
+        reason = ("Independent inventories disagree on the requested table population."
+                  if len(populations) > 1 else "Independent inventories disagree on the requested table layout.")
+        refs = []
+        for candidate in candidates:
+            refs.extend(ref for ref in candidate["refs"] if ref not in refs)
+        merged = {"sheet": sheet, "target": target, "metric": "table",
+                  "description": candidates[0]["description"], "refs": refs}
+        if len(populations) == 1 and all(c.get("output_columns") for c in candidates):
+            layout = {"output_columns": candidates[0]["output_columns"]}
+            try:
+                for candidate in candidates[1:]:
+                    layout = _merge_table_layout(layout, {"output_columns": candidate["output_columns"]},
+                                                 merged, evidence)
+            except PlanError:
+                pass
+            else:
+                replacements[sheet, target] = {**merged, **layout, "predicates": candidates[0].get("predicates", [])}
+                continue
+        replacements[sheet, target] = {**merged, "description": reason, "columns_unresolved": reason}
+        issues.append({"category": "inventory_conflict", "sheet": sheet, "cell": target,
+                       "reason": reason, "declarations": candidates})
+    retained = []
+    for declaration in declarations:
+        key = declaration["sheet"], declaration["target"]
+        if declaration["metric"] == "table" and key in replacements:
+            replacement = replacements[key]
+            if replacement is not None:
+                retained.append(replacement)
+                replacements[key] = None
+        else:
+            retained.append(declaration)
+    return make_manifest(template, retained, issues=issues)
 
 
 def validate_requirement_manifest(manifest, template):
@@ -299,6 +512,11 @@ def _matches_predicate(clause, expected):
     if "field" in expected and str(clause.get("field", "")).casefold() != expected["field"].casefold():
         return False
     try:
+        if expected.get("value_type") == "percentage":
+            return (clause.get("value_type") == "percentage"
+                    and percentage_literal(clause.get("value")) == percentage_literal(expected["value"]))
+        if clause.get("value_type") == "percentage":
+            return False
         return Decimal(str(clause.get("value"))) == Decimal(expected["value"])
     except (InvalidOperation, ValueError):
         return False
@@ -318,7 +536,13 @@ def task_satisfies_requirement(task, req):
     columns = operation_output_columns(kind, task["operation"])
     if metric == "table":
         required = [(column["role"], column["heading"]) for column in req.get("output_columns", [])]
-        return bool(required) and columns == required
+        try:
+            positions = query_output_offsets(task["operation"])
+        except PlanError:
+            return False
+        return (bool(required) and columns == required
+                and positions == [column.get("column_offset", i)
+                                  for i, column in enumerate(req.get("output_columns", []))])
     if columns:
         return False
     if metric in AGGREGATES:
@@ -342,6 +566,12 @@ def check_mappings(cells, tasks, requirements):
             if not columns or actual != columns:
                 raise PlanError(
                     f"Required output columns at {key[0]}!{key[1]} differ. Expected {columns}, received {actual}."
+                )
+            expected_offsets = [column.get("column_offset", i) for i, column in enumerate(req["output_columns"])]
+            if query_output_offsets(task["operation"]) != expected_offsets:
+                raise PlanError(
+                    f"Required output column positions at {key[0]}!{key[1]} differ. "
+                    f"Expected offsets {expected_offsets}, received {query_output_offsets(task['operation'])}."
                 )
         if (
             entry.get("kind") not in {"output", "observation", "formula", "unresolved"}

@@ -15,6 +15,8 @@ from lxml import etree as ET
 from openpyxl.formula.tokenizer import Tokenizer, TokenizerError
 from openpyxl.utils.cell import column_index_from_string, get_column_letter
 from .workbook_references import resolve_formula_reference
+from .number_formats import NumberFormatCatalog, WorksheetNumberFormats, SnapshotNumberFormats, check_write_format
+from .ooxml_text import decode_xstring, encode_xstring
 
 NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
@@ -94,7 +96,7 @@ def rich_text(node):
     if node is None:
         return ""
     return "".join(
-        t.text or "" for t in node.xpath("./m:t|./m:r/m:t", namespaces={"m": NS})
+        decode_xstring(t.text or "") for t in node.xpath("./m:t|./m:r/m:t", namespaces={"m": NS})
     )
 
 
@@ -115,6 +117,8 @@ def read_cell(cell, strings):
         if index < 0 or index >= len(strings):
             raise ValueError("Invalid shared string index")
         value = strings[index]
+    elif kind == "str" and value is not None:
+        value = decode_xstring(value)
     elif kind == "b" and value is not None:
         if value not in ("0", "1"):
             raise ValueError("Invalid workbook Boolean")
@@ -190,6 +194,9 @@ def uninterpreted_parts(package):
         "control": "interactive_control", "ctrlProp": "interactive_control",
         "vbaProject": "workbook_macro", "externalLink": "external_data_definition",
         "connections": "external_data_definition", "queryTable": "external_data_definition",
+        "pivotTable": "pivot_table", "pivotCacheDefinition": "pivot_cache",
+        "pivotCacheRecords": "pivot_cache", "webextension": "web_addin",
+        "webextensiontaskpanes": "web_addin",
     }
     # Relationship types carry meaning even if an OOXML producer uses unfamiliar
     # part filenames. The path checks below also expose retained orphan features.
@@ -231,10 +238,16 @@ def uninterpreted_parts(package):
             feature = "workbook_macro"
         elif path.startswith("xl/externallinks/") or path.startswith("xl/querytables/") or path == "xl/connections.xml":
             feature = "external_data_definition"
+        elif path.startswith("xl/pivottables/"):
+            feature = "pivot_table"
+        elif path.startswith("xl/pivotcache/"):
+            feature = "pivot_cache"
+        elif path.startswith("xl/webextensions/"):
+            feature = "web_addin"
         if feature:
             with package.open(part) as stream:
                 sha = hashlib.file_digest(stream, "sha256").hexdigest()
-            features.append({"feature": feature, "part": part, "sha256": sha,
+            features.append({"feature": feature, "part": part, "sha256": sha, "handling": "preserved_not_executed",
                              "reason": "Preserved package content is not interpreted as audit requirements by the current cell planner."})
     return features
 
@@ -277,6 +290,8 @@ def inspect_template(path):
     sheets, refs, unsupported = [], [], []
     with zipfile.ZipFile(path) as package:
         root, links, layout = package_layout(package)
+        number_formats = NumberFormatCatalog(package, links, xml)
+        sheet_formats = {}
         strings = shared_strings(package, links)
         names_data = [{"name": n.get("name"), "text": n.text, "local_sheet_id": n.get("localSheetId")}
                       for n in root.iter(tag("definedName"))]
@@ -300,11 +315,16 @@ def inspect_template(path):
                 unsupported.append({"sheet": name, "feature": kind})
                 continue
             tree = xml(package, part)
+            sheet_formats[name] = WorksheetNumberFormats(tree, number_formats)
+            sheet["number_format_defaults"] = sheet_formats[name].snapshot()
+            sheet["number_format_overrides"] = sheet_formats[name].overrides
             understood.update(related_instructions(package, part, sheet))
+            table_parts = []
             for table_kind, table_part in relationships(package, part).values() if posixpath.join(posixpath.dirname(part), '_rels', posixpath.basename(part) + '.rels') in package.namelist() else []:
                 if table_kind != 'table':
                     continue
                 table_node = xml(package, table_part)
+                table_parts.append((table_part, table_node))
                 columns = [c.get('name') for c in table_node.findall('m:tableColumns/m:tableColumn', {'m': NS})]
                 table_area = table_node.get('ref', '')
                 top, left, bottom, right = bounds(table_area)
@@ -316,6 +336,12 @@ def inspect_template(path):
                                     'display_name': table_node.get('displayName') or table_node.get('name'),
                                     'sheet': name, 'range': table_area, 'columns': columns,
                                     'header_rows': headers, 'total_rows': totals, 'part': table_part})
+            from .workbook_features import inspect_computations
+            computations, _ = inspect_computations(package, part, table_parts)
+            if computations:
+                sheet["computation_features"] = computations
+                unsupported.extend({**feature, "sheet": name, "sha256": feature["declaration_sha256"]}
+                                   for feature in computations)
 
             def record(kind, text, area=None):
                 if not text or not text.strip():
@@ -367,12 +393,15 @@ def inspect_template(path):
                         {
                             "columns": [int(col.get("min")), int(col.get("max"))],
                             "style": int(col.get("style")),
+                            **number_formats.fields(int(col.get("style")), "column"),
                         }
                     )
             for row in tree.iter(tag("row")):
                 if row.get("s"):
                     sheet["formatted_ranges"].append(
-                        {"row": int(row.get("r")), "style": int(row.get("s"))}
+                        {"row": int(row.get("r")), "style": int(row.get("s")),
+                         "custom_format": row.get("customFormat", "0") in ("1", "true"),
+                         **number_formats.fields(int(row.get("s")), "row")}
                     )
                 for node in row.findall(tag("c")):
                     cell = read_cell(node, strings)
@@ -460,6 +489,10 @@ def inspect_template(path):
                                     }
                                 )
                                 already.add(loc)
+        for sheet in sheets:
+            if sheet["name"] in sheet_formats:
+                for cell in sheet["cells"]:
+                    cell.update(sheet_formats[sheet["name"]].fields(cell["address"]))
         for defined in names_data:
             if not (defined["name"] or "").startswith("_xlnm."):
                 try:
@@ -475,7 +508,8 @@ def inspect_template(path):
         "sha256": digest_file(path),
         "sheets": sheets,
         "metadata": {"unsupported": [f for f in unsupported if f.get("part") not in understood or f.get("feature") == "unanchored_instruction"],
-                     "defined_names": names_data, "tables": tables_data, "date_system": epoch},
+                     "defined_names": names_data, "tables": tables_data, "date_system": epoch,
+                     "number_formats": number_formats.snapshot()},
     }
 
 
@@ -603,7 +637,7 @@ def patch_sheet(tree, writes, warnings):
             node.set("t", "inlineStr")
             new = ET.Element(tag("is"))
             text = ET.SubElement(new, tag("t"))
-            text.text = value
+            text.text = encode_xstring(value)
             if value != value.strip():
                 text.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
         else:
@@ -632,7 +666,7 @@ def patch_sheet(tree, writes, warnings):
                 text = "1" if cached else "0"
             elif kind == "text" and isinstance(cached, str):
                 node.set("t", "str")
-                text = cached
+                text = encode_xstring(cached)
             else:
                 raise ValueError(f"Invalid formula cache at {loc}")
             val_node = ET.Element(tag("v"))
@@ -674,6 +708,45 @@ def precision_issues(writes):
             reason = "The output is not an exact supported decimal value."
         result.append({"sheet": write["sheet"], "cell": write["cell"], "category": "excel_precision", "reason": reason, "exact": str(value)})
     return result
+
+
+def number_format_issues(template, writes):
+    """Reject percentage representation conflicts against the captured styles.
+
+    An older execution snapshot may omit style metadata. Its original captured
+    workbook is reread only if the stored input hash still agrees. No current
+    user edit is substituted for that run's input, and no value is rescaled.
+    """
+    if not writes:
+        return []
+    if not isinstance(template, dict):
+        template = inspect_template(template)
+    if "number_formats" not in template.get("metadata", {}):
+        path = template.get("path")
+        try:
+            original_available = bool(path) and template.get("sha256") == digest_file(path)
+        except OSError:
+            # Missing original styles remain unsupported for an actual numeric
+            # write. They cannot prevent unrelated unresolved outputs being
+            # recorded, or cause a current workbook to replace the old snapshot.
+            original_available = False
+        if original_available:
+            template = inspect_template(path)
+    catalogue = template.get("metadata", {}).get("number_formats", {})
+    formats = {sheet["name"]: SnapshotNumberFormats(sheet, catalogue) for sheet in template["sheets"]}
+    issues = []
+    for write in writes:
+        formatter = formats.get(write["sheet"])
+        if formatter is None:
+            issues.append({"sheet": write["sheet"], "cell": write["cell"], "category": "number_format_unsupported",
+                           "reason": "The output worksheet is absent from the captured template."})
+            continue
+        original = formatter.cells.get(write["cell"], {}).get("formula")
+        issue, _ = check_write_format(write, formatter.fields(write["cell"]), original_formula=original,
+                                      overrides=formatter.overrides)
+        if issue:
+            issues.append(issue)
+    return issues
 
 
 def validation_issues(template_path, writes):
@@ -745,6 +818,7 @@ def write_report(template_path, output_path, writes, annotations=None):
     from .workbook_notes import NoteParts
 
     groups, note_groups, seen, annotated, warnings = {}, {}, set(), set(), []
+    number_format_checks = []
     for write in writes:
         key = (write["sheet"], write["cell"])
         coordinates(key[1])
@@ -767,7 +841,8 @@ def write_report(template_path, output_path, writes, annotations=None):
         staged = Path(temp) / "report"
         shutil.copyfile(source, snapshot)
         with zipfile.ZipFile(snapshot) as package:
-            _, _, layout = package_layout(package)
+            _, links, layout = package_layout(package)
+            number_formats = NumberFormatCatalog(package, links, xml)
             changes = NoteParts(package)
             sheets = {n: p for n, _, k, p in layout if k == "worksheet"}
             for sheet in sorted(groups.keys() | note_groups.keys()):
@@ -776,6 +851,17 @@ def write_report(template_path, output_path, writes, annotations=None):
                 part = sheets[sheet]
                 tree = xml(package, part)
                 if sheet in groups:
+                    formatter = WorksheetNumberFormats(tree, number_formats)
+                    for write in groups[sheet]:
+                        node = formatter.cells.get(write["cell"])
+                        formula = node.find(tag("f")) if node is not None else None
+                        original = "=" + (formula.text or "") if formula is not None else None
+                        issue, observation = check_write_format(write, formatter.fields(write["cell"]),
+                                                               original_formula=original, overrides=formatter.overrides)
+                        if issue:
+                            raise ValueError(f"{sheet}!{write['cell']}: {issue['reason']}")
+                        if observation:
+                            number_format_checks.append(observation)
                     patch_sheet(tree, groups[sheet], warnings)
                 if sheet in note_groups:
                     changes.annotate(tree, sheet, part, note_groups[sheet], warnings)
@@ -808,4 +894,5 @@ def write_report(template_path, output_path, writes, annotations=None):
         "writes": len(seen),
         "annotations": len(annotated),
         "warnings": warnings,
+        "number_format_checks": number_format_checks,
     }

@@ -12,7 +12,6 @@ from datetime import datetime, timezone
 import math
 import os
 import re
-import shutil
 import sys
 from pathlib import Path, PurePosixPath
 
@@ -308,9 +307,18 @@ def _cpu_identity():
     if sys.platform.startswith("linux"):
         text = _read(Path("/proc/cpuinfo")) or ""
         name = re.search(r"^(?:model name|Hardware)\s*:\s*(.+)$", text, re.MULTILINE)
-        flags = re.search(r"^(?:flags|Features)\s*:\s*(.+)$", text, re.MULTILINE)
+        observed_flags = [set(value.split()) for value in
+                          re.findall(r"^(?:flags|Features)\s*:\s*([^\n]*)$", text, re.MULTILINE)]
+        processors = [block for block in re.split(r"\n\s*\n", text)
+                      if re.search(r"^processor\s*:\s*\d+\s*$", block, re.MULTILINE)]
+        complete = bool(processors) and all(len(re.findall(r"^(?:flags|Features)\s*:", block, re.MULTILINE)) == 1 for block in processors)
+        # A first-core feature can be absent on another heterogeneous core.
+        # A core with missing feature metadata is not evidence of support.
+        flags = sorted(set.intersection(*observed_flags)) if complete and observed_flags else []
         return {"name": name[1].strip() if name else None,
-                "instruction_features": flags[1].split() if flags else [], "identity_source": "Linux /proc/cpuinfo"}
+                "instruction_features": flags, "feature_observation_count": len(observed_flags),
+                "processor_observation_count": len(processors), "feature_observations_complete": complete,
+                "identity_source": "Linux /proc/cpuinfo"}
     if os.name == "nt":
         try:
             import winreg
@@ -333,26 +341,26 @@ def _cpu_identity():
 def discover_hardware(storage_path=None):
     """Read hardware and its observation limits without changing any setting."""
     from .architecture import architecture_info
-    from .hardware_devices import discover_devices
+    from .hardware_devices import discover_devices, observe_storage
+    from .platform_support import discover_platform, discover_platform_support
     observed = _measure_resources()
     observed["cpu"].update(_cpu_identity())
-    path = Path(storage_path).expanduser().resolve() if storage_path is not None else Path.cwd()
-    while not path.exists() and path != path.parent:
-        path = path.parent
-    storage = {"status": "unknown", "path": str(path), "total_bytes": None, "used_bytes": None,
-               "available_bytes": None, "source": "shutil.disk_usage"}
-    try:
-        usage = shutil.disk_usage(path)
-        storage.update(status="observed", total_bytes=usage.total, used_bytes=usage.used, available_bytes=usage.free)
-    except OSError:
-        observed["warnings"].append("Available storage could not be measured for the selected data directory.")
+    storage, storage_error = observe_storage(storage_path)
+    if storage_error:
+        observed["warnings"].append("Available storage could not be measured for the selected data directory. " + storage_error)
     gpu = discover_devices()
     observed["warnings"].extend(gpu["warnings"])
     acceleration = [{"backend": "CPU", "status": "processor_observed" if observed["cpu"].get("available_cores") else "unknown",
                      "inference_verified": False, "source": "Operating-system CPU observations"}]
     for device in gpu["devices"]:
         acceleration.extend({**entry, "device_id": device["id"]} for entry in device.get("acceleration", []))
-    return {"version": 1, "measured_at": datetime.now(timezone.utc).isoformat(), "platform": architecture_info(),
+    identity = architecture_info()
+    operating_system = discover_platform(identity)
+    support = discover_platform_support(identity, environment=operating_system)
+    observed["warnings"].extend(operating_system["warnings"] + support["warnings"])
+    return {"version": 1, "measured_at": datetime.now(timezone.utc).isoformat(), "platform": identity,
+            "platform_support": support, "operating_system": operating_system,
+            "compatibility": operating_system["application_payload"],
             **observed, "storage": storage, "gpu": gpu, "acceleration": acceleration,
             "note": "Hardware observations and driver/API availability are not a benchmark or proof of model compatibility."}
 

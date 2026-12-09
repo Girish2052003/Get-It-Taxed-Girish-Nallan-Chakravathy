@@ -1,0 +1,105 @@
+{
+  "schema_version": 1,
+  "kind": "retained live local-model financial acceptance attempt",
+  "passed": false,
+  "workload": "ordinary built-in synthetic financial acceptance sample; not actual customer H1",
+  "authored_plan_used": false,
+  "known_answers_sent_to_model": false,
+  "source_binding": {
+    "verified_against_commit": "019d01d11e97e279d5c8356530386c53a3b904a6",
+    "engine_python_tree_sha256": "660e1cd2bc640fb50877401c8ba358d67f9ce60553daa1aa078c780082553de0",
+    "verified_snapshot_files": 70,
+    "all_snapshot_files_match_commit": true,
+    "note": "The experiment used a frozen source snapshot before its changes were committed. Every snapshot file was subsequently compared to the specified commit."
+  },
+  "model": {
+    "name": "Qwen3.5-2B-Q4_K_M",
+    "bytes": 1280835840,
+    "sha256": "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223"
+  },
+  "runtime": {
+    "name": "llama.cpp",
+    "build": "b12977",
+    "archive_sha256": "59087e9af2e630a53bc41949c297b69a34d8c2b5aa6b60e1aa1fe11804d0a76b",
+    "launcher_sha256": "fda6b60b616156b6a8c8b1c151de6388121932b241bbd18f47e2fcfdbd9de141",
+    "platform": "linux-x64",
+    "threads": 4,
+    "parallel_slots": 1,
+    "context_tokens": 16384,
+    "gpu_layers": 0
+  },
+  "settings": {
+    "network_mode": "offline",
+    "max_workers": 1,
+    "run_timeout_seconds": 1200,
+    "max_tool_calls": 400,
+    "max_tokens_per_run": 12000000,
+    "planning_page_bytes": 11000,
+    "planning_page_selection": "automatic"
+  },
+  "request": {
+    "protocol": "openai_chat",
+    "temperature": 0,
+    "max_output_tokens": 8192,
+    "timeout_seconds": 300
+  },
+  "thinking": {
+    "server_setting": "--reasoning off",
+    "actual_post_template_kwargs": {
+      "enable_thinking": false
+    },
+    "actual_response_format": "json_schema",
+    "embedded_template_bytes": 7816,
+    "embedded_template_sha256": "7f0e529032c25183bcd66c7f238da2d377f43be754a94e2725a58c4e16d2ed67",
+    "embedded_template_explicitly_supports_enable_thinking": true,
+    "first_response_has_reasoning_content": false,
+    "first_response_is_valid_json": true,
+    "second_response_partial_text_available": false
+  },
+  "result": {
+    "final_status": "waiting",
+    "accepted_inventory": false,
+    "accepted_plan": false,
+    "published_reports": 0,
+    "elapsed_seconds": 397.33362873700025,
+    "sampled_process_tree_peak_rss_bytes": 2394877952,
+    "budget": {
+      "max_calls": 400,
+      "max_reserved_units": 12000000,
+      "calls": 4,
+      "reserved_units": 146835
+    },
+    "attempts_retained": 2,
+    "in_flight_attempt_retained": true,
+    "owned_server_stopped": true
+  },
+  "first_response": {
+    "elapsed_seconds": 90.7609376019991,
+    "valid_json": true,
+    "accepted": false,
+    "validation_issues": [
+      {
+        "path": "scope",
+        "reason": "scope.metadata.period_refs: the cited audit period is ambiguous or lacks a supported date expression."
+      }
+    ]
+  },
+  "correction_response": {
+    "elapsed_seconds": 300.10979111599954,
+    "complete_response_returned": false,
+    "partial_response_text_available": false,
+    "waiting_reason": "The model request failed or returned unreadable data. No result was accepted."
+  },
+  "original_evidence_sha256": {
+    "measurement_sha256": "2df05e0e87501c15b5fe1c137c8df9a40ee60f339eeb0f20de5425cb7cf41a83",
+    "source_provenance_sha256": "7c38f086bb4ffcb82787431242e28c5a86e6108d0ca94760754e76301aa320e0",
+    "harness_sha256": "efda6c572316821ed8af475d49e8853147cabdb82c14861f3ec084b8ff8c7243"
+  },
+  "limits": [
+    "Thinking was already disabled at server and chat-template levels. Disabling it is not an untried remedy for this attempt.",
+    "The model fit the observed memory allowance but did not complete even the synthetic acceptance workload.",
+    "No actual H1 financial run was started in this experiment. Separate H1 extraction evidence does not establish financial acceptance.",
+    "No partial text was returned for the timed-out correction, so unfinished generated tokens cannot be classified as reasoning.",
+    "This result does not establish behavior on another machine, provider or model."
+  ]
+}

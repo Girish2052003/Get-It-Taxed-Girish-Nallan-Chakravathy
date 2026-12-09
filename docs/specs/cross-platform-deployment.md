@@ -6,9 +6,15 @@ Implementation and native execution evidence are separate release gates.
 
 ## Targets and user control
 
-The first native matrix is `win-x64`, `win-arm64`, `linux-x64`, `linux-arm64`,
-`osx-x64` and `osx-arm64`. A detected machine is not automatically a supported
-target. x86, ARM32, RISC-V, ChromeOS without a compatible Linux environment,
+The six native payloads retained from 0.3.0 are `win-x64`, `win-arm64`,
+`linux-x64`, `linux-arm64`, `osx-x64` and `osx-arm64`. Version 0.4.0 also adds
+`win-x86`, whose installed desktop and private engine are measured as 32-bit
+processes under WOW64 on x64 Windows. This is not a native 32-bit OS test.
+Its retained-history boundary and preflight are specified in
+[Windows architectures](windows-architectures.md); incompatible old DuckDB
+history cannot be silently made unreadable by an architecture change.
+A detected machine is not automatically a supported target. Linux x86,
+ARM32, RISC-V, ChromeOS without a compatible Linux environment,
 unlisted Linux distributions and future operating systems require their own
 dependencies and execution evidence. They must never receive a mislabeled
 package. Windows keeps its existing working WPF interface while the full

@@ -49,8 +49,9 @@ def no_links(path):
             raise ValueError("Portable extraction cannot pass through filesystem links")
 
 
-def validate_portable(archive, platform, version):
-    if platform not in PLATFORMS or not re.fullmatch(r"\d+\.\d+\.\d+", version):
+def validate_portable(archive, platform, version, *, allow_preparation=False):
+    platforms = (*PLATFORMS, "linux-arm32") if allow_preparation else PLATFORMS
+    if platform not in platforms or not re.fullmatch(r"\d+\.\d+\.\d+", version):
         raise ValueError("A concrete POSIX release version and platform are required")
     entries, folded, size = {}, set(), 0
     for info in archive.infolist():
@@ -115,10 +116,12 @@ def validate_portable(archive, platform, version):
     engine = str(Path(__file__).resolve().parents[1] / "engine")
     if engine not in sys.path:
         sys.path.insert(0, engine)
-    from getittaxed.architecture import binary_identity, validate_payload_platform
-    validate_payload_platform(platform, lambda name: archive.open("app/" + name), True)
+    from getittaxed.architecture import binary_identity, elf_metadata, validate_payload_platform
+    validate_payload_platform(platform, lambda name: archive.open("app/" + name), True, allow_preparation=allow_preparation)
     with archive.open("bootstrap/runtime/bin/python3.12") as source:
-        form, architectures = binary_identity(source)
+        form, architectures = binary_identity(source, allow_preparation=allow_preparation)
+        if platform == "linux-arm32" and elf_metadata(source)["float_abi"] != "hard":
+            raise ValueError("The preparation bootstrap must declare the ARM hard-float ABI.")
     if form != ("ELF" if platform.startswith("linux-") else "Mach-O") or architectures != {platform.split("-")[1]}:
         raise ValueError("The independent recovery interpreter is for a different platform")
     return app, install, entries
@@ -157,9 +160,9 @@ def prepare_portable(path, destination, platform, version):
             "exact_archive_population_verified": True, "native_execution_tested_by_inspection": False}
 
 
-def inspect_portable(path, platform, version):
+def inspect_portable(path, platform, version, *, allow_preparation=False):
     with Path(path).open("rb") as source, zipfile.ZipFile(source) as archive:
-        app, install, _ = validate_portable(archive, platform, version)
+        app, install, _ = validate_portable(archive, platform, version, allow_preparation=allow_preparation)
         source.seek(0)
         return {"platform": platform, "version": version, "archive_sha256": hashlib.file_digest(source, "sha256").hexdigest(),
                 "application_files": len(app["files"]), "installation_files": len(install["files"]),

@@ -1,0 +1,222 @@
+{
+  "engine": "LibreOfficeDev 26.8.0.0.alpha0 2c87e51eeaa2b413ff4ae097b2705eea1995d8e5",
+  "scope": "generated macro-free criteria, lookups and percentage formats",
+  "input_sha256": "800568b9be38b859fe7b884e94b3b767dc375645547c8fd9d3317d09ab31b138",
+  "output_sha256": "3a9499ce4247db6b13a595c14af3d0ba8ee311f556f2589afba212d40ae00bc9",
+  "cases": [
+    {
+      "expression": "=COUNTIF(labels,\"a?pha\")",
+      "expected": "6",
+      "actual": "6",
+      "matched": true
+    },
+    {
+      "expression": "=COUNTIF(labels,\"a*ha\")",
+      "expected": "6",
+      "actual": "6",
+      "matched": true
+    },
+    {
+      "expression": "=COUNTIF(labels,\"a**h*\")",
+      "expected": "7",
+      "actual": "7",
+      "matched": true
+    },
+    {
+      "expression": "=COUNTIF(labels,\"a~*pha\")",
+      "expected": "1",
+      "actual": "1",
+      "matched": true
+    },
+    {
+      "expression": "=COUNTIF(labels,\"a~~pha\")",
+      "expected": "1",
+      "actual": "1",
+      "matched": true
+    },
+    {
+      "expression": "=COUNTIF(labels,\"*[*\")",
+      "expected": "1",
+      "actual": "1",
+      "matched": true
+    },
+    {
+      "expression": "=COUNTIF(labels,\"line?break\")",
+      "expected": "1",
+      "actual": "1",
+      "matched": true
+    },
+    {
+      "expression": "=COUNTIF(labels,\"~x\")",
+      "expected": "1",
+      "actual": "1",
+      "matched": true
+    },
+    {
+      "expression": "=COUNTIF(labels,\"*~\")",
+      "expected": "1",
+      "actual": "1",
+      "matched": true
+    },
+    {
+      "expression": "=COUNTIF(labels,\"<>a?pha\")",
+      "expected": "7",
+      "actual": "7",
+      "matched": true
+    },
+    {
+      "expression": "=SUMIF(labels,\"a?pha\",amounts)",
+      "expected": "23",
+      "actual": "23",
+      "matched": true
+    },
+    {
+      "expression": "=SUMIF(labels,\"a~?pha\",amounts)",
+      "expected": "4",
+      "actual": "4",
+      "matched": true
+    },
+    {
+      "expression": "=SUMIFS(amounts,labels,\"a?pha\",amounts,\">2\")",
+      "expected": "20",
+      "actual": "20",
+      "matched": true
+    },
+    {
+      "expression": "=COUNTIFS(labels,\"*?pha\",amounts,\">3\")",
+      "expected": "3",
+      "actual": "3",
+      "matched": true
+    },
+    {
+      "expression": "=ROUND(AVERAGEIF(labels,\"a?pha\",amounts),2)",
+      "expected": "3.83",
+      "actual": "3.83",
+      "matched": true
+    },
+    {
+      "expression": "=AVERAGEIFS(amounts,labels,\"a?pha\",amounts,\">2\")",
+      "expected": "5",
+      "actual": "5",
+      "matched": true
+    },
+    {
+      "expression": "=MINIFS(amounts,labels,\"a?pha\")",
+      "expected": "1",
+      "actual": "1",
+      "matched": true
+    },
+    {
+      "expression": "=MAXIFS(amounts,labels,\"a?pha\")",
+      "expected": "8",
+      "actual": "8",
+      "matched": true
+    },
+    {
+      "expression": "=MATCH(\"a?pha\",labels,0)",
+      "expected": "1",
+      "actual": "1",
+      "matched": true
+    },
+    {
+      "expression": "=MATCH(\"a~*pha\",labels,0)",
+      "expected": "3",
+      "actual": "3",
+      "matched": true
+    },
+    {
+      "expression": "=VLOOKUP(\"a~?pha\",table,2,FALSE)",
+      "expected": "4",
+      "actual": "4",
+      "matched": true
+    },
+    {
+      "expression": "=HLOOKUP(\"a~~pha\",horizontal,2,FALSE)",
+      "expected": "5",
+      "actual": "5",
+      "matched": true
+    },
+    {
+      "expression": "=XLOOKUP(\"a?pha\",labels,amounts)",
+      "expected": "4",
+      "actual": "4",
+      "matched": true
+    },
+    {
+      "expression": "=XLOOKUP(\"a?pha\",labels,amounts,\"absent\",2)",
+      "expected": "1",
+      "actual": "1",
+      "matched": true
+    },
+    {
+      "expression": "=XLOOKUP(\"a?pha\",labels,amounts,\"absent\",2,-1)",
+      "expected": "8",
+      "actual": "8",
+      "matched": true
+    },
+    {
+      "expression": "=XLOOKUP(\"a*pha\",labels,amounts,\"absent\",0,-1)",
+      "expected": "3",
+      "actual": "3",
+      "matched": true
+    },
+    {
+      "expression": "=XLOOKUP(\"missing?\",labels,amounts,\"absent\",2)",
+      "expected": "absent",
+      "actual": "absent",
+      "matched": true
+    },
+    {
+      "expression": "=IFNA(MATCH(\"missing?\",labels,0),\"absent\")",
+      "expected": "absent",
+      "actual": "absent",
+      "matched": true
+    },
+    {
+      "expression": "=SEARCH(\"a~?\",\"xxa?yy\")",
+      "expected": "3",
+      "actual": "3",
+      "matched": true
+    },
+    {
+      "expression": "=SEARCH(\"[a]\",\"xx[a]yy\")",
+      "expected": "3",
+      "actual": "3",
+      "matched": true
+    },
+    {
+      "expression": "=30/100",
+      "expected": "0.30",
+      "actual": "0.3",
+      "matched": true
+    },
+    {
+      "expression": "=30/100*100",
+      "expected": "30",
+      "actual": "30",
+      "matched": true
+    }
+  ],
+  "percentage_formats": [
+    {
+      "expression": "=30/100",
+      "expected_number_format": "0.00%",
+      "actual_number_format": "0.00%",
+      "expected_text_under_percentage_format": "30.00%",
+      "actual_text_under_percentage_format": "30.00%",
+      "matched": true
+    },
+    {
+      "expression": "=30/100*100",
+      "expected_number_format": "General",
+      "actual_number_format": "General",
+      "expected_text_under_percentage_format": "3000.00%",
+      "actual_text_under_percentage_format": "3000.00%",
+      "matched": true
+    }
+  ],
+  "passed": true,
+  "native_comparisons": 32,
+  "source": "Generated synthetic workbook; independently recalculated by the stated native spreadsheet engine.",
+  "scope_boundary": "These finite cases do not establish complete Excel, VBA, add-in or financial-audit compatibility."
+}

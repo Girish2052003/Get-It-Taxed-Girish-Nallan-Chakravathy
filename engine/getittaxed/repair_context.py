@@ -3,6 +3,7 @@
 import hashlib
 import json
 
+from .config import planning_page_bytes
 from .contracts import PlanError, fingerprint
 from .planning_context import (
     PAGE_BYTES,
@@ -24,23 +25,24 @@ def value_digest(value):
     return digest.hexdigest()
 
 
-def json_records(value, path=()):
+def json_records(value, path=(), *, limit=PAGE_BYTES):
     """Lossless locations use typed JSON paths (integer array indexes or object keys)."""
     if isinstance(value, dict):
         yield {"path": path, "type": "object", "size": len(value)}
         for key, child in value.items():
-            yield from json_records(child, (*path, key))
+            yield from json_records(child, (*path, key), limit=limit)
     elif isinstance(value, list):
         yield {"path": path, "type": "array", "size": len(value)}
         for index, child in enumerate(value):
-            yield from json_records(child, (*path, index))
+            yield from json_records(child, (*path, index), limit=limit)
     else:
-        yield from fragments({"path": path, "value": value}, PAGE_BYTES)
+        yield from fragments({"path": path, "value": value}, limit)
 
 
 class RepairDocuments:
     def __init__(self, task, context):
-        self.catalog = PlanningDocuments({"sheets": []}, context["inventory"], lazy_table_details=True)
+        self.limit = planning_page_bytes(context.get("settings", {}))
+        self.catalog = PlanningDocuments({"sheets": []}, context["inventory"], self.limit, lazy_table_details=True)
         self.values = {}
         self.page_streams = {}
         self.upstream = {**context.get("available_upstream", {}), **context.get("upstream", {})}
@@ -78,7 +80,7 @@ class RepairDocuments:
             doc = "repair:" + key
             # References, scope and operation are binding instructions. A large
             # previous-failure object remains optional diagnostic evidence.
-            if _fits_inline(value):
+            if _fits_inline(value, min(1600, self.limit // 2)):
                 self.input[key] = value
             else:
                 self.values[doc] = value
@@ -96,7 +98,7 @@ class RepairDocuments:
         position, iterator, following = self.page_streams.get(document, (0, None, None))
         if position >= page or iterator is None:
             position = 0
-            iterator = iter(pack(json_records(self.values[document])))
+            iterator = iter(pack(json_records(self.values[document], limit=self.limit), self.limit))
             following = next(iterator, None)
         while position < page:
             if following is None:
@@ -107,17 +109,17 @@ class RepairDocuments:
         return {"document": document, "page": page, "has_more": following is not None, "entries": current}
 
 
-def _fits_inline(value):
+def _fits_inline(value, limit=1600):
     n = 0
     encoder = json.JSONEncoder(ensure_ascii=False)
     for chunk in encoder.iterencode(value):
         n += len(chunk.encode("utf-8"))
-        if n > 1600:
+        if n > limit:
             return False
     return True
 
 
-READ = """To consult local evidence return only {read_documents:[{document,page}], notes?:short working notes}; pages are one-based. Returned entries use JSON paths and object/array sizes; oversized values use ordered JSON fragments. A page reports pages or has_more. Read source-families, family:<id>, table:<id>, source-files, source-errors, verified-targets and the exact document IDs in the request or returned indexes. Target lists, verified values and evidence are paged individually. Never treat a page as the complete audit population. For a required document, read all of its pages. Return the final requested schema when evidenced."""
+READ = """To consult local evidence return only {read_documents:[{document,page}], notes?:short working notes}; pages are one-based. Returned entries use JSON paths and object/array sizes; oversized values use ordered JSON fragments. A page reports pages or has_more. Read source-families, family:<id>, table:<id>, source-structure:<table_id>, source-files, source-errors, verified-targets and the exact document IDs in the request or returned indexes. Source-structure links expose original heading cells and explicitly uncertain rows before section binding. Target lists, verified values and evidence are paged individually. Never treat a page as the complete audit population. For a required document, read all of its pages. Return the final requested schema when evidenced."""
 READ_PROPS = {
     "read_documents": {
         "type": "array",
@@ -195,7 +197,7 @@ def paged_request(gateway, role, system, prompt, schema, documents, cursor, save
         if not next_reads or any(type(r["page"]) is not int or r["page"] <= 0 for r in next_reads):
             raise PlanError("Select nonempty, valid one-based repair document pages.")
         notes = response.get("notes", "")
-        if wire_size(notes) > PAGE_BYTES // 2:
+        if wire_size(notes) > documents.limit // 2:
             raise PlanError("Repair working notes exceed the context budget.")
         if reads == next_reads and cursor.get("notes", "") == notes:
             raise PlanError("Repeated repair retrieval without new evidence.")

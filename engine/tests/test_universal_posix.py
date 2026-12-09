@@ -38,6 +38,16 @@ def load(name, relative):
 
 BUILD = load("getittaxed_universal_builder_tests", "packaging/build-universal-posix.py")
 GATE = load("getittaxed_universal_gate_tests", "scripts/verify_universal_posix.py")
+POSIX_BUILD = load("getittaxed_posix_builder_tests", "packaging/build-posix.py")
+
+
+def linux_execution_fixture(digest):
+    return {
+        "execution_mode": "matching_linux_abi", "native_execution": None, "running_executable_verified": True,
+        "private_runtime_sha256": digest,
+        "runtime_architecture": {"native_platform": "linux-x64", "process_platform": "linux-x64",
+                                 "emulated": None, "source": "Linux uname (environment-visible kernel); running process ELF"},
+    }
 
 
 class UniversalPosixTests(unittest.TestCase):
@@ -78,11 +88,13 @@ class UniversalPosixTests(unittest.TestCase):
 
     def test_native_build_receipt_must_match_exact_portable_and_complete_native_gate(self):
         portable = self.portable("linux-x64")
-        receipt = {"platform": "linux-x64", "version": __version__, "private_engine_native_execution": True,
+        receipt = {"platform": "linux-x64", "version": __version__, "private_engine_native_execution": None,
+                   **linux_execution_fixture(hashlib.sha256(elf_header("x64")).hexdigest()),
                    "native_desktop_and_installer_gate": True, "release_acceptance_complete": True,
                    "artifacts": [{"name": portable.name, "bytes": portable.stat().st_size, "sha256": sha256_file(portable)}]}
         path = self.root / "receipt.json"
-        for change in (None, "prepared_only", "wrong_platform", "wrong_version", "bytes", "hash", "duplicate"):
+        for change in (None, "prepared_only", "wrong_platform", "wrong_version", "bytes", "hash", "duplicate",
+                       "wrong_runtime_digest", "fallback_process", "legacy", "overclaim"):
             value = copy.deepcopy(receipt)
             if change == "prepared_only": value["release_acceptance_complete"] = False
             if change == "wrong_platform": value["platform"] = "linux-arm64"
@@ -90,6 +102,13 @@ class UniversalPosixTests(unittest.TestCase):
             if change == "bytes": value["artifacts"][0]["bytes"] += 1
             if change == "hash": value["artifacts"][0]["sha256"] = "0" * 64
             if change == "duplicate": value["artifacts"].append(value["artifacts"][0])
+            if change == "wrong_runtime_digest": value["private_runtime_sha256"] = "0" * 64
+            if change == "fallback_process": value["runtime_architecture"]["source"] = "interpreter file ELF"
+            if change == "legacy":
+                for key in linux_execution_fixture(""):
+                    value.pop(key)
+                value["private_engine_native_execution"] = True
+            if change == "overclaim": value["private_engine_native_execution"] = True
             path.write_text(json.dumps(value))
             with self.subTest(change=change):
                 if change is None:
@@ -98,6 +117,28 @@ class UniversalPosixTests(unittest.TestCase):
                 else:
                     with self.assertRaises(ValueError):
                         BUILD.checked_build_receipt(path, portable, "linux-x64", __version__)
+
+    def test_build_probe_rejects_file_only_observation_and_wrong_running_digest(self):
+        executable = self.root / "python3.12"
+        executable.write_bytes(elf_header("x64"))
+        evidence = linux_execution_fixture(sha256_file(executable))
+        with patch.object(POSIX_BUILD, "run", return_value=json.dumps(evidence)):
+            self.assertEqual(POSIX_BUILD.probe_linux_interpreter(executable, "linux-x64"), evidence)
+        invalid = copy.deepcopy(evidence)
+        invalid["runtime_architecture"]["source"] = "Linux uname (environment-visible kernel); interpreter file ELF"
+        with patch.object(POSIX_BUILD, "run", return_value=json.dumps(invalid)), self.assertRaisesRegex(RuntimeError, "process ABI"):
+            POSIX_BUILD.probe_linux_interpreter(executable, "linux-x64")
+        with patch.object(POSIX_BUILD, "run", return_value=json.dumps({**evidence, "private_runtime_sha256": "0" * 64})), self.assertRaisesRegex(RuntimeError, "differs from"):
+            POSIX_BUILD.probe_linux_interpreter(executable, "linux-x64")
+
+    def test_macos_build_receipt_keeps_native_confirmation(self):
+        portable = self.portable("osx-arm64")
+        path = self.root / "mac-receipt.json"
+        receipt = {"platform": "osx-arm64", "version": __version__, "private_engine_native_execution": True,
+                   "native_desktop_and_installer_gate": True, "release_acceptance_complete": True,
+                   "artifacts": [{"name": portable.name, "bytes": portable.stat().st_size, "sha256": sha256_file(portable)}]}
+        path.write_text(json.dumps(receipt))
+        BUILD.checked_build_receipt(path, portable, "osx-arm64", __version__)
 
     def test_artifact_snapshot_rejects_changed_or_growing_input_before_any_execution(self):
         source = self.root / "artifact.zip"
@@ -242,10 +283,16 @@ class UniversalPosixTests(unittest.TestCase):
         extracted = self.root / "deb-extracted"
         subprocess.run(["dpkg-deb", "--extract", deb, extracted], check=True, timeout=30)
         self.assertEqual(set(GATE.checked_bundle(extracted / "usr/lib/get-it-taxed", metadata)), set(inputs))
-        self.assertEqual((extracted / "usr/bin/get-it-taxed").read_text(), BUILD.linux_entry())
+        self.assertEqual((extracted / "usr/bin/get-it-taxed").read_text(),
+                         BUILD.linux_entry(requirements={"linux-x64": "2.28", "linux-arm64": "2.34"}))
         tar = next(path for path in artifacts if path.name.endswith(".tar.gz"))
         tar_root = GATE.safe_tar_extract(tar, self.root / "tar-extracted", __version__)
-        self.assertEqual(set(GATE.checked_bundle(tar_root, metadata, tar=True)), set(inputs))
+        receipt = {**metadata, **detail}
+        self.assertEqual(set(GATE.checked_bundle(tar_root, receipt, tar=True)), set(inputs))
+        for required in (None, {}, {"linux-x64": "2.28"}, {"linux-x64": "2.28", "linux-arm64": None},
+                         {"linux-x64": "2.28", "linux-arm64": "2.27"}):
+            with self.subTest(required=required), self.assertRaises(ValueError):
+                GATE.checked_bundle(tar_root, {**receipt, "payload_glibc_requirements": required}, tar=True)
         # These tiny headers are intentionally nonexecutable; no native result
         # or release acceptance receipt is produced by this structure test.
 
@@ -314,17 +361,50 @@ int main(void) {
         observation = self.root / "uname-fixture"
         observation.write_text('#!/bin/sh\ncase "$1" in -s) printf "%s\\n" "$GIT_TAXED_TEST_OS";; -m) printf "%s\\n" "$GIT_TAXED_TEST_MACHINE";; *) exit 1;; esac\n')
         observation.chmod(0o755)
+        elf = self.root / "elf-fixture"
+        elf.write_text('#!/bin/sh\nprintf "%s\\n" "$GIT_TAXED_TEST_ELF"\n')
+        elf.chmod(0o755)
+        libc = self.root / "libc-fixture"
+        libc.write_text('#!/bin/sh\nprintf "%s\\n" "$GIT_TAXED_TEST_LIBC"\n')
+        libc.chmod(0o755)
         script = self.root / "select.sh"
-        script.write_text('set -eu\n' + BUILD.linux_selection_code().replace("/usr/bin/uname", str(observation)) + 'printf "%s\\n" "$git_taxed_platform"\n')
-        cases = [("Linux", "x86_64", "linux-x64"), ("Linux", "aarch64", "linux-arm64"),
-                 ("Linux", "arm64", "linux-arm64"), ("Linux", "i686", None),
-                 ("Linux", "unknown", None), ("Darwin", "x86_64", None)]
-        for system, machine, expected in cases:
+        script.write_text('set -eu\n' + BUILD.linux_selection_code().replace("/usr/bin/uname", str(observation))
+                          .replace("/usr/bin/od", str(elf)).replace("/usr/bin/getconf", str(libc)) + 'printf "%s\\n" "$git_taxed_platform"\n')
+        cases = [("Linux", "x86_64", 62, 2, "glibc 2.36", "linux-x64"),
+                 ("Linux", "aarch64", 183, 2, "glibc 2.36", "linux-arm64"),
+                 ("Linux", "arm64", 183, 2, "glibc 2.36", "linux-arm64"),
+                 ("Linux", "x86_64", 3, 1, "glibc 2.36", None),
+                 ("Linux", "aarch64", 40, 1, "glibc 2.36", None),
+                 ("Linux", "aarch64", 62, 2, "glibc 2.36", None),
+                 ("Linux", "riscv64", 243, 2, "glibc 2.36", None),
+                 ("Linux", "x86_64", 62, 2, "glibc 2.17", None),
+                 ("Linux", "x86_64", 62, 2, "musl 1.2.5", None),
+                 ("Linux", "x86_64", 62, 2, "glibc 2..36", None),
+                 ("Linux", "unknown", 62, 2, "glibc 2.36", None),
+                 ("Darwin", "x86_64", 62, 2, "glibc 2.36", None)]
+        for system, machine, cpu, bits, libc_version, expected in cases:
+            header = bytearray(20)
+            header[:7] = b"\x7fELF" + bytes((bits, 1, 1))
+            struct.pack_into("<H", header, 18, cpu)
             result = subprocess.run(["/bin/sh", script], capture_output=True, text=True,
-                                    env={**os.environ, "GIT_TAXED_TEST_OS": system, "GIT_TAXED_TEST_MACHINE": machine}, timeout=10)
-            with self.subTest(system=system, machine=machine):
+                                    env={**os.environ, "GIT_TAXED_TEST_OS": system, "GIT_TAXED_TEST_MACHINE": machine,
+                                         "GIT_TAXED_TEST_ELF": " ".join(map(str, header)), "GIT_TAXED_TEST_LIBC": libc_version}, timeout=10)
+            with self.subTest(system=system, machine=machine, cpu=cpu, libc=libc_version):
                 self.assertEqual(result.returncode, 0 if expected else 64)
                 self.assertEqual(result.stdout.strip(), expected or "")
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Actual procfs/libc selection requires Linux")
+    def test_actual_linux_userland_selection_preserves_launcher_arguments(self):
+        from getittaxed.architecture import architecture_info
+        info = architecture_info()
+        if info["process_platform"] not in {"linux-x64", "linux-arm64"}:
+            self.skipTest("No established universal payload for this test host")
+        script = self.root / "native-select.sh"
+        script.write_text('set -eu\n' + BUILD.linux_selection_code() + 'printf "%s\\n" "$git_taxed_platform" "$@"\n')
+        args = ["--integration-test", "space and Å", "--literal=$HOME"]
+        result = subprocess.run(["/bin/sh", script, *args], capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), [info["process_platform"], *args])
 
     def test_actual_installer_choice_output_requires_one_exact_native_selection(self):
         for values in ((True, False), (False, True), (False, False), (True, True)):

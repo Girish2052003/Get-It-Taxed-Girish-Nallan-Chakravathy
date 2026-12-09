@@ -1,0 +1,200 @@
+{
+  "created_at": "2026-12-09T13:09:45.183440+00:00",
+  "desktop_cross_publish_passed": true,
+  "desktop_inspection": {
+    "inspection_is_not_execution": true,
+    "managed_dotnet_assemblies": 200,
+    "measured_glibc_symbol_minimum": "2.34",
+    "native_components": [
+      {
+        "architectures": [
+          "arm32"
+        ],
+        "format": "ELF",
+        "path": "GetItTaxed.Desktop",
+        "sha256": "8ec4f768532bff52c212eba6d3f551dbd9cc1420490af097665a96d26119ec32"
+      },
+      {
+        "architectures": [
+          "arm32"
+        ],
+        "format": "ELF",
+        "path": "createdump",
+        "sha256": "dae572de5446dced2da1a2959eabb040f649c0c5ef9a85845a4eb303b407bf2e"
+      },
+      {
+        "architectures": [
+          "arm32"
+        ],
+        "format": "ELF",
+        "path": "libHarfBuzzSharp.so",
+        "sha256": "7a7bafe7d89c5d361a3890e044bdc5993b234831e5c8c1f768260828969ec007"
+      },
+      {
+        "architectures": [
+          "arm32"
+        ],
+        "format": "ELF",
+        "path": "libSkiaSharp.so",
+        "sha256": "7896ca61cbb9fe9f4f9f7669595329d8a688f9ea60ef8d103701b7b9441b7699"
+      },
+      {
+        "architectures": [
+          "arm32"
+        ],
+        "format": "ELF",
+        "path": "libSystem.Globalization.Native.so",
+        "sha256": "684388b5118d576f307d8707ff10312123edee52c9048da9f279cbf8fc209dd1"
+      },
+      {
+        "architectures": [
+          "arm32"
+        ],
+        "format": "ELF",
+        "path": "libSystem.IO.Compression.Native.so",
+        "sha256": "5bddc1793a23e361641c5e627c736f4b95fb8c2dd542836d2f4b844d0562f3b9"
+      },
+      {
+        "architectures": [
+          "arm32"
+        ],
+        "format": "ELF",
+        "path": "libSystem.Native.so",
+        "sha256": "a4d4e21b0cf6cee8430408618fd8525126c45bab8bd191e03b781af031b8ffc1"
+      },
+      {
+        "architectures": [
+          "arm32"
+        ],
+        "format": "ELF",
+        "path": "libSystem.Net.Security.Native.so",
+        "sha256": "549490c96a93f99dbfd36531e061bb31e154f7858ad9a3e2021404a6c581838d"
+      },
+      {
+        "architectures": [
+          "arm32"
+        ],
+        "format": "ELF",
+        "path": "libSystem.Security.Cryptography.Native.OpenSsl.so",
+        "sha256": "07653de36a9c8937d8d519616affe302463e3efefefc00078df04f790e9076cd"
+      },
+      {
+        "architectures": [
+          "arm32"
+        ],
+        "format": "ELF",
+        "path": "libclrgc.so",
+        "sha256": "8ce0218a6c635241fd5e5541e6635cc75b6405f28b883a64898936bbef79f1bb"
+      },
+      {
+        "architectures": [
+          "arm32"
+        ],
+        "format": "ELF",
+        "path": "libclrjit.so",
+        "sha256": "9e92903eac257ebe716fd55d1de04bad770a79e49c35a1d642ef8a4665b4bc4f"
+      },
+      {
+        "architectures": [
+          "arm32"
+        ],
+        "format": "ELF",
+        "path": "libcoreclr.so",
+        "sha256": "6ff7f3e3192ab7e901ca37481540d464fa83b09d0d62756b237aafe53a1a1234"
+      },
+      {
+        "architectures": [
+          "arm32"
+        ],
+        "format": "ELF",
+        "path": "libcoreclrtraceptprovider.so",
+        "sha256": "e6c503add78bc43a8e374f6e67573660e18a09466a248e437c2ad0372093cb8a"
+      },
+      {
+        "architectures": [
+          "arm32"
+        ],
+        "format": "ELF",
+        "path": "libhostfxr.so",
+        "sha256": "689f0556c81c0e17750fe54832cf9e77cecf4d01a7a180ebac8851a6f5a14b96"
+      },
+      {
+        "architectures": [
+          "arm32"
+        ],
+        "format": "ELF",
+        "path": "libhostpolicy.so",
+        "sha256": "287f414413d98ba45a2ed8340ac1ca4229f7fb14399995832c8388d4a576d3f4"
+      },
+      {
+        "architectures": [
+          "arm32"
+        ],
+        "format": "ELF",
+        "path": "libmscordaccore.so",
+        "sha256": "a0832e4bff99121e2a1954dc76762d6c70fbb320d4ee3cf208395927cd7c6a14"
+      },
+      {
+        "architectures": [
+          "arm32"
+        ],
+        "format": "ELF",
+        "path": "libmscordbi.so",
+        "sha256": "73c78dbd7ba5bc4632454e6bbc8e35432d4a6cee68859c858bd80d3a5137cf02"
+      }
+    ],
+    "required_glibc_minimum": "2.35",
+    "runtime_supported_glibc_minimum": "2.35"
+  },
+  "dotnet_runtime_identifier": "linux-arm",
+  "host": {
+    "byte_order": "little",
+    "detected_native_platform": "linux-x64",
+    "detected_process_platform": "linux-x64",
+    "emulated": false,
+    "kernel_machine": "x86_64",
+    "native_arch": "x64",
+    "native_platform": "linux-x64",
+    "process_arch": "x64",
+    "process_bitness": 64,
+    "process_platform": "linux-x64",
+    "source": "kernel machine and executable header",
+    "system": "Linux"
+  },
+  "native_execution_tested": false,
+  "native_installer_tested": false,
+  "private_python": {
+    "publisher_archive_download_verified": true,
+    "record": {
+      "bytes": 17454633,
+      "dotnet_runtime_identifier": "linux-arm",
+      "filename": "cpython-3.12.10+20250409-armv7-unknown-linux-gnueabihf-install_only_stripped.tar.gz",
+      "float_abi": "hard",
+      "minimum_arm_isa": "armv7",
+      "platform": "linux-arm32",
+      "sha256": "ef77999480516477a5839c71078fe84e565731ae91c91257963062b2fd9ceeba",
+      "sha256_source": "https://github.com/astral-sh/python-build-standalone/releases/download/20250409/cpython-3.12.10%2B20250409-armv7-unknown-linux-gnueabihf-install_only_stripped.tar.gz.sha256",
+      "status": "preparation_only",
+      "target": "armv7-unknown-linux-gnueabihf",
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20250409/cpython-3.12.10%2B20250409-armv7-unknown-linux-gnueabihf-install_only_stripped.tar.gz",
+      "variant": "install_only_stripped"
+    },
+    "reviewed_build_object": {
+      "archive_sha256": "ef77999480516477a5839c71078fe84e565731ae91c91257963062b2fd9ceeba",
+      "bytes": 3680,
+      "platform": "linux-arm32",
+      "reason": "CPython interpreter link input; installed private runtimes do not build or relink Python.",
+      "sha256": "c5344bc048be9dddfc6b6642b3fac179c883319e5c1997429c67bc26c4199f1a"
+    }
+  },
+  "release_acceptance_complete": false,
+  "schema": 1,
+  "sdk_version": "10.0.405",
+  "sources": {
+    "desktop/GetItTaxed.CrossPlatform/GetItTaxed.CrossPlatform.csproj": "886fdef5cdb9c47829c7889b2564445645e3669ce8ca7355b7f53f72e3ad57fe",
+    "desktop/GetItTaxed.CrossPlatform/packages.lock.json": "df716c9c8818aac25712faa3d984ee222edd579a6a8fb215e147ab70766f10c4",
+    "desktop/GetItTaxed.Desktop/DesktopArchitecture.cs": "3673f660aabf5bab7bf771fcd50177ccbad39af9412e67247b09adb85dbc4c9e"
+  },
+  "status": "preparation_only",
+  "target": "linux-arm32"
+}

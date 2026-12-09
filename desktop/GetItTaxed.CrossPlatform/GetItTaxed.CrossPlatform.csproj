@@ -2,14 +2,14 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
-    <RuntimeIdentifiers>linux-x64;linux-arm64;osx-x64;osx-arm64;win-x64;win-arm64</RuntimeIdentifiers>
+    <RuntimeIdentifiers>linux-x64;linux-arm64;linux-arm;osx-x64;osx-arm64;win-x64;win-arm64</RuntimeIdentifiers>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>GetItTaxed.Desktop</AssemblyName>
     <RootNamespace>GetItTaxed.Desktop</RootNamespace>
     <AssemblyTitle>Get It Taxed</AssemblyTitle>
     <Product>Get It Taxed</Product>
-    <Version>0.3.0</Version>
+    <Version>0.4.0</Version>
     <Description>Native cross-platform audit workspace for Get It Taxed</Description>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
@@ -23,6 +23,8 @@
     <Compile Include="../GetItTaxed.Desktop/EngineClient.cs" Link="Shared/EngineClient.cs" />
     <Compile Include="../GetItTaxed.Desktop/JsonFields.cs" Link="Shared/JsonFields.cs" />
     <Compile Include="../GetItTaxed.Desktop/DesktopArchitecture.cs" Link="Shared/DesktopArchitecture.cs" />
+    <Compile Include="../GetItTaxed.Desktop/AuditModelRouting.cs" Link="Shared/AuditModelRouting.cs" />
+    <Compile Include="../GetItTaxed.Desktop/UnavailableModelProbe.cs" Link="Shared/UnavailableModelProbe.cs" />
     <InternalsVisibleTo Include="GetItTaxed.CrossPlatform.Tests" />
   </ItemGroup>
 </Project>

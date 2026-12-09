@@ -67,12 +67,14 @@ public partial class MainWindow
         string activeStatus = activeRun.Text("status");
         CancelAuditButton.IsEnabled = activeMutable && RunIsBusy(activeRun);
         ResumeAuditButton.IsEnabled = activeMutable && CanRunIdleOperation && CanResumeStatus(activeStatus);
+        RetainedModelsButton.IsEnabled = activeMutable && CanRunIdleOperation && AuditModelRouting.IsPaused(activeRun);
 
         string historyId = historyRun.Text("run_id");
         bool historyMutable = enabled && historyId.Length > 0 && !changingRuns.Contains(historyId);
         string historyStatus = historyRun.Text("status");
         HistoryCancelButton.IsEnabled = historyMutable && RunIsBusy(historyRun);
         HistoryResumeButton.IsEnabled = historyMutable && CanRunIdleOperation && CanResumeStatus(historyStatus);
+        HistoryModelsButton.IsEnabled = historyMutable && CanRunIdleOperation && AuditModelRouting.IsPaused(historyRun);
     }
 
     private async void BrowseTemplate_Click(object sender, RoutedEventArgs args) =>
@@ -222,6 +224,28 @@ public partial class MainWindow
 
     private async void HistoryResume_Click(object sender, RoutedEventArgs args) =>
         await ExecuteUiAsync(() => ChangeRunAsync("audit.resume", SelectedHistoryId), HistoryResumeButton);
+
+    private async void RetainedModels_Click(object sender, RoutedEventArgs args) =>
+        await ExecuteUiAsync(() => SelectRetainedModelsAsync(activeRunId), RetainedModelsButton);
+
+    private async void HistoryModels_Click(object sender, RoutedEventArgs args) =>
+        await ExecuteUiAsync(() => SelectRetainedModelsAsync(SelectedHistoryId), HistoryModelsButton);
+
+    private async Task SelectRetainedModelsAsync(string? runId)
+    {
+        RequireIdleOperation();
+        if (runId is null || !changingRuns.Add(runId)) return;
+        RefreshAvailability();
+        try
+        {
+            var snapshot = await RequestAsync("audit.status", RunParams(runId));
+            if (snapshot.Text("run_id") != runId || !AuditModelRouting.IsPaused(snapshot)) throw new UserInputException("This selected audit is no longer paused and resumable.");
+            activeRunId = runId; activeRun = snapshot; activeEventRevision++; activeRequestRevision++;
+            RenderActiveRun(); ProvidersNavigation.IsChecked = true;
+            ShowNotice("Selected retained audit " + runId + " (" + snapshot.Text("status") + "). Apply models and resume when ready; its execution limits remain retained.");
+        }
+        finally { changingRuns.Remove(runId); RefreshAvailability(); }
+    }
 
     private async void RefreshAudit_Click(object sender, RoutedEventArgs args) =>
         await ExecuteUiAsync(() => RefreshRunAsync(activeRunId), RefreshAuditButton);
@@ -378,7 +402,7 @@ public partial class MainWindow
         {
             message = "Both saved branch reports match the independently expected synthetic results.";
         }
-        ActiveRunMessage.Text = message;
+        ActiveRunMessage.Text = message + PlanningSelectionMessage(activeRun);
         int total = progress.Number("total");
         int completed = Math.Clamp(progress.Number("completed"), 0, Math.Max(total, 0));
         ActiveRunProgress.IsIndeterminate = IsActiveStatus(status) && total <= 0;
@@ -392,6 +416,13 @@ public partial class MainWindow
     }
 
     private string? SelectedHistoryId => (HistoryGrid.SelectedItem as HistoryRow)?.RunId;
+
+    private static string PlanningSelectionMessage(JsonNode? record) => record?["planning_selection"].Text("status") switch
+    {
+        "measured" => "\nEvidence layout was measured against the selected models. Starting inventory requests fit their reported context limits.",
+        "unknown" => "\nAutomatic context measurement was unavailable. The audit retains the saved evidence-page setting.",
+        _ => ""
+    };
 
     private async Task RefreshHistoryAsync()
     {
@@ -469,6 +500,7 @@ public partial class MainWindow
                 record.Flag("demonstration") ? "Offline sample audit using synthetic data." : "",
             FormatCounts(record["summary"]),
             record["progress"].Text("message", record.Text("message")),
+            PlanningSelectionMessage(record).Trim(),
             record.Text("run_id"),
         }.Where(line => !string.IsNullOrWhiteSpace(line)));
 

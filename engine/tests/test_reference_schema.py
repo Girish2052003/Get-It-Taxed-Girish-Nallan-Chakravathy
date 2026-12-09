@@ -52,7 +52,8 @@ class ReferenceSchemaTests(unittest.TestCase):
         for count in range(len(keys) + 1):
             for selected in itertools.combinations(keys, count):
                 for malformed in (None, *selected):
-                    value = {key: (7 if key == malformed else "current-template-reference") for key in selected}
+                    value = {key: (7 if key == malformed else "F23" if key == "cell" else "current-template-reference")
+                             for key in selected}
                     valid = ("sheet" in selected and ("cell" in selected) != ("instruction_id" in selected)
                              and "unexpected" not in selected and malformed is None)
                     for contract in (previous, REFERENCE, _portable_schema(REFERENCE)):
@@ -62,6 +63,12 @@ class ReferenceSchemaTests(unittest.TestCase):
                             else:
                                 with self.assertRaises(ProviderError):
                                     _validate_shape(value, contract)
+
+    def test_cell_reference_requires_an_actual_a1_coordinate(self):
+        for invalid in ("current-template-reference", "A0", "A-1", "12", "A1:B2", "A1 extra", ""):
+            for contract in (REFERENCE, _portable_schema(REFERENCE)):
+                with self.subTest(cell=invalid, contract=contract), self.assertRaises(ProviderError):
+                    _validate_shape({"sheet": "Future worksheet", "cell": invalid}, contract)
 
 
 if __name__ == "__main__":

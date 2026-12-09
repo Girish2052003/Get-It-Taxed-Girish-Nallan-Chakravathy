@@ -8,7 +8,8 @@ from .contracts import PlanError
 from .execution import build_cell_input_policy
 from .planning import all_cells, merge_scopes, structural_plan_check, unresolved_targets
 from .requirements import (
-    make_manifest,
+    reconciled_inventory,
+    uncertain_output_cells,
     task_satisfies_requirement,
     validate_requirement_manifest,
     validate_requirement_mapping,
@@ -20,14 +21,17 @@ def recover_interpretation(planner, template, inventory, directory, reason):
     scope, conflicts = merge_scopes(observed.get("scopes", []))
     scope = getattr(planner, "reviewed_scope", scope)
     path = directory / "requirement-manifest.json"
-    inventory_complete = path.exists()
-    if inventory_complete:
+    inventory_present = path.exists()
+    if inventory_present:
         manifest = json.loads(path.read_text(encoding="utf-8"))
         validate_requirement_manifest(manifest, template)
     else:
-        manifest = make_manifest(
-            template, observed.get("requirements", []), issues=[*observed.get("issues", []), *conflicts]
+        manifest = reconciled_inventory(
+            template, observed.get("requirements", []), [*observed.get("issues", []), *conflicts]
         )
+    inventory_complete = inventory_present and not any(
+        issue.get("category") == "inventory_page_unresolved" for issue in manifest["issues"]
+    )
     plan = {
         "version": 1,
         "template_sha256": template["sha256"],
@@ -41,6 +45,7 @@ def recover_interpretation(planner, template, inventory, directory, reason):
     for req in manifest["requirements"]:
         requirements[req["sheet"], req["target"]].append(req)
     original = all_cells(template)
+    unknown = uncertain_output_cells(template, manifest["issues"]) if inventory_complete else set(original)
     claimed = defaultdict(set)
     candidates, cells_by_owner = {}, defaultdict(list)
     # These are accepted, normalized fragments accumulated during this exact
@@ -97,7 +102,7 @@ def recover_interpretation(planner, template, inventory, directory, reason):
                 classes[key] = {"sheet": key[0], "cell": key[1], "kind": "unresolved", "reason": reason}
         for key, cell in original.items():
             if key not in classes:
-                if inventory_complete:
+                if key not in unknown:
                     kind = "static" if cell.get("value") not in (None, "") else "blank"
                     classes[key] = {
                         "sheet": key[0],

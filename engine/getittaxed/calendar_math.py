@@ -24,11 +24,14 @@ def iso_day(value):
     return date.fromisoformat(value)
 
 
-def _year(token):
+def _year(token, companion=None):
     if token is None:
         return None
-    # Fixed, documented Excel-style century pivot, independent of the run date.
-    return int(token) + (2000 if int(token) < 30 else 1900) if len(token) == 2 else int(token)
+    if len(token) == 2:
+        if companion is None or len(companion) != 4:
+            raise _Ambiguous("A two-digit year needs an explicitly stated century in the other period endpoint")
+        return int(companion) // 100 * 100 + int(token)
+    return int(token)
 
 
 class _Ambiguous(ValueError):
@@ -48,20 +51,20 @@ def _numeric_order(token):
 def _endpoint(token, order):
     if re.fullmatch(_ISO, token):
         d = iso_day(token)
-        return d.year, d.month, d.day
+        return token[:4], d.month, d.day
     if re.fullmatch(_ISO_MONTH, token):
         year, month = token.split("-")
-        return int(year), int(month), None
+        return year, int(month), None
     if re.fullmatch(_NUM, token):
         a, b, year = re.split("[./-]", token)
         a, b = int(a), int(b)
         if order is None and 1 <= a <= 12 and 1 <= b <= 12 and a != b:
             raise _Ambiguous("Numeric day and month order is ambiguous")
         month, day = (b, a) if order == "day_first" else (a, b)
-        return _year(year), month, day
+        return year, month, day
     match = re.fullmatch(rf"(?:([0-9]{{1,2}}){_SEP})?({_MONTH})\.?(?:(?:['’]|[-,/\s]+['’]?)({_YEAR}))?", token, re.I)
     day, month, year = match.groups()
-    return _year(year), _MONTHS[month.casefold()], int(day) if day else None
+    return year, _MONTHS[month.casefold()], int(day) if day else None
 
 
 def parse_period(text):
@@ -94,11 +97,24 @@ def parse_period(text):
         if len(orders) > 1:
             raise _Ambiguous("Numeric day/month order conflicts across the range")
         order = next(iter(orders), None)
-        ay, am, ad = _endpoint(a, order)
-        by, bm, bd = _endpoint(b, order)
-        if ay is None and by is None:
+        a_year, am, ad = _endpoint(a, order)
+        b_year, bm, bd = _endpoint(b, order)
+        # Check impossible month/day values before reporting missing century
+        # evidence. A leap year admits every otherwise possible month/day pair;
+        # the actual resolved year is validated separately below.
+        for month, day in ((am, ad), (bm, bd)):
+            date(2000, month, day if day is not None else 1)
+        if a_year is None and b_year is None:
             raise _Ambiguous("Period needs at least one stated year")
         crosses_year = (am, ad or 1) > (bm, bd or 31)
+        ay, by = _year(a_year, b_year), _year(b_year, a_year)
+        # Explicit adjacent 99-to-00 year tokens anchor a century rollover,
+        # independent of the endpoints' month/day order. The month-order
+        # heuristic below applies only when an endpoint omits its year.
+        if a_year == "99" and b_year is not None and len(b_year) == 4 and by % 100 == 0:
+            ay = by - 1
+        if b_year == "00" and a_year is not None and len(a_year) == 4 and ay % 100 == 99:
+            by = ay + 1
         if ay is None:
             ay = by - int(crosses_year)
         if by is None:

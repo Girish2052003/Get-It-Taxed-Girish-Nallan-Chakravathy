@@ -42,10 +42,10 @@ public sealed partial class MainWindow
             await RefreshMemoryAsync();
         });
         Action(preferencesButtons, "Refresh memory", RefreshMemoryAsync); preferences.Children.Add(memoryStatus);
-        var imports = Section(page, "Historical examples and backups", "Import the old master, its SOURCE folder and completed workbooks. Imported examples remain pending until you approve them. Approval trusts their method guidance; it does not certify historical financial answers.");
+        var imports = Section(page, "Historical examples and backups", "Import completed historical reports. Add their original master and SOURCE folder if you have them; leave unavailable inputs blank. Imported examples remain pending until you approve them. Approval trusts method guidance, not historical financial answers.");
         Field(imports, "Company for historical imports and mappings", memoryCompany); Field(imports, "Historical example title (optional)", memoryTitle);
-        FileField(imports, "Historical master template", historicalTemplate, false, "*.xlsx", "*.xlsm", "*.xltx");
-        FileField(imports, "Historical SOURCE folder", historicalSource, true);
+        FileField(imports, "Original historical master template (optional)", historicalTemplate, false, "*.xlsx", "*.xlsm", "*.xltx");
+        FileField(imports, "Original historical SOURCE folder (optional)", historicalSource, true);
         Field(imports, "Completed historical reports (one local path per line)", historicalReports);
         Action(Row(imports), "Choose completed historical reports…", async () =>
         {
@@ -66,7 +66,7 @@ public sealed partial class MainWindow
             await RequestAsync("memory.backup", new JsonObject { ["output_path"] = path }, TimeSpan.FromMinutes(30));
             ShowNotice("Private memory backup saved: " + path + ". Imported copies require approval before use.");
         });
-        imports.Children.Add(Hint("Backups contain retained private evidence. Choose their destination deliberately. Historical values and thresholds never become current answers; global methods are deidentified and require fresh source bindings."));
+        imports.Children.Add(Hint("Use original inputs from the historical audit only. With reports alone, the app offers formula and text-style candidates for review; missing original inputs stay visible and no source reconciliation is claimed. Backups contain private evidence. Historical values and thresholds never become current answers."));
         var review = Section(page, "Inspect and review learned entries"); Field(review, "Layer filter", memoryLayer);
         var paging = Row(review);
         Action(paging, "Apply filter", async () => { memoryOffset = 0; await RefreshMemoryAsync(); });
@@ -153,14 +153,17 @@ public sealed partial class MainWindow
     }
     private async Task ImportHistoryAsync()
     {
-        string company = MemoryCompany(); string master = RequireFile(historicalTemplate, "historical master");
-        string source = Text(historicalSource); if (!Directory.Exists(source)) throw new InvalidOperationException("Choose an existing historical SOURCE folder.");
+        string company = MemoryCompany(); string master = Text(historicalTemplate), source = Text(historicalSource);
+        if (master.Length > 0) master = RequireFile(historicalTemplate, "original historical master");
+        if (source.Length > 0 && !Directory.Exists(source)) throw new InvalidOperationException("Choose an existing original historical SOURCE folder or leave it blank.");
         string[] reports = Text(historicalReports).Split(['\r', '\n'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
         if (reports.Length == 0 || reports.Any(path => !File.Exists(path))) throw new InvalidOperationException("Choose existing completed historical report files.");
-        var parameters = new JsonObject { ["company"] = company, ["template_path"] = master, ["source_path"] = Path.GetFullPath(source),
+        var parameters = new JsonObject { ["company"] = company,
             ["report_paths"] = new JsonArray(reports.Select(path => (JsonNode?)JsonValue.Create(path)).ToArray()) };
+        if (master.Length > 0) parameters["template_path"] = master;
+        if (source.Length > 0) parameters["source_path"] = Path.GetFullPath(source);
         if (Text(memoryTitle).Length > 0) parameters["title"] = Text(memoryTitle);
-        memoryStatus.Text = "Retaining and hashing the historical master, source population and reports…";
+        memoryStatus.Text = "Retaining and hashing the supplied historical reports and any original inputs…";
         await RequestAsync("memory.import_history", parameters, TimeSpan.FromMinutes(30));
         memoryOffset = 0; await RefreshMemoryAsync(); ShowNotice("Historical evidence imported with pending trust. Review its provenance before approving the example.");
     }

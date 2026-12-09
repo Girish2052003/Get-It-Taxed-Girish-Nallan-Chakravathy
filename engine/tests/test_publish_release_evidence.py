@@ -1,0 +1,114 @@
+"""Publishing decisions use command fixtures; real GitHub writes stay in CI."""
+import importlib
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+publisher = importlib.import_module("publish_release_evidence")
+
+
+class ReleaseFixture:
+    def __init__(self, assets=None):
+        self.assets = dict(assets or {})
+        self.calls = []
+        self.corrupt_upload = False
+        self.fail_listing = False
+
+    def __call__(self, command, **options):
+        self.calls.append(command)
+        assert command[:2] == ["gh", "release"]
+        assert command[-2:] == ["--repo", "synthetic-owner/synthetic-repository"]
+        assert command[3] == "v0.4.0", "No historical release is in this fixture's write scope"
+        if command[2] == "view":
+            if self.fail_listing:
+                raise subprocess.CalledProcessError(1, command, stderr="Synthetic authentication failure")
+            value = {"tagName": "v0.4.0", "assets": [{"name": name} for name in self.assets]}
+            return subprocess.CompletedProcess(command, 0, json.dumps(value), "")
+        if command[2] == "download":
+            name, directory = command[command.index("--pattern") + 1], command[command.index("--dir") + 1]
+            Path(directory, name).write_bytes(self.assets[name])
+        elif command[2] == "upload":
+            source = Path(command[4])
+            assert source.name not in self.assets or "--clobber" in command
+            self.assets[source.name] = b"wrong uploaded bytes" if self.corrupt_upload else source.read_bytes()
+        else:
+            raise AssertionError("Unexpected GitHub mutation")
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+
+class PublishReleaseEvidenceTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.path = self.root / "native-package-x86.json"
+        self.receipt = {"passed": True, "release_version": "0.4.0", "client_version": "0.4.0",
+                        "version_after": "0.4.0", "platform": "win-x86", "fixture": "receipt publication only"}
+        self.path.write_text(json.dumps(self.receipt), encoding="utf-8")
+
+    def publish(self, remote):
+        return publisher.publish(self.path, "0.4.0", "synthetic-owner/synthetic-repository", run=remote)
+
+    def test_identical_current_receipt_is_retained_without_upload(self):
+        remote = ReleaseFixture({self.path.name: self.path.read_bytes()})
+        result = self.publish(remote)
+        self.assertEqual(result["action"], "retained")
+        self.assertTrue(result["published_bytes_verified"])
+        self.assertFalse(any(command[2] == "upload" for command in remote.calls))
+
+    def test_stale_current_receipt_is_replaced_and_read_back_without_touching_packages(self):
+        untouched = {"GetItTaxed-0.4.0.gitu": b"unchanged signed package", "BUILD-RECEIPT.txt": b"unchanged provenance"}
+        remote = ReleaseFixture({**untouched, self.path.name: b"previous generated CI evidence"})
+        result = self.publish(remote)
+        self.assertEqual(result["action"], "replaced")
+        self.assertNotEqual(result["previous_sha256"], result["sha256"])
+        self.assertEqual(remote.assets[self.path.name], self.path.read_bytes())
+        self.assertEqual({name: remote.assets[name] for name in untouched}, untouched)
+        uploads = [command for command in remote.calls if command[2] == "upload"]
+        self.assertEqual(len(uploads), 1)
+        self.assertIn("--clobber", uploads[0])
+        self.assertEqual(sum(command[2] == "download" for command in remote.calls), 2)
+
+    def test_absent_current_receipt_is_created_and_exact_bytes_are_verified(self):
+        remote = ReleaseFixture()
+        result = self.publish(remote)
+        self.assertEqual(result["action"], "created")
+        self.assertIsNone(result["previous_sha256"])
+        self.assertEqual(remote.assets[self.path.name], self.path.read_bytes())
+        self.assertFalse(any("--clobber" in command for command in remote.calls))
+
+    def test_historical_releases_packages_and_failed_or_foreign_receipts_are_rejected_before_network(self):
+        remote = ReleaseFixture()
+        with self.assertRaisesRegex(ValueError, "must be newer"):
+            publisher.publish(self.path, "0.3.0", "synthetic-owner/synthetic-repository", run=remote)
+        package = self.root / "GetItTaxed-0.4.0.gitu"
+        package.write_bytes(b"not an evidence receipt")
+        with self.assertRaisesRegex(ValueError, "generated release-evidence"):
+            publisher.publish(package, "0.4.0", "synthetic-owner/synthetic-repository", run=remote)
+        for edits in ({"passed": False}, {"release_version": "0.3.0"}, {"platform": "win-arm64"}):
+            self.path.write_text(json.dumps({**self.receipt, **edits}), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                self.publish(remote)
+        self.assertEqual(remote.calls, [])
+
+    def test_failed_release_lookup_never_becomes_permission_to_replace_an_asset(self):
+        remote = ReleaseFixture({self.path.name: b"previous evidence"})
+        remote.fail_listing = True
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.publish(remote)
+        self.assertEqual(len(remote.calls), 1)
+        self.assertEqual(remote.assets[self.path.name], b"previous evidence")
+
+    def test_upload_success_without_matching_public_bytes_does_not_pass(self):
+        remote = ReleaseFixture()
+        remote.corrupt_upload = True
+        with self.assertRaisesRegex(ValueError, "differ from the fresh"):
+            self.publish(remote)
+
+
+if __name__ == "__main__":
+    unittest.main()

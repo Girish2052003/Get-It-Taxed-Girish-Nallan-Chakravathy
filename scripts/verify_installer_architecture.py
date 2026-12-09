@@ -7,6 +7,9 @@ it never claims that executing an architecture was tested on this build host.
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
+import ctypes
+from ctypes import wintypes
 import hashlib
 import json
 import os
@@ -16,6 +19,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import time
 import uuid
 import zipfile
 
@@ -24,7 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 import windows_runtime
 from getittaxed.paths import normalize_system_path
 
-PLATFORMS = ("win-x64", "win-arm64")
+PLATFORMS = ("win-x64", "win-arm64", "win-x86")
 MAX_MANIFEST_BYTES = 16 * 1024 * 1024
 MAX_PORTABLE_BYTES = 8 * 1024 * 1024 * 1024
 ROOT_FILES = {"manifest.json", "GetItTaxed.Launcher.exe"}
@@ -105,7 +109,7 @@ def validate_portable(archive, expected_platform, version):
                 raise ValueError("Portable application bytes differ from their manifest")
     marker = archive.read(entries["app/engine/getittaxed/release-platform.txt"]).decode("ascii").strip()
     if marker != expected_platform:
-        raise ValueError("Portable immutable platform marker differs from its manifest")
+        raise ValueError("Portable platform marker differs from its manifest")
     identity = archive.read(entries["app/engine/getittaxed/__init__.py"]).decode("utf-8-sig")
     match = re.search(r'__version__\s*=\s*["\'](\d+\.\d+\.\d+)["\']', identity)
     if match is None or match.group(1) != version:
@@ -226,6 +230,8 @@ from pathlib import Path
 from getittaxed.architecture import architecture_info
 from getittaxed.audit_memory import MemoryStore
 from getittaxed.config import SettingsStore
+from getittaxed.catalog_proof import verify_catalog
+from getittaxed.sources import iter_records
 if os.name != 'nt':
     raise RuntimeError('Migration inspection requires real Windows execution.')
 root=Path(sys.argv[1]); store=SettingsStore(root); settings=store.get()
@@ -249,12 +255,40 @@ assert len(selected)==1 and selected[0]['labels']==labels
 assert not memory.retrieve(template,inventory,{'company':'Unrelated Synthetic Company'})['hints']
 def digest(value):
     return hashlib.sha256(json.dumps(value,sort_keys=True,separators=(',',':')).encode()).hexdigest()
+source_rows=[]; backends=set()
+for path in sorted(root.rglob('source-inventory.json')):
+    inventory=json.loads(path.read_text(encoding='utf-8')); verify_catalog(inventory)
+    for table in sorted(inventory['tables'],key=lambda item:item['id']):
+        backends.add(table.get('index_backend','legacy_duckdb'))
+        rows=list(iter_records(inventory,table['id'])); assert len(rows)==table['row_count']
+        source_rows.extend({'table':table['id'],'record':row} for row in rows)
+assert source_rows
 print(json.dumps({'architecture':architecture_info(),'state':{
  'settings_sha256':digest(settings),'credential_decrypted':True,
  'encrypted_credential_sha256':hashlib.sha256(encrypted).hexdigest(),
  'audit_tasks_sha256':digest(tasks),'audit_task_count':len(tasks),
+ 'source_population_sha256':digest(source_rows),'source_record_count':len(source_rows),'source_backends':sorted(backends),
  'memory_entry_sha256':digest(entry),'approved_memory_hint_sha256':digest(selected[0]),
  'approved_memory_retrieved':True,'company_isolation_retained':True}}))
+'''
+
+
+LEGACY_MIGRATION_SEED = r'''import hashlib,json,sys
+from pathlib import Path
+import duckdb
+path=Path(sys.argv[1])/'retained-legacy-index.duckdb'
+if path.exists(): raise ValueError('Legacy migration fixture must use a new file')
+with duckdb.connect(str(path)) as db:
+    db.execute('CREATE TABLE records(table_no INTEGER,row_no BIGINT,payload VARCHAR,location VARCHAR)')
+    db.execute('CREATE TABLE structural AS SELECT * FROM records WHERE FALSE')
+    db.execute('CREATE TABLE catalog(table_no INTEGER,details VARCHAR)')
+    db.execute('INSERT INTO catalog VALUES(0,?)',[json.dumps({'sheet':'Synthetic legacy rows','columns':['Amount'],'metadata':{},'row_count':1})])
+    db.execute('INSERT INTO records VALUES(0,2,?,?)',[json.dumps({'Amount':'27.40'}),'{}'])
+with duckdb.connect(str(path),read_only=True) as db:
+    rows=db.execute('SELECT row_no,payload FROM records ORDER BY row_no').fetchall()
+assert rows==[(2,json.dumps({'Amount':'27.40'}))]
+raw=path.read_bytes(); assert raw[8:12]==b'DUCK'
+print(json.dumps({'path':str(path),'sha256':hashlib.sha256(raw).hexdigest(),'legacy_records_checked':len(rows)}))
 '''
 
 
@@ -263,19 +297,137 @@ def retained_data_files(directory):
             for path in sorted(directory.rglob("*")) if path.is_file()}
 
 
-def verify_installer(setup, destination, evidence, architecture, expected_platform):
+def verify_legacy_rejection(log, application, private_data, application_before, data_before, legacy):
+    """Require the specific reader boundary and exact preservation after rejection."""
+    if "Retained legacy audit indexes" not in Path(log).read_text(encoding="utf-8-sig"):
+        raise AssertionError("The x86 migration failed without its specific historical-reader compatibility check")
+    if (retained_data_files(application) != application_before
+            or retained_data_files(private_data) != data_before):
+        raise AssertionError("A rejected x86 migration changed existing program files or retained private data")
+    legacy_path = Path(legacy["path"])
+    if (legacy_path != private_data / "retained-legacy-index.duckdb"
+            or sha256_file(legacy_path) != legacy["sha256"]
+            or type(legacy["legacy_records_checked"]) is not int or legacy["legacy_records_checked"] <= 0):
+        raise AssertionError("The retained legacy source fixture changed or lacked observed records")
+    return {"legacy_index_sha256": legacy["sha256"],
+        "legacy_records_checked": legacy["legacy_records_checked"], "migration_rejected": True,
+        "application_files_unchanged": True, "private_files_unchanged": True,
+        "legacy_source_commitments_rewritten": False}
+
+
+def desktop_instance_name(data_directory):
+    # Match the actual C# application and compiled Inno helper exactly. Do not
+    # uppercase/resolve the directory before hashing the UTF-8 path spelling.
+    return "Local\\GetItTaxed.Desktop." + hashlib.sha256(str(data_directory).encode("utf-8")).hexdigest().upper()
+
+
+def desktop_mutex_present(data_directory):
+    if os.name != "nt":
+        raise RuntimeError("Desktop coordination observation requires Windows")
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenMutexW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
+    kernel.OpenMutexW.restype = wintypes.HANDLE
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel.CloseHandle.restype = wintypes.BOOL
+    handle = kernel.OpenMutexW(0x00100000, False, desktop_instance_name(data_directory))
+    if handle:
+        if not kernel.CloseHandle(handle):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return True
+    error = ctypes.get_last_error()
+    if error != 2:
+        raise ctypes.WinError(error)
+    return False
+
+
+def desktop_windows(pid, *, close=False):
+    user = ctypes.WinDLL("user32", use_last_error=True)
+    callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    user.EnumWindows.argtypes = [callback_type, wintypes.LPARAM]
+    user.EnumWindows.restype = wintypes.BOOL
+    user.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user.GetWindowThreadProcessId.restype = wintypes.DWORD
+    user.IsWindowVisible.argtypes = [wintypes.HWND]
+    user.IsWindowVisible.restype = wintypes.BOOL
+    user.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    user.PostMessageW.restype = wintypes.BOOL
+    windows, errors = [], []
+
+    def observe(window, unused):
+        owner = wintypes.DWORD()
+        user.GetWindowThreadProcessId(window, ctypes.byref(owner))
+        if owner.value == pid and user.IsWindowVisible(window):
+            windows.append(window)
+            if close and not user.PostMessageW(window, 0x0010, 0, 0):  # WM_CLOSE, normal application shutdown.
+                errors.append(ctypes.get_last_error())
+        return True
+
+    callback = callback_type(observe)
+    if not user.EnumWindows(callback, 0):
+        raise ctypes.WinError(ctypes.get_last_error())
+    if errors:
+        raise ctypes.WinError(errors[0])
+    return windows
+
+
+@contextmanager
+def active_desktop(root, data_directory):
+    """Open and gracefully close only this acceptance run's installed real GUI."""
+    if desktop_mutex_present(data_directory):
+        raise ValueError("The native acceptance fixture requires no pre-existing desktop for this user")
+    process = subprocess.Popen([str(root / "app/GetItTaxed.Desktop.exe")], cwd=root)
+    try:
+        deadline = time.monotonic() + 40
+        while process.poll() is None and time.monotonic() < deadline:
+            if desktop_mutex_present(data_directory) and desktop_windows(process.pid):
+                break
+            time.sleep(0.1)
+        else:
+            raise AssertionError("The actual installed desktop did not open its window and expected per-user mutex")
+        yield process
+        if process.poll() is not None:
+            raise AssertionError("A refused x86 installation terminated the active desktop")
+        if not desktop_windows(process.pid, close=True):
+            raise AssertionError("The active desktop lost its owned window before normal close")
+        process.wait(timeout=30)
+        if process.returncode or desktop_mutex_present(data_directory):
+            raise AssertionError("The desktop did not release its instance coordination after normal shutdown")
+    finally:
+        if process.poll() is None:
+            # Failure cleanup is limited to this fixture's still-owned process
+            # tree. It cannot turn a failed window/mutex assertion into success.
+            subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"], capture_output=True,
+                           timeout=15, check=False)
+            process.wait(timeout=15)
+
+
+def installation_execution(native, architecture, expected_platform, x86_included=False):
+    expected_arch = expected_platform.removeprefix("win-")
+    if expected_platform not in PLATFORMS or native not in {"x86", "x64", "arm64"}:
+        raise ValueError("The Windows installation or requested payload is unsupported")
+    if expected_arch == "x86" and not x86_included:
+        raise ValueError("The expected installer contents do not include x86")
+    if architecture == "auto" and expected_arch != native:
+        raise ValueError("Automatic installer acceptance must expect the native OS architecture")
+    if architecture != "auto" and architecture != expected_arch:
+        raise ValueError("Explicit architecture and expected platform disagree")
+    if expected_arch == native:
+        return "native"
+    if (expected_arch, native) == ("x64", "arm64"):
+        return "emulated_compatibility"
+    if (expected_arch, native) == ("x86", "x64"):
+        return "wow64_compatibility"
+    raise ValueError("This requested application/Windows architecture pair is unsupported")
+
+
+def verify_installer(setup, destination, evidence, architecture, expected_platform, x86_included=False):
     if os.name != "nt":
         raise RuntimeError("Installed architecture acceptance requires an actual Windows host")
     setup, destination, evidence = Path(setup).resolve(), Path(destination).absolute(), Path(evidence).absolute()
     native = windows_runtime.native_process()["native_arch"]
     expected_arch = expected_platform.removeprefix("win-")
-    if architecture == "auto" and expected_arch != native:
-        raise ValueError("Automatic installer acceptance must expect the native OS architecture")
-    if architecture != "auto" and architecture != expected_arch:
-        raise ValueError("Explicit architecture and expected platform disagree")
-    emulated = expected_arch == "x64" and native == "arm64"
-    if native not in {"x64", "arm64"} or expected_arch != native and not emulated:
-        raise ValueError("This requested application/Windows architecture pair is unsupported")
+    execution_mode = installation_execution(native, architecture, expected_platform, x86_included)
+    emulated = execution_mode != "native"
     no_link_ancestors(destination)
     if destination.exists():
         raise ValueError("Installer validation requires a new isolated destination")
@@ -300,9 +452,10 @@ def verify_installer(setup, destination, evidence, architecture, expected_platfo
             "/DIR=" + str(target), "/ARCH=" + choice, "/LOG=" + str(log)], timeout=240, check=False)
         if (result.returncode == 0) != succeeds:
             raise AssertionError(f"Installer {label} returned {result.returncode}; inspect {log.name}")
+        return log
 
-    # A compatibility acceptance also exercises an actual ARM64 -> x64
-    # reinstall in this same directory, not just a clean emulated copy.
+    # Compatibility acceptance also exercises a reinstall from the actual
+    # native application, not just a clean compatibility-mode copy.
     first_choice = "auto" if emulated else architecture
     first_platform = "win-" + native if emulated else expected_platform
     install(first_choice, destination, "initial-install")
@@ -321,7 +474,7 @@ def verify_installer(setup, destination, evidence, architecture, expected_platfo
     data_directory.mkdir(parents=True, exist_ok=True)
     user_probe = data_directory / ("installer-data-preservation-" + uuid.uuid4().hex + ".txt")
     user_probe.write_bytes(b"keep separate settings-history-memory data")
-    migration_data, migration_proof = None, None
+    migration_data, migration_proof, legacy_migration_guard, desktop_migration_guard = None, None, None, None
     try:
         if emulated:
             # Keep real application state in an isolated private-data child,
@@ -336,14 +489,48 @@ def verify_installer(setup, destination, evidence, architecture, expected_platfo
                          "demo", "--data-dir", migration_data], timeout=240, cwd=destination)
             seeded = migration_engine_script(destination, MIGRATION_SEED, migration_data)
             before = migration_engine_script(destination, MIGRATION_INSPECT, migration_data, seeded["memory_id"])
-            if (before["architecture"]["native_arch"] != "arm64"
-                    or before["architecture"]["process_arch"] != "arm64"
+            if (before["architecture"]["native_arch"] != native
+                    or before["architecture"]["process_arch"] != native
                     or before["architecture"]["emulated"] is not False):
-                raise AssertionError("Migration user state was not created and read by the actual native ARM64 engine")
+                raise AssertionError("Migration user state was not created and read by the actual native engine")
             preserved_data = retained_data_files(migration_data)
             if not {"settings.json", "credentials.dpapi", "audit.db", "memory/memory.sqlite3"} <= preserved_data.keys():
                 raise AssertionError("Native migration fixture did not create real settings, DPAPI, history and memory files")
-            checks.append("Native ARM64 engine created verified task history, DPAPI credential, settings and approved company memory")
+            checks.append("Native engine created verified task history, DPAPI credential, settings and approved company memory")
+            if expected_platform == "win-x86":
+                # The actual cooperating desktop must be quiescent before the
+                # scan. Otherwise it could create its first old row store after
+                # a successful scan but before Restart Manager closes it.
+                with active_desktop(destination, data_directory) as desktop_process:
+                    active_application = retained_data_files(destination)
+                    active_private = retained_data_files(migration_data)
+                    active_log = install(architecture, destination, "reject-x86-active-desktop", succeeds=False)
+                    if "Close Get It Taxed before installing the 32-bit application" not in active_log.read_text(encoding="utf-8-sig"):
+                        raise AssertionError("The active desktop was not refused by the shared instance coordination gate")
+                    if desktop_process.poll() is not None:
+                        raise AssertionError("The installer stopped an active desktop before checking historical compatibility")
+                    if (retained_data_files(destination) != active_application
+                            or retained_data_files(migration_data) != active_private):
+                        raise AssertionError("An active-desktop refusal changed application or retained fixture data")
+                    desktop_migration_guard = {"actual_installed_gui_opened": True, "visible_owned_window": True,
+                        "cross_process_default_directory_identity": True, "migration_rejected": True,
+                        "active_gui_preserved": True, "application_files_unchanged": True,
+                        "retained_fixture_data_unchanged": True}
+                desktop_migration_guard["normal_shutdown_released_coordination"] = True
+                checks.append("x86 migration refused the actual active desktop without closing it or changing retained fixture bytes")
+                # The current SQLite migration does not prove that a 32-bit
+                # process can load an old 64-bit-only DuckDB row store.
+                legacy = migration_engine_script(destination, LEGACY_MIGRATION_SEED, migration_data)
+                application_before = retained_data_files(destination)
+                blocked_data_before = retained_data_files(migration_data)
+                rejected_log = install(architecture, destination, "reject-x86-retained-legacy-index", succeeds=False)
+                legacy_migration_guard = verify_legacy_rejection(rejected_log, destination, migration_data,
+                    application_before, blocked_data_before, legacy)
+                legacy_path = Path(legacy["path"])
+                legacy_path.unlink()  # Remove only this generated negative-case fixture.
+                if retained_data_files(migration_data) != preserved_data:
+                    raise AssertionError("Legacy negative-case cleanup changed unrelated private data")
+                checks.append("x86 migration rejected a real retained DuckDB index before changing any program or private-data bytes")
         install(architecture, destination, "reinstall-or-migrate")
         if residue.exists() or untouched.read_bytes() != b"keep unrelated program-root file":
             raise AssertionError("Reinstall did not confine replacement to its owned application subtree")
@@ -365,21 +552,23 @@ def verify_installer(setup, destination, evidence, architecture, expected_platfo
             if retained_data_files(migration_data) != preserved_data:
                 raise AssertionError("Architecture migration changed the retained private application files")
             after = migration_engine_script(destination, MIGRATION_INSPECT, migration_data, seeded["memory_id"])
-            if (after["architecture"]["native_arch"] != "arm64"
-                    or after["architecture"]["process_arch"] != "x64"
+            if (after["architecture"]["native_arch"] != native
+                    or after["architecture"]["process_arch"] != expected_arch
                     or after["architecture"]["emulated"] is not True):
-                raise AssertionError("Migrated state was not read by the actual emulated x64 engine on ARM64 Windows")
+                raise AssertionError("Migrated state was not read by the measured compatibility-mode engine")
             if after["state"] != before["state"]:
-                raise AssertionError("The migrated x64 engine could not recover identical settings, credentials, task history and approved memory")
-            migration_proof = {"source_platform": "win-arm64", "target_platform": "win-x64",
+                raise AssertionError("The migrated engine could not recover identical settings, credentials, task history and approved memory")
+            migration_proof = {"source_platform": "win-" + native, "target_platform": expected_platform,
                 "private_data_outside_program_tree": True,
                 "preserved_file_count": len(preserved_data), "private_files_unchanged": True,
                 "credential_backend": "Windows DPAPI", "credential_decrypted_by_both_installed_engines": True,
                 "settings_equal": True, "audit_task_count": after["state"]["audit_task_count"],
                 "audit_tasks_and_attempt_counts_equal": True, "approved_memory_entry_equal": True,
+                "source_populations_equal": True, "source_record_count": after["state"]["source_record_count"],
+                "source_backends": after["state"]["source_backends"],
                 "approved_memory_hint_retrieved": True, "company_isolation_retained": True,
                 "before_process": before["architecture"], "after_process": after["architecture"]}
-            checks.append("Migrated x64 engine decrypted the original DPAPI credential and reused identical settings, task history and approved memory")
+            checks.append("Migrated engine decrypted the original DPAPI credential and reused identical settings, task history and approved memory")
         engine = destination / "app/engine/python.exe"
         launcher = destination / "GetItTaxed.Launcher.exe"
         checked([engine, "-B", "-m", "getittaxed", "self-test"], cwd=destination)
@@ -400,9 +589,13 @@ def verify_installer(setup, destination, evidence, architecture, expected_platfo
             raise AssertionError("The actual desktop and private Python did not execute in the same application architecture mode")
         checks.append("Installed WPF-to-engine audit produced both branch reports accepted by independent XLSX oracle")
 
-        rejected = ["x86", "arm32", "riscv64", "unrecognized"]
+        rejected = ["arm32", "riscv64", "unrecognized"]
+        if not x86_included or native == "arm64":
+            rejected.append("x86")
         if native == "x64":
             rejected.append("arm64")
+        elif native == "x86":
+            rejected.extend(("x64", "arm64"))
         for choice in rejected:
             target = destination.parent / (destination.name + "-rejected-" + choice)
             if target.exists():
@@ -427,9 +620,12 @@ def verify_installer(setup, destination, evidence, architecture, expected_platfo
             shutil.rmtree(migration_data)
     result = {"schema": 1, "passed": True, "version": manifest["version"], "platform": expected_platform,
               "requested_architecture": architecture, "native_os_architecture": native,
-              "execution_mode": "emulated_compatibility" if emulated else "native",
+              "execution_mode": execution_mode, "native_execution": execution_mode == "native",
+              "x86_included": x86_included,
               "architecture_migration_tested": emulated, "setup_sha256": sha256_file(setup),
               "architecture_migration_user_data": migration_proof,
+              "legacy_source_migration_guard": legacy_migration_guard,
+              "active_desktop_migration_guard": desktop_migration_guard,
               "launcher_sha256": sha256_file(launcher), "checks": checks,
               "engine": runtime["engine"], "launcher": runtime["launcher"],
               "launcher_execution_mode": runtime["launcher_execution_mode"], "desktop_architecture": desktop_architecture,
@@ -467,10 +663,11 @@ def main():
         parser.add_argument("setup", type=Path)
         parser.add_argument("destination", type=Path)
         parser.add_argument("evidence", type=Path)
-        parser.add_argument("--architecture", choices=("auto", "x64", "arm64"), default="auto")
+        parser.add_argument("--architecture", choices=("auto", "x64", "arm64", "x86"), default="auto")
         parser.add_argument("--expected-platform", choices=PLATFORMS, required=True)
+        parser.add_argument("--x86-included", action="store_true", help="Require the tested universal installer to include its third x86 payload")
         args = parser.parse_args()
-        result = verify_installer(args.setup, args.destination, args.evidence, args.architecture, args.expected_platform)
+        result = verify_installer(args.setup, args.destination, args.evidence, args.architecture, args.expected_platform, args.x86_included)
     print(json.dumps(result, sort_keys=True))
 
 

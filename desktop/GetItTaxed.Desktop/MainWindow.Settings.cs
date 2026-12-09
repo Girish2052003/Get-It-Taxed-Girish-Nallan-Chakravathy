@@ -142,6 +142,8 @@ public partial class MainWindow
         RunTimeout.Text = settings.NumberText("run_timeout_seconds", "7200");
         MaxToolCalls.Text = settings.NumberText("max_tool_calls", "100");
         MaxRunTokens.Text = settings.NumberText("max_tokens_per_run", "1000000");
+        PlanningPageBytes.Text = settings.NumberText("planning_page_bytes", "11000");
+        AutomaticPlanningPages.IsChecked = settings.Text("planning_page_selection", "manual") == "automatic";
         var updateSettings = settings["updates"];
         ManifestUrl.Text = updateSettings.Text("manifest_url");
         PublisherKey.Text = updateSettings.Text("trusted_public_key");
@@ -168,6 +170,7 @@ public partial class MainWindow
         DiscoverModelsButton.IsEnabled = enabled && currentProfile is not null && !runningModelProbe;
         TestModelButton.IsEnabled = enabled && currentProfile is not null && !runningModelProbe;
         SaveProfilesButton.IsEnabled = enabled && !runningModelProbe;
+        ApplyRetainedModelsButton.IsEnabled = enabled && !runningModelProbe && !TrackedAuditActive && AuditModelRouting.IsPaused(activeRun);
         SaveEmptyProfilesButton.IsEnabled = enabled && !runningModelProbe;
         SaveRuntimeButton.IsEnabled = enabled && !runningModelProbe;
         bool pendingSwitch = activeRun.Flag("configuration_update_pending") || historyRun.Flag("configuration_update_pending");
@@ -175,7 +178,7 @@ public partial class MainWindow
         SaveProfilesButton.Content = saveLabel;
         SaveEmptyProfilesButton.Content = saveLabel;
         SaveRuntimeButton.Content = saveLabel;
-        foreach (var control in new[] { MaxWorkers, TaskTimeout, RunTimeout, MaxToolCalls, MaxRunTokens })
+        foreach (var control in new[] { MaxWorkers, TaskTimeout, RunTimeout, MaxToolCalls, MaxRunTokens, PlanningPageBytes })
         {
             control.IsEnabled = enabled && !TrackedAuditActive && !pendingSwitch;
             control.ToolTip = TrackedAuditActive || pendingSwitch ? "This audit retains its execution limits and consumed budgets when models change." : null;
@@ -185,6 +188,7 @@ public partial class MainWindow
             automaticWorkers.IsEnabled = enabled && !TrackedAuditActive && !pendingSwitch;
             MaxWorkers.IsEnabled = MaxWorkers.IsEnabled && automaticWorkers.IsChecked is not true;
         }
+        AutomaticPlanningPages.IsEnabled = enabled && !TrackedAuditActive && !pendingSwitch;
         if (recommendedWorkersButton is not null) recommendedWorkersButton.IsEnabled = CanRunIdleOperation && hardwareRecommendation is not null;
         RuntimePage.IsEnabled = enabled;
         string savedNetworkMode = settings.Text("network_mode", "offline");
@@ -457,6 +461,17 @@ public partial class MainWindow
 
     private Task SaveSettingsAsync() => WithSettingsWriteAsync(SaveSettingsCoreAsync);
 
+    private async void ApplyRetainedModels_Click(object sender, RoutedEventArgs args) =>
+        await ExecuteUiAsync(ApplyRetainedModelsAsync, ApplyRetainedModelsButton);
+
+    private Task ApplyRetainedModelsAsync()
+    {
+        if (TrackedAuditActive || !AuditModelRouting.IsPaused(activeRun) || activeRunId is null)
+            throw new UserInputException("Choose a paused audit from Audit or History first.");
+        string id = activeRunId;
+        return WithSettingsWriteAsync(() => SaveSettingsCoreAsync(id));
+    }
+
     private async Task WithSettingsWriteAsync(Func<Task> operation)
     {
         if (!await settingsWriteGate.WaitAsync(0)) throw new UserInputException("A settings save is already in progress. Wait for it to finish before saving again.");
@@ -479,15 +494,25 @@ public partial class MainWindow
         }
     }
 
-    private async Task SaveSettingsCoreAsync()
+    private Task SaveSettingsCoreAsync() => SaveSettingsCoreAsync(null);
+
+    private async Task SaveSettingsCoreAsync(string? retainedRunId)
     {
         CaptureProfile();
         JsonObject snapshot = BuildSettings();
+        JsonObject requested = snapshot;
         try
         {
-            string? switchingRun = RunIsBusy(activeRun) || activeRun.Flag("configuration_update_pending") ? activeRunId :
-                RunIsBusy(historyRun) || historyRun.Flag("configuration_update_pending") ? historyRun.Text("run_id") : null;
-            var request = new JsonObject { ["settings"] = snapshot };
+            if (retainedRunId is not null)
+            {
+                var retained = await RequestAsync("audit.configuration", RunParams(retainedRunId));
+                if (retained.Text("run_id") != retainedRunId || activeRunId != retainedRunId)
+                    throw new UserInputException("The selected retained audit changed. Select it again before applying models.");
+                requested = AuditModelRouting.ForRetainedRun(retained, snapshot);
+            }
+            string? switchingRun = retainedRunId ?? (RunIsBusy(activeRun) || activeRun.Flag("configuration_update_pending") ? activeRunId :
+                RunIsBusy(historyRun) || historyRun.Flag("configuration_update_pending") ? historyRun.Text("run_id") : null);
+            var request = new JsonObject { ["settings"] = requested };
             if (switchingRun is not null)
             {
                 request["run_id"] = switchingRun;
@@ -513,7 +538,8 @@ public partial class MainWindow
         }
         finally
         {
-            foreach (var profile in snapshot["profiles"].Entries().OfType<JsonObject>())
+            foreach (var value in new[] { snapshot, requested })
+            foreach (var profile in value["profiles"].Entries().OfType<JsonObject>())
             {
                 profile.Remove("api_key");
             }
@@ -553,6 +579,8 @@ public partial class MainWindow
         next["run_timeout_seconds"] = ReadNumber(RunTimeout.Text, "Run timeout", 1, 604800);
         next["max_tool_calls"] = ReadInteger(MaxToolCalls.Text, "Maximum tool calls");
         next["max_tokens_per_run"] = ReadInteger(MaxRunTokens.Text, "Tokens per run");
+        next["planning_page_bytes"] = ReadInteger(PlanningPageBytes.Text, "Evidence page size in bytes");
+        next["planning_page_selection"] = AutomaticPlanningPages.IsChecked is true ? "automatic" : "manual";
         var roles = next["roles"] as JsonObject ?? new JsonObject();
         roles["planner"] = ChoiceId(PlannerRole);
         roles["verifier"] = ChoiceId(VerifierRole);

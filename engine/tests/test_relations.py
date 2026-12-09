@@ -203,7 +203,7 @@ class RelationCases(unittest.TestCase):
             self.source(
                 folder + "/rows.csv",
                 [opening],
-                ["FROM:01-Apr-26 TO:30-Sep-26"],
+                ["FROM:01-Apr-26 TO:30-Sep-2026"],
                 ["Company", "Amount"],
                 ["Different manufacturer", amount],
             )
@@ -228,7 +228,7 @@ class RelationCases(unittest.TestCase):
         self.ctx["scope"]["period_start"] = "2026-05-01"
         self.assertEqual("ambiguous", self.run_query("aggregate", op, False)[1]["category"])
         for path in self.data.rglob("rows.csv"):
-            path.write_text(path.read_text().replace("FROM:01-Apr-26 TO:30-Sep-26", "AS ON:30-Sep-26"))
+            path.write_text(path.read_text().replace("FROM:01-Apr-26 TO:30-Sep-2026", "AS ON:30-Sep-2026"))
         self.index(company="Northwind", branch="West", period_start="2026-05-01", period_end="2026-09-30")
         family["scope_evidence"]["date"]["mode"] = "as_of_end"
         self.assertEqual("105", self.run_query("aggregate", op)[1]["value"])

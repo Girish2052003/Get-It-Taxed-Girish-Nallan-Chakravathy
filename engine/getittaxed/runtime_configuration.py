@@ -2,6 +2,7 @@
 
 import copy
 
+from .config import DEFAULT_PLANNING_PAGE_BYTES
 from .contracts import PlanError, fingerprint
 
 
@@ -21,6 +22,12 @@ def require_same_limits(original, updated):
     original, updated = execution_settings(original), execution_settings(updated)
     original.setdefault("worker_selection", "manual")
     updated.setdefault("worker_selection", "manual")
+    # Existing runs already used this page size. Supplying its new visible
+    # default must not change their page identities or block a model switch.
+    original.setdefault("planning_page_bytes", DEFAULT_PLANNING_PAGE_BYTES)
+    updated.setdefault("planning_page_bytes", DEFAULT_PLANNING_PAGE_BYTES)
+    original.setdefault("planning_page_selection", "manual")
+    updated.setdefault("planning_page_selection", "manual")
     # Older retained runs predate this optional maintenance preference. Its
     # absent value meant disabled; do not make a model switch change execution
     # limits merely because the current settings reader supplies that default.

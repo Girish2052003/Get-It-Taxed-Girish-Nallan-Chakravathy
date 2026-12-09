@@ -26,12 +26,62 @@ def _mapping(value):
     return isinstance(value, dict) and bool(value) and all(named(k) and named(v) for k, v in value.items())
 
 
+def relation_specs(spec):
+    """Walk only declared relation children, never arbitrary source/model objects."""
+    if not isinstance(spec, dict):
+        return
+    yield spec
+    kind = spec.get("type")
+    if kind in ("group", "project"):
+        yield from relation_specs(spec.get("input"))
+    elif kind == "join":
+        for side in ("left", "right"):
+            yield from relation_specs(spec.get(side))
+    elif kind == "union":
+        for child in spec.get("inputs", []):
+            yield from relation_specs(child)
+
+
+def _rounding(rule):
+    require(
+        rule is None or (
+            isinstance(rule, dict) and set(rule) == {"places", "mode"}
+            and type(rule["places"]) is int and abs(rule["places"]) <= 100
+            and isinstance(rule["mode"], str) and rule["mode"] in {"half_even", "half_up", "down"}
+        ),
+        "A relation stage needs an explicit supported decimal rounding policy",
+    )
+
+
+def _selection_spec(node):
+    unique = node.get("deduplicate_by", [])
+    require(
+        type(node.get("deduplicate", False)) is bool
+        and isinstance(unique, list) and all(named(f) for f in unique)
+        and len(unique) == len(set(unique)) and not (unique and node.get("deduplicate")),
+        "Invalid or conflicting stage duplicate policies",
+    )
+    filters = node.get("filters", [])
+    require(
+        isinstance(filters, list) and all(
+            isinstance(clause, dict)
+            and set(clause) <= {"field", "op", "value", "value_type"}
+            and named(clause.get("field"))
+            and clause.get("op") in {"eq", "ne", "gt", "ge", "lt", "le", "in", "contains"}
+            and "value" in clause
+            and clause.get("value_type", "exact") in {"exact", "text", "decimal", "number", "date", "percentage"}
+            for clause in filters
+        ),
+        "Invalid relation stage filter",
+    )
+
+
 def _check_node(node):
     require(isinstance(node, dict), "A relation must be an object")
     kind = node.get("type")
     if kind in ("source", "family"):
         key = "table_id" if kind == "source" else "family_id"
-        allowed = {"type", key, "fields", "scope_fields", "scope_evidence", "date_format", "detail_key"}
+        allowed = {"type", key, "fields", "scope_fields", "scope_evidence", "date_format", "detail_key", "context_fields"}
         if kind == "family":
             allowed.add("member_label")
             if "member_label" in node:
@@ -49,21 +99,32 @@ def _check_node(node):
         )
         if "fields" in node:
             require(_mapping(node["fields"]), "Invalid logical-to-physical field map")
+        if "context_fields" in node:
+            from .source_context import validate_context_fields
+
+            validate_context_fields(node["context_fields"])
         if "detail_key" in node:
             rule = node["detail_key"]
             require(
-                isinstance(rule, dict) and set(rule) == {"fields", "exclude_roles", "requirement"},
+                isinstance(rule, dict)
+                and {"fields", "exclude_roles", "requirement"} <= set(rule)
+                and set(rule) <= {"fields", "exclude_roles", "include_roles", "requirement"},
                 "Invalid detail-key rule",
             )
             fields, roles, ref = rule["fields"], rule["exclude_roles"], rule["requirement"]
+            include = rule.get("include_roles", [])
+            ambiguous_roles = {"ambiguous_section", "ambiguous_header", "ambiguous_summary"}
             require(
                 isinstance(fields, list)
                 and fields
                 and all(named(v) for v in fields)
                 and len(set(fields)) == len(fields)
                 and isinstance(roles, list)
-                and roles
-                and all(r in {"ambiguous_section", "ambiguous_header", "ambiguous_summary"} for r in roles)
+                and isinstance(include, list)
+                and (roles or include)
+                and all(isinstance(r, str) and r in ambiguous_roles for r in roles + include)
+                and len(set(roles)) == len(roles)
+                and len(set(include)) == len(include)
                 and isinstance(ref, dict)
                 and named(ref.get("sheet"))
                 and named(ref.get("text"))
@@ -119,6 +180,62 @@ def _check_node(node):
         )
         _check_node(node["left"])
         _check_node(node["right"])
+    elif kind == "group":
+        require(
+            set(node) <= {"type", "input", "group_by", "measures", "filters", "deduplicate", "deduplicate_by", "rounding"},
+            "Unknown member in a group relation",
+        )
+        groups, measures = node.get("group_by"), node.get("measures")
+        require(
+            isinstance(groups, list) and bool(groups) and all(named(k) for k in groups)
+            and len(groups) == len(set(groups)),
+            "A group relation needs distinct input key fields",
+        )
+        require(isinstance(measures, list) and bool(measures), "A group relation needs named measures")
+        for measure in measures:
+            require(
+                isinstance(measure, dict) and set(measure) <= {"heading", "aggregate", "field", "value_type"}
+                and named(measure.get("heading"))
+                and measure.get("aggregate") in {"sum", "count", "min", "max", "average", "single"}
+                and ((measure["aggregate"] == "count" and "field" not in measure)
+                     or (measure["aggregate"] != "count" and named(measure.get("field"))))
+                and ("value_type" not in measure or (
+                    measure["aggregate"] == "single" and measure["value_type"] in TYPES
+                )),
+                "Invalid grouped relation measure",
+            )
+        headings = [m["heading"] for m in measures]
+        require(len(headings) == len(set(headings)) and not (set(headings) & set(groups)),
+                "Group measure headings overlap each other or a key")
+        _selection_spec(node)
+        _rounding(node.get("rounding"))
+        _check_node(node.get("input"))
+    elif kind == "project":
+        require(set(node) <= {"type", "input", "columns", "rounding"}, "Unknown member in a project relation")
+        columns = node.get("columns")
+        require(
+            isinstance(columns, list) and bool(columns) and all(
+                isinstance(col, dict)
+                and set(col) <= {"heading", "field", "expression", "value_type", "nullable", "unit"}
+                and named(col.get("heading"))
+                and (("field" in col) != ("expression" in col))
+                and named(col.get("field") if "field" in col else col.get("expression"))
+                and col.get("value_type", "exact") in TYPES
+                and ("nullable" not in col or (named(col.get("field")) and type(col["nullable"]) is bool))
+                for col in columns
+            ),
+            "A project relation needs explicit field or expression columns",
+        )
+        headings = [c["heading"] for c in columns]
+        require(len(headings) == len(set(headings)), "Projection headings must be distinct")
+        from .percentages import checked_unit
+
+        for column in columns:
+            checked_unit(column.get("unit"))
+            require(not column.get("unit") or column.get("value_type", "decimal") in {"decimal", "exact"},
+                    "Percentage units apply only to numeric projection values")
+        _rounding(node.get("rounding"))
+        _check_node(node.get("input"))
     else:
         raise PlanError("Unknown relation type")
 
@@ -298,6 +415,11 @@ def _build(spec, tables, scope_fields):
             "Text extraction cannot establish a structured data population",
         )
         demand(
+            not table.get("metadata", {}).get("unresolved_population_ranges"),
+            "unsupported",
+            "Source population depends on unexecuted calculations or refreshes; its declared ranges are unresolved",
+        )
+        demand(
             not table.get("metadata", {}).get("ambiguous_structure_count")
             or spec.get("detail_key")
             or spec.get("scope_evidence"),
@@ -310,10 +432,13 @@ def _build(spec, tables, scope_fields):
             "missing",
             "Mapped physical source field does not exist",
         )
+        context_fields = spec.get("context_fields", {})
+        demand(set(mapping).isdisjoint(context_fields), "ambiguous", "Context fields cannot replace physical source fields")
+        columns = [*mapping, *context_fields]
         demand(
             set(spec.get("detail_key", {}).get("fields", [])) <= set(mapping),
             "missing",
-            "Detail key field is absent from the source mapping",
+            "Detail key identifiers must use physical source fields, never section context",
         )
         bindings = spec.get("scope_fields", scope_fields)
         demand(
@@ -321,10 +446,24 @@ def _build(spec, tables, scope_fields):
             "ambiguous",
             "Scope dimension has two competing bindings",
         )
-        demand(set(bindings.values()) <= set(mapping), "missing", "Source scope field is unavailable")
-        return Node(kind, spec, list(mapping), table=table, mapping=mapping, scope_fields=bindings)
+        demand(set(bindings.values()) <= set(columns), "missing", "Source scope field is unavailable")
+        return Node(kind, spec, columns, table=table, mapping=mapping, scope_fields=bindings)
     if kind == "union":
         return _unite(spec, [_build(child, tables, scope_fields) for child in spec["inputs"]])
+    if kind in ("group", "project"):
+        child = _build(spec["input"], tables, scope_fields)
+        if kind == "group":
+            used = set(spec["group_by"]) | {m["field"] for m in spec["measures"] if "field" in m}
+            used.update(f["field"] for f in spec.get("filters", []))
+            used.update(spec.get("deduplicate_by", []))
+            demand(used <= set(child.columns), "missing", "A group relation uses an unavailable input field")
+            columns = [*spec["group_by"], *(m["heading"] for m in spec["measures"])]
+        else:
+            # Constants are checked separately after the entire query is built.
+            fields = {c["field"] for c in spec["columns"] if "field" in c}
+            demand(fields <= set(child.columns), "missing", "A projection uses an unavailable input field")
+            columns = [c["heading"] for c in spec["columns"]]
+        return Node(kind, spec, columns, [child])
     left, right = (_build(spec[side], tables, scope_fields) for side in ("left", "right"))
     for key in spec["on"]:
         demand(key["left"] in left.columns and key["right"] in right.columns, "missing", "Missing join key")
@@ -395,10 +534,10 @@ def _coverage(root, tables, used, op):
     # Group by physical signatures. Complexity depends on distinct source schemas,
     # not the product of the selected and catalog partition counts.
     signatures = set()
-    for leaf in selected:
+    for leaf, required in _leaf_usage(root, used, set(op.get("constants", {}))):
         physical = frozenset(_name(f) for f in leaf.table["columns"])
-        required = used.intersection(leaf.mapping) | set(leaf.scope_fields.values())
-        required_physical = frozenset(_name(leaf.mapping[f]) for f in required)
+        required = required | set(leaf.scope_fields.values())
+        required_physical = frozenset(_name(leaf.mapping[f]) for f in required if f in leaf.mapping)
         native = leaf.table.get("metadata", {}).get("native_name")
         signatures.add((physical, required_physical, leaf.table["path"] if native else None, native))
     for other in tables.values():
@@ -438,7 +577,52 @@ def _coverage(root, tables, used, op):
         raise issue
 
 
+def _leaf_usage(node, used, constants):
+    """Trace every executed stage operand back to original physical populations."""
+    if node.kind == "source":
+        yield node, used.intersection(node.columns)
+    elif node.kind == "group":
+        inputs = set(node.spec["group_by"]) | {m["field"] for m in node.spec["measures"] if "field" in m}
+        inputs.update(f["field"] for f in node.spec.get("filters", []))
+        inputs.update(node.spec.get("deduplicate_by", []))
+        if node.spec.get("deduplicate"):
+            inputs.update(node.children[0].columns)
+        yield from _leaf_usage(node.children[0], inputs, constants)
+    elif node.kind == "project":
+        inputs = {c["field"] for c in node.spec["columns"] if "field" in c}
+        for col in node.spec["columns"]:
+            if "expression" in col:
+                inputs.update(set(inspect_expression(col["expression"])["variables"]) - constants)
+        yield from _leaf_usage(node.children[0], inputs, constants)
+    elif node.kind == "join":
+        for side, child in zip(("left", "right"), node.children):
+            inputs = used.intersection(child.columns) | {k[side] for k in node.spec["on"]}
+            yield from _leaf_usage(child, inputs, constants)
+    else:
+        for child in node.children:
+            yield from _leaf_usage(child, used, constants)
+
+
+def _check_stage_bindings(node, constants):
+    demand(set(constants).isdisjoint(node.columns), "ambiguous", "Projection constants cannot replace relation fields")
+    if node.kind == "project":
+        available = set(node.children[0].columns) | set(constants)
+        for col in node.spec["columns"]:
+            if "expression" in col:
+                used = set(inspect_expression(col["expression"])["variables"])
+                demand(used <= available, "missing", "A projection expression uses an unavailable input field")
+    for child in node.children:
+        _check_stage_bindings(child, constants)
+
+
 def compile_query(op, inventory, *, check_fields=True):
+    from .sources import INDEX_VERSION, verify_inventory_integrity
+
+    captured = inventory.get("index_version") is not None or bool(inventory.get("files") and inventory.get("sha256"))
+    if captured and inventory.get("index_version") != INDEX_VERSION:
+        # Historical readback remains available. A calculation cannot reuse an
+        # older authenticated capture that lacks current population safeguards.
+        verify_inventory_integrity(inventory, require_current_reader=True)
     validate_relation_spec(op)
     tables = {t["id"]: t for t in inventory["tables"]}
     demand(
@@ -455,6 +639,7 @@ def compile_query(op, inventory, *, check_fields=True):
         )
     spec = op["relation"] if "relation" in op else {"type": "source", "table_id": op["table_id"]}
     root = _build(spec, tables, op.get("scope_fields", {}))
+    _check_stage_bindings(root, op.get("constants", {}))
     used = _used_fields(op)
     if check_fields:
         demand(
@@ -471,10 +656,16 @@ def validate_query_schema(op, inventory):
 
 
 def query_scope_bindings(op, inventory):
-    """Expand physical scope bindings in catalog order, including all family members."""
+    """Return physical scope fields; context-backed scopes need the richer input API."""
+    bound = list(leaves(compile_query(op, inventory)))
+    demand(
+        all(set(leaf.scope_fields.values()) <= set(leaf.mapping) for leaf in bound),
+        "unsupported",
+        "Section context scope is not a physical column; use query_scope_inputs",
+    )
     return [
         (leaf.table, {k: leaf.mapping[v] for k, v in leaf.scope_fields.items()})
-        for leaf in leaves(compile_query(op, inventory))
+        for leaf in bound
     ]
 
 
@@ -487,7 +678,11 @@ def query_scope_inputs(op, inventory):
         result.append(
             {
                 "table": leaf.table,
-                "scope_fields": {k: leaf.mapping[v] for k, v in leaf.scope_fields.items()},
+                "scope_fields": (leaf.scope_fields if leaf.spec.get("context_fields") or leaf.spec.get("detail_key") else
+                                 {k: leaf.mapping[v] for k, v in leaf.scope_fields.items()}),
+                **({"fields": leaf.mapping} if leaf.spec.get("context_fields") or leaf.spec.get("detail_key") else {}),
+                **({"context_fields": leaf.spec["context_fields"]} if leaf.spec.get("context_fields") else {}),
+                **({"detail_key": leaf.spec["detail_key"]} if leaf.spec.get("detail_key") else {}),
                 "date_format": leaf.spec.get("date_format", op.get("date_format")),
                 "scope_values": dims,
             }

@@ -17,12 +17,17 @@ from contextlib import nullcontext
 from pathlib import Path
 
 
-SUPPORTED_PLATFORMS = frozenset({"win-x64", "win-arm64", "linux-x64", "linux-arm64", "osx-x64", "osx-arm64"})
+ESTABLISHED_PACKAGE_TARGETS = frozenset({"win-x64", "win-arm64", "win-x86", "linux-x64", "linux-arm64", "osx-x64", "osx-arm64"})
+# A build/receipt identity is not evidence that an installable release exists.
+# ARM32 preparation retains the same native execution gates as other targets.
+CANDIDATE_PLATFORMS = frozenset({"linux-arm32"})
+SUPPORTED_PLATFORMS = ESTABLISHED_PACKAGE_TARGETS
 PLATFORM_MARKER = "engine/getittaxed/release-platform.txt"
 NATIVE_PAYLOAD_FILES = ("GetItTaxed.Desktop.exe", "engine/python.exe", "engine/python312.dll")
 _PE_ARCHITECTURES = {0x014c: "x86", 0x8664: "x64", 0xaa64: "arm64"}
 _MACH_ARCHITECTURES = {0x01000007: "x64", 0x0100000c: "arm64"}
-_ELF_ARCHITECTURES = {3: "x86", 62: "x64", 183: "arm64"}
+_ELF_RELEASE_ARCHITECTURES = frozenset({"x86", "x64", "arm64"})
+_LINUX_PROCESS_EXECUTABLE = "/proc/self/exe"
 _PLATFORM_FORMATS = {"win": "PE", "linux": "ELF", "osx": "Mach-O"}
 POSIX_NATIVE_PAYLOAD_FILES = ("GetItTaxed.Desktop", "engine/runtime/bin/python3.12")
 
@@ -31,17 +36,145 @@ class ArchitectureError(ValueError):
     pass
 
 
-def validate_platform(value):
-    if not isinstance(value, str) or value not in SUPPORTED_PLATFORMS:
+def _elf_header(header):
+    if (len(header) < 52 or header[:4] != b"\x7fELF" or header[4] not in (1, 2)
+            or header[5] not in (1, 2) or header[6] != 1):
+        raise ArchitectureError("A native ELF component has an invalid executable header.")
+    bits, byte_order = (32 if header[4] == 1 else 64), ("little" if header[5] == 1 else "big")
+    endian = "<" if byte_order == "little" else ">"
+    expected_size = 52 if bits == 32 else 64
+    if len(header) < expected_size:
+        raise ArchitectureError("A native ELF component has a truncated executable header.")
+    kind, machine, version = struct.unpack_from(endian + "HHI", header, 16)
+    arch = _LINUX_ELF_ABIS.get((machine, header[4], header[5]))
+    if arch is None or kind not in (2, 3) or version != 1:
+        raise ArchitectureError("A native ELF component has an unsupported architecture, byte order or image type.")
+    size = struct.unpack_from(endian + "H", header, 40 if bits == 32 else 52)[0]
+    if size != expected_size:
+        raise ArchitectureError("A native ELF component has an invalid executable header size.")
+    flags = struct.unpack_from(endian + "I", header, 36 if bits == 32 else 48)[0]
+    float_abi = None
+    if machine == 40:
+        if flags & 0x600 == 0x600:
+            raise ArchitectureError("An ARM ELF header declares contradictory floating-point ABIs.")
+        float_abi = "hard" if flags & 0x400 else "soft" if flags & 0x200 else "unknown"
+    if machine == 243:
+        if flags & 0x20:
+            raise ArchitectureError("The RV64ILP32 ELF ABI is not supported by this identity checker.")
+        float_abi = {0: "soft", 2: "single", 4: "double", 6: "quad"}[flags & 6]
+    return {"architecture": arch, "bits": bits, "byte_order": byte_order,
+            "machine": machine, "flags": flags, "float_abi": float_abi,
+            "os_abi": header[7], "abi_version": header[8]}
+
+
+def elf_metadata(source):
+    """Read bounded ELF identity and PT_INTERP, without invoking its loader.
+
+    A missing interpreter is recorded as such; it does not prove that the file
+    has no dynamic libraries or that it can execute on this machine.
+    """
+    context = nullcontext(source) if hasattr(source, "read") else open(source, "rb")
+    with context as handle:
+        handle.seek(0)
+        header = handle.read(64)
+        result = _elf_header(header)
+        bits, endian = result["bits"], "<" if result["byte_order"] == "little" else ">"
+        offset = struct.unpack_from(endian + ("I" if bits == 32 else "Q"), header, 28 if bits == 32 else 32)[0]
+        stride, count = struct.unpack_from(endian + "HH", header, 42 if bits == 32 else 54)
+        result["interpreter"] = None
+        if count == 0:
+            return result
+        expected_stride = 32 if bits == 32 else 56
+        if (stride != expected_stride or not 1 <= count <= 4096
+                or not len(header[:52 if bits == 32 else 64]) <= offset <= 16 * 1024**2
+                or offset + stride * count > 16 * 1024**2):
+            raise ArchitectureError("An ELF program table exceeds its metadata bounds.")
+        handle.seek(offset)
+        records = handle.read(stride * count)
+        if len(records) != stride * count:
+            raise ArchitectureError("An ELF program table is truncated.")
+        for index in range(count):
+            record = struct.unpack_from(endian + ("IIIIIIII" if bits == 32 else "IIQQQQQQ"), records, index * stride)
+            if record[0] != 3:  # PT_INTERP
+                continue
+            position, length = (record[1], record[4]) if bits == 32 else (record[2], record[5])
+            if result["interpreter"] is not None or not 2 <= length <= 4096 or not 0 <= position <= 16 * 1024**2:
+                raise ArchitectureError("An ELF interpreter has duplicate or invalid metadata.")
+            handle.seek(position)
+            raw = handle.read(length)
+            if len(raw) != length or not raw.endswith(b"\0") or b"\0" in raw[:-1]:
+                raise ArchitectureError("An ELF interpreter string is truncated or invalid.")
+            try:
+                value = raw[:-1].decode("ascii")
+            except UnicodeDecodeError as exc:
+                raise ArchitectureError("An ELF interpreter path is invalid.") from exc
+            if not value.startswith("/") or ".." in value.split("/") or any(ord(char) < 33 for char in value):
+                raise ArchitectureError("An ELF interpreter path is not a bounded absolute path.")
+            result["interpreter"] = value
+        return result
+
+
+def validate_platform(value, *, allow_preparation=False):
+    allowed = SUPPORTED_PLATFORMS | CANDIDATE_PLATFORMS if allow_preparation else SUPPORTED_PLATFORMS
+    if not isinstance(value, str) or value not in allowed:
         raise ArchitectureError("This operating system and processor combination has no supported native application payload.")
     return value
 
 
-def native_payload_files(target):
-    return NATIVE_PAYLOAD_FILES if validate_platform(target).startswith("win-") else POSIX_NATIVE_PAYLOAD_FILES
+def native_payload_files(target, *, allow_preparation=False):
+    return NATIVE_PAYLOAD_FILES if validate_platform(target, allow_preparation=allow_preparation).startswith("win-") else POSIX_NATIVE_PAYLOAD_FILES
 
 
-def binary_identity(source):
+# Observed ELF machine/class/byte-order combinations are broader than the
+# released package allowlist. Recognition alone must never authorize updates.
+_LINUX_ELF_ABIS = {
+    (3, 1, 1): "x86", (62, 2, 1): "x64", (62, 1, 1): "x32",
+    (183, 2, 1): "arm64", (183, 2, 2): "arm64be", (183, 1, 1): "arm64-ilp32",
+    (40, 1, 1): "arm32", (40, 1, 2): "arm32be",
+    (243, 1, 1): "riscv32", (243, 2, 1): "riscv64",
+    (20, 1, 2): "ppc", (20, 1, 1): "ppcle",
+    (21, 2, 2): "ppc64", (21, 2, 1): "ppc64le",
+    (22, 1, 2): "s390", (22, 2, 2): "s390x",
+    (258, 2, 1): "loongarch64",
+    (8, 1, 1): "mipsel", (8, 1, 2): "mips",
+    (8, 2, 1): "mips64el", (8, 2, 2): "mips64",
+}
+
+
+def linux_kernel_architecture(machine):
+    """Normalize kernel-reported machine names, not CPU capability guesses."""
+    machine = machine.strip().lower()
+    aliases = {
+        "amd64": "x64", "x86_64": "x64", "x86": "x86",
+        "i386": "x86", "i486": "x86", "i586": "x86", "i686": "x86",
+        "aarch64": "arm64", "arm64": "arm64", "aarch64_be": "arm64be",
+        "arm64be": "arm64be", "arm64_be": "arm64be", "arm": "arm32", "armhf": "arm32",
+        "armel": "arm32", "armeb": "arm32be",
+        "riscv32": "riscv32", "riscv64": "riscv64",
+        "ppc": "ppc", "powerpc": "ppc", "ppcle": "ppcle",
+        "ppc64": "ppc64", "powerpc64": "ppc64", "ppc64le": "ppc64le",
+        "powerpc64le": "ppc64le", "s390": "s390", "s390x": "s390x",
+        "loongarch64": "loongarch64", "mips": "mips", "mipsel": "mipsel",
+        "mips64": "mips64", "mips64el": "mips64el",
+    }
+    if machine in aliases:
+        return aliases[machine]
+    if machine in {"armv5l", "armv5tel", "armv6l", "armv7l", "armv7hl", "armv8l"}:
+        return "arm32"
+    if machine in {"armv5b", "armv6b", "armv7b", "armv8b"}:
+        return "arm32be"
+    return "unknown"
+
+
+def linux_process_architecture(source):
+    """Observe a running interpreter's executable without loading it."""
+    context = nullcontext(source) if hasattr(source, "read") else open(source, "rb")
+    with context as handle:
+        handle.seek(0)
+        return _elf_header(handle.read(64))["architecture"]
+
+
+def binary_identity(source, *, allow_preparation=False):
     """Inspect bounded executable metadata without loading or running code.
 
     Fat Mach-O records must name valid, non-overlapping slices whose actual
@@ -55,16 +188,9 @@ def binary_identity(source):
             handle.seek(0)
             return "PE", {pe_architecture(handle)}
         if header[:4] == b"\x7fELF":
-            if len(header) < 52 or header[4] not in (1, 2) or header[5] not in (1, 2) or header[6] != 1:
-                raise ArchitectureError("A native ELF component has an invalid executable header.")
-            endian = "<" if header[5] == 1 else ">"
-            kind, machine, version = struct.unpack_from(endian + "HHI", header, 16)
-            arch = _ELF_ARCHITECTURES.get(machine)
-            if arch is None or kind not in (2, 3) or version != 1 or header[4] != (1 if arch == "x86" else 2):
-                raise ArchitectureError("A native ELF component has an unsupported architecture or image type.")
-            size = struct.unpack_from(endian + "H", header, 40 if header[4] == 1 else 52)[0]
-            if size != (52 if header[4] == 1 else 64) or len(header) < size:
-                raise ArchitectureError("A native ELF component has a truncated executable header.")
+            arch = _elf_header(header)["architecture"]
+            if arch not in _ELF_RELEASE_ARCHITECTURES and not (allow_preparation and arch == "arm32"):
+                raise ArchitectureError("A native ELF component has an unsupported release architecture.")
             return "ELF", {arch}
 
         def thin(value):
@@ -380,8 +506,24 @@ def _darwin_native_architecture(measured):
     return "unknown", source
 
 
+def _linux_architecture():
+    native = linux_kernel_architecture(platform.machine())
+    source = "Linux uname (environment-visible kernel)"
+    for executable, description in ((_LINUX_PROCESS_EXECUTABLE, "running process ELF"),
+                                    (sys.executable, "interpreter file ELF")):
+        try:
+            process = linux_process_architecture(executable)
+        except OSError:
+            continue
+        except ArchitectureError:
+            break
+        return native, process, source + "; " + description
+    return native, "unknown", source + "; process ELF unavailable"
+
+
 def architecture_info():
     system = platform.system()
+    measured = platform.machine().lower()
     native = process = "unknown"
     source = "unavailable"
     if os.name == "nt":
@@ -389,10 +531,10 @@ def architecture_info():
             native, process, source = _windows_architecture()
         except (AttributeError, OSError):
             pass
+    elif system == "Linux":
+        native, process, source = _linux_architecture()
     else:
-        measured = platform.machine().lower()
-        native = process = {"amd64": "x64", "x86_64": "x64", "aarch64": "arm64", "arm64": "arm64",
-                            "i386": "x86", "i686": "x86", "x86": "x86"}.get(measured, "unknown")
+        native = process = linux_kernel_architecture(measured)
         source = "kernel machine and executable header"
         try:
             candidates = binary_architectures(sys.executable)
@@ -403,18 +545,37 @@ def architecture_info():
             # A Rosetta process can report x86_64 even on an Apple Silicon host.
             native, source = _darwin_native_architecture(measured)
     known = native != "unknown" and process != "unknown"
+    # Linux measurements describe the visible execution environment. Neither
+    # compatibility ABIs nor a matching translated environment attest the host.
+    emulated = native != process if known and system != "Linux" else None
     prefix = "win" if os.name == "nt" else {"Linux": "linux", "Darwin": "osx"}.get(system)
     native_platform, process_platform = f"{prefix}-{native}", f"{prefix}-{process}"
     return {"system": system, "native_arch": native, "process_arch": process,
-            "emulated": native != process if known else None,
+            "emulated": emulated,
             "native_platform": native_platform if native_platform in SUPPORTED_PLATFORMS else None,
             "process_platform": process_platform if process_platform in SUPPORTED_PLATFORMS else None,
+            "detected_native_platform": native_platform if prefix and native != "unknown" else None,
+            "detected_process_platform": process_platform if prefix and process != "unknown" else None,
+            "kernel_machine": measured, "process_bitness": struct.calcsize("P") * 8,
+            "byte_order": sys.byteorder,
             "source": source}
 
 
-def validate_payload_platform(expected, opener, marker_present=False):
+def matching_environment(info, target, *, allow_preparation=False):
+    """Check execution ABI identity for a separate, exercised platform gate."""
+    prefix = "detected_" if allow_preparation and target in CANDIDATE_PLATFORMS else ""
+    if info.get(prefix + "native_platform") != target or info.get(prefix + "process_platform") != target:
+        return False
+    if target.startswith("linux-"):
+        source = info.get("source")
+        return ("emulated" in info and info["emulated"] is None
+                and isinstance(source, str) and source.endswith("; running process ELF"))
+    return info.get("emulated") is False
+
+
+def validate_payload_platform(expected, opener, marker_present=False, *, allow_preparation=False):
     """Validate already authenticated payload bytes without executing them."""
-    expected = validate_platform(expected)
+    expected = validate_platform(expected, allow_preparation=allow_preparation)
     if marker_present:
         with opener(PLATFORM_MARKER) as handle:
             raw = handle.read(65)
@@ -427,11 +588,15 @@ def validate_payload_platform(expected, opener, marker_present=False):
         if marker != expected:
             raise ArchitectureError("The application platform marker disagrees with its release manifest.")
     expected_os, expected_arch = expected.split("-")
-    for relative in native_payload_files(expected):
+    for relative in native_payload_files(expected, allow_preparation=allow_preparation):
         with opener(relative) as handle:
-            actual_format, architectures = binary_identity(handle)
+            actual_format, architectures = binary_identity(handle, allow_preparation=allow_preparation)
         if actual_format != _PLATFORM_FORMATS[expected_os] or architectures != {expected_arch}:
             raise ArchitectureError("A native application component does not match the release platform: " + relative)
+        if expected == "linux-arm32":
+            with opener(relative) as handle:
+                if elf_metadata(handle)["float_abi"] != "hard":
+                    raise ArchitectureError("An ARM32 application component does not declare the required hard-float ABI: " + relative)
     return expected
 
 

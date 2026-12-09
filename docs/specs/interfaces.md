@@ -7,11 +7,64 @@ All wire values are JSON, money/decimal values represented as strings. No secret
 `sources.index_sources(root: str, cache_dir: str, emit=None) -> dict` inventory {root,sha256,files:[{path,sha256,status,error,table_ids}],tables:[{id,path,sheet,columns,row_count,data_path,metadata}],errors:[]}. data_path persistent local rows/parquet/db. No content hardcoded. Cache keyed by hashes.
 `sources.iter_records(inventory: dict, table_id: str)` yields {row:int,values:{column:JSON value},evidence:{path,sheet,row,sha256}}. Values preserve identifiers and decimal spellings.
 
+Source extraction version `v17` inventories declared OOXML computation dependencies,
+including array/data-table result ranges, native-table calculated columns/totals,
+pivot output ranges and query-owned tables. Stored cached values in affected
+placements are unavailable evidence; preserving their workbook parts does not
+execute their calculation. Ordinary constants outside those placements remain
+available. A present but unused macro or ordinary hyperlink alone does not make
+all source values unavailable.
+
+Ordinary grids retain mixed or insufficiently explained unavailable first rows,
+including earlier unavailable rows before a later textual heading, as unresolved
+physical evidence. Native table declarations and sufficient textual leaf-heading
+evidence retain their existing header contract. Missing declared computation rows
+and refresh-owned populations remain symbolic unresolved ranges rather than
+invented cached records. The combined reader includes streamed named JSON arrays
+and the bounded ordinary-grid XLSB adapter.
+
+`sources.verify_inventory_integrity(inventory, *, require_current_reader=False)`
+retains historical integrity/readback behavior by default. New audit execution
+and publication pass `require_current_reader=True`. Intact retained extractions
+whose old reader could have trusted newly recognized computed values or omitted
+possible source records at an inferred header boundary raise
+`SourceCompatibilityError`, with category `source_contract_incompatible` and
+recorded/current reader versions, source path and dependency details. The service
+records `waiting` before financial dispatch or publication, retaining existing
+receipts, hashes and attempts. A new audit captures the editable current inputs;
+the guard does not silently rewrite an old audit's evidence or reset its budget.
+The header check uses captured header/preamble metadata and, for singleton or
+unavailable-caption candidates, indexed rows within the original 64-row inference
+window. Multiple text values beside an unavailable cell require an observed
+transition to data values in the first following substantive row or a declared
+merged numeric hierarchy; a later transition cannot erase conflicting earlier
+row evidence. Readable
+versionless historical indexes receive the same execution guard. Safe static
+headers, explicit native headers and known previously withheld singleton formula
+anchors remain eligible for current execution after the normal integrity checks.
+
+Current-reader admission also streams retained OOXML literal text for changed
+ST_Xstring identities. A changed inline string, referenced shared string or
+nonformula text-result cell requires a new capture; unused shared entries,
+already unavailable formula caches and unchanged rich-text runs remain usable.
+The original old raw-text inventory and source bytes remain readable and intact.
+
+Fresh inferred summary, section and repeated-heading clues remain ambiguous
+physical candidates. A separate whole-catalog population guard rejects retained
+captures with proven old inferred exclusions before task attempts or receipt
+reuse, while native declared totals and safe old static populations retain their
+contracts. It does not depend on a version label or silently reindex history.
+The v17 namespace ensures a new audit can extract these formerly omitted records
+without reusing a v16 cache. Explicit cited physical detail identifiers govern
+positive inclusion, blank-key exclusion and promotion of section context.
+
 ## Audit plan
 plan = {version:1, template_sha256:str, scope:{company:str|None,aliases:[],branches:[],period_start:ISO|None,period_end:ISO|None, metadata:{}}, cells:[{sheet,cell,kind:static|blank|output|formula|observation|unresolved,reason,task_id?:str}], tasks:[...], issues:[]}
 task = {id:str,sheet:str,target:str,kind:str,depends_on:[id],operation:{...},requirement_refs:[{sheet,cell,text}],timeout_seconds?:number,max_tool_calls?:int}
 operation types: aggregate, table, lookup, expression, observation, unresolved.
 query fields: table_id; filters:[{field,op:eq|ne|gt|ge|lt|le|in|contains,value}]; scope_fields:{company?:column,branch?:column,date?:column}; aggregate:sum|count|min|max|average; field; columns:[{heading,field?,expression?}]; group_by:[field]; deduplicate:false|true (only explicit); rounding:{places:2,mode:half_even|half_up|down} optional.
+Tabular operations may use `column_offsets:[0,1,3]` for physical columns relative to their target; omitted offsets retain contiguous placement. Offsets begin at zero and strictly increase, with one offset per projected/grouped output. Independent `output_columns[].column_offset` values require exact current heading citations; complete unique aligned heading rows can supply them automatically. `contracts.query_output_offsets(op)` returns the actual selected offsets, while `query_output_width(op)` returns their physical span. Ownership, static-input exclusion, repair invariants and formula dependencies use selected offsets so spacers remain separate.
+Instead of `table_id`, a query may supply a finite `relation` tree. Source/family, union and typed joins can contain `group:{type,input,group_by,measures,filters?,deduplicate?,deduplicate_by?,rounding?}` and `project:{type,input,columns,rounding?}` nodes. Group measures are `sum,count,min,max,average,single`; `single` requires all observed values to agree. Project expressions use the preceding node's fields and checked operation constants. Nested filters and expressions retain current-template grounding, source coverage, exact arithmetic and independent reconstruction. See [relational-api.md](relational-api.md) for the closed contracts and provenance records.
 expression: safe decimal expression string; named variables map from verified upstream results; references like `Annexure A!B4` resolved by planner into task IDs/variables. Existing Excel formulas preserve text; only supported evaluator forms accepted. observation: text with named result substitutions (never raw unverified AI figures). unresolved: reason + category.
 
 ## Execution
@@ -26,7 +79,7 @@ Agent 1 owns exact Ledger/Scheduler APIs, must document final signatures here an
 ## Desktop-to-engine protocol
 Private child process, newline JSON on stdin/stdout; protocol version 1, shared by Windows WPF and Linux/macOS Avalonia. The installed Windows interpreter is `app/engine/python.exe`; POSIX uses `app/engine/runtime/bin/python3.12`. Start the bundled interpreter with `-B -X utf8 -u -m getittaxed host --data-dir <user path>`; development may use `python -m getittaxed ...`.
 Request {id:string,method:string,params:object}. Response {id,ok:true,result:object} or {id,ok:false,error:{code,message}}. Events {event:string,run_id?:string,data:object}. Stdout JSON only.
-Methods: hello -> {name,version,protocol}; settings.get/save {settings}; models.list/test {profile}; audit.start {template_path,source_path,output_dir,plan_path?}; audit.cancel {run_id}; audit.resume {run_id}; audit.status {run_id}; audit.reconfigure {run_id,settings}; history.list; run.details {run_id}; diagnostics.export {output_path}; updates.check; updates.download; updates.inspect {package_path}; updates.install {package_path}; updates.rollback. Extended model, hardware, secure-store and memory methods below keep protocol version 1.
+Methods: hello -> {name,version,protocol}; settings.get/save {settings}; models.list/test {profile}; audit.start {template_path,source_path,output_dir,plan_path?}; audit.cancel {run_id}; audit.resume {run_id}; audit.status {run_id}; audit.configuration {run_id}; audit.reconfigure {run_id,settings}; history.list; run.details {run_id}; diagnostics.export {output_path}; updates.check; updates.download; updates.inspect {package_path}; updates.install {package_path}; updates.rollback. Extended model, hardware, secure-store and memory methods below keep protocol version 1.
 audit.start returns {run_id}; events progress {message,completed,total}, run.completed {status,output_dir,reports,issues,summary}, run.failed {message}. Start returns immediately; UI remains responsive.
 
 ## Settings (version 1)
@@ -36,9 +89,25 @@ Credentials are input-only and saved through the native secure store, not return
 
 `SettingsStore.save(data, *, validate_only=False)` normalizes and validates a candidate without credential/filesystem writes when `validate_only=True`. A fresh interactive store opts into automatic workers; legacy/programmatic manual settings retain their choice. Automatic measurement applies when a new run commits its execution settings, not during resume or an active model switch.
 
+`planning_page_bytes:11000` is a captured whole-number resource setting in the range 2,048–22,000 bytes. It sizes lossless evidence pages for planning and repair; a complete request also contains instructions and other context. Both desktop Runtime settings pages read and write it. Smaller values require more retrieval calls. An absent value in a retained run means the original 11,000-byte layout, and model-routing revisions preserve that layout, accepted checkpoints and spent budgets. Users can select a different value for a new audit. The setting is not a token estimate or an automatic model capability claim.
+
+`planning_page_selection:manual|automatic` defaults to manual for legacy/programmatic settings; a fresh interactive installation chooses automatic. Before the first planning identity, automatic mode measures every initial planner/blind-inventory request using supported provider input-count APIs and declared context/input limits, with the selected maximum output reserved. It reduces the page ceiling if needed, or explicitly retains the manual fallback when measurement is unknown. A known impossible fit pauses planning. Counts use normal AI consent and the existing durable request/token budget. The chosen value and count evidence are stored in `planning-page-selection.json`, whose SHA-256 is bound into `input-commitment.json`; `audit.status`, `run.details` and the output manifest expose `planning_selection`. Resume/model changes reuse that committed layout without recounted requests or reset attempts. The original user settings/history remain intact, and legacy checkpoints retain their original layout. This preflight does not certify unknown future proposal/repair sizes or financial-model quality.
+
 ## Provider availability and Chat completion limits
 
 `ProviderUnavailable` represents a transport, endpoint or configuration condition in which no usable semantic proposal arrived. Planning checkpoints preserve the in-flight attempt and any already checked proposal; resume continues that phase. Every actual outbound request still reserves from the durable call/token budget. Invalid model JSON, an invalid schema, an incorrect interpretation or failed evidence verification are semantic failures, distinct from provider unavailability.
+
+A retained planning fingerprint mismatch is separately reported as a `waiting`
+run with issue category `planning_contract_incompatible`, containing the
+checkpoint identity and retained/current request fingerprints. It preserves the
+old checkpoint without migration and prevents fallback plan creation, financial
+repairs and report publication. A different application contract is not a failed
+financial interpretation; source/template hashes alone cannot authorize reuse
+of an old semantic approval under a new request contract.
+
+`planning_budget_insufficient` is a separate waiting issue with the minimum remaining inventory calls, remaining/used durable calls, and the unchanged configured limit. This lower bound accounts for completed checkpoints and retained proposals; it excludes later retrieval, task planning and repairs. Lossless inventory batching fits complete native initial-request envelopes below the engine limit before any provider call. An inadequate budget does not spend a call, reset checkpoints or silently increase the limit.
+
+`model_budget_exhausted` means a call or token reservation was denied before sending that request. It is a resource pause with safe quota counts, not a rejected semantic proposal. Checkpoints retain already-sent attempts and pending reviews/retrievals; only a newly reserved logical attempt proven to have sent zero requests can remain uncharged. Run quotas and prior charges never reset on resume.
 
 An OpenAI-compatible Chat profile may select `token_limit_parameter: "max_completion_tokens"` or `"max_tokens"`. The gateway sends exactly that field with the profile's `max_output_tokens` limit. It rejects attempts to override either token limit through arbitrary request fields. Other protocols use their own defined output-limit field. No provider or model fallback is implicit.
 
@@ -54,7 +123,7 @@ An OpenAI-compatible Chat profile may select `token_limit_parameter: "max_comple
 
 ## Hardware and model guidance
 
-`runtime.recommendations {}` returns the existing version-1 worker schema: `{recommended_workers,current_workers,cpu,memory,assumptions,bounds,reasons,warnings,gpu:{status:'not_measured'},platform}`. `platform` contains separately observed native/process/installed identity and emulation state. This fast CPU/RAM advisor is distinct from full GPU discovery.
+`runtime.recommendations {}` returns the existing version-1 worker schema: `{recommended_workers,current_workers,cpu,memory,assumptions,bounds,reasons,warnings,gpu:{status:'not_measured'},platform}`. `platform` contains separately observed native/process/installed identity and emulation state. Linux reports the visible kernel and executable ABI with `emulated: null`. A translation layer can present matching kernel and process identities. This fast CPU/RAM advisor is distinct from full GPU discovery.
 
 `hardware.discover {}` calls `discover_hardware(application_data_directory)` and returns `{version:1,measured_at,platform,cpu,memory,storage,gpu,acceleration,warnings,note}`. Byte counts are integers or null, each observation records its source, and acceleration entries set `inference_verified:false`. Storage refers to the actual data volume. Queries are bounded read-only OS/vendor operations; an unavailable telemetry API is not evidence that no device exists.
 
@@ -70,15 +139,21 @@ The parent application owns process lifetime. Provisioning blocks starting/resum
 
 ## Audit routing, private data and portable memory
 
-`audit.status` and `run.details` expose `invocation_active` separately from persisted status. UI ownership decisions bind replies to the captured engine/run/request generation. `audit.reconfigure` validates before pausing, retains successful receipts, original limits, consumed budgets and logical repair counters, and records a sanitized configuration revision. An interrupted settings/credential switch blocks ordinary resume until explicit reapplication; no secret enters the revision history.
+`audit.status` and `run.details` expose `invocation_active` separately from persisted status. UI ownership decisions bind replies to the captured engine/run/request generation. `audit.configuration {run_id}` returns that run's captured, sanitized `settings`, `run_id`, `status`, `invocation_active`, `configuration_update_pending`, and any `checkpoint_error`. It does not read credential values, invoke secure-store unlock, recalculate defaults or hardware recommendations, or mutate the run. API keys remain input-only.
+
+`audit.reconfigure` accepts a currently running audit or an explicitly selected retained audit in `waiting`, `cancelled`, `interrupted`, `failed`, or `partial` state. It validates before pausing, retains successful receipts, original limits, consumed budgets, input commitments and logical repair counters, and records a sanitized configuration revision before resuming the same run. Another active audit, a recorded supervisor failure or an invalid history prevents the change. An interrupted settings/credential switch blocks ordinary resume until explicit reapplication; no secret enters the revision history.
+
+Both desktop applications provide an explicit **Apply models and resume retained audit** action. It reads the selected run's captured configuration and replaces only model profiles, role assignments, network authorization and model-discovery settings with the current draft. The engine saves those routing fields onto the existing global configuration, preserving separately saved resource and maintenance preferences for future audits. The retained run's own revision keeps its original limits, including after an interrupted switch and explicit recovery. Ordinary **Save settings** while idle does not start or resume an audit. These actions remain separate from starting a new audit with new inputs and resource settings.
 
 Default data roots are `%LOCALAPPDATA%/GetItTaxed`, `~/Library/Application Support/GetItTaxed`, or an absolute `$XDG_DATA_HOME/GetItTaxed` with `~/.local/share/GetItTaxed` fallback. Versioned audit-memory exports carry validated records and content-addressed artifacts between supported installations; imports reset trust to pending. Credentials and native runtime/model executables are excluded from this portability contract. Existing financial execution, company isolation and current-source precedence requirements remain unchanged.
 
-## Six-platform software updates
+`memory.import_history {company,report_paths,template_path?,source_path?,title?}` retains the actual supplied historical files with pending trust. The original historical master and SOURCE are independently optional. New entries expose `historical_context:{template:provided|not_provided,source:provided|not_provided}`; absent inputs have no fabricated commitments, counts or source mappings. Report-only imports propose answer-free formula grammar and finite unclassified text-style candidates. Missing-context limits remain in approved hints and exported/imported or deidentified methods. Approval does not establish financial correctness or a same-period baseline. See [audit-memory.md](audit-memory.md) for all lifecycle methods and trust checks.
 
-An installed payload is identified by its immutable `engine/getittaxed/release-platform.txt` and native executable anchors. Accepted identifiers are `win-x64`, `win-arm64`, `linux-x64`, `linux-arm64`, `osx-x64`, `osx-arm64`; host architecture does not override the installed update target.
+## Platform-specific software updates
 
-A combined feed has `{release,signature,releases:{RID:{release,signature},...}}`. Each RID envelope independently signs `{version,platform,download_url,sha256,release_notes}`. The legacy Windows x64 root object signs exactly `{version,download_url,sha256,release_notes}` separately. All six commitments must describe the same version and their exact assets. No foreign-platform fallback is allowed.
+An installed payload is identified by its signed-package `engine/getittaxed/release-platform.txt` and matching native executable anchors. Accepted identifiers are `win-x86`, `win-x64`, `win-arm64`, `linux-x64`, `linux-arm64`, `osx-x64`, `osx-arm64`; host architecture does not override the installed update target. The `linux-arm32` identity is additionally recognized for a preparation-only build recipe, and is excluded from current publisher feed construction until its own release requirements are established. This identifies the installed application binaries, not a fixed model, provider or user setting. The new Windows x86 payload's build and execution receipts must distinguish an actual 32-bit Windows OS from a 32-bit process hosted by x64 Windows.
+
+A combined feed has `{release,signature,releases:{RID:{release,signature},...}}`. Each RID envelope independently signs `{version,platform,download_url,sha256,release_notes}`. The legacy Windows x64 root object signs exactly `{version,download_url,sha256,release_notes}` separately. All platform commitments must describe the same version and their exact assets. New publisher construction from 0.4.0 requires exactly five Windows/Linux envelopes, including x86. Historical 0.3.0 verification requires its exact original six-envelope population, including Apple. The version determines the expected population; omitted metadata cannot select a weaker legacy check. Older root-only 0.1.0/0.2.0 Windows metadata remains verifiable. No foreign-platform fallback is allowed, and no GitHub release immutability setting is required.
 
 `updates.download {}` may resume a matching signed package commitment; final package hash and full inspection remain mandatory. `.gitu` contains canonical signed `manifest.json`, `signature.ed25519`, and exact regular `app/` files. POSIX `executable_files` is signed and controls 0755/0644 extraction; links, unexpected files, special/privileged modes and foreign binaries fail.
 

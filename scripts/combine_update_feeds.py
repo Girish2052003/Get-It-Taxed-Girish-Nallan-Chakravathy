@@ -18,13 +18,14 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from published_release_history import CURRENT_PLATFORM_DIRECTORIES, PLATFORM_DIRECTORIES, release_platform_directories
 from getittaxed.architecture import PLATFORM_MARKER
 from getittaxed.config import atomic_json
 from getittaxed.updates import _safe_member, canonical, executable_files, required_release_files, verify_signature, version_tuple
 
 
-PLATFORMS = {"win-x64": "x64", "win-arm64": "arm64", "linux-x64": "linux-x64",
-             "linux-arm64": "linux-arm64", "osx-x64": "osx-x64", "osx-arm64": "osx-arm64"}
+PLATFORMS = CURRENT_PLATFORM_DIRECTORIES
 LEGACY_FIELDS = ("version", "sha256", "download_url", "release_notes")
 
 
@@ -50,11 +51,11 @@ def read_json(path, limit=1024 * 1024):
     return value
 
 
-def authenticated_platforms(metadata, public_key):
+def authenticated_platforms(metadata, public_key, platforms=None):
     """Return exact signed envelopes after validating both committed manifests."""
     metadata = Path(metadata)
     envelopes, version = {}, None
-    for platform, directory in PLATFORMS.items():
+    for platform, directory in (PLATFORMS if platforms is None else platforms).items():
         location = metadata / directory
         manifest = read_json(location / "manifest.json", 16 * 1024 * 1024)
         signature_path = location / "signature.ed25519"
@@ -109,11 +110,19 @@ def legacy_release(envelopes):
 
 
 def verify_combined(metadata, public_key, output=None):
-    version, envelopes = authenticated_platforms(metadata, public_key)
     combined = read_json(output or Path(metadata) / "feed.json")
     if set(combined) != {"release", "signature", "releases"}:
         raise ValueError("The combined feed must contain the legacy envelope and the exact platform map.")
+    # Historical six-platform signatures stay verifiable. New releases require
+    # all five Windows/Linux payloads; a missing supported target is never
+    # mistaken for a deliberate scope change.
     verify_signature(combined["release"], combined["signature"], public_key)
+    required = release_platform_directories(combined["release"].get("version"))
+    present = {platform: directory for platform, directory in PLATFORM_DIRECTORIES.items()
+               if (Path(metadata) / directory).exists()}
+    if set(present) != set(required):
+        raise ValueError("The publisher platform metadata set is incomplete.")
+    version, envelopes = authenticated_platforms(metadata, public_key, present)
     if combined["release"] != legacy_release(envelopes):
         raise ValueError("The signed legacy release differs from the exact x64 distribution commitment.")
     if combined["releases"] != envelopes:
@@ -127,11 +136,13 @@ def combine(metadata, public_key, key_file, output=None):
     output = Path(output).resolve() if output is not None else metadata / "feed.json"
     if key_file.is_relative_to(metadata):
         raise ValueError("Keep the publisher private key outside the public release metadata directory.")
-    protected = {metadata / directory / name for directory in PLATFORMS.values()
+    protected = {metadata / directory / name for directory in PLATFORM_DIRECTORIES.values()
                  for name in ("feed.json", "manifest.json", "signature.ed25519")}
     if output == key_file or output in protected:
         raise ValueError("The combined feed cannot overwrite signing inputs or private keys.")
     version, envelopes = authenticated_platforms(metadata, public_key)
+    if set(release_platform_directories(version)) != set(PLATFORMS):
+        raise ValueError("New publication requires the current Windows/Linux release generation.")
     key = serialization.load_pem_private_key(key_file.read_bytes(), password=None)
     if not isinstance(key, Ed25519PrivateKey):
         raise ValueError("The publisher key must be an Ed25519 private key.")
@@ -148,7 +159,7 @@ def combine(metadata, public_key, key_file, output=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("metadata", type=Path, help="Version directory containing the six native platform metadata directories")
+    parser.add_argument("metadata", type=Path, help="Version directory containing authenticated platform metadata directories")
     parser.add_argument("--public-key", type=Path, required=True)
     parser.add_argument("--key-file", type=Path)
     parser.add_argument("--output", type=Path, help="Combined root feed.json by default")

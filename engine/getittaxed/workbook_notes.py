@@ -7,7 +7,8 @@ from urllib.parse import quote, unquote, urlsplit, urlunsplit
 from lxml import etree as ET
 from openpyxl.comments.shape_writer import ShapeWriter
 
-from .workbooks import NS, REL, bounds, coordinates, tag, xml
+from .workbooks import NS, REL, bounds, coordinates, rich_text, tag, xml
+from .ooxml_text import encode_xstring
 
 PACKAGE_REL = "http://schemas.openxmlformats.org/package/2006/relationships"
 CONTENT = "http://schemas.openxmlformats.org/package/2006/content-types"
@@ -80,7 +81,7 @@ def _node_text(text_node, text):
     _insert_before(text_node, run, {tag("rPh"), tag("phoneticPr")})
     t = ET.SubElement(run, tag("t"))
     t.set(XML_SPACE, "preserve")
-    t.text = text
+    t.text = encode_xstring(text)
 
 
 class NoteParts:
@@ -215,7 +216,7 @@ class NoteParts:
             else:
                 text = comment.find(tag("text"))
                 note = "\n\nGet It Taxed\n" + note
-            if len(("".join(text.itertext()) + note).encode("utf-16-le")) // 2 > 32767:
+            if len((rich_text(text) + note).encode("utf-16-le")) // 2 > 32767:
                 raise ValueError("Cell annotation exceeds Excel's text limit")
             _node_text(text, note)
             pos = (str(row - 1), str(col - 1))

@@ -30,8 +30,12 @@ sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "engine"))
 from posix_runtime import download_runtime, extract_runtime, native_host, normalize_tree, prune_build_tools, sha256, verify_native_files
 from posix_portable import inspect_portable
+from verify_native_distribution import verify_linux_abi_evidence
+from posix_dependencies import dependency_plan, dotnet_runtime_identifier
 from getittaxed import __version__
+from getittaxed.architecture import CANDIDATE_PLATFORMS
 from getittaxed.__main__ import default_data_dir
+from getittaxed.architecture import matching_environment
 
 
 def write_json(path, value):
@@ -43,6 +47,8 @@ def clean_environment():
     for name in ("PYTHONHOME", "PYTHONPATH", "PYTHONSTARTUP", "GETITTAXED_DEVELOPMENT_CREDENTIALS"):
         result.pop(name, None)
     result["PYTHONDONTWRITEBYTECODE"] = "1"
+    result["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1"
+    result["AVALONIA_TELEMETRY_OPTOUT"] = "1"
     return result
 
 
@@ -51,6 +57,27 @@ def run(command, *, timeout=600, capture=False, cwd=None):
     result = subprocess.run([str(part) for part in command], check=True, timeout=timeout,
                             capture_output=capture, text=True, cwd=cwd or ROOT, env=clean_environment())
     return result.stdout.strip() if capture else None
+
+
+def probe_linux_interpreter(interpreter, platform):
+    probe = """import json, runpy, sys
+from getittaxed.architecture import architecture_info
+gate = runpy.run_path(sys.argv[1])
+print(json.dumps({
+    'runtime_architecture': architecture_info(),
+    'execution_mode': gate['LINUX_ABI_MODE'],
+    'native_execution': None,
+    'running_executable_verified': True,
+    'private_runtime_sha256': gate['linux_running_executable_digest'](sys.argv[2]),
+}))
+"""
+    evidence = json.loads(run([interpreter, "-I", "-B", "-c", probe,
+                               ROOT / "scripts/verify_native_distribution.py", interpreter], capture=True))
+    verify_linux_abi_evidence(evidence, platform, require_current_observation=True,
+                              allow_preparation=platform in CANDIDATE_PLATFORMS)
+    if evidence["private_runtime_sha256"] != sha256(interpreter):
+        raise RuntimeError("The running Linux interpreter differs from the packaged executable.")
+    return evidence
 
 
 def package_files(package):
@@ -86,6 +113,7 @@ def portable_zip(package, output, manifest):
 def package_linux(package, output, version, architecture, glibc_minimum):
     if not isinstance(glibc_minimum, str) or not re.fullmatch(r"\d+(?:\.\d+)+", glibc_minimum):
         raise ValueError("The Linux installer needs the measured native dependency GLIBC requirement.")
+    debian_architecture = {"x64": "amd64", "arm64": "arm64", "arm32": "armhf"}[architecture]
     stem = f"GetItTaxed-{version}-Linux-{architecture}"
     stage = output / "deb-root"
     seed = stage / "usr/lib/get-it-taxed"
@@ -104,7 +132,7 @@ def package_linux(package, output, version, architecture, glibc_minimum):
 Version: {version}
 Section: office
 Priority: optional
-Architecture: {"amd64" if architecture == "x64" else "arm64"}
+Architecture: {debian_architecture}
 Maintainer: Get It Taxed project
 Installed-Size: {size_kib}
 Depends: libc6 (>= {glibc_minimum}), libgcc-s1, libstdc++6, libx11-6, libice6, libsm6, libfontconfig1, libfreetype6, libgssapi-krb5-2, zlib1g, libssl3 | libssl3t64, libicu74 | libicu76 | libicu72 | libicu70, ca-certificates, tzdata, dbus-user-session
@@ -213,8 +241,10 @@ def installed_gate(platform, installers, output, version):
     run([sys.executable, ROOT / "scripts/verify_demo.py", output / "installed-demo"])
     run([installed / "GetItTaxed", "--architecture", output / "installed-native-architecture.json"])
     native = json.loads((output / "installed-native-architecture.json").read_text())
-    if any(native[key] != platform for key in ("native_platform", "process_platform", "payload_platform")) or native["emulated"]:
-        raise RuntimeError("The actual installed process and host do not match the native release.")
+    observed = (matching_environment(native, platform) if platform.startswith("linux-")
+                else native["native_platform"] == native["process_platform"] == platform and not native["emulated"])
+    if native.get("payload_platform") != platform or not observed:
+        raise RuntimeError("The executed installer bootstrap and payload do not match the selected platform ABI.")
     # Check the documented default data directory independently of the
     # integration fixture's explicit output directory.
     default_data = Path(default_data_dir())
@@ -253,7 +283,7 @@ def installed_gate(platform, installers, output, version):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--platform", choices=("linux-x64", "linux-arm64", "osx-x64", "osx-arm64"), required=True)
+    parser.add_argument("--platform", choices=("linux-x64", "linux-arm64", "linux-arm32", "osx-x64", "osx-arm64"), required=True)
     parser.add_argument("--output", type=Path, default=ROOT / "artifacts")
     parser.add_argument("--version", default=__version__)
     parser.add_argument("--cache", type=Path)
@@ -262,6 +292,10 @@ def main():
     args = parser.parse_args()
     if args.version != __version__ or not re.fullmatch(r"\d+\.\d+\.\d+", args.version):
         raise ValueError("Desktop, private engine and package must use the unchanged current release identity.")
+    preparation_only = args.platform in CANDIDATE_PLATFORMS
+    if preparation_only and not args.skip_desktop_tests:
+        parser.error("The ARM32 recipe is preparation-only and requires --skip-desktop-tests.")
+    preparation_flag = ["--preparation-only"] if preparation_only else []
     start = time.monotonic()
     host = native_host(args.platform)
     output = args.output.resolve()
@@ -285,8 +319,12 @@ def main():
     if version_probe["version"] != [3, 12, 10]:
         raise RuntimeError("The actual private interpreter differs from pinned CPython3.12.10.")
     preparation["executed_private_python"] = version_probe
-    run([interpreter, "-I", "-B", "-m", "pip", "install", "--disable-pip-version-check", "--only-binary=:all:", "--no-compile",
-         "--report", output / "python-dependency-install.json", "-r", ROOT / "engine/requirements.txt"])
+    policy = dependency_plan((ROOT / "engine/requirements.txt").read_text(), args.platform)
+    selected_requirements = output / "selected-python-requirements.txt"
+    selected_requirements.write_text(policy["requirements"], encoding="utf-8")
+    preparation["dependency_policy"] = {key: value for key, value in policy.items() if key != "requirements"}
+    run([interpreter, "-I", "-B", "-m", "pip", "install", "--disable-pip-version-check", *policy["pip_format_arguments"], "--no-compile",
+         "--report", output / "python-dependency-install.json", "-r", selected_requirements])
     cryptography_pin = next(line.strip() for line in (ROOT / "engine/requirements.txt").read_text().splitlines() if line.startswith("cryptography=="))
     run([bootstrap_interpreter, "-I", "-B", "-m", "pip", "install", "--disable-pip-version-check", "--only-binary=:all:", "--no-compile",
          "--report", output / "bootstrap-dependency-install.json", cryptography_pin])
@@ -306,22 +344,27 @@ def main():
     write_json(output / "runtime-preparation.json", preparation)
     project = ROOT / "desktop/GetItTaxed.CrossPlatform/GetItTaxed.CrossPlatform.csproj"
     run([args.dotnet, "restore", project, "--locked-mode", "-p:SelfContained=true"], timeout=900)
-    run([args.dotnet, "publish", project, "-c", "Release", "-r", args.platform, "--no-restore",
+    run([args.dotnet, "publish", project, "-c", "Release", "-r", dotnet_runtime_identifier(args.platform), "--no-restore",
          "--self-contained", "true", "-o", app, "-p:Version=" + args.version], timeout=900)
     shutil.copy2(ROOT / "README.md", app / "README.md")
     shutil.copytree(ROOT / "docs", app / "docs")
-    shutil.copy2(ROOT / "engine/requirements.txt", app / "BUNDLED-DEPENDENCIES.txt")
+    shutil.copy2(selected_requirements, app / "BUNDLED-DEPENDENCIES.txt")
     write_json(app / "BUNDLED-POSIX-RUNTIME.json", preparation)
     normalize_tree(package)
     run([interpreter, "-I", "-B", "-m", "getittaxed", "self-test"])
     run([interpreter, "-I", "-B", "-m", "getittaxed", "demo", "--data-dir", output / "bundled-demo"], timeout=300)
     run([sys.executable, ROOT / "scripts/verify_demo.py", output / "bundled-demo"])
-    actual = json.loads(run([interpreter, "-I", "-B", "-c", "import json;from getittaxed.architecture import architecture_info;print(json.dumps(architecture_info()))"], capture=True))
-    if actual["native_platform"] != args.platform or actual["process_platform"] != args.platform or actual["emulated"]:
-        raise RuntimeError("The packaged private engine did not execute on its actual native platform.")
+    if args.platform.startswith("linux-"):
+        execution_evidence = probe_linux_interpreter(interpreter, args.platform)
+        actual = execution_evidence["runtime_architecture"]
+    else:
+        execution_evidence = {}
+        actual = json.loads(run([interpreter, "-I", "-B", "-c", "import json;from getittaxed.architecture import architecture_info;print(json.dumps(architecture_info()))"], capture=True))
+        if actual["native_platform"] != args.platform or actual["process_platform"] != args.platform or actual["emulated"]:
+            raise RuntimeError("The packaged private engine did not execute on its actual native platform.")
     inspection = verify_native_files(package, args.platform)
     write_json(output / "native-architecture.json", {"platform": args.platform, "build_host": host, "executed_engine": actual, **inspection})
-    run([sys.executable, ROOT / "scripts/package_manifest.py", package, "--version", args.version, "--platform", args.platform])
+    run([sys.executable, ROOT / "scripts/package_manifest.py", package, "--version", args.version, "--platform", args.platform, *preparation_flag])
     if not args.skip_desktop_tests:
         run([package / "GetItTaxed", "--smoke-test"], timeout=100)
     # Startup locks are runtime state, never shipped as release payloads.
@@ -329,18 +372,22 @@ def main():
     (package / "launcher.log").unlink(missing_ok=True)
     normalize_tree(package)
     manifest = install_manifest(package, args.platform, args.version)
+    if execution_evidence and execution_evidence["private_runtime_sha256"] != manifest["files"][interpreter.relative_to(package).as_posix()]:
+        raise RuntimeError("The final installation manifest does not contain the executed Linux interpreter bytes.")
     os_label = "Linux" if args.platform.startswith("linux-") else "macOS"
     architecture = args.platform.split("-")[1]
     portable = output / f"GetItTaxed-{args.version}-{os_label}-{architecture}.zip"
     portable_zip(package, portable, manifest)
-    write_json(output / "portable-integrity.json", inspect_portable(portable, args.platform, args.version))
+    write_json(output / "portable-integrity.json", inspect_portable(portable, args.platform, args.version, allow_preparation=preparation_only))
     installers = (package_linux(package, output, args.version, architecture, inspection["required_glibc_minimum"])
                   if args.platform.startswith("linux-") else package_macos(package, output, args.version, architecture))
     if not args.skip_desktop_tests:
         installed_gate(args.platform, installers, output, args.version)
     receipt = {"schema": 1, "platform": args.platform, "version": args.version,
-               "private_engine_native_execution": True, "native_desktop_and_installer_gate": not args.skip_desktop_tests,
-               "release_acceptance_complete": not args.skip_desktop_tests,
+               "private_engine_native_execution": None if execution_evidence else True,
+               **execution_evidence, "native_desktop_and_installer_gate": not args.skip_desktop_tests,
+               "release_acceptance_complete": not args.skip_desktop_tests and not preparation_only,
+               "target_status": "preparation_only" if preparation_only else "established_package_target",
                "publisher_os_certificate_used": False,
                "artifacts": [{"name": path.name, "bytes": path.stat().st_size, "sha256": sha256(path)} for path in [portable, *installers.values()]],
                "elapsed_seconds": round(time.monotonic() - start, 3), "finished_at": datetime.now(timezone.utc).isoformat()}

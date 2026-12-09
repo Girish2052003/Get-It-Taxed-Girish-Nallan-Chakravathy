@@ -25,7 +25,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 from getittaxed import __version__
-from getittaxed.architecture import architecture_info, installed_platform
+from getittaxed.architecture import architecture_info, installed_platform, matching_environment
 from getittaxed.config import DEFAULTS, atomic_json
 from getittaxed.updates import UpdateError, UpdateManager, canonical, sha256_file
 
@@ -109,7 +109,7 @@ def verify(root, evidence):
         raise ValueError("Native POSIX recovery needs an isolated installation and external evidence path.")
     app, launcher = root / "app", root / "GetItTaxed"
     target, measured = installed_platform(app), architecture_info()
-    if measured["native_platform"] != target or measured["process_platform"] != target or measured["emulated"] is not False:
+    if not matching_environment(measured, target):
         raise RuntimeError("Native update evidence requires the installed platform's actual native process and host.")
     if not launcher.is_file() or not (root / "install-manifest.json").is_file():
         raise ValueError("A complete installed portable payload is required for native recovery validation.")
@@ -217,8 +217,7 @@ ident=created['id']
         native_path = root / "native-launcher.json"
         run("--architecture", str(native_path))
         native = json.loads(native_path.read_text())
-        assert native["native_platform"] == target and native["process_platform"] == target and native["payload_platform"] == target
-        assert native["emulated"] is False
+        assert native["payload_platform"] == target and matching_environment(native, target)
         receipt["launcher_architecture"] = native
         receipt["desktop_lock_survival"] = verify_desktop_lock_survival(root, launcher)
         checks.append("Actual native desktop retained exclusive ownership after the stable launcher was killed; termination released it")

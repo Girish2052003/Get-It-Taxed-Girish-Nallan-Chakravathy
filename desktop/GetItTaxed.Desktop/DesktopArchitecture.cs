@@ -62,9 +62,10 @@ internal static class DesktopArchitecture
         }
         else
         {
-            native = RuntimeInformation.OSArchitecture.ToString().ToLowerInvariant();
-            process = RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant();
-            emulated = native != process; source = "RuntimeInformation";
+            native = RuntimeInformation.OSArchitecture == Architecture.Arm ? "arm32" : RuntimeInformation.OSArchitecture.ToString().ToLowerInvariant();
+            process = RuntimeInformation.ProcessArchitecture == Architecture.Arm ? "arm32" : RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant();
+            emulated = OperatingSystem.IsLinux() ? null : native != process;
+            source = "RuntimeInformation";
         }
         string marker = Path.Combine(AppContext.BaseDirectory, "engine", "getittaxed", "release-platform.txt");
         return new JsonObject { ["native_arch"] = native, ["process_arch"] = process, ["emulated"] = emulated,

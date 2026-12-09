@@ -1,15 +1,16 @@
 """Lossless workbook geometry and locally paged planning documents."""
 
 import json
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 from openpyxl.utils.cell import coordinate_to_tuple, get_column_letter
 
+from .config import DEFAULT_PLANNING_PAGE_BYTES
 from .contracts import PlanError, canonical, fingerprint
 from .requirements import instruction_id
 from .template_references import TemplateReferences
 
-PAGE_BYTES = 11000
+PAGE_BYTES = DEFAULT_PLANNING_PAGE_BYTES
 REQUEST_BYTES = 65536
 
 
@@ -128,6 +129,10 @@ class PlanningDocuments:
         self.limit = limit
         self.docs = {}
         self.lazy_tables = {}
+        self.lazy_structure = {}
+        self.inventory = inventory
+        self.structure_files = None
+        self.structure_checked = {}
         self.workbook = []
         # Source-only repair catalogues intentionally have no template cells or
         # template hash. They cannot issue template reference handles.
@@ -161,6 +166,8 @@ class PlanningDocuments:
             # Physical spelling/order can vary inside a normalized schema family.
             # Every original column and every member is retrievable.
             for table in members:
+                if any(table.get("metadata", {}).get("structural_counts", {}).values()):
+                    self.lazy_structure["source-structure:" + table["id"]] = table
                 if lazy_table_details:
                     self.lazy_tables["table:" + table["id"]] = table
                 else:
@@ -173,6 +180,8 @@ class PlanningDocuments:
                         "path": t.get("path"),
                         "sheet": t.get("sheet"),
                         "row_count": t.get("row_count"),
+                        **({"structure_document": "source-structure:" + t["id"]}
+                           if "source-structure:" + t["id"] in self.lazy_structure else {}),
                     }
                     for t in members
                 ),
@@ -195,11 +204,46 @@ class PlanningDocuments:
         self.docs[name] = list(pack(flatten(), self.limit)) or [[]]
 
     def _add_table(self, name, table):
-        self.add(name, ({"key": k, "value": v} for k, v in table.items() if k != "data_path"))
+        def records():
+            yield from ({"key": k, "value": v} for k, v in table.items() if k != "data_path")
+            document = "source-structure:" + table["id"]
+            if document in self.lazy_structure or document in self.docs:
+                yield {"key": "structure_document", "value": {"document": document,
+                    "contains": "All original classified and uncertain structural rows, with physical coordinates and source evidence. Uncertain rows are not accepted section bindings."}}
+        self.add(name, records())
+
+    def _add_structure(self, name, table):
+        from .relations import verify_table
+        from .sources import iter_structural_records
+        if self.structure_files is None:
+            self.structure_files = {file["path"]: file for file in self.inventory.get("files", [])}
+        verify_table(table, self.structure_files, self.structure_checked)
+        positions = table.get("metadata", {}).get("column_positions", {})
+        expected = {key: value for key, value in table.get("metadata", {}).get("structural_counts", {}).items() if value}
+        def records():
+            actual, previous = Counter(), None
+            # The structural store includes uncertain rows as well. Those rows
+            # also remain in the detail population until a grounded rule can
+            # exclude them; reading them here changes neither population.
+            for record in iter_structural_records({"tables": [table]}, table["id"]):
+                row = record["row"]
+                if type(row) is not int or row <= 0 or previous is not None and row <= previous:
+                    raise PlanError("Source structure contains invalid or repeated physical row identities.")
+                previous = row
+                actual[record["evidence"].get("row_role")] += 1
+                cells = {field: f"{get_column_letter(column)}{row}" for field, column in positions.items()
+                         if type(column) is int and 1 <= column <= 16384}
+                yield {"table_id": table["id"], "source_record": record, "physical_cells": cells}
+            if dict(actual) != expected:
+                raise PlanError("Source structure differs from its captured structural row counts.")
+        self.add(name, records())
 
     def read(self, name, page=1):
         if name in self.lazy_tables:
             self._add_table(name, self.lazy_tables.pop(name))
+        if name in self.lazy_structure:
+            self._add_structure(name, self.lazy_structure[name])
+            self.lazy_structure.pop(name)
         if name not in self.docs or type(page) is not int or not 1 <= page <= len(self.docs[name]):
             raise PlanError("Unknown planning document or page.")
         return {
@@ -211,7 +255,7 @@ class PlanningDocuments:
 
     def directory(self, name):
         first = self.read(name)
-        if first["pages"] == 1 and wire_size(first) <= PAGE_BYTES // 4:
+        if first["pages"] == 1 and wire_size(first) <= self.limit // 4:
             return first
         return {"document": name, "pages": first["pages"], "inline": False}
 

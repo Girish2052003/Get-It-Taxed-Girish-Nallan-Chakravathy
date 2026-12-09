@@ -1,0 +1,193 @@
+{
+  "schema": 1,
+  "kind": "synthetic_live_financial_sample",
+  "source_commit_equivalent": "176ba0c5f7d61398ee8b6a9b29144621c8fdac60",
+  "source_manifest_sha256": "0ffd640c52f8983b4c884d6bd0a9e9297115f93a24d661a0311ab2d27650ba14",
+  "model": {
+    "repository": "unsloth/Qwen3.5-2B-GGUF",
+    "revision": "f6d5376be1edb4d416d56da11e5397a961aca8ae",
+    "file": "Qwen3.5-2B-Q4_K_M.gguf",
+    "sha256": "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223"
+  },
+  "runtime": {
+    "llama_cpp_release": "b12977",
+    "cpu_threads": 4,
+    "gpu_layers": 0
+  },
+  "started_at": "2026-12-09T14:21:17.107445+00:00",
+  "finished_at": "2026-12-09T14:32:12.814960+00:00",
+  "elapsed_seconds": 649.339,
+  "configuration": {
+    "max_output_tokens": 8192,
+    "context_tokens": 32768,
+    "temperature": 1.0,
+    "sampling": {
+      "seed": 42,
+      "chat_template_kwargs": {
+        "enable_thinking": false
+      },
+      "top_p": 1.0,
+      "top_k": 20,
+      "min_p": 0.0,
+      "presence_penalty": 2.0,
+      "repeat_penalty": 1.0
+    },
+    "page_bytes": 2048,
+    "request_timeout_seconds": 900,
+    "run_timeout_seconds": 3600,
+    "remote_ai_enabled": false,
+    "authored_plan_supplied": false
+  },
+  "sampling_reference": "https://huggingface.co/Qwen/Qwen3.5-2B",
+  "status": "waiting",
+  "accepted_inventory_checkpoints": 0,
+  "reports": 0,
+  "financial_acceptance": false,
+  "issues": [
+    {
+      "category": "model_output_capacity",
+      "reason": "The model reported an incomplete answer at its output or context capacity (openai_chat: length). The configured output limit remains 8192 tokens. Review the model's output/context settings or choose another model before resuming. Completed requests remain charged.",
+      "protocol": "openai_chat",
+      "role": "verifier",
+      "max_output_tokens": 8192,
+      "stop_reason": "length",
+      "response_status": "not_reported",
+      "completion_state": "incomplete",
+      "capacity_limited": true,
+      "usage": {
+        "input_tokens": 4485,
+        "output_tokens": 8192,
+        "total_tokens": 12677
+      }
+    }
+  ],
+  "charged_budget": {
+    "calls": 12,
+    "reserved_tokens": 349823,
+    "token_accounting": "conservative UTF-8 bytes plus maximum output tokens"
+  },
+  "response_metadata_events": [
+    {
+      "capacity_limited": false,
+      "completion_state": "complete",
+      "max_output_tokens": 8192,
+      "protocol": "openai_chat",
+      "response_status": "not_reported",
+      "role": "planner",
+      "stop_reason": "stop",
+      "usage": {
+        "input_tokens": 4120,
+        "output_tokens": 334,
+        "total_tokens": 4454
+      }
+    },
+    {
+      "capacity_limited": false,
+      "completion_state": "complete",
+      "max_output_tokens": 8192,
+      "protocol": "openai_chat",
+      "response_status": "not_reported",
+      "role": "planner",
+      "stop_reason": "stop",
+      "usage": {
+        "input_tokens": 4257,
+        "output_tokens": 95,
+        "total_tokens": 4352
+      }
+    },
+    {
+      "capacity_limited": false,
+      "completion_state": "complete",
+      "max_output_tokens": 8192,
+      "protocol": "openai_chat",
+      "response_status": "not_reported",
+      "role": "planner",
+      "stop_reason": "stop",
+      "usage": {
+        "input_tokens": 4124,
+        "output_tokens": 421,
+        "total_tokens": 4545
+      }
+    },
+    {
+      "capacity_limited": false,
+      "completion_state": "complete",
+      "max_output_tokens": 8192,
+      "protocol": "openai_chat",
+      "response_status": "not_reported",
+      "role": "planner",
+      "stop_reason": "stop",
+      "usage": {
+        "input_tokens": 4325,
+        "output_tokens": 107,
+        "total_tokens": 4432
+      }
+    },
+    {
+      "capacity_limited": false,
+      "completion_state": "complete",
+      "max_output_tokens": 8192,
+      "protocol": "openai_chat",
+      "response_status": "not_reported",
+      "role": "planner",
+      "stop_reason": "stop",
+      "usage": {
+        "input_tokens": 4452,
+        "output_tokens": 786,
+        "total_tokens": 5238
+      }
+    },
+    {
+      "capacity_limited": false,
+      "completion_state": "complete",
+      "max_output_tokens": 8192,
+      "protocol": "openai_chat",
+      "response_status": "not_reported",
+      "role": "verifier",
+      "stop_reason": "stop",
+      "usage": {
+        "input_tokens": 4149,
+        "output_tokens": 355,
+        "total_tokens": 4504
+      }
+    },
+    {
+      "capacity_limited": false,
+      "completion_state": "complete",
+      "max_output_tokens": 8192,
+      "protocol": "openai_chat",
+      "response_status": "not_reported",
+      "role": "verifier",
+      "stop_reason": "stop",
+      "usage": {
+        "input_tokens": 4314,
+        "output_tokens": 151,
+        "total_tokens": 4465
+      }
+    },
+    {
+      "capacity_limited": true,
+      "completion_state": "incomplete",
+      "max_output_tokens": 8192,
+      "protocol": "openai_chat",
+      "response_status": "not_reported",
+      "role": "verifier",
+      "stop_reason": "length",
+      "usage": {
+        "input_tokens": 4485,
+        "output_tokens": 8192,
+        "total_tokens": 12677
+      }
+    }
+  ],
+  "retained_semantic_failures": [
+    "The final primary-inventory rejection cited the period label instead of the delivered date-value cell.",
+    "The rejected blind inventory invented a worksheet name absent from the delivered workbook index and used ungrounded scope."
+  ],
+  "scope_limits": [
+    "Normally completed responses still failed current evidence grounding.",
+    "The final verifier answer stopped at 8192 output tokens with explicit length metadata; the engine paused without accepting that incomplete inventory or refunding requests.",
+    "This is a new synthetic sample, not the actual H1 audit or a resume/reset of its attempts.",
+    "The model sample is excluded from client learning."
+  ]
+}

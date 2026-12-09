@@ -37,8 +37,8 @@ REQUIRED_RELEASE_FILES = frozenset({
 })
 
 
-def required_release_files(target):
-    validate_platform(target)
+def required_release_files(target, *, allow_preparation=False):
+    validate_platform(target, allow_preparation=allow_preparation)
     if target.startswith("win-"):
         return REQUIRED_RELEASE_FILES
     return frozenset({"app/GetItTaxed.Desktop", "app/GetItTaxed.Desktop.dll",
@@ -47,15 +47,15 @@ def required_release_files(target):
                       "app/engine/getittaxed/service.py", "app/" + PLATFORM_MARKER})
 
 
-def executable_files(manifest):
+def executable_files(manifest, *, allow_preparation=False):
     """Validate the signed POSIX permission declaration; Windows stays legacy compatible."""
-    target = validate_platform(manifest.get("platform"))
+    target = validate_platform(manifest.get("platform"), allow_preparation=allow_preparation)
     names = manifest.get("executable_files", [])
     if not isinstance(names, list) or any(not isinstance(name, str) for name in names) or len(set(names)) != len(names):
         raise UpdateError("The signed executable permission declaration is invalid.")
     if not set(names) <= manifest.get("files", {}).keys():
         raise UpdateError("An executable permission has no matching signed application file.")
-    if not target.startswith("win-") and not {"app/" + name for name in native_payload_files(target)} <= set(names):
+    if not target.startswith("win-") and not {"app/" + name for name in native_payload_files(target, allow_preparation=allow_preparation)} <= set(names):
         raise UpdateError("The native desktop and private interpreter require signed executable permissions.")
     return set(names)
 

@@ -9,6 +9,7 @@ from decimal import Decimal, ROUND_CEILING, ROUND_DOWN, ROUND_FLOOR, localcontex
 import re
 
 from . import formula_functions as base
+from .formula_wildcards import wildcard_pattern
 
 MATH = {"ROUNDUP", "ROUNDDOWN", "TRUNC", "INT", "MOD", "QUOTIENT", "SIGN", "MROUND",
         "CEILING.MATH", "FLOOR.MATH", "POWER"}
@@ -327,23 +328,6 @@ def _calendar(ev, name, args):
     return ev.number(base.dates.date_serial(result, ev.date_system, ev.independent))
 
 
-def _wildcard_pattern(text):
-    # fnmatch uses atomic groups for intervening stars; a worksheet cannot
-    # induce exponential regex backtracking by supplying many wildcards.
-    import fnmatch
-    out, i = [], 0
-    while i < len(text):
-        c = text[i]
-        if c == "~" and i + 1 < len(text):
-            i += 1
-            c = text[i]
-            out.append('[' + c + ']' if c in '*?]' else '[[]' if c == '[' else c)
-        else:
-            out.append('[[]' if c == '[' else '[]]' if c == ']' else c)
-        i += 1
-    return fnmatch.translate(''.join(out)).removesuffix(r'\Z').removesuffix(r'\z')
-
-
 def _format(ev, value, pattern):
     base._text(pattern)
     date_patterns = {"yyyy-mm-dd": "%Y-%m-%d", "dd/mm/yyyy": "%d/%m/%Y", "mm/dd/yyyy": "%m/%d/%Y"}
@@ -433,7 +417,7 @@ def _text(ev, name, args):
     if name == "FIND":
         found = text.find(needle, start-1)
     else:
-        match = re.search(_wildcard_pattern(needle), text[start-1:], re.IGNORECASE | re.DOTALL)
+        match = re.search(wildcard_pattern(needle, whole=False), text[start-1:], re.IGNORECASE | re.DOTALL)
         found = match.start() + start - 1 if match else -1
     if found < 0:
         raise base.FormulaError("#VALUE!", "Text search has no match")

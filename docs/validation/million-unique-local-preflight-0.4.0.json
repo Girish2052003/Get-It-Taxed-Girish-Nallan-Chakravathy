@@ -1,0 +1,28 @@
+{
+  "measurement": "Storage preflight only; the requested workload was not executed",
+  "passed": false,
+  "preflight": {
+    "pilot_files": 100,
+    "requested_files": 1000000,
+    "rows_per_file": 2,
+    "pilot_generation_seconds": 0.019595,
+    "pilot_cold_index_seconds": 0.180007,
+    "pilot_source_footprint": {
+      "files": 100,
+      "logical_bytes": 145374,
+      "allocated_bytes": 409600
+    },
+    "pilot_cache_footprint": {
+      "files": 102,
+      "logical_bytes": 374750,
+      "allocated_bytes": 643072
+    },
+    "estimated_workload_bytes": 13158400000,
+    "storage_safety_multiplier": 1.25,
+    "reserved_free_bytes": 1073741824,
+    "observed_free_bytes": 1425440768,
+    "storage_estimate_fits": false,
+    "estimate_scope": "Pilot extrapolation for source originals, retained snapshots and row stores; not a performance or memory guarantee.",
+    "pilot_passed": true
+  }
+}

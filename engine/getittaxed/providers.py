@@ -11,6 +11,7 @@ import httpx
 
 from .config import ConfigurationError, check_endpoint
 from .json_adapter import extract_response, render_request, validate_adapter
+from .prompt_encoding import prompt_json, prompt_schema
 
 
 class ProviderError(RuntimeError):
@@ -19,6 +20,125 @@ class ProviderError(RuntimeError):
 
 class ProviderUnavailable(ProviderError):
     """No usable proposal arrived; checkpoint and wait instead of semantic repair."""
+
+
+class ProviderBudgetExhausted(ProviderUnavailable):
+    """A resource reservation was denied before this request was sent."""
+
+    category = "model_budget_exhausted"
+
+    def __init__(self, message, *, details=None):
+        self.details = {**(details or {}), "request_sent": False}
+        super().__init__(message)
+
+
+# Both public exception names identify the same pre-send reservation refusal.
+ModelBudgetExhausted = ProviderBudgetExhausted
+
+
+class ModelResponseIncomplete(ProviderUnavailable):
+    """Explicit endpoint completion metadata contradicts a finished answer."""
+
+    category = "model_response_incomplete"
+
+    def __init__(self, details, message=None):
+        self.details = copy.deepcopy(details)
+        super().__init__(message or (
+            "The endpoint did not return a completed model answer "
+            f"({details['protocol']}: status={details['response_status']}, "
+            f"stop={details['stop_reason']}). No proposed financial values were accepted. "
+            "Review the endpoint or selected model before resuming; completed requests remain charged."
+        ))
+
+
+class ModelOutputCapacityExceeded(ModelResponseIncomplete):
+    """The endpoint explicitly stopped before completing the charged answer."""
+
+    category = "model_output_capacity"
+
+    def __init__(self, details):
+        super().__init__(details,
+            "The model reported an incomplete answer at its output or context capacity "
+            f"({details['protocol']}: {details['stop_reason']}). The configured output limit "
+            f"remains {details['max_output_tokens']} tokens. Review the model's output/context "
+            "settings or choose another model before resuming. Completed requests remain charged."
+        )
+
+
+def _response_metadata(protocol, response, role, output_limit):
+    """Retain only protocol enums and numeric usage, never model or prompt text.
+
+    Token counts alone do not prove truncation. Custom JSON mappings have no
+    native stop-field contract, so an arbitrary field named finish_reason must
+    not acquire OpenAI semantics merely because it appears in their payload.
+    """
+    def field(*path):
+        try:
+            return extract_response(response, path)
+        except (KeyError, IndexError, TypeError):
+            return None
+
+    def known(value, choices):
+        if value is None:
+            return "not_reported"
+        return value if isinstance(value, str) and value in choices else "other"
+
+    status = "not_reported"
+    reason = "not_reported"
+    completion = "not_reported"
+    limited = False
+    usage_paths = {}
+    if protocol == "openai_chat":
+        reason = known(field("choices", 0, "finish_reason"),
+                       {"stop", "length", "tool_calls", "content_filter", "function_call"})
+        limited = reason == "length"
+        completion = "complete" if reason == "stop" else "not_reported" if reason == "not_reported" else "incomplete"
+        usage_paths = {"input_tokens": ("usage", "prompt_tokens"), "output_tokens": ("usage", "completion_tokens"),
+                       "total_tokens": ("usage", "total_tokens"),
+                       "reasoning_tokens": ("usage", "completion_tokens_details", "reasoning_tokens")}
+    elif protocol == "openai_responses":
+        status = known(field("status"), {"completed", "failed", "in_progress", "cancelled", "queued", "incomplete"})
+        reason = known(field("incomplete_details", "reason"), {"max_output_tokens", "content_filter"})
+        limited = status == "incomplete" and reason == "max_output_tokens"
+        if status == "completed" and reason == "not_reported":
+            completion = "complete"
+        elif status != "not_reported" or reason != "not_reported":
+            completion = "incomplete"
+        usage_paths = {"input_tokens": ("usage", "input_tokens"), "output_tokens": ("usage", "output_tokens"),
+                       "total_tokens": ("usage", "total_tokens"),
+                       "reasoning_tokens": ("usage", "output_tokens_details", "reasoning_tokens")}
+    elif protocol == "anthropic":
+        reason = known(field("stop_reason"), {"end_turn", "max_tokens", "stop_sequence", "tool_use",
+                       "pause_turn", "refusal", "model_context_window_exceeded"})
+        limited = reason in {"max_tokens", "model_context_window_exceeded"}
+        completion = "complete" if reason in {"end_turn", "stop_sequence"} else "not_reported" if reason == "not_reported" else "incomplete"
+        usage_paths = {"input_tokens": ("usage", "input_tokens"), "output_tokens": ("usage", "output_tokens")}
+    elif protocol == "gemini":
+        reason = known(field("candidates", 0, "finishReason"), {"STOP", "MAX_TOKENS", "CONTINUATION", "SAFETY",
+                       "RECITATION", "LANGUAGE", "OTHER", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII",
+                       "MALFORMED_FUNCTION_CALL", "UNEXPECTED_TOOL_CALL", "TOO_MANY_TOOL_CALLS"})
+        limited = reason in {"MAX_TOKENS", "CONTINUATION"}
+        completion = "complete" if reason == "STOP" else "not_reported" if reason == "not_reported" else "incomplete"
+        usage_paths = {"input_tokens": ("usageMetadata", "promptTokenCount"),
+                       "output_tokens": ("usageMetadata", "candidatesTokenCount"),
+                       "total_tokens": ("usageMetadata", "totalTokenCount"),
+                       "reasoning_tokens": ("usageMetadata", "thoughtsTokenCount")}
+    elif protocol == "ollama":
+        reason = known(field("done_reason"), {"stop", "length", "load", "unload"})
+        limited = reason == "length"
+        done = field("done")
+        if done is not None:
+            status = "completed" if done is True else "in_progress" if done is False else "other"
+        if status in {"in_progress", "other"} or reason not in {"stop", "not_reported"}:
+            completion = "incomplete"
+        elif status == "completed" or reason == "stop":
+            completion = "complete"
+        usage_paths = {"input_tokens": ("prompt_eval_count",), "output_tokens": ("eval_count",)}
+    usage = {name: value for name, path in usage_paths.items()
+             if type(value := field(*path)) is int and 0 <= value < (1 << 63)}
+    return {"protocol": protocol, "role": role if role in {"planner", "verifier", "repair"} else "other",
+            "max_output_tokens": output_limit, "stop_reason": reason, "response_status": status,
+            "completion_state": completion, "capacity_limited": limited, "usage": usage}
 
 
 class Budget:
@@ -32,7 +152,10 @@ class Budget:
         estimate = len(prompt.encode("utf-8")) + output_tokens
         with self.lock:
             if self.calls + 1 > self.max_calls or self.tokens + estimate > self.max_tokens:
-                raise ProviderError("This run's model request or token budget is exhausted.")
+                raise ProviderBudgetExhausted("This run's model request or token budget is exhausted. No request was sent.",
+                    details={"budget_scope": "run", "max_calls": self.max_calls, "used_calls": self.calls,
+                             "max_reserved_tokens": self.max_tokens, "reserved_tokens": self.tokens,
+                             "requested_reserved_tokens": estimate})
             self.calls += 1
             self.tokens += estimate
         return estimate
@@ -84,6 +207,13 @@ def _validate_shape(value, schema, path="response"):
         raise ProviderError(f"{path} has an invalid type.")
     if "enum" in schema and value not in schema["enum"]:
         raise ProviderError(f"{path} is not an allowed value.")
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        if "minimum" in schema and value < schema["minimum"]:
+            raise ProviderError(f"{path} must be at least {schema['minimum']}.")
+        if "maximum" in schema and value > schema["maximum"]:
+            raise ProviderError(f"{path} must be at most {schema['maximum']}.")
+    if isinstance(value, str) and "minLength" in schema and len(value) < schema["minLength"]:
+        raise ProviderError(f"{path} must contain at least {schema['minLength']} character(s).")
     if isinstance(value, str) and "pattern" in schema and re.search(schema["pattern"], value) is None:
         detail = schema.get("description", "The value does not match the required string pattern.")
         raise ProviderError(f"{path}: {detail}")
@@ -97,6 +227,8 @@ def _validate_shape(value, schema, path="response"):
                 raise ProviderError(f"{path}.{key} is not allowed.")
             if key in properties:
                 _validate_shape(item, properties[key], f"{path}.{key}")
+            elif isinstance(schema.get("additionalProperties"), dict):
+                _validate_shape(item, schema["additionalProperties"], f"{path}.{key}")
     if isinstance(value, list):
         if "minItems" in schema and len(value) < schema["minItems"]:
             raise ProviderError(f"{path} must contain at least {schema['minItems']} item(s).")
@@ -216,15 +348,20 @@ class ProviderGateway:
             if effort:
                 body["think"] = {"true": True, "false": False}.get(effort, effort)
 
-    def request_json(self, role, system, user, schema, *, name="audit_contract", profile=None):
+    def prepare_json_request(self, role, system, user, schema, *, name="audit_contract", profile=None):
+        """One request representation for generation and endpoint token counting.
+
+        This method does no I/O and spends no budget. The returned profile may
+        contain a credential; callers must never persist the prepared request.
+        """
         profile = copy.deepcopy(profile or self.role_profile(role))
         base, protocol = profile["base_url"].rstrip("/"), profile["protocol"]
         if self.credentials and "api_key" not in profile:
             profile["api_key"] = self.credentials.get(profile.get("id", ""))
         wire_schema = _portable_schema(schema)
-        system = system + "\nReturn only a JSON value conforming to this schema:\n" + json.dumps(wire_schema)
+        system = system + "\nReturn only a JSON value conforming to this schema:\n" + prompt_json(prompt_schema(wire_schema))
         if not isinstance(user, str):
-            user = json.dumps(user, ensure_ascii=False, default=str)
+            user = prompt_json(user)
         limit = int(profile.get("max_output_tokens", 8192))
         messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
         strict = profile.get("capabilities", {}).get("structured_output", False)
@@ -284,14 +421,36 @@ class ProviderGateway:
                 body[key].update(value)
             else:
                 body[key] = value
+        return {"url": url, "body": body, "profile": profile, "protocol": protocol,
+                "system": system, "user": user, "output_tokens": limit,
+                "response_path": adapter["response_path"] if protocol == "json_http" else None}
+
+    def request_json(self, role, system, user, schema, *, name="audit_contract", profile=None):
+        request = self.prepare_json_request(role, system, user, schema, name=name, profile=profile)
+        profile, protocol = request["profile"], request["protocol"]
+        url, body = request["url"], request["body"]
+        system, user, limit = request["system"], request["user"], request["output_tokens"]
         check_endpoint(url, self.settings)
         self.budget.reserve(system + user, limit)
         if self.on_request:
             self.on_request(self.budget.snapshot())
         response = self._http("POST", url, profile, body)
+        metadata = _response_metadata(protocol, response, role, limit)
+        record_response = getattr(self.budget, "record_response", None)
+        if callable(record_response):
+            record_response(metadata)
+        if metadata["capacity_limited"]:
+            # A syntactically valid prefix can still omit required content. An
+            # explicit capacity stop must be handled before JSON acceptance.
+            raise ModelOutputCapacityExceeded(metadata)
+        if metadata["completion_state"] == "incomplete":
+            # Filtering, refusal, asynchronous/in-progress state, tool calls,
+            # or an unrecognized explicit stop cannot certify a valid prefix.
+            # Missing markers remain compatible with existing custom endpoints.
+            raise ModelResponseIncomplete(metadata)
         try:
             if protocol == "json_http":
-                text = extract_response(response, adapter["response_path"])
+                text = extract_response(response, request["response_path"])
             elif protocol == "openai_chat":
                 text = response["choices"][0]["message"]["content"]
             elif protocol == "openai_responses":

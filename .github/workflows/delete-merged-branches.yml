@@ -1,0 +1,78 @@
+name: Delete merged branches after tested main
+
+on:
+  workflow_call:
+    inputs:
+      tested_main_sha:
+        description: Exact main commit that passed its caller's required tests
+        type: string
+        required: true
+      audited_heads_json:
+        description: Optional pinned ref-to-SHA mapping or read-only cleanup receipt
+        type: string
+        required: false
+        default: ''
+    outputs:
+      verified_main_sha:
+        description: Exact tested main from the sole-branch postcondition
+        value: ${{ jobs.cleanup.outputs.verified_main_sha }}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: merged-branch-cleanup-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      verified_main_sha: ${{ steps.cleanup.outputs.verified_main_sha }}
+    steps:
+      - name: Require a trusted main caller
+        shell: bash
+        env:
+          CALLER_REF: ${{ github.ref }}
+          CALLER_SHA: ${{ github.sha }}
+          CALLER_EVENT: ${{ github.event_name }}
+          TESTED_SHA: ${{ inputs.tested_main_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$CALLER_REF" == refs/heads/main && "$TESTED_SHA" == "$CALLER_SHA" && "$TESTED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$CALLER_EVENT" == push || "$CALLER_EVENT" == workflow_dispatch ]]
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tested_main_sha }}
+          fetch-depth: 0
+      - name: Delete only observed merged refs
+        id: cleanup
+        shell: bash
+        env:
+          TESTED_SHA: ${{ inputs.tested_main_sha }}
+          AUDITED_HEADS_JSON: ${{ inputs.audited_heads_json }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ -n "$AUDITED_HEADS_JSON" ]]; then
+            printf '%s\n' "$AUDITED_HEADS_JSON" > "$RUNNER_TEMP/audited-heads.json"
+            args+=(--audited-heads "$RUNNER_TEMP/audited-heads.json")
+          fi
+          python3 scripts/delete_merged_branches.py --tested-main "$TESTED_SHA" --apply "${args[@]}" \
+            --receipt "$RUNNER_TEMP/branch-cleanup.json"
+          python3 - "$RUNNER_TEMP/branch-cleanup.json" "$TESTED_SHA" >> "$GITHUB_OUTPUT" <<'PY'
+          import json, sys
+          from pathlib import Path
+          proof = json.loads(Path(sys.argv[1]).read_text())
+          if (proof.get("passed") is not True or proof.get("only_main_verified") is not True
+                  or proof.get("heads_after_apply") != {"refs/heads/main": sys.argv[2]}):
+              raise SystemExit("The cleanup receipt did not establish the sole tested main branch.")
+          print("verified_main_sha=" + sys.argv[2])
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: branch-cleanup-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/branch-cleanup.json
+          if-no-files-found: warn

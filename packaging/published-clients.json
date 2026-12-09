@@ -1,0 +1,56 @@
+{
+  "schema": 1,
+  "releases": [
+    {
+      "version": "0.1.0",
+      "portables": {
+        "win-x64": {
+          "asset": "GetItTaxed-0.1.0-Windows-x64.zip",
+          "sha256": "2378497ff93061673aa8108103114833f4f1f635fe5216f1241b66e9f28fdace"
+        }
+      }
+    },
+    {
+      "version": "0.2.0",
+      "portables": {
+        "win-x64": {
+          "asset": "GetItTaxed-0.2.0-Windows-x64.zip",
+          "sha256": "0cbeb891dc034ee08200b6cb324634718e2f0ddbc49d204b80ffe83dc82c3c96"
+        }
+      }
+    },
+    {
+      "version": "0.3.0",
+      "provenance": {
+        "path": "publisher/v0.3.0/build-provenance.json",
+        "sha256": "d571510fd918d6da71cbcf54011090fda36f724f1c1ad5912c624c046007f10a"
+      },
+      "portables": {
+        "win-x64": {
+          "asset": "GetItTaxed-0.3.0-Windows-x64.zip",
+          "sha256": "c76390e02ec4ed8d0c8eec8a789fe072d85d32105a47fa97bcb77eb3564de069"
+        },
+        "win-arm64": {
+          "asset": "GetItTaxed-0.3.0-Windows-arm64.zip",
+          "sha256": "2f87935e8f3e01441932cc5f1d029febc3ec29f05089c2afeea4cf21735ee212"
+        },
+        "linux-x64": {
+          "asset": "GetItTaxed-0.3.0-Linux-x64.zip",
+          "sha256": "e68909d05e81380784f8647ef17c599a76a495ec655dd6d48dc1aa11ca078732"
+        },
+        "linux-arm64": {
+          "asset": "GetItTaxed-0.3.0-Linux-arm64.zip",
+          "sha256": "82002c9a003940c1b7b66eae8c45dc47f5af63afe2c7b4d80d79ee1c7d8a3331"
+        },
+        "osx-x64": {
+          "asset": "GetItTaxed-0.3.0-macOS-x64.zip",
+          "sha256": "a93b72851a7ba03425189884fbb0de0aa1e77d24f4c3a54102268e3bd9e1baaa"
+        },
+        "osx-arm64": {
+          "asset": "GetItTaxed-0.3.0-macOS-arm64.zip",
+          "sha256": "8681e3d1f7f21b250c761a6ce732b5223d3f9d9624e80f3ad374a7f28122c3b3"
+        }
+      }
+    }
+  ]
+}

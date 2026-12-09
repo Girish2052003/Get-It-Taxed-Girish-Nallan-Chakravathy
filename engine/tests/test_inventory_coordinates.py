@@ -8,7 +8,7 @@ import httpx
 
 from getittaxed.config import DEFAULTS
 from getittaxed.contracts import PlanError, address
-from getittaxed.planning_schemas import INVENTORY_SCHEMA
+from getittaxed.planning_schemas import CELL_COORDINATE, INVENTORY_SCHEMA
 from getittaxed.providers import ProviderError, ProviderGateway, _portable_schema, _validate_shape
 from getittaxed.requirements import make_manifest
 
@@ -20,7 +20,9 @@ class InventoryCoordinateTests(unittest.TestCase):
                 "scope": {}, "issues": []}
 
     def test_wire_coordinate_pattern_matches_existing_local_bounds_and_location_syntax(self):
-        target_schema = INVENTORY_SCHEMA["properties"]["requirements"]["items"]["properties"]["target"]
+        target_schema = CELL_COORDINATE
+        for variant in INVENTORY_SCHEMA["properties"]["requirements"]["items"]["oneOf"]:
+            self.assertEqual(variant["properties"]["target"], target_schema)
         self.assertIn("pattern", target_schema)
         self.assertIn("coordinate", target_schema["description"])
         columns = ("A", "Z", "AA", "ZZ", "AAA", "WZZ", "XAA", "XEZ", "XFA", "XFD", "XFE", "XZZ", "YAA", "ZZZ", "AAAA")
@@ -53,8 +55,8 @@ class InventoryCoordinateTests(unittest.TestCase):
         with self.assertRaisesRegex(ProviderError, r"requirements\[0\]\.target"):
             gateway.request_json("planner", "Inventory the supplied worksheet.", {}, contract, profile=profile)
         sent = received[0]["response_format"]["json_schema"]["schema"]
-        self.assertEqual(sent["properties"]["requirements"]["items"]["properties"]["target"],
-                         INVENTORY_SCHEMA["properties"]["requirements"]["items"]["properties"]["target"])
+        for variant in sent["properties"]["requirements"]["items"]["oneOf"]:
+            self.assertEqual(variant["properties"]["target"], CELL_COORDINATE)
 
     def test_local_errors_identify_the_bad_field_and_grounding_remains_required(self):
         template = {"sha256": "synthetic-template-identity", "sheets": [{"name": "Future schedule Ω", "cells": [

@@ -24,9 +24,10 @@ import subprocess
 import sys
 import tempfile
 import time
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from xml.sax.saxutils import escape
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 from getittaxed.config import DEFAULTS, SettingsStore
@@ -107,6 +108,110 @@ def unlock_owned_gnome_keyring(control, password, daemon_pid):
             raise RuntimeError("The isolated keyring rejected its fixture password.")
 
 
+def wait_owned_secret_service(process, *, timeout=15.0):
+    """Supervise all connection setup, including Jeepney's internal D-Bus Hello."""
+    if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or not 0 < timeout <= 90:
+        raise ValueError("The fixture readiness timeout must be in (0, 90] seconds")
+    if process.poll() is not None:
+        raise RuntimeError("The isolated keyring daemon exited before readiness.")
+    try:
+        result = subprocess.run(
+            [sys.executable, str(Path(__file__).resolve()), "--probe-keyring-owner", str(process.pid),
+             "--probe-timeout", str(timeout)],
+            check=True, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("The isolated keyring did not become ready within its complete connection deadline.") from None
+    except subprocess.CalledProcessError as error:
+        # This child only reads ownership/collection metadata and receives no
+        # credential or fixture password. Retain its bounded failure diagnosis.
+        detail = (error.stderr or "").strip()[-2000:]
+        raise RuntimeError("The isolated keyring readiness probe failed; its owned service was not ready."
+                           + ("\n" + detail if detail else "")) from None
+    if process.poll() is not None:
+        raise RuntimeError("The isolated keyring daemon exited during readiness.")
+    receipt = json.loads(result.stdout)
+    if (not isinstance(receipt, dict) or type(receipt.get("owner_pid")) is not int
+            or receipt["owner_pid"] != process.pid
+            or receipt.get("registration_observed_without_activation") is not True
+            or receipt.get("readiness_probed_on_unique_owner_with_deadline") is not True):
+        raise RuntimeError("The isolated keyring readiness probe returned invalid ownership evidence.")
+    return {**receipt, "complete_connection_deadline_seconds": timeout}
+
+
+def _probe_owned_secret_service(process, *, timeout=15.0):
+    """Observe registration on the bus before making any Secret Service call.
+
+    Collection lookup can auto-activate a second daemon while our foreground
+    daemon is still creating its keyring. D-Bus daemon queries do not activate
+    the queried name. Bind that name to our owned PID before checking readiness.
+    """
+    from jeepney import DBusAddress, Properties, message_bus, new_method_call
+    from jeepney.io.blocking import Proxy, open_dbus_connection
+    from jeepney.wrappers import unwrap_msg
+
+    if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or not 0 < timeout <= 90:
+        raise ValueError("The fixture readiness timeout must be in (0, 90] seconds")
+    deadline = time.monotonic() + timeout
+
+    def remaining():
+        budget = deadline - time.monotonic()
+        if budget <= 0:
+            raise RuntimeError("The isolated keyring did not become ready.")
+        return min(1.0, budget)
+
+    with closing(open_dbus_connection(auth_timeout=remaining())) as connection:
+        bus = Proxy(message_bus, connection, timeout=1.0)
+        while True:
+            if process.poll() is not None:
+                raise RuntimeError("The isolated keyring daemon exited before readiness.")
+            present = bus.NameHasOwner("org.freedesktop.secrets", _timeout=remaining())
+            if not isinstance(present, tuple) or len(present) != 1 or type(present[0]) is not bool:
+                raise RuntimeError("D-Bus returned invalid Secret Service registration metadata.")
+            if present[0]:
+                owner = bus.GetNameOwner("org.freedesktop.secrets", _timeout=remaining())
+                if (not isinstance(owner, tuple) or len(owner) != 1
+                        or not isinstance(owner[0], str) or not owner[0].startswith(":")):
+                    raise RuntimeError("D-Bus returned an invalid Secret Service owner.")
+                identity = bus.GetConnectionUnixProcessID(owner[0], _timeout=remaining())
+                if (not isinstance(identity, tuple) or len(identity) != 1
+                        or type(identity[0]) is not int or identity[0] != process.pid):
+                    raise RuntimeError("The Secret Service belongs to a different process, not this gate's owned daemon.")
+                user = bus.GetConnectionUnixUser(owner[0], _timeout=remaining())
+                if (not isinstance(user, tuple) or len(user) != 1
+                        or type(user[0]) is not int or user[0] != os.geteuid()):
+                    raise RuntimeError("The Secret Service user is not this gate's owned daemon user.")
+                # Address the authenticated unique owner, never the activatable
+                # service alias. Bound every readiness RPC to the same deadline;
+                # SecretStorage's ordinary status helper has no RPC timeout.
+                service = DBusAddress("/org/freedesktop/secrets", bus_name=owner[0],
+                                      interface="org.freedesktop.Secret.Service")
+                collection = unwrap_msg(connection.send_and_get_reply(
+                    new_method_call(service, "ReadAlias", "s", ("default",)), timeout=remaining()))
+                if (not isinstance(collection, tuple) or len(collection) != 1
+                        or not isinstance(collection[0], str)):
+                    raise RuntimeError("The isolated keyring returned an invalid default collection.")
+                if collection[0] == "/org/freedesktop/secrets/collection/session":
+                    raise RuntimeError("The isolated keyring default collection is not persistent.")
+                if collection[0] != "/":
+                    target = DBusAddress(collection[0], bus_name=owner[0],
+                                         interface="org.freedesktop.Secret.Collection")
+                    locked = unwrap_msg(connection.send_and_get_reply(
+                        Properties(target).get("Locked"), timeout=remaining()))
+                    if (not isinstance(locked, tuple) or len(locked) != 1
+                            or not isinstance(locked[0], tuple) or len(locked[0]) != 2
+                            or locked[0][0] != "b" or type(locked[0][1]) is not bool):
+                        raise RuntimeError("The isolated keyring returned invalid lock metadata.")
+                    if not locked[0][1]:
+                        if process.poll() is not None:
+                            raise RuntimeError("The isolated keyring daemon exited during readiness.")
+                        if bus.GetNameOwner("org.freedesktop.secrets", _timeout=remaining()) != owner:
+                            raise RuntimeError("The Secret Service owner changed during readiness.")
+                        return {"owner_pid": identity[0], "owner_uid": user[0], "owner_unique_name": owner[0],
+                                "registration_observed_without_activation": True,
+                                "readiness_probed_on_unique_owner_with_deadline": True}
+            time.sleep(min(0.05, remaining()))
+
+
 @contextmanager
 def native_fixture(root, daemon):
     password = secrets.token_bytes(32).hex().encode()
@@ -125,15 +230,8 @@ def native_fixture(root, daemon):
         process.stdin.close()
         backend = LinuxSecretService("native-storage-gate")
         try:
-            deadline = time.monotonic() + 15
-            while time.monotonic() < deadline:
-                if process.poll() is not None:
-                    raise RuntimeError("The isolated keyring daemon exited before readiness.")
-                if backend.status()["available"]:
-                    break
-                time.sleep(0.1)
-            else:
-                raise RuntimeError("The isolated keyring did not become ready.")
+            phase("Linux: wait for the owned keyring service without D-Bus activation")
+            registration = wait_owned_secret_service(process)
             def lock():
                 with backend._collection() as collection:
                     collection.lock()
@@ -143,6 +241,8 @@ def native_fixture(root, daemon):
                     raise RuntimeError("The actual keyring remained locked after its authenticated unlock response.")
             yield lock, unlock, {"service": "GNOME Keyring", "private_dbus_session": True,
                                  "password_protected_test_collection": True,
+                                 "owned_service_registration": registration,
+                                 "startup_ownership_verified": True,
                                  "unlock_method": "Owned daemon control protocol, peer PID/UID verified; generated test password only"}
         finally:
             process.terminate()
@@ -256,13 +356,51 @@ def perform(root, daemon):
                 "finished_at": datetime.now(timezone.utc).isoformat()}
 
 
+def isolated_session_command(root, environment, program):
+    """Use one private, non-activating bus for native credential/upgrade gates.
+
+    The ordinary application still uses its real desktop session. Test fixtures
+    explicitly own their daemon; a readiness query must not start a second host
+    service against the same temporary keyring before that daemon is ready.
+    """
+    root = Path(root)
+    runtime = Path(environment["XDG_RUNTIME_DIR"])
+    if not runtime.is_dir() or root.resolve() not in runtime.resolve().parents:
+        raise ValueError("An owned private runtime directory is required for the native test bus.")
+    bus_config = root / "private-session.conf"
+    bus_config.write_text(
+        '<busconfig><type>session</type><auth>EXTERNAL</auth>'
+        '<listen>unix:tmpdir=' + escape(str(runtime)) + '</listen>'
+        '<policy context="default"><allow send_destination="*" eavesdrop="true"/>'
+        '<allow eavesdrop="true"/><allow own="*"/></policy></busconfig>', encoding="utf-8")
+    return ["dbus-run-session", "--config-file=" + str(bus_config), "--", *program]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--report", type=Path)
     parser.add_argument("--daemon", default="gnome-keyring-daemon")
     parser.add_argument("--inside-session", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--read-hash", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("--probe-keyring-owner", type=int, help=argparse.SUPPRESS)
+    parser.add_argument("--probe-timeout", type=float, default=15.0, help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.probe_keyring_owner is not None:
+        if args.probe_keyring_owner <= 0:
+            parser.error("The owned daemon PID must be positive")
+
+        class ObservedDaemon:
+            pid = args.probe_keyring_owner
+
+            def poll(self):
+                try:
+                    os.kill(self.pid, 0)
+                except (ProcessLookupError, PermissionError):
+                    return 1
+                return None
+
+        print(json.dumps(_probe_owned_secret_service(ObservedDaemon(), timeout=args.probe_timeout)))
+        return
     if args.report:
         args.report = args.report.resolve()
         args.report.parent.mkdir(parents=True, exist_ok=True)
@@ -291,7 +429,8 @@ def main():
                 path = root / name.lower()
                 path.mkdir(mode=0o700)
                 environment[name] = str(path)
-            command = ["dbus-run-session", "--", sys.executable, str(Path(__file__).resolve()), "--inside-session", str(root), "--daemon", args.daemon]
+            command = isolated_session_command(root, environment, [sys.executable,
+                       str(Path(__file__).resolve()), "--inside-session", str(root), "--daemon", args.daemon])
             if args.report:
                 command += ["--report", str(args.report.resolve())]
             subprocess.run(command, env=environment, check=True, timeout=90)

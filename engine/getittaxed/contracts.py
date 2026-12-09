@@ -70,10 +70,28 @@ def query_is_tabular(op):
     return bool(op.get("group_by")) or (kind == "table" if kind else "columns" in op)
 
 
-def query_output_width(op):
+def query_output_offsets(op):
+    """Ordered physical column offsets, relative to the table's first target."""
     if op.get("group_by"):
-        return len(op["group_by"]) + len(op.get("measures", [None]))
-    return len(op["columns"]) if "columns" in op else 1
+        require(isinstance(op["group_by"], list) and isinstance(op.get("measures", [None]), list),
+                "Grouped output columns must be lists")
+        count = len(op["group_by"]) + len(op.get("measures", [None]))
+    else:
+        require("columns" not in op or isinstance(op["columns"], list), "Output columns must be a list")
+        count = len(op["columns"]) if "columns" in op else 1
+    offsets = op.get("column_offsets", list(range(count)))
+    require("column_offsets" not in op or query_is_tabular(op),
+            "Explicit output column offsets require a tabular operation")
+    require(isinstance(offsets, list) and len(offsets) == count and bool(offsets)
+            and all(type(value) is int and 0 <= value < 16384 for value in offsets)
+            and offsets[0] == 0 and all(left < right for left, right in zip(offsets, offsets[1:])),
+            "Output column offsets must start at zero and give one increasing Excel column per output")
+    return list(offsets)
+
+
+def query_output_width(op):
+    """Physical span, including any gaps; use offsets for actual ownership."""
+    return query_output_offsets(op)[-1] + 1
 
 
 def empty_table_result(result):
@@ -107,6 +125,11 @@ def valid_result(result):
 
 
 def _validate_operation(op, kind, deps, ident):
+    from .percentages import checked_unit
+
+    checked_unit(op.get("unit"))
+    if "column_offsets" in op:
+        query_output_offsets(op)
     constants = op.get("constants", {})
     refs = op.get("constant_refs", [])
     require(isinstance(constants, dict) and all(named(k) and type(v) in (str, int) for k, v in constants.items()),
@@ -152,6 +175,8 @@ def _validate_operation(op, kind, deps, ident):
             columns = op.get("columns")
             require(isinstance(columns, list) and columns and all(isinstance(c, dict) and named(c.get("heading")) and
                     (named(c.get("field")) != named(c.get("expression"))) for c in columns), f"Invalid table projection for {ident}")
+            for column in columns:
+                checked_unit(column.get("unit"))
 
 
 def validate_plan(plan):
@@ -197,6 +222,12 @@ def validate_plan(plan):
         require(isinstance(deps, list) and all(named(d) for d in deps) and len(set(deps)) == len(deps),
                 f"Invalid dependency list for {ident}")
         _validate_operation(operation, task["kind"], deps, ident)
+        if query_is_tabular(operation):
+            offset = query_output_offsets(operation)[-1]
+            column = 0
+            for letter in re.match(r"[A-Z]+", task["target"].upper()).group():
+                column = column * 26 + ord(letter) - 64
+            require(column + offset <= 16384, f"Output column positions exceed Excel bounds for {ident}")
         refs = task.get("requirement_refs")
         require(isinstance(refs, list) and all(isinstance(r, dict) and named(r.get("sheet"))
                 and valid_citation_location(r) and isinstance(r.get("text"), str) for r in refs),

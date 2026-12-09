@@ -1,0 +1,61 @@
+name: Measure million-workbook financial execution
+
+on:
+  push:
+    branches:
+    - benchmark/financial-workbooks/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: financial-million-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  financial:
+    name: One million unique XLSX files through saved financial verification
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Install pinned application dependencies
+      run: python -m pip install -r engine/requirements.txt
+    - name: Record the measured source and exact workload
+      run: |
+        mkdir -p artifacts
+        python - <<'PY'
+        import json, os, platform
+        from pathlib import Path
+        Path('artifacts/execution-context.json').write_text(json.dumps({
+            'commit': os.environ['GITHUB_SHA'],
+            'run_id': os.environ['GITHUB_RUN_ID'],
+            'platform': platform.platform(),
+            'python': platform.python_version(),
+            'workload': '1000000 distinct physical XLSX files; 2000000 source records; two aggregate tasks and one dependent formula; saved report must pass independent verification',
+            'interpretation': 'Explicitly authored synthetic plan; zero model calls',
+            'not_measured': ['Live AI interpretation', 'Actual H1 financial acceptance', 'Large task graph', 'Anna hardware', 'GPU inference']
+        }, indent=2) + '\n')
+        PY
+    - name: Execute the complete synthetic application after storage preflight
+      shell: bash
+      run: |
+        set -o pipefail
+        python scripts/benchmark_financial_execution.py \
+          --workspace "$RUNNER_TEMP/getittaxed-million-financial" \
+          --report artifacts/financial-execution-1000000.json \
+          --files 1000000 --rows-per-file 2 --pilot-files 1000 \
+          --reserve-bytes 2147483648 --workers 2 \
+          --timeout-seconds 14400 --task-timeout-seconds 10800 \
+          2>&1 | tee artifacts/financial-execution.log
+    - name: Preserve successful or unsuccessful measured results
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: Million-financial-${{ github.run_id }}
+        path: artifacts/
+        if-no-files-found: error

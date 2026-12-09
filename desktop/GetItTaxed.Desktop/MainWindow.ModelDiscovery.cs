@@ -347,6 +347,7 @@ public partial class MainWindow
                 + (device.Flag("unified_memory") ? " (shared system memory)" : " · " + FormatHardwareBytes(device["memory_total_bytes"]))).ToArray() ?? [];
             hardwareStatus.Text += "\nGPU: " + (devices.Length == 0 ? measuredHardware["gpu"].Text("status", "unknown") : string.Join("; ", devices));
             hardwareStatus.Text += "\nDetected acceleration is a hardware observation; successful inference is not established by detection.";
+            hardwareStatus.Text += "\n" + measuredHardware["platform_support"].Text("summary", "Operating system prerequisites have not been measured.");
             hardwareDetails!.Text = measuredHardware.ToJsonString(JsonFields.Indented);
             var platform = hardwareRecommendation["platform"];
             if (platform is not null)

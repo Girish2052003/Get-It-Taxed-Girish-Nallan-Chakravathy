@@ -22,6 +22,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import zipfile
 from xml.sax.saxutils import escape
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -29,6 +30,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "engine"))
 from posix_portable import no_links, prepare_portable, sha256_file
 from posix_runtime import normalize_tree, verify_native_files
+from verify_native_distribution import verify_linux_abi_evidence
 from getittaxed import __version__
 from getittaxed.architecture import architecture_info, binary_identity
 
@@ -52,12 +54,29 @@ def checked_build_receipt(path, portable, platform, version):
         raise ValueError("A bounded native build receipt is required beside each tested portable.")
     receipt = json.loads(path.read_text(encoding="utf-8"))
     if (receipt.get("platform") != platform or receipt.get("version") != version or
-            any(receipt.get(key) is not True for key in ("private_engine_native_execution",
-                "native_desktop_and_installer_gate", "release_acceptance_complete"))):
+            any(receipt.get(key) is not True for key in ("native_desktop_and_installer_gate", "release_acceptance_complete"))):
         raise ValueError("A preparation-only, failed or mismatched native build cannot enter a universal installer.")
     matches = [item for item in receipt.get("artifacts", []) if item.get("name") == portable.name]
     if len(matches) != 1 or matches[0].get("bytes") != portable.stat().st_size or matches[0].get("sha256") != sha256_file(portable):
         raise ValueError("The portable differs from its passing native build artifact receipt.")
+    if platform.startswith("linux-"):
+        try:
+            verify_linux_abi_evidence(receipt, platform, require_current_observation=True)
+        except RuntimeError as exc:
+            raise ValueError("A fresh Linux build requires matching running-binary ABI evidence.") from exc
+        if receipt.get("private_engine_native_execution", False) is not None:
+            raise ValueError("A Linux build cannot claim native-host execution from matching ABI evidence.")
+        with zipfile.ZipFile(portable) as archive:
+            manifest_info = archive.getinfo("manifest.json")
+            if manifest_info.file_size > 16 * 1024**2:
+                raise ValueError("Portable metadata exceeds its 16 MiB budget.")
+            manifest = json.loads(archive.read(manifest_info))
+        # prepare_portable subsequently verifies this exact archive population
+        # and every file digest before any assembly can use the seed.
+        if receipt["private_runtime_sha256"] != manifest.get("files", {}).get("app/engine/runtime/bin/python3.12"):
+            raise ValueError("The portable interpreter differs from the executed Linux build digest.")
+    elif receipt.get("private_engine_native_execution") is not True:
+        raise ValueError("A native private-engine receipt is required for the macOS universal installer.")
     return {"sha256": sha256_file(path), "portable": matches[0]}
 
 
@@ -82,27 +101,85 @@ def snapshot_artifact(source, destination, expected):
         raise
 
 
-def linux_selection_code():
-    # Absolute OS utilities prevent PATH from substituting an architecture hint.
-    return '''git_taxed_os=$(/usr/bin/uname -s)
-git_taxed_machine=$(/usr/bin/uname -m)
-if [ "$git_taxed_os" != Linux ]; then
-    echo "Get It Taxed: this installer requires supported 64-bit Linux." >&2
+def linux_selection_code(requirements=None):
+    """Select an included GNU payload from the kernel AND current shell's ELF.
+
+    This shell preflight needs no Python/.NET installation. It is not proof of
+    desktop dependencies or native execution, which the installer gates test.
+    Function-local positional parameters preserve every caller argument.
+    """
+    requirements = {"linux-x64": "2.27", "linux-arm64": "2.27"} if requirements is None else requirements
+    if (not isinstance(requirements, dict) or not requirements or
+            any(target not in {"linux-x64", "linux-arm64", "linux-arm32"} or
+                not isinstance(version, str) or not re.fullmatch(r"\d{1,5}(?:\.\d{1,5}){1,3}", version)
+                for target, version in requirements.items())):
+        raise ValueError("Every included Linux payload requires a measured GLIBC minimum.")
+    choices = "\n".join("    " + target + ") git_taxed_minimum=" + version + " ;;" for target, version in sorted(requirements.items()))
+    return r'''git_taxed_fail() {
+    echo "Get It Taxed: $1 No payload was selected." >&2
     exit 64
-fi
-case "$git_taxed_machine" in
-    x86_64) git_taxed_platform=linux-x64 ;;
-    aarch64|arm64) git_taxed_platform=linux-arm64 ;;
-    *) echo "Get It Taxed: this Linux processor is unsupported; no payload was selected." >&2; exit 64 ;;
-esac
+}
+getittaxed_linux_identity() {
+    git_taxed_os=$(/usr/bin/uname -s) || git_taxed_fail "The kernel could not be measured."
+    git_taxed_machine=$(/usr/bin/uname -m) || git_taxed_fail "The processor could not be measured."
+    [ "$git_taxed_os" = Linux ] || git_taxed_fail "This installer requires Linux."
+    git_taxed_elf=$(/usr/bin/od -An -v -tu1 -N20 "/proc/$$/exe") || git_taxed_fail "The running userland ELF could not be measured."
+    set -- $git_taxed_elf
+    [ "$#" -eq 20 ] || git_taxed_fail "The running userland ELF header is truncated."
+    [ "$1:$2:$3:$4:$6:$7" = "127:69:76:70:1:1" ] || git_taxed_fail "The userland ELF format or byte order is unsupported."
+    git_taxed_class=$5
+    shift 18
+    case "$git_taxed_class:$1:$2" in
+        2:62:0) git_taxed_process=x64 ;;
+        2:183:0) git_taxed_process=arm64 ;;
+        1:3:0) git_taxed_process=x86 ;;
+        1:40:0) git_taxed_process=arm32 ;;
+        2:243:0) git_taxed_process=riscv64 ;;
+        *) git_taxed_fail "This userland processor has no included application payload." ;;
+    esac
+    case "$git_taxed_machine:$git_taxed_process" in
+        x86_64:x64|amd64:x64|x86_64:x86|i386:x86|i486:x86|i586:x86|i686:x86|aarch64:arm64|arm64:arm64|aarch64:arm32|arm64:arm32|armv7l:arm32|armv8l:arm32|riscv64:riscv64) ;;
+        *) git_taxed_fail "The kernel and userland processor observations disagree." ;;
+    esac
+    git_taxed_platform=linux-$git_taxed_process
+    case "$git_taxed_platform" in
+''' + choices + r'''
+        *) git_taxed_fail "No tested payload for this exact userland architecture is included in this installer." ;;
+    esac
+    if [ "$git_taxed_process" = arm32 ]; then
+        git_taxed_flags=$(/usr/bin/od -An -v -tu1 -j36 -N4 "/proc/$$/exe") || git_taxed_fail "The ARM floating-point ABI could not be measured."
+        set -- $git_taxed_flags
+        [ "$#" -eq 4 ] || git_taxed_fail "The ARM flags are truncated."
+        [ "$(( $2 & 6 ))" -eq 4 ] || git_taxed_fail "This payload requires the ARM hard-float ABI."
+    fi
+    git_taxed_libc=$(/usr/bin/getconf GNU_LIBC_VERSION 2>/dev/null) || git_taxed_fail "A GNU libc userland could not be established; musl requires its own compatible payload."
+    case "$git_taxed_libc" in
+        "glibc "*) git_taxed_version=${git_taxed_libc#glibc } ;;
+        *) git_taxed_fail "The current libc family is unknown or incompatible." ;;
+    esac
+    case "$git_taxed_version" in
+        ""|*[!0-9.]*|.*|*.|*..*) git_taxed_fail "The GNU libc version is invalid." ;;
+    esac
+    git_taxed_have=$git_taxed_version
+    git_taxed_need=$git_taxed_minimum
+    while [ -n "$git_taxed_have" ] || [ -n "$git_taxed_need" ]; do
+        git_taxed_have_part=${git_taxed_have%%.*}
+        git_taxed_need_part=${git_taxed_need%%.*}
+        [ "${git_taxed_have_part:-0}" -ge "${git_taxed_need_part:-0}" ] || git_taxed_fail "This payload requires GNU libc $git_taxed_minimum or newer; observed $git_taxed_version."
+        [ "${git_taxed_have_part:-0}" -le "${git_taxed_need_part:-0}" ] || break
+        case "$git_taxed_have" in *.*) git_taxed_have=${git_taxed_have#*.} ;; *) git_taxed_have= ;; esac
+        case "$git_taxed_need" in *.*) git_taxed_need=${git_taxed_need#*.} ;; *) git_taxed_need= ;; esac
+    done
+}
+getittaxed_linux_identity
 '''
 
 
-def linux_entry(*, portable=False):
+def linux_entry(*, portable=False, requirements=None):
     location = ('git_taxed_installer_root=$(CDPATH= cd -- "$(/usr/bin/dirname -- "$0")" && pwd -P)\n'
                 'git_taxed_seed="$git_taxed_installer_root/seeds/$git_taxed_platform"\n' if portable else
                 'git_taxed_seed="/usr/lib/get-it-taxed/seeds/$git_taxed_platform"\n')
-    return ('#!/bin/sh\nset -eu\n' + linux_selection_code() + location +
+    return ('#!/bin/sh\nset -eu\n' + linux_selection_code(requirements) + location +
             'exec "$git_taxed_seed/bootstrap/runtime/bin/python3.12" -I -B '
             '"$git_taxed_seed/bootstrap/install_user.py" --seed "$git_taxed_seed" --register --launch "$@"\n')
 
@@ -243,9 +320,11 @@ def mac_wrapper(application, version, metadata):
 
 
 def assemble_linux(stage, output, version, metadata, inspections):
+    payload_requirements = {target: value["required_glibc_minimum"] for target, value in inspections.items()}
+    selection = linux_selection_code(payload_requirements)
     binary = stage / "usr/bin/get-it-taxed"
     binary.parent.mkdir(parents=True)
-    binary.write_text(linux_entry(), encoding="utf-8")
+    binary.write_text(linux_entry(requirements=payload_requirements), encoding="utf-8")
     binary.chmod(0o755)
     write_json(stage / "usr/lib/get-it-taxed/universal-installer.json", metadata)
     desktop = stage / "usr/share/applications/org.getittaxed.desktop"
@@ -272,7 +351,7 @@ Description: Get It Taxed automatic native audit workspace installer
  Private runtimes are included; user settings and audit history stay separate.
 ''')
     preinst = control.parent / "preinst"
-    preinst.write_text('#!/bin/sh\nset -eu\n' + linux_selection_code() + 'exit 0\n')
+    preinst.write_text('#!/bin/sh\nset -eu\n' + selection + 'exit 0\n')
     preinst.chmod(0o755)
     normalize_tree(stage)
     stem = f"GetItTaxed-{version}-Linux-Universal"
@@ -280,7 +359,7 @@ Description: Get It Taxed automatic native audit workspace installer
     run(["dpkg-deb", "--build", "--root-owner-group", "--uniform-compression", "-Zgzip", stage, deb])
     tar_path = output / (stem + ".tar.gz")
     with tarfile.open(tar_path, "w:gz", compresslevel=6) as archive:
-        script = linux_entry(portable=True).encode("utf-8")
+        script = linux_entry(portable=True, requirements=payload_requirements).encode("utf-8")
         info = tarfile.TarInfo(stem + "/Install Get It Taxed.sh")
         info.size, info.mode, info.mtime = len(script), 0o755, 0
         archive.addfile(info, io.BytesIO(script))
@@ -292,7 +371,8 @@ Description: Get It Taxed automatic native audit workspace installer
                 info.uname = info.gname = ""
                 with path.open("rb") as source:
                     archive.addfile(info, source)
-    return [deb, tar_path], {"required_glibc_minimum": minimum, "automatic_selection": "Linux kernel uname; exact native bootstrap validates selected seed"}
+    return [deb, tar_path], {"required_glibc_minimum": minimum, "payload_glibc_requirements": payload_requirements,
+                            "automatic_selection": "Kernel plus actual shell ELF userland, ARM float ABI and measured GNU libc; native bootstrap validates the selected seed"}
 
 
 def assemble_macos(work, output, version, metadata):

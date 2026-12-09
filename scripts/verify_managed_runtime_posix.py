@@ -21,7 +21,7 @@ import threading
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
-from getittaxed.architecture import architecture_info, binary_identity
+from getittaxed.architecture import architecture_info, binary_identity, matching_environment
 from getittaxed.config import DEFAULTS, SettingsStore
 from getittaxed.local_models import LocalModelManager
 from getittaxed.providers import ProviderGateway
@@ -136,7 +136,7 @@ def measured_process(pid, expected_executable, host=None):
         raise RuntimeError("The running executable bytes differ from the admitted runtime.")
     if actual not in {"x64", "arm64"}:
         raise RuntimeError("The actual process architecture is unknown.")
-    return {"native_arch": native, "process_arch": actual, "emulated": actual != native,
+    return {"native_arch": native, "process_arch": actual, "emulated": None if host["system"] == "Linux" else actual != native,
             "executable_sha256": digest, "source": source}
 
 
@@ -268,8 +268,8 @@ def verify(data_dir, evidence, timeout_seconds=1800, model_file=None, *, release
         expected_digest = next(item["sha256"] for item in runtime["files"] if item["path"] == runtime["executable"])
         if process["executable_sha256"] != expected_digest:
             raise AssertionError("The running server differs from its authenticated installation receipt.")
-        if process["process_arch"] != architecture or process["emulated"] is not False:
-            raise AssertionError("The actual managed server is not executing natively.")
+        if process["process_arch"] != architecture:
+            raise AssertionError("The actual managed server does not match the selected execution ABI.")
         tag = runtime.get("release_tag", "")
         if not tag or state["server_version"] != tag.removeprefix("v"):
             raise AssertionError("The live server version differs from the installed official release.")
@@ -281,7 +281,8 @@ def verify(data_dir, evidence, timeout_seconds=1800, model_file=None, *, release
             return probe.connect_ex(("127.0.0.1", port)) != 0
 
     try:
-        if observed["system"] not in {"Linux", "Darwin"} or architecture not in {"x64", "arm64"} or observed["process_arch"] != architecture or observed["emulated"] is not False:
+        target = observed.get("native_platform")
+        if observed["system"] not in {"Linux", "Darwin"} or architecture not in {"x64", "arm64"} or not target or not matching_environment(observed, target):
             raise RuntimeError("This gate requires a measured native Linux/macOS x64 or ARM64 host; emulation or unknown identity cannot pass.")
         data_dir.mkdir(parents=True, exist_ok=False)
         owned_directory = True
@@ -383,7 +384,7 @@ def verify(data_dir, evidence, timeout_seconds=1800, model_file=None, *, release
             relative = executable.relative_to(runtime_root).as_posix()
             record = file_receipts.get(relative)
             measured = measured_process(pid, executable, observed)
-            if not record or measured["executable_sha256"] != record["sha256"] or measured["emulated"] is not False:
+            if not record or measured["executable_sha256"] != record["sha256"] or measured["process_arch"] != architecture:
                 raise AssertionError("The observed inference runner is not the authenticated native executable.")
             runner_records.append({"executable": relative, **measured})
         if not runner_records:

@@ -1,0 +1,31 @@
+{
+  "measurement": "Storage preflight only; the requested workload was not executed",
+  "passed": false,
+  "preflight": {
+    "pilot_files": 256,
+    "requested_files": 1000000,
+    "rows_per_file": 2,
+    "pilot_generation_seconds": 0.059473,
+    "pilot_cold_index_seconds": 0.487742,
+    "pilot_source_footprint": {
+      "files": 256,
+      "logical_bytes": 372336,
+      "allocated_bytes": 1048576
+    },
+    "pilot_cache_footprint": {
+      "files": 258,
+      "logical_bytes": 872048,
+      "allocated_bytes": 1552384
+    },
+    "estimated_workload_bytes": 12700000000,
+    "storage_safety_multiplier": 1.25,
+    "reserved_free_bytes": 1073741824,
+    "observed_free_bytes": 2506543104,
+    "storage_estimate_fits": false,
+    "estimate_scope": "Pilot extrapolation for source originals, retained snapshots and row stores; not a performance or memory guarantee.",
+    "pilot_passed": true
+  },
+  "recorded_date": "2026-12-09",
+  "requested_execution_completed": false,
+  "source_version": "0.4.0 development; v13 extraction"
+}
