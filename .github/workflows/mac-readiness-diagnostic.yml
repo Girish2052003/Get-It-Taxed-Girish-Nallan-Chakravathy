@@ -1,0 +1,25 @@
+name: Native macOS readiness diagnostic
+on:
+  push:
+    branches: [diagnostics/mac-readiness]
+permissions:
+  contents: read
+jobs:
+  native-readiness:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - run: python -m pip install -r engine/requirements.txt
+    - name: Observe actual managed subprocess readiness
+      timeout-minutes: 2
+      env:
+        PYTHONPATH: engine
+      run: python -m unittest engine.tests.test_local_models.LocalModelTests.test_real_managed_process_binds_loopback_isolates_weights_and_stops -v
