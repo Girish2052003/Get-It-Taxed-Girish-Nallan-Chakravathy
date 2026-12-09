@@ -53,7 +53,7 @@ The retained actual H1 experiment used a real local Qwen3.5-2B model through the
 
 Subsequent implementation checks reproduce both explicit output limits and normally completed but semantically wrong responses. A finished HTTP request is not financial acceptance. A JSON object with an explicit unfinished or filtered status cannot establish a complete inventory.
 
-The original execution plus at most three repairs remains the policy. A transport/capacity/budget pause keeps the same logical attempt; it does not refund requests or create a fresh repair allowance. Changing only the output-token cap can resume that attempt. Changing the actual model, routing, reasoning, or context settings still revalidates the relevant session identity.
+The original execution plus at most three repairs remains the policy. An explicit global-budget, output-capacity or incomplete-response pause keeps the same logical attempt; it does not refund requests or create a fresh repair allowance. Ordinary repair transport failures retain their existing unresolved-failure accounting; they are not covered by that same-attempt exception. Changing only the output-token cap can resume that attempt. Changing the actual model, routing, reasoning, or context settings still revalidates the relevant session identity.
 
 See `MODEL-OUTPUT-CAPACITY.md` and `RETAINED-SOURCE-POPULATIONS.md` for exact compatibility and persistence boundaries.
 
@@ -65,7 +65,7 @@ The Linux credential-store integration fixture now waits for its own D-Bus servi
 
 The platform subset at `edd15e544dc86d84648f381cd21a8d730958d381` passed native Windows x64, Windows ARM64, Windows x86 through WOW64, Linux x64 and Linux ARM64 application jobs. It also passed all four Windows and all four Linux universal-installer cases in run [48310409954](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/actions/runs/48310409954). Apple cancellation/failure in that run is recorded separately. This subset result is not the final combined financial-source result.
 
-The dedicated `build/windows-linux/` namespace permits a Windows/Linux evidence matrix without waiting for Apple. It cannot publish a release. Main, pull requests, tags, and other branch names retain the full release matrix; publication still requires all declared engine, financial-scale, native and installer gates.
+The dedicated `build/windows-linux/` namespace permits a Windows/Linux evidence matrix without waiting for Apple. It cannot publish a release. Reduced target selection is disallowed for main, pull-request, tag and lookalike branch references. The workflow triggers on main/build branch pushes, pull requests and manual dispatch; ordinary triggered runs keep the full targets. Publication still requires all declared engine, financial-scale, native and installer gates.
 
 ## Scale evidence
 

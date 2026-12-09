@@ -135,4 +135,4 @@
 An unchecked actual-financial item is not completed by a passing synthetic test,
 extraction checksum, native launcher or source-scale benchmark.
 
-Final local combined gate: 852 cases discovered/run, 838 passed, 14 explicit skips, no failures/errors; all281 captured source/test/workflow inputs remained unchanged. Native CI for this combined source remains separately required.
+Final local combined gate: 852 cases discovered/run, 838 passed, 14 explicit skips, no failures/errors; all 281 captured source/test/workflow inputs remained unchanged. Native CI for this combined source remains separately required.
