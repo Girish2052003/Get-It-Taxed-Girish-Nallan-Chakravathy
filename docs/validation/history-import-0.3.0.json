@@ -1,0 +1,36 @@
+{
+  "validation": "mixed_period_reference_material_ingestion_only",
+  "matching_period_baseline": false,
+  "financial_correctness_acceptance": false,
+  "approvals_performed": 0,
+  "production_changes": 0,
+  "outcome": "pass",
+  "elapsed_seconds": 144.298,
+  "source_index": {
+    "source_files": 183,
+    "source_tables": 182,
+    "source_extraction_errors": 0
+  },
+  "entries": 14,
+  "pending_entries": 14,
+  "layer_counts": {
+    "corrective": 0,
+    "episodic": 1,
+    "procedural": 12,
+    "semantic": 1,
+    "working": 0
+  },
+  "candidate_entries": 13,
+  "artifact_references": 185,
+  "unique_artifacts": 185,
+  "artifact_roles": {
+    "template": 1,
+    "source": 183,
+    "report": 1
+  },
+  "artifact_bytes": 109475392,
+  "originals_and_snapshots_hash_verified": 185,
+  "persistent_reopen_verified": true,
+  "retrieved_hints": 0,
+  "independent_financial_verification_claimed": false
+}

@@ -55,6 +55,10 @@ The supplied private source archive contains 183 physical inputs: 182 workbooks 
 
 Private inspection also found overlapping exports among candidate populations for annexure 11.2. Some populations were identical; another pair overlapped substantially. Annexure 12.2 requires reconciling differently structured sales/return populations for one branch. Blindly combining every candidate would not establish correct totals. The original source documents and private comparisons remain outside the repository.
 
+## Actual historical-memory ingestion
+
+The supplied current master, current H1 sources and older report were imported as explicitly mixed-period reference material into an isolated store. All 185 original/snapshot hash and size comparisons matched; reopening retained 14 pending entries (one episodic, 12 procedural and one semantic). No entries were approved, and retrieval returned zero hints. The [sanitized ingestion receipt](validation/history-import-0.3.0.json) records the observed counts. This validates real-file import, persistence and the pending-trust barrier; these materials are not a matching-period baseline and no financial correctness was inferred.
+
 ## Live model and full professional acceptance
 
 The release includes a configurable live interpretation exercise and a complete actual-master execution path. Real local inference evaluation uses an explicitly configured test-only model and loopback endpoint, without a supplied plan or simulated provider responses. It is not a product default or an endorsement of that model for every audit. Each attempt retains its real outcome; protocol/grammar fixes do not rewrite failed attempts or reset a run's repair budget.

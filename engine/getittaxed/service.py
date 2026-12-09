@@ -459,7 +459,12 @@ class Application:
         return self.data_dir / "runs" / run_id
 
     def record(self, run_id):
-        return json.loads((self._run_path(run_id) / "run.json").read_text(encoding="utf-8"))
+        # Polling/resume can begin after execution ends while the supervisor
+        # publishes its optional learning status. On Windows a reader opened
+        # during replacement can encounter a sharing violation. Coordinate
+        # readers with the same in-process lock used by every record update.
+        with self.state_lock:
+            return json.loads((self._run_path(run_id) / "run.json").read_text(encoding="utf-8"))
 
     def _update(self, run_id, **changes):
         with self.state_lock:
