@@ -1,0 +1,26 @@
+{
+  "baseline": "v0.2.0",
+  "candidate": "5b5cb47",
+  "original_test_method_ids": 166,
+  "candidate_test_method_ids": 493,
+  "retained_ids": 166,
+  "removed": [],
+  "new_ids": 327,
+  "changed_original_methods": [
+    "engine/tests/test_application.py:ConfigurationTests.test_api_secret_never_serialized_and_removal_clears",
+    "engine/tests/test_application.py:UpdateTests.test_signature_hash_path_and_active_audit_gates",
+    "engine/tests/test_compiler_v2.py:Compiler.test_graph_repair_or_exhaustion_preserves_mandatory_owners",
+    "engine/tests/test_compiler_v2.py:Compiler.test_many_sections_and_partitions_complete_normal_planning",
+    "engine/tests/test_compiler_v2.py:Compiler.test_private_master_budget",
+    "engine/tests/test_compiler_v2.py:Compiler.test_source_paging_and_actual_retrieval",
+    "engine/tests/test_compiler_v2.py:Compiler.test_unanchored_scope_and_large_citations_fully_exposed_to_both_roles",
+    "engine/tests/test_output_contract.py:OutputContract.test_initial_shortened_plan_repaired_against_blind_inventory_before_execution",
+    "engine/tests/test_publisher.py:PublisherTests.test_signed_package_and_feed_match_pinned_key_and_exact_bytes",
+    "engine/tests/test_service_release.py:ServiceReleaseTests.test_normal_model_path_uses_cross_sheet_requirements_and_namespaced_checkpoints",
+    "engine/tests/test_service_release.py:ServiceReleaseTests.test_unavailable_planning_pauses_and_resumes_same_attempt"
+  ],
+  "retained_identical_test_bodies": 155,
+  "baseline_commit": "58d0068804fc4270e8b0472d641f9628a1a756da",
+  "candidate_commit": "5b5cb4781f44d14af1ca33926c4e444fa0a07a51",
+  "kind": "Static test identifier and assertion-retention review; not an execution receipt."
+}

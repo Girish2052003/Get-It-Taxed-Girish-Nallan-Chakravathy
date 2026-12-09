@@ -1,13 +1,12 @@
-"""Install and exercise the real optional native Ollama server on Windows.
+"""Exercise the real optional native Windows runtime and one test-only model.
 
-No model weights are downloaded and no inference result is claimed. This gate
-uses the application manager, real official archive, actual HTTP health API and
-Windows process architecture APIs. Its isolated runtime data is removed on exit.
+This verifies provisioning, one structured JSON response, native server/runner
+identity, model deletion and owned-process cleanup. It is not financial-audit
+acceptance or an AI-quality test. The pinned small model is never an app default.
 """
 from __future__ import annotations
 
 import argparse
-import ctypes
 from datetime import datetime, timezone
 import json
 import os
@@ -18,150 +17,307 @@ import sys
 import threading
 import time
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "engine"))
 from getittaxed.architecture import architecture_info
 from getittaxed.config import DEFAULTS, SettingsStore
 from getittaxed.local_models import LocalModelManager
+from getittaxed.providers import ProviderGateway
+from scripts.verify_managed_runtime_posix import TEST_MODEL, sha256
+from scripts.windows_process_probe import ObservedProcess, SOURCES, descendant_processes
 
 
-def measured_process(pid):
-    """Measure the actual server process, independent of its PE filename."""
-    if os.name != "nt":
-        raise RuntimeError("Native server execution acceptance requires Windows.")
-    from ctypes import wintypes
-    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
-    kernel.OpenProcess.restype = wintypes.HANDLE
-    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
-    kernel.CloseHandle.restype = wintypes.BOOL
-    kernel.IsWow64Process2.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.USHORT), ctypes.POINTER(wintypes.USHORT)]
-    kernel.IsWow64Process2.restype = wintypes.BOOL
-    handle = kernel.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
-    if not handle:
-        raise ctypes.WinError(ctypes.get_last_error())
-    try:
-        process, native = wintypes.USHORT(), wintypes.USHORT()
-        if not kernel.IsWow64Process2(handle, ctypes.byref(process), ctypes.byref(native)):
-            raise ctypes.WinError(ctypes.get_last_error())
-        names = {0x8664: "x64", 0xAA64: "arm64", 0x14C: "x86"}
-        return {"native_arch": names.get(native.value, "unknown"),
-                "process_arch": names.get(process.value or native.value, "unknown"),
-                "emulated": process.value != 0, "source": "IsWow64Process2(server process handle)"}
-    finally:
-        kernel.CloseHandle(handle)
+def measured_process(pid, expected_executable, host=None):
+    """Measure the actual running image, independent of its PE filename."""
+    with ObservedProcess(pid) as process:
+        return process.measure(expected_executable, architecture_info() if host is None else host)
 
 
-def verify(data_dir, evidence, timeout_seconds=1200):
+def verify(data_dir, evidence, timeout_seconds=1800, model_file=None):
     data_dir, evidence = Path(data_dir).resolve(), Path(evidence).resolve()
-    if evidence.is_relative_to(data_dir):
-        raise ValueError("Evidence must be outside the temporary runtime data directory.")
-    if data_dir.exists():
-        raise ValueError("Managed runtime validation requires a new isolated data directory.")
-    observed = architecture_info()
-    architecture = observed["native_arch"]
-    if observed["system"] != "Windows" or architecture not in {"x64", "arm64"} or observed["process_arch"] != architecture or observed["emulated"] is not False:
-        raise RuntimeError("This acceptance gate requires a measured native Windows x64 or ARM64 host; emulation is not native evidence.")
-    began = time.monotonic()
+    if evidence.is_relative_to(data_dir) or data_dir.exists():
+        raise ValueError("Choose a new isolated runtime directory and an evidence path outside it.")
+    if model_file is not None and Path(model_file).resolve().is_relative_to(data_dir):
+        raise ValueError("A supplied verified model cache must be outside the removable test directory.")
+    began, observed = time.monotonic(), architecture_info()
     deadline = began + timeout_seconds
-    receipt = {"schema": 1, "passed": False, "platform": "win-" + architecture,
+    architecture = observed["native_arch"]
+    receipt = {"schema": 2, "passed": False, "platform": observed.get("native_platform"),
                "started_at": datetime.now(timezone.utc).isoformat(), "host": observed,
-               "kind": "real official managed runtime lifecycle; no model inference",
-               "model_weights_downloaded": False, "inference_tested": False, "checks": []}
-    manager = None
-    owned_directory = False
+               "kind": "real official managed native Windows runtime and one test-only JSON inference",
+               "model": TEST_MODEL, "inference_tested": False, "inference_requests": 0,
+               "financial_acceptance": False, "audit_quality_tested": False, "authored_audit_plan_used": False,
+               "customer_data_used": False, "product_defaults_changed": False,
+               "process_measurement_sources": SOURCES, "checks": []}
+    manager, owned_directory, timer, port = None, False, None, None
+    owned_servers, server_handles, runner_handles = [], [], []
+    previous_environment = {}
     last_progress = 0.0
+
+    def checked(message, **details):
+        receipt["checks"].append({"action": message, **details})
+        print(json.dumps({"action": message, "elapsed_seconds": round(time.monotonic() - began, 2), **details}), flush=True)
 
     def emit(event):
         nonlocal last_progress
-        now = time.monotonic()
-        if now - last_progress >= 10:
+        if time.monotonic() - last_progress >= 10:
             data = event.get("data", {})
             print(json.dumps({"action": data.get("action"), "progress": data.get("progress", {}).get("message"),
-                              "elapsed_seconds": round(now - began, 1)}), flush=True)
-            last_progress = now
+                              "elapsed_seconds": round(time.monotonic() - began, 1)}), flush=True)
+            last_progress = time.monotonic()
+
+    def remaining():
+        value = deadline - time.monotonic()
+        if value <= 0:
+            raise TimeoutError("The native runtime validation deadline was reached.")
+        return value
+
+    def open_manager(store):
+        nonlocal manager, timer
+        if timer:
+            timer.cancel()
+        manager = LocalModelManager(data_dir, store.get, emit=emit, settings_saver=store.save)
+        timer = threading.Timer(remaining(), manager.cancelled.set)
+        timer.daemon = True
+        timer.start()
 
     def run_job(action, params):
+        remaining()
         manager.dispatch("models.local." + action, params)
         while time.monotonic() < deadline:
             state = manager.status(probe=False)["job"]
             if state["state"] != "running":
                 if manager.thread:
-                    manager.thread.join(timeout=min(2, max(.01, deadline - time.monotonic())))
+                    manager.thread.join(timeout=min(2, remaining()))
                 if state["state"] != "completed":
+                    receipt["failed_job"] = {key: state.get(key) for key in ("action", "state", "error", "error_type", "progress")}
                     raise RuntimeError("Managed " + action + " failed: " + state.get("error", state["state"]))
-                return state.get("result")
+                return state.get("result", {})
             threading.Event().wait(.2)
         manager.dispatch("models.local.cancel", {})
-        raise TimeoutError("Official managed runtime validation exceeded its time budget.")
+        raise TimeoutError("The native runtime validation deadline was reached.")
 
     def check_serving():
         state = manager.status()
         if not state["managed_running"] or not state["reachable"] or not manager.process:
             raise AssertionError("The actual managed server did not become reachable.")
-        if state["models"]:
-            raise AssertionError("A fresh isolated server unexpectedly exposed model weights.")
-        process = measured_process(manager.process.pid)
-        if process["native_arch"] != architecture or process["process_arch"] != architecture or process["emulated"] is not False:
-            raise AssertionError("The actual model server did not execute natively on the selected architecture.")
-        tag = state["runtime"].get("release_tag", "")
+        runtime = state["runtime"]
+        process = ObservedProcess(manager.process.pid)
+        server_handles.append(process)
+        owned_servers.append(manager.process)
+        measurement = process.measure(Path(runtime["directory"]) / runtime["executable"], observed)
+        expected_digest = next(item["sha256"] for item in runtime["files"] if item["path"] == runtime["executable"])
+        if measurement["executable_sha256"] != expected_digest:
+            raise AssertionError("The running server differs from its authenticated installation receipt.")
+        if measurement["process_arch"] != architecture or measurement["emulated"] is not False:
+            raise AssertionError("The actual managed server is not executing natively.")
+        tag = runtime.get("release_tag", "")
         if not tag or state["server_version"] != tag.removeprefix("v"):
-            raise AssertionError("The running server version differs from the selected official release.")
-        return {"server_version": state["server_version"], "process": process, "models_count": len(state["models"])}
+            raise AssertionError("The live server version differs from the installed official release.")
+        return {"server_version": state["server_version"], "process": measurement, "models_count": len(state["models"])}
+
+    def closed_port():
+        if port is None:
+            return True
+        with socket.socket() as probe:
+            probe.settimeout(.5)
+            return probe.connect_ex(("127.0.0.1", port)) != 0
+
+    def require_exited(handles, description):
+        until = min(deadline, time.monotonic() + 10)
+        while any(process.alive() for process in handles) and time.monotonic() < until:
+            threading.Event().wait(.1)
+        if any(process.alive() for process in handles):
+            raise AssertionError(description + " remained alive after owned runtime shutdown.")
 
     try:
+        if observed["system"] != "Windows" or architecture not in {"x64", "arm64"} or observed["process_arch"] != architecture or observed["emulated"] is not False:
+            raise RuntimeError("This gate requires a measured native Windows x64 or ARM64 host; emulation or unknown identity cannot pass.")
         data_dir.mkdir(parents=True, exist_ok=False)
         owned_directory = True
+        # Test-process-only limits. These do not modify product defaults.
+        for key, value in {"OLLAMA_NUM_PARALLEL": "1", "OLLAMA_MAX_LOADED_MODELS": "1",
+                           "OLLAMA_CONTEXT_LENGTH": "1024", "OMP_NUM_THREADS": "2"}.items():
+            previous_environment[key] = os.environ.get(key)
+            os.environ[key] = value
         store = SettingsStore(data_dir)
-        store.save({**DEFAULTS, "network_mode": "online", "allow_remote_ai": False})
-        manager = LocalModelManager(data_dir, store.get, emit=emit, settings_saver=store.save)
+        store.save({**DEFAULTS, "network_mode": "online", "allow_remote_ai": False,
+                    "worker_selection": "manual", "max_workers": 1})
+        open_manager(store)
         with socket.socket() as available:
             available.bind(("127.0.0.1", 0))
-            endpoint = "http://127.0.0.1:" + str(available.getsockname()[1])
-        manager.configure_endpoint(endpoint)
+            port = available.getsockname()[1]
+        manager.configure_endpoint("http://127.0.0.1:" + str(port))
         run_job("runtime.install", {})
         runtime = manager.status(probe=False)["runtime"]
         receipt["runtime"] = {key: runtime[key] for key in (
             "archive_sha256", "archive_url", "release_tag", "publisher_checksum_supplied",
-            "architecture", "architecture_validation", "preparation")}
+            "architecture", "platform", "architecture_validation", "preparation")}
         receipt["runtime"]["retained_files"] = len(runtime["files"])
-        receipt["checks"].append("Official archive downloaded, publisher digest checked, native executable/library headers admitted")
-        # Exercise serving with offline application policy after the one explicit
-        # provisioning download. The server still receives OLLAMA_NO_CLOUD=1.
+        checked("Official archive downloaded, publisher SHA-256 verified and native executable population admitted")
+        model_path = Path(model_file).resolve() if model_file is not None else data_dir / TEST_MODEL["filename"]
+        receipt["model_weights_downloaded"] = model_file is None
+        if model_file is None:
+            manager._download(TEST_MODEL["url"], model_path, TEST_MODEL["sha256"], max_bytes=1024**3)
+        if model_path.stat().st_size != TEST_MODEL["bytes"] or sha256(model_path) != TEST_MODEL["sha256"]:
+            raise AssertionError("The test GGUF does not match the pinned official repository revision and bytes.")
+        checked("Official test-only GGUF identity verified", model_bytes=TEST_MODEL["bytes"])
         store.save({**store.get(), "network_mode": "offline", "allow_remote_ai": False})
+        receipt["inference_network_policy"] = "offline; numeric loopback only; managed server OLLAMA_NO_CLOUD=1"
         run_job("start", {})
-        first_process = manager.process
         receipt["first_start"] = check_serving()
-        receipt["checks"].append("Real server started natively; version and empty model inventory checked over loopback HTTP")
+        if receipt["first_start"]["models_count"] != 0:
+            raise AssertionError("The isolated server unexpectedly exposed existing model weights.")
         manager.stop()
-        if first_process.poll() is None or manager.status()["reachable"]:
-            raise AssertionError("Explicit stop did not terminate the owned real server.")
-        receipt["checks"].append("Explicit stop terminated the owned serving process")
+        require_exited(server_handles, "The first native server")
+        if owned_servers[-1].poll() is None or not closed_port():
+            raise AssertionError("Explicit stop did not terminate the owned server and close its port.")
+        checked("Real native server version and empty inventory observed; explicit stop closed its port")
         manager.close()
-        manager = LocalModelManager(data_dir, store.get, emit=emit, settings_saver=store.save)
+        open_manager(store)
         run_job("start", {})
-        second_process = manager.process
         receipt["restart"] = check_serving()
+        checked("A reopened manager started the persisted authenticated runtime natively")
+        model_name = "getittaxed-runtime-validation:qwen3-0.6b"
+        imported = run_job("import", {"paths": [str(model_path)], "model": model_name})
+        if imported.get("method") != "gguf_import" or imported["files"][0]["sha256"] != TEST_MODEL["sha256"]:
+            raise AssertionError("The actual GGUF import receipt does not match the pinned test model.")
+        blob = data_dir / "local-models" / "models" / "blobs" / ("sha256-" + TEST_MODEL["sha256"])
+        if not blob.is_file() or sha256(blob) != TEST_MODEL["sha256"]:
+            raise AssertionError("The actual server did not retain the admitted GGUF blob bytes.")
+        installed = next(item for item in manager.status()["models"] if item.get("name") == model_name)
+        receipt["model_manifest_digest"] = installed.get("digest")
+        checked("Real GGUF blob/create/list APIs installed the exact model bytes")
+        manager.dispatch("models.local.use", {"model": model_name})
+        settings = store.get()
+        identity = settings["roles"]["planner"]
+        if set(settings["roles"].values()) != {identity}:
+            raise AssertionError("Model selection did not assign all synthetic test roles.")
+        profile = next(item for item in settings["profiles"] if item["id"] == identity)
+        if (profile.get("model") != model_name or profile.get("protocol") != "ollama"
+                or profile.get("managed_local") is not True or profile.get("has_api_key")):
+            raise AssertionError("The selected managed profile differs from the actual keyless installed model.")
+        profile.update(max_output_tokens=128, timeout_seconds=max(1, min(120, remaining())), temperature=0,
+                       extra_body={"think": False, "keep_alive": 60,
+                                   "options": {"num_ctx": 1024, "num_thread": 2, "num_gpu": 0}})
+        settings["profiles"] = [profile if item["id"] == identity else item for item in settings["profiles"]]
+        store.save(settings)
+        gateway = ProviderGateway(store.get())
+        if not any(item["id"] == model_name for item in gateway.list_models(profile)["models"]):
+            raise AssertionError("The actual provider model catalogue omitted the installed test model.")
+        receipt["inference_requests"] = 1
+        receipt["connection_result"] = gateway.test(profile)
+        remaining()
+        receipt["provider_budget"] = gateway.budget.snapshot()
+        receipt["inference_tested"] = True
+        receipt["inference_settings"] = {"cpu_threads": 2, "requested_gpu_layers": 0, "context_tokens": 1024, "maximum_output_tokens": 128}
+        loaded = manager._http("GET", "/api/ps").get("models", [])
+        if len(loaded) != 1 or loaded[0].get("name") != model_name or loaded[0].get("digest") != installed.get("digest"):
+            raise AssertionError("The runtime did not report the same exact installed test model loaded after inference.")
+        receipt["loaded_model"] = {key: loaded[0].get(key) for key in ("name", "digest", "size", "size_vram", "context_length")}
+        runtime_root = Path(runtime["directory"]).resolve()
+        files = {item["path"].casefold(): item for item in runtime["files"]}
+        runner_records = []
+        for child in descendant_processes(manager.process.pid):
+            process = ObservedProcess(child["pid"], allow_cleanup_termination=True)
+            admitted = False
+            try:
+                if process.created < server_handles[-1].created:
+                    raise AssertionError("A child observation predates the owned server; PID reuse cannot prove runner identity.")
+                executable = process.image_path()
+                if not executable.is_relative_to(runtime_root):
+                    raise AssertionError("The managed server spawned an unadmitted inference executable.")
+                relative = executable.relative_to(runtime_root).as_posix()
+                record = files.get(relative.casefold())
+                measurement = process.measure(executable, observed)
+                if not record or measurement["executable_sha256"] != record["sha256"] or measurement["emulated"] is not False or measurement["process_arch"] != architecture:
+                    raise AssertionError("The observed inference runner is not the authenticated native executable.")
+                runner_handles.append(process)
+                admitted = True
+                runner_records.append({"executable": relative, **measurement})
+            finally:
+                if not admitted:
+                    process.close()
+        if not runner_records:
+            raise AssertionError("No live native GGUF inference runner was observed; native runner acceptance is unproven.")
+        receipt["inference_runner_processes"] = runner_records
+        checked("One actual structured JSON inference passed through the adapter; loaded model and native runner measured", requests=1, native_runners=len(runner_records))
+        # Stop with the model still loaded. Windows may deny deletion of mapped
+        # GGUF files, and this sequence also exercises real owned runner cleanup.
+        manager.stop()
+        require_exited([*server_handles, *runner_handles], "An owned native server or loaded inference runner")
+        if owned_servers[-1].poll() is None or not closed_port():
+            raise AssertionError("Stopping the loaded runtime did not terminate its server and close the port.")
+        checked("Explicit stop terminated the loaded native runner and owned server; retained process handles and closed port verified")
         manager.close()
-        if second_process.poll() is None or manager.process is not None:
-            raise AssertionError("Application shutdown did not terminate the restarted server.")
-        receipt["checks"].append("A reopened manager restarted the persisted runtime; application shutdown terminated it")
+        open_manager(store)
+        run_job("start", {})
+        receipt["restart_after_inference"] = check_serving()
+        persisted = manager.status()["models"]
+        if len(persisted) != 1 or persisted[0].get("name") != model_name or persisted[0].get("digest") != installed.get("digest"):
+            raise AssertionError("The exact imported model did not survive reopening the manager.")
+        if manager._http("GET", "/api/ps").get("models"):
+            raise AssertionError("Reopening without an inference request unexpectedly loaded a model.")
+        checked("The imported model and authenticated runtime persisted across a fresh manager and native server")
+        settings = store.get()
+        settings["profiles"] = [item for item in settings["profiles"] if item["id"] != identity]
+        settings["roles"] = {role: value for role, value in settings["roles"].items() if value != identity}
+        store.save(settings)
+        run_job("delete", {"model": model_name})
+        if manager.status()["models"] or manager._http("HEAD", "/api/blobs/sha256:" + TEST_MODEL["sha256"])["exists"] or blob.exists():
+            raise AssertionError("The vendor delete API did not remove the isolated model and GGUF blob.")
+        checked("Test-only model unselected and deleted through the vendor API; inventory and GGUF blob absence verified")
+        manager.close()
+        require_exited([*server_handles, *runner_handles], "An owned native runtime process")
+        if owned_servers[-1].poll() is None or manager.process is not None or not closed_port():
+            raise AssertionError("Application shutdown did not terminate the restarted server and close its port.")
+        checked("Application shutdown terminated every observed owned process and closed its loopback port")
         receipt["passed"] = True
     except Exception as exc:
         receipt["error"] = str(exc)
     finally:
+        if timer:
+            timer.cancel()
         if manager:
-            manager.close()
-            if manager.thread and manager.thread.is_alive():
-                manager.thread.join(timeout=45)
-            if manager.thread and manager.thread.is_alive():
-                receipt.update(passed=False, cleanup_error="Provisioning did not stop in time; runtime folder retained")
+            try:
+                manager.close()
+                if manager.thread and manager.thread.is_alive():
+                    manager.thread.join(timeout=45)
+                if manager.thread and manager.thread.is_alive():
+                    raise RuntimeError("Provisioning did not stop in time; runtime folder retained")
+            except Exception as exc:
+                receipt.update(passed=False, cleanup_error=str(exc))
+        try:
+            receipt["owned_servers_exited"] = all(process.poll() is not None for process in owned_servers)
+            receipt["owned_runners_exited"] = all(not process.alive() for process in runner_handles)
+            if not receipt["owned_servers_exited"] or not receipt["owned_runners_exited"]:
+                receipt.update(passed=False, cleanup_error="An owned server or loaded runner remained alive; runtime folder retained")
+                # This cannot turn a failed product cleanup into a passing gate.
+                # Only previously authenticated children have retained handles
+                # with termination rights; a recycled PID is never targeted.
+                for process in runner_handles:
+                    if process.alive():
+                        receipt["emergency_child_cleanup_used"] = True
+                        process.emergency_terminate()
+        except Exception as exc:
+            receipt.update(passed=False, cleanup_error=str(exc))
+        finally:
+            for process in [*server_handles, *runner_handles]:
+                process.close()
         if owned_directory and not receipt.get("cleanup_error"):
             try:
                 shutil.rmtree(data_dir)
                 receipt["isolated_runtime_removed"] = True
             except OSError as exc:
                 receipt.update(passed=False, cleanup_error=str(exc))
+        for key, value in previous_environment.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
         receipt["elapsed_seconds"] = round(time.monotonic() - began, 2)
+        receipt["finished_at"] = datetime.now(timezone.utc).isoformat()
         evidence.parent.mkdir(parents=True, exist_ok=True)
         evidence.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return receipt
@@ -171,11 +327,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-dir", type=Path, required=True)
     parser.add_argument("--evidence", type=Path, required=True)
-    parser.add_argument("--timeout-seconds", type=int, default=1200)
+    parser.add_argument("--timeout-seconds", type=int, default=1800)
+    parser.add_argument("--model-file", type=Path, help="Optional cache of the exact official test GGUF; checksum and length are still verified.")
     args = parser.parse_args()
-    if not 60 <= args.timeout_seconds <= 3600:
-        parser.error("The runtime acceptance budget must be between 60 and 3600 seconds.")
-    receipt = verify(args.data_dir, args.evidence, args.timeout_seconds)
+    if not 120 <= args.timeout_seconds <= 3600:
+        parser.error("The native runtime acceptance budget must be between 120 and 3600 seconds.")
+    receipt = verify(args.data_dir, args.evidence, args.timeout_seconds, args.model_file)
     print(json.dumps(receipt), flush=True)
     return 0 if receipt["passed"] else 1
 

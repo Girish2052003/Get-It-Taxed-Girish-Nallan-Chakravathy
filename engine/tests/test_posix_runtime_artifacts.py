@@ -4,6 +4,7 @@ These inert ELF header fixtures test path, content and diagnostic boundaries.
 The pinned publisher archive is separately inspected by the native build gate.
 """
 import hashlib
+import os
 import struct
 import sys
 import tempfile
@@ -20,13 +21,26 @@ class PosixRuntimeArtifactTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name)
+        # Native packagers pass a canonical owned build root. macOS commonly
+        # gives TemporaryDirectory a /var alias for /private/var; normalize the
+        # test-owned location without relaxing the production link rejection.
+        self.root = Path(temporary.name).resolve()
         self.relative = "lib/python3.12/config-3.12-aarch64-linux-gnu/python.o"
         content = bytearray(64)
         content[:7] = b"\x7fELF\x02\x01\x01"
         struct.pack_into("<HHI", content, 16, 1, 183, 1)
         struct.pack_into("<H", content, 52, 64)
         self.object_bytes = bytes(content)
+
+    def reviewed_fixture(self):
+        return {
+            self.relative: {
+                "platform": "linux-arm64", "bytes": len(self.object_bytes),
+                "sha256": hashlib.sha256(self.object_bytes).hexdigest(),
+                "archive_sha256": posix_runtime.runtime_metadata("linux-arm64")["sha256"],
+                "reason": "Synthetic interpreter link-input fixture",
+            }
+        }
 
     def write(self, relative, content):
         path = self.root / relative
@@ -50,14 +64,7 @@ class PosixRuntimeArtifactTests(unittest.TestCase):
     def test_only_an_explicit_matching_object_is_removed_and_content_bound(self):
         # A controlled, inert allowlist exercises matching/removal without
         # putting a vendor binary in the test suite or claiming its execution.
-        reviewed = {
-            self.relative: {
-                "platform": "linux-arm64", "bytes": len(self.object_bytes),
-                "sha256": hashlib.sha256(self.object_bytes).hexdigest(),
-                "archive_sha256": posix_runtime.runtime_metadata("linux-arm64")["sha256"],
-                "reason": "Synthetic interpreter link-input fixture",
-            }
-        }
+        reviewed = self.reviewed_fixture()
         candidate = self.write(self.relative, self.object_bytes)
         unexpected = self.write("lib/unreviewed.o", self.object_bytes)
         with patch.object(posix_runtime, "REVIEWED_BUILD_OBJECTS", reviewed):
@@ -68,6 +75,19 @@ class PosixRuntimeArtifactTests(unittest.TestCase):
         self.assertEqual(result["reviewed_build_objects"], [{"path": self.relative, **reviewed[self.relative]}])
         with self.assertRaisesRegex(ValueError, r"lib/unreviewed\.o"):
             posix_runtime.verify_native_files(self.root, "linux-arm64")
+
+    @unittest.skipIf(os.name == "nt", "This POSIX directory-link boundary requires ordinary symlink creation.")
+    def test_arbitrary_runtime_alias_is_rejected_before_removing_reviewed_content(self):
+        candidate = self.write(self.relative, self.object_bytes)
+        installer = self.write("lib/python3.12/site-packages/pip/__init__.py", b"installer fixture")
+        alias = self.root / "untrusted-runtime-alias"
+        alias.symlink_to(self.root, target_is_directory=True)
+        with patch.object(posix_runtime, "REVIEWED_BUILD_OBJECTS", self.reviewed_fixture()):
+            with self.assertRaisesRegex(ValueError, "not an ordinary file"):
+                posix_runtime.prune_build_tools(alias)
+        self.assertEqual(candidate.read_bytes(), self.object_bytes)
+        self.assertEqual(installer.read_bytes(), b"installer fixture")
+        self.assertTrue(alias.is_symlink())
 
 
 if __name__ == "__main__":
