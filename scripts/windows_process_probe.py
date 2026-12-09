@@ -7,9 +7,12 @@ not evidence that the earlier inference runner exited.
 from __future__ import annotations
 
 import ctypes
+import base64
 import hashlib
+import json
 import os
 from pathlib import Path
+import subprocess
 
 from getittaxed.architecture import binary_identity, windows_process_architecture
 
@@ -22,6 +25,10 @@ SOURCES = {
     "executable_path": "https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-queryfullprocessimagenamew",
     "creation_time": "https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-getprocesstimes",
     "process_exit": "https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-waitforsingleobject",
+    "system_directory": "https://learn.microsoft.com/en-us/windows/win32/api/sysinfoapi/nf-sysinfoapi-getsystemdirectoryw",
+    "console_host": "https://learn.microsoft.com/en-us/windows/console/definitions",
+    "authenticode": "https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.security/get-authenticodesignature",
+    "os_signature": "https://learn.microsoft.com/en-us/dotnet/api/system.management.automation.signature.isosbinary",
 }
 MAX_PROCESSES = 100000
 
@@ -64,11 +71,113 @@ def _kernel32():
         "CreateToolhelp32Snapshot": ([ctypes.c_uint32, ctypes.c_uint32], ctypes.c_void_p),
         "Process32FirstW": ([ctypes.c_void_p, ctypes.POINTER(ProcessEntry)], ctypes.c_int),
         "Process32NextW": ([ctypes.c_void_p, ctypes.POINTER(ProcessEntry)], ctypes.c_int),
+        "GetSystemDirectoryW": ([ctypes.c_wchar_p, ctypes.c_uint32], ctypes.c_uint32),
     }
     for name, (arguments, result) in declarations.items():
         function = getattr(kernel, name)
         function.argtypes, function.restype = arguments, result
     return kernel
+
+
+def system_directory():
+    """Use the OS API, never a caller-controlled SystemRoot/WINDIR variable."""
+    buffer = ctypes.create_unicode_buffer(32768)
+    length = _kernel32().GetSystemDirectoryW(buffer, len(buffer))
+    if not length:
+        raise _api_error("GetSystemDirectoryW")
+    if length >= len(buffer) or len(buffer.value) != length:
+        raise RuntimeError("The Windows system-directory observation was incomplete.")
+    directory = Path(buffer.value)
+    if not directory.is_absolute() or not directory.is_dir():
+        raise RuntimeError("The Windows system-directory observation is invalid.")
+    return directory.resolve(strict=True)
+
+
+def _console_signature(executable, directory, timeout_seconds):
+    """Ask Windows to verify embedded/catalog trust while holding a read lock."""
+    powershell = directory / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    if not powershell.is_file():
+        raise RuntimeError("The system Authenticode verification host is unavailable.")
+    command = [str(powershell), "-NoProfile", "-NonInteractive", "-File",
+               str(Path(__file__).with_name("verify_windows_os_signature.ps1")),
+               "-LiteralPath", str(executable)]
+    environment = dict(os.environ)
+    # Resolve the built-in security module from the authoritative system host,
+    # without loading user profiles or user-supplied PowerShell modules.
+    environment["PSModulePath"] = str(powershell.parent / "Modules")
+    result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True,
+                            encoding="utf-8-sig", errors="strict", env=environment,
+                            timeout=max(.1, min(30.0, timeout_seconds)), check=False)
+    if result.returncode:
+        # This command reads only the known OS binary and emits no credentials
+        # or audit data. Preserve bounded interpreter diagnostics for real CI.
+        raise RuntimeError("Windows could not complete OS-file signature verification (exit " +
+                           str(result.returncode) + "): " + result.stderr.strip()[:1024])
+    if len(result.stdout) > 65536:
+        raise RuntimeError("The OS-file signature observation exceeded its output bound.")
+    try:
+        value = json.loads(result.stdout)
+    except (ValueError, TypeError) as exc:
+        raise RuntimeError("Windows returned an invalid OS-file signature observation.") from exc
+    if not isinstance(value, dict):
+        raise RuntimeError("Windows returned an invalid OS-file signature observation.")
+    return value
+
+
+def verify_console_host(process, host, measurement, *, timeout_seconds=30, observation=None):
+    """Admit only Microsoft's OS console host, independently of model runners.
+
+    The process is already a measured descendant of the owned runtime. A system
+    pathname alone never establishes trust. The exact conhost path, native PE,
+    held process identity, Windows catalog/Authenticode trust, OS-signature bit,
+    exact certificate organization and one stable file digest must all agree.
+    ``observation`` retains safe public diagnostics when any check fails.
+    """
+    from cryptography import x509
+    from cryptography.x509.oid import NameOID
+
+    observation = {} if observation is None else observation
+    observation.update(kind="windows_console_host", admitted=False,
+                       path_source="GetSystemDirectoryW", role="OS console helper; not an inference runner")
+    directory = system_directory()
+    expected = (directory / "conhost.exe").resolve(strict=True)
+    image = process.image_path()
+    if image != expected or not image.samefile(expected):
+        raise RuntimeError("An unadmitted child is not the exact Windows system console host.")
+    if (host.get("system") != "Windows" or host.get("native_arch") not in {"x64", "arm64"}
+            or measurement.get("emulated") is not False or measurement.get("process_arch") != host.get("native_arch")
+            or measurement.get("native_arch") != host.get("native_arch")):
+        raise RuntimeError("The Windows console helper is not measured native to the actual host.")
+    signature = _console_signature(expected, directory, timeout_seconds)
+    observation.update({key: signature.get(key) for key in
+                        ("status", "status_message", "signature_type", "is_os_binary", "file_sha256", "file_version")})
+    if (signature.get("status") != "Valid" or signature.get("is_os_binary") is not True
+            or signature.get("signature_type") not in {"Authenticode", "Catalog"}):
+        raise RuntimeError("The Windows console helper lacks a valid Windows operating-system signature.")
+    try:
+        if Path(signature["path"]).resolve(strict=True) != expected:
+            raise ValueError("different image")
+        encoded = signature["signer_certificate_der"]
+        if not isinstance(encoded, str) or not 1 <= len(encoded) <= 32768:
+            raise ValueError("invalid certificate length")
+        certificate_bytes = base64.b64decode(encoded, validate=True)
+        certificate = x509.load_der_x509_certificate(certificate_bytes)
+    except (KeyError, OSError, TypeError, ValueError) as exc:
+        raise RuntimeError("The console-helper signature lacks an exact authenticated publisher identity.") from exc
+    organizations = [attribute.value for attribute in certificate.subject.get_attributes_for_oid(NameOID.ORGANIZATION_NAME)]
+    common_names = [attribute.value for attribute in certificate.subject.get_attributes_for_oid(NameOID.COMMON_NAME)]
+    observation.update(publisher_organizations=organizations, publisher_common_names=common_names,
+                       publisher_subject=certificate.subject.rfc4514_string(),
+                       publisher_issuer=certificate.issuer.rfc4514_string(),
+                       signer_certificate_sha256=hashlib.sha256(certificate_bytes).hexdigest())
+    if (organizations != ["Microsoft Corporation"] or len(common_names) != 1 or not common_names[0]
+            or any(len(relative_name) != 1 for relative_name in certificate.subject.rdns)):
+        raise RuntimeError("The authenticated OS console-helper publisher is not unambiguously Microsoft Corporation.")
+    repeated = process.measure(expected, host)
+    if (repeated != measurement or signature.get("file_sha256") != measurement.get("executable_sha256")):
+        raise RuntimeError("The console-helper image changed between process measurement and signature validation.")
+    observation.update(admitted=True, executable="System32/conhost.exe")
+    return observation
 
 
 def descendant_processes(parent_pid):

@@ -25,7 +25,8 @@ from getittaxed.config import DEFAULTS, SettingsStore
 from getittaxed.local_models import LocalModelManager
 from getittaxed.providers import ProviderGateway
 from scripts.verify_managed_runtime_posix import TEST_MODEL, sha256
-from scripts.windows_process_probe import ObservedProcess, SOURCES, descendant_processes
+from scripts.windows_process_probe import (ObservedProcess, SOURCES, descendant_processes,
+                                           system_directory, verify_console_host)
 
 
 def measured_process(pid, expected_executable, host=None):
@@ -51,7 +52,7 @@ def verify(data_dir, evidence, timeout_seconds=1800, model_file=None):
                "customer_data_used": False, "product_defaults_changed": False,
                "process_measurement_sources": SOURCES, "checks": []}
     manager, owned_directory, timer, port = None, False, None, None
-    owned_servers, server_handles, runner_handles = [], [], []
+    owned_servers, server_handles, runner_handles, helper_handles = [], [], [], []
     previous_environment = {}
     last_progress = 0.0
 
@@ -219,7 +220,10 @@ def verify(data_dir, evidence, timeout_seconds=1800, model_file=None):
         receipt["loaded_model"] = {key: loaded[0].get(key) for key in ("name", "digest", "size", "size_vram", "context_length")}
         runtime_root = Path(runtime["directory"]).resolve()
         files = {item["path"].casefold(): item for item in runtime["files"]}
-        runner_records = []
+        runner_records, helper_records = [], []
+        receipt["inference_runner_processes"] = runner_records
+        receipt["os_helper_processes"] = helper_records
+        native_system_directory = system_directory()
         for child in descendant_processes(manager.process.pid):
             process = ObservedProcess(child["pid"], allow_cleanup_termination=True)
             admitted = False
@@ -232,7 +236,7 @@ def verify(data_dir, evidence, timeout_seconds=1800, model_file=None):
                 executable = process.image_path()
                 child_observation["image_name"] = executable.name
                 child_observation["inside_admitted_runtime"] = executable.is_relative_to(runtime_root)
-                windows_directory = Path(os.environ.get("SystemRoot", r"C:\Windows")).resolve()
+                windows_directory = native_system_directory.parent
                 if executable.is_relative_to(windows_directory):
                     # Diagnostic classification only. An OS-looking filename
                     # does not authenticate or admit this process.
@@ -240,7 +244,16 @@ def verify(data_dir, evidence, timeout_seconds=1800, model_file=None):
                 measurement = process.measure(executable, observed)
                 child_observation["process"] = measurement
                 if not executable.is_relative_to(runtime_root):
-                    raise AssertionError("The managed server spawned an unadmitted inference executable.")
+                    signature_observation = {}
+                    child_observation["os_helper_verification"] = signature_observation
+                    verify_console_host(process, observed, measurement, timeout_seconds=remaining(),
+                                        observation=signature_observation)
+                    helper_handles.append(process)
+                    admitted = True
+                    child_observation.update(admitted=True, kind="windows_console_host")
+                    helper_records.append({"executable": signature_observation["executable"],
+                                           "process": measurement, "signature": signature_observation})
+                    continue
                 relative = executable.relative_to(runtime_root).as_posix()
                 child_observation["runtime_relative_path"] = relative
                 record = files.get(relative.casefold())
@@ -255,15 +268,15 @@ def verify(data_dir, evidence, timeout_seconds=1800, model_file=None):
                     process.close()
         if not runner_records:
             raise AssertionError("No live native GGUF inference runner was observed; native runner acceptance is unproven.")
-        receipt["inference_runner_processes"] = runner_records
-        checked("One actual structured JSON inference passed through the adapter; loaded model and native runner measured", requests=1, native_runners=len(runner_records))
+        checked("One actual structured JSON inference passed through the adapter; loaded model and native runner measured",
+                requests=1, native_runners=len(runner_records), authenticated_os_console_helpers=len(helper_records))
         # Stop with the model still loaded. Windows may deny deletion of mapped
         # GGUF files, and this sequence also exercises real owned runner cleanup.
         manager.stop()
-        require_exited([*server_handles, *runner_handles], "An owned native server or loaded inference runner")
+        require_exited([*server_handles, *runner_handles, *helper_handles], "An owned native server, loaded inference runner or OS console helper")
         if owned_servers[-1].poll() is None or not closed_port():
             raise AssertionError("Stopping the loaded runtime did not terminate its server and close the port.")
-        checked("Explicit stop terminated the loaded native runner and owned server; retained process handles and closed port verified")
+        checked("Explicit stop terminated the loaded native runner, owned server and authenticated OS console helpers; retained process handles and closed port verified")
         manager.close()
         open_manager(store)
         run_job("start", {})
@@ -283,7 +296,7 @@ def verify(data_dir, evidence, timeout_seconds=1800, model_file=None):
             raise AssertionError("The vendor delete API did not remove the isolated model and GGUF blob.")
         checked("Test-only model unselected and deleted through the vendor API; inventory and GGUF blob absence verified")
         manager.close()
-        require_exited([*server_handles, *runner_handles], "An owned native runtime process")
+        require_exited([*server_handles, *runner_handles, *helper_handles], "An owned native runtime process or authenticated OS console helper")
         if owned_servers[-1].poll() is None or manager.process is not None or not closed_port():
             raise AssertionError("Application shutdown did not terminate the restarted server and close its port.")
         checked("Application shutdown terminated every observed owned process and closed its loopback port")
@@ -307,24 +320,25 @@ def verify(data_dir, evidence, timeout_seconds=1800, model_file=None):
             # its retained process handle. Observe the same bounded exit window
             # on failed gates before diagnosing an orphan or emergency cleanup.
             try:
-                require_exited([*server_handles, *runner_handles], "An observed runtime process during cleanup")
+                require_exited([*server_handles, *runner_handles, *helper_handles], "An observed runtime process or OS console helper during cleanup")
             except AssertionError as exc:
                 receipt.update(passed=False, cleanup_error=str(exc))
             receipt["owned_servers_exited"] = all(process.poll() is not None for process in owned_servers)
             receipt["owned_runners_exited"] = all(not process.alive() for process in runner_handles)
-            if not receipt["owned_servers_exited"] or not receipt["owned_runners_exited"]:
-                receipt.update(passed=False, cleanup_error="An owned server or loaded runner remained alive; runtime folder retained")
+            receipt["owned_os_helpers_exited"] = all(not process.alive() for process in helper_handles)
+            if not receipt["owned_servers_exited"] or not receipt["owned_runners_exited"] or not receipt["owned_os_helpers_exited"]:
+                receipt.update(passed=False, cleanup_error="An owned server, loaded runner or authenticated OS console helper remained alive; runtime folder retained")
                 # This cannot turn a failed product cleanup into a passing gate.
                 # Only previously authenticated children have retained handles
                 # with termination rights; a recycled PID is never targeted.
-                for process in runner_handles:
+                for process in [*runner_handles, *helper_handles]:
                     if process.alive():
                         receipt["emergency_child_cleanup_used"] = True
                         process.emergency_terminate()
         except Exception as exc:
             receipt.update(passed=False, cleanup_error=str(exc))
         finally:
-            for process in [*server_handles, *runner_handles]:
+            for process in [*server_handles, *runner_handles, *helper_handles]:
                 process.close()
         if owned_directory and not receipt.get("cleanup_error"):
             try:

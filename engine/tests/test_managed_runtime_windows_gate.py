@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import ctypes
+import base64
+from datetime import datetime, timedelta, timezone
 import hashlib
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -14,7 +17,8 @@ from unittest.mock import patch
 from engine.tests.update_fixtures import pe_header
 from getittaxed.architecture import architecture_info
 from scripts.verify_managed_runtime import verify
-from scripts.windows_process_probe import FileTime, ObservedProcess, ProcessEntry, descendant_processes
+from scripts.windows_process_probe import (FileTime, ObservedProcess, ProcessEntry, _console_signature,
+                                          descendant_processes, system_directory, verify_console_host)
 
 
 class WindowsApiFixture:
@@ -28,6 +32,8 @@ class WindowsApiFixture:
         self.rows, self.row_index = [(10, 0), (11, 10), (12, 11), (20, 0)], -1
         self.last_error, self.finish_error = 0, 18
         self.snapshot = 88
+        self.system_path = str(Path(path).parent)
+        self.system_length = None
         # Native declarations may set argtypes/restype on these two functions.
         # Plain Python function objects support the same declaration boundary.
         def declaration_target(method):
@@ -41,6 +47,10 @@ class WindowsApiFixture:
         self.open_rights = rights
         assert inherit is False
         return 77
+
+    def GetSystemDirectoryW(self, buffer, length):
+        buffer.value = self.system_path
+        return len(self.system_path) if self.system_length is None else self.system_length
 
     def GetProcessTimes(self, handle, created, *_):
         stamp = ctypes.cast(created, ctypes.POINTER(FileTime)).contents
@@ -106,7 +116,7 @@ class ManagedWindowsGateTests(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
-        self.path = Path(self.directory.name) / "fixture.exe"
+        self.path = Path(self.directory.name).resolve() / "fixture.exe"
         self.path.write_bytes(pe_header("arm64"))
         self.api = WindowsApiFixture(self.path)
         self.host = {"system": "Windows", "native_arch": "arm64"}
@@ -253,6 +263,155 @@ class NativeWindowsProcessTests(unittest.TestCase):
             if process.poll() is None:
                 process.terminate()
             process.wait(timeout=5)
+
+
+class ConsoleHostTrustTests(unittest.TestCase):
+    """Explicit signature-response fixtures, not a Windows trust/inference claim."""
+
+    def setUp(self):
+        ManagedWindowsGateTests.setUp(self)
+        self.console = self.path.with_name("conhost.exe")
+        self.path.rename(self.console)
+        self.path = self.console
+        self.api.path = str(self.console)
+        self.signature = {
+            "path": str(self.console), "status": "Valid", "status_message": "Synthetic trusted-response boundary",
+            "signature_type": "Catalog", "is_os_binary": True,
+            "file_sha256": hashlib.sha256(self.console.read_bytes()).hexdigest(), "file_version": "test fixture",
+            "signer_certificate_der": self.certificate(),
+        }
+
+    @staticmethod
+    def certificate(organization="Microsoft Corporation", duplicate=False, multi_value=False):
+        from cryptography import x509
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric import ed25519
+        from cryptography.x509.oid import NameOID
+
+        fields = [x509.NameAttribute(NameOID.COMMON_NAME, "Microsoft Windows"),
+                  x509.NameAttribute(NameOID.ORGANIZATION_NAME, organization)]
+        if duplicate:
+            fields.append(x509.NameAttribute(NameOID.ORGANIZATION_NAME, organization))
+        name = x509.Name([x509.RelativeDistinguishedName(fields)]) if multi_value else x509.Name(fields)
+        key = ed25519.Ed25519PrivateKey.generate()
+        now = datetime.now(timezone.utc)
+        certificate = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+                       .serial_number(1).not_valid_before(now - timedelta(days=1)).not_valid_after(now + timedelta(days=1))
+                       .sign(key, None))
+        return base64.b64encode(certificate.public_bytes(serialization.Encoding.DER)).decode("ascii")
+
+    def test_exact_system_console_requires_native_identity_and_windows_os_trust(self):
+        with ObservedProcess(11, allow_cleanup_termination=True) as process:
+            measurement = process.measure(self.console, self.host)
+            observation = {}
+            with patch("scripts.windows_process_probe._console_signature", return_value=self.signature), \
+                    patch.dict(os.environ, {"SystemRoot": "/caller/supplied/not/trusted", "WINDIR": "/also/not/trusted"}):
+                result = verify_console_host(process, self.host, measurement, observation=observation)
+            self.assertIs(result, observation)
+            self.assertIs(result["admitted"], True)
+            self.assertEqual(result["publisher_organizations"], ["Microsoft Corporation"])
+            self.assertEqual(result["path_source"], "GetSystemDirectoryW")
+            self.assertNotIn("signer_certificate_der", result)
+            self.assertIn("not an inference runner", result["role"])
+            self.assertTrue(process.alive())
+
+    def test_identical_console_copy_or_other_system_executable_is_not_admitted(self):
+        other = self.console.with_name("not-conhost.exe")
+        other.write_bytes(self.console.read_bytes())
+        elsewhere = self.console.parent / "elsewhere"
+        elsewhere.mkdir()
+        hardlink = elsewhere / "conhost.exe"
+        os.link(self.console, hardlink)
+        self.assertTrue(hardlink.samefile(self.console))
+        for candidate in (other, hardlink):
+            self.api.path = str(candidate)
+            with self.subTest(path=candidate.name), ObservedProcess(11) as process, \
+                    patch("scripts.windows_process_probe._console_signature") as signature:
+                measurement = process.measure(candidate, self.host)
+                with self.assertRaisesRegex(RuntimeError, "exact Windows system console"):
+                    verify_console_host(process, self.host, measurement)
+                signature.assert_not_called()
+
+    def test_invalid_missing_or_non_os_signature_cannot_authenticate_console(self):
+        with ObservedProcess(11) as process:
+            measurement = process.measure(self.console, self.host)
+            for change in ({"status": "HashMismatch"}, {"status": "NotSigned"}, {"is_os_binary": False},
+                           {"is_os_binary": "True"}, {"signature_type": "None"}):
+                with self.subTest(change=change), patch("scripts.windows_process_probe._console_signature",
+                                                       return_value={**self.signature, **change}):
+                    observation = {}
+                    with self.assertRaisesRegex(RuntimeError, "valid Windows operating-system signature"):
+                        verify_console_host(process, self.host, measurement, observation=observation)
+                    self.assertIs(observation["admitted"], False)
+
+    def test_certificate_identity_is_der_parsed_exact_unique_and_not_a_display_string(self):
+        with ObservedProcess(11) as process:
+            measurement = process.measure(self.console, self.host)
+            for certificate in (self.certificate("Unrelated Publisher"), self.certificate(duplicate=True),
+                                self.certificate(multi_value=True), "not-valid-DER"):
+                with self.subTest(certificate_kind=len(certificate)), patch("scripts.windows_process_probe._console_signature",
+                        return_value={**self.signature, "signer_certificate_der": certificate,
+                                      "signer_subject": "CN=Microsoft Windows, O=Microsoft Corporation"}):
+                    with self.assertRaisesRegex(RuntimeError, "publisher"):
+                        verify_console_host(process, self.host, measurement)
+
+    def test_signature_path_hash_and_native_measurement_must_bind_same_process_image(self):
+        other = self.console.with_name("different.exe")
+        other.write_bytes(self.console.read_bytes())
+        with ObservedProcess(11) as process:
+            measurement = process.measure(self.console, self.host)
+            for change in ({"path": str(other)}, {"file_sha256": "0" * 64}):
+                with self.subTest(change=change), patch("scripts.windows_process_probe._console_signature",
+                                                       return_value={**self.signature, **change}):
+                    with self.assertRaisesRegex(RuntimeError, "publisher|image changed"):
+                        verify_console_host(process, self.host, measurement)
+            with patch("scripts.windows_process_probe._console_signature") as signature:
+                with self.assertRaisesRegex(RuntimeError, "not measured native"):
+                    verify_console_host(process, self.host, {**measurement, "emulated": True})
+                signature.assert_not_called()
+            def replace_after_signature(*_):
+                self.console.write_bytes(self.console.read_bytes() + b"changed after signature")
+                return self.signature
+            with patch("scripts.windows_process_probe._console_signature", side_effect=replace_after_signature):
+                with self.assertRaisesRegex(RuntimeError, "image changed"):
+                    verify_console_host(process, self.host, measurement)
+
+    def test_exited_process_cannot_pass_after_signature_response(self):
+        def verify_then_exit(*_):
+            self.api.wait_result = 0
+            return self.signature
+        with ObservedProcess(11) as process:
+            measurement = process.measure(self.console, self.host)
+            with patch("scripts.windows_process_probe._console_signature", side_effect=verify_then_exit):
+                with self.assertRaisesRegex(RuntimeError, "exited before"):
+                    verify_console_host(process, self.host, measurement)
+
+    def test_system_directory_error_or_truncation_cannot_fall_back_to_environment(self):
+        self.assertEqual(system_directory(), self.console.parent)
+        for size in (0, 32768, len(self.api.system_path) - 1):
+            self.api.system_length = size
+            with self.subTest(size=size), patch.dict(os.environ, {"SystemRoot": str(self.console.parent)}):
+                with self.assertRaises((OSError, RuntimeError)):
+                    system_directory()
+
+    def test_signature_command_uses_exact_system_host_literal_argument_and_bounded_timeout(self):
+        host = self.console.parent / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+        host.parent.mkdir(parents=True)
+        host.write_bytes(b"not executed: command boundary fixture")
+        returned = subprocess.CompletedProcess([], 0, json.dumps(self.signature), "")
+        with patch("scripts.windows_process_probe.subprocess.run", return_value=returned) as run, \
+                patch.dict(os.environ, {"PSModulePath": "/untrusted/modules"}):
+            self.assertEqual(_console_signature(self.console, self.console.parent, 120), self.signature)
+        args, keywords = run.call_args
+        self.assertEqual(args[0][0], str(host))
+        self.assertEqual(args[0][-2:], ["-LiteralPath", str(self.console)])
+        self.assertEqual(keywords["timeout"], 30)
+        self.assertEqual(keywords["env"]["PSModulePath"], str(host.parent / "Modules"))
+        self.assertNotIn("-ExecutionPolicy", args[0])
+        with patch("scripts.windows_process_probe.subprocess.run",
+                   return_value=subprocess.CompletedProcess([], 0, "not JSON", "")):
+            with self.assertRaisesRegex(RuntimeError, "invalid OS-file signature"):
+                _console_signature(self.console, self.console.parent, 30)
 
 
 if __name__ == "__main__":
