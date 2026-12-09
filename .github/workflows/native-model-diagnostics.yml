@@ -3,6 +3,13 @@ on:
   workflow_dispatch:
   push:
     branches: [diagnostics/managed-model]
+    paths:
+      - '.github/workflows/native-model-diagnostics.yml'
+      - 'scripts/verify_managed_runtime.py'
+      - 'scripts/windows_process_probe.py'
+      - 'scripts/verify_windows_os_signature.ps1'
+      - 'engine/getittaxed/architecture.py'
+      - 'engine/tests/test_managed_runtime_windows_gate.py'
 permissions:
   contents: read
 concurrency:
@@ -35,6 +42,8 @@ jobs:
           PYTHONPATH: engine
       - name: Exercise official native model and retained process evidence
         shell: pwsh
+        env:
+          GETITTAXED_TEST_GITHUB_TOKEN: ${{ github.token }}
         run: |
           python scripts/verify_managed_runtime.py --data-dir artifacts/managed-runtime-check --evidence artifacts/managed-runtime-validation.json
           if ($LASTEXITCODE -ne 0) { throw 'Actual native model lifecycle did not pass.' }

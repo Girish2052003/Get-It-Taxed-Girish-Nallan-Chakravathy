@@ -1,6 +1,6 @@
 # Publishing and maintaining Get It Taxed
 
-**Publication status:** 0.3.0 is a release candidate; 0.2.0 remains published. The following six-platform build, installation and signing paths are implemented. Their exact native execution and distribution receipts must pass before the candidate is published or its stable feed is activated.
+**Release procedure for 0.3.0 and later.** The following six-platform build, installation and signing paths are implemented. A source-bound draft is staged only after native and universal installation gates pass. Signed-package and historical upgrade gates must pass before publication; the stable feed activates afterward. The attached receipts establish the outcome of each publication.
 
 ## Installation and data
 
@@ -91,7 +91,7 @@ Extract only `manifest.json` and `signature.ed25519` from each signed `.gitu` in
 | `osx-x64` / `publisher/v0.3.0/osx-x64/` | `GetItTaxed-0.3.0-macOS-x64.gitu` |
 | `osx-arm64` / `publisher/v0.3.0/osx-arm64/` | `GetItTaxed-0.3.0-macOS-arm64.gitu` |
 
-Each platform directory contains only `manifest.json`, `signature.ed25519` and `feed.json`. `publisher/v0.3.0/feed.json` contains the six exact signed platform envelopes and the separately signed legacy envelope. Set `publisher/current.json` to `{"version":"0.3.0"}` only when intentionally publishing that tested candidate; it currently remains a separate publication step.
+Each platform directory contains only `manifest.json`, `signature.ed25519` and `feed.json`. `publisher/v0.3.0/feed.json` contains the six exact signed platform envelopes and the separately signed legacy envelope. Set `publisher/current.json` to `{"version":"0.3.0"}` only when intentionally publishing that tested version; this is a separate publication step after the source-bound draft is ready.
 
 Generate the combined feed with the private key, then verify the exact public metadata without it:
 
@@ -108,7 +108,7 @@ python scripts/combine_update_feeds.py publisher\v0.3.0 `
 
 The `publish-update.yml` workflow downloads all six tested portables from the draft, verifies their build hashes and requires the candidate's source tree to match the publisher checkout outside `publisher/` and `updates/`. It authenticates the signed metadata, reconstructs each package and verifies its signed download hash. A native x64 Windows job installs the actual update using the previously published 0.1.0 and 0.2.0 engines, checks the new desktop, retained DPAPI credential and task ledger, and tests rollback and re-upgrade from each version. Approved audit-memory bytes created after upgrade must also survive rollback and re-upgrade. Separate native jobs use each current bundled client to inspect its exact signed package. Only after these gates pass does publication upload all six update assets and evidence, publish the draft as the release, and activate `updates/stable.json`. A metadata-only publisher/feed commit does not rebuild or replace the candidate binaries.
 
-This is the first candidate with native Windows ARM64 and Linux/macOS releases. There is no previously published application on those targets to support a historical upgrade claim. Current-client same-version package inspection proves authentication and platform matching; it is not a version upgrade. Native signed activation/rollback/recovery fixtures and actual previous Windows x64 release upgrades remain separately identified in their receipts.
+Version 0.3.0 introduces native Windows ARM64 and Linux/macOS releases. There is no previously published application on those targets to support a historical upgrade claim. Current-client same-version package inspection proves authentication and platform matching; it is not a version upgrade. Native signed activation/rollback/recovery fixtures and actual previous Windows x64 release upgrades remain separately identified in their receipts. POSIX recovery fixtures also reopen actual approved audit knowledge through the installed native interpreter and check unchanged database bytes, history and learning preferences after every exercised transaction.
 
 The public online-delivery workflow starts after successful publisher completion or an actual stable-feed change. A code-only merge does not test the older feed as though it were the new release. Manual revalidation may specify the expected activated version. The readiness check requires a target newer than both previous Windows clients and an activated feed identical to that target's publisher metadata; it does not replace authentication. Both original bundled x64 Windows clients must independently authenticate and download the real public HTTPS package. Their outer test launcher uses only the Python standard library. Additional jobs on all six native targets use the current bundled clients to select, download and inspect the correct public platform package. Their `native-online-*.json` evidence records same-version distribution verification, not a version upgrade.
 

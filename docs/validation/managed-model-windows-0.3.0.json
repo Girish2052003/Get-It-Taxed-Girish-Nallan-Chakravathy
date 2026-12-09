@@ -1,0 +1,702 @@
+{
+  "schema": 1,
+  "release_candidate_version": "0.3.0",
+  "source_commit": "b8af128878f3cc8c4ed96fe42b332e5be2eceea1",
+  "workflow_url": "https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/actions/runs/48227673125",
+  "scope": "Actual official runtime/model provisioning, one structured JSON response per native Windows architecture, measured native server/runner identity, authenticated OS console helpers, persisted restart, model/blob deletion and owned-process cleanup.",
+  "financial_acceptance": false,
+  "audit_quality_tested": false,
+  "customer_data_used": false,
+  "authored_audit_plan_used": false,
+  "product_defaults_changed": false,
+  "installed_desktop_or_installer_acceptance_in_this_workflow": false,
+  "model": {
+    "app_default": false,
+    "bytes": 639446688,
+    "filename": "Qwen3-0.6B-Q8_0.gguf",
+    "repository": "Qwen/Qwen3-0.6B-GGUF",
+    "revision": "23749fefcc72300e3a2ad315e1317431b06b590a",
+    "sha256": "9465e63a22add5354d9bb4b99e90117043c7124007664907259bd16d043bb031",
+    "test_only": true,
+    "url": "https://huggingface.co/Qwen/Qwen3-0.6B-GGUF/resolve/23749fefcc72300e3a2ad315e1317431b06b590a/Qwen3-0.6B-Q8_0.gguf"
+  },
+  "ownership_method": "Retained process handles; native FILETIME captured before Toolhelp enumeration; each child must predate that bound and not predate its retained direct parent. Native execution, admitted image hashes and actual process exit are separately checked.",
+  "console_host_policy": "Exact GetSystemDirectoryW/conhost.exe only, catalog-aware Windows signature Status=Valid, IsOSBinary=true, DER-parsed unique Microsoft Corporation organization, stable native PE/file hash and held process identity. OS helpers never satisfy the required inference-runner count.",
+  "timing_observation": "On the ARM64 host the two signature-verifier processes took 39.891 and 22.407 seconds; their last inside-script markers were 785 and 123 milliseconds. This establishes time outside the instrumented script phases without attributing it to a particular Windows subsystem. Both completed under the finite 120-second limit with all trust checks unchanged.",
+  "previous_runtime_only_receipt": "docs/validation/managed-runtime-windows-0.3.0.json",
+  "previous_failed_diagnostics": [
+    {
+      "run_id": 48224735952,
+      "outcome": "Strictly rejected the then-unclassified native OS console host; original failed receipts remain unchanged."
+    },
+    {
+      "run_id": 48226798916,
+      "outcome": "x64 passed; ARM64 completed inference but the OS signature-verifier process exceeded its former 30-second limit. Original receipts remain unchanged."
+    }
+  ],
+  "jobs": [
+    {
+      "job_id": 148043356349,
+      "job_url": "https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/actions/runs/48227673125/job/148043356349",
+      "source_artifact": {
+        "id": 16248710915,
+        "name": "Native-model-diagnostic-x64",
+        "zip_sha256": "bf4b500d26a243cf3abecf268a34ce931d3c5a6c462fa2923cf470b1d3ca3fde",
+        "zip_bytes": 3718,
+        "sha256_verified": true,
+        "receipt_sha256": "8f49981a2c74dececd7226391b5792f69815f099b59419cec1f8be10097989ac",
+        "receipt_matches_workflow_log": true
+      },
+      "passed": true,
+      "platform": "win-x64",
+      "started_at": "2026-12-09T04:20:23.725733+00:00",
+      "finished_at": "2026-12-09T04:22:21.524467+00:00",
+      "elapsed_seconds": 117.83,
+      "host": {
+        "emulated": false,
+        "native_arch": "x64",
+        "native_platform": "win-x64",
+        "process_arch": "x64",
+        "process_platform": "win-x64",
+        "source": "IsWow64Process2",
+        "system": "Windows"
+      },
+      "runtime": {
+        "release_tag": "v0.40.21",
+        "platform": "win-x64",
+        "architecture": "x64",
+        "archive_url": "https://github.com/ollama/ollama/releases/download/v0.40.21/ollama-windows-amd64.zip",
+        "archive_sha256": "fa72024c5efea1161a595d09838e045f2a100feb8ab0c01f4d5b3c9d92c64130",
+        "publisher_checksum_supplied": true,
+        "retained_files": 75,
+        "preparation": {
+          "removed_unused_foreign_files": []
+        },
+        "native_files_checked": 71,
+        "archive_validation": "native_PE_headers"
+      },
+      "serving_observations": [
+        {
+          "stage": "first_start",
+          "models_count": 0,
+          "process": {
+            "emulated": false,
+            "executable_sha256": "38f6f442525d79d538e2902a2c879de299ca055c7d586d59eb5f8c26473de73e",
+            "native_arch": "x64",
+            "process_arch": "x64",
+            "source": "IsWow64Process2 and QueryFullProcessImageNameW on one retained process handle; PE and SHA-256"
+          },
+          "server_version": "0.40.21"
+        },
+        {
+          "stage": "restart",
+          "models_count": 0,
+          "process": {
+            "emulated": false,
+            "executable_sha256": "38f6f442525d79d538e2902a2c879de299ca055c7d586d59eb5f8c26473de73e",
+            "native_arch": "x64",
+            "process_arch": "x64",
+            "source": "IsWow64Process2 and QueryFullProcessImageNameW on one retained process handle; PE and SHA-256"
+          },
+          "server_version": "0.40.21"
+        },
+        {
+          "stage": "restart_after_inference",
+          "models_count": 1,
+          "process": {
+            "emulated": false,
+            "executable_sha256": "38f6f442525d79d538e2902a2c879de299ca055c7d586d59eb5f8c26473de73e",
+            "native_arch": "x64",
+            "process_arch": "x64",
+            "source": "IsWow64Process2 and QueryFullProcessImageNameW on one retained process handle; PE and SHA-256"
+          },
+          "server_version": "0.40.21"
+        }
+      ],
+      "inference": {
+        "requests": 1,
+        "settings": {
+          "context_tokens": 1024,
+          "cpu_threads": 2,
+          "maximum_output_tokens": 128,
+          "requested_gpu_layers": 0,
+          "requested_keep_alive_seconds": 300
+        },
+        "connection_result": {
+          "message": "Connection and JSON response verified. Audit reasoning quality still requires validation.",
+          "model": "getittaxed-runtime-validation:qwen3-0.6b",
+          "ok": true,
+          "protocol": "ollama"
+        },
+        "network_policy": "offline; numeric loopback only; managed server OLLAMA_NO_CLOUD=1",
+        "loaded_model": {
+          "context_length": 1024,
+          "digest": "2b7d01191d056b25e4fd6e06a8c027b875c1562d7b33defa2aeb59fe496618d0",
+          "name": "getittaxed-runtime-validation:qwen3-0.6b",
+          "size": 1021784882,
+          "size_vram": 707736371
+        },
+        "loaded_model_before_explicit_stop": {
+          "context_length": 1024,
+          "digest": "2b7d01191d056b25e4fd6e06a8c027b875c1562d7b33defa2aeb59fe496618d0",
+          "name": "getittaxed-runtime-validation:qwen3-0.6b",
+          "size": 1021784882,
+          "size_vram": 707736371
+        }
+      },
+      "measured_children": [
+        {
+          "role": "authenticated native inference runner",
+          "executable": "lib/ollama/llama-server.exe",
+          "direct_server_child": true,
+          "admitted": true,
+          "ownership": {
+            "created_filetime": "134412637290082253",
+            "parent_created_filetime": "134412637245221723",
+            "parent_lifetime_verified": true,
+            "snapshot_before_filetime": "134412637305917631"
+          },
+          "process": {
+            "emulated": false,
+            "executable_sha256": "3b4a96a42fcc48fa9f08bd3607660b509dc4b979ff5f644200a28289cdc7b385",
+            "native_arch": "x64",
+            "process_arch": "x64",
+            "source": "IsWow64Process2 and QueryFullProcessImageNameW on one retained process handle; PE and SHA-256"
+          }
+        },
+        {
+          "role": "authenticated OS console helper",
+          "executable": "System32/conhost.exe",
+          "direct_server_child": true,
+          "admitted": true,
+          "ownership": {
+            "created_filetime": "134412637245245618",
+            "parent_created_filetime": "134412637245221723",
+            "parent_lifetime_verified": true,
+            "snapshot_before_filetime": "134412637305917631"
+          },
+          "process": {
+            "emulated": false,
+            "executable_sha256": "4670e2d339001988eace0219462dfaa750418fddf09c004adb28f13aa8a4df2e",
+            "native_arch": "x64",
+            "process_arch": "x64",
+            "source": "IsWow64Process2 and QueryFullProcessImageNameW on one retained process handle; PE and SHA-256"
+          },
+          "os_signature": {
+            "status": "Valid",
+            "signature_type": "Catalog",
+            "is_os_binary": true,
+            "file_sha256": "4670e2d339001988eace0219462dfaa750418fddf09c004adb28f13aa8a4df2e",
+            "file_version": "10.0.20348.1 (WinBuild.160101.0800)",
+            "publisher_organizations": [
+              "Microsoft Corporation"
+            ],
+            "publisher_common_names": [
+              "Microsoft Windows"
+            ],
+            "signer_certificate_sha256": "1308aad34660d785a76b7360c31308d8835cf5721c364a6f5aedcba85eb5b3de",
+            "path_source": "GetSystemDirectoryW",
+            "signature_verification": {
+              "elapsed_seconds": 3.625,
+              "exit_code": 0,
+              "phases": [
+                {
+                  "elapsed_ms": 3,
+                  "phase": "script_started"
+                },
+                {
+                  "elapsed_ms": 14,
+                  "phase": "image_locked"
+                },
+                {
+                  "elapsed_ms": 56,
+                  "phase": "first_hash_complete"
+                },
+                {
+                  "elapsed_ms": 56,
+                  "phase": "authenticode_started"
+                },
+                {
+                  "elapsed_ms": 105,
+                  "phase": "authenticode_complete"
+                },
+                {
+                  "elapsed_ms": 111,
+                  "phase": "stable_hash_complete"
+                },
+                {
+                  "elapsed_ms": 725,
+                  "phase": "response_ready"
+                }
+              ],
+              "stderr_bytes": 325,
+              "stdout_bytes": 2015,
+              "timed_out": false,
+              "timeout_seconds": 120
+            }
+          }
+        },
+        {
+          "role": "authenticated OS console helper",
+          "executable": "System32/conhost.exe",
+          "direct_server_child": false,
+          "admitted": true,
+          "ownership": {
+            "created_filetime": "134412637290103162",
+            "parent_created_filetime": "134412637290082253",
+            "parent_lifetime_verified": true,
+            "snapshot_before_filetime": "134412637305917631"
+          },
+          "process": {
+            "emulated": false,
+            "executable_sha256": "4670e2d339001988eace0219462dfaa750418fddf09c004adb28f13aa8a4df2e",
+            "native_arch": "x64",
+            "process_arch": "x64",
+            "source": "IsWow64Process2 and QueryFullProcessImageNameW on one retained process handle; PE and SHA-256"
+          },
+          "os_signature": {
+            "status": "Valid",
+            "signature_type": "Catalog",
+            "is_os_binary": true,
+            "file_sha256": "4670e2d339001988eace0219462dfaa750418fddf09c004adb28f13aa8a4df2e",
+            "file_version": "10.0.20348.1 (WinBuild.160101.0800)",
+            "publisher_organizations": [
+              "Microsoft Corporation"
+            ],
+            "publisher_common_names": [
+              "Microsoft Windows"
+            ],
+            "signer_certificate_sha256": "1308aad34660d785a76b7360c31308d8835cf5721c364a6f5aedcba85eb5b3de",
+            "path_source": "GetSystemDirectoryW",
+            "signature_verification": {
+              "elapsed_seconds": 0.265,
+              "exit_code": 0,
+              "phases": [
+                {
+                  "elapsed_ms": 3,
+                  "phase": "script_started"
+                },
+                {
+                  "elapsed_ms": 10,
+                  "phase": "image_locked"
+                },
+                {
+                  "elapsed_ms": 18,
+                  "phase": "first_hash_complete"
+                },
+                {
+                  "elapsed_ms": 18,
+                  "phase": "authenticode_started"
+                },
+                {
+                  "elapsed_ms": 35,
+                  "phase": "authenticode_complete"
+                },
+                {
+                  "elapsed_ms": 41,
+                  "phase": "stable_hash_complete"
+                },
+                {
+                  "elapsed_ms": 65,
+                  "phase": "response_ready"
+                }
+              ],
+              "stderr_bytes": 322,
+              "stdout_bytes": 2015,
+              "timed_out": false,
+              "timeout_seconds": 120
+            }
+          }
+        }
+      ],
+      "checks": [
+        {
+          "action": "Official archive downloaded, publisher SHA-256 verified and native executable population admitted"
+        },
+        {
+          "action": "Official test-only GGUF identity verified",
+          "model_bytes": 639446688
+        },
+        {
+          "action": "Real native server version and empty inventory observed; explicit stop closed its port"
+        },
+        {
+          "action": "A reopened manager started the persisted authenticated runtime natively"
+        },
+        {
+          "action": "Real GGUF blob/create/list APIs installed the exact model bytes"
+        },
+        {
+          "action": "One actual structured JSON inference passed through the adapter; loaded model and native runner measured",
+          "authenticated_os_console_helpers": 2,
+          "native_runners": 1,
+          "requests": 1
+        },
+        {
+          "action": "Explicit stop terminated the loaded native runner, owned server and authenticated OS console helpers; retained process handles and closed port verified"
+        },
+        {
+          "action": "The imported model and authenticated runtime persisted across a fresh manager and native server"
+        },
+        {
+          "action": "Test-only model unselected and deleted through the vendor API; inventory and GGUF blob absence verified"
+        },
+        {
+          "action": "Application shutdown terminated every observed owned process and closed its loopback port"
+        }
+      ],
+      "cleanup": {
+        "owned_servers_exited": true,
+        "owned_runners_exited": true,
+        "owned_os_helpers_exited": true,
+        "isolated_runtime_removed": true
+      }
+    },
+    {
+      "job_id": 148043355870,
+      "job_url": "https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/actions/runs/48227673125/job/148043355870",
+      "source_artifact": {
+        "id": 16248521337,
+        "name": "Native-model-diagnostic-arm64",
+        "zip_sha256": "8a2899c1e56d13e153f853f276c16adf95c9f0fcc99821f0f7f0818dee6d4565",
+        "zip_bytes": 3904,
+        "sha256_verified": true,
+        "receipt_sha256": "23e949b32ed034132f7517b2ba5a42c6abe888d214eb61a948e4752f5db7f640",
+        "receipt_matches_workflow_log": true
+      },
+      "passed": true,
+      "platform": "win-arm64",
+      "started_at": "2026-12-09T04:20:29.953910+00:00",
+      "finished_at": "2026-12-09T04:22:25.240319+00:00",
+      "elapsed_seconds": 115.33,
+      "host": {
+        "emulated": false,
+        "native_arch": "arm64",
+        "native_platform": "win-arm64",
+        "process_arch": "arm64",
+        "process_platform": "win-arm64",
+        "source": "IsWow64Process2+GetProcessInformation(ProcessMachineTypeInfo)",
+        "system": "Windows"
+      },
+      "runtime": {
+        "release_tag": "v0.40.21",
+        "platform": "win-arm64",
+        "architecture": "arm64",
+        "archive_url": "https://github.com/ollama/ollama/releases/download/v0.40.21/ollama-windows-arm64.zip",
+        "archive_sha256": "6cd6e85c7a18a6d18bd16e0396bb920c8edadbdeda35b8cb021b8c4eb05a5d66",
+        "publisher_checksum_supplied": true,
+        "retained_files": 30,
+        "preparation": {
+          "removed_unused_foreign_files": [
+            {
+              "architecture": "arm64",
+              "archive_sha256": "6cd6e85c7a18a6d18bd16e0396bb920c8edadbdeda35b8cb021b8c4eb05a5d66",
+              "foreign_architecture": "x64",
+              "native_import_tables_checked": 27,
+              "path": "lib/ollama/cuda_v13/vcruntime140_1.dll",
+              "reason": "Exact reviewed upstream x64 extra; no bundled executable or library references it through direct or delayed imports.",
+              "sha256": "f54b66a5729a9e74e3f4a79dabcd399418d341774d0e0c7c2e07b0f07901ca29",
+              "source": "https://github.com/ollama/ollama/releases/download/v0.40.21/ollama-windows-arm64.zip"
+            }
+          ]
+        },
+        "native_files_checked": 26,
+        "archive_validation": "native_PE_headers"
+      },
+      "serving_observations": [
+        {
+          "stage": "first_start",
+          "models_count": 0,
+          "process": {
+            "emulated": false,
+            "executable_sha256": "3f489cc639562d5e74216e92de3b4324aebaf51eaa081bc0d4ac0f4a5ff7e7cf",
+            "native_arch": "arm64",
+            "process_arch": "arm64",
+            "source": "IsWow64Process2+GetProcessInformation(ProcessMachineTypeInfo) and QueryFullProcessImageNameW on one retained process handle; PE and SHA-256"
+          },
+          "server_version": "0.40.21"
+        },
+        {
+          "stage": "restart",
+          "models_count": 0,
+          "process": {
+            "emulated": false,
+            "executable_sha256": "3f489cc639562d5e74216e92de3b4324aebaf51eaa081bc0d4ac0f4a5ff7e7cf",
+            "native_arch": "arm64",
+            "process_arch": "arm64",
+            "source": "IsWow64Process2+GetProcessInformation(ProcessMachineTypeInfo) and QueryFullProcessImageNameW on one retained process handle; PE and SHA-256"
+          },
+          "server_version": "0.40.21"
+        },
+        {
+          "stage": "restart_after_inference",
+          "models_count": 1,
+          "process": {
+            "emulated": false,
+            "executable_sha256": "3f489cc639562d5e74216e92de3b4324aebaf51eaa081bc0d4ac0f4a5ff7e7cf",
+            "native_arch": "arm64",
+            "process_arch": "arm64",
+            "source": "IsWow64Process2+GetProcessInformation(ProcessMachineTypeInfo) and QueryFullProcessImageNameW on one retained process handle; PE and SHA-256"
+          },
+          "server_version": "0.40.21"
+        }
+      ],
+      "inference": {
+        "requests": 1,
+        "settings": {
+          "context_tokens": 1024,
+          "cpu_threads": 2,
+          "maximum_output_tokens": 128,
+          "requested_gpu_layers": 0,
+          "requested_keep_alive_seconds": 300
+        },
+        "connection_result": {
+          "message": "Connection and JSON response verified. Audit reasoning quality still requires validation.",
+          "model": "getittaxed-runtime-validation:qwen3-0.6b",
+          "ok": true,
+          "protocol": "ollama"
+        },
+        "network_policy": "offline; numeric loopback only; managed server OLLAMA_NO_CLOUD=1",
+        "loaded_model": {
+          "context_length": 1024,
+          "digest": "2b7d01191d056b25e4fd6e06a8c027b875c1562d7b33defa2aeb59fe496618d0",
+          "name": "getittaxed-runtime-validation:qwen3-0.6b",
+          "size": 947283557,
+          "size_vram": 0
+        },
+        "loaded_model_before_explicit_stop": {
+          "context_length": 1024,
+          "digest": "2b7d01191d056b25e4fd6e06a8c027b875c1562d7b33defa2aeb59fe496618d0",
+          "name": "getittaxed-runtime-validation:qwen3-0.6b",
+          "size": 947283557,
+          "size_vram": 0
+        }
+      },
+      "measured_children": [
+        {
+          "role": "authenticated OS console helper",
+          "executable": "System32/conhost.exe",
+          "direct_server_child": true,
+          "admitted": true,
+          "ownership": {
+            "created_filetime": "134412636628140783",
+            "parent_created_filetime": "134412636628098215",
+            "parent_lifetime_verified": true,
+            "snapshot_before_filetime": "134412636758599942"
+          },
+          "process": {
+            "emulated": false,
+            "executable_sha256": "7e048e3a1f55a50d0909b2b355bab4172b514080f8ee6bec48ad430efe9d4287",
+            "native_arch": "arm64",
+            "process_arch": "arm64",
+            "source": "IsWow64Process2+GetProcessInformation(ProcessMachineTypeInfo) and QueryFullProcessImageNameW on one retained process handle; PE and SHA-256"
+          },
+          "os_signature": {
+            "status": "Valid",
+            "signature_type": "Catalog",
+            "is_os_binary": true,
+            "file_sha256": "7e048e3a1f55a50d0909b2b355bab4172b514080f8ee6bec48ad430efe9d4287",
+            "file_version": "10.0.26100.1 (WinBuild.160101.0800)",
+            "publisher_organizations": [
+              "Microsoft Corporation"
+            ],
+            "publisher_common_names": [
+              "Microsoft Windows"
+            ],
+            "signer_certificate_sha256": "e984867eeb6c36df23ac5d84af2c0cf8553d7e6bd5af63f8ccb02de97841f07a",
+            "path_source": "GetSystemDirectoryW",
+            "signature_verification": {
+              "elapsed_seconds": 39.891,
+              "exit_code": 0,
+              "phases": [
+                {
+                  "elapsed_ms": 6,
+                  "phase": "script_started"
+                },
+                {
+                  "elapsed_ms": 24,
+                  "phase": "image_locked"
+                },
+                {
+                  "elapsed_ms": 91,
+                  "phase": "first_hash_complete"
+                },
+                {
+                  "elapsed_ms": 91,
+                  "phase": "authenticode_started"
+                },
+                {
+                  "elapsed_ms": 167,
+                  "phase": "authenticode_complete"
+                },
+                {
+                  "elapsed_ms": 178,
+                  "phase": "stable_hash_complete"
+                },
+                {
+                  "elapsed_ms": 785,
+                  "phase": "response_ready"
+                }
+              ],
+              "stderr_bytes": 325,
+              "stdout_bytes": 2075,
+              "timed_out": false,
+              "timeout_seconds": 120
+            }
+          }
+        },
+        {
+          "role": "authenticated OS console helper",
+          "executable": "System32/conhost.exe",
+          "direct_server_child": false,
+          "admitted": true,
+          "ownership": {
+            "created_filetime": "134412636736278789",
+            "parent_created_filetime": "134412636736200745",
+            "parent_lifetime_verified": true,
+            "snapshot_before_filetime": "134412636758599942"
+          },
+          "process": {
+            "emulated": false,
+            "executable_sha256": "7e048e3a1f55a50d0909b2b355bab4172b514080f8ee6bec48ad430efe9d4287",
+            "native_arch": "arm64",
+            "process_arch": "arm64",
+            "source": "IsWow64Process2+GetProcessInformation(ProcessMachineTypeInfo) and QueryFullProcessImageNameW on one retained process handle; PE and SHA-256"
+          },
+          "os_signature": {
+            "status": "Valid",
+            "signature_type": "Catalog",
+            "is_os_binary": true,
+            "file_sha256": "7e048e3a1f55a50d0909b2b355bab4172b514080f8ee6bec48ad430efe9d4287",
+            "file_version": "10.0.26100.1 (WinBuild.160101.0800)",
+            "publisher_organizations": [
+              "Microsoft Corporation"
+            ],
+            "publisher_common_names": [
+              "Microsoft Windows"
+            ],
+            "signer_certificate_sha256": "e984867eeb6c36df23ac5d84af2c0cf8553d7e6bd5af63f8ccb02de97841f07a",
+            "path_source": "GetSystemDirectoryW",
+            "signature_verification": {
+              "elapsed_seconds": 22.407,
+              "exit_code": 0,
+              "phases": [
+                {
+                  "elapsed_ms": 5,
+                  "phase": "script_started"
+                },
+                {
+                  "elapsed_ms": 13,
+                  "phase": "image_locked"
+                },
+                {
+                  "elapsed_ms": 24,
+                  "phase": "first_hash_complete"
+                },
+                {
+                  "elapsed_ms": 24,
+                  "phase": "authenticode_started"
+                },
+                {
+                  "elapsed_ms": 52,
+                  "phase": "authenticode_complete"
+                },
+                {
+                  "elapsed_ms": 59,
+                  "phase": "stable_hash_complete"
+                },
+                {
+                  "elapsed_ms": 123,
+                  "phase": "response_ready"
+                }
+              ],
+              "stderr_bytes": 323,
+              "stdout_bytes": 2075,
+              "timed_out": false,
+              "timeout_seconds": 120
+            }
+          }
+        },
+        {
+          "role": "authenticated native inference runner",
+          "executable": "lib/ollama/llama-server.exe",
+          "direct_server_child": true,
+          "admitted": true,
+          "ownership": {
+            "created_filetime": "134412636736200745",
+            "parent_created_filetime": "134412636628098215",
+            "parent_lifetime_verified": true,
+            "snapshot_before_filetime": "134412636758599942"
+          },
+          "process": {
+            "emulated": false,
+            "executable_sha256": "86ade2b6735387d2b6e030f8e3c273e30af8574ca7a4c6f4601db8617a6ed6fb",
+            "native_arch": "arm64",
+            "process_arch": "arm64",
+            "source": "IsWow64Process2+GetProcessInformation(ProcessMachineTypeInfo) and QueryFullProcessImageNameW on one retained process handle; PE and SHA-256"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "action": "Official archive downloaded, publisher SHA-256 verified and native executable population admitted"
+        },
+        {
+          "action": "Official test-only GGUF identity verified",
+          "model_bytes": 639446688
+        },
+        {
+          "action": "Real native server version and empty inventory observed; explicit stop closed its port"
+        },
+        {
+          "action": "A reopened manager started the persisted authenticated runtime natively"
+        },
+        {
+          "action": "Real GGUF blob/create/list APIs installed the exact model bytes"
+        },
+        {
+          "action": "One actual structured JSON inference passed through the adapter; loaded model and native runner measured",
+          "authenticated_os_console_helpers": 2,
+          "native_runners": 1,
+          "requests": 1
+        },
+        {
+          "action": "Explicit stop terminated the loaded native runner, owned server and authenticated OS console helpers; retained process handles and closed port verified"
+        },
+        {
+          "action": "The imported model and authenticated runtime persisted across a fresh manager and native server"
+        },
+        {
+          "action": "Test-only model unselected and deleted through the vendor API; inventory and GGUF blob absence verified"
+        },
+        {
+          "action": "Application shutdown terminated every observed owned process and closed its loopback port"
+        }
+      ],
+      "cleanup": {
+        "owned_servers_exited": true,
+        "owned_runners_exited": true,
+        "owned_os_helpers_exited": true,
+        "isolated_runtime_removed": true
+      }
+    }
+  ],
+  "limits": [
+    "One small test-only model and one synthetic JSON response per architecture do not establish financial reasoning quality, every provider/model combination, GPU acceleration or complete real-audit acceptance.",
+    "Full release acceptance separately requires all current source/native desktop/installer/update gates and the unresolved same-period financial baseline."
+  ],
+  "process_measurement_sources": {
+    "authenticode": "https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.security/get-authenticodesignature",
+    "console_host": "https://learn.microsoft.com/en-us/windows/console/definitions",
+    "creation_time": "https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-getprocesstimes",
+    "executable_path": "https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-queryfullprocessimagenamew",
+    "explicit_process_machine": "https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/ns-processthreadsapi-process_machine_information",
+    "os_signature": "https://learn.microsoft.com/en-us/dotnet/api/system.management.automation.signature.isosbinary",
+    "parent_identity": "https://learn.microsoft.com/en-us/windows/win32/api/tlhelp32/ns-tlhelp32-processentry32w",
+    "process_architecture": "https://learn.microsoft.com/en-us/windows/win32/api/wow64apiset/nf-wow64apiset-iswow64process2",
+    "process_exit": "https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-waitforsingleobject",
+    "process_inventory": "https://learn.microsoft.com/en-us/windows/win32/api/tlhelp32/nf-tlhelp32-createtoolhelp32snapshot",
+    "snapshot_time_bound": "https://learn.microsoft.com/en-us/windows/win32/api/sysinfoapi/nf-sysinfoapi-getsystemtimepreciseasfiletime",
+    "system_directory": "https://learn.microsoft.com/en-us/windows/win32/api/sysinfoapi/nf-sysinfoapi-getsystemdirectoryw"
+  }
+}

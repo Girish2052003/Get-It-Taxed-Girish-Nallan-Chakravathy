@@ -68,6 +68,8 @@ jobs:
         PYTHONPATH: engine
     - name: Install and exercise official native model runtime
       if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+      env:
+        GETITTAXED_TEST_GITHUB_TOKEN: ${{ github.token }}
       shell: pwsh
       run: |
         python scripts/verify_managed_runtime.py --data-dir artifacts/managed-runtime-check --evidence artifacts/managed-runtime-validation.json
@@ -187,6 +189,8 @@ jobs:
       run: python scripts/verify_native_credentials.py --report artifacts/native-credentials.json
     - name: Exercise official native local inference and model lifecycle
       if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+      env:
+        GETITTAXED_TEST_GITHUB_TOKEN: ${{ github.token }}
       run: python scripts/verify_managed_runtime_posix.py --data-dir artifacts/managed-runtime-check --evidence artifacts/managed-runtime-validation.json
     - name: Preserve native model evidence before packaging
       if: always()
@@ -373,6 +377,7 @@ jobs:
           artifacts/universal-build.json
   universal-install:
     name: Universal installer (${{ matrix.case }})
+    if: ${{ !cancelled() && needs['universal-build'].result == 'success' }}
     needs:
     - universal-build
     runs-on: ${{ matrix.runner }}
@@ -481,6 +486,7 @@ jobs:
         retention-days: 30
   universal-posix-install:
     name: Universal installer (${{ matrix.case }})
+    if: ${{ !cancelled() && needs['universal-posix-build'].result == 'success' }}
     needs:
     - universal-posix-build
     runs-on: ${{ matrix.runner }}

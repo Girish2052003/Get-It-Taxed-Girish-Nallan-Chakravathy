@@ -1,6 +1,6 @@
 # User-request implementation map — 0.3.0
 
-This map follows the requested order: governing instructions, the previous release gaps, dynamic configuration, persistent learning and the subsequent OS/hardware requirements. It does not redefine the original stories to make all statuses green. **Implemented** means there is a functional path and a targeted executable check; the supported boundary still applies. Version 0.3.0 remains an unpublished candidate and 0.2.0 remains the published release. The six-platform native and universal-installer gates are pending; exact successful workflow/release receipts are required for deployment claims.
+This map follows the requested order: governing instructions, the previous release gaps, dynamic configuration, persistent learning and the subsequent OS/hardware requirements. It does not redefine the original stories to make all statuses green. **Implemented** means there is a functional path and a targeted executable check; the supported boundary still applies. Version 0.3.0 uses six explicit native payloads. Exact successful workflow/release receipts are required for deployment claims; the build receipt identifies the tested source, and signed-update and public-delivery receipts establish distribution separately.
 
 ## Governing instructions
 
@@ -91,7 +91,7 @@ This map follows the requested order: governing instructions, the previous relea
 
 | Requested behavior | Implemented path | Acceptance boundary |
 |---|---|---|
-| One installer without requiring Anna to identify the processor | Universal Setup contains both portables and selects the native Windows architecture by default | Revised native x64/ARM64 and universal-installer gates are pending for this candidate. |
+| One installer without requiring Anna to identify the processor | Universal Setup contains both portables and selects the native Windows architecture by default | Native x64, ARM64 and explicit x64-on-ARM64 installed-selection cases are mandatory release gates. |
 | Native x64 and ARM64 application, private engine and dependencies | Architecture-specific build hosts, PE checks, runtime diagnostics, app-local CRT and installed WPF audit oracle | Binary labels and cross-compilation alone are not native execution evidence. Native ARM64 requires Windows 11 22H2+ and Windows .NET Framework 4.8.1. |
 | Optional compatible manual selection | Explicit x64-on-ARM64 choice with a mandatory emulated installed-audit and same-directory migration gate | No automatic emulation fallback; compatibility execution is never labelled native ARM64. |
 | Reinstall without mixed native libraries or lost audit data | Owned program-subtree replacement, obsolete-extension check, separate user-data sentinel and unowned-directory rejection | Architecture changes require the installer; ordinary updates/rollback retain the installed architecture. |
@@ -100,9 +100,9 @@ This map follows the requested order: governing instructions, the previous relea
 
 ## Native Linux/macOS and OS-selected installation
 
-| Requested behavior | Implemented candidate path | Acceptance boundary |
+| Requested behavior | Implemented path | Acceptance boundary |
 |---|---|---|
-| Choose the OS and let its installer identify the processor | Windows universal Setup; `GetItTaxed-0.3.0-Linux-Universal.deb` / `.tar.gz`; `GetItTaxed-0.3.0-macOS-Universal.pkg`, assembled from exact native portables | Revised automatic installed-selection gates remain pending. Linux/macOS have automatic native selection; no manual foreign-architecture option is advertised. |
+| Choose the OS and let its installer identify the processor | Windows universal Setup; `GetItTaxed-0.3.0-Linux-Universal.deb` / `.tar.gz`; `GetItTaxed-0.3.0-macOS-Universal.pkg`, assembled from exact native portables | Automatic installed-selection gates are required on each native target. Linux/macOS have automatic native selection; no manual foreign-architecture option is advertised. |
 | Native x64 and ARM64 desktop/engine | WPF on Windows, Avalonia on Linux/macOS, private matching Python/.NET runtimes and native dependencies | Six explicit RIDs only: `win-x64`, `win-arm64`, `linux-x64`, `linux-arm64`, `osx-x64`, `osx-arm64`. Actual process/host/payload checks must pass. |
 | Install and update without programming or manual runtime setup | Linux read-only system seed creates an ordinary user's writable application; Linux tar helper provides a per-user path. macOS package installs into `~/Applications`. | OS display, keyring and system libraries remain prerequisites. Linux system package installation may require administrator authorization. macOS minimum is 14; Linux GLIBC/library requirements are declared by the build. |
 | Private credentials on each OS | DPAPI, Keychain and persistent Secret Service, status and explicit native unlock | Actual native persistence/lock/unlock receipts are mandatory; a test-only in-memory backend is never a release fallback. |

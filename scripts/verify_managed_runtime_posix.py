@@ -49,6 +49,27 @@ def sha256(path):
         return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
+def runtime_failure_diagnostic(directory):
+    """Bounded log evidence for this isolated, keyless, synthetic CI gate only."""
+    directory = Path(directory).resolve()
+    path = directory / "runtime.log"
+    if not path.exists():
+        return {"present": False}
+    if path.is_symlink() or not path.is_file():
+        return {"present": True, "error": "The diagnostic log is not an ordinary owned file."}
+    try:
+        with path.open("rb") as handle:
+            size = handle.seek(0, os.SEEK_END)
+            handle.seek(max(0, size - 16384))
+            tail = handle.read(16384)
+        return {"present": True, "file_bytes": size, "tail_bytes": len(tail), "truncated": size > len(tail),
+                "tail_sha256": hashlib.sha256(tail).hexdigest(),
+                "tail": tail.decode("utf-8", errors="replace").replace(str(directory.parent), "<isolated-test-data>"),
+                "scope": "Official runtime log from a fresh synthetic test folder; no customer audit or credentials used."}
+    except OSError as exc:
+        return {"present": True, "error_type": type(exc).__name__}
+
+
 def _libproc():
     library = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
     library.proc_pidinfo.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int]
@@ -180,7 +201,7 @@ def _process_executable(pid, system):
     return Path(os.fsdecode(buffer.value)).resolve(strict=True)
 
 
-def verify(data_dir, evidence, timeout_seconds=1800, model_file=None):
+def verify(data_dir, evidence, timeout_seconds=1800, model_file=None, *, release_metadata_token=None):
     data_dir, evidence = Path(data_dir).resolve(), Path(evidence).resolve()
     if evidence.is_relative_to(data_dir) or data_dir.exists():
         raise ValueError("Choose a new isolated runtime directory and an evidence path outside it.")
@@ -228,7 +249,7 @@ def verify(data_dir, evidence, timeout_seconds=1800, model_file=None):
                 if manager.thread:
                     manager.thread.join(timeout=min(2, remaining()))
                 if state["state"] != "completed":
-                    receipt["failed_job"] = {key: state.get(key) for key in ("action", "state", "error", "error_type", "progress")}
+                    receipt["failed_job"] = {key: state.get(key) for key in ("action", "state", "error", "error_type", "progress", "started_at", "finished_at")}
                     raise RuntimeError("Managed " + action + " failed: " + state.get("error", state["state"]))
                 return state.get("result", {})
             threading.Event().wait(.2)
@@ -269,7 +290,8 @@ def verify(data_dir, evidence, timeout_seconds=1800, model_file=None):
         store = SettingsStore(data_dir)
         store.save({**DEFAULTS, "network_mode": "online", "allow_remote_ai": False,
                     "worker_selection": "manual", "max_workers": 1})
-        manager = LocalModelManager(data_dir, store.get, emit=emit, settings_saver=store.save)
+        manager = LocalModelManager(data_dir, store.get, emit=emit, settings_saver=store.save,
+                                    release_metadata_token=release_metadata_token)
         timer = threading.Timer(remaining(), manager.cancelled.set)
         timer.daemon = True
         timer.start()
@@ -304,7 +326,8 @@ def verify(data_dir, evidence, timeout_seconds=1800, model_file=None):
             raise AssertionError("Explicit stop did not terminate the owned server and close its port.")
         checked("Real native server version and empty inventory observed; explicit stop closed its port")
         manager.close()
-        manager = LocalModelManager(data_dir, store.get, emit=emit, settings_saver=store.save)
+        manager = LocalModelManager(data_dir, store.get, emit=emit, settings_saver=store.save,
+                                    release_metadata_token=release_metadata_token)
         if timer:
             timer.cancel()
         timer = threading.Timer(remaining(), manager.cancelled.set)
@@ -383,11 +406,16 @@ def verify(data_dir, evidence, timeout_seconds=1800, model_file=None):
         if timer:
             timer.cancel()
         if manager:
-            manager.close()
-            if manager.thread and manager.thread.is_alive():
-                manager.thread.join(timeout=45)
-            if manager.thread and manager.thread.is_alive():
-                receipt.update(passed=False, cleanup_error="Provisioning did not stop in time; runtime folder retained")
+            try:
+                manager.close()
+                if manager.thread and manager.thread.is_alive():
+                    manager.thread.join(timeout=45)
+                if manager.thread and manager.thread.is_alive():
+                    receipt.update(passed=False, cleanup_error="Provisioning did not stop in time; runtime folder retained")
+            except Exception as exc:
+                receipt.update(passed=False, cleanup_error=str(exc))
+            if not receipt["passed"]:
+                receipt["runtime_failure_diagnostics"] = runtime_failure_diagnostic(manager.directory)
         receipt["owned_servers_exited"] = all(process.poll() is not None for process in owned_processes)
         if not receipt["owned_servers_exited"]:
             receipt.update(passed=False, cleanup_error="An owned server remained alive; runtime folder retained")
@@ -418,7 +446,11 @@ def main():
     args = parser.parse_args()
     if not 120 <= args.timeout_seconds <= 3600:
         parser.error("The native runtime acceptance budget must be between 120 and 3600 seconds.")
-    receipt = verify(args.data_dir, args.evidence, args.timeout_seconds, args.model_file)
+    # Read-only workflow token, removed before any runtime child is launched.
+    # It never becomes an application setting or local-model credential.
+    metadata_token = os.environ.pop("GETITTAXED_TEST_GITHUB_TOKEN", None) or None
+    receipt = verify(args.data_dir, args.evidence, args.timeout_seconds, args.model_file,
+                     release_metadata_token=metadata_token)
     print(json.dumps(receipt), flush=True)
     return 0 if receipt["passed"] else 1
 

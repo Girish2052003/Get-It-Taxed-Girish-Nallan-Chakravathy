@@ -1,0 +1,209 @@
+# Installer-only diagnostics: exact retained artifacts, current verifiers, no publication.
+name: Diagnose exact universal native installers
+'on':
+  workflow_dispatch:
+    inputs:
+      source_run:
+        description: Exact existing build workflow run containing all three successful universal assemblies
+        required: true
+        type: string
+        default: '48227305655'
+      source_sha:
+        description: Exact source SHA for the existing installer artifacts
+        required: true
+        type: string
+        default: 9fc54b1bc19078b41ac5dda0be93ad12531bfc46
+  push:
+    branches:
+    - diagnostics/managed-model
+    paths:
+    - .github/workflows/universal-installer-diagnostics.yml
+    - scripts/verify_universal_diagnostic_source.py
+    - scripts/verify_universal_posix.py
+    - packaging/build-universal-posix.py
+    - packaging/posix/macos-native-selector.c
+    - scripts/verify_installer_architecture.py
+    - scripts/posix_portable.py
+    - scripts/posix_runtime.py
+    - engine/tests/test_universal_diagnostic_source.py
+    - scripts/download_diagnostic_artifact.py
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: universal-installer-diagnostics-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  SOURCE_RUN: ${{ inputs.source_run || '48227305655' }}
+  SOURCE_SHA: ${{ inputs.source_sha || '9fc54b1bc19078b41ac5dda0be93ad12531bfc46' }}
+jobs:
+  provenance:
+    name: Verify exact source run and successful assembly artifacts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Check source binding without reclassifying failed native gates
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GH_REPO: ${{ github.repository }}
+        DIAGNOSTIC_SHA: ${{ github.sha }}
+      run: |
+        python scripts/verify_universal_diagnostic_source.py --repository "$GH_REPO" --run-id "$SOURCE_RUN" --source-sha "$SOURCE_SHA" --diagnostic-sha "$DIAGNOSTIC_SHA" --output artifacts/universal-diagnostic-provenance.json
+      id: source
+    - uses: actions/upload-artifact@v4
+      with:
+        name: Universal-diagnostic-provenance
+        path: artifacts/universal-diagnostic-provenance.json
+        if-no-files-found: error
+    outputs:
+      windows: ${{ steps.source.outputs.windows }}
+      linux: ${{ steps.source.outputs.linux }}
+      osx: ${{ steps.source.outputs.osx }}
+  windows:
+    name: Actual universal installation (${{ matrix.case }})
+    if: ${{ !cancelled() && needs.provenance.result == 'success' }}
+    needs:
+    - provenance
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - case: x64-native
+          runner: windows-2022
+          python: x64
+          choice: auto
+          platform: win-x64
+        - case: arm64-native
+          runner: windows-11-arm
+          python: arm64
+          choice: auto
+          platform: win-arm64
+        - case: arm64-compatible-x64
+          runner: windows-11-arm
+          python: arm64
+          choice: x64
+          platform: win-x64
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: 3.12.10
+        architecture: ${{ matrix.python }}
+    - run: python -m pip install -r engine/requirements.txt
+    - name: Download the admitted artifact ID and fail on any ZIP digest mismatch
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GH_REPO: ${{ github.repository }}
+        GETITTAXED_ARTIFACT_PROOF: ${{ needs.provenance.outputs.windows }}
+      run: |
+        python scripts/download_diagnostic_artifact.py --repository "$GH_REPO" --destination tested
+    - name: Install, select architecture, migrate and audit
+      shell: pwsh
+      run: |-
+        $setup = (Get-ChildItem tested/GetItTaxed-*-Setup.exe).FullName
+        python scripts/verify_installer_architecture.py $setup installed-universal tested/universal-${{ matrix.case }}.json --architecture ${{ matrix.choice }} --expected-platform ${{ matrix.platform }}
+        if ($LASTEXITCODE -ne 0) { throw 'Universal installer acceptance failed.' }
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: Universal-installer-evidence-${{ matrix.case }}
+        path: |
+          tested/universal-${{ matrix.case }}.json
+          tested/universal-${{ matrix.case }}-logs/**
+          tested/universal-${{ matrix.case }}-desktop-demo/desktop-integration.json
+          tested/universal-${{ matrix.case }}-desktop-demo/desktop-health-failed.txt
+          tested/universal-${{ matrix.case }}-desktop-demo/**/run-manifest.json
+        if-no-files-found: warn
+  posix:
+    name: Actual universal installation (${{ matrix.case }})
+    if: ${{ !cancelled() && needs.provenance.result == 'success' }}
+    needs:
+    - provenance
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - case: linux-x64-deb
+          os: linux
+          platform: linux-x64
+          label: Linux
+          form: deb
+          runner: ubuntu-24.04
+        - case: linux-arm64-deb
+          os: linux
+          platform: linux-arm64
+          label: Linux
+          form: deb
+          runner: ubuntu-24.04-arm
+        - case: linux-x64-tar
+          os: linux
+          platform: linux-x64
+          label: Linux
+          form: tar.gz
+          runner: ubuntu-24.04
+        - case: linux-arm64-tar
+          os: linux
+          platform: linux-arm64
+          label: Linux
+          form: tar.gz
+          runner: ubuntu-24.04-arm
+        - case: osx-x64-pkg
+          os: osx
+          platform: osx-x64
+          label: macOS
+          form: pkg
+          runner: macos-15-intel
+        - case: osx-arm64-pkg
+          os: osx
+          platform: osx-arm64
+          label: macOS
+          form: pkg
+          runner: macos-15
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Install native Linux desktop services
+      if: runner.os == 'Linux'
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y xvfb xauth libx11-6 libice6 libsm6 libfontconfig1 libglib2.0-0 libgl1 libicu74 libssl3 zlib1g gnome-keyring dbus-x11 binutils
+    - run: python -m pip install -r engine/requirements.txt
+    - name: Download the admitted artifact ID and fail on any ZIP digest mismatch
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GH_REPO: ${{ github.repository }}
+        GETITTAXED_ARTIFACT_PROOF: ${{ needs.provenance.outputs[matrix.os] }}
+      run: |
+        python scripts/download_diagnostic_artifact.py --repository "$GH_REPO" --destination tested
+    - name: Install automatic native choice and verify actual desktop reports
+      shell: bash
+      run: |
+        version=$(PYTHONPATH=engine python -c 'from getittaxed import __version__; print(__version__)')
+        command=(python scripts/verify_universal_posix.py --platform '${{ matrix.platform }}' --installer "tested/GetItTaxed-$version-${{ matrix.label }}-Universal.${{ matrix.form }}" --build-receipt 'tested/universal-posix-build-${{ matrix.os }}.json' --report 'artifacts/universal-${{ matrix.case }}.json' --demo-output 'artifacts/universal-${{ matrix.case }}-demo')
+        if [ "$RUNNER_OS" = Linux ]; then
+          xvfb-run -a -s '-screen 0 1600x1000x24' "${command[@]}"
+        else
+          "${command[@]}"
+        fi
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: Universal-POSIX-installer-evidence-${{ matrix.case }}
+        path: |
+          artifacts/universal-${{ matrix.case }}.json
+          artifacts/universal-${{ matrix.case }}-demo/desktop-integration.json
+          artifacts/universal-${{ matrix.case }}-demo/desktop-health-failed.txt
+          artifacts/universal-${{ matrix.case }}-demo/**/run-manifest.json
+        if-no-files-found: warn

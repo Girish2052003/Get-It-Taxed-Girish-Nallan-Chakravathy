@@ -24,7 +24,7 @@ from getittaxed.architecture import architecture_info
 from getittaxed.config import DEFAULTS, SettingsStore
 from getittaxed.local_models import LocalModelManager
 from getittaxed.providers import ProviderGateway
-from scripts.verify_managed_runtime_posix import TEST_MODEL, sha256
+from scripts.verify_managed_runtime_posix import TEST_MODEL, runtime_failure_diagnostic, sha256
 from scripts.windows_process_probe import (ObservedProcess, SOURCES, observe_descendant_processes,
                                            system_directory, verify_console_host)
 
@@ -35,7 +35,7 @@ def measured_process(pid, expected_executable, host=None):
         return process.measure(expected_executable, architecture_info() if host is None else host)
 
 
-def verify(data_dir, evidence, timeout_seconds=1800, model_file=None):
+def verify(data_dir, evidence, timeout_seconds=1800, model_file=None, *, release_metadata_token=None):
     data_dir, evidence = Path(data_dir).resolve(), Path(evidence).resolve()
     if evidence.is_relative_to(data_dir) or data_dir.exists():
         raise ValueError("Choose a new isolated runtime directory and an evidence path outside it.")
@@ -78,7 +78,8 @@ def verify(data_dir, evidence, timeout_seconds=1800, model_file=None):
         nonlocal manager, timer
         if timer:
             timer.cancel()
-        manager = LocalModelManager(data_dir, store.get, emit=emit, settings_saver=store.save)
+        manager = LocalModelManager(data_dir, store.get, emit=emit, settings_saver=store.save,
+                                    release_metadata_token=release_metadata_token)
         timer = threading.Timer(remaining(), manager.cancelled.set)
         timer.daemon = True
         timer.start()
@@ -92,7 +93,7 @@ def verify(data_dir, evidence, timeout_seconds=1800, model_file=None):
                 if manager.thread:
                     manager.thread.join(timeout=min(2, remaining()))
                 if state["state"] != "completed":
-                    receipt["failed_job"] = {key: state.get(key) for key in ("action", "state", "error", "error_type", "progress")}
+                    receipt["failed_job"] = {key: state.get(key) for key in ("action", "state", "error", "error_type", "progress", "started_at", "finished_at")}
                     raise RuntimeError("Managed " + action + " failed: " + state.get("error", state["state"]))
                 return state.get("result", {})
             threading.Event().wait(.2)
@@ -357,6 +358,8 @@ def verify(data_dir, evidence, timeout_seconds=1800, model_file=None):
             # terminated; only authenticated owned helpers/runners may be.
             for process in [*server_handles, *child_handles]:
                 process.close()
+        if manager and not receipt["passed"]:
+            receipt["runtime_failure_diagnostics"] = runtime_failure_diagnostic(manager.directory)
         if owned_directory and not receipt.get("cleanup_error"):
             try:
                 shutil.rmtree(data_dir)
@@ -384,7 +387,11 @@ def main():
     args = parser.parse_args()
     if not 120 <= args.timeout_seconds <= 3600:
         parser.error("The native runtime acceptance budget must be between 120 and 3600 seconds.")
-    receipt = verify(args.data_dir, args.evidence, args.timeout_seconds, args.model_file)
+    # Read-only workflow token, removed before any runtime or verifier child.
+    # Ordinary application startup never reads this test-harness variable.
+    metadata_token = os.environ.pop("GETITTAXED_TEST_GITHUB_TOKEN", None) or None
+    receipt = verify(args.data_dir, args.evidence, args.timeout_seconds, args.model_file,
+                     release_metadata_token=metadata_token)
     print(json.dumps(receipt), flush=True)
     return 0 if receipt["passed"] else 1
 

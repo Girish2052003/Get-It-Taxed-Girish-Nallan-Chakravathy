@@ -1,6 +1,6 @@
 # Get It Taxed: first installation and first audit
 
-**0.3.0 candidate guide.** Version 0.2.0 is still the published release. The package names and controls below describe the new implementation; use them after the corresponding native installation and publication receipts pass. Current release evidence is recorded in [RELEASE-VALIDATION.md](RELEASE-VALIDATION.md).
+**Get It Taxed 0.3.0 setup guide.** Use the installer attached to the published release for your operating system. Its build receipt and hashes identify the tested package. Implementation scope and acceptance evidence are recorded in [RELEASE-VALIDATION.md](RELEASE-VALIDATION.md).
 
 ## Install once
 
@@ -18,11 +18,11 @@ Choose a dedicated program folder, separate from audit data. Reinstalling into a
 
 Use the system package installer to open `GetItTaxed-0.3.0-Linux-Universal.deb`. It contains both native seeds and automatically chooses the one matching the computer; you do not need to choose x64 or ARM64. The `.deb` installs read-only system seeds and a desktop entry. Its first ordinary-user launch verifies and copies the selected application to `~/.local/opt/get-it-taxed`, where in-app updates can operate without changing system files. Run the application as your desktop user. The system package operation may require administrator authorization; the application does not run as root.
 
-The package declares the required GLIBC and desktop libraries. Native CI targets Ubuntu 24.04 on both processors; other distributions require compatible system libraries and a desktop session. The `GetItTaxed-0.3.0-Linux-Universal.tar.gz` alternative supplies the native-selection install helper and the same bundled runtimes; the desktop/file manager's handling of shell installers is distribution-specific. Neither path requires a separate Python or .NET development installation. An existing recognized per-user installation is retained when the system seed is launched again. These candidate universal installers still require successful installed-selection receipts on both native architectures.
+The package declares the required GLIBC and desktop libraries. Native CI targets Ubuntu 24.04 on both processors; other distributions require compatible system libraries and a desktop session. The `GetItTaxed-0.3.0-Linux-Universal.tar.gz` alternative supplies the native-selection install helper and the same bundled runtimes; the desktop/file manager's handling of shell installers is distribution-specific. Neither path requires a separate Python or .NET development installation. An existing recognized per-user installation is retained when the system seed is launched again.
 
 ### macOS
 
-Open `GetItTaxed-0.3.0-macOS-Universal.pkg` on either Apple silicon or an Intel Mac. The guided package identifies the native processor, chooses the matching payload, requires macOS 14 or newer and installs for the current user at `~/Applications/Get It Taxed.app`. Unknown or contradictory identity is rejected instead of selecting a guessed payload. Per-architecture packages remain available for validation; the universal installer still requires successful native installed-selection receipts on both Mac architectures. A processor-name label or translated process does not satisfy that gate.
+Open `GetItTaxed-0.3.0-macOS-Universal.pkg` on either Apple silicon or an Intel Mac. The guided package identifies the native processor, chooses the matching payload, requires macOS 14 or newer and installs for the current user at `~/Applications/Get It Taxed.app`. Unknown or contradictory identity is rejected instead of selecting a guessed payload. Per-architecture packages remain available for validation. The native installation checks verify actual installed processes and reports on both Mac architectures.
 
 ### Package trust and private data
 

@@ -2,15 +2,20 @@
 from __future__ import annotations
 
 import copy
+import hashlib
+import io
 import json
+import os
 from pathlib import Path
+import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from unittest.mock import patch
 
 import httpx
 
-from getittaxed.config import DEFAULTS
+from getittaxed.config import DEFAULTS, ConfigurationError
 from getittaxed.local_models import LocalModelError, LocalModelManager, ProvisioningCancelled, _catalog_retry_delay
 
 
@@ -182,6 +187,73 @@ class RuntimeCatalogTests(unittest.TestCase):
                 self.manager._official_runtime({})
             download.assert_not_called()
         self.assertEqual(len(self.requests), 2)
+
+    def authenticated_manager(self):
+        manager = LocalModelManager(self.manager.directory.parent / "authenticated", lambda: self.settings,
+                                    release_metadata_token="synthetic-ci-token-never-persist")
+        manager.state["job"] = {"state": "running", "progress": {}}
+        self.addCleanup(manager.close)
+        return manager
+
+    def test_explicit_metadata_token_never_reaches_archives_redirects_or_local_server(self):
+        payload = b"synthetic publisher-bound archive bytes"
+        self.responses([httpx.Response(200, json=self.release),
+                        httpx.Response(302, headers={"Location": "https://release-assets.githubusercontent.com/fixture"}),
+                        httpx.Response(200, content=payload), httpx.Response(200, json={"version": "fixture"})])
+        manager = self.authenticated_manager()
+        _, receipt = manager._official_catalog()
+        archive = manager.directory / "download.bin"
+        manager._download("https://github.com/ollama/ollama/releases/download/v9/fixture", archive,
+                          hashlib.sha256(payload).hexdigest())
+        manager._http("GET", "/api/version")
+        self.assertEqual(self.requests[0].headers["Authorization"], "Bearer synthetic-ci-token-never-persist")
+        self.assertEqual(str(self.requests[0].url), "https://api.github.com/repos/ollama/ollama/releases/latest")
+        self.assertTrue(all("authorization" not in request.headers for request in self.requests[1:]))
+        self.assertEqual(archive.read_bytes(), payload)
+        self.assertEqual(receipt["authentication"], "explicit scoped metadata token")
+        self.assertNotIn("synthetic-ci-token", json.dumps(manager.state))
+        self.assertNotIn("synthetic-ci-token", manager.path.read_text(encoding="utf-8"))
+
+    def test_authenticated_metadata_redirect_is_not_followed_and_other_url_cannot_receive_token(self):
+        manager = self.authenticated_manager()
+        self.responses([httpx.Response(302, headers={"Location": "https://untrusted.invalid/collect"})])
+        with self.assertRaisesRegex(LocalModelError, "HTTP 302"):
+            manager._official_catalog()
+        self.assertEqual(len(self.requests), 1)
+        self.assertFalse(self.client_settings[0]["follow_redirects"])
+        for url in ("http://api.github.com/repos/ollama/ollama/releases/latest",
+                    "https://api.github.com/repos/other/project/releases/latest",
+                    "https://api.github.com.evil.invalid/repos/ollama/ollama/releases/latest"):
+            with self.subTest(url=url), patch("getittaxed.local_models._OFFICIAL_RELEASE_URL", url):
+                with self.assertRaisesRegex((LocalModelError, ConfigurationError),
+                                            "HTTPS" if url.startswith("http:") else "different origin or request path"):
+                    manager._official_catalog()
+        self.assertEqual(len(self.requests), 1)
+
+    def test_application_does_not_read_ci_token_environment_or_accept_header_injection(self):
+        self.responses([httpx.Response(200, json=self.release)])
+        with patch.dict(os.environ, {"GETITTAXED_TEST_GITHUB_TOKEN": "synthetic-ci-token"}):
+            manager = LocalModelManager(self.manager.directory.parent / "ordinary", lambda: self.settings)
+            self.addCleanup(manager.close)
+            manager._official_catalog()
+        self.assertNotIn("authorization", self.requests[0].headers)
+        for token in ("with space", "line\r\nbreak", "", 42):
+            with self.subTest(type=type(token).__name__), self.assertRaisesRegex(LocalModelError, "single-line token"):
+                LocalModelManager(self.manager.directory.parent / "invalid", lambda: self.settings, release_metadata_token=token)
+
+    def test_both_native_gate_entrypoints_consume_ci_token_before_any_child_or_setting_write(self):
+        from scripts import verify_managed_runtime, verify_managed_runtime_posix
+        for module in (verify_managed_runtime, verify_managed_runtime_posix):
+            def observed_verify(*_, **kwargs):
+                self.assertNotIn("GETITTAXED_TEST_GITHUB_TOKEN", os.environ)
+                self.assertEqual(kwargs, {"release_metadata_token": "synthetic-ci-token"})
+                return {"passed": True, "boundary_fixture": True}
+            with self.subTest(module=module.__name__), patch.dict(os.environ, {"GETITTAXED_TEST_GITHUB_TOKEN": "synthetic-ci-token"}), \
+                    patch.object(module, "verify", side_effect=observed_verify), \
+                    patch.object(sys, "argv", ["gate", "--data-dir", "unused-data", "--evidence", "unused-receipt"]), \
+                    redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(module.main(), 0)
+                self.assertNotIn("synthetic-ci-token", output.getvalue())
 
 
 if __name__ == "__main__":

@@ -314,7 +314,14 @@ class LocalModelManager:
     Reopening marks an interrupted job as interrupted; it never invents success.
     A process is stopped only when its Popen handle belongs to this manager.
     """
-    def __init__(self, data_dir, settings_getter, emit=None, settings_saver=None):
+    def __init__(self, data_dir, settings_getter, emit=None, settings_saver=None, *, release_metadata_token=None):
+        # Optional ephemeral credential for CI's shared-IP public API quota.
+        # Never read from app settings/environment or attach it to any archive,
+        # model, loopback request, redirect, registry or progress receipt.
+        if release_metadata_token is not None and (not isinstance(release_metadata_token, str)
+                or not re.fullmatch(r"[!-~]{1,4096}", release_metadata_token)):
+            raise LocalModelError("Release metadata authentication requires a valid single-line token.")
+        self._release_metadata_token = release_metadata_token
         self.directory = Path(data_dir).resolve() / "local-models"
         self.directory.mkdir(parents=True, exist_ok=True)
         self.path = self.directory / "registry.json"
@@ -643,10 +650,14 @@ class LocalModelManager:
             self._progress("Checking official runtime release metadata", release_lookup_attempts=copy.deepcopy(attempts))
             timeout = min(30, remaining)
             delay = None
+            headers = {"Accept": "application/vnd.github+json", "User-Agent": "GetItTaxed-local-models"}
+            if self._release_metadata_token:
+                if _OFFICIAL_RELEASE_URL != "https://api.github.com/repos/ollama/ollama/releases/latest":
+                    raise LocalModelError("Release metadata authentication refuses a different origin or request path.")
+                headers["Authorization"] = "Bearer " + self._release_metadata_token
             try:
                 with httpx.Client(timeout=httpx.Timeout(timeout, connect=min(10, timeout)), trust_env=False, follow_redirects=False) as client:
-                    with client.stream("GET", _OFFICIAL_RELEASE_URL,
-                            headers={"Accept": "application/vnd.github+json", "User-Agent": "GetItTaxed-local-models"}) as response:
+                    with client.stream("GET", _OFFICIAL_RELEASE_URL, headers=headers) as response:
                         record["http_status"] = response.status_code
                         self._progress("Official runtime release response received", release_lookup_attempts=copy.deepcopy(attempts))
                         length = response.headers.get("content-length")
@@ -682,6 +693,7 @@ class LocalModelManager:
                             record["outcome"] = "accepted"
                             self._progress("Official runtime release metadata checked", release_lookup_attempts=copy.deepcopy(attempts))
                             return release, {"url": _OFFICIAL_RELEASE_URL, "attempts": attempts,
+                                             "authentication": "explicit scoped metadata token" if self._release_metadata_token else "anonymous",
                                              "fetched_at": _now(), "elapsed_seconds": round(time.monotonic() - started, 3)}
                         record["outcome"] = "http_error"
                         delay = _catalog_retry_delay(response.status_code, response.headers, body, attempt)
@@ -708,8 +720,14 @@ class LocalModelManager:
         raise LocalModelError("The official runtime release lookup exhausted its request budget.")
 
     def _start(self, params):
-        proposed_deadline = time.monotonic() + min(30, max(.1, float(params.get("deadline_seconds", 30))))
+        started = time.monotonic()
+        proposed_deadline = started + min(30, max(.1, float(params.get("deadline_seconds", 30))))
         self._startup_deadline = min(self._startup_deadline, proposed_deadline) if self._startup_deadline is not None else proposed_deadline
+        measurements = {"startup_budget_seconds": round(self._startup_deadline - started, 3)}
+        def progress(phase, message, **details):
+            measurements.update(details)
+            self._progress(message, startup_phase=phase,
+                           startup_elapsed_seconds=round(time.monotonic() - started, 3), **measurements)
         if params.get("endpoint"):
             self.configure_endpoint(params["endpoint"])
         with self.lock:
@@ -721,7 +739,7 @@ class LocalModelManager:
         directory = Path(runtime["directory"]).resolve()
         if not directory.is_relative_to((self.directory / "runtimes").resolve()):
             raise LocalModelError("The runtime registry points outside managed storage.")
-        self._progress("Checking installed runtime integrity")
+        progress("integrity", "Checking installed runtime integrity", runtime_files_expected=len(runtime["files"]))
         for item in runtime["files"]:
             path = directory.joinpath(*_safe_zip_path(item["path"]).parts)
             if path.is_symlink() or not path.resolve().is_relative_to(directory) or not path.is_file() or self._hash_file(path) != item["sha256"]:
@@ -729,6 +747,8 @@ class LocalModelManager:
         executable = _safe_zip_path(runtime["executable"])
         if executable.as_posix() not in {item["path"] for item in runtime["files"]}:
             raise LocalModelError("The runtime executable is absent from its integrity receipt.")
+        progress("native_validation", "Checking installed native runtime compatibility",
+                 integrity_completed_seconds=round(time.monotonic() - started, 3), runtime_files_verified=len(runtime["files"]))
         host = architecture_info()
         architecture = _validate_native_runtime(directory, executable.as_posix(), runtime["files"], host, runtime.get("archive_sha256"))
         with self.lock:
@@ -750,34 +770,63 @@ class LocalModelManager:
         model_dir.mkdir(exist_ok=True)
         environment.update(OLLAMA_HOST=parsed.netloc, OLLAMA_MODELS=str(model_dir), OLLAMA_NO_CLOUD="1",
                            OLLAMA_ORIGINS="", OLLAMA_DEBUG="0")
-        self.runtime_log = (self.directory / "runtime.log").open("wb")
         command = [str(directory / runtime["executable"]), "serve"]
         if host.get("system") == "Darwin":
             # A universal executable launched by a translated parent can inherit
             # its architecture preference. Request the measured native slice.
             command = ["/usr/bin/arch", "-arm64" if host["native_arch"] == "arm64" else "-x86_64", *command]
+        progress("launching", "Launching the authenticated local inference runtime",
+                 native_validation_completed_seconds=round(time.monotonic() - started, 3))
         try:
+            self.runtime_log = (self.directory / "runtime.log").open("wb")
             self.process = subprocess.Popen(command, cwd=directory,
                 env=environment, stdin=subprocess.DEVNULL, stdout=self.runtime_log, stderr=subprocess.STDOUT,
                 creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0, start_new_session=os.name != "nt")
         except OSError as exc:
-            self.runtime_log.close()
+            if self.runtime_log:
+                self.runtime_log.close()
             self.runtime_log = None
             raise LocalModelError("The imported runtime could not start on this computer.") from exc
         deadline = self._startup_deadline
+        attempts, last_notice = 0, 0.0
         try:
+            progress("readiness", "Waiting for the local runtime health response",
+                     process_launched_seconds=round(time.monotonic() - started, 3), readiness_attempts=attempts,
+                     process_exit_code=self.process.poll())
             while time.monotonic() < deadline:
                 self._check_cancel()
                 if self.process.poll() is not None:
                     raise LocalModelError("The inference runtime exited before becoming ready. Check runtime compatibility and available memory.")
                 try:
+                    attempts += 1
                     self._http("GET", "/api/version", timeout=1)
-                    self._progress("Local inference runtime ready")
-                    return {"endpoint": self.state["endpoint"], "managed_running": True}
-                except LocalModelError:
+                except LocalModelError as exc:
+                    # Preserve bounded classifications, never response bodies,
+                    # prompts, endpoints with credentials or exception payloads.
+                    readiness_error = {"error_type": type(exc).__name__}
+                    if exc.__cause__ is not None:
+                        readiness_error["cause_type"] = type(exc.__cause__).__name__
+                    status = re.fullmatch(r"Local model server returned HTTP (\d{3})\.", str(exc))
+                    if status:
+                        readiness_error["http_status"] = int(status.group(1))
+                    measurements.update(last_readiness_error=readiness_error, readiness_attempts=attempts)
+                    if attempts == 1 or time.monotonic() - last_notice >= 1:
+                        progress("readiness", "Waiting for the local runtime health response", process_exit_code=self.process.poll())
+                        last_notice = time.monotonic()
                     self.cancelled.wait(.1)
+                else:
+                    progress("ready", "Local inference runtime ready", readiness_attempts=attempts,
+                             process_exit_code=self.process.poll(), startup_outcome="ready")
+                    return {"endpoint": self.state["endpoint"], "managed_running": True}
             raise LocalModelError("The inference runtime did not become ready within 30 seconds.")
-        except Exception:
+        except Exception as exc:
+            try:
+                progress("readiness", "Local inference runtime startup did not complete", readiness_attempts=attempts,
+                         process_exit_code=self.process.poll(), startup_outcome="failed", startup_error_type=type(exc).__name__)
+            except Exception:
+                # A diagnostic write/emit failure must not mask the original
+                # startup error or prevent termination of our actual child.
+                pass
             self.stop()
             raise
 

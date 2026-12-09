@@ -128,6 +128,45 @@ def verify(root, evidence):
     atomic_json(sentinel, {"audit_history": "synthetic same-release recovery gate", "memory": "remains in user data", "attempts": 4})
     sentinel_digest = sha256_file(sentinel)
 
+    def memory_script(code, *arguments):
+        environment = os.environ.copy()
+        for key in ("PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP"):
+            environment.pop(key, None)
+        result = subprocess.run(
+            [str(app / "engine/runtime/bin/python3.12"), "-I", "-B", "-X", "utf8", "-c", code,
+             str(test_data), str(app / "engine"), *map(str, arguments)],
+            check=True, capture_output=True, text=True, timeout=30, env=environment)
+        return json.loads(result.stdout)
+
+    memory_prelude = '''import json,sys
+from pathlib import Path
+import getittaxed
+from getittaxed.audit_memory import MemoryStore
+assert Path(getittaxed.__file__).resolve().is_relative_to(Path(sys.argv[2]).resolve()), 'Memory check must use the installed engine'
+memory=MemoryStore(sys.argv[1])
+'''
+    memory_read = '''status=memory.status()
+print(json.dumps({'entry':memory.get(ident),'preferences':{key:status[key] for key in ('schema','enabled','auto_learn')}}))
+'''
+    expected_memory = memory_script(memory_prelude + '''memory.configure(enabled=True,auto_learn=False)
+created=memory.dispatch('memory.add_mapping',{'company':'Synthetic Native Recovery Company','mapping_kind':'field','logical':'Quantity','physical':'Units'})
+ident=created['id']
+''' + memory_read)
+    assert expected_memory["entry"]["trust"] == "user_approved"
+    assert expected_memory["entry"]["payload"]["labels"] == [
+        {"mapping_kind": "field", "logical": "Quantity", "physical": "Units", "schema_headers": []}]
+
+    def memory_fingerprint():
+        directory = test_data / "memory"
+        return {path.relative_to(directory).as_posix(): sha256_file(path)
+                for path in sorted(directory.rglob("*")) if path.is_file()}
+
+    memory_commitment = memory_fingerprint()
+    assert "memory.sqlite3" in memory_commitment
+    memory_validation = {"installed_private_interpreter_used": True, "approved_entry_reopened": True,
+                         "preferences": expected_memory["preferences"], "files_sha256": memory_commitment,
+                         "successful_post_transaction_reads": 0}
+
     def run(*arguments, success=True):
         environment = os.environ.copy()
         environment.pop("PYTHONPATH", None)
@@ -161,10 +200,17 @@ def verify(root, evidence):
         assert sha256_file(sentinel) == sentinel_digest
         assert not (root / "update-transaction.json").exists()
         run("--smoke-test")
+        assert memory_fingerprint() == memory_commitment, "Native recovery changed the actual audit knowledge database"
+        observed_memory = memory_script(memory_prelude + "ident=sys.argv[3]\n" + memory_read,
+                                        expected_memory["entry"]["id"])
+        assert observed_memory == expected_memory, "Native recovery changed approved knowledge, lineage or learning preferences"
+        assert memory_fingerprint() == memory_commitment, "Reopening approved knowledge changed retained memory bytes"
+        memory_validation["successful_post_transaction_reads"] += 1
 
     receipt = {"passed": False, "platform": target, "runtime_architecture": measured,
                "version": __version__, "same_version_activation_test": True, "published_version_upgrade_tested": False,
                "ephemeral_signing_key_used_only_in_isolated_test_installation": True, "checks": checks,
+               "audit_memory_preservation": memory_validation,
                "launcher_sha256": sha256_file(launcher), "bootstrap_sha256": sha256_file(root / "bootstrap/launcher.py")}
     try:
         pin.write_text(public, encoding="ascii")
@@ -241,6 +287,7 @@ def verify(root, evidence):
         run("--activate", "--no-launch", success=False)
         unchanged()
         checks.append("Stable bootstrap independently rejected a signed foreign-architecture receipt with a matching journal digest")
+        checks.append("The installed native engine reopened identical approved audit knowledge, lineage and learning preferences after every exercised activation, rollback and recovery; database bytes remained unchanged")
         receipt["passed"] = True
     except Exception as exc:
         receipt["error"] = type(exc).__name__ + ": " + str(exc)

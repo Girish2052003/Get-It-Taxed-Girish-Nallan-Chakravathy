@@ -1,0 +1,66 @@
+name: Diagnose native Linux and macOS model lifecycle
+on:
+  workflow_dispatch:
+  push:
+    branches: [diagnostics/managed-model]
+    paths:
+      - '.github/workflows/native-model-posix-diagnostics.yml'
+      - 'scripts/verify_managed_runtime_posix.py'
+      - 'engine/getittaxed/local_models.py'
+      - 'engine/getittaxed/runtime_archives.py'
+      - 'engine/getittaxed/architecture.py'
+      - 'engine/requirements.txt'
+      - 'engine/tests/test_local_models.py'
+      - 'engine/tests/test_runtime_catalog.py'
+      - 'engine/tests/test_managed_runtime_posix_gate.py'
+permissions:
+  contents: read
+concurrency:
+  group: native-model-posix-diagnostics-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  model:
+    name: Actual native model (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x64
+            runner: ubuntu-24.04
+            architecture: x64
+          - platform: linux-arm64
+            runner: ubuntu-24.04-arm
+            architecture: arm64
+          - platform: osx-x64
+            runner: macos-15-intel
+            architecture: x64
+          - platform: osx-arm64
+            runner: macos-15
+            architecture: arm64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: ${{ matrix.architecture }}
+      - name: Install exact engine dependencies
+        id: dependencies
+        run: python -m pip install -r engine/requirements.txt
+      - name: Check metadata scope, startup cleanup and actual native process observations
+        run: python -m unittest engine.tests.test_runtime_catalog engine.tests.test_local_models engine.tests.test_managed_runtime_posix_gate -v
+        env:
+          PYTHONPATH: engine
+      - name: Exercise official native model and retain startup diagnostics
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        env:
+          GETITTAXED_TEST_GITHUB_TOKEN: ${{ github.token }}
+        run: python scripts/verify_managed_runtime_posix.py --data-dir artifacts/managed-runtime-check --evidence artifacts/managed-runtime-validation.json --timeout-seconds 1200
+      - name: Preserve the actual outcome
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Native-model-diagnostic-${{ matrix.platform }}
+          path: artifacts/managed-runtime-validation.json
+          if-no-files-found: warn

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ctypes
+import hashlib
 import os
 from pathlib import Path
 import subprocess
@@ -13,10 +14,25 @@ from unittest.mock import patch
 
 from engine.tests.update_fixtures import macho_header
 from getittaxed.architecture import architecture_info
-from scripts.verify_managed_runtime_posix import child_processes, measured_process, verify
+from scripts.verify_managed_runtime_posix import child_processes, measured_process, runtime_failure_diagnostic, verify
 
 
 class ManagedPosixGateTests(unittest.TestCase):
+    def test_isolated_runtime_failure_log_is_bounded_and_path_redacted_before_cleanup(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            directory = root / "local-models"
+            directory.mkdir()
+            self.assertEqual(runtime_failure_diagnostic(directory), {"present": False})
+            payload = b"synthetic runtime log\n" * 2000 + str(root).encode() + b"/local-models/runtime\n"
+            (directory / "runtime.log").write_bytes(payload)
+            observed = runtime_failure_diagnostic(directory)
+            self.assertTrue(observed["truncated"])
+            self.assertEqual(observed["tail_bytes"], 16384)
+            self.assertEqual(observed["tail_sha256"], hashlib.sha256(payload[-16384:]).hexdigest())
+            self.assertNotIn(str(root), observed["tail"])
+            self.assertIn("<isolated-test-data>", observed["tail"])
+
     def test_apple_child_inventory_uses_pid_count_not_byte_count(self):
         def list_children(pid, buffer, length):
             self.assertEqual((pid, length), (17, 1024 * ctypes.sizeof(ctypes.c_int)))

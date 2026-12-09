@@ -459,6 +459,8 @@ class RuntimeFixture {
             port = available.getsockname()[1]
         os.environ["PRIVATE_API_KEY"] = "test-key-never-forward"
         self.addCleanup(os.environ.pop, "PRIVATE_API_KEY", None)
+        startup_events = []
+        self.manager.emit = startup_events.append
         # Observe the existing production 30-second startup deadline to its
         # terminal state; a shorter fixture deadline hides the real OS error.
         started = self.run_job("start", {"endpoint": f"http://127.0.0.1:{port}"}, wait_seconds=35)
@@ -468,6 +470,12 @@ class RuntimeFixture {
         runtime_log = self.manager.directory / "runtime.log"
         diagnostic = runtime_log.read_text(errors="replace")[-4000:] if runtime_log.is_file() else "No fixture runtime log"
         self.assertEqual(started["state"], "completed", {"job": started, "fixture_runtime_log": diagnostic})
+        phases = [event["data"]["progress"].get("startup_phase") for event in startup_events]
+        self.assertEqual(phases[0:3], ["integrity", "native_validation", "launching"])
+        self.assertIn("readiness", phases)
+        self.assertEqual(phases[-1], "ready")
+        self.assertEqual(started["progress"]["runtime_files_verified"], len(self.manager.state["runtime"]["files"]))
+        self.assertNotIn("test-key-never-forward", json.dumps(startup_events))
         state = self.manager.status()
         self.assertTrue(state["managed_running"])
         self.assertTrue(state["reachable"])
@@ -482,6 +490,28 @@ class RuntimeFixture {
         self.assertTrue(self.manager.status()["managed_running"])
         self.manager.stop()
         self.assertFalse(self.manager.status()["reachable"])
+        stopped_children, original_stop = [], self.manager.stop
+        def capture_stop():
+            if self.manager.process:
+                stopped_children.append(self.manager.process)
+            return original_stop()
+        for failing_phase in ("launching", "readiness"):
+            def fail_startup_emit(event):
+                if event["data"]["progress"].get("startup_phase") == failing_phase:
+                    raise RuntimeError("synthetic event delivery failure")
+            self.manager.emit = fail_startup_emit
+            with patch.object(self.manager, "stop", side_effect=capture_stop):
+                failed = self.run_job("start", {}, wait_seconds=35)
+            self.assertEqual(failed["state"], "failed")
+            self.assertEqual(failed["error_type"], "RuntimeError")
+            self.assertNotIn("synthetic event delivery failure", failed["error"])
+            self.assertEqual(len(stopped_children), 0 if failing_phase == "launching" else 1)
+            if stopped_children:
+                self.assertIsNotNone(stopped_children[0].poll())
+            self.assertIsNone(self.manager.process)
+            self.assertIsNone(self.manager.runtime_log)
+            self.assertFalse(self.manager.status()["reachable"])
+        self.manager.emit = startup_events.append
         self.assertTrue(self.manager.ensure_for_settings(selected["settings"])["ready"])
         self.manager.close()
         self.assertIsNone(self.manager.process)
@@ -494,6 +524,26 @@ class RuntimeFixture {
         result = self.run_job("start", {})
         self.assertEqual(result["state"], "failed")
         self.assertIn("integrity", result["error"].lower())
+        self.assertIsNone(self.manager.process)
+
+    def test_failed_runtime_start_records_completed_integrity_and_actual_exit_classification(self):
+        # Native headers/import remain real. Only immediate child exit is a
+        # subprocess boundary fixture; this is not live runtime acceptance.
+        self.assertEqual(self.run_job("runtime.import", {"path": str(self.archive())})["state"], "completed")
+        exited = SimpleNamespace(poll=lambda: 17)
+        with socket.socket() as available:
+            available.bind(("127.0.0.1", 0))
+            port = available.getsockname()[1]
+        with patch("getittaxed.local_models.subprocess.Popen", return_value=exited):
+            failed = self.run_job("start", {"endpoint": f"http://127.0.0.1:{port}"})
+        self.assertEqual(failed["state"], "failed")
+        progress = failed["progress"]
+        self.assertEqual(progress["startup_phase"], "readiness")
+        self.assertEqual(progress["startup_outcome"], "failed")
+        self.assertEqual(progress["process_exit_code"], 17)
+        self.assertEqual(progress["readiness_attempts"], 0)
+        self.assertGreaterEqual(progress["native_validation_completed_seconds"], progress["integrity_completed_seconds"])
+        self.assertLessEqual(progress["startup_budget_seconds"], 30)
         self.assertIsNone(self.manager.process)
 
     def test_existing_runtime_health_check_obeys_remaining_audit_startup_budget(self):

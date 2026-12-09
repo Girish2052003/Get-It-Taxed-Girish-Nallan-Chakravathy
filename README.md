@@ -2,11 +2,11 @@
 
 A desktop application for template-driven, evidence-accountable audit execution on Windows, Linux and macOS.
 
-**Candidate identity: 0.3.0 — native platform packages, audit memory, model management and acceptance improvements. Version 0.2.0 remains the published release.** The six-platform implementation is undergoing native release acceptance; package names below describe the candidate outputs, not an already completed publication. Read [release validation](docs/RELEASE-VALIDATION.md) and the [original acceptance contract](docs/specs/original-acceptance.md) for evidence and outstanding boundaries. Deployment and full professional-audit acceptance are separate gates. There are no embedded customer credentials, private company workbooks, or financial exports in this repository.
+**Version 0.3.0 — native platform packages, audit memory, model management and acceptance improvements.** Public installers require the six-platform native and universal-installation gates; signed updates additionally require actual previous-version upgrade and current-client inspection. The release's `BUILD-RECEIPT.txt`, hashes and distribution receipts identify the exact tested source and packages. Read [release validation](docs/RELEASE-VALIDATION.md) and the [original acceptance contract](docs/specs/original-acceptance.md) for evidence and outstanding boundaries. Deployment and full professional-audit acceptance are separate gates. There are no embedded customer credentials, private company workbooks, or financial exports in this repository.
 
 ## Anna's workflow
 
-1. Choose the universal installer for your operating system; its native selection chooses x64 or ARM64 without requiring you to identify the processor. The application includes its private Python, .NET desktop runtime and native engine dependencies. Linux also requires the desktop system libraries declared by its package. The candidate's native installed-selection gates must pass before these installers are published.
+1. Choose the universal installer for your operating system; its native selection chooses x64 or ARM64 without requiring you to identify the processor. The application includes its private Python, .NET desktop runtime and native engine dependencies. Linux also requires the desktop system libraries declared by its package.
 2. Open **Get It Taxed**. Use **Try a sample audit** for a complete synthetic, offline demonstration that does not need an API key.
 3. Configure model profiles in Settings. Select an API protocol, endpoint, model, credentials and supported reasoning settings. Assign planner, verifier and repair roles explicitly. One profile may serve all roles.
 4. Select the current Excel master template, source folder, and an output directory outside the source folder. Start the audit.
@@ -16,7 +16,7 @@ Real natural-language interpretation requires a capable, configured model. For f
 
 ## Implemented native targets
 
-| Operating system | Payload identifiers | Candidate installer outputs | Program location |
+| Operating system | Payload identifiers | Installer outputs | Program location |
 |---|---|---|---|
 | Windows | `win-x64`, `win-arm64` | `GetItTaxed-0.3.0-Setup.exe`; dedicated `GetItTaxed-0.3.0-Windows-x64-Setup.exe` and `GetItTaxed-0.3.0-Windows-arm64-Setup.exe` | `%LOCALAPPDATA%\Programs\Get It Taxed` by default |
 | Linux | `linux-x64`, `linux-arm64` | `GetItTaxed-0.3.0-Linux-Universal.deb`; `GetItTaxed-0.3.0-Linux-Universal.tar.gz` alternative | `~/.local/opt/get-it-taxed`; the `.deb` supplies native seeds and creates the matching per-user copy on first launch |
@@ -26,7 +26,7 @@ Every target also produces `GetItTaxed-0.3.0-{Windows|Linux|macOS}-{x64|arm64}.z
 
 The universal Windows installer also produces the identical `GetItTaxed-Setup.exe` download alias. Automatic selection uses native x64 on x64 Windows and native ARM64 on ARM64 Windows. Native ARM64 requires Windows 11 22H2 or newer with Windows .NET Framework 4.8.1. A separately enabled **x64 compatibility** choice on ARM64 requires its own installed-audit gate: the actual x64 desktop and Python run through Windows emulation; the managed startup component is measured separately. This is never labelled native ARM64 application execution or selected as an automatic fallback.
 
-Native x86, ARM32, RISC-V, ChromeOS and unrecognized OS/architecture combinations are not implemented. Application updates retain the installed OS and architecture; the host processor cannot silently redirect an existing installation to another payload. See [first start](docs/FIRST-START.md) and [native deployment evidence](docs/RELEASE-VALIDATION.md#native-deployment-and-update-gates). Earlier Windows or Linux development results do not establish the pending six-platform installed-desktop acceptance.
+Native x86, ARM32, RISC-V, ChromeOS and unrecognized OS/architecture combinations are not implemented. Application updates retain the installed OS and architecture; the host processor cannot silently redirect an existing installation to another payload. See [first start](docs/FIRST-START.md) and [native deployment evidence](docs/RELEASE-VALIDATION.md#native-deployment-and-update-gates) for the actual tested configurations and results.
 
 ## What the code implements
 
