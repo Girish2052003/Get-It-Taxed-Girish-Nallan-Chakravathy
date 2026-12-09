@@ -255,20 +255,54 @@ class _SystemInfo(ctypes.Structure):
                 ("processor_revision", ctypes.c_ushort)]
 
 
+class ProcessMachineInformation(ctypes.Structure):
+    _fields_ = [("ProcessMachine", ctypes.c_ushort), ("Res0", ctypes.c_ushort),
+                ("MachineAttributes", ctypes.c_uint32)]
+
+
+def windows_process_architecture(kernel32, process_handle):
+    """Measure an actual process, including x64 without WOW64 on ARM64.
+
+    A zero IsWow64Process2 process machine means no WOW64 namespace, not native
+    execution. Windows 11's explicit process-machine query resolves that case:
+    https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/ns-processthreadsapi-process_machine_information
+    https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/ne-processthreadsapi-machine_attributes
+    """
+    query = kernel32.IsWow64Process2
+    query.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ushort), ctypes.POINTER(ctypes.c_ushort)]
+    query.restype = ctypes.c_int
+    wow_machine, native_machine = ctypes.c_ushort(), ctypes.c_ushort()
+    if not query(process_handle, ctypes.byref(wow_machine), ctypes.byref(native_machine)):
+        raise OSError("IsWow64Process2 did not return a process/host observation.")
+    native = _PE_ARCHITECTURES.get(native_machine.value, "unknown")
+    try:
+        actual_query = kernel32.GetProcessInformation
+        actual_query.argtypes = [ctypes.c_void_p, ctypes.c_int,
+                                ctypes.POINTER(ProcessMachineInformation), ctypes.c_uint32]
+        actual_query.restype = ctypes.c_int
+        actual = ProcessMachineInformation()
+        if actual_query(process_handle, 9, ctypes.byref(actual), ctypes.sizeof(actual)):
+            process = _PE_ARCHITECTURES.get(actual.ProcessMachine, "unknown")
+            if wow_machine.value and wow_machine.value != actual.ProcessMachine:
+                process = "unknown"
+            return native, process, "IsWow64Process2+GetProcessInformation(ProcessMachineTypeInfo)"
+    except (AttributeError, OSError):
+        pass
+    if native == "arm64" and wow_machine.value == 0:
+        return native, "unknown", "IsWow64Process2; explicit ARM64 process-machine query unavailable"
+    # Windows 10 / Server 2022 may lack ProcessMachineTypeInfo. Their native
+    # x64 and explicit WOW64 guest observations remain unambiguous.
+    process = native if wow_machine.value == 0 else _PE_ARCHITECTURES.get(wow_machine.value, "unknown")
+    return native, process, "IsWow64Process2"
+
+
 def _windows_architecture(kernel32=None, executable=None):
     if kernel32 is None:
         kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     current = kernel32.GetCurrentProcess
     current.argtypes, current.restype = [], ctypes.c_void_p
     try:
-        query = kernel32.IsWow64Process2
-        query.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ushort), ctypes.POINTER(ctypes.c_ushort)]
-        query.restype = ctypes.c_int
-        process_machine, native_machine = ctypes.c_ushort(), ctypes.c_ushort()
-        if query(current(), ctypes.byref(process_machine), ctypes.byref(native_machine)):
-            native = _PE_ARCHITECTURES.get(native_machine.value, "unknown")
-            process = native if process_machine.value == 0 else _PE_ARCHITECTURES.get(process_machine.value, "unknown")
-            return native, process, "IsWow64Process2"
+        return windows_process_architecture(kernel32, current())
     except (AttributeError, OSError):
         pass
     # GetNativeSystemInfo can itself report an emulated Intel architecture on

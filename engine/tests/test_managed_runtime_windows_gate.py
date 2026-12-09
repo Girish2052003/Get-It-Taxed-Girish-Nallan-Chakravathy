@@ -23,10 +23,19 @@ class WindowsApiFixture:
     def __init__(self, path):
         self.path = str(path)
         self.native, self.machine, self.wait_result = 0xAA64, 0, 258
+        self.actual_machine, self.actual_machine_query_ok = 0xAA64, True
         self.closed, self.terminated = [], []
         self.rows, self.row_index = [(10, 0), (11, 10), (12, 11), (20, 0)], -1
         self.last_error, self.finish_error = 0, 18
         self.snapshot = 88
+        # Native declarations may set argtypes/restype on these two functions.
+        # Plain Python function objects support the same declaration boundary.
+        def declaration_target(method):
+            def function(*arguments):
+                return method(*arguments)
+            return function
+        self.IsWow64Process2 = declaration_target(self.IsWow64Process2)
+        self.GetProcessInformation = declaration_target(self.GetProcessInformation)
 
     def OpenProcess(self, rights, inherit, pid):
         self.open_rights = rights
@@ -51,6 +60,15 @@ class WindowsApiFixture:
     def IsWow64Process2(self, handle, process, native):
         ctypes.cast(process, ctypes.POINTER(ctypes.c_ushort))[0] = self.machine
         ctypes.cast(native, ctypes.POINTER(ctypes.c_ushort))[0] = self.native
+        return 1
+
+    def GetProcessInformation(self, handle, information_class, output, size):
+        assert information_class == 9 and size == 8
+        if not self.actual_machine_query_ok:
+            self.last_error = 87
+            return 0
+        fields = ctypes.cast(output, ctypes.POINTER(ctypes.c_ushort))
+        fields[0], fields[1], fields[2], fields[3] = self.actual_machine, 0, 0, 0
         return 1
 
     def CloseHandle(self, handle):
@@ -94,10 +112,13 @@ class ManagedWindowsGateTests(unittest.TestCase):
         self.host = {"system": "Windows", "native_arch": "arm64"}
         kernel = patch("scripts.windows_process_probe._kernel32", return_value=self.api)
         error = patch("scripts.windows_process_probe._last_error", side_effect=lambda: self.api.last_error)
+        native_error = patch("ctypes.get_last_error", side_effect=lambda: self.api.last_error, create=True)
         kernel.start()
         error.start()
+        native_error.start()
         self.addCleanup(kernel.stop)
         self.addCleanup(error.stop)
+        self.addCleanup(native_error.stop)
 
     def test_retained_handle_binds_actual_image_architecture_hash_and_exit(self):
         with ObservedProcess(11) as process:
@@ -128,13 +149,31 @@ class ManagedWindowsGateTests(unittest.TestCase):
 
     def test_emulation_is_reported_and_cannot_be_inferred_native_from_filename(self):
         self.path.write_bytes(pe_header("x64"))
-        self.api.machine = 0x8664
+        self.api.machine = self.api.actual_machine = 0x8664
         with ObservedProcess(11) as process:
             result = process.measure(self.path, self.host)
             self.assertTrue(result["emulated"])
             self.assertEqual((result["native_arch"], result["process_arch"]), ("arm64", "x64"))
-            self.api.machine = 0
+            self.api.machine, self.api.actual_machine = 0, 0xAA64
             with self.assertRaisesRegex(RuntimeError, "differs from its admitted native PE"):
+                process.measure(self.path, self.host)
+
+    def test_zero_wow64_machine_does_not_hide_actual_x64_emulation_on_arm64(self):
+        self.path.write_bytes(pe_header("x64"))
+        self.api.machine, self.api.actual_machine = 0, 0x8664
+        with ObservedProcess(11) as process:
+            result = process.measure(self.path, self.host)
+            self.assertEqual((result["native_arch"], result["process_arch"]), ("arm64", "x64"))
+            self.assertIs(result["emulated"], True)
+
+    def test_zero_wow64_machine_with_missing_or_unknown_actual_query_cannot_pass(self):
+        with ObservedProcess(11) as process:
+            self.api.actual_machine_query_ok = False
+            with self.assertRaisesRegex(RuntimeError, "architecture|unknown|native"):
+                process.measure(self.path, self.host)
+            self.api.actual_machine_query_ok = True
+            self.api.actual_machine = 0
+            with self.assertRaisesRegex(RuntimeError, "architecture|unknown|native"):
                 process.measure(self.path, self.host)
 
     def test_failed_wait_is_not_successful_exit_and_cleanup_rights_are_explicit(self):

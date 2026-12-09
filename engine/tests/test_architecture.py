@@ -22,6 +22,30 @@ class _Function:
 
 
 class ArchitectureTests(unittest.TestCase):
+    def test_zero_wow64_machine_on_arm_requires_actual_process_machine(self):
+        # Observed in Windows ARM64 CI after installing the real x64 payload:
+        # IsWow64Process2 returns (UNKNOWN, ARM64) for x64 without a WOW64 layer.
+        # ProcessMachineTypeInfo supplies the associated process architecture.
+        def query(handle, process, native):
+            process._obj.value, native._obj.value = 0, 0xaa64
+            return 1
+        def actual(handle, kind, value, size):
+            self.assertEqual((handle, kind, size), (42, 9, 8))
+            value._obj.ProcessMachine = 0x8664
+            value._obj.MachineAttributes = 1
+            return 1
+        kernel = SimpleNamespace(GetCurrentProcess=_Function(lambda: 42),
+            IsWow64Process2=_Function(query), GetProcessInformation=_Function(actual))
+        native, process, source = _windows_architecture(kernel)
+        self.assertEqual((native, process), ("arm64", "x64"))
+        self.assertIn("GetProcessInformation", source)
+        for explicit in (None, _Function(lambda *args: 0)):
+            if explicit is None:
+                del kernel.GetProcessInformation
+            else:
+                kernel.GetProcessInformation = explicit
+            self.assertEqual(_windows_architecture(kernel)[:2], ("arm64", "unknown"))
+
     def test_windows_native_architecture_and_emulated_process_are_distinct(self):
         for native_code, process_code, expected in (
             (0xaa64, 0, ("arm64", "arm64")), (0xaa64, 0x8664, ("arm64", "x64")),
@@ -34,7 +58,26 @@ class ArchitectureTests(unittest.TestCase):
                     process._obj.value, native._obj.value = process_code, native_code
                     return 1
                 kernel = SimpleNamespace(GetCurrentProcess=_Function(lambda: 42), IsWow64Process2=_Function(query))
+                if native_code == 0xaa64 and process_code == 0:
+                    def actual(handle, kind, information, size):
+                        self.assertEqual((kind, size), (9, 8))
+                        information._obj.ProcessMachine = 0xaa64
+                        return 1
+                    kernel.GetProcessInformation = _Function(actual)
                 self.assertEqual(_windows_architecture(kernel)[:2], expected)
+
+    def test_explicit_machine_unknown_or_contradictory_cannot_claim_native(self):
+        def query(handle, process, native):
+            process._obj.value, native._obj.value = 0x8664, 0xaa64
+            return 1
+        for machine in (0, 0xffff, 0xaa64):
+            with self.subTest(machine=machine):
+                def actual(handle, kind, information, size):
+                    information._obj.ProcessMachine = machine
+                    return 1
+                kernel = SimpleNamespace(GetCurrentProcess=_Function(lambda: 42),
+                    IsWow64Process2=_Function(query), GetProcessInformation=_Function(actual))
+                self.assertEqual(_windows_architecture(kernel)[:2], ("arm64", "unknown"))
 
     def test_older_api_uses_running_pe_instead_of_assuming_all_64_bit_processes_are_native(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -101,7 +144,8 @@ class ArchitectureTests(unittest.TestCase):
         self.assertEqual(info["process_arch"], pe_architecture(sys.executable))
         self.assertIn(info["native_arch"], ("x64", "arm64", "x86"))
         self.assertEqual(info["emulated"], info["native_arch"] != info["process_arch"])
-        self.assertIn(info["source"], ("IsWow64Process2", "GetNativeSystemInfo+process_PE"))
+        self.assertIn(info["source"], ("IsWow64Process2", "GetNativeSystemInfo+process_PE",
+                                      "IsWow64Process2+GetProcessInformation(ProcessMachineTypeInfo)"))
 
 
 if __name__ == "__main__":

@@ -88,6 +88,18 @@ internal static class Launcher
     private static extern IntPtr GetCurrentProcess();
 
     [StructLayout(LayoutKind.Sequential)]
+    private struct ProcessMachineInformation
+    {
+        public ushort ProcessMachine, Reserved;
+        public uint MachineAttributes;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetProcessInformation(IntPtr process, int informationClass,
+        out ProcessMachineInformation information, uint informationSize);
+
+    [StructLayout(LayoutKind.Sequential)]
     private struct SystemInfo
     {
         public ushort Architecture, Reserved;
@@ -112,6 +124,7 @@ internal static class Launcher
     {
         string native = "unknown", process = "unknown", source = "unavailable";
         ushort processMachine, nativeMachine;
+        object wow64Machine = null, nativeMachineCode = null, explicitMachine = null, machineAttributes = null;
         bool measured = false;
         try
         {
@@ -120,6 +133,29 @@ internal static class Launcher
                 native = MachineArchitecture(nativeMachine);
                 process = processMachine == 0 ? native : MachineArchitecture(processMachine);
                 source = "IsWow64Process2";
+                wow64Machine = processMachine;
+                nativeMachineCode = nativeMachine;
+                bool explicitObservation = false;
+                try
+                {
+                    ProcessMachineInformation information;
+                    if (GetProcessInformation(GetCurrentProcess(), 9, out information,
+                        (uint)Marshal.SizeOf(typeof(ProcessMachineInformation))))
+                    {
+                        explicitObservation = true;
+                        explicitMachine = information.ProcessMachine;
+                        machineAttributes = information.MachineAttributes;
+                        process = MachineArchitecture(information.ProcessMachine);
+                        if (processMachine != 0 && processMachine != information.ProcessMachine) process = "unknown";
+                        source = "IsWow64Process2+GetProcessInformation(ProcessMachineTypeInfo)";
+                    }
+                }
+                catch (EntryPointNotFoundException) { }
+                if (!explicitObservation && native == "arm64" && processMachine == 0)
+                {
+                    process = "unknown";
+                    source = "IsWow64Process2; explicit ARM64 process-machine query unavailable";
+                }
                 measured = true;
             }
         }
@@ -138,6 +174,8 @@ internal static class Launcher
         return new Dictionary<string, object> {
             { "system", "Windows" }, { "native_arch", native }, { "process_arch", process },
             { "emulated", native == "unknown" || process == "unknown" ? (object)null : native != process }, { "source", source },
+            { "wow64_process_machine", wow64Machine }, { "native_machine", nativeMachineCode },
+            { "explicit_process_machine", explicitMachine }, { "machine_attributes", machineAttributes },
             { "launcher_pe_arch", PeArchitecture(deployedLauncher) }, { "launcher_managed_il", IsManagedIl(deployedLauncher) },
             { "runtime_major", Environment.Version.Major }, { "runtime_version", Environment.Version.ToString() }
         };
@@ -193,12 +231,11 @@ internal static class Launcher
         bool? emulated = host["emulated"] as bool?;
         if (native == target && process == target && emulated == false) return "native";
         if (target == "x64" && native == "arm64" && process == "x64" && emulated == true) return "emulated_compatibility";
-        // .NET Framework 4.8.1 on ARM64 can JIT an AMD64 IL-only executable
-        // into a native ARM64 process. This stable bootstrap still belongs to
-        // the x64 installation; its separately launched native apphost/Python
-        // remain x64 processes and are verified independently by release gates.
+        // A native ARM64 managed bootstrap is accepted only when the explicit
+        // process-machine API measures ARM64. A zero WOW64 machine alone does
+        // not establish this case. The apphost/Python are checked separately.
         if (target == "x64" && native == "arm64" && process == "arm64" && emulated == false
-            && Convert.ToString(host["source"]) == "IsWow64Process2" && Convert.ToInt32(host["runtime_major"]) == 4
+            && Convert.ToString(host["source"]) == "IsWow64Process2+GetProcessInformation(ProcessMachineTypeInfo)" && Convert.ToInt32(host["runtime_major"]) == 4
             && host["launcher_managed_il"] is bool && (bool)host["launcher_managed_il"])
             return "native_arm64_managed_bootstrap";
         throw new InvalidDataException("The measured stable-launcher execution is incompatible with its deployed application payload.");

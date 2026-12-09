@@ -72,6 +72,13 @@ jobs:
       run: |
         python scripts/verify_managed_runtime.py --data-dir artifacts/managed-runtime-check --evidence artifacts/managed-runtime-validation.json
         if ($LASTEXITCODE -ne 0) { throw 'Official native runtime lifecycle acceptance failed.' }
+    - name: Preserve native model evidence before packaging
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: Native-model-evidence-win-${{ matrix.architecture }}
+        path: artifacts/managed-runtime-validation.json
+        if-no-files-found: warn
     - name: Build, install, and test deployment
       if: ${{ !cancelled() && steps.dependencies.outcome == 'success' && steps.installer-choices.outcome == 'success' }}
       shell: pwsh
@@ -179,6 +186,13 @@ jobs:
     - name: Exercise official native local inference and model lifecycle
       if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
       run: python scripts/verify_managed_runtime_posix.py --data-dir artifacts/managed-runtime-check --evidence artifacts/managed-runtime-validation.json
+    - name: Preserve native model evidence before packaging
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: Native-model-evidence-${{ matrix.platform }}
+        path: artifacts/managed-runtime-validation.json
+        if-no-files-found: warn
     - name: Build, install, open native desktop and verify private-engine reports
       if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
       shell: bash

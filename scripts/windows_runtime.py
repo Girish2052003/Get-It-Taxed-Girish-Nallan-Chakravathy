@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import ctypes
 import hashlib
+import inspect
 import json
 import os
 import struct
@@ -224,23 +225,56 @@ def prepare_engine(engine, architecture):
     return {"architecture": architecture, "removed_unused_foreign_files": removed}
 
 
+def measure_windows_process(kernel=None):
+    """Standard-library-only actual machine probe, also sent to bundled Python.
+
+    x64 on ARM64 has no WOW64 namespace. Its zero WOW64 machine must be
+    resolved with GetProcessInformation(ProcessMachineTypeInfo), never assumed
+    native: https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/ns-processthreadsapi-process_machine_information
+    """
+    kernel = kernel if kernel is not None else ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.GetCurrentProcess.argtypes, kernel.GetCurrentProcess.restype = [], ctypes.c_void_p
+    handle = kernel.GetCurrentProcess()
+    kernel.IsWow64Process2.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ushort), ctypes.POINTER(ctypes.c_ushort)]
+    kernel.IsWow64Process2.restype = ctypes.c_int
+    wow, native = ctypes.c_ushort(), ctypes.c_ushort()
+    if not kernel.IsWow64Process2(handle, ctypes.byref(wow), ctypes.byref(native)):
+        raise OSError("IsWow64Process2 did not return the actual Windows host.")
+    class MachineInformation(ctypes.Structure):
+        _fields_ = [("ProcessMachine", ctypes.c_ushort), ("Res0", ctypes.c_ushort),
+                    ("MachineAttributes", ctypes.c_uint32)]
+    explicit, actual, attributes = False, None, None
+    try:
+        query = kernel.GetProcessInformation
+        query.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.POINTER(MachineInformation), ctypes.c_uint32]
+        query.restype = ctypes.c_int
+        info = MachineInformation()
+        if query(handle, 9, ctypes.byref(info), ctypes.sizeof(info)):
+            explicit, actual, attributes = True, info.ProcessMachine, info.MachineAttributes
+    except (AttributeError, OSError):
+        pass
+    names = {0x8664: "x64", 0xAA64: "arm64", 0x14C: "x86"}
+    native_name = names.get(native.value, "unknown")
+    if explicit:
+        process_name = names.get(actual, "unknown")
+        if wow.value and wow.value != actual:
+            process_name = "unknown"
+        source = "IsWow64Process2+GetProcessInformation(ProcessMachineTypeInfo)"
+    elif native_name == "arm64" and wow.value == 0:
+        process_name, source = "unknown", "IsWow64Process2; explicit ARM64 process-machine query unavailable"
+    else:
+        process_name, source = names.get(wow.value or native.value, "unknown"), "IsWow64Process2"
+    known = native_name != "unknown" and process_name != "unknown"
+    return {"native_arch": native_name, "process_arch": process_name,
+            "emulated": native_name != process_name if known else None, "source": source,
+            "wow64_process_machine": wow.value, "native_machine": native.value,
+            "explicit_process_machine": actual, "machine_attributes": attributes}
+
+
 def native_process():
     if os.name != "nt":
         raise RuntimeError("Native Windows architecture evidence requires Windows.")
-    from ctypes import wintypes
-    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-    current = kernel.GetCurrentProcess
-    current.restype = wintypes.HANDLE
-    measure = kernel.IsWow64Process2
-    measure.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.USHORT), ctypes.POINTER(wintypes.USHORT)]
-    measure.restype = wintypes.BOOL
-    process, native = wintypes.USHORT(), wintypes.USHORT()
-    if not measure(current(), ctypes.byref(process), ctypes.byref(native)):
-        raise ctypes.WinError(ctypes.get_last_error())
-    names = {0x8664: "x64", 0xAA64: "arm64", 0x14C: "x86"}
-    return {"native_arch": names.get(native.value, f"unknown-0x{native.value:04x}"),
-            "process_arch": names.get(process.value or native.value, f"unknown-0x{process.value:04x}"),
-            "emulated": process.value != 0, "python_version": ".".join(map(str, sys.version_info[:3]))}
+    return {**measure_windows_process(), "python_version": ".".join(map(str, sys.version_info[:3]))}
 
 
 def require_native(observed, architecture):
@@ -258,8 +292,9 @@ def require_execution(observed, architecture, allow_emulation=False):
 def require_launcher_execution(observed, architecture, image, allow_emulation=False):
     """Check deployed identity separately from the CLR's measured JIT process.
 
-    Native ARM64 .NET Framework execution of an x64 IL-only bootstrap is one
-    observed compatibility case, never native x64 application acceptance.
+    An explicitly measured ARM64 .NET Framework process with an x64 IL-only
+    bootstrap is distinct from native x64 application acceptance. A zero WOW64
+    process machine alone does not establish that bootstrap execution mode.
     """
     if image.get("machine") != MACHINES[architecture] or observed.get("launcher_pe_arch") != architecture:
         raise ValueError("The deployed launcher PE differs from its declared payload architecture.")
@@ -267,7 +302,8 @@ def require_launcher_execution(observed, architecture, image, allow_emulation=Fa
         raise ValueError("The running launcher's managed-IL claim differs from its deployed PE bytes.")
     if (allow_emulation and architecture == "x64" and image.get("managed_il") is True
             and observed.get("native_arch") == "arm64" and observed.get("process_arch") == "arm64"
-            and observed.get("emulated") is False and observed.get("source") == "IsWow64Process2"
+            and observed.get("emulated") is False
+            and observed.get("source") == "IsWow64Process2+GetProcessInformation(ProcessMachineTypeInfo)"
             and type(observed.get("runtime_major")) is int and observed["runtime_major"] == 4):
         mode = "native_arm64_managed_bootstrap"
     else:
@@ -314,17 +350,12 @@ def verify_binary_population(root, architecture):
 
 # The bundled interpreter executes this standard-library probe directly. It does
 # not import this repository's current engine or depend on the CI Python process.
-ENGINE_PROBE = r'''import ctypes,json,os,sys
+ENGINE_PROBE = 'import ctypes\n' + inspect.getsource(measure_windows_process) + r'''
+import json,os,sys
 from pathlib import Path
 from ctypes import wintypes
+identity=measure_windows_process()
 kernel=ctypes.WinDLL('kernel32',use_last_error=True)
-kernel.GetCurrentProcess.restype=wintypes.HANDLE
-kernel.IsWow64Process2.argtypes=[wintypes.HANDLE,ctypes.POINTER(wintypes.USHORT),ctypes.POINTER(wintypes.USHORT)]
-kernel.IsWow64Process2.restype=wintypes.BOOL
-process,native=wintypes.USHORT(),wintypes.USHORT()
-if not kernel.IsWow64Process2(kernel.GetCurrentProcess(),ctypes.byref(process),ctypes.byref(native)):
-    raise ctypes.WinError(ctypes.get_last_error())
-names={0x8664:'x64',0xAA64:'arm64',0x14c:'x86'}
 import duckdb,lxml.etree,cryptography.hazmat.bindings._rust,_cffi_backend
 with duckdb.connect() as db:
     assert db.execute('select 1').fetchone()==(1,)
@@ -341,8 +372,7 @@ for name in ('msvcp140.dll','vcruntime140.dll'):
     if not kernel.GetModuleFileNameW(handle,path,len(path)):raise ctypes.WinError(ctypes.get_last_error())
     if not Path(path.value).resolve().is_relative_to(engine):raise RuntimeError('CRT loaded outside the bundled engine: '+name)
     loaded[name]='bundled_engine'
-print(json.dumps({'native_arch':names.get(native.value,'unknown'),'process_arch':names.get(process.value or native.value,'unknown'),
- 'emulated':process.value!=0,'python_version':'.'.join(map(str,sys.version_info[:3])),
+print(json.dumps({**identity,'python_version':'.'.join(map(str,sys.version_info[:3])),
  'payload_platform':(engine/'getittaxed/release-platform.txt').read_text().strip(),'loaded_crt':loaded,
  'native_imports':['duckdb','lxml.etree','cryptography.hazmat.bindings._rust','_cffi_backend']}))'''
 

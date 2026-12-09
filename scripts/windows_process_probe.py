@@ -11,13 +11,14 @@ import hashlib
 import os
 from pathlib import Path
 
-from getittaxed.architecture import binary_identity
+from getittaxed.architecture import binary_identity, windows_process_architecture
 
 
 SOURCES = {
     "process_inventory": "https://learn.microsoft.com/en-us/windows/win32/api/tlhelp32/nf-tlhelp32-createtoolhelp32snapshot",
     "parent_identity": "https://learn.microsoft.com/en-us/windows/win32/api/tlhelp32/ns-tlhelp32-processentry32w",
     "process_architecture": "https://learn.microsoft.com/en-us/windows/win32/api/wow64apiset/nf-wow64apiset-iswow64process2",
+    "explicit_process_machine": "https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/ns-processthreadsapi-process_machine_information",
     "executable_path": "https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-queryfullprocessimagenamew",
     "creation_time": "https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-getprocesstimes",
     "process_exit": "https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-waitforsingleobject",
@@ -157,13 +158,11 @@ class ObservedProcess:
     def measure(self, expected_executable, host):
         if not self.alive():
             raise RuntimeError("The inference process exited before native identity measurement.")
-        process, native = ctypes.c_ushort(), ctypes.c_ushort()
-        if not self.kernel.IsWow64Process2(self.handle, ctypes.byref(process), ctypes.byref(native)):
-            raise _api_error("IsWow64Process2")
-        names = {0x8664: "x64", 0xAA64: "arm64", 0x14C: "x86"}
-        actual, native_name = names.get(process.value or native.value, "unknown"), names.get(native.value, "unknown")
+        native_name, actual, source = windows_process_architecture(self.kernel, self.handle)
         if native_name not in {"x64", "arm64"} or host.get("native_arch") != native_name:
             raise RuntimeError("The observed process host architecture is unknown or contradicts the native host.")
+        if actual not in {"x64", "arm64", "x86"}:
+            raise RuntimeError("The actual Windows process architecture is unknown; native execution is unproven.")
         observed, expected = self.image_path(), Path(expected_executable).resolve(strict=True)
         if not observed.samefile(expected):
             raise RuntimeError("The executed process image differs from the admitted runtime executable.")
@@ -176,8 +175,8 @@ class ObservedProcess:
         if not self.alive():
             raise RuntimeError("The inference process exited during native identity measurement.")
         return {"native_arch": native_name, "process_arch": actual,
-                "emulated": process.value != 0, "executable_sha256": digest,
-                "source": "IsWow64Process2 and QueryFullProcessImageNameW on one retained process handle; PE and SHA-256"}
+                "emulated": actual != native_name, "executable_sha256": digest,
+                "source": source + " and QueryFullProcessImageNameW on one retained process handle; PE and SHA-256"}
 
     def emergency_terminate(self):
         """Cleanup a previously admitted test child; never changes acceptance to pass."""

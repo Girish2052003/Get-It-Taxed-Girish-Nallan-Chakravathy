@@ -10,8 +10,10 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 from engine.tests.update_fixtures import write_payload
+from engine.tests.test_architecture import _Function
 
 
 REPOSITORY = Path(__file__).resolve().parents[2]
@@ -204,7 +206,7 @@ class WindowsRuntimePackagingTests(unittest.TestCase):
         self.assertTrue(parsed["managed_il"])
         self.assertFalse(parsed["portable_il"])
         observed = {"native_arch": "arm64", "process_arch": "arm64", "emulated": False,
-                    "source": "IsWow64Process2", "runtime_major": 4, "launcher_pe_arch": "x64",
+                    "source": "IsWow64Process2+GetProcessInformation(ProcessMachineTypeInfo)", "runtime_major": 4, "launcher_pe_arch": "x64",
                     "launcher_managed_il": True, "launcher_execution_mode": "native_arm64_managed_bootstrap"}
         self.assertEqual(RUNTIME.require_launcher_execution(observed, "x64", parsed, True), "native_arm64_managed_bootstrap")
         # An ARM64 bootstrap does not establish x64 native application execution.
@@ -213,7 +215,8 @@ class WindowsRuntimePackagingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "without emulation"):
             RUNTIME.require_execution(observed, "x64", True)
         self.assertEqual(RUNTIME.require_execution({"native_arch": "arm64", "process_arch": "x64", "emulated": True}, "x64", True), "emulated_compatibility")
-        for field, value in (("source", "filename"), ("runtime_major", 10), ("emulated", True), ("process_arch", "x86")):
+        for field, value in (("source", "filename"), ("source", "IsWow64Process2"),
+                             ("runtime_major", 10), ("emulated", True), ("process_arch", "x86")):
             with self.subTest(field=field), self.assertRaises(ValueError):
                 RUNTIME.require_launcher_execution({**observed, field: value}, "x64", parsed, True)
         with self.assertRaisesRegex(ValueError, "managed-IL"):
@@ -266,6 +269,57 @@ class WindowsRuntimePackagingTests(unittest.TestCase):
         subprocess.run(command, capture_output=True, check=True, timeout=30)
         manifest = json.loads((self.root / "manifest.json").read_text())
         self.assertEqual((manifest["platform"], manifest["min_engine_version"]), ("win-x64", "0.1.0"))
+
+
+class WindowsMachineProbeTests(unittest.TestCase):
+    def functions(self):
+        # Execute the exact standard-library definition sent to the packaged
+        # interpreter as well as the host implementation; no native claim.
+        namespace = {}
+        exec(RUNTIME.ENGINE_PROBE.split("\nimport json,os,sys\n", 1)[0], namespace)
+        return (RUNTIME.measure_windows_process, namespace["measure_windows_process"])
+
+    def kernel(self, native, wow, actual=None, *, succeeds=True):
+        def wow_query(handle, process, host):
+            self.assertEqual(handle, 42)
+            process._obj.value, host._obj.value = wow, native
+            return 1
+        kernel = SimpleNamespace(GetCurrentProcess=_Function(lambda: 42), IsWow64Process2=_Function(wow_query))
+        if actual is not None:
+            def query(handle, kind, information, size):
+                self.assertEqual((handle, kind, size), (42, 9, 8))
+                information._obj.ProcessMachine = actual
+                information._obj.MachineAttributes = 1
+                return int(succeeds)
+            kernel.GetProcessInformation = _Function(query)
+        return kernel
+
+    def test_actual_process_machine_resolves_zero_wow64_without_weakening_native_gate(self):
+        for function in self.functions():
+            with self.subTest(implementation=function.__module__):
+                observed = function(self.kernel(0xaa64, 0, 0x8664))
+                self.assertEqual((observed["native_arch"], observed["process_arch"], observed["emulated"]), ("arm64", "x64", True))
+                self.assertEqual((observed["wow64_process_machine"], observed["explicit_process_machine"]), (0, 0x8664))
+                with self.assertRaisesRegex(ValueError, "without emulation"):
+                    RUNTIME.require_execution(observed, "x64")
+                self.assertEqual(RUNTIME.require_execution(observed, "x64", True), "emulated_compatibility")
+                with self.assertRaises(ValueError):
+                    RUNTIME.require_execution(observed, "arm64", True)
+
+    def test_ambiguous_arm_and_unknown_explicit_machine_fail_but_older_x64_remains_valid(self):
+        for function in self.functions():
+            for actual, succeeds in ((None, False), (0, True), (0xffff, True), (0xaa64, False)):
+                with self.subTest(implementation=function.__module__, actual=actual, succeeds=succeeds):
+                    observed = function(self.kernel(0xaa64, 0, actual, succeeds=succeeds))
+                    self.assertEqual(observed["process_arch"], "unknown")
+                    self.assertIsNone(observed["emulated"])
+                    for target in ("x64", "arm64"):
+                        with self.assertRaises(ValueError):
+                            RUNTIME.require_execution(observed, target, True)
+            for kernel in (self.kernel(0x8664, 0), self.kernel(0x8664, 0, 0, succeeds=False)):
+                observed = function(kernel)
+                self.assertEqual(RUNTIME.require_execution(observed, "x64"), "native")
+            self.assertEqual(RUNTIME.require_execution(function(self.kernel(0xaa64, 0, 0xaa64)), "arm64"), "native")
 
 
 if __name__ == "__main__":
