@@ -15,35 +15,9 @@ $architectureVerifier = Join-Path $root 'scripts/windows_runtime.py'
 python $architectureVerifier host --architecture $Architecture
 if ($LASTEXITCODE -ne 0) { throw 'Release packaging and acceptance require the matching native Windows/Python build host.' }
 
-function Find-VCRuntimeDirectory {
-    if ($VCRuntimeDirectory) {
-        if (-not (Test-Path (Join-Path $VCRuntimeDirectory 'msvcp140.dll'))) { throw 'The selected VC redistributable directory has no C++ runtime.' }
-        return (Resolve-Path $VCRuntimeDirectory).Path
-    }
-    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
-    if (-not (Test-Path $vswhere)) { throw 'The build machine needs the Microsoft Visual C++ redistributable build files and VSWhere.' }
-    $instances = @(& $vswhere -all -prerelease -products '*' -property installationPath)
-    if ($LASTEXITCODE -ne 0) { throw 'Could not discover the installed Visual Studio redistributable files.' }
-    $candidates = @()
-    foreach ($instance in $instances) {
-        $redistRoot = Join-Path $instance 'VC/Redist/MSVC'
-        if (-not (Test-Path $redistRoot)) { continue }
-        foreach ($versionDirectory in (Get-ChildItem $redistRoot -Directory)) {
-            if ($versionDirectory.Name -notmatch '^\d+\.\d+\.\d+(\.\d+)?$') { continue }
-            $architectureDirectory = Join-Path $versionDirectory.FullName $Architecture
-            if (-not (Test-Path $architectureDirectory)) { continue }
-            foreach ($crt in (Get-ChildItem $architectureDirectory -Directory -Filter 'Microsoft.VC*.CRT')) {
-                if (Test-Path (Join-Path $crt.FullName 'msvcp140.dll')) {
-                    $candidates += [PSCustomObject]@{ Version = [Version]$versionDirectory.Name; Path = $crt.FullName }
-                }
-            }
-        }
-    }
-    $selected = $candidates | Sort-Object Version -Descending | Select-Object -First 1
-    if (-not $selected) { throw "Install the Visual Studio $Architecture C++ redistributable build files; no matching app-local CRT was found." }
-    return $selected.Path
-}
-$crtDirectory = Find-VCRuntimeDirectory
+$crtChecker = Join-Path $PSScriptRoot 'check-crt.ps1'
+$crtPreflight = & $crtChecker -Architecture $Architecture -VCRuntimeDirectory $VCRuntimeDirectory -EvidencePath (Join-Path $root 'artifacts/crt-preflight.json')
+$crtDirectory = $crtPreflight.directory
 $engineVersionLine = Get-Content -Raw (Join-Path $root 'engine/getittaxed/__init__.py')
 $engineVersion = [regex]::Match($engineVersionLine, '__version__\s*=\s*["''](?<value>\d+\.\d+\.\d+)["'']').Groups['value'].Value
 if (-not $engineVersion) { throw 'The audit engine must declare a three-part release version.' }
@@ -103,18 +77,10 @@ Get-ChildItem $engine -Directory -Filter '__pycache__' -Recurse | Remove-Item -R
 
 # DuckDB's C++ dependency must not rely on a redistributable already present on
 # a developer/CI machine. Ship Microsoft's matching redistributable DLLs locally.
-$crtRecords = @()
-foreach ($dll in (Get-ChildItem $crtDirectory -Filter '*.dll' -File)) {
-    $signature = Get-AuthenticodeSignature $dll.FullName
-    if ($signature.Status -ne 'Valid' -or -not $signature.SignerCertificate -or $signature.SignerCertificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false) -ne 'Microsoft Corporation') {
-        throw "The VC runtime is not an authenticated Microsoft redistributable: $($dll.Name)"
-    }
-    python $architectureVerifier pe --architecture $Architecture --file $dll.FullName | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "The VC runtime has a different architecture: $($dll.Name)" }
-    $name = $dll.Name.ToLowerInvariant()
-    Copy-Item -Force $dll.FullName (Join-Path $engine $name)
-    $crtRecords += @{ file = $name; sha256 = (Get-FileHash $dll.FullName -Algorithm SHA256).Hash.ToLowerInvariant(); version = $dll.VersionInfo.FileVersion; publisher = 'Microsoft Corporation' }
-}
+$crtCopy = & $crtChecker -Architecture $Architecture -VCRuntimeDirectory $crtDirectory -DestinationDirectory $engine -EvidencePath (Join-Path $out 'crt-bundle-validation.json')
+$crtRecords = @($crtCopy.files | ForEach-Object {
+    @{ file = $_.file; sha256 = $_.sha256; version = $_.version; publisher = $_.signature.signer.simple_name; signature = $_.signature }
+})
 python $architectureVerifier prepare-runtime --architecture $Architecture --root $engine --evidence (Join-Path $out 'runtime-preparation.json') | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Native runtime preparation rejected an unsafe or referenced foreign component.' }
 $runtimeReceipt = @{ schema = 1; platform = $targetPlatform; python_version = $runtimeMetadata.python_version; python_archive = $runtime; microsoft_crt = $crtRecords }

@@ -87,6 +87,18 @@ class WindowsRuntimePackagingTests(unittest.TestCase):
             RUNTIME.require_pe_architecture(path, "arm64")
         self.assertEqual(RUNTIME.require_pe_architecture(path, "x64")["machine"], 0x8664)
 
+    def test_diagnostic_pe_mode_reports_mismatch_without_changing_acceptance(self):
+        path = self.write("foreign-crt.dll", pe_fixture(0x8664, ["VCRUNTIME140.dll"]))
+        command = [sys.executable, str(REPOSITORY / "scripts/windows_runtime.py")]
+        diagnostic = subprocess.run(command + ["inspect-pe", "--architecture", "arm64", "--file", str(path)],
+                                    capture_output=True, text=True, timeout=30, check=True)
+        metadata = json.loads(diagnostic.stdout)
+        self.assertFalse(metadata["target_machine_matches"])
+        self.assertEqual(metadata["imports"], ["vcruntime140.dll"])
+        rejected = subprocess.run(command + ["pe", "--architecture", "arm64", "--file", str(path)],
+                                  capture_output=True, text=True, timeout=30)
+        self.assertNotEqual(rejected.returncode, 0)
+
     def test_direct_and_delayed_runtime_imports_are_read(self):
         image = RUNTIME.pe_image(pe_fixture(0xAA64, ["MSVCP140.dll"], ["VCRUNTIME140_1.dll"]))
         self.assertEqual(image["imports"], ["msvcp140.dll", "vcruntime140_1.dll"])

@@ -317,7 +317,7 @@ def verify_package_execution(root, architecture, allow_emulation=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("host", "prepare-runtime", "pe", "verify"))
+    parser.add_argument("command", choices=("host", "prepare-runtime", "pe", "inspect-pe", "verify"))
     parser.add_argument("--architecture", choices=tuple(MACHINES), required=True)
     parser.add_argument("--root", type=Path)
     parser.add_argument("--file", type=Path)
@@ -333,10 +333,14 @@ def main():
         if not args.root:
             parser.error("prepare-runtime requires --root pointing at the bundled engine")
         result = prepare_engine(args.root, args.architecture)
-    elif args.command == "pe":
+    elif args.command in {"pe", "inspect-pe"}:
         if not args.file:
             parser.error("pe requires --file")
-        result = require_pe_architecture(args.file, args.architecture)
+        if args.command == "pe":
+            result = require_pe_architecture(args.file, args.architecture)
+        else:
+            result = pe_image(args.file.read_bytes())
+            result["target_machine_matches"] = result["machine"] == MACHINES[args.architecture]
     else:
         if not args.root:
             parser.error("verify requires --root pointing at a packaged or installed application")
