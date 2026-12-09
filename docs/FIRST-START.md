@@ -1,8 +1,8 @@
 # Get It Taxed: first installation and first audit
 
-The download instructions below describe the published 0.3.0 release. Current 0.4.0 development focuses on Windows and Linux; candidate build artifacts become releases only after their required gates pass. Historical Apple instructions remain for existing installations.
+This guide describes the 0.4.0 Windows and Linux packages. Use the installer from a published release for your operating system and check its `BUILD-RECEIPT.txt` and `SHA256SUMS.txt`. Existing Mac users can find the historical 0.3.0 instructions below.
 
-**Get It Taxed 0.3.0 setup guide.** Use the installer attached to the published release for your operating system. Its build receipt and hashes identify the tested package. Implementation scope and acceptance evidence are recorded in [RELEASE-VALIDATION.md](RELEASE-VALIDATION.md).
+[GitHub releases](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases) · [Release validation](RELEASE-VALIDATION.md)
 
 ## Install once
 
@@ -10,25 +10,27 @@ Choose the installation section for your operating system. Each package includes
 
 ### Windows
 
-Open the universal `GetItTaxed-0.3.0-Setup.exe`; `GetItTaxed-Setup.exe` is an identical download alias. Keep **Automatically select the native application**. The installer selects x64 or ARM64 to match Windows, installs for your account and creates a Get It Taxed shortcut. The matching private Python, .NET desktop runtime and native dependencies are included. The default program directory is `%LOCALAPPDATA%\Programs\Get It Taxed`. Dedicated architecture installers use `GetItTaxed-0.3.0-Windows-x64-Setup.exe` and `GetItTaxed-0.3.0-Windows-arm64-Setup.exe`.
+Open `GetItTaxed-0.4.0-Setup.exe` or its identical download alias `GetItTaxed-Setup.exe`. Keep **Automatically select the native application (recommended)** for native x64 or ARM64 Windows. The installer creates your shortcut and includes the matching private Python, .NET desktop runtime, and native dependencies. The default installation folder is `%LOCALAPPDATA%\Programs\Get It Taxed`.
 
-Native ARM64 requires Windows 11 22H2 or newer with Windows .NET Framework 4.8.1. The installer checks that prerequisite. When the release enables **Windows x64 compatibility application** on ARM64, it is an optional manual choice; the actual x64 desktop and private Python run through Windows emulation. Automatic selection does not silently substitute it. The release receipts distinguish native execution from compatibility execution, including the separately measured managed startup component.
+The other choices are explicit compatibility modes. On compatible Windows 11 ARM64 devices, **Windows x64 compatibility application** uses Windows emulation. Native ARM64 requires Windows 11 22H2 or newer and .NET Framework 4.8.1. On x64 Windows, **Windows x86 application** runs a 32-bit process under WOW64. The x86 acceptance case measures WOW64 on x64 Windows. Native 32-bit Windows remains unverified.
+
+Dedicated installers are `GetItTaxed-0.4.0-Windows-x64-Setup.exe`, `GetItTaxed-0.4.0-Windows-arm64-Setup.exe`, and `GetItTaxed-0.4.0-Windows-x86-Setup.exe`. On x64 Windows, keep the native x64 application if you need to open retained DuckDB indexes from a prior audit. The x86 engine reads new SQLite indexes. An installer switching an existing default-data installation to x86 refuses the change if it finds legacy DuckDB indexes or cannot complete the check, preserving the existing application and private data.
 
 Choose a dedicated program folder, separate from audit data. Reinstalling into a recorded Get It Taxed installation replaces its application binaries, including old native dependencies; settings, credentials, history and learning remain in their separate data directory. An architecture change uses the installer explicitly. Ordinary in-app updates and rollback keep the installed architecture.
 
 ### Linux
 
-Use the system package installer to open `GetItTaxed-0.3.0-Linux-Universal.deb`. It contains both native seeds and automatically chooses the one matching the computer; you do not need to choose x64 or ARM64. The `.deb` installs read-only system seeds and a desktop entry. Its first ordinary-user launch verifies and copies the selected application to `~/.local/opt/get-it-taxed`, where in-app updates can operate without changing system files. Run the application as your desktop user. The system package operation may require administrator authorization; the application does not run as root.
+Use the system package installer to open `GetItTaxed-0.4.0-Linux-Universal.deb` or its identical alias `GetItTaxed-Linux.deb`. It contains both native seeds and automatically chooses the one matching the computer; you do not need to choose x64 or ARM64. The `.deb` installs read-only system seeds and a desktop entry. Its first ordinary-user launch verifies and copies the selected application to `~/.local/opt/get-it-taxed`, where in-app updates can operate without changing system files. Run the application as your desktop user. The system package operation may require administrator authorization; the application does not run as root.
 
-The package declares the required GLIBC and desktop libraries. Native CI targets Ubuntu 24.04 on both processors; other distributions require compatible system libraries and a desktop session. The `GetItTaxed-0.3.0-Linux-Universal.tar.gz` alternative supplies the native-selection install helper and the same bundled runtimes; the desktop/file manager's handling of shell installers is distribution-specific. Neither path requires a separate Python or .NET development installation. An existing recognized per-user installation is retained when the system seed is launched again.
+The package declares the required GLIBC and desktop libraries. The 0.4.0 Linux payloads target x64 and ARM64, and native CI uses Ubuntu 24.04 on both. Other distributions require compatible system libraries and a desktop session. The `GetItTaxed-0.4.0-Linux-Universal.tar.gz` alternative supplies the native-selection install helper and the same bundled runtimes; the desktop/file manager's handling of shell installers is distribution-specific. Neither path requires a separate Python or .NET development installation. An existing recognized per-user installation is retained when the system seed is launched again.
 
-### macOS
+### Historical macOS installation for 0.3.0
 
-Open `GetItTaxed-0.3.0-macOS-Universal.pkg` on either Apple silicon or an Intel Mac. The guided package identifies the native processor, chooses the matching payload, requires macOS 14 or newer and installs for the current user at `~/Applications/Get It Taxed.app`. Unknown or contradictory identity is rejected instead of selecting a guessed payload. Per-architecture packages remain available for validation. The native installation checks verify actual installed processes and reports on both Mac architectures.
+Use the 0.3.0 release and open `GetItTaxed-0.3.0-macOS-Universal.pkg` on either Apple silicon or an Intel Mac. The guided package identifies the native processor, chooses the matching payload, requires macOS 14 or newer and installs for the current user at `~/Applications/Get It Taxed.app`. Unknown or contradictory identity is rejected instead of selecting a guessed payload. Per-architecture packages remain available for validation. The native installation checks verify actual installed processes and reports on both Mac architectures.
 
 ### Package trust and private data
 
-The six implemented identifiers are `win-x64`, `win-arm64`, `linux-x64`, `linux-arm64`, `osx-x64` and `osx-arm64`. Native x86, ARM32, RISC-V, ChromeOS and other OS/processor combinations are not implemented. Ordinary application updates retain the installed OS and architecture.
+The five 0.4.0 package identities are `win-x86`, `win-x64`, `win-arm64`, `linux-x64` and `linux-arm64`. Linux x86, ARM32, RISC-V and ChromeOS are outside the current packaged release. Ordinary application updates retain installed OS and architecture.
 
 Use the package from Girish's repository or the deployment package he supplies. Windows Authenticode and Apple Developer ID/notarization are separate publisher-certification requirements; neither is established by the internal update signature. No trusted certificate/notarization result is claimed without its actual release receipt. Do not disable operating-system security to treat an unverified package as certified.
 
@@ -136,7 +138,7 @@ Use the opt-in diagnostics export when reporting a software problem. It excludes
 
 ## Supported boundaries in this release
 
-Structured sources include XLSX/XLSM/XLTX/XLTM, read-only Excel 97-2003 BIFF8 XLS constants, CSV/TSV, streamed JSON arrays, JSONL, ODS and SpreadsheetML XML. Binary XLS formula caches remain unavailable and macros do not execute. TXT, DOCX and text-based PDFs have limited readers. Scanned documents, older BIFF versions, protected workbooks and proprietary formats need additional readers and are reported accordingly.
+Structured sources include XLSX/XLSM/XLTX/XLTM, read-only Excel 97-2003 BIFF8 XLS constants, supported source-only XLSB ordinary grids, CSV/TSV, streamed JSON arrays (including named arrays), JSONL, ODS and SpreadsheetML XML. Binary XLS and XLSB formula caches remain unavailable and macros do not execute. TXT, DOCX and text-based PDFs have limited readers. Scanned documents, older BIFF versions, protected workbooks and proprietary formats need additional readers and are reported accordingly.
 
 The safe expression engine implements exact arithmetic, comparisons, lazy conditionals, supported aggregate/range, lookup, criteria and date functions. Calendar calculations respect calendar months, leap years and explicit expiry-month interpretation. The expanded engine recognizes 102 function names in documented forms, named ranges/constants, structured table references and shared formulas. See `docs/specs/excel-compatibility-v3.md`. Unsupported formulas, external links, VBA, data-model calculations and ambiguous dependencies remain explicit issues; their old cached values are not accepted as a fresh audit calculation.
 
