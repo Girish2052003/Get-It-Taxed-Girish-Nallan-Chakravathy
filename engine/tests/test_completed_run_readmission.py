@@ -90,6 +90,62 @@ class CompletedRunReadmissionTests(unittest.TestCase):
         self.assertEqual([1], [row["attempt"] for row in checked])
         self.assertTrue(all(row["tool_budget"] == 0 for row in checked))
 
+    def test_changed_task_completion_order_preserves_completed_workbooks_and_budgets(self):
+        app = Application(self.root / "concurrent-application")
+        self.addCleanup(app.shutdown)
+        settings = app.store.get()
+        settings.update(worker_selection="manual", max_workers=4, profiles=[], roles={})
+        app.store.save(settings)
+        original_run_tasks = service.run_tasks
+
+        def ordered_tasks(*args, reverse=False, **kwargs):
+            # Run the actual workers and verifier. Only their arrival order at
+            # the publication boundary changes, deterministically.
+            outcome = original_run_tasks(*args, **kwargs)
+            identities = [task["id"] for task in args[2]["tasks"] if task["id"] in outcome["results"]]
+            if reverse:
+                identities.reverse()
+            outcome["results"] = {identity: outcome["results"][identity] for identity in identities}
+            return outcome
+
+        with patch.object(app, "_launch"), patch.object(service, "run_tasks", side_effect=ordered_tasks):
+            run = app.dispatch("demo.start", {})["run_id"]
+            app._run(run, threading.Event())
+        completed = app.record(run)
+        self.assertEqual("verified", completed["status"], completed["issues"])
+        self.assertEqual(2, len(completed["reports"]))
+        branches = [json.dumps([item["scope"]["company"], item["scope"]["branch"]])
+                    for item in completed["completed_branches"]]
+        states = {branch: app.ledger.states(run, branch) for branch in branches}
+        publications = {branch: app.ledger.publication_state(run, branch + ":workbook") for branch in branches}
+        history = retained.RetainedReceiptReadmissionTests().history(app.ledger)
+        original = {path: Path(path).read_bytes() for path in completed["reports"]}
+
+        inventory = app._run_path(run) / "source-inventory.json"
+        inventory_bytes = inventory.read_bytes()
+        inventory.write_bytes(inventory_bytes + b"\n")
+        try:
+            with self.assertRaisesRegex(service.PlanError, "integrity commitment"):
+                app.resume(run)
+            self.assertEqual("waiting", app.record(run)["status"])
+            self.assertEqual([], app.record(run)["reports"])
+            self.assertEqual(original, {path: Path(path).read_bytes() for path in original})
+        finally:
+            inventory.write_bytes(inventory_bytes)
+
+        with patch.object(service, "run_tasks", side_effect=lambda *args, **kwargs: ordered_tasks(*args, reverse=True, **kwargs)):
+            current = self.resume(app, run)
+        self.assertEqual("verified", current["status"], current["issues"])
+        self.assertEqual(completed["reports"], current["reports"])
+        self.assertEqual([], current.get("historical_reports", []))
+        self.assertEqual(states, {branch: app.ledger.states(run, branch) for branch in branches})
+        self.assertEqual(publications, {branch: app.ledger.publication_state(run, branch + ":workbook") for branch in branches})
+        self.assertEqual(history, retained.RetainedReceiptReadmissionTests().history(app.ledger))
+        self.assertEqual(original, {path: Path(path).read_bytes() for path in original})
+        checked = [json.loads(line) for line in (app._run_path(run) / "current-checks.jsonl").read_text().splitlines()]
+        self.assertEqual(10, len(checked))
+        self.assertTrue(all(row["attempt"] == 1 and row["tool_budget"] == 0 for row in checked))
+
     def test_completed_old_failure_is_withdrawn_and_historical_files_are_identified(self):
         app, run, report, branch, history = self.completed(unknown=True)
         states = app.ledger.states(run, branch)

@@ -444,6 +444,11 @@ def final_accountability(plan, template, outcome, *, provisional_task=None):
     results = copy.deepcopy(outcome["results"])
     issues = copy.deepcopy(outcome["issues"])
     tasks = {task["id"]: task for task in plan["tasks"]}
+    # Worker completion order is not a report change. Keep the plan's task
+    # order while retaining every task's own output-row and cell sequence.
+    # Unknown result identities still fail instead of being silently dropped.
+    task_order = {identity: index for index, identity in enumerate(tasks)}
+    results = dict(sorted(results.items(), key=lambda item: task_order[item[0]]))
     classifications = {(c["sheet"], c["cell"]): c for c in plan["cells"]}
     bad, owners = set(), {}
     effective_tasks = {task["id"]: results.get(task["id"], {}).get("effective_task", task) for task in plan["tasks"]}
