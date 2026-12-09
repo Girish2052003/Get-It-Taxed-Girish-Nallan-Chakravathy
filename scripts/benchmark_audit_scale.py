@@ -19,6 +19,7 @@ import sys
 import threading
 import time
 import zipfile
+from contextlib import ExitStack, closing
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -72,7 +73,7 @@ def source_oracle(source, files, rows, database):
     """
     started = time.perf_counter()
     raw_count, raw_total = 0, Decimal(0)
-    with sqlite3.connect(database) as db:
+    with closing(sqlite3.connect(database)) as db, db:
         db.execute("CREATE TABLE original_files(path TEXT PRIMARY KEY, sha256 TEXT UNIQUE NOT NULL, "
                    "rows INTEGER NOT NULL, table_id TEXT UNIQUE, indexed INTEGER NOT NULL DEFAULT 0)")
         for ordinal in range(files):
@@ -207,7 +208,7 @@ def engine_digest():
 def verify_inventory(inventory, database, files, rows):
     if inventory.get("errors") or len(inventory["files"]) != files or len(inventory["tables"]) != files:
         raise AssertionError("Application catalog omitted a source, repeated a table, or reported extraction errors")
-    with sqlite3.connect(database) as db:
+    with closing(sqlite3.connect(database)) as db, db:
         db.execute("UPDATE original_files SET indexed=0,table_id=NULL")
         for item in inventory["files"]:
             updated = db.execute("UPDATE original_files SET indexed=1 WHERE path=? AND sha256=? AND indexed=0",
@@ -233,7 +234,7 @@ def verify_population_evidence(evidence, database, files, rows):
             or len(evidence.get("inputs", [])) != files or len(evidence.get("selected_rows", [])) != count
             or any(evidence.get("excluded_rows", {}).values()) or evidence.get("population_exclusions")):
         raise AssertionError("A financial receipt does not account for the complete requested population")
-    with sqlite3.connect(database) as db:
+    with closing(sqlite3.connect(database)) as db, db:
         db.execute("CREATE TEMP TABLE selected(table_id TEXT,row INTEGER,PRIMARY KEY(table_id,row))")
         db.execute("CREATE TEMP TABLE source_inputs(table_id TEXT PRIMARY KEY)")
         for item in evidence["inputs"]:
@@ -304,7 +305,7 @@ def verify_run(record, data_dir, oracle):
     output = Path(record["output_dir"])
     inventory = json.loads((output / "source-inventory.json").read_text(encoding="utf-8"))
     verify_inventory(inventory, oracle["manifest"], files, rows)
-    with sqlite3.connect(Path(data_dir) / "audit.db") as db:
+    with closing(sqlite3.connect(Path(data_dir) / "audit.db")) as db, db:
         db.row_factory = sqlite3.Row
         tasks = list(db.execute("SELECT task_id,state,attempts,receipt FROM audit_tasks WHERE run=?",
                                (record["run_id"],)))
@@ -349,19 +350,20 @@ def benchmark(corpus, workspace, *, workers=1, task_timeout=300, run_timeout=180
         progress({"phase": "independent_source_oracle", "files": files, "records": oracle["detail_records"]})
     params, manifest = prepare_workload(workspace, source)
     data_dir = workspace / "application-data"
-    events = (workspace / "application-events.jsonl").open("w", encoding="utf-8")
-    event_lock = threading.Lock()
-    def emit(event):
-        with event_lock:
-            events.write(json.dumps(event, ensure_ascii=False) + "\n")
-            events.flush()
-    application = Application(data_dir, emit=emit)
-    application.store.save({**application.store.get(), "network_mode": "offline", "allow_remote_ai": False,
-                            "worker_selection": "manual", "max_workers": workers,
-                            "task_timeout_seconds": task_timeout, "run_timeout_seconds": run_timeout})
-    peak_rss = _process_tree_rss()
-    started = time.perf_counter()
-    try:
+    with ExitStack() as resources:
+        events = resources.enter_context((workspace / "application-events.jsonl").open("w", encoding="utf-8"))
+        event_lock = threading.Lock()
+        def emit(event):
+            with event_lock:
+                events.write(json.dumps(event, ensure_ascii=False) + "\n")
+                events.flush()
+        application = Application(data_dir, emit=emit)
+        resources.callback(application.shutdown)
+        application.store.save({**application.store.get(), "network_mode": "offline", "allow_remote_ai": False,
+                                "worker_selection": "manual", "max_workers": workers,
+                                "task_timeout_seconds": task_timeout, "run_timeout_seconds": run_timeout})
+        peak_rss = _process_tree_rss()
+        started = time.perf_counter()
         run_id = application.start(params, authored_requirements=manifest)["run_id"]
         last_status, last_progress = None, 0.0
         while True:
@@ -381,9 +383,6 @@ def benchmark(corpus, workspace, *, workers=1, task_timeout=300, run_timeout=180
                 raise TimeoutError("Application supervisor exceeded the benchmark's run deadline allowance")
             time.sleep(.25)
         elapsed = time.perf_counter() - started
-    finally:
-        application.shutdown()
-        events.close()
     verification_started = time.perf_counter()
     checked = verify_run(record, data_dir, oracle)
     if engine_digest() != original_engine:

@@ -1,10 +1,15 @@
 """Run polling/resume must not overlap a supervisor's record replacement."""
+import errno
+import json
+import multiprocessing as mp
 import os
 import tempfile
 import threading
+import time
 import unittest
 from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from getittaxed import service
@@ -36,7 +41,140 @@ def deny_other_read_handles_on_windows(path):
             raise ctypes.WinError(ctypes.get_last_error())
 
 
+def independent_worker_update(data_dir, run, ready, release):
+    app = service.Application(data_dir, recover=False)
+    atomic_json = service.atomic_json
+
+    def paused_commit(destination, value):
+        with deny_other_read_handles_on_windows(destination):
+            ready.set()
+            if not release.wait(15):
+                raise TimeoutError("The parent did not observe the Windows read-sharing conflict")
+        atomic_json(destination, value)
+
+    try:
+        with patch.object(service, "atomic_json", paused_commit):
+            app._update(run, experience_learning={"recorded": True, "candidate_ids": []})
+    finally:
+        app.shutdown()
+
+
 class RunRecordConcurrencyTests(unittest.TestCase):
+    def test_record_update_and_history_retry_transient_windows_read_denial(self):
+        for operation in ("record", "update", "history"):
+            with self.subTest(operation=operation), tempfile.TemporaryDirectory() as temporary:
+                app = service.Application(temporary)
+                try:
+                    run = "b" * 32
+                    path = app._run_path(run) / "run.json"
+                    original = {"run_id": run, "status": "failed", "created_at": "2026-01-01", "attempts": 4}
+                    service.atomic_json(path, original)
+                    read_text = Path.read_text
+                    attempts = []
+
+                    def briefly_denied(target, *args, **kwargs):
+                        if target == path:
+                            attempts.append(target)
+                            if len(attempts) < 3:
+                                # Windows CRT open can lose winerror and expose
+                                # only EACCES, as in the actual native failure.
+                                raise PermissionError(errno.EACCES, "Transient Windows read sharing", str(target))
+                        return read_text(target, *args, **kwargs)
+
+                    with patch.object(service, "os", SimpleNamespace(name="nt")), \
+                            patch.object(Path, "read_text", briefly_denied):
+                        if operation == "record":
+                            result = app.record(run)
+                        elif operation == "update":
+                            result = app._update(run, observed=True)
+                        else:
+                            result = app.dispatch("history.list", {})["runs"][0]
+                    self.assertEqual(len(attempts), 3)
+                    self.assertEqual({key: result[key] for key in original}, original)
+                    if operation == "update":
+                        self.assertTrue(app.record(run)["observed"])
+                finally:
+                    app.shutdown()
+
+    def test_persistent_windows_read_denial_is_bounded_and_preserves_original_error(self):
+        error = PermissionError(errno.EACCES, "Persistent Windows read denial")
+        path = Path("unused-run-record.json")
+        with patch.object(service, "os", SimpleNamespace(name="nt")), \
+                patch.object(Path, "read_text", side_effect=error) as read:
+            started = time.monotonic()
+            with self.assertRaises(PermissionError) as caught:
+                service._read_run_record(path, seconds=.025)
+            elapsed = time.monotonic() - started
+        self.assertIs(caught.exception, error)
+        self.assertGreaterEqual(elapsed, .025)
+        self.assertLess(elapsed, 2)
+        self.assertGreater(read.call_count, 1)
+
+    def test_unrelated_permission_and_corruption_errors_are_not_retried(self):
+        access_denied = PermissionError(errno.EACCES, "Explicit Windows access denial")
+        access_denied.winerror = 5
+        failures = (("posix", PermissionError(errno.EACCES, "POSIX permission denial")),
+                    ("nt", access_denied), ("nt", PermissionError("Unclassified permission denial")))
+        path = Path("unused-run-record.json")
+        for platform, error in failures:
+            with self.subTest(platform=platform, error=str(error)), \
+                    patch.object(service, "os", SimpleNamespace(name=platform)), \
+                    patch.object(Path, "read_text", side_effect=error) as read:
+                with self.assertRaises(PermissionError) as caught:
+                    service._read_run_record(path)
+                self.assertIs(caught.exception, error)
+                self.assertEqual(read.call_count, 1)
+        with patch.object(service, "os", SimpleNamespace(name="nt")), \
+                patch.object(Path, "read_text", return_value='{"attempts":') as read:
+            with self.assertRaises(json.JSONDecodeError):
+                service._read_run_record(path)
+            self.assertEqual(read.call_count, 1)
+
+    @unittest.skipUnless(os.name == "nt", "Actual Windows cross-process read-sharing gate")
+    def test_spawned_worker_read_conflict_retains_complete_records(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            app = service.Application(temporary)
+            run = "c" * 32
+            path = app._run_path(run) / "run.json"
+            original = {"run_id": run, "status": "failed", "experience_learning": None, "attempts": 4}
+            service.atomic_json(path, original)
+            context = mp.get_context("spawn")
+            ready, release = context.Event(), context.Event()
+            worker = context.Process(target=independent_worker_update, args=(temporary, run, ready, release))
+            read_text = Path.read_text
+            denials = []
+
+            def observe_actual_denial(target, *args, **kwargs):
+                try:
+                    return read_text(target, *args, **kwargs)
+                except PermissionError as error:
+                    if target == path:
+                        denials.append(error)
+                        release.set()
+                    raise
+
+            worker.start()
+            try:
+                self.assertTrue(ready.wait(30), "The spawned writer did not reach its publication boundary")
+                with patch.object(Path, "read_text", observe_actual_denial):
+                    observed = app.record(run)
+                self.assertTrue(denials, "The test did not exercise an actual Windows denied read")
+                self.assertEqual(observed["run_id"], run)
+                self.assertEqual(observed["status"], "failed")
+                self.assertEqual(observed["attempts"], 4)
+                self.assertIn(observed["experience_learning"], (None, {"recorded": True, "candidate_ids": []}))
+                worker.join(15)
+                self.assertEqual(worker.exitcode, 0)
+                self.assertEqual(app.record(run)["experience_learning"], {"recorded": True, "candidate_ids": []})
+            finally:
+                release.set()
+                worker.join(15)
+                if worker.is_alive():
+                    worker.kill()
+                    worker.join(5)
+                worker.close()
+                app.shutdown()
+
     def test_record_waits_for_supervisor_replacement_then_returns_committed_learning(self):
         with tempfile.TemporaryDirectory() as temporary:
             app = service.Application(Path(temporary) / "app")

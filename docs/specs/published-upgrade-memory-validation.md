@@ -2,8 +2,10 @@
 
 The 0.4.0 publication gate derives the previous client population from
 `packaging/published-clients.json`, checked against retained release provenance.
-It requires the two original Windows x64 clients and all six native 0.3.0
-clients. The new Windows x86 payload has no previously published x86 client;
+The current Windows/Linux scope requires six upgrade cases: the two original
+Windows x64 clients and the Windows x64/ARM64 plus Linux x64/ARM64 clients from
+0.3.0. Original six-platform 0.3.0 metadata, including Apple, remains fully
+verifiable as historical evidence. The new Windows x86 payload has no previously published x86 client;
 its current-package inspection and measured WOW64 installation are separate
 cases, not invented historical or native 32-bit OS results.
 

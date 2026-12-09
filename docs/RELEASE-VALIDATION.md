@@ -36,6 +36,18 @@ The real persistence, locking and cross-process checks remain required. This
 workspace prohibits UNIX sockets, so the real bus regression is explicitly
 skipped locally and must pass on native Linux CI.
 
+Run `48315966586`, at commit `019d01d`, subsequently passed the separate engine
+job (847 tests, 12 skips), both complete Linux native desktop jobs and all eight
+universal installer cases. Windows deployment and runtime stages also passed,
+but its Windows regression suites exposed open benchmark SQLite handles, a
+Linux-only mock that assumed `os.confstr` exists on Windows, and an ARM64
+cross-process run-record read conflict. This branch run did not stage a release.
+The continuation closes connections and application resources explicitly, makes
+the fixture portable, and retries transient Windows run-record read conflicts
+against one one-second monotonic deadline. Persistent errors propagate and
+malformed JSON is not retried. A spawned-process test requires an actual denied
+Windows read; local Linux execution cannot replace that native regression gate.
+
 Development run `48283953473` passed the engine job, all four POSIX native jobs,
 all three universal assemblies and all ten universal installer cases. Three
 Windows jobs failed before release: exact recorded bytes changed under CRLF
@@ -137,6 +149,21 @@ input allowance, but generated too slowly on this host and reached its unchanged
 900-second request timeout. The application paused with no accepted inventory or
 report and retained its state and spent budget. These outcomes are not passes.
 
+The [retained 2B continuation](validation/local-inference-2b-0.4.0.json) used
+Qwen3.5-2B-Q4_K_M with llama.cpp b12977, four CPU threads, a 16,384-token context
+and an unchanged 300-second request allowance. All 70 frozen engine snapshot
+files were subsequently matched to commit `019d01d`. The first response was
+valid JSON but failed the original-period citation check. Its correction did
+not return a complete response before the request timeout. The ordinary
+synthetic acceptance run ended waiting after 397.334 seconds, with no accepted
+inventory, plan or report. Four charged calls and the in-flight second attempt
+were retained; the sampled owned process-tree RSS peak was 2,394,877,952 bytes.
+Thinking was already disabled at both the server and model chat-template levels.
+No partial correction text was returned, so its unfinished tokens cannot be
+classified as reasoning. The model fit the measured memory allowance, but it
+did not establish financial acceptance. Actual H1 inference was not started in
+this experiment.
+
 Later continuation and real-master results must be recorded with exact source,
 model/profile, original/remaining budgets, output population and independent
 checks. A successful connection, structured response, deterministic demonstration
@@ -157,8 +184,9 @@ expansion, persisted scheduling, independent task checks and workbook publicatio
 It reconciles 20,000 distinct records to a count of 20,000, exact sum of
 2,000,100.00 and mean of 100.005. Two full-population receipts, three initially
 verified tasks and the saved original dependency formula were independently
-checked. On the recorded Linux x64 host this run took 73.876 seconds, with a
-sampled process-tree RSS peak of 708,079,616 bytes. The application cache started
+checked. The rerun after the resource-lifetime and run-record corrections took
+73.099 seconds on the recorded Linux x64 host, with a sampled process-tree RSS
+peak of 711,008,256 bytes. The application cache started
 empty; OS cache and shared-host workloads were not controlled. These timings are
 one observation, not an improvement ratio or a prediction for Anna's hardware.
 The authored plan does not establish live AI interpretation or customer financial

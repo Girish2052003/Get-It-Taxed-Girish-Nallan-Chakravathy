@@ -1,12 +1,12 @@
 {
   "version": 1,
   "passed": true,
-  "recorded_utc": "2026-12-09T13:27:21.093976+00:00",
+  "recorded_utc": "2026-12-09T14:09:52.145287+00:00",
   "acceptance_scope": "Authored synthetic plan and independently authored requirement manifest; ordinary Application indexing, scheduling, verification and workbook publication. No live model planning, customer financial acceptance, or performance at an unmeasured scale or on another computer is inferred from this workload.",
   "engine_version": "0.4.0",
-  "engine_python_tree_sha256": "660e1cd2bc640fb50877401c8ba358d67f9ce60553daa1aa078c780082553de0",
+  "engine_python_tree_sha256": "8b1b88bc161ff39f0a5f38ce0279c61c50a4b2be1218c7346d5c796289c699b9",
   "engine_source_unchanged_during_measurement": true,
-  "benchmark_script_sha256": "3fe8c746f0a5dcb7f9030240f23a3121b1e5c301fb760e4ff6c5d98ce84bd8e0",
+  "benchmark_script_sha256": "7051ac0a64ca2df4374980ce537d358390cae5a34e88d59352502511fdd02e5c",
   "host": {
     "system": "Linux",
     "machine": "x86_64",
@@ -21,16 +21,16 @@
     "model_planning": false,
     "authored_requirements": true
   },
-  "application_seconds": 73.87643918299909,
+  "application_seconds": 73.09868350300167,
   "application_cache": "initially empty, fresh data directory",
   "configured_workers": 1,
   "task_timeout_seconds": 600.0,
   "run_timeout_seconds": 1800.0,
-  "run_id": "1a7943e471fe4749b16f9568005d9fd4",
+  "run_id": "73b1dd8bea6f437fbf9978221fb11eb3",
   "reports": [
     "001-Audit-All-VERIFIED.xlsx"
   ],
-  "sampled_process_tree_peak_rss_bytes": 708079616,
+  "sampled_process_tree_peak_rss_bytes": 711008256,
   "memory_measurement": "250 ms Linux process-tree RSS samples; includes shared pages more than once; unavailable on other systems",
   "independent_source_oracle": {
     "physical_files": 10000,
@@ -38,7 +38,7 @@
     "detail_records": 20000,
     "decimal_sum": "2000100.00",
     "decimal_mean": "100.005",
-    "raw_xml_seconds": 4.0574848409996775,
+    "raw_xml_seconds": 4.84414919199844,
     "manifest": "independent-source-manifest.sqlite",
     "passed": true
   },
@@ -61,12 +61,14 @@
     },
     "passed": true
   },
-  "independent_post_run_verification_seconds": 0.8275789569997869,
+  "independent_post_run_verification_seconds": 0.6117778419975366,
   "retained_workload_storage": {
     "files": 10070,
-    "logical_bytes": 141239554,
-    "allocated_bytes": 167870464
+    "logical_bytes": 141179537,
+    "allocated_bytes": 167804928
   },
   "measurement_environment_note": "Application cache started empty. OS file-cache state and other shared-host workloads were not controlled. This is one measured workload, not a performance comparison or another machine's acceptance.",
-  "path_redaction": "Workspace-specific absolute report/manifest paths omitted from the public receipt. Source corpus is generated synthetic data."
+  "path_redaction": "Workspace-specific absolute report/manifest paths omitted from the public receipt. Source corpus is generated synthetic data.",
+  "prior_measurement_available_at_commit": "019d01d11e97e279d5c8356530386c53a3b904a6",
+  "continuation_note": "Rerun after correcting the benchmark SQLite/application lifetimes and bounded Windows run-record read coordination; this receipt describes Linux execution and does not substitute for native Windows tests."
 }

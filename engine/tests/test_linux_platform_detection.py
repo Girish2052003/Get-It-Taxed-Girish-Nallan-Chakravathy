@@ -88,7 +88,7 @@ class LinuxPlatformDetectionTests(unittest.TestCase):
             (root / "etc/os-release").write_text('NAME="Test Linux"\nID=example\nVERSION_ID="42"\nEVIL="$(touch bad)"\n', encoding="utf-8")
             executable = root / "python"
             executable.write_bytes(image(62, interpreter="/lib/ld-musl-x86_64.so.1"))
-            with patch.object(platform_support.os, "confstr", return_value=None), \
+            with patch.object(platform_support.os, "confstr", return_value=None, create=True), \
                     patch.object(platform_support.sys, "executable", str(executable)), \
                     patch.object(platform_support, "_read_text", return_value=(root / "etc/os-release").read_text()):
                 result = platform_support._linux_environment()

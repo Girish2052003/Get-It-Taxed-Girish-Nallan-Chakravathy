@@ -57,8 +57,9 @@ That receipt deliberately marks execution and installation as untested.
 
 The executable regression suite checks exact x86 payload identity, rejection of
 mixed native binaries, explicit compatibility opt-in, architecture-specific
-update selection and journalling, complete seven-envelope publication, and
-backward verification of the released six-envelope history. Synthetic PE fixtures
+update selection and journalling, complete five-platform Windows/Linux publication
+with its separately signed legacy envelope, and backward verification of the
+released six-platform 0.3.0 history. Synthetic PE fixtures
 test rejection paths; they do not prove a real desktop can run.
 
 The Windows CI matrix now has a third Windows job: a real x86 Python process on
@@ -112,9 +113,11 @@ leave immutable releases disabled.
 0.3.0 entries are checked against the exact committed build-provenance bytes and
 the complete six-platform portable population. The workflow derives its cases
 from this registry instead of leaving a stale list of old Windows versions in
-each release job. The 0.4.0 candidate therefore requires eight real prior-client
-upgrade cases: the original 0.1.0/0.2.0 Windows x64 clients and all six native
-0.3.0 clients. There is no invented old x86 release.
+each release job. The current Windows/Linux scope requires six real prior-client
+upgrade cases: the original 0.1.0/0.2.0 Windows x64 clients, then Windows x64/ARM64
+and Linux x64/ARM64 from 0.3.0. Original Apple metadata remains fully verifiable
+as historical evidence, but Apple upgrade cases are outside this publication
+scope. There is no invented old x86 release.
 
 The newer cross-platform gate uses the actual published private interpreter to
 authenticate the production-signed update, stage it and activate it through the

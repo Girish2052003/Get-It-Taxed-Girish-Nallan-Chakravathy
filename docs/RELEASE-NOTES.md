@@ -67,21 +67,38 @@ size of the knowledge base.
 ## Source storage and platform maintenance
 
 - New evidence caches use bounded SQLite shards instead of one large DuckDB file
-  per distinct workbook. Existing DuckDB records remain readable. Content-addressed
-  publication handles concurrent Windows readers only after independently checking
-  an identical regular-file winner and its complete hash.
+  per distinct workbook. Existing DuckDB records remain readable on payloads that
+  retain the legacy reader. Windows x86 supports new SQLite indexes; its installer
+  refuses migration when retained DuckDB indexes need the unavailable 32-bit
+  reader or the retained-history check is incomplete. Content-addressed publication
+  handles concurrent Windows readers only after independently checking an identical
+  regular-file winner and its complete hash.
 - Read-only BIFF8 XLS constants are extracted with explicit cell and formula-cache
   boundaries. Aggregate footers require structural evidence and are not excluded
   solely because a transaction label contains a familiar word.
-- Seven payload identities are implemented: `win-x86`, `win-x64`, `win-arm64`,
-  `linux-x64`, `linux-arm64`, `osx-x64`, `osx-arm64`. Installers and updates select
-  matching payloads. Normal updates retain the installed architecture.
-- Windows x86 execution is measured under WOW64 on x64 Windows. It is not labelled
-  native 32-bit operating-system acceptance. Linux x86, ARM32, RISC-V and native
-  ChromeOS remain outside the implemented deployment targets.
-- Release gates use the actual published Windows 0.1.0/0.2.0 clients and all six
-  published 0.3.0 clients for upgrade, rollback and re-upgrade. Preexisting protected
-  credentials, memory, source data and original task counters must survive.
+- The current release and feed scope is five Windows/Linux payloads: `win-x86`,
+  `win-x64`, `win-arm64`, `linux-x64` and `linux-arm64`. Installers and updates
+  select matching payloads; normal updates retain the installed architecture.
+  Historical Apple packages, signed metadata and optional diagnostic paths remain
+  retained, but do not authorize or block this publication or promise a 0.4.0
+  Apple package.
+- The Windows x86 execution gate measures an actual 32-bit process under WOW64
+  on x64 Windows. It does not establish native 32-bit Windows OS acceptance.
+  Linux x86, RISC-V and native ChromeOS have no established application deployment
+  acceptance. Linux ARM32 has a [preparation-only cross-publish receipt](validation/arm32-crosspublish-0.4.0.json)
+  for inspected hard-float binaries; native desktop, installer, credentials,
+  inference and update acceptance remain unestablished. ARM32 is excluded from
+  the current release and feeds.
+- The release requires eight universal installer cases: Windows automatic x64
+  and ARM64 selection, explicit x64-on-ARM64 and x86-on-x64 compatibility, and
+  Linux `.deb` plus `.tar.gz` installation on both x64 and ARM64.
+- Historical upgrade gates require six actual published clients: Windows x64
+  0.1.0 and 0.2.0, followed by Windows x64/ARM64 and Linux x64/ARM64 from 0.3.0.
+  Each must upgrade, roll back and upgrade again while preserving protected
+  credentials, approved audit memory, source data and original task counters.
+  Historical 0.3.0 metadata still verifies its original six-platform population,
+  including Apple; that retained evidence does not expand the current upgrade
+  matrix.
 - Package signatures continue to authenticate exact bytes. No GitHub immutable
   release setting or lock on Anna's editable inputs and settings is required.
 
