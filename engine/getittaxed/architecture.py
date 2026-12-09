@@ -41,6 +41,71 @@ def native_payload_files(target):
     return NATIVE_PAYLOAD_FILES if validate_platform(target).startswith("win-") else POSIX_NATIVE_PAYLOAD_FILES
 
 
+# Observed ELF machine/class/byte-order combinations are broader than the
+# released package allowlist. Recognition alone must never authorize updates.
+_LINUX_ELF_ABIS = {
+    (3, 1, 1): "x86", (62, 2, 1): "x64", (62, 1, 1): "x32",
+    (183, 2, 1): "arm64", (183, 2, 2): "arm64be",
+    (40, 1, 1): "arm32", (40, 1, 2): "arm32be",
+    (243, 1, 1): "riscv32", (243, 2, 1): "riscv64",
+    (20, 1, 2): "ppc", (20, 1, 1): "ppcle",
+    (21, 2, 2): "ppc64", (21, 2, 1): "ppc64le",
+    (22, 1, 2): "s390", (22, 2, 2): "s390x",
+    (258, 2, 1): "loongarch64",
+    (8, 1, 1): "mipsel", (8, 1, 2): "mips",
+    (8, 2, 1): "mips64el", (8, 2, 2): "mips64",
+}
+
+
+def linux_kernel_architecture(machine):
+    """Normalize kernel-reported machine names, not CPU capability guesses."""
+    machine = machine.strip().lower()
+    aliases = {
+        "amd64": "x64", "x86_64": "x64", "x86": "x86",
+        "i386": "x86", "i486": "x86", "i586": "x86", "i686": "x86",
+        "aarch64": "arm64", "arm64": "arm64", "aarch64_be": "arm64be",
+        "arm64be": "arm64be", "arm": "arm32", "armhf": "arm32",
+        "armel": "arm32", "armeb": "arm32be",
+        "riscv32": "riscv32", "riscv64": "riscv64",
+        "ppc": "ppc", "powerpc": "ppc", "ppcle": "ppcle",
+        "ppc64": "ppc64", "powerpc64": "ppc64", "ppc64le": "ppc64le",
+        "powerpc64le": "ppc64le", "s390": "s390", "s390x": "s390x",
+        "loongarch64": "loongarch64", "mips": "mips", "mipsel": "mipsel",
+        "mips64": "mips64", "mips64el": "mips64el",
+    }
+    if machine in aliases:
+        return aliases[machine]
+    if machine in {"armv5l", "armv5tel", "armv6l", "armv7l", "armv8l"}:
+        return "arm32"
+    if machine in {"armv5b", "armv6b", "armv7b", "armv8b"}:
+        return "arm32be"
+    return "unknown"
+
+
+def _observed_elf_architecture(header):
+    """Read ELF metadata only; does not establish full ABI or execution support."""
+    if (header[:4] != b"\x7fELF" or len(header) < 52 or
+            header[4] not in (1, 2) or header[5] not in (1, 2) or header[6] != 1):
+        raise ArchitectureError("A native ELF component has an invalid executable header.")
+    endian = "<" if header[5] == 1 else ">"
+    kind, machine, version = struct.unpack_from(endian + "HHI", header, 16)
+    arch = _LINUX_ELF_ABIS.get((machine, header[4], header[5]))
+    if arch is None or kind not in (2, 3) or version != 1:
+        raise ArchitectureError("A native ELF component has an unsupported architecture or image type.")
+    size = 52 if header[4] == 1 else 64
+    if len(header) < size or struct.unpack_from(endian + "H", header, 40 if size == 52 else 52)[0] != size:
+        raise ArchitectureError("A native ELF component has a truncated or invalid executable header.")
+    return arch
+
+
+def linux_process_architecture(source):
+    """Observe a running interpreter's executable without loading it."""
+    context = nullcontext(source) if hasattr(source, "read") else open(source, "rb")
+    with context as handle:
+        handle.seek(0)
+        return _observed_elf_architecture(handle.read(64))
+
+
 def binary_identity(source):
     """Inspect bounded executable metadata without loading or running code.
 
@@ -55,16 +120,9 @@ def binary_identity(source):
             handle.seek(0)
             return "PE", {pe_architecture(handle)}
         if header[:4] == b"\x7fELF":
-            if len(header) < 52 or header[4] not in (1, 2) or header[5] not in (1, 2) or header[6] != 1:
-                raise ArchitectureError("A native ELF component has an invalid executable header.")
-            endian = "<" if header[5] == 1 else ">"
-            kind, machine, version = struct.unpack_from(endian + "HHI", header, 16)
-            arch = _ELF_ARCHITECTURES.get(machine)
-            if arch is None or kind not in (2, 3) or version != 1 or header[4] != (1 if arch == "x86" else 2):
-                raise ArchitectureError("A native ELF component has an unsupported architecture or image type.")
-            size = struct.unpack_from(endian + "H", header, 40 if header[4] == 1 else 52)[0]
-            if size != (52 if header[4] == 1 else 64) or len(header) < size:
-                raise ArchitectureError("A native ELF component has a truncated executable header.")
+            arch = _observed_elf_architecture(header)
+            if arch not in _ELF_ARCHITECTURES.values():
+                raise ArchitectureError("A native ELF component has an unsupported release architecture.")
             return "ELF", {arch}
 
         def thin(value):
@@ -389,6 +447,13 @@ def architecture_info():
             native, process, source = _windows_architecture()
         except (AttributeError, OSError):
             pass
+    elif system == "Linux":
+        native = linux_kernel_architecture(platform.machine())
+        source = "kernel machine and executable header"
+        try:
+            process = linux_process_architecture(sys.executable)
+        except (ArchitectureError, OSError):
+            process = "unknown"
     else:
         measured = platform.machine().lower()
         native = process = {"amd64": "x64", "x86_64": "x64", "aarch64": "arm64", "arm64": "arm64",
