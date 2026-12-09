@@ -25,7 +25,11 @@ def collect(directory, version):
         if result.get("update_sha256") != sha256_file(directory / update_asset(version, item["platform"])):
             raise ValueError("Published upgrade evidence authenticated different update bytes.")
         if item["from_version"] not in ("0.1.0", "0.2.0"):
-            validate_upgrade_result(result, item["platform"], item["from_version"], version)
+            expected_mode = item["execution_mode"]
+            validate_upgrade_result(result, item["platform"], item["from_version"], version,
+                                    allow_wow64=expected_mode == "wow64_compatibility")
+            if result.get("execution_mode", "native") != expected_mode:
+                raise ValueError("Published upgrade evidence differs from its declared execution mode.")
         elif item["platform"] != "win-x64" or not isinstance(result.get("checks"), list) or len(result["checks"]) < 6:
             raise ValueError("The retained original Windows upgrade checks did not complete.")
         receipts.append({"case": item["case"], "platform": item["platform"], **result})

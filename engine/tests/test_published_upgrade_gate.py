@@ -3,9 +3,12 @@ import hashlib
 import importlib
 import json
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
+from xml.etree import ElementTree as ET
 
 SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
@@ -14,14 +17,20 @@ collector = importlib.import_module("collect_upgrade_evidence")
 history = importlib.import_module("published_release_history")
 
 
-def receipt(platform="linux-arm64"):
+def receipt(platform="linux-arm64", previous="0.3.0", current="0.4.0", *, wow64=False):
     runtime = {"native_platform": platform, "process_platform": platform, "emulated": False}
+    mode = "native"
+    if wow64:
+        runtime = {"native_platform": "win-x64", "process_platform": "win-x86", "emulated": True}
+        mode = "wow64_compatibility"
     stages = [{"stage": name, "version": version, "platform": platform,
-               "runtime_architecture": dict(runtime), "private_engine_origin_verified": True}
-              for name, version in (("original", "0.3.0"), ("staged", "0.3.0"), ("activated", "0.4.0"),
-                                    ("rolled_back", "0.3.0"), ("reactivated", "0.4.0"))]
+               "runtime_architecture": dict(runtime), "private_engine_origin_verified": True,
+               "execution_mode": mode, "native_execution": not wow64}
+              for name, version in (("original", previous), ("staged", previous), ("activated", current),
+                                    ("rolled_back", previous), ("reactivated", current))]
     return {"passed": True, "upgrade_performed": True, "platform": platform,
-            "from_version": "0.3.0", "to_version": "0.4.0", "stages": stages,
+            "from_version": previous, "to_version": current, "stages": stages,
+            "execution_mode": mode, "native_execution": not wow64,
             "verified": {name: True for name in ("protected_credential", "provider_configuration",
                           "verified_tasks_and_attempts", "approved_audit_memory", "legacy_source_rows",
                           "independent_desktop_workbook_oracle", "original_recovery_component", "production_publisher_signature",
@@ -30,6 +39,52 @@ def receipt(platform="linux-arm64"):
 
 
 class PublishedUpgradeGateTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform.startswith("linux"), "The private Linux upgrade bus is platform-specific")
+    def test_linux_upgrade_session_cannot_autostart_an_unowned_credential_service(self):
+        observations = []
+
+        def inspect_session(command, **options):
+            configs = [item.split("=", 1)[1] for item in command if item.startswith("--config-file=")]
+            self.assertEqual(len(configs), 1,
+                             "The upgrade caller must use the same non-activating bus as the native credential gate.")
+            config = ET.parse(configs[0]).getroot()
+            for tag in ("servicedir", "standard_session_servicedirs", "include", "includedir"):
+                self.assertEqual(list(config.iter(tag)), [])
+            runtime = Path(options["env"]["XDG_RUNTIME_DIR"])
+            self.assertTrue(runtime.is_dir())
+            self.assertEqual(config.findtext("listen"), "unix:tmpdir=" + str(runtime))
+            self.assertEqual(Path(command[command.index("--inside-session") + 1]), runtime.parent)
+            observations.append(True)
+            return subprocess.CompletedProcess(command, 0)
+
+        arguments = ["verify_published_upgrade.py", "synthetic-old.zip", "synthetic-new.gitu",
+                     "synthetic-installation", "synthetic-evidence.json", "--platform", "linux-x64",
+                     "--from-version", "0.3.0", "--to-version", "0.4.0"]
+        with patch.object(sys, "argv", arguments), \
+                patch.object(gate.subprocess, "run", side_effect=inspect_session):
+            gate.main()
+        self.assertEqual(observations, [True])
+
+    def test_x86_upgrade_requires_explicit_wow64_permission_and_measured_stage_labels(self):
+        value = receipt("win-x86", "0.4.0", "0.5.0", wow64=True)
+        with self.assertRaises(RuntimeError):
+            gate.validate_upgrade_result(value, "win-x86", "0.4.0", "0.5.0")
+        try:
+            gate.validate_upgrade_result(value, "win-x86", "0.4.0", "0.5.0", allow_wow64=True)
+        except TypeError as exc:
+            self.fail("The upgrade validator has no explicit WOW64 evidence path: " + str(exc))
+        for field, altered in (("execution_mode", "native"), ("native_execution", True)):
+            for scope in ("receipt", "activated"):
+                with self.subTest(field=field, scope=scope):
+                    invalid = receipt("win-x86", "0.4.0", "0.5.0", wow64=True)
+                    target = invalid if scope == "receipt" else invalid["stages"][2]
+                    target[field] = altered
+                    with self.assertRaisesRegex(ValueError, "mislabels"):
+                        gate.validate_upgrade_result(invalid, "win-x86", "0.4.0", "0.5.0", allow_wow64=True)
+        value["stages"][2]["runtime_architecture"]["native_platform"] = "win-arm64"
+        with self.assertRaises(RuntimeError):
+            gate.validate_upgrade_result(value, "win-x86", "0.4.0", "0.5.0", allow_wow64=True)
+
     def test_receipt_requires_actual_ordered_version_transitions(self):
         value = receipt()
         gate.validate_upgrade_result(value, "linux-arm64", "0.3.0", "0.4.0")
@@ -67,19 +122,19 @@ class PublishedUpgradeGateTests(unittest.TestCase):
             value.update(old_portable_sha256=item["sha256"], update_sha256=hashlib.sha256(package.read_bytes()).hexdigest())
             (directory / ("upgrade-from-" + item["case"] + ".json")).write_text(json.dumps(value))
 
-    def test_release_collection_requires_exact_eight_historical_clients_and_package_bytes(self):
+    def test_release_collection_requires_exact_six_receiving_historical_clients_and_package_bytes(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             self.evidence_fixture(root)
             combined = collector.collect(root, "0.4.0")
-            self.assertEqual(combined["expected_client_count"], 8)
-            self.assertEqual(len(combined["upgrades"]), 8)
-            path = root / "upgrade-from-0.3.0-osx-arm64.json"
+            self.assertEqual(combined["expected_client_count"], 6)
+            self.assertEqual(len(combined["upgrades"]), 6)
+            path = root / "upgrade-from-0.3.0-linux-arm64.json"
             original = path.read_bytes(); path.unlink()
             with self.assertRaisesRegex(ValueError, "exact historical client population"):
                 collector.collect(root, "0.4.0")
             path.write_bytes(original)
-            (root / collector.update_asset("0.4.0", "osx-arm64")).write_bytes(b"different package")
+            (root / collector.update_asset("0.4.0", "linux-arm64")).write_bytes(b"different package")
             with self.assertRaisesRegex(ValueError, "different update bytes"):
                 collector.collect(root, "0.4.0")
 
@@ -91,6 +146,30 @@ class PublishedUpgradeGateTests(unittest.TestCase):
             path.write_text(json.dumps(value))
             with self.assertRaisesRegex(ValueError, "historical client identity"):
                 collector.collect(root, "0.4.0")
+
+    def test_next_release_collects_x86_wow64_without_accepting_a_native_execution_claim(self):
+        recorded = {"asset": "GetItTaxed-0.4.0-Windows-x86.zip", "sha256": "1" * 64}
+        with tempfile.TemporaryDirectory() as temporary, \
+                patch.dict(history.PUBLISHED_CLIENTS, {"0.4.0": {"win-x86": recorded}}, clear=True):
+            root = Path(temporary)
+            package = root / "GetItTaxed-0.5.0-Windows-x86.gitu"
+            package.write_bytes(b"synthetic x86 evidence-collection fixture")
+            value = receipt("win-x86", "0.4.0", "0.5.0", wow64=True)
+            value.update(old_portable_sha256="1" * 64,
+                         update_sha256=hashlib.sha256(package.read_bytes()).hexdigest())
+            path = root / "upgrade-from-0.4.0-win-x86.json"
+            path.write_text(json.dumps(value))
+            try:
+                combined = collector.collect(root, "0.5.0")
+            except ValueError as exc:
+                self.fail("The next release cannot collect its recorded x86 upgrade: " + str(exc))
+            self.assertEqual(combined["expected_client_count"], 1)
+            self.assertEqual(combined["upgrades"][0]["execution_mode"], "wow64_compatibility")
+            self.assertIs(combined["upgrades"][0]["native_execution"], False)
+            value["native_execution"] = True
+            path.write_text(json.dumps(value))
+            with self.assertRaisesRegex(ValueError, "mislabels"):
+                collector.collect(root, "0.5.0")
 
 
 if __name__ == "__main__":

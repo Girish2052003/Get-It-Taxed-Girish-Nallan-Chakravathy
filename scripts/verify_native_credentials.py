@@ -27,6 +27,7 @@ import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from xml.sax.saxutils import escape
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 from getittaxed.config import DEFAULTS, SettingsStore
@@ -256,6 +257,26 @@ def perform(root, daemon):
                 "finished_at": datetime.now(timezone.utc).isoformat()}
 
 
+def isolated_session_command(root, environment, program):
+    """Use one private, non-activating bus for native credential/upgrade gates.
+
+    The ordinary application still uses its real desktop session. Test fixtures
+    explicitly own their daemon; a readiness query must not start a second host
+    service against the same temporary keyring before that daemon is ready.
+    """
+    root = Path(root)
+    runtime = Path(environment["XDG_RUNTIME_DIR"])
+    if not runtime.is_dir() or root.resolve() not in runtime.resolve().parents:
+        raise ValueError("An owned private runtime directory is required for the native test bus.")
+    bus_config = root / "private-session.conf"
+    bus_config.write_text(
+        '<busconfig><type>session</type><auth>EXTERNAL</auth>'
+        '<listen>unix:tmpdir=' + escape(str(runtime)) + '</listen>'
+        '<policy context="default"><allow send_destination="*" eavesdrop="true"/>'
+        '<allow eavesdrop="true"/><allow own="*"/></policy></busconfig>', encoding="utf-8")
+    return ["dbus-run-session", "--config-file=" + str(bus_config), "--", *program]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--report", type=Path)
@@ -291,7 +312,8 @@ def main():
                 path = root / name.lower()
                 path.mkdir(mode=0o700)
                 environment[name] = str(path)
-            command = ["dbus-run-session", "--", sys.executable, str(Path(__file__).resolve()), "--inside-session", str(root), "--daemon", args.daemon]
+            command = isolated_session_command(root, environment, [sys.executable,
+                       str(Path(__file__).resolve()), "--inside-session", str(root), "--daemon", args.daemon])
             if args.report:
                 command += ["--report", str(args.report.resolve())]
             subprocess.run(command, env=environment, check=True, timeout=90)

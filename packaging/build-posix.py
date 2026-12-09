@@ -30,7 +30,9 @@ sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "engine"))
 from posix_runtime import download_runtime, extract_runtime, native_host, normalize_tree, prune_build_tools, sha256, verify_native_files
 from posix_portable import inspect_portable
+from posix_dependencies import dependency_plan, dotnet_runtime_identifier
 from getittaxed import __version__
+from getittaxed.architecture import CANDIDATE_PLATFORMS
 from getittaxed.__main__ import default_data_dir
 
 
@@ -88,6 +90,7 @@ def portable_zip(package, output, manifest):
 def package_linux(package, output, version, architecture, glibc_minimum):
     if not isinstance(glibc_minimum, str) or not re.fullmatch(r"\d+(?:\.\d+)+", glibc_minimum):
         raise ValueError("The Linux installer needs the measured native dependency GLIBC requirement.")
+    debian_architecture = {"x64": "amd64", "arm64": "arm64", "arm32": "armhf"}[architecture]
     stem = f"GetItTaxed-{version}-Linux-{architecture}"
     stage = output / "deb-root"
     seed = stage / "usr/lib/get-it-taxed"
@@ -106,7 +109,7 @@ def package_linux(package, output, version, architecture, glibc_minimum):
 Version: {version}
 Section: office
 Priority: optional
-Architecture: {"amd64" if architecture == "x64" else "arm64"}
+Architecture: {debian_architecture}
 Maintainer: Get It Taxed project
 Installed-Size: {size_kib}
 Depends: libc6 (>= {glibc_minimum}), libgcc-s1, libstdc++6, libx11-6, libice6, libsm6, libfontconfig1, libfreetype6, libgssapi-krb5-2, zlib1g, libssl3 | libssl3t64, libicu74 | libicu76 | libicu72 | libicu70, ca-certificates, tzdata, dbus-user-session
@@ -255,7 +258,7 @@ def installed_gate(platform, installers, output, version):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--platform", choices=("linux-x64", "linux-arm64", "osx-x64", "osx-arm64"), required=True)
+    parser.add_argument("--platform", choices=("linux-x64", "linux-arm64", "linux-arm32", "osx-x64", "osx-arm64"), required=True)
     parser.add_argument("--output", type=Path, default=ROOT / "artifacts")
     parser.add_argument("--version", default=__version__)
     parser.add_argument("--cache", type=Path)
@@ -287,8 +290,12 @@ def main():
     if version_probe["version"] != [3, 12, 10]:
         raise RuntimeError("The actual private interpreter differs from pinned CPython3.12.10.")
     preparation["executed_private_python"] = version_probe
-    run([interpreter, "-I", "-B", "-m", "pip", "install", "--disable-pip-version-check", "--only-binary=:all:", "--no-compile",
-         "--report", output / "python-dependency-install.json", "-r", ROOT / "engine/requirements.txt"])
+    policy = dependency_plan((ROOT / "engine/requirements.txt").read_text(), args.platform)
+    selected_requirements = output / "selected-python-requirements.txt"
+    selected_requirements.write_text(policy["requirements"], encoding="utf-8")
+    preparation["dependency_policy"] = {key: value for key, value in policy.items() if key != "requirements"}
+    run([interpreter, "-I", "-B", "-m", "pip", "install", "--disable-pip-version-check", *policy["pip_format_arguments"], "--no-compile",
+         "--report", output / "python-dependency-install.json", "-r", selected_requirements])
     cryptography_pin = next(line.strip() for line in (ROOT / "engine/requirements.txt").read_text().splitlines() if line.startswith("cryptography=="))
     run([bootstrap_interpreter, "-I", "-B", "-m", "pip", "install", "--disable-pip-version-check", "--only-binary=:all:", "--no-compile",
          "--report", output / "bootstrap-dependency-install.json", cryptography_pin])
@@ -308,11 +315,11 @@ def main():
     write_json(output / "runtime-preparation.json", preparation)
     project = ROOT / "desktop/GetItTaxed.CrossPlatform/GetItTaxed.CrossPlatform.csproj"
     run([args.dotnet, "restore", project, "--locked-mode", "-p:SelfContained=true"], timeout=900)
-    run([args.dotnet, "publish", project, "-c", "Release", "-r", args.platform, "--no-restore",
+    run([args.dotnet, "publish", project, "-c", "Release", "-r", dotnet_runtime_identifier(args.platform), "--no-restore",
          "--self-contained", "true", "-o", app, "-p:Version=" + args.version], timeout=900)
     shutil.copy2(ROOT / "README.md", app / "README.md")
     shutil.copytree(ROOT / "docs", app / "docs")
-    shutil.copy2(ROOT / "engine/requirements.txt", app / "BUNDLED-DEPENDENCIES.txt")
+    shutil.copy2(selected_requirements, app / "BUNDLED-DEPENDENCIES.txt")
     write_json(app / "BUNDLED-POSIX-RUNTIME.json", preparation)
     normalize_tree(package)
     run([interpreter, "-I", "-B", "-m", "getittaxed", "self-test"])
@@ -342,7 +349,8 @@ def main():
         installed_gate(args.platform, installers, output, args.version)
     receipt = {"schema": 1, "platform": args.platform, "version": args.version,
                "private_engine_native_execution": True, "native_desktop_and_installer_gate": not args.skip_desktop_tests,
-               "release_acceptance_complete": not args.skip_desktop_tests,
+               "release_acceptance_complete": not args.skip_desktop_tests and args.platform not in CANDIDATE_PLATFORMS,
+               "target_status": "preparation_only" if args.platform in CANDIDATE_PLATFORMS else "established_package_target",
                "publisher_os_certificate_used": False,
                "artifacts": [{"name": path.name, "bytes": path.stat().st_size, "sha256": sha256(path)} for path in [portable, *installers.values()]],
                "elapsed_seconds": round(time.monotonic() - start, 3), "finished_at": datetime.now(timezone.utc).isoformat()}

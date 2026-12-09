@@ -26,7 +26,7 @@ from .planning_context import (
     pack,
     wire_size,
 )
-from .providers import ProviderError, ProviderUnavailable
+from .providers import ProviderBudgetExhausted, ProviderError, ProviderUnavailable
 from .requirements import (
     check_mappings,
     evidence_index,
@@ -67,6 +67,8 @@ Expression uses restricted arithmetic/functions; variables map names to declared
 """
 INVENTORY_LANGUAGE = """Blindly inventory every requested output and all scope declarations in the supplied workbook pages before any operations are proposed. A blank or historical number can be a target. Read cross-sheet references, notes, validations and settings wherever situated. Never invent locations, count records, or map source fields here. A scope value, instruction or heading is not an output destination merely because it is populated.
 This is the output template, not the SOURCE inventory. Blank cells prepared for requested values are output locations; unrelated blank formatting is not a request. Absence of transaction rows in a template does not establish missing source evidence. Sources are retrieved in the subsequent planning phase. Report uncertainty about requirements or placement here, not a missing-source conclusion inferred from empty template cells.
+When the template requests branch discovery from current SOURCE, omit scope.branches or use [] to defer that discovery to the source-planning phase. This explicit deferral is not itself ambiguous or missing evidence. If the template instead names expected branches, retain the complete explicit list with its original citations; do not broaden or replace it with discovered names.
+For a single company, put its identity and citations together in scope.company and scope.metadata.requirement_refs; omit scope.companies. For an explicitly multi-company audit, each scope.companies item has its own metadata citations. A nested citation does not establish a separately declared top-level identity or period. Do not duplicate the company once per requirement, invent an alias, or put a branch-discovery instruction into a branch-name list.
 Separate the instruction/heading from the destination it describes. Read the actual adjacent cells, formulas, merged ranges and any explicit destination wording before choosing the target; never assume a fixed row or column offset. A formula cell is its own expression output, not a conflicting second requirement for its neighboring label. Use a scalar metric without output_columns or columns_unresolved for a single value. Use metric table for repeated output rows, with exactly one of output_columns or columns_unresolved. Plain detail columns all use role value; grouped columns are grouping keys followed by the requested aggregate measures.
 For each requirement, sheet is the exact worksheet name and target is the bare uppercase A1-style coordinate of the requested output cell. target is not a heading, descriptive label, sheet-qualified address, range or citation. refs identify the original instruction/heading cells or instruction_id that justify this output; their locations can differ from target. Determine placement from current workbook evidence, and report an issue if that evidence does not establish a destination.
 Prefer references {ref_id:"exact ID shown beside the original cell or instruction"}. Select the original evidence; the engine supplies its exact sheet/location/text before all checks. IDs are bound to this template and usable only after the complete original record is delivered. A reference with ref_id cannot also contain sheet, cell, instruction_id or text. Legacy {sheet,cell,text?} and {sheet,instruction_id,text?} remain valid. Cell values, formulas and comments have distinct references. A scope identity must cite original wording containing that company, branch or alias; a period must cite its original date expression. Correct unsupported citations using actual evidence. previous_failure describes a rejected proposal, not a template requirement or proof of missing evidence; do not erase documented scope merely to avoid that error.
@@ -81,9 +83,45 @@ BLIND_INVENTORY_LANGUAGE = " Independently discover every requested output from 
 
 
 def inventory_inputs(documents):
-    """The same original-page envelope is counted before and sent during planning."""
+    """Count and send identical lossless batches within the native byte ceiling.
+
+    The evidence-page preference is not the whole request. At the permitted
+    largest setting, two pages plus the inventory contract/schema can exceed
+    REQUEST_BYTES. Split only at original document-page boundaries; do not
+    truncate context or silently replace the user's captured page size.
+    """
+    index = documents.directory("workbook-index")
+    prompt_size = len((SECURITY + INVENTORY_LANGUAGE + BLIND_INVENTORY_LANGUAGE + READ_LANGUAGE).encode("utf-8"))
+    schema_size = wire_size(inventory_request_schema(READ_SCHEMA)) + 70
+
+    def envelope(batch):
+        return {"phase": "inventory", "workbook": batch, "sheet_index": index}
+
+    def fits(batch):
+        body = {"input": {**envelope(batch), "inventory_origin": "blind_verifier"},
+                "previous_failure": None, "attempt": 1}
+        return prompt_size + wire_size(body) + schema_size <= REQUEST_BYTES
+
     for batch in documents.workbook_pages():
-        yield {"phase": "inventory", "workbook": batch, "sheet_index": documents.directory("workbook-index")}
+        current = []
+        for page in batch:
+            if current and not fits([*current, page]):
+                yield envelope(current)
+                current = []
+            if not current and not fits([page]):
+                raise PlanError("An original inventory document page and its contract exceed the native request limit. "
+                                "Choose a smaller evidence-page setting for a new audit; no evidence was discarded.")
+            current.append(page)
+        if current:
+            yield envelope(current)
+
+
+def _inventory_passes(number, data):
+    return (
+        (f"inventory:page:{number}", INVENTORY_LANGUAGE, data, "planner", "verifier"),
+        (f"inventory:blind:page:{number}", INVENTORY_LANGUAGE + BLIND_INVENTORY_LANGUAGE,
+         {**data, "inventory_origin": "blind_verifier"}, "verifier", None),
+    )
 
 
 def all_cells(template):
@@ -193,6 +231,22 @@ class PlanningContractIncompatible(PlanningPaused):
             "The retained planning request does not match the current planning contract or evidence projection. "
             "Its checkpoints, proposals, attempts and spent budgets are preserved without migration. "
             "Resume with a compatible application build, or explicitly start a new audit with the selected inputs."
+        )
+
+
+class PlanningBudgetInsufficient(PlanningPaused):
+    """The retained budget cannot cover even the remaining initial inventory."""
+
+    category = "planning_budget_insufficient"
+
+    def __init__(self, details):
+        self.details = details
+        super().__init__(
+            f"The remaining inventory requires at least {details['minimum_inventory_requests']} model requests, "
+            f"but only {details['remaining_model_requests']} remain in this run's request budget. "
+            "Source planning, evidence retrieval and repairs may require additional requests. "
+            "Start a new audit with a larger request budget, or use a capable model and a larger evidence-page "
+            "setting that fits its context. This run's limits, spent budget and checkpoints were not changed."
         )
 
 
@@ -352,6 +406,13 @@ class TemplatePlanner:
             if not state.get("in_flight"):
                 state["attempts"] += 1
                 state["in_flight"] = True
+                # Planning requests are serial within this run. Persist the
+                # durable counter before trying a new logical attempt so a
+                # denied first reservation is distinguishable from a request
+                # already sent, including after a process interruption.
+                started_calls = self._model_request_count()
+                if started_calls is not None:
+                    state["attempt_start_calls"] = started_calls
             atomic_json(self.state_path, self.state)
             self.emit({"message": f"Interpreting {identity} (attempt {state['attempts']} of {max_attempts})", "completed": 0, "total": 0})
             try:
@@ -377,6 +438,21 @@ class TemplatePlanner:
                 state.update(accepted=True, value=proposal, in_flight=False)
                 atomic_json(self.state_path, self.state)
                 return copy.deepcopy(proposal)
+            except ProviderBudgetExhausted as exc:
+                started_calls = state.get("attempt_start_calls")
+                if type(started_calls) is int and self._model_request_count() == started_calls:
+                    # The reservation did not spend a request, so this
+                    # provisional attempt never ran. Older checkpoints lacking
+                    # this proof keep their original conservative count.
+                    state["attempts"] -= 1
+                    state["in_flight"] = False
+                    state.pop("attempt_start_calls", None)
+                state["waiting_reason"] = str(exc)
+                state["waiting_category"] = exc.category
+                exc.details = {**exc.details, "checkpoint": identity, "attempts": state["attempts"],
+                               "attempt_in_flight": state["in_flight"]}
+                atomic_json(self.state_path, self.state)
+                raise
             except (ProviderUnavailable, ConfigurationError) as exc:
                 state["waiting_reason"] = str(exc)
                 atomic_json(self.state_path, self.state)
@@ -387,45 +463,119 @@ class TemplatePlanner:
                     state["failure_details"] = {"kind": "inventory_validation", "attempt": state["attempts"], "issues": exc.issues}
                 else:
                     state.pop("failure_details", None)
-                for k in ("proposal", "planner_retrieval", "verifier_retrieval"):
+                for k in ("proposal", "planner_retrieval", "verifier_retrieval", "attempt_start_calls"):
                     state.pop(k, None)
                 atomic_json(self.state_path, self.state)
         raise PlanError(f"{identity} remains unresolved after {max_attempts} attempts: {state.get('failure', 'unknown failure')}")
+
+    def _model_request_count(self):
+        budget = getattr(self.gateway, "budget", None)
+        if budget is None or not callable(getattr(budget, "snapshot", None)):
+            return None
+        calls = budget.snapshot().get("calls")
+        return calls if type(calls) is int and calls >= 0 else None
 
     def _prepare(self, template, inventory):
         self.documents = PlanningDocuments(template, inventory, planning_page_bytes(getattr(self.gateway, "settings", {})))
         self.evidence = evidence_index(template)
         self.input_identity = [template["sha256"], inventory.get("sha256") or fingerprint(inventory)]
 
+    def _check_inventory_capacity(self, requests):
+        """A lower bound, never a quota increase or promise of sufficient capacity."""
+        settings = getattr(self.gateway, "settings", {})
+        budget = getattr(self.gateway, "budget", None)
+        limits = [value for value in (settings.get("max_tool_calls"), getattr(budget, "max_calls", None))
+                  if type(value) is int and value >= 0]
+        if not limits or budget is None or not callable(getattr(budget, "snapshot", None)):
+            return
+        used = budget.snapshot().get("calls")
+        if type(used) is not int or used < 0:
+            return
+        minimum = 0
+        for identity, language, data, _, reviewer in requests:
+            state = self.state.get(identity, {})
+            digest = fingerprint([self.input_identity, language, data, INVENTORY_SCHEMA])
+            if state and state.get("fingerprint") != digest:
+                raise PlanningContractIncompatible(identity, state.get("fingerprint"), digest)
+            if state.get("accepted") or state.get("attempts", 0) >= 4 and not state.get("in_flight"):
+                continue
+            # A retained valid proposal only needs its pending review. Reading
+            # more pages or correcting a new rejection can cost additional calls.
+            minimum += int(state.get("proposal") is None) + int(reviewer is not None)
+        limit = min(limits)
+        details = {"minimum_inventory_requests": minimum, "remaining_model_requests": max(0, limit - used),
+                   "configured_max_model_requests": limit, "used_model_requests": used,
+                   "planning_page_bytes": self.documents.limit}
+        atomic_json(self.run_dir / "inventory-capacity.json", {
+            "version": 1, "template_sha256": self.input_identity[0], **details,
+            "estimate": "lower_bound_for_remaining_inventory_only",
+            "later_planning_retrieval_and_repairs_included": False})
+        if minimum > limit - used:
+            raise PlanningBudgetInsufficient(details)
+
     def inventory_requirements(self, template):
         """Read all workbook pages before proposing any executable task."""
         if not hasattr(self, "documents") or self.input_identity[0] != template["sha256"]:
             self._prepare(template, {})
-        declarations, issues, scopes = [], [], []
+        declarations, issues, scopes, outcomes, failures = [], [], [], [], []
         self.reviewed_inventory = {"requirements":declarations, "issues":issues, "scopes":scopes}
-        for i, data in enumerate(inventory_inputs(self.documents), 1):
+        batches = list(inventory_inputs(self.documents))
+        self._check_inventory_capacity([request for i, data in enumerate(batches, 1)
+                                        for request in _inventory_passes(i, data)])
+        for i, data in enumerate(batches, 1):
             def check(proposal):
                 validate_inventory_proposal(template, proposal, self.evidence)
 
-            result = self._checked_request(f"inventory:page:{i}", INVENTORY_LANGUAGE, data, INVENTORY_SCHEMA, check)
-            declarations.extend(result["requirements"])
-            issues.extend(result["issues"])
-            scopes.append(normalize_scope(result["scope"], self.evidence))
             # A review of an existing proposal is vulnerable to its omissions.
-            # This independent request contains only the original workbook pages,
-            # never the first list, its classifications or its review verdict.
-            blind = self._checked_request(
-                f"inventory:blind:page:{i}",
-                INVENTORY_LANGUAGE + BLIND_INVENTORY_LANGUAGE,
-                {**data, "inventory_origin": "blind_verifier"}, INVENTORY_SCHEMA, check,
-                proposal_role="verifier", review_role=None)
-            declarations.extend(blind["requirements"])
-            issues.extend(issue for issue in blind["issues"] if issue not in issues)
-            scopes.append(normalize_scope(blind["scope"], self.evidence))
+            # The blind pass contains only original pages, never the first list,
+            # its classifications, rejection feedback or review verdict. A
+            # rejected first page must not prevent that independent discovery
+            # or hide later sheets behind one exhausted logical attempt budget.
+            requests = _inventory_passes(i, data)
+            for identity, language, original, role, reviewer in requests:
+                try:
+                    result = self._checked_request(identity, language, original, INVENTORY_SCHEMA, check,
+                                                   proposal_role=role, review_role=reviewer)
+                except (ProviderUnavailable, ConfigurationError):
+                    # Transport, cancellation and incompatible retained
+                    # contracts pause immediately. They are not exhausted
+                    # semantic interpretations and cannot authorize new work.
+                    raise
+                except PlanError as error:
+                    failure = {"category": "requirement_inventory_incomplete", "checkpoint": identity,
+                               "reason": str(error)}
+                    failures.append(failure)
+                    issues.append(failure)
+                    outcome = {"checkpoint": identity, "status": "exhausted", "reason": str(error)}
+                else:
+                    declarations.extend(result["requirements"])
+                    issues.extend(issue for issue in result["issues"] if issue not in issues)
+                    scopes.append(normalize_scope(result["scope"], self.evidence))
+                    outcome = {"checkpoint": identity, "status": "accepted"}
+                saved = self.state.get(identity, {})
+                outcome.update(attempts=saved.get("attempts", 0), fingerprint=saved.get("fingerprint"),
+                               document_pages=[{"document": page["document"], "page": page["page"]}
+                                               for page in data["workbook"]])
+                outcomes.append(outcome)
+                # This is diagnostic evidence, not an accepted manifest. In
+                # particular no caller may infer complete coverage from it.
+                atomic_json(self.run_dir / "inventory-progress.json", {
+                    "version": 1, "template_sha256": template["sha256"],
+                    "input_identity": self.input_identity, "complete": False, "outcomes": outcomes})
+        if failures:
+            # An unresolved page may contain global scope or cross-sheet rules.
+            # Retain later checked declarations for explicit recovery, but do
+            # not compile financial work using an assumed complete inventory.
+            summary = "; ".join(f"{failure['checkpoint']}: {failure['reason']}" for failure in failures)
+            raise PlanError(f"Independent requirement inventory remains incomplete in {len(failures)} pass(es). "
+                            f"Accepted discoveries from other pages are retained. {summary[:2000]}")
         scope, conflicts = merge_scopes(scopes)
         issues.extend(conflicts)
         manifest = make_manifest(template, declarations, issues=issues)
         atomic_json(self.run_dir / "requirement-manifest.json", manifest)
+        atomic_json(self.run_dir / "inventory-progress.json", {
+            "version": 1, "template_sha256": template["sha256"],
+            "input_identity": self.input_identity, "complete": True, "outcomes": outcomes})
         return manifest, scope, issues
 
     def _prepare_partial(self, proposal, plan, assigned, template, inventory):
@@ -736,24 +886,56 @@ def normalize_scope(scope, evidence, *, _path="scope"):
 
 
 def merge_scopes(declarations):
+    """Reconcile page/blind declarations without duplicating one legal scope.
+
+    Independent passes can cite different original cells for the same company.
+    Those citations must be retained together, not become two overlapping audits.
+    Only the same canonical company name coalesces; aliases never merge entities.
+    Conflicting periods or other scalar declarations remain explicit issues.
+    """
     merged, issues = {}, []
-    def merge(dest, src):
+
+    def identity(value):
+        return " ".join(value.split()).casefold() if isinstance(value, str) else None
+
+    def merge(dest, src, path="scope"):
         for key, value in src.items():
             if value is None or value == [] or value == {}:
                 continue
-            if key not in dest:
+            if key == "companies" and isinstance(value, list):
+                companies = dest.setdefault(key, [])
+                for company in value:
+                    name = identity(company.get("company")) if isinstance(company, dict) else None
+                    matching = next((entry for entry in companies
+                                     if name and isinstance(entry, dict)
+                                     and identity(entry.get("company")) == name), None)
+                    if matching is not None:
+                        merge(matching, company, f"{path}.companies[{matching.get('company')!r}]")
+                    elif company not in companies:
+                        companies.append(copy.deepcopy(company))
+            elif isinstance(value, dict) and (key not in dest or isinstance(dest[key], dict)):
+                # normalize_scope attaches empty citation collections even
+                # when a page has no scope declarations. Do not turn those
+                # empty containers into a fabricated nonempty scope.
+                combined = dest.setdefault(key, {})
+                merge(combined, value, f"{path}.{key}")
+                if not combined:
+                    dest.pop(key)
+            elif key not in dest:
                 dest[key] = copy.deepcopy(value)
-            elif isinstance(value, dict) and isinstance(dest[key], dict):
-                merge(dest[key], value)
             elif isinstance(value, list) and isinstance(dest[key], list):
                 for v in value:
                     if v not in dest[key]:
                         dest[key].append(copy.deepcopy(v))
+            elif key == "company" and identity(dest[key]) and identity(dest[key]) == identity(value):
+                continue
             elif dest[key] != value:
-                issues.append({"category":"scope_ambiguous","reason":f"Workbook pages provide conflicting values for scope {key}."})
+                issues.append({"category": "scope_ambiguous",
+                               "reason": f"Workbook pages provide conflicting values for {path}.{key}."})
     for declaration in declarations:
         merge(merged, declaration)
     return merged, issues
+
 
 
 

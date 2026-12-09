@@ -32,6 +32,13 @@ def release_payload(platform="win-x64", *, marker=True, content=b"synthetic meta
 
 
 def elf_header(architecture="x64", content=b""):
+    if architecture == "arm32":
+        data = bytearray(52)
+        data[:7] = b"\x7fELF\x01\x01\x01"
+        struct.pack_into("<HHI", data, 16, 2, 40, 1)
+        struct.pack_into("<I", data, 36, 0x05000400)
+        struct.pack_into("<H", data, 40, 52)
+        return bytes(data) + content
     data = bytearray(64)
     data[:7] = b"\x7fELF\x02\x01\x01"
     struct.pack_into("<HHI", data, 16, 2, {"x64": 62, "arm64": 183}[architecture], 1)

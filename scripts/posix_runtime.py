@@ -22,7 +22,7 @@ from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "engine"))
-from getittaxed.architecture import ArchitectureError, architecture_info, binary_identity
+from getittaxed.architecture import ArchitectureError, architecture_info, binary_identity, elf_metadata
 from getittaxed.paths import normalize_system_path
 
 
@@ -31,6 +31,13 @@ from getittaxed.paths import normalize_system_path
 # build rules: https://github.com/python/cpython/blob/v3.12.10/Makefile.pre.in
 # Keep the removal content-bound; no other relocatable/native file is skipped.
 REVIEWED_BUILD_OBJECTS = {
+    "lib/python3.12/config-3.12-arm-linux-gnueabihf/python.o": {
+        "platform": "linux-arm32",
+        "bytes": 3680,
+        "sha256": "c5344bc048be9dddfc6b6642b3fac179c883319e5c1997429c67bc26c4199f1a",
+        "archive_sha256": "ef77999480516477a5839c71078fe84e565731ae91c91257963062b2fd9ceeba",
+        "reason": "CPython interpreter link input; installed private runtimes do not build or relink Python.",
+    },
     "lib/python3.12/config-3.12-aarch64-linux-gnu/python.o": {
         "platform": "linux-arm64",
         "bytes": 4248,
@@ -64,6 +71,12 @@ def native_host(platform):
     wanted_system, architecture = platform.split("-")
     if system != wanted_system or info["native_arch"] != architecture or info["process_arch"] != architecture or info["emulated"]:
         raise ValueError("Packaging and native acceptance require the exact matching OS and native processor; cross-compilation is not native execution.")
+    if platform == "linux-arm32":
+        abi = elf_metadata(sys.executable)
+        if abi["architecture"] != "arm32" or abi["float_abi"] != "hard" or info.get("kernel_machine") not in {"armv7l", "armv8l"}:
+            raise ValueError("ARM32 preparation requires a measured native ARMv7-or-later hard-float Linux userland.")
+        if not shutil.which("cc"):
+            raise ValueError("ARM32 preparation requires a native C compiler to build the hash-pinned zstandard source dependency.")
     return info
 
 
@@ -272,11 +285,21 @@ def verify_native_files(root, platform):
         if form != expected_format or expected_arch not in architectures:
             raise ValueError("A native dependency does not support the release OS/processor: " + path.relative_to(root).as_posix())
         if form == "ELF":
+            if expected_arch == "arm32" and elf_metadata(path)["float_abi"] != "hard":
+                raise ValueError("An ARM32 dependency does not declare the required hard-float ABI: " + path.relative_to(root).as_posix())
             version_output = subprocess.run(["readelf", "--version-info", "--wide", str(path)],
                                             capture_output=True, text=True, check=True, timeout=30).stdout
             glibc_versions.update(tuple(int(part) for part in version.split("."))
                                   for version in re.findall(r"GLIBC_(\d+(?:\.\d+)+)", version_output))
         records.append({"path": path.relative_to(root).as_posix(), "format": form, "architectures": sorted(architectures), "sha256": sha256(path)})
+    # Symbol references may be older than the vendor's supported baseline.
+    # .NET 10 ARM32 requires glibc >= 2.35; readelf alone measured 2.34 for
+    # the current desktop. Do not promise support below the upstream floor.
+    runtime_floor = (2, 35) if platform == "linux-arm32" else None
+    symbol_minimum = max(glibc_versions) if glibc_versions else None
+    required = max([value for value in (symbol_minimum, runtime_floor) if value], default=None)
     return {"native_components": records, "managed_dotnet_assemblies": managed,
-            "required_glibc_minimum": ".".join(map(str, max(glibc_versions))) if glibc_versions else None,
+            "measured_glibc_symbol_minimum": ".".join(map(str, symbol_minimum)) if symbol_minimum else None,
+            "runtime_supported_glibc_minimum": ".".join(map(str, runtime_floor)) if runtime_floor else None,
+            "required_glibc_minimum": ".".join(map(str, required)) if required else None,
             "inspection_is_not_execution": True}

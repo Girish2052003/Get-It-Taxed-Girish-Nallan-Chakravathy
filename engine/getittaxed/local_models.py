@@ -33,7 +33,7 @@ from urllib.parse import urljoin, urlparse
 import httpx
 
 from .config import ConfigurationError, atomic_json, check_endpoint
-from .architecture import ArchitectureError, architecture_info, binary_identity, pe_architecture, pe_imports
+from .architecture import ArchitectureError, architecture_info, binary_identity, elf_metadata, pe_architecture, pe_imports
 from .runtime_archives import RuntimeArchiveError, extract_runtime
 
 
@@ -161,8 +161,14 @@ def _native_runtime_platform(info=None):
     info = architecture_info() if info is None else info
     system = {"Windows": "win", "Linux": "linux", "Darwin": "osx"}.get(info.get("system"))
     native = info.get("native_arch")
-    if not system or native not in {"x64", "arm64"}:
-        raise LocalModelError("The native operating system and x64/ARM64 architecture could not be established; no substitute runtime was selected.")
+    # Imports can use a user's compatible build on an observed Linux CPU even
+    # when Ollama does not publish an official binary for that CPU. This never
+    # changes the application release target catalogue.
+    recognized = {"x64", "arm64"}
+    if system == "linux":
+        recognized |= {"x86", "arm32", "arm32be", "arm64be", "riscv32", "riscv64", "ppc64", "ppc64le", "s390x", "loongarch64"}
+    if not system or native not in recognized:
+        raise LocalModelError("The native operating system and processor could not be established for a managed runtime; no substitute runtime was selected.")
     return system + "-" + native
 
 
@@ -171,7 +177,9 @@ def _official_runtime_asset(release, info=None):
     native = target.split("-", 1)[1]
     wanted = {"win-x64": "ollama-windows-amd64.zip", "win-arm64": "ollama-windows-arm64.zip",
               "linux-x64": "ollama-linux-amd64.tar.zst", "linux-arm64": "ollama-linux-arm64.tar.zst",
-              "osx-x64": "ollama-darwin.tgz", "osx-arm64": "ollama-darwin.tgz"}[target]
+              "osx-x64": "ollama-darwin.tgz", "osx-arm64": "ollama-darwin.tgz"}.get(target)
+    if wanted is None:
+        raise LocalModelError(f"No official managed runtime asset is configured for native {target}. Import a compatible runtime archive or configure an explicit endpoint; no other processor was selected.")
     if not isinstance(release, dict) or not isinstance(release.get("assets"), list):
         raise LocalModelError("The official runtime release returned an invalid asset catalogue.")
     assets = [asset for asset in release["assets"] if isinstance(asset, dict) and asset.get("name") == wanted]
@@ -271,13 +279,16 @@ def _validate_windows_runtime(directory, executable, records, info=None):
             "native_files_checked": checked, "host_measurement": info.get("source", "unknown")}
 
 
-def _validate_native_runtime(directory, executable, records, info=None, archive_sha256=None):
+def _validate_native_runtime(directory, executable, records, info=None, archive_sha256=None, *, environment=None):
     info = architecture_info() if info is None else info
     target = _native_runtime_platform(info)
     if info.get("system") == "Windows":
         return {**_validate_windows_runtime(directory, executable, records, info), "platform": target}
     native = target.split("-", 1)[1]
     expected_format = "ELF" if info.get("system") == "Linux" else "Mach-O"
+    if expected_format == "ELF":
+        from .platform_support import discover_platform, _loader_libc
+        environment = discover_platform(info) if environment is None else environment
     population = []
     for record in records:
         relative = PurePosixPath(record["path"])
@@ -295,8 +306,25 @@ def _validate_native_runtime(directory, executable, records, info=None, archive_
                  or (native == "x64" and architectures == {"arm64"} and relative.parts[0] == "mlx_metal_v4" and relative.suffix == ".dylib")))
         if kind != expected_format or native not in architectures and not optional_vendor_asset:
             raise LocalModelError(f"Runtime component {relative.as_posix()} does not support native {target}; no emulated fallback was used.")
-        population.append({"path": relative.as_posix(), "format": kind, "architectures": sorted(architectures),
-                           "native_slice_available": native in architectures, "retained_optional_vendor_asset": optional_vendor_asset})
+        observed = {"path": relative.as_posix(), "format": kind, "architectures": sorted(architectures),
+                    "native_slice_available": native in architectures, "retained_optional_vendor_asset": optional_vendor_asset}
+        if expected_format == "ELF":
+            try:
+                abi = elf_metadata(Path(directory).joinpath(*relative.parts))
+            except (ArchitectureError, OSError) as exc:
+                raise LocalModelError("The runtime has invalid ELF loader metadata: " + relative.as_posix()) from exc
+            observed["elf_abi"] = abi
+            loader = _loader_libc(abi["interpreter"])
+            host_libc = (environment.get("libc") or {}).get("name", "unknown")
+            if abi["interpreter"] and (loader == "unknown" or host_libc != loader):
+                raise LocalModelError("The runtime ELF loader requires a different or unobserved libc family: " + relative.as_posix())
+            host_abi = environment.get("executable_abi") or {}
+            if native in {"arm32", "arm32be", "riscv32", "riscv64"}:
+                if (host_abi.get("architecture") != native or abi["float_abi"] in {None, "unknown"}
+                        or abi["float_abi"] != host_abi.get("float_abi")):
+                    raise LocalModelError("The runtime floating-point ABI differs from, or cannot be established against, the running Linux userland: " + relative.as_posix())
+            observed["loader_dependencies_executed"] = False
+        population.append(observed)
     if not any(item["path"] == executable and item["native_slice_available"] for item in population):
         raise LocalModelError("The runtime has no checked native executable.")
     validation = {"validation": "native_executable_headers", "architecture": native, "platform": target,

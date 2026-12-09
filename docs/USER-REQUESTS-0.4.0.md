@@ -23,6 +23,10 @@ model may become a fixed business rule. Recommendations must retain manual choic
 Historical amounts are not current evidence. A smaller output or skipped source
 population cannot satisfy the original completeness requirement.
 
+## Current delivery scope — 9 December 2026
+
+The latest owner instruction prioritizes Windows and Linux and removes Apple support as a delivery requirement. Current release gates and signed feeds therefore require Windows x86/x64/ARM64 and Linux x64/ARM64. Historical Apple releases and their integrity checks remain recorded; optional Apple diagnostic builds cannot authorize or block this Windows/Linux release. An additional processor can be recognized or prepared without being called an accepted deployment target.
+
 ## Preserved starting point
 
 - Application source: `62339d7e1fdfb9e3ba3ed5a9cc03dd307a9451dc`, released as 0.3.0.
@@ -124,3 +128,9 @@ Windows publisher certification, Apple notarization and continuous ML retraining
 are excluded by the owner. No change makes templates, source files, business rules
 or supported user settings immutable; ordinary cryptographic provenance checks and
 the owner's original maximum-three-repair execution policy remain in force.
+
+## 9 December Windows/Linux continuation
+
+Finite implemented corrections include complete initial-request envelope batching, durable budget pauses without charging unsent interpretations, continued independent inventory progress, cited table geometry, preservation of global branch/period evidence across companies, first-row retention, and explicitly grounded date centuries. The current native release population is five Windows/Linux payloads; historical six-platform signatures remain verifiable. Future recorded Windows x86 upgrade cases carry an explicit WOW64 evidence mode. Linux native credential and published-upgrade gates share a private non-activating D-Bus fixture.
+
+ARM32 is a prepared and cross-published desktop target with inspected hard-float binaries, not an accepted native release. A new complete authored-audit benchmark verifies physical populations, independent raw-source arithmetic, persisted attempts and the saved workbook. The million-unique-workbook storage pilot did not fit this workspace and is retained as a blocked measurement, not an executed million-file pass.

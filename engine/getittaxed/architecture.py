@@ -17,18 +17,116 @@ from contextlib import nullcontext
 from pathlib import Path
 
 
-SUPPORTED_PLATFORMS = frozenset({"win-x64", "win-arm64", "win-x86", "linux-x64", "linux-arm64", "osx-x64", "osx-arm64"})
+ESTABLISHED_PACKAGE_TARGETS = frozenset({"win-x64", "win-arm64", "win-x86", "linux-x64", "linux-arm64", "osx-x64", "osx-arm64"})
+# A build/receipt identity is not evidence that an installable release exists.
+# ARM32 preparation retains the same native execution gates as other targets.
+CANDIDATE_PLATFORMS = frozenset({"linux-arm32"})
+SUPPORTED_PLATFORMS = ESTABLISHED_PACKAGE_TARGETS | CANDIDATE_PLATFORMS
 PLATFORM_MARKER = "engine/getittaxed/release-platform.txt"
 NATIVE_PAYLOAD_FILES = ("GetItTaxed.Desktop.exe", "engine/python.exe", "engine/python312.dll")
 _PE_ARCHITECTURES = {0x014c: "x86", 0x8664: "x64", 0xaa64: "arm64"}
 _MACH_ARCHITECTURES = {0x01000007: "x64", 0x0100000c: "arm64"}
-_ELF_ARCHITECTURES = {3: "x86", 62: "x64", 183: "arm64"}
+# Observing an executable architecture does not admit a release/update target.
+# e_machine alone is insufficient: POWER and ARM also encode byte order, while
+# RISC-V encodes its register width in ELFCLASS.
+_ELF_ARCHITECTURES = {
+    (3, 32, "little"): "x86", (62, 64, "little"): "x64",
+    (40, 32, "little"): "arm32", (40, 32, "big"): "arm32be",
+    (183, 64, "little"): "arm64", (183, 64, "big"): "arm64be",
+    (243, 32, "little"): "riscv32", (243, 64, "little"): "riscv64",
+    (21, 64, "little"): "ppc64le", (21, 64, "big"): "ppc64",
+    (22, 64, "big"): "s390x", (258, 64, "little"): "loongarch64",
+}
+_MACHINE_ALIASES = {
+    "amd64": "x64", "x86_64": "x64", "aarch64": "arm64", "arm64": "arm64",
+    "i386": "x86", "i486": "x86", "i586": "x86", "i686": "x86", "x86": "x86",
+    "armv5l": "arm32", "armv6l": "arm32", "armv7l": "arm32", "armv8l": "arm32",
+    "arm": "arm32", "armv7b": "arm32be", "armeb": "arm32be", "aarch64_be": "arm64be",
+    "riscv32": "riscv32", "riscv64": "riscv64", "ppc64le": "ppc64le",
+    "ppc64": "ppc64", "s390x": "s390x", "loongarch64": "loongarch64",
+}
 _PLATFORM_FORMATS = {"win": "PE", "linux": "ELF", "osx": "Mach-O"}
 POSIX_NATIVE_PAYLOAD_FILES = ("GetItTaxed.Desktop", "engine/runtime/bin/python3.12")
 
 
 class ArchitectureError(ValueError):
     pass
+
+
+def _elf_header(header):
+    if (len(header) < 52 or header[:4] != b"\x7fELF" or header[4] not in (1, 2)
+            or header[5] not in (1, 2) or header[6] != 1):
+        raise ArchitectureError("A native ELF component has an invalid executable header.")
+    bits, byte_order = (32 if header[4] == 1 else 64), ("little" if header[5] == 1 else "big")
+    endian = "<" if byte_order == "little" else ">"
+    expected_size = 52 if bits == 32 else 64
+    if len(header) < expected_size:
+        raise ArchitectureError("A native ELF component has a truncated executable header.")
+    kind, machine, version = struct.unpack_from(endian + "HHI", header, 16)
+    arch = _ELF_ARCHITECTURES.get((machine, bits, byte_order))
+    if arch is None or kind not in (2, 3) or version != 1:
+        raise ArchitectureError("A native ELF component has an unsupported architecture, byte order or image type.")
+    size = struct.unpack_from(endian + "H", header, 40 if bits == 32 else 52)[0]
+    if size != expected_size:
+        raise ArchitectureError("A native ELF component has an invalid executable header size.")
+    flags = struct.unpack_from(endian + "I", header, 36 if bits == 32 else 48)[0]
+    float_abi = None
+    if machine == 40:
+        if flags & 0x600 == 0x600:
+            raise ArchitectureError("An ARM ELF header declares contradictory floating-point ABIs.")
+        float_abi = "hard" if flags & 0x400 else "soft" if flags & 0x200 else "unknown"
+    if machine == 243:
+        float_abi = {0: "soft", 2: "single", 4: "double", 6: "quad"}[flags & 6]
+    return {"architecture": arch, "bits": bits, "byte_order": byte_order,
+            "machine": machine, "flags": flags, "float_abi": float_abi,
+            "os_abi": header[7], "abi_version": header[8]}
+
+
+def elf_metadata(source):
+    """Read bounded ELF identity and PT_INTERP, without invoking its loader.
+
+    A missing interpreter is recorded as such; it does not prove that the file
+    has no dynamic libraries or that it can execute on this machine.
+    """
+    context = nullcontext(source) if hasattr(source, "read") else open(source, "rb")
+    with context as handle:
+        handle.seek(0)
+        header = handle.read(64)
+        result = _elf_header(header)
+        bits, endian = result["bits"], "<" if result["byte_order"] == "little" else ">"
+        offset = struct.unpack_from(endian + ("I" if bits == 32 else "Q"), header, 28 if bits == 32 else 32)[0]
+        stride, count = struct.unpack_from(endian + "HH", header, 42 if bits == 32 else 54)
+        result["interpreter"] = None
+        if count == 0:
+            return result
+        expected_stride = 32 if bits == 32 else 56
+        if (stride != expected_stride or not 1 <= count <= 4096
+                or not len(header[:52 if bits == 32 else 64]) <= offset <= 16 * 1024**2
+                or offset + stride * count > 16 * 1024**2):
+            raise ArchitectureError("An ELF program table exceeds its metadata bounds.")
+        handle.seek(offset)
+        records = handle.read(stride * count)
+        if len(records) != stride * count:
+            raise ArchitectureError("An ELF program table is truncated.")
+        for index in range(count):
+            record = struct.unpack_from(endian + ("IIIIIIII" if bits == 32 else "IIQQQQQQ"), records, index * stride)
+            if record[0] != 3:  # PT_INTERP
+                continue
+            position, length = (record[1], record[4]) if bits == 32 else (record[2], record[5])
+            if result["interpreter"] is not None or not 2 <= length <= 4096 or not 0 <= position <= 16 * 1024**2:
+                raise ArchitectureError("An ELF interpreter has duplicate or invalid metadata.")
+            handle.seek(position)
+            raw = handle.read(length)
+            if len(raw) != length or not raw.endswith(b"\0") or b"\0" in raw[:-1]:
+                raise ArchitectureError("An ELF interpreter string is truncated or invalid.")
+            try:
+                value = raw[:-1].decode("ascii")
+            except UnicodeDecodeError as exc:
+                raise ArchitectureError("An ELF interpreter path is invalid.") from exc
+            if not value.startswith("/") or ".." in value.split("/") or any(ord(char) < 33 for char in value):
+                raise ArchitectureError("An ELF interpreter path is not a bounded absolute path.")
+            result["interpreter"] = value
+        return result
 
 
 def validate_platform(value):
@@ -55,17 +153,7 @@ def binary_identity(source):
             handle.seek(0)
             return "PE", {pe_architecture(handle)}
         if header[:4] == b"\x7fELF":
-            if len(header) < 52 or header[4] not in (1, 2) or header[5] not in (1, 2) or header[6] != 1:
-                raise ArchitectureError("A native ELF component has an invalid executable header.")
-            endian = "<" if header[5] == 1 else ">"
-            kind, machine, version = struct.unpack_from(endian + "HHI", header, 16)
-            arch = _ELF_ARCHITECTURES.get(machine)
-            if arch is None or kind not in (2, 3) or version != 1 or header[4] != (1 if arch == "x86" else 2):
-                raise ArchitectureError("A native ELF component has an unsupported architecture or image type.")
-            size = struct.unpack_from(endian + "H", header, 40 if header[4] == 1 else 52)[0]
-            if size != (52 if header[4] == 1 else 64) or len(header) < size:
-                raise ArchitectureError("A native ELF component has a truncated executable header.")
-            return "ELF", {arch}
+            return "ELF", {_elf_header(header)["architecture"]}
 
         def thin(value):
             if len(value) < 32 or value[:4] not in (b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xcf"):
@@ -382,6 +470,7 @@ def _darwin_native_architecture(measured):
 
 def architecture_info():
     system = platform.system()
+    measured = platform.machine().lower()
     native = process = "unknown"
     source = "unavailable"
     if os.name == "nt":
@@ -390,9 +479,7 @@ def architecture_info():
         except (AttributeError, OSError):
             pass
     else:
-        measured = platform.machine().lower()
-        native = process = {"amd64": "x64", "x86_64": "x64", "aarch64": "arm64", "arm64": "arm64",
-                            "i386": "x86", "i686": "x86", "x86": "x86"}.get(measured, "unknown")
+        native = process = _MACHINE_ALIASES.get(measured, "unknown")
         source = "kernel machine and executable header"
         try:
             candidates = binary_architectures(sys.executable)
@@ -409,6 +496,10 @@ def architecture_info():
             "emulated": native != process if known else None,
             "native_platform": native_platform if native_platform in SUPPORTED_PLATFORMS else None,
             "process_platform": process_platform if process_platform in SUPPORTED_PLATFORMS else None,
+            "detected_native_platform": native_platform if prefix and native != "unknown" else None,
+            "detected_process_platform": process_platform if prefix and process != "unknown" else None,
+            "kernel_machine": measured, "process_bitness": struct.calcsize("P") * 8,
+            "byte_order": sys.byteorder,
             "source": source}
 
 
@@ -432,6 +523,10 @@ def validate_payload_platform(expected, opener, marker_present=False):
             actual_format, architectures = binary_identity(handle)
         if actual_format != _PLATFORM_FORMATS[expected_os] or architectures != {expected_arch}:
             raise ArchitectureError("A native application component does not match the release platform: " + relative)
+        if expected == "linux-arm32":
+            with opener(relative) as handle:
+                if elf_metadata(handle)["float_abi"] != "hard":
+                    raise ArchitectureError("An ARM32 application component does not declare the required hard-float ABI: " + relative)
     return expected
 
 

@@ -7,6 +7,9 @@ it never claims that executing an architecture was tested on this build host.
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
+import ctypes
+from ctypes import wintypes
 import hashlib
 import json
 import os
@@ -16,6 +19,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import time
 import uuid
 import zipfile
 
@@ -311,6 +315,92 @@ def verify_legacy_rejection(log, application, private_data, application_before, 
         "legacy_source_commitments_rewritten": False}
 
 
+def desktop_instance_name(data_directory):
+    # Match the actual C# application and compiled Inno helper exactly. Do not
+    # uppercase/resolve the directory before hashing the UTF-8 path spelling.
+    return "Local\\GetItTaxed.Desktop." + hashlib.sha256(str(data_directory).encode("utf-8")).hexdigest().upper()
+
+
+def desktop_mutex_present(data_directory):
+    if os.name != "nt":
+        raise RuntimeError("Desktop coordination observation requires Windows")
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenMutexW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
+    kernel.OpenMutexW.restype = wintypes.HANDLE
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel.CloseHandle.restype = wintypes.BOOL
+    handle = kernel.OpenMutexW(0x00100000, False, desktop_instance_name(data_directory))
+    if handle:
+        if not kernel.CloseHandle(handle):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return True
+    error = ctypes.get_last_error()
+    if error != 2:
+        raise ctypes.WinError(error)
+    return False
+
+
+def desktop_windows(pid, *, close=False):
+    user = ctypes.WinDLL("user32", use_last_error=True)
+    callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    user.EnumWindows.argtypes = [callback_type, wintypes.LPARAM]
+    user.EnumWindows.restype = wintypes.BOOL
+    user.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user.GetWindowThreadProcessId.restype = wintypes.DWORD
+    user.IsWindowVisible.argtypes = [wintypes.HWND]
+    user.IsWindowVisible.restype = wintypes.BOOL
+    user.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    user.PostMessageW.restype = wintypes.BOOL
+    windows, errors = [], []
+
+    def observe(window, unused):
+        owner = wintypes.DWORD()
+        user.GetWindowThreadProcessId(window, ctypes.byref(owner))
+        if owner.value == pid and user.IsWindowVisible(window):
+            windows.append(window)
+            if close and not user.PostMessageW(window, 0x0010, 0, 0):  # WM_CLOSE, normal application shutdown.
+                errors.append(ctypes.get_last_error())
+        return True
+
+    callback = callback_type(observe)
+    if not user.EnumWindows(callback, 0):
+        raise ctypes.WinError(ctypes.get_last_error())
+    if errors:
+        raise ctypes.WinError(errors[0])
+    return windows
+
+
+@contextmanager
+def active_desktop(root, data_directory):
+    """Open and gracefully close only this acceptance run's installed real GUI."""
+    if desktop_mutex_present(data_directory):
+        raise ValueError("The native acceptance fixture requires no pre-existing desktop for this user")
+    process = subprocess.Popen([str(root / "app/GetItTaxed.Desktop.exe")], cwd=root)
+    try:
+        deadline = time.monotonic() + 40
+        while process.poll() is None and time.monotonic() < deadline:
+            if desktop_mutex_present(data_directory) and desktop_windows(process.pid):
+                break
+            time.sleep(0.1)
+        else:
+            raise AssertionError("The actual installed desktop did not open its window and expected per-user mutex")
+        yield process
+        if process.poll() is not None:
+            raise AssertionError("A refused x86 installation terminated the active desktop")
+        if not desktop_windows(process.pid, close=True):
+            raise AssertionError("The active desktop lost its owned window before normal close")
+        process.wait(timeout=30)
+        if process.returncode or desktop_mutex_present(data_directory):
+            raise AssertionError("The desktop did not release its instance coordination after normal shutdown")
+    finally:
+        if process.poll() is None:
+            # Failure cleanup is limited to this fixture's still-owned process
+            # tree. It cannot turn a failed window/mutex assertion into success.
+            subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"], capture_output=True,
+                           timeout=15, check=False)
+            process.wait(timeout=15)
+
+
 def installation_execution(native, architecture, expected_platform, x86_included=False):
     expected_arch = expected_platform.removeprefix("win-")
     if expected_platform not in PLATFORMS or native not in {"x86", "x64", "arm64"}:
@@ -384,7 +474,7 @@ def verify_installer(setup, destination, evidence, architecture, expected_platfo
     data_directory.mkdir(parents=True, exist_ok=True)
     user_probe = data_directory / ("installer-data-preservation-" + uuid.uuid4().hex + ".txt")
     user_probe.write_bytes(b"keep separate settings-history-memory data")
-    migration_data, migration_proof, legacy_migration_guard = None, None, None
+    migration_data, migration_proof, legacy_migration_guard, desktop_migration_guard = None, None, None, None
     try:
         if emulated:
             # Keep real application state in an isolated private-data child,
@@ -408,6 +498,26 @@ def verify_installer(setup, destination, evidence, architecture, expected_platfo
                 raise AssertionError("Native migration fixture did not create real settings, DPAPI, history and memory files")
             checks.append("Native engine created verified task history, DPAPI credential, settings and approved company memory")
             if expected_platform == "win-x86":
+                # The actual cooperating desktop must be quiescent before the
+                # scan. Otherwise it could create its first old row store after
+                # a successful scan but before Restart Manager closes it.
+                with active_desktop(destination, data_directory) as desktop_process:
+                    active_application = retained_data_files(destination)
+                    active_private = retained_data_files(migration_data)
+                    active_log = install(architecture, destination, "reject-x86-active-desktop", succeeds=False)
+                    if "Close Get It Taxed before installing the 32-bit application" not in active_log.read_text(encoding="utf-8-sig"):
+                        raise AssertionError("The active desktop was not refused by the shared instance coordination gate")
+                    if desktop_process.poll() is not None:
+                        raise AssertionError("The installer stopped an active desktop before checking historical compatibility")
+                    if (retained_data_files(destination) != active_application
+                            or retained_data_files(migration_data) != active_private):
+                        raise AssertionError("An active-desktop refusal changed application or retained fixture data")
+                    desktop_migration_guard = {"actual_installed_gui_opened": True, "visible_owned_window": True,
+                        "cross_process_default_directory_identity": True, "migration_rejected": True,
+                        "active_gui_preserved": True, "application_files_unchanged": True,
+                        "retained_fixture_data_unchanged": True}
+                desktop_migration_guard["normal_shutdown_released_coordination"] = True
+                checks.append("x86 migration refused the actual active desktop without closing it or changing retained fixture bytes")
                 # The current SQLite migration does not prove that a 32-bit
                 # process can load an old 64-bit-only DuckDB row store.
                 legacy = migration_engine_script(destination, LEGACY_MIGRATION_SEED, migration_data)
@@ -515,6 +625,7 @@ def verify_installer(setup, destination, evidence, architecture, expected_platfo
               "architecture_migration_tested": emulated, "setup_sha256": sha256_file(setup),
               "architecture_migration_user_data": migration_proof,
               "legacy_source_migration_guard": legacy_migration_guard,
+              "active_desktop_migration_guard": desktop_migration_guard,
               "launcher_sha256": sha256_file(launcher), "checks": checks,
               "engine": runtime["engine"], "launcher": runtime["launcher"],
               "launcher_execution_mode": runtime["launcher_execution_mode"], "desktop_architecture": desktop_architecture,

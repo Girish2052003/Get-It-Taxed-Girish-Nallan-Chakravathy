@@ -16,7 +16,7 @@ import zipfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 from getittaxed.paths import normalize_system_path
 
-PLATFORMS = ("linux-x64", "linux-arm64", "osx-x64", "osx-arm64")
+PLATFORMS = ("linux-x64", "linux-arm64", "linux-arm32", "osx-x64", "osx-arm64")
 ROOT_FILES = {"GetItTaxed", "manifest.json", "install-manifest.json"}
 REQUIRED = {"GetItTaxed", "manifest.json", "bootstrap/launcher.py", "bootstrap/native_identity.py",
             "bootstrap/release-public-key.txt", "bootstrap/runtime/bin/python3.12",

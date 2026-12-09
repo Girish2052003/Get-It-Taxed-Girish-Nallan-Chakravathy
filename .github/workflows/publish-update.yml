@@ -63,7 +63,7 @@ jobs:
           VERSION: ${{ steps.release.outputs.version }}
         run: |
           gh release download "v$VERSION" --pattern BUILD-RECEIPT.txt --pattern SHA256SUMS.txt --dir tested
-          for system in Windows Linux macOS; do
+          for system in Windows Linux; do
             for architecture in x64 arm64; do
               gh release download "v$VERSION" --pattern "GetItTaxed-$VERSION-$system-$architecture.zip" --dir tested
             done
@@ -105,7 +105,7 @@ jobs:
           path: tested/*.gitu
           compression-level: 0
   upgrade:
-    name: Published upgrade (${{ matrix.case }})
+    name: Published upgrade (${{ matrix.case }}; ${{ matrix.execution_mode }})
     needs: prepare
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
@@ -116,14 +116,25 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version: ${{ matrix.architecture == 'x86' && '3.12.10' || '3.12' }}
           architecture: ${{ matrix.architecture }}
       - name: Install native Linux desktop and isolated credential services
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y xvfb xauth libx11-6 libice6 libsm6 libfontconfig1 libglib2.0-0 libgl1 libicu74 libssl3 zlib1g gnome-keyring dbus-x11
-      - run: python -m pip install -r engine/requirements.txt
+      - name: Install the declared platform dependencies
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          ARCHITECTURE: ${{ matrix.architecture }}
+        run: |
+          requirements=engine/requirements.txt
+          if [[ "$PLATFORM" == win-* ]]; then
+            requirements="$RUNNER_TEMP/getittaxed-upgrade-requirements.txt"
+            python scripts/windows_runtime.py requirements --architecture "$ARCHITECTURE" --requirements engine/requirements.txt --output "$requirements"
+          fi
+          python -m pip install -r "$requirements"
       - uses: actions/download-artifact@v4
         with:
           name: authenticated-update
@@ -144,6 +155,7 @@ jobs:
           PLATFORM: ${{ matrix.platform }}
           PORTABLE: ${{ matrix.asset }}
           CASE: ${{ matrix.case }}
+          EXECUTION_MODE: ${{ matrix.execution_mode }}
         run: |
           python - <<'PY'
           import os, subprocess, sys
@@ -151,14 +163,19 @@ jobs:
           from combine_update_feeds import update_asset
           previous, current, platform = os.environ['PREVIOUS'], os.environ['VERSION'], os.environ['PLATFORM']
           case = os.environ['CASE']
+          mode = os.environ['EXECUTION_MODE']
+          assert mode in ('native', 'wow64_compatibility'), 'Unknown historical-client execution mode.'
           common = ['tested/' + os.environ['PORTABLE'], 'tested/' + update_asset(current, platform),
                     'previous-installation-' + case, 'tested/upgrade-from-' + case + '.json']
           if previous in ('0.1.0', '0.2.0'):
-              assert platform == 'win-x64'
+              assert platform == 'win-x64' and mode == 'native'
               command = [sys.executable, 'scripts/verify_previous_upgrade.py', *common, '--from-version', previous]
           else:
               command = [sys.executable, 'scripts/verify_published_upgrade.py', *common, '--platform', platform,
                          '--from-version', previous, '--to-version', current]
+          if mode == 'wow64_compatibility':
+              assert platform == 'win-x86', 'WOW64 acceptance is limited to the declared x86 client.'
+              command.append('--allow-wow64')
           if platform.startswith('linux-'):
               command = ['xvfb-run', '-a', '-s', '-screen 0 1600x1000x24', *command]
           subprocess.run(command, check=True)
@@ -234,14 +251,6 @@ jobs:
             runner: ubuntu-24.04-arm
             architecture: arm64
             system: Linux
-          - platform: osx-x64
-            runner: macos-15-intel
-            architecture: x64
-            system: macOS
-          - platform: osx-arm64
-            runner: macos-15
-            architecture: arm64
-            system: macOS
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -310,7 +319,7 @@ jobs:
               gh release upload "v$VERSION" "tested/$asset"
             fi
           done
-          for evidence in previous-upgrade-validation.json native-package-x64.json native-package-arm64.json native-package-x86.json native-package-linux-x64.json native-package-linux-arm64.json native-package-osx-x64.json native-package-osx-arm64.json; do
+          for evidence in previous-upgrade-validation.json native-package-x64.json native-package-arm64.json native-package-x86.json native-package-linux-x64.json native-package-linux-arm64.json; do
             python scripts/publish_release_evidence.py "tested/$evidence" "$VERSION" --repository "$GH_REPO"
           done
       - name: Publish the authenticated and upgrade-tested draft

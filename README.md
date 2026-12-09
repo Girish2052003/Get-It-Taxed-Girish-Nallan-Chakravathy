@@ -1,8 +1,8 @@
 # Get It Taxed
 
-A desktop application for template-driven, evidence-accountable audit execution on Windows, Linux and macOS.
+A desktop application for template-driven, evidence-accountable audit execution. Current development and release acceptance focus on Windows and Linux; historical Apple packages remain available.
 
-**Version 0.4.0 — measured model context, grounded financial transformations, historical learning and seven platform payloads.** Public installers require the platform-specific and universal-installation gates; signed updates additionally require actual previous-version upgrade and current-client inspection. The release's `BUILD-RECEIPT.txt`, hashes and distribution receipts identify the exact tested source and packages. Read [release validation](docs/RELEASE-VALIDATION.md) and the [original acceptance contract](docs/specs/original-acceptance.md) for evidence and outstanding boundaries. Deployment and full professional-audit acceptance are separate gates. There are no embedded customer credentials, private company workbooks, or financial exports in this repository.
+**Version 0.4.0 candidate — measured model context, grounded financial transformations, historical learning and Windows/Linux delivery.** Public installers require the platform-specific and universal-installation gates; signed updates additionally require actual previous-version upgrade and current-client inspection. The release's `BUILD-RECEIPT.txt`, hashes and distribution receipts identify the exact tested source and packages. Read [release validation](docs/RELEASE-VALIDATION.md) and the [original acceptance contract](docs/specs/original-acceptance.md) for evidence and outstanding boundaries. Deployment and full professional-audit acceptance are separate gates. There are no embedded customer credentials, private company workbooks, or financial exports in this repository.
 
 ## Anna's workflow
 
@@ -14,19 +14,18 @@ A desktop application for template-driven, evidence-accountable audit execution 
 
 Real natural-language interpretation requires a capable, configured model. For fully offline inference, Settings can install or import a managed local runtime, download or import a model selected by the user, and start or stop it. An existing local server is also supported. Model weights are not embedded in the installer; the application does not choose a mandatory provider or silently substitute a cloud model.
 
-## Implemented native targets
+## Current delivery targets
 
-| Operating system | Payload identifiers | Installer outputs | Program location |
+| Operating system | Required candidate payloads | Installer forms | Installation location |
 |---|---|---|---|
-| Windows | `win-x86`, `win-x64`, `win-arm64` | `GetItTaxed-0.4.0-Setup.exe`; dedicated architecture-specific installers | `%LOCALAPPDATA%\Programs\Get It Taxed` by default |
-| Linux | `linux-x64`, `linux-arm64` | `GetItTaxed-0.4.0-Linux-Universal.deb`; `GetItTaxed-0.4.0-Linux-Universal.tar.gz` alternative | `~/.local/opt/get-it-taxed`; the `.deb` supplies native seeds and creates the matching per-user copy on first launch |
-| macOS | `osx-x64`, `osx-arm64` | `GetItTaxed-0.4.0-macOS-Universal.pkg` | `~/Applications/Get It Taxed.app` |
+| Windows | `win-x86`, `win-x64`, `win-arm64` | Universal `.exe` and dedicated architecture installers | `%LOCALAPPDATA%\Programs\Get It Taxed` by default |
+| Linux | `linux-x64`, `linux-arm64` | Universal `.deb` and `.tar.gz`, plus architecture packages | `~/.local/opt/get-it-taxed` |
 
-Every target also produces `GetItTaxed-0.4.0-{Windows|Linux|macOS}-{architecture}.zip` for authenticated portable packaging and deployment checks. Per-architecture Linux `.deb`/`.tar.gz` and macOS `.pkg`/`.app.zip` packages are retained for target-specific validation. Universal Linux/macOS installers contain both native payloads and reject unknown or contradictory native identity; they do not offer a foreign-architecture fallback. Linux native CI targets Ubuntu 24.04 on both processors; other distributions must satisfy the measured GLIBC requirement and declared desktop libraries. The macOS application package requires macOS 14 or newer. These are seven implemented payloads. The Windows x86 execution gate runs the actual 32-bit desktop and private engine under WOW64 on x64 Windows; it does not establish a native 32-bit Windows operating-system test.
+These five identities define current release gates and signed feeds. Windows x86 execution on the hosted x64 runner is explicitly WOW64 compatibility evidence; it does not prove execution on a native 32-bit Windows operating system. Native ARM64 requires Windows 11 22H2 or newer with .NET Framework 4.8.1. Optional x64-on-ARM64 installation remains an explicit compatibility choice with its own checks.
 
-The universal Windows installer also produces the identical `GetItTaxed-Setup.exe` download alias. Automatic selection uses the matching included native architecture. Explicit compatibility choices are separately measured, including x86 on x64 Windows and x64 on ARM64 Windows. Native ARM64 requires Windows 11 22H2 or newer with Windows .NET Framework 4.8.1. A separately enabled **x64 compatibility** choice on ARM64 requires its own installed-audit gate: the actual x64 desktop and Python run through Windows emulation; the managed startup component is measured separately. This is never labelled native ARM64 application execution or selected as an automatic fallback.
+Linux selection checks the process userland as well as the kernel, libc family and measured GLIBC requirement. Native CI uses Ubuntu 24.04 on x64 and ARM64. Other distributions need compatible desktop/system libraries. Unknown, contradictory or incompatible observations stop selection with an explanation. Recognition of x86, ARM32 or RISC-V does not imply a downloadable desktop package. Linux ARM32 has a separately identified build-preparation path; native installation, credentials, inference and updates still need their own execution evidence.
 
-Linux x86, ARM32, RISC-V, native ChromeOS and unrecognized OS/architecture combinations are not implemented. A Windows x86 payload is present; its actual acceptance scope is stated above. Application updates retain the installed OS and architecture; the host processor cannot silently redirect an existing installation to another payload. See [first start](docs/FIRST-START.md) and [native deployment evidence](docs/RELEASE-VALIDATION.md#native-deployment-and-update-gates) for the actual tested configurations and results.
+The six payloads actually published in 0.3.0, including both Apple architectures, remain in historical verification. Apple source and optional diagnostic builds are retained; they are outside the current Windows/Linux delivery requirement. Ordinary application updates preserve the installed platform identity. See [first start](docs/FIRST-START.md) and [deployment evidence](docs/RELEASE-VALIDATION.md#native-deployment-and-update-gates) for actual release and acceptance boundaries.
 
 ## What the code implements
 
@@ -40,13 +39,13 @@ Linux x86, ARM32, RISC-V, native ChromeOS and unrecognized OS/architecture combi
 - Initial execution plus **at most three repairs** per task. Stop immediately on verified success; no unverified upstream defaults.
 - Output ownership, geometry, precision and applicable dropdown checks before receipt acceptance; final-gate rejection retains original receipt history and the same logical attempt counter.
 - Unresolved current outputs are cleared, existing formulas lose stale caches, and explanations plus evidence navigation are written into the workbook. Independent saved-package verification rejects a writer that leaves old values behind.
-- Windows WPF and Linux/macOS Avalonia interfaces connected to the same private engine for model configuration, managed local models, audit memory, full-workbook acceptance comparison, history, run detail, diagnostics and updates.
+- Windows WPF and Linux Avalonia interfaces, with retained historical macOS code, connected to the same private engine for model configuration, managed local models, audit memory, full-workbook acceptance comparison, history, run detail, diagnostics and updates.
 - Local, provider-independent working, episodic, procedural, corrective and semantic memory. Approved historical examples and verified completed runs contribute reusable methods and company-scoped mappings; current requirements and evidence always take priority.
 - Active model switching at a supervised pause, preserving accepted calculations, input snapshots, execution deadlines, consumed model budgets and original repair counters. Interrupted configuration changes require an explicit reapply before resume.
 - Cached and configurable model-catalogue refresh, metadata-based capability discovery and optional synthetic JSON probing. CPU/RAM worker guidance is separate from full CPU/RAM/storage/GPU observations and a conservative ranking of actual installed-model sizes; unknown telemetry and untested inference remain explicit. Manual model and worker choices remain available.
 - OpenAI Chat-compatible, OpenAI Responses, Anthropic Messages, Gemini generateContent and Ollama adapters. Compatible endpoints cover many other providers without audit-engine changes. A declarative JSON/HTTP adapter also maps compatible synchronous protocols without executable extensions; unsupported transport semantics still need a software adapter.
 - Explicit offline/local/online network policies, Windows DPAPI, macOS Keychain and Linux Secret Service credential storage, with visible locked/unavailable states and no plaintext fallback or online activation.
-- Seven-payload signed update feeds and packages, exact file/hash/mode verification, interrupted-download resume, staged activation, rollback, private data preservation and offline package import. Saved automatic check/download preferences obey online/idle policy; activation requires a separate install-and-restart action.
+- Version-specific signed update feeds and packages, exact file/hash/mode verification, interrupted-download resume, staged activation, rollback, private data preservation and offline package import. Saved automatic check/download preferences obey online/idle policy; activation requires a separate install-and-restart action.
 
 Automatic planning capacity uses supported provider token-count endpoints and reported context limits for the actual initial requests. If measurement is unavailable, the interface reports its fallback; it never invents model capabilities. Users can choose a manual page allowance. Current settings and template changes govern new audits, while resume keeps the original spent budgets.
 

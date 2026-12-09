@@ -54,7 +54,7 @@ def inspect_seed(seed):
     if not metadata.is_file() or metadata.stat().st_size > 16 * 1024**2:
         raise ValueError("The seed installation manifest is missing or oversized.")
     value = json.loads(metadata.read_text(encoding="utf-8"))
-    if (not isinstance(value, dict) or value.get("platform") not in {"linux-x64", "linux-arm64"}
+    if (not isinstance(value, dict) or value.get("platform") not in {"linux-x64", "linux-arm64", "linux-arm32"}
             or not re.fullmatch(r"\d+\.\d+\.\d+", value.get("version", ""))
             or not isinstance(value.get("files"), dict) or not isinstance(value.get("executable_files"), list)):
         raise ValueError("The Linux seed identity is invalid.")

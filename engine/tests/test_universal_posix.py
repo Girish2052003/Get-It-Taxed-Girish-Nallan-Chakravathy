@@ -242,10 +242,16 @@ class UniversalPosixTests(unittest.TestCase):
         extracted = self.root / "deb-extracted"
         subprocess.run(["dpkg-deb", "--extract", deb, extracted], check=True, timeout=30)
         self.assertEqual(set(GATE.checked_bundle(extracted / "usr/lib/get-it-taxed", metadata)), set(inputs))
-        self.assertEqual((extracted / "usr/bin/get-it-taxed").read_text(), BUILD.linux_entry())
+        self.assertEqual((extracted / "usr/bin/get-it-taxed").read_text(),
+                         BUILD.linux_entry(requirements={"linux-x64": "2.28", "linux-arm64": "2.34"}))
         tar = next(path for path in artifacts if path.name.endswith(".tar.gz"))
         tar_root = GATE.safe_tar_extract(tar, self.root / "tar-extracted", __version__)
-        self.assertEqual(set(GATE.checked_bundle(tar_root, metadata, tar=True)), set(inputs))
+        receipt = {**metadata, **detail}
+        self.assertEqual(set(GATE.checked_bundle(tar_root, receipt, tar=True)), set(inputs))
+        for required in (None, {}, {"linux-x64": "2.28"}, {"linux-x64": "2.28", "linux-arm64": None},
+                         {"linux-x64": "2.28", "linux-arm64": "2.27"}):
+            with self.subTest(required=required), self.assertRaises(ValueError):
+                GATE.checked_bundle(tar_root, {**receipt, "payload_glibc_requirements": required}, tar=True)
         # These tiny headers are intentionally nonexecutable; no native result
         # or release acceptance receipt is produced by this structure test.
 
@@ -314,17 +320,50 @@ int main(void) {
         observation = self.root / "uname-fixture"
         observation.write_text('#!/bin/sh\ncase "$1" in -s) printf "%s\\n" "$GIT_TAXED_TEST_OS";; -m) printf "%s\\n" "$GIT_TAXED_TEST_MACHINE";; *) exit 1;; esac\n')
         observation.chmod(0o755)
+        elf = self.root / "elf-fixture"
+        elf.write_text('#!/bin/sh\nprintf "%s\\n" "$GIT_TAXED_TEST_ELF"\n')
+        elf.chmod(0o755)
+        libc = self.root / "libc-fixture"
+        libc.write_text('#!/bin/sh\nprintf "%s\\n" "$GIT_TAXED_TEST_LIBC"\n')
+        libc.chmod(0o755)
         script = self.root / "select.sh"
-        script.write_text('set -eu\n' + BUILD.linux_selection_code().replace("/usr/bin/uname", str(observation)) + 'printf "%s\\n" "$git_taxed_platform"\n')
-        cases = [("Linux", "x86_64", "linux-x64"), ("Linux", "aarch64", "linux-arm64"),
-                 ("Linux", "arm64", "linux-arm64"), ("Linux", "i686", None),
-                 ("Linux", "unknown", None), ("Darwin", "x86_64", None)]
-        for system, machine, expected in cases:
+        script.write_text('set -eu\n' + BUILD.linux_selection_code().replace("/usr/bin/uname", str(observation))
+                          .replace("/usr/bin/od", str(elf)).replace("/usr/bin/getconf", str(libc)) + 'printf "%s\\n" "$git_taxed_platform"\n')
+        cases = [("Linux", "x86_64", 62, 2, "glibc 2.36", "linux-x64"),
+                 ("Linux", "aarch64", 183, 2, "glibc 2.36", "linux-arm64"),
+                 ("Linux", "arm64", 183, 2, "glibc 2.36", "linux-arm64"),
+                 ("Linux", "x86_64", 3, 1, "glibc 2.36", None),
+                 ("Linux", "aarch64", 40, 1, "glibc 2.36", None),
+                 ("Linux", "aarch64", 62, 2, "glibc 2.36", None),
+                 ("Linux", "riscv64", 243, 2, "glibc 2.36", None),
+                 ("Linux", "x86_64", 62, 2, "glibc 2.17", None),
+                 ("Linux", "x86_64", 62, 2, "musl 1.2.5", None),
+                 ("Linux", "x86_64", 62, 2, "glibc 2..36", None),
+                 ("Linux", "unknown", 62, 2, "glibc 2.36", None),
+                 ("Darwin", "x86_64", 62, 2, "glibc 2.36", None)]
+        for system, machine, cpu, bits, libc_version, expected in cases:
+            header = bytearray(20)
+            header[:7] = b"\x7fELF" + bytes((bits, 1, 1))
+            struct.pack_into("<H", header, 18, cpu)
             result = subprocess.run(["/bin/sh", script], capture_output=True, text=True,
-                                    env={**os.environ, "GIT_TAXED_TEST_OS": system, "GIT_TAXED_TEST_MACHINE": machine}, timeout=10)
-            with self.subTest(system=system, machine=machine):
+                                    env={**os.environ, "GIT_TAXED_TEST_OS": system, "GIT_TAXED_TEST_MACHINE": machine,
+                                         "GIT_TAXED_TEST_ELF": " ".join(map(str, header)), "GIT_TAXED_TEST_LIBC": libc_version}, timeout=10)
+            with self.subTest(system=system, machine=machine, cpu=cpu, libc=libc_version):
                 self.assertEqual(result.returncode, 0 if expected else 64)
                 self.assertEqual(result.stdout.strip(), expected or "")
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Actual procfs/libc selection requires Linux")
+    def test_actual_linux_userland_selection_preserves_launcher_arguments(self):
+        from getittaxed.architecture import architecture_info
+        info = architecture_info()
+        if info["process_platform"] not in {"linux-x64", "linux-arm64"}:
+            self.skipTest("No established universal payload for this test host")
+        script = self.root / "native-select.sh"
+        script.write_text('set -eu\n' + BUILD.linux_selection_code() + 'printf "%s\\n" "$git_taxed_platform" "$@"\n')
+        args = ["--integration-test", "space and Å", "--literal=$HOME"]
+        result = subprocess.run(["/bin/sh", script, *args], capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), [info["process_platform"], *args])
 
     def test_actual_installer_choice_output_requires_one_exact_native_selection(self):
         for values in ((True, False), (False, True), (False, False), (True, True)):

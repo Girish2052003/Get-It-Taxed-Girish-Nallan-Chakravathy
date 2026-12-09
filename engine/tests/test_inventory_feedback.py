@@ -78,11 +78,14 @@ class InventoryFeedback(unittest.TestCase):
         details = checkpoint["inventory:page:1"].get("failure_details", {})
         self.assertEqual(details.get("kind"), "inventory_validation")
         self.assertEqual(len(details["issues"]), 3)
-        self.assertEqual(len(calls), 4)
+        # Four proposals exhaust only the primary logical inventory pass.
+        # The separately bounded blind pass still discovers original outputs.
+        self.assertEqual(len(calls), 5)
+        self.assertTrue(checkpoint["inventory:blind:page:1"]["accepted"])
         budget = gateway.budget.snapshot()
         with self.assertRaises(PlanError):
             TemplatePlanner(gateway, self.root).inventory_requirements(self.template)
-        self.assertEqual(len(calls), 4)
+        self.assertEqual(len(calls), 5)
         self.assertEqual(gateway.budget.snapshot(), budget)
 
     def test_large_diagnostic_set_is_retained_locally_with_explicit_bounded_feedback(self):

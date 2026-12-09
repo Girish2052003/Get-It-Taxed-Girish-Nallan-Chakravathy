@@ -24,6 +24,20 @@ PLATFORM_DIRECTORIES = {
     "osx-arm64": "osx-arm64",
 }
 
+# The owner narrowed new releases to Windows and Linux on 2026-12-09.
+# Retain the complete historical registry above: retired platforms are still
+# real published clients and their signatures/artifacts must remain readable.
+CURRENT_PLATFORM_DIRECTORIES = {platform: directory for platform, directory in PLATFORM_DIRECTORIES.items()
+                                if platform.startswith(("win-", "linux-"))}
+
+
+def release_platform_directories(version):
+    """The complete required payload population for a release generation."""
+    if version_components(version) >= (0, 4, 0):
+        return dict(CURRENT_PLATFORM_DIRECTORIES)
+    return {platform: directory for platform, directory in PLATFORM_DIRECTORIES.items()
+            if platform != "win-x86"}
+
 
 def version_components(value):
     if not isinstance(value, str) or not re.fullmatch(r"\d+\.\d+\.\d+", value):
@@ -84,10 +98,16 @@ PUBLISHED_PORTABLES = {version: platforms["win-x64"]["sha256"]
                       for version, platforms in PUBLISHED_CLIENTS.items() if "win-x64" in platforms}
 
 
-def previous_client_matrix(target_version):
-    """Select all actually published prior clients with an available native CI host."""
+def previous_client_matrix(target_version, *, include_retired=False):
+    """Select actual prior clients for platforms receiving the new release.
+
+    Historical Apple clients remain in the authenticated registry. A diagnostic
+    caller can explicitly include them; a Windows/Linux release cannot claim an
+    upgrade for a platform for which it has no new package.
+    """
     target = version_components(target_version)
-    runners = {"win-x64": "windows-2022", "win-arm64": "windows-11-arm",
+    receiving = set(PLATFORM_DIRECTORIES if include_retired else release_platform_directories(target_version))
+    runners = {"win-x64": "windows-2022", "win-arm64": "windows-11-arm", "win-x86": "windows-2022",
                "linux-x64": "ubuntu-24.04", "linux-arm64": "ubuntu-24.04-arm",
                "osx-x64": "macos-15-intel", "osx-arm64": "macos-15"}
     cases = []
@@ -95,10 +115,13 @@ def previous_client_matrix(target_version):
         if version_components(version) >= target:
             continue
         for platform, portable in sorted(PUBLISHED_CLIENTS[version].items()):
+            if platform not in receiving:
+                continue
             if platform not in runners:
                 raise ValueError("A historical client has no declared native acceptance runner: " + platform)
             cases.append({"case": version + "-" + platform, "from_version": version, "platform": platform,
-                          "architecture": platform.split("-", 1)[1], "runner": runners[platform], **portable})
+                          "architecture": platform.split("-", 1)[1], "runner": runners[platform], **portable,
+                          "execution_mode": "wow64_compatibility" if platform == "win-x86" else "native"})
     if not cases:
         raise ValueError("No previously published clients precede this target version.")
     return {"include": cases}
@@ -125,14 +148,19 @@ def delivery_target(repository_root, expected_version=None):
     intended = json.loads((metadata / "feed.json").read_text(encoding="utf-8"))
     if intended["release"]["version"] != version:
         raise ValueError("Publisher target, package manifest and intended feed identify different versions.")
-    multi_platform = any((metadata / directory).exists() for directory in PLATFORM_DIRECTORIES.values()) or "releases" in intended
+    # Platform-aware generations cannot fall back to the original x64 layout
+    # merely by omitting the complete catalogue and every platform directory.
+    multi_platform = (version_components(version) >= (0, 3, 0) or "releases" in intended
+                      or any((metadata / directory).exists() for directory in PLATFORM_DIRECTORIES.values()))
     if multi_platform:
         releases = intended.get("releases")
-        includes_x86 = (metadata / "x86").exists() or isinstance(releases, dict) and "win-x86" in releases
-        present = {platform: directory for platform, directory in PLATFORM_DIRECTORIES.items()
-                   if platform != "win-x86" or includes_x86}
+        present = release_platform_directories(version)
         if not isinstance(releases, dict) or set(releases) != set(present):
             raise ValueError("The activated release requires every exact signed platform entry in its complete declared set.")
+        unexpected = {platform for platform, directory in PLATFORM_DIRECTORIES.items()
+                      if platform not in present and (metadata / directory).exists()}
+        if unexpected:
+            raise ValueError("The release contains platform metadata outside its declared target set.")
         for platform, directory in present.items():
             platform_metadata = metadata / directory
             if not platform_metadata.is_dir():

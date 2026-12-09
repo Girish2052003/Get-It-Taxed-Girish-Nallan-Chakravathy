@@ -4,7 +4,7 @@ import re
 from collections import defaultdict
 from decimal import Decimal, InvalidOperation
 
-from openpyxl.utils.cell import coordinate_to_tuple
+from openpyxl.utils.cell import coordinate_to_tuple, get_column_letter
 
 from .contracts import PlanError, address, fingerprint, query_output_offsets
 from .percentages import percentage_literal, percentage_occurrences
@@ -213,13 +213,33 @@ def _bind_column_positions(entry, columns):
     An explicit new offset always needs its own exact physical header citation.
     """
     row, origin = coordinate_to_tuple(entry["target"])
-    anchors = []
+    anchors, all_anchors = [], []
     for column in columns:
-        choices = {coordinate_to_tuple(ref["cell"]) for ref in column["refs"]
-                   if ref["sheet"] == entry["sheet"] and address(ref.get("cell"))
-                   and ref["text"].strip() == column["heading"].strip()
-                   and coordinate_to_tuple(ref["cell"])[0] <= row}
-        anchors.append(choices)
+        cited = {coordinate_to_tuple(ref["cell"]) for ref in column["refs"]
+                 if ref["sheet"] == entry["sheet"] and address(ref.get("cell"))
+                 and ref["text"].strip() == column["heading"].strip()}
+        all_anchors.append(cited)
+        anchors.append({position for position in cited if position[0] <= row})
+
+    def position_error(index, offset, fallback):
+        later = sorted(position for position in all_anchors[index]
+                       if position[0] > row and position[1] == origin + offset)
+        if not anchors[index] and later:
+            locations = ", ".join(f"{entry['sheet']}!{get_column_letter(col)}{r}" for r, col in later)
+            return (f"The output target {entry['sheet']}!{entry['target']} precedes its own cited heading "
+                    f"{columns[index]['heading']!r} at {locations}. Select the actual output location at or below "
+                    "the cited header according to the current workbook; a title or instruction is not automatically a destination.")
+        return fallback
+
+    # A missing peer citation or optional offset cannot erase a resolved
+    # physical heading. Even a partial header establishes that its own output
+    # cannot begin above it. This rejects the proposed row without guessing
+    # missing column positions or changing narrative-only projection layouts.
+    for index, choices in enumerate(all_anchors):
+        if choices and all(position[0] > row for position in choices):
+            position = min(choices)
+            raise PlanError(position_error(index, position[1] - origin,
+                "The output target precedes its own cited heading."))
     unique = [next(iter(choices)) if len(choices) == 1 else None for choices in anchors]
     inferred = None
     if (all(position is not None for position in unique) and unique[0][1] == origin
@@ -234,17 +254,24 @@ def _bind_column_positions(entry, columns):
             if type(offset) is not int or not 0 <= offset < 16384 or origin + offset > 16384:
                 raise PlanError("A requested output column offset must identify an Excel column from its table origin.")
             if {position[1] for position in choices} != {origin + offset}:
-                raise PlanError("A requested output column offset needs an unambiguous exact heading citation at that physical column.")
+                raise PlanError(position_error(index, offset,
+                    "A requested output column offset needs an unambiguous exact heading citation at that physical column."))
         else:
             offset = inferred[index] if inferred is not None else index
+            if choices and {position[1] for position in choices} != {origin + offset}:
+                raise PlanError(
+                    "A cited physical heading contradicts the default contiguous output layout. "
+                    "Provide the remaining exact column citations or a grounded explicit layout; "
+                    "a known column position cannot be silently replaced by the default.")
         offsets.append(offset)
     query_output_offsets({"type": "table", "columns": columns, "column_offsets": offsets})
     if origin + offsets[-1] > 16384:
         raise PlanError("Requested output column positions exceed Excel bounds.")
     if explicit or offsets != list(range(len(columns))):
-        for column, offset, choices in zip(columns, offsets, anchors):
+        for index, (column, offset, choices) in enumerate(zip(columns, offsets, anchors)):
             if {position[1] for position in choices} != {origin + offset}:
-                raise PlanError("Every explicitly positioned output column needs its own exact heading citation.")
+                raise PlanError(position_error(index, offset,
+                    "Every explicitly positioned output column needs its own exact heading citation."))
             column["column_offset"] = offset
 
 
@@ -261,6 +288,32 @@ def operation_output_columns(kind, operation):
     if kind == "table":
         return [("value", c.get("heading")) for c in operation.get("columns", [])]
     return []
+
+
+def _merge_table_layout(prior, current, entry, evidence):
+    """Merge evidence for an agreed layout, never different financial columns.
+
+    Blind and primary inventories need not choose identical original citations
+    or spell out an already implied contiguous offset. Compare the actual
+    headings, aggregation roles and physical positions; keep every grounded
+    citation and recheck the combined layout before accepting it.
+    """
+    message = "Conflicting output column inventories at the same requested table target."
+    if set(prior) != {"output_columns"} or set(current) != {"output_columns"}:
+        raise PlanError(message)
+    old, new = prior["output_columns"], current["output_columns"]
+    signature = lambda columns: [(column["heading"], column["role"], column.get("column_offset", index))
+                                 for index, column in enumerate(columns)]
+    if signature(old) != signature(new):
+        raise PlanError(message)
+    columns = []
+    for left, right in zip(old, new):
+        column = {**left, "refs": list(left["refs"])}
+        column["refs"].extend(ref for ref in right["refs"] if ref not in column["refs"])
+        if "column_offset" in right:
+            column["column_offset"] = right["column_offset"]
+        columns.append(column)
+    return _table_contract({**entry, "output_columns": columns}, evidence)
 
 
 def _normalized(entries, template, evidence):
@@ -301,7 +354,7 @@ def _normalized(entries, template, evidence):
             layout = _table_contract(entry, evidence)
             prior = {k: v for k, v in item.items() if k in {"output_columns", "columns_unresolved"}}
             if prior and prior != layout:
-                raise PlanError("Conflicting output column inventories at the same requested table target.")
+                layout = _merge_table_layout(prior, layout, entry, evidence)
             item.update(layout)
             for column in layout.get("output_columns", []):
                 refs.extend(ref for ref in column["refs"] if ref not in refs)

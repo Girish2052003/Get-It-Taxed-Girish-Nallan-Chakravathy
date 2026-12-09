@@ -22,6 +22,16 @@ class ProviderUnavailable(ProviderError):
     """No usable proposal arrived; checkpoint and wait instead of semantic repair."""
 
 
+class ProviderBudgetExhausted(ProviderUnavailable):
+    """A resource reservation was denied before this request was sent."""
+
+    category = "model_budget_exhausted"
+
+    def __init__(self, message, *, details=None):
+        self.details = {**(details or {}), "request_sent": False}
+        super().__init__(message)
+
+
 class Budget:
     def __init__(self, max_calls=100, max_tokens=1000000, *, calls=0, tokens=0):
         self.max_calls, self.max_tokens = max_calls, max_tokens
@@ -33,7 +43,10 @@ class Budget:
         estimate = len(prompt.encode("utf-8")) + output_tokens
         with self.lock:
             if self.calls + 1 > self.max_calls or self.tokens + estimate > self.max_tokens:
-                raise ProviderError("This run's model request or token budget is exhausted.")
+                raise ProviderBudgetExhausted("This run's model request or token budget is exhausted. No request was sent.",
+                    details={"budget_scope": "run", "max_calls": self.max_calls, "used_calls": self.calls,
+                             "max_reserved_tokens": self.max_tokens, "reserved_tokens": self.tokens,
+                             "requested_reserved_tokens": estimate})
             self.calls += 1
             self.tokens += estimate
         return estimate

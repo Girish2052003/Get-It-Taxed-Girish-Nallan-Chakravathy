@@ -163,6 +163,89 @@ class NoncontiguousOutputs(unittest.TestCase):
             contracts.validate_plan({"version": 1, "template_sha256": self.template["sha256"],
                                      "scope": {}, "cells": [], "issues": [], "tasks": [outside]})
 
+    def test_explicit_offset_feedback_identifies_target_above_its_own_cited_heading(self):
+        proposed = copy.deepcopy(self.raw_requirement)
+        for column, offset in zip(proposed["output_columns"], (0, 1, 3)):
+            column["column_offset"] = offset
+        for target in ("B1", "B2"):
+            with self.subTest(target=target):
+                proposed["target"] = target
+                with self.assertRaisesRegex(contracts.PlanError,
+                        rf"target Changed layout!{target} precedes.*Code.*Changed layout!B3"):
+                    requirements.make_manifest(self.template, [proposed])
+        # A header-inclusive origin on the header itself and a data origin
+        # below it remain admissible. No inferred replacement target is chosen.
+        for target in ("B3", "B4"):
+            with self.subTest(target=target):
+                proposed["target"] = target
+                manifest = requirements.make_manifest(self.template, [proposed])
+                self.assertEqual(target, manifest["requirements"][0]["target"])
+
+    def test_omitting_offsets_cannot_hide_a_target_above_its_complete_header(self):
+        proposed = copy.deepcopy(self.raw_requirement)
+        proposed["target"] = "B1"
+        with self.assertRaisesRegex(contracts.PlanError,
+                "target Changed layout!B1 precedes.*Changed layout!B3"):
+            requirements.make_manifest(self.template, [proposed])
+
+    def test_partial_exact_heading_citations_cannot_hide_an_output_above_that_heading(self):
+        # A narrative-only peer must not erase the first column's explicit
+        # physical heading, even when no complete header row can be inferred.
+        for anchored_column, location in ((0, "B3"), (2, "E3")):
+            proposed = copy.deepcopy(self.raw_requirement)
+            proposed["target"] = "B1"
+            for index, column in enumerate(proposed["output_columns"]):
+                if index != anchored_column:
+                    column["refs"] = [{"sheet": "Changed layout", "cell": "B1"}]
+            with self.subTest(anchor=location), self.assertRaisesRegex(contracts.PlanError,
+                    rf"target Changed layout!B1 precedes.*Changed layout!{location}"):
+                requirements.make_manifest(self.template, [proposed])
+
+    def test_narrative_only_headerless_projection_keeps_contiguous_positions(self):
+        template = copy.deepcopy(self.template)
+        template["sheets"][0]["cells"] = [cell for cell in template["sheets"][0]["cells"]
+                                          if cell["address"] not in {"B3", "C3", "E3"}]
+        template["sha256"] = contracts.fingerprint(template["sheets"])
+        proposed = copy.deepcopy(self.raw_requirement)
+        proposed["target"] = "G9"
+        for column in proposed["output_columns"]:
+            column["refs"] = [{"sheet": "Changed layout", "cell": "B1"}]
+        result = requirements.make_manifest(template, [proposed])["requirements"][0]
+        self.assertEqual("G9", result["target"])
+        self.assertEqual([0, 1, 2], [column.get("column_offset", index)
+                                    for index, column in enumerate(result["output_columns"])])
+        self.assertTrue(all("column_offset" not in column for column in result["output_columns"]))
+
+    def test_partial_physical_evidence_cannot_be_ignored_by_contiguous_fallback(self):
+        proposed = copy.deepcopy(self.raw_requirement)
+        for column in proposed["output_columns"][:2]:
+            column["refs"] = [{"sheet": "Changed layout", "cell": "B1"}]
+        # Rate is physically cited at E3. A contiguous fallback would write it
+        # into the preserved spacer at D4, despite the accepted evidence.
+        with self.assertRaisesRegex(contracts.PlanError, "physical heading.*contiguous"):
+            requirements.make_manifest(self.template, [proposed])
+
+    def test_partial_physical_evidence_consistent_with_default_layout_remains_valid(self):
+        proposed = copy.deepcopy(self.raw_requirement)
+        for column in proposed["output_columns"][1:]:
+            column["refs"] = [{"sheet": "Changed layout", "cell": "B1"}]
+        result = requirements.make_manifest(self.template, [proposed])["requirements"][0]
+        self.assertEqual("B4", result["target"])
+        self.assertEqual([0, 1, 2], [column.get("column_offset", index)
+                                    for index, column in enumerate(result["output_columns"])])
+
+    def test_multiple_cited_headings_below_target_cannot_hide_invalid_output_row(self):
+        template = copy.deepcopy(self.template)
+        template["sheets"][0]["cells"].append({"address": "B8", "value": "Code"})
+        template["sha256"] = contracts.fingerprint(template["sheets"])
+        proposed = copy.deepcopy(self.raw_requirement)
+        proposed["target"] = "B1"
+        proposed["output_columns"][0]["refs"].append({"sheet": "Changed layout", "cell": "B8"})
+        for column in proposed["output_columns"][1:]:
+            column["refs"] = [{"sheet": "Changed layout", "cell": "B1"}]
+        with self.assertRaisesRegex(contracts.PlanError, "precedes.*cited heading"):
+            requirements.make_manifest(template, [proposed])
+
     def test_sparse_table_policy_preserves_a_static_spacer_input(self):
         plan = {"tasks": [self.task], "cells": [
             {"sheet": "Changed layout", "cell": "D4", "kind": "static", "reason": "Existing spacer text"},

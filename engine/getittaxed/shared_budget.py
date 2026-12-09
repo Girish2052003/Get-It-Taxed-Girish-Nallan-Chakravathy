@@ -4,7 +4,7 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
-from .providers import ProviderError
+from .providers import ProviderBudgetExhausted, ProviderError
 
 
 class SharedBudget:
@@ -40,7 +40,8 @@ class SharedBudget:
             raise ProviderError("Invalid model token reservation.")
         cost = len(prompt.encode("utf-8")) + output_tokens
         if cost >= 1 << 63:
-            raise ProviderError("The token reservation exceeds the run budget.")
+            raise ProviderBudgetExhausted("The token reservation exceeds the run budget. No request was sent.",
+                                         details={"budget_scope": "run", "requested_reserved_tokens": cost})
         with closing(self._connect()) as db, db:
             if attempt_key is not None:
                 if not isinstance(attempt_key, str) or type(attempt_limit) is not int or attempt_limit < 0:
@@ -49,16 +50,19 @@ class SharedBudget:
                 db.execute("INSERT OR IGNORE INTO model_attempt_calls VALUES(?,0)", (attempt_key,))
                 if not db.execute("UPDATE model_attempt_calls SET calls=calls+1 WHERE id=? AND calls<?",
                                   (attempt_key, attempt_limit)).rowcount:
-                    raise ProviderError("This attempt's tool budget is exhausted.")
+                    raise ProviderBudgetExhausted("This attempt's tool budget is exhausted. No request was sent.",
+                                                 details={"budget_scope": "attempt", "max_calls": attempt_limit})
             changed = db.execute(
                 """UPDATE model_budget SET calls=calls+1,tokens=tokens+?
                                  WHERE id=1 AND calls<max_calls AND max_tokens-tokens>=?""",
                 (cost, cost),
             )
             if changed.rowcount != 1:
-                raise ProviderError(
-                    "This run's model request or token budget is exhausted."
-                )
+                limits = db.execute("SELECT max_calls,max_tokens,calls,tokens FROM model_budget WHERE id=1").fetchone()
+                raise ProviderBudgetExhausted("This run's model request or token budget is exhausted. No request was sent.",
+                    details={"budget_scope": "run", "max_calls": limits[0], "max_reserved_tokens": limits[1],
+                             "used_calls": limits[2], "reserved_tokens": limits[3],
+                             "requested_reserved_tokens": cost})
         return cost
 
     def snapshot(self):

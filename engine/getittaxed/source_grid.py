@@ -23,6 +23,19 @@ def _label(value):
     return isinstance(value, str) and any(c.isalpha() for c in value) and not _NUM.fullmatch(value)
 
 
+def _value_cell(value):
+    """Recognize a possible data value without assigning it a business meaning."""
+    if not _present(value):
+        return False
+    if not isinstance(value, str):
+        return True
+    # Includes numeric identifiers, percentages and separated numeric dates.
+    # Symbol-only headings such as '%' remain labels; no customer vocabulary
+    # or fixed physical source position is used to distinguish them.
+    return bool(_NUM.fullmatch(value.strip())) or (any(c.isdigit() for c in value)
+                                                 and not any(c.isalpha() for c in value))
+
+
 def _heading(sample):
     """Keep the earliest plausible header and preserve singleton preamble rows."""
     merged_prefix = True
@@ -158,18 +171,28 @@ def grid_tables(rows, sheet, fmt):
     rn, values, header_info = sample[i]
     first_width = len(values)
     has_heading = any(_label(value) for value in values)
+    uncertain_header = None
+    if has_heading and any(_value_cell(value) for value in values):
+        # An ordinary grid does not declare a header. A row such as an item
+        # identifier plus an amount can be the first transaction, so retaining
+        # it only as header metadata would silently shrink the audited body.
+        uncertain_header = {"row": rn, "values": values, **header_info}
+        has_heading = False
     if not has_heading:
-        # Numeric-only or formula-only cells are evidence, not column names.
-        # Use physical generated headings and retain the first source row.
+        # Numeric-only, formula-only and uncertain mixed-value cells remain
+        # evidence under physical generated headings, including the first row.
         i, rn, values, header_info = -1, None, [], {}
     columns, synthetic, seen = [], [], set()
     meta = {"format": fmt, "record_type": "table", "header_row": rn, "column_positions": {},
             "header_values": values, "generated_headings": synthetic, "preamble": [
                 {"row": n, "values": v, **extra} for n, v, extra in (sample[:i] if has_heading else ())],
-            "header_inference": ("Earliest plausible multi-column header in first 64 nonempty rows, with physical merged preamble and positional columns retained"
+            "header_inference": ("Mixed text and value row has no declared header boundary; all rows retained and candidate role unresolved"
+                                 if uncertain_header else "Earliest plausible multi-column header in first 64 nonempty rows, with physical merged preamble and positional columns retained"
                                  if has_heading else "No textual heading found; generated physical column names retain every numeric or formula source row"),
             "header_evidence": header_info,
             "structural_counts": {}, "ambiguous_structure_count": 0}
+    if uncertain_header:
+        meta["header_candidate"] = uncertain_header
     original_names = {str(v).strip() for v in values if _present(v)}
 
     def extend(width):
@@ -205,7 +228,9 @@ def grid_tables(rows, sheet, fmt):
             numeric = _numeric_fields(vals)
             role, reason = _row_role(vals, extra, values, rn or 0, preamble, numeric, sums, group, last_summary,
                                      sheet is not None and bool(preamble))
-            if (role == "detail" and len(vals) > len(values)
+            if uncertain_header and n == uncertain_header["row"]:
+                role, reason = "ambiguous_header", "Mixed text and values may be the first detail record or an undeclared header"
+            elif (role == "detail" and len(vals) > len(values)
                     and sum(_label(v) for v in vals) >= 2 and all(_label(v) for v in vals if _present(v))):
                 role, reason = "ambiguous_header", "A later wider text row could define a distinct source schema"
             last_summary = (set(numeric) | {wb.coordinates(k)[1]-1 for k in unavailable}) if role == "summary" else set()

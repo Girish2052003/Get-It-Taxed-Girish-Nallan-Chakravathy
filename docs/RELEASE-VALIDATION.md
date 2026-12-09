@@ -8,17 +8,33 @@ The [0.4.0 request register](USER-REQUESTS-0.4.0.md) preserves the complete scop
 
 ## Native deployment and update gates
 
-A public 0.4.0 release requires seven platform jobs, the universal installer
-assemblies and all ten installation cases. Windows x86 is exercised as an actual
-32-bit desktop/private-engine process on x64 Windows through WOW64. Its receipt
-must retain that distinction. The six previously released native targets remain
-mandatory; compilation or binary inspection cannot replace installed execution.
+The owner's 9 December 2026 instruction makes Windows/Linux the current delivery
+scope. A public 0.4.0 release requires all five payload jobs: Windows x86/x64/ARM64
+and Linux x64/ARM64, their universal assemblies and the eight current installer
+cases (four Windows choices and four Linux package/processor combinations).
+Windows x86 is exercised as an actual 32-bit desktop/private-engine process on
+x64 Windows through WOW64. Its receipt retains that distinction; this is not a
+native 32-bit operating-system claim. Historical Apple releases remain retained,
+while optional Apple diagnostics do not block or authorize current publication.
 
-Publication additionally requires the actual published 0.1.0 and 0.2.0 Windows x64
-clients plus all six published 0.3.0 native clients to perform signed upgrade,
-rollback and re-upgrade. Current package inspection and public-feed delivery are
-separate gates. The release's BUILD-RECEIPT, SHA256SUMS, publisher provenance and
-attached per-platform records identify the exact tested source and bytes.
+Publication additionally requires the actually published 0.1.0 and 0.2.0 Windows
+x64 clients and the four Windows/Linux clients from 0.3.0 to perform signed
+upgrade, rollback and re-upgrade. Once an x86 client has actually been published,
+its subsequent upgrade case uses an explicitly declared WOW64 mode. Native and
+compatibility evidence cannot be interchanged. Current package inspection and
+public-feed delivery are separate gates. The release's BUILD-RECEIPT, SHA256SUMS,
+publisher provenance and attached receipts identify exact source and bytes.
+
+The continuation starts from `98b009724bbf742c0ed04c3cb88aee4d8068a962`, which is
+newer than the supplied assessment's `27f224c`. Baseline native run `48304662606`
+passed its engine job and six of seven then-required payload jobs. Linux x64's
+credential fixture failed during keyring readiness. The corrected fixture uses
+an isolated D-Bus configuration without host service activation directories, so
+its readiness probe cannot launch a second daemon against its owned test store.
+Both native credential and historical-upgrade harnesses share that configuration.
+The real persistence, locking and cross-process checks remain required. This
+workspace prohibits UNIX sockets, so the real bus regression is explicitly
+skipped locally and must pass on native Linux CI.
 
 Development run `48283953473` passed the engine job, all four POSIX native jobs,
 all three universal assemblies and all ten universal installer cases. Three
@@ -30,6 +46,36 @@ These are retained failures. Corrections preserve hash/certificate checks, verif
 concurrent winners, close owned handles and report below-resolution timing without
 inventing throughput. Only the subsequent exact-source native gates can establish
 that the corrected release passed.
+
+## Windows/Linux continuation: finite new evidence
+
+The continuation adds regression-tested lossless initial-request batching,
+checkpoint-aware budget feasibility, independent inventory progress, mixed first
+row retention, century-grounded dates, stricter output geometry, automatic Linux
+userland/libc selection, and complete current-release populations. Completed and
+waiting financial/model outcomes remain distinct from these implementation checks.
+
+The actual input extraction was repeated with index version v13: 183 physical
+files were accounted for, comprising 182 indexed workbooks and one confirmed
+Office owner record. The catalog contains 182 tables and 778,775 physical indexed
+rows, with zero extraction errors. The retained structural classifications include
+12,516 ambiguous rows, so extraction success is not a claim that every row has
+already received an accepted financial meaning. The current master retains 32
+worksheets and 68,643 captured cells; it has no formula cells.
+
+At the largest allowed 22,000-byte evidence-page setting, the former initial blind
+request measured 72,012 bytes against a 65,536-byte native ceiling. Lossless
+regrouping retains all 34 original document pages across 15 batches and peaks at
+63,494 bytes. The minimum initial inventory is 45 calls. At a 2,048-byte setting,
+the same master needs at least 261 inventory calls; a smaller retained call budget
+now pauses before initial discovery. These measurements do not certify later
+proposal/review size or model reasoning.
+
+The [ARM32 cross-publish receipt](validation/arm32-crosspublish-0.4.0.json) records
+an actual locked restore and emitted desktop inspection: 17 ARM hard-float ELF
+components and 200 managed assemblies. The minimum required GLIBC is 2.35. This
+is build preparation; no ARM32 native desktop, installer or inference acceptance
+is claimed, and ARM32 is excluded from current signed-feed publication.
 
 ## Reproduced financial-engine corrections
 
@@ -82,8 +128,8 @@ The original nine 0.3.0 financial evaluations remain six partial and three waiti
 with zero complete acceptance. Their [original receipt](validation/local-inference-0.3.0.json)
 and separate continuation are retained.
 
-New local evaluations use actual model weights and the ordinary application
-pipeline. No authored plan or expected financial answers are sent to the model.
+The retained newer local evaluations used the synthetic sample, not the actual
+H1 master. They use actual model weights and the ordinary application pipeline. No authored plan or expected financial answers are sent to the model.
 The first Qwen3.5-4B attempt remained partial; a second was cancelled after rejected
 inventories and retained its consumed repairs. The Qwen3.5-9B Q4 attempt measured
 its real initial requests at 5,066 and 5,095 input tokens against an 8,192-token
@@ -104,6 +150,25 @@ with separate cold/warm indexing and actual cache/storage measurements. SQLite
 shards address the reproduced per-workbook DuckDB storage overhead; legacy files
 remain readable. The earlier million-physical-CSV measurement used repeated content
 and remains [separately described](RELEASE-VALIDATION-0.3.0.md#source-scale).
+
+The [complete 10,000-workbook application receipt](validation/audit-pipeline-10000-0.4.0.json)
+measures a separate authored synthetic audit through ordinary indexing, scope
+expansion, persisted scheduling, independent task checks and workbook publication.
+It reconciles 20,000 distinct records to a count of 20,000, exact sum of
+2,000,100.00 and mean of 100.005. Two full-population receipts, three initially
+verified tasks and the saved original dependency formula were independently
+checked. On the recorded Linux x64 host this run took 73.876 seconds, with a
+sampled process-tree RSS peak of 708,079,616 bytes. The application cache started
+empty; OS cache and shared-host workloads were not controlled. These timings are
+one observation, not an improvement ratio or a prediction for Anna's hardware.
+The authored plan does not establish live AI interpretation or customer financial
+acceptance. Its exact engine and harness hashes are retained in the receipt.
+
+The [million-workbook storage preflight](validation/windows-linux-storage-preflight-0.4.0.json)
+used 256 physically unique XLSX files and projected 12,700,000,000 bytes for the
+requested million-file source/cache workload, plus a 1 GiB free-space reserve.
+Observed free space was 2,506,543,104 bytes. The requested million-file workload
+was not executed; the receipt explicitly reports `passed: false` for that request.
 
 A million genuinely unique Excel files and a complete million-file financial audit
 require their own execution receipts. A sample-based space projection is not that

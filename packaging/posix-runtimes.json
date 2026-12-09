@@ -44,6 +44,20 @@
       "sha256_source": "https://github.com/astral-sh/python-build-standalone/releases/download/20250409/cpython-3.12.10%2B20250409-aarch64-apple-darwin-install_only_stripped.tar.gz.sha256",
       "target": "aarch64-apple-darwin",
       "variant": "install_only_stripped"
+    },
+    "linux-arm32": {
+      "platform": "linux-arm32",
+      "filename": "cpython-3.12.10+20250409-armv7-unknown-linux-gnueabihf-install_only_stripped.tar.gz",
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20250409/cpython-3.12.10%2B20250409-armv7-unknown-linux-gnueabihf-install_only_stripped.tar.gz",
+      "sha256": "ef77999480516477a5839c71078fe84e565731ae91c91257963062b2fd9ceeba",
+      "bytes": 17454633,
+      "sha256_source": "https://github.com/astral-sh/python-build-standalone/releases/download/20250409/cpython-3.12.10%2B20250409-armv7-unknown-linux-gnueabihf-install_only_stripped.tar.gz.sha256",
+      "target": "armv7-unknown-linux-gnueabihf",
+      "variant": "install_only_stripped",
+      "status": "preparation_only",
+      "dotnet_runtime_identifier": "linux-arm",
+      "float_abi": "hard",
+      "minimum_arm_isa": "armv7"
     }
   },
   "variant": "install_only_stripped"

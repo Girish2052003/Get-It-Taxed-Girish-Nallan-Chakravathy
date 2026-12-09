@@ -20,7 +20,7 @@ from verify_native_distribution import (execution_mode, private_interpreter,
                                         require_host_family, sha256_file)
 
 
-def validate_upgrade_result(result, platform, previous, current):
+def validate_upgrade_result(result, platform, previous, current, *, allow_wow64=False):
     require_newer_release(current, [previous])
     if result.get("passed") is not True or result.get("upgrade_performed") is not True:
         raise ValueError("A successful actual published-version upgrade is required.")
@@ -32,7 +32,12 @@ def validate_upgrade_result(result, platform, previous, current):
     if [(stage.get("stage"), stage.get("version")) for stage in stages] != expected:
         raise ValueError("Published upgrade receipt lacks an actual ordered version transition.")
     for stage in stages:
-        execution_mode(stage.get("runtime_architecture", {}), platform)
+        measured = execution_mode(stage.get("runtime_architecture", {}), platform, allow_wow64)
+        if (stage.get("execution_mode", "native") != measured
+                or stage.get("native_execution", True) is not (measured == "native")
+                or result.get("execution_mode", "native") != measured
+                or result.get("native_execution", True) is not (measured == "native")):
+            raise ValueError("Published upgrade evidence mislabels native or WOW64 execution.")
         if stage.get("platform") != platform or stage.get("private_engine_origin_verified") is not True:
             raise ValueError("A published upgrade stage did not run through its actual installed private engine.")
     required = ("protected_credential", "provider_configuration", "verified_tasks_and_attempts",
@@ -44,7 +49,7 @@ def validate_upgrade_result(result, platform, previous, current):
         raise ValueError("Published upgrade receipt is missing a required preservation or execution check.")
 
 
-def verify(old_portable, update, workspace, evidence, *, platform, previous, current):
+def verify(old_portable, update, workspace, evidence, *, platform, previous, current, allow_wow64=False):
     require_host_family(platform)
     require_newer_release(current, [previous])
     recorded = PUBLISHED_CLIENTS.get(previous, {}).get(platform)
@@ -60,12 +65,13 @@ def verify(old_portable, update, workspace, evidence, *, platform, previous, cur
         raise ValueError("Actual published portable bytes differ from their recorded release provenance.")
     if platform.startswith("win-"):
         from windows_runtime import native_process, require_execution
-        require_execution(native_process(), platform.removeprefix("win-"))
+        host_mode = require_execution(native_process(), platform.removeprefix("win-"),
+                                      allow_wow64 and platform == "win-x86")
         from verify_installer_architecture import prepare_portable
     else:
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
         from getittaxed.architecture import architecture_info
-        execution_mode(architecture_info(), platform)
+        host_mode = execution_mode(architecture_info(), platform)
         from posix_portable import prepare_portable
     prepared = prepare_portable(old_portable, root, platform, previous)
     engine = root / "app/engine"
@@ -115,6 +121,7 @@ print(json.dumps(getattr(upgrade_memory_fixture,sys.argv[4])(sys.argv[1],json.lo
 
     checks, stages = [], []
     receipt = {"schema": 1, "passed": False, "upgrade_performed": False, "platform": platform,
+               "execution_mode": host_mode, "native_execution": host_mode == "native",
                "from_version": previous, "to_version": current, "old_portable_sha256": recorded["sha256"],
                "update_sha256": sha256_file(update), "prepared_portable": prepared,
                "stages": stages, "checks": checks, "verified": {}}
@@ -127,7 +134,10 @@ print(json.dumps({'version':getittaxed.__version__,'platform':installed_platform
 """, interpreter)
         if measured["version"] != expected or measured["platform"] != platform:
             raise AssertionError("Actual published version transition differs from the intended stage.")
-        execution_mode(measured["runtime_architecture"], platform)
+        mode = execution_mode(measured["runtime_architecture"], platform, allow_wow64)
+        if mode != host_mode:
+            raise AssertionError("The published private engine execution differs from the measured acceptance host.")
+        measured.update(execution_mode=mode, native_execution=mode == "native")
         measured["stage"] = label
         stages.append(measured)
 
@@ -216,7 +226,7 @@ print(json.dumps(memory.dispatch('memory.add_mapping',{'company':'Synthetic Publ
             raise AssertionError("The actual old updater did not stage the intended signed update through its recovery launcher.")
         observe("staged", previous)
         activate(); observe("activated", current); retained()
-        checks.append("Original published client authenticated the production-signed update; native activation preserved user state and legacy source rows")
+        checks.append("Original published client authenticated the production-signed update; actual activation preserved user state and legacy source rows")
         integration = root / "upgraded-desktop-audit"
         subprocess.run([str(launcher), "--integration-test", str(integration)], check=True, timeout=300, env=environment)
         subprocess.run([sys.executable, str(Path(__file__).with_name("verify_demo.py")), str(integration)], check=True, timeout=30, env=environment)
@@ -248,7 +258,7 @@ print(json.dumps(memory.dispatch('memory.add_mapping',{'company':'Synthetic Publ
                                             "new_report_only_hints": len(report_only_before["hints"]),
                                             "new_kind_interpretation_by_old_binary_tested": False,
                                             "financial_acceptance_claimed": False})
-        validate_upgrade_result(receipt, platform, previous, current)
+        validate_upgrade_result(receipt, platform, previous, current, allow_wow64=allow_wow64)
     except Exception as exc:
         receipt["error"] = type(exc).__name__ + ": " + str(exc)
         raise
@@ -267,19 +277,22 @@ def main():
     parser.add_argument("--platform", required=True)
     parser.add_argument("--from-version", required=True)
     parser.add_argument("--to-version", required=True)
+    parser.add_argument("--allow-wow64", action="store_true", help="Verify explicit x86-on-x64 compatibility without claiming native 32-bit Windows")
     parser.add_argument("--inside-session", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
     for field in ("old_portable", "update", "workspace", "evidence"):
         setattr(args, field, getattr(args, field).absolute())
     if sys.platform.startswith("linux") and args.inside_session is None:
+        from verify_native_credentials import isolated_session_command
         with tempfile.TemporaryDirectory(prefix="getittaxed-published-upgrade-") as temporary:
             root = Path(temporary)
             environment = dict(os.environ)
             for name in ("XDG_DATA_HOME", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME"):
                 location = root / name.lower(); location.mkdir(mode=0o700)
                 environment[name] = str(location)
-            subprocess.run(["dbus-run-session", "--", sys.executable, str(Path(__file__).resolve()),
-                            *sys.argv[1:], "--inside-session", str(root)], env=environment, check=True, timeout=1800)
+            command = isolated_session_command(root, environment,
+                        [sys.executable, str(Path(__file__).resolve()), *sys.argv[1:], "--inside-session", str(root)])
+            subprocess.run(command, env=environment, check=True, timeout=1800)
         return
     with tempfile.TemporaryDirectory(prefix="getittaxed-published-keyring-") as temporary:
         if os.name == "nt":
@@ -289,7 +302,8 @@ def main():
             fixture = native_fixture(args.inside_session or Path(temporary), "gnome-keyring-daemon")
         with fixture:
             result = verify(args.old_portable, args.update, args.workspace, args.evidence,
-                            platform=args.platform, previous=args.from_version, current=args.to_version)
+                            platform=args.platform, previous=args.from_version, current=args.to_version,
+                            allow_wow64=args.allow_wow64)
     print(json.dumps({key: result[key] for key in ("passed", "platform", "from_version", "to_version")}))
 
 

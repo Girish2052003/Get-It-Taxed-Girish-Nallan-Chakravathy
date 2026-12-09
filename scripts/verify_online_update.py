@@ -31,6 +31,7 @@ def main():
     parser.add_argument("evidence", type=Path)
     parser.add_argument("--from-version", choices=sorted(PUBLISHED_PORTABLES), default="0.1.0")
     parser.add_argument("--platform", default="win-x64")
+    parser.add_argument("--allow-wow64", action="store_true", help="Verify explicit x86-on-x64 compatibility without claiming native 32-bit Windows")
     args = parser.parse_args()
     require_newer_release(args.expected_version, [args.from_version])
     portable = PUBLISHED_CLIENTS.get(args.from_version, {}).get(args.platform)
@@ -40,11 +41,12 @@ def main():
     require_host_family(args.platform)
     if args.platform.startswith("win-"):
         from windows_runtime import native_process, require_execution
-        require_execution(native_process(), args.platform.removeprefix("win-"))
+        host_mode = require_execution(native_process(), args.platform.removeprefix("win-"),
+                                      args.allow_wow64 and args.platform == "win-x86")
     else:
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
         from getittaxed.architecture import architecture_info
-        execution_mode(architecture_info(), args.platform)
+        host_mode = execution_mode(architecture_info(), args.platform)
     if sha256_file(args.old_portable) != old_hash:
         raise RuntimeError("The original published portable bytes changed.")
     root = args.workspace.resolve()
@@ -69,11 +71,16 @@ from getittaxed.updates import UpdateManager,sha256_file
 assert __version__ == sys.argv[4]
 assert Path(updates.__file__).resolve().is_relative_to(Path(sys.argv[6]).resolve())
 runtime=None
+mode='native'
 if __version__ not in ('0.1.0','0.2.0'):
  from getittaxed.architecture import architecture_info,installed_platform
  runtime=architecture_info()
  assert installed_platform()==sys.argv[5]
- assert runtime['native_platform']==sys.argv[5] and runtime['process_platform']==sys.argv[5] and runtime['emulated'] is False
+ native=runtime['native_platform']==sys.argv[5] and runtime['process_platform']==sys.argv[5] and runtime['emulated'] is False
+ wow64=(sys.argv[7]=='1' and sys.argv[5]=='win-x86' and runtime['native_platform']=='win-x64'
+        and runtime['process_platform']=='win-x86' and runtime['emulated'] is True)
+ assert native or wow64, 'Published client lacks its required measured execution mode'
+ mode='native' if native else 'wow64_compatibility'
 settings={'network_mode':'online','allow_remote_ai':False,'updates':{'manifest_url':sys.argv[2]}}
 manager=UpdateManager(sys.argv[1],settings)
 feed=manager.check()
@@ -84,9 +91,10 @@ digest=sha256_file(download['package_path'])
 assert digest==feed['sha256'] and download['version']==sys.argv[3]
 print(json.dumps({'passed':True,'client_version':__version__,'release_version':feed['version'],
  'platform':sys.argv[5],'runtime_architecture':runtime,'private_engine_origin_verified':True,
+ 'execution_mode':mode,'native_execution':mode=='native',
  'feed_url':sys.argv[2],'download_url':feed['download_url'],'sha256':digest,
  'download_bytes':Path(download['package_path']).stat().st_size,
- 'checks':['Original published native client authenticated the live public feed',
+ 'checks':['Original published client authenticated the live public feed',
  'Client followed the real public HTTPS download and independently checked its signed hash',
  'Client authenticated the package manifest and every application file before accepting the download']}))'''
     environment = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
@@ -95,7 +103,7 @@ print(json.dumps({'passed':True,'client_version':__version__,'release_version':f
     completed = subprocess.run(
         [str(private_interpreter(root, args.platform)), *([] if args.platform.startswith("win-") else ["-I"]), "-B", "-c", program,
          str(root / "online-data"), args.feed, args.expected_version, args.from_version, args.platform,
-         str(root / "app/engine/getittaxed")],
+         str(root / "app/engine/getittaxed"), "1" if args.allow_wow64 else "0"],
         capture_output=True, text=True, timeout=600, env=environment,
     )
     if completed.returncode:
@@ -105,8 +113,11 @@ print(json.dumps({'passed':True,'client_version':__version__,'release_version':f
             or result.get("release_version") != args.expected_version or result.get("platform") != args.platform
             or result.get("private_engine_origin_verified") is not True):
         raise RuntimeError("The original client did not verify online delivery.")
-    if args.from_version not in {"0.1.0", "0.2.0"}:
-        execution_mode(result.get("runtime_architecture", {}), args.platform)
+    measured = (execution_mode(result.get("runtime_architecture", {}), args.platform, args.allow_wow64)
+                if args.from_version not in {"0.1.0", "0.2.0"} else "native")
+    if (measured != host_mode or result.get("execution_mode") != measured
+            or result.get("native_execution") is not (measured == "native")):
+        raise RuntimeError("The original client mislabels native or WOW64 execution.")
     result["old_portable_sha256"] = old_hash
     args.evidence.parent.mkdir(parents=True, exist_ok=True)
     args.evidence.write_text(json.dumps(result, indent=2), encoding="utf-8")

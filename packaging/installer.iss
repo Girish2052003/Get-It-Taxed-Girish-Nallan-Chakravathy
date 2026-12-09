@@ -138,6 +138,8 @@ var
   CompatibilityChoiceIndex: Integer;
   CompatibilityArchitecture: String;
 
+#include "desktop-instance.iss"
+
 function GetFileAttributesW(FileName: String): Cardinal;
   external 'GetFileAttributesW@kernel32.dll stdcall';
 
@@ -496,6 +498,7 @@ var
   Directory, DataDirectory: String;
   Value: AnsiString;
 begin
+  ReleaseDesktopInstallationGate;
   ReadArchitectureChoice;
   Result := ArchitectureProblem(PayloadArchitecture);
   if Result <> '' then Exit;
@@ -544,17 +547,36 @@ begin
   // This includes data retained after uninstall; an empty fresh setup is fine.
   if PayloadArchitecture = 'x86' then
   begin
-    if HasReparseAncestor(DataDirectory) then
-      Result := LegacyIndexScanMessage
-    else Result := LegacyIndexProblem(RemoveBackslashUnlessRoot(DataDirectory), LegacyScanTicks, 0);
+    Result := AcquireDesktopInstallationGate(RemoveBackslashUnlessRoot(DataDirectory));
+    if Result = '' then
+    begin
+      Log('GetItTaxed x86 desktop coordination acquired for the retained-history check.');
+      if HasReparseAncestor(DataDirectory) then
+        Result := LegacyIndexScanMessage
+      else Result := LegacyIndexProblem(RemoveBackslashUnlessRoot(DataDirectory), LegacyScanTicks, 0);
+    end;
     if Result <> '' then
     begin
+      ReleaseDesktopInstallationGate;
       Log('GetItTaxed x86 history preflight: ' + Result);
       Exit;
     end;
     Log('GetItTaxed x86 history preflight: no retained legacy DuckDB index was found.');
   end;
   Log('GetItTaxed selected payload: win-' + PayloadArchitecture + '; native Windows: ' + NativeArchitecture);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  // BeforeInstall/Check exceptions do not reliably stop Inno installation.
+  // Coordinate before the scan, keep the desktop absent through replacement,
+  // then release before a successful install offers to launch the application.
+  if CurStep = ssPostInstall then ReleaseDesktopInstallationGate;
+end;
+
+procedure DeinitializeSetup;
+begin
+  ReleaseDesktopInstallationGate;
 end;
 
 function ReplaceOwnedApplication: Boolean;

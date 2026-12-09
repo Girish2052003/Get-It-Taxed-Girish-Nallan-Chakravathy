@@ -50,7 +50,7 @@ class PosixRuntimeArtifactTests(unittest.TestCase):
 
     def test_unloadable_elf_object_is_rejected_with_exact_payload_path(self):
         self.write("app/engine/runtime/" + self.relative, self.object_bytes)
-        with self.assertRaisesRegex(ValueError, r"app/engine/runtime/.*/python\.o.*unsupported architecture or image type"):
+        with self.assertRaisesRegex(ValueError, r"app/engine/runtime/.*/python\.o.*unsupported architecture.*image type"):
             posix_runtime.verify_native_files(self.root, "linux-arm64")
 
     def test_changed_reviewed_object_fails_before_pruning_anything(self):

@@ -14,7 +14,26 @@ The planner writes `requirement-manifest.json` before proposing operations. It a
 
 The provider schema distinguishes scalar requirements (no table-layout fields), resolved tables (required ordered columns), and unresolved tables (required explanation, no invented columns). Every alternative retains the complete closed object contract for constrained decoders. The local requirement validator remains authoritative for ordering, heading citations and financial semantics. Inventory guidance distinguishes template output slots from source data: an empty destination is not proof of missing source transactions. Instruction locations and output destinations are separate bindings.
 
+When the current template requests branch discovery from SOURCE, the inventory
+uses omitted or empty `scope.branches` to defer discovery until source planning.
+That representation is explained in the provider schema and inventory guidance;
+SOURCE not being present during inventory does not make the requested discovery
+ambiguous. Explicitly expected branches remain a cited list. Source discovery
+cannot broaden that list to other observed branches, companies or periods.
+
 Independent scope and per-requirement validation errors are collected for one correction response. The response has a bounded summary and explicit omitted-error count; complete diagnostics remain in the phase checkpoint. Diagnostic isolation never accepts a filtered proposal. Any error rejects the original proposal, and the same original-plus-three correction ceiling remains in force.
+
+Every workbook batch also receives a blind discovery pass containing its original
+pages without the primary proposal, classifications or rejection feedback. If
+either discovery pass exhausts its semantic attempts, the other pass and later
+batches still run within the retained run budget. Their accepted declarations
+remain available for explicit recovery. `inventory-progress.json` records each
+pass's document pages, checkpoint, attempts and outcome; its `complete` flag stays
+false until every pass and the combined manifest validate. An incomplete pass can
+hide a global scope declaration or cross-sheet rule, so no complete requirement
+manifest or financial task plan is accepted from that partial inventory. Recovery
+marks discovered targets unresolved and unseen classifications unknown. Transport
+failures, cancellation and incompatible retained contracts pause immediately.
 
 ## Bounded interpretation and retrieval
 
@@ -24,7 +43,7 @@ Independent scope and per-requirement validation errors are collected for one co
 
 The proposal and review adapters can request another local document page and carry bounded working notes forward. Every out-of-line requirement citation page is delivered to both roles before final acceptance. The planner permits at most 65,536 conservative UTF-8 prompt bytes per request including its response schema. The gateway independently reserves the actual configured maximum output tokens from the shared run budget. Limits produce explicit unresolved work. Input functions have no fixed worksheet, annexure, table or branch count.
 
-The saved `planning_page_bytes` setting controls evidence pages for planning, source directories, requirement documents, dependency repair and task-repair retrieval. Its default is 11,000 bytes; the permitted resource range is 2,048–22,000 bytes. Smaller pages reduce the evidence delivered in one request and require more requests to read the same complete material. Workbook inventory can combine pages up to `2 * planning_page_bytes + 1024` bytes, and prompts also contain instructions, contracts, indexes and prior review feedback. The setting is therefore a page size, not an exact request-size or token limit. No token count or model capability is inferred from a model name or a guessed bytes-per-token ratio.
+The saved `planning_page_bytes` setting controls evidence pages for planning, source directories, requirement documents, dependency repair and task-repair retrieval. Its default is 11,000 bytes; the permitted resource range is 2,048–22,000 bytes. Smaller pages reduce the evidence delivered in one request and require more requests to read the same complete material. Workbook inventory can combine pages up to `2 * planning_page_bytes + 1024` bytes, and prompts also contain instructions, contracts, indexes and prior review feedback. Before dispatch, a batch is subdivided at its original document-page boundaries if its complete initial blind-discovery envelope would exceed the native request ceiling. Every original page retains its contents and order; this does not change the captured page size. Provider token counting and initial generation use the same resulting batches. The setting is therefore a page size, not an exact request-size or token limit. No token count or model capability is inferred from a model name or a guessed bytes-per-token ratio.
 
 Each new audit captures this value in its settings. Retained runs without the field keep the original 11,000-byte layout. An explicit default has the same phase fingerprints as the absent legacy setting. A supervised model switch retains that layout and every accepted checkpoint, attempt and spent budget; a different page size is selected for a new audit. Current workbook edits are read normally when that new audit captures its inputs.
 
@@ -39,6 +58,30 @@ This measurement covers the initial inventory requests only. Later model proposa
 The gateway removes JSON separator whitespace without altering literal evidence whitespace or Unicode. Its explanatory schema shares identical repeated schema subtrees through local definitions; expanding those definitions reproduces the original contract exactly. Existing reference-bearing schemas remain unchanged. The constrained decoder receives the original portable schema, and local validation still applies the original response contract. This reduces repeated prompt traffic without removing workbook evidence, changing requested output limits or supplying an authored financial plan.
 
 The `planning-checkpoints.json` file retains phase identity, input fingerprint, request/verification state, selected document page and attempts. An interrupted provider call resumes the current attempt. Each actual outbound request still spends budget. A rejected proposal consumes an attempt. Task proposals stop after initial execution and three corrections. A previously accepted checkpoint creates no new request.
+
+Before inventory dispatch, `inventory-capacity.json` records a lower bound for
+the remaining mandatory model requests against the captured run limit and actual
+spent calls. A fresh batch needs a primary proposal, independent review and blind
+discovery. Accepted or exhausted phases need no further request; a retained valid
+proposal only needs its pending review. If even that lower bound exceeds the
+remaining budget, `PlanningBudgetInsufficient` pauses planning with the required
+and available counts before creating another checkpoint or spending another
+call. It recommends a new audit with an adequate budget or a context-compatible
+larger evidence page. It never increases the user's limit or refunds spent calls
+or attempts. The estimate excludes additional retrieval, repairs and later source
+planning; passing it does not promise enough budget for a complete audit.
+
+A later denied request or token reservation raises `ProviderBudgetExhausted`,
+including when repairs or retrieval have spent capacity after the initial
+preflight. Both budget implementations retain the spent counters, and the service
+records `waiting` with `model_budget_exhausted`. The serial planner captures the
+request counter durably before starting each logical attempt. If that counter is
+unchanged when a reservation is denied, the provisional attempt made no request
+and does not consume a semantic correction. An attempt that already sent a
+proposal, review or retrieval request remains charged and in flight, with its
+proposal/cursor retained. An interrupted sent request is never refunded. Older
+checkpoints without an attempt-start counter keep their conservative recorded
+attempts; resource exhaustion cannot migrate or reset them.
 
 A checkpoint fingerprint also binds its planning instructions, input projection
 and schema. An application update can change that contract even when the captured
@@ -90,6 +133,20 @@ Formula dependency discovery checks membership in the actual emitted column
 offsets, so a table cannot claim a static spacer or another table occupying that
 gap merely because it lies inside the first table's bounding rectangle.
 
+If an explicit column offset points to a correctly cited column but the proposed
+table target is above its own header, the diagnostic identifies both the target
+and actual cited heading location. It does not choose a replacement output cell. A complete uniquely cited header row aligned
+to the proposed origin cannot be bypassed by omitting optional offsets: a target
+above that header remains invalid, including sparse layouts. Header-inclusive
+targets on the header row and data targets below it keep their existing contracts.
+
+Scope reconciliation coalesces independently cited declarations for the same
+canonical company name across workbook pages and the blind inventory. It retains
+all original citations and explicit branch lists, rather than producing duplicate
+overlapping company audits. Distinct company names are never combined merely
+because their aliases overlap, and conflicting periods/scalar declarations remain
+explicit scope issues. Current company-specific scope is not silently overridden.
+
 ## Section-derived source fields
 
 A source/family leaf can declare `context_fields:{logical_field:{kind:"section",column:1,prefix?,suffix?,after?,before?}}`. The integer column is a physical one-based source-column position established from current source metadata, not a predefined business column. A declaration adds a logical field alongside mapped detail fields; it cannot overwrite one. It can supply projection/grouping fields or an explicit company/branch scope binding. No company, account, branch or source label is encoded in the implementation.
@@ -105,3 +162,9 @@ Table and family-member metadata link to `source-structure:<table_id>` when stru
 The `group` relation accepts an input relation, grouping fields and ordered measures, so each population can be aggregated at its required grain before joining. Measures include sum, count, min, max, average and `single`; `single` requires a consistent nonmissing source value in each group. The result fields are the group keys followed by measure headings. Stage filters, explicit deduplication and rounding retain the usual current-requirement grounding and population provenance. Joining already aggregated populations avoids multiplying amounts solely because one side has several detail rows.
 
 The `project` relation produces ordered named fields or safe expressions from its input fields and current grounded constants. Projection expressions cannot depend on their siblings; another explicit stage is needed for such a dependency. Outer filters can select a derived ratio. Missing operands and zero denominators remain failures instead of invented zero values. Execution and independent reconstruction retain the contributing record lineage through both intermediate operations.
+
+## Partial physical columns and inherited scope
+
+A complete set of header citations can establish a noncontiguous output layout. Partial citations cannot erase a known physical column: a default contiguous mapping that disagrees with a cited heading is rejected until the layout is grounded. If all exact citations for a column lie below the proposed output row, the proposal is rejected even when multiple later headings were cited. Narrative-only projections remain supported where they do not contradict known physical evidence.
+
+Expanding company scopes preserves applicable global branch aliases, period bounds and original citations. A grounded child period uses its own period citations; unrelated company aliases do not carry across company boundaries. Conflicting branch aliases fail explicitly. Scope discovery does not mutate the accepted scope.

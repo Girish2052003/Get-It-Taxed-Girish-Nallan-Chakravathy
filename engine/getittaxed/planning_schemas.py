@@ -32,7 +32,8 @@ REFERENCES = {**OPTIONAL_REFERENCES, "minItems": 1}
 ISSUE = {"type": "object", "properties": {
     "category": TEXT, "reason": NAMED_TEXT, "sheet": TEXT, "cell": TEXT}, "required": ["category", "reason"]}
 SCOPE_FIELDS = {
-    "company": {"type": ["string", "null"]}, "aliases": TEXTS, "branches": TEXTS,
+    "company": {"type": ["string", "null"], "description": "Company identity from this original workbook page. Cite it in metadata.requirement_refs in this same scope object. For one company, use this field and omit companies."}, "aliases": TEXTS,
+    "branches": {**TEXTS, "description": "Explicitly expected branch names grounded in current template citations. When the template requests branch discovery from SOURCE, omit this field or use [] to defer discovery to the later source-planning phase; that deferral alone is not ambiguity or missing evidence. Preserve any explicit expected-branch list and its citations instead of replacing it with discovery."},
     "period_start": {"type": ["string", "null"]}, "period_end": {"type": ["string", "null"]},
     # Scope can omit a dimension entirely. Its unused metadata reference lists
     # remain empty; actual named identities and dates require grounded refs.
@@ -40,7 +41,7 @@ SCOPE_FIELDS = {
         "branch_aliases": {"type": "object", "additionalProperties": TEXTS}}},
 }
 SCOPE = {"type": "object", "properties": {**SCOPE_FIELDS,
-    "companies": {"type": "array", "minItems": 1, "items": {"type": "object", "properties": SCOPE_FIELDS}}}}
+    "companies": {"type": "array", "minItems": 1, "description": "Use only for an explicitly multi-company audit. Each company is declared once with its own scope and citations; do not repeat it for individual requirements. Omit for a single company.", "items": {"type": "object", "properties": SCOPE_FIELDS}}}}
 REQUIREMENT_FIELDS = {
     "id": TEXT, "sheet": NAMED_TEXT, "target": CELL_COORDINATE, "description": NAMED_TEXT,
     "refs": REFERENCES,

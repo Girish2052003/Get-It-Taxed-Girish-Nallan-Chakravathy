@@ -1,5 +1,7 @@
 # Get It Taxed: first installation and first audit
 
+The download instructions below describe the published 0.3.0 release. Current 0.4.0 development focuses on Windows and Linux; candidate build artifacts become releases only after their required gates pass. Historical Apple instructions remain for existing installations.
+
 **Get It Taxed 0.3.0 setup guide.** Use the installer attached to the published release for your operating system. Its build receipt and hashes identify the tested package. Implementation scope and acceptance evidence are recorded in [RELEASE-VALIDATION.md](RELEASE-VALIDATION.md).
 
 ## Install once

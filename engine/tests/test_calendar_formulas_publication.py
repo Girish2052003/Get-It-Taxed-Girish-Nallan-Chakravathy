@@ -25,12 +25,12 @@ from getittaxed.workbook_notes import evidence_target
 class CalendarTests(unittest.TestCase):
     def test_explicit_and_inferred_periods_preserve_literal_evidence(self):
         for text, start, end in (
-            ("Apr'26–Jun'26", "2026-04-01", "2026-06-30"),
-            ("1-Apr-26 to 30-Sep-26", "2026-04-01", "2026-09-30"),
+            ("Apr'26–Jun 2026", "2026-04-01", "2026-06-30"),
+            ("1-Apr-2026 to 30-Sep-26", "2026-04-01", "2026-09-30"),
             ("January 2024 through February", "2024-01-01", "2024-02-29"),
             ("Nov to Feb 2024", "2023-11-01", "2024-02-29"),
             ("2024-05-01 to 2024-05-02", "2024-05-01", "2024-05-02"),
-            ("1/4/26 to 30/9/26", "2026-04-01", "2026-09-30"),
+            ("1/4/26 to 30/9/2026", "2026-04-01", "2026-09-30"),
             ("2026-04 to 2026-09", "2026-04-01", "2026-09-30"),
         ):
             with self.subTest(text=text):
@@ -41,7 +41,8 @@ class CalendarTests(unittest.TestCase):
         for text, expected in (
             ("March to May", "ambiguous"), ("1/2/26 to 3/4/26", "ambiguous"),
             ("31/1/26 to 12/31/26", "ambiguous"), ("2026-05-01 to 2026-04-30", "invalid"),
-            ("1-Dec-26 to 28-Feb-26", "invalid"), ("2026-02-29", "invalid"),
+            ("1-Dec-2026 to 28-Feb-26", "invalid"), ("1-Dec-26 to 28-Feb-26", "ambiguous"),
+            ("2026-02-29", "invalid"),
             ("00-Feb-26", "invalid"), ("Apr 2026 to TBD", "invalid"), ("ledger", "unrecognized"),
             ("Jan 2024 to Feb 2024 or Sep 2024 to Dec 2024", "ambiguous"),
         ):

@@ -308,9 +308,18 @@ def _cpu_identity():
     if sys.platform.startswith("linux"):
         text = _read(Path("/proc/cpuinfo")) or ""
         name = re.search(r"^(?:model name|Hardware)\s*:\s*(.+)$", text, re.MULTILINE)
-        flags = re.search(r"^(?:flags|Features)\s*:\s*(.+)$", text, re.MULTILINE)
+        observed_flags = [set(value.split()) for value in
+                          re.findall(r"^(?:flags|Features)\s*:\s*([^\n]*)$", text, re.MULTILINE)]
+        processors = [block for block in re.split(r"\n\s*\n", text)
+                      if re.search(r"^processor\s*:\s*\d+\s*$", block, re.MULTILINE)]
+        complete = bool(processors) and all(len(re.findall(r"^(?:flags|Features)\s*:", block, re.MULTILINE)) == 1 for block in processors)
+        # A first-core feature can be absent on another heterogeneous core.
+        # A core with missing feature metadata is not evidence of support.
+        flags = sorted(set.intersection(*observed_flags)) if complete and observed_flags else []
         return {"name": name[1].strip() if name else None,
-                "instruction_features": flags[1].split() if flags else [], "identity_source": "Linux /proc/cpuinfo"}
+                "instruction_features": flags, "feature_observation_count": len(observed_flags),
+                "processor_observation_count": len(processors), "feature_observations_complete": complete,
+                "identity_source": "Linux /proc/cpuinfo"}
     if os.name == "nt":
         try:
             import winreg
@@ -334,6 +343,7 @@ def discover_hardware(storage_path=None):
     """Read hardware and its observation limits without changing any setting."""
     from .architecture import architecture_info
     from .hardware_devices import discover_devices
+    from .platform_support import discover_platform
     observed = _measure_resources()
     observed["cpu"].update(_cpu_identity())
     path = Path(storage_path).expanduser().resolve() if storage_path is not None else Path.cwd()
@@ -352,7 +362,11 @@ def discover_hardware(storage_path=None):
                      "inference_verified": False, "source": "Operating-system CPU observations"}]
     for device in gpu["devices"]:
         acceleration.extend({**entry, "device_id": device["id"]} for entry in device.get("acceleration", []))
-    return {"version": 1, "measured_at": datetime.now(timezone.utc).isoformat(), "platform": architecture_info(),
+    identity = architecture_info()
+    operating_system = discover_platform(identity)
+    observed["warnings"].extend(operating_system.get("warnings", []))
+    return {"version": 1, "measured_at": datetime.now(timezone.utc).isoformat(), "platform": identity,
+            "operating_system": operating_system, "compatibility": operating_system["application_payload"],
             **observed, "storage": storage, "gpu": gpu, "acceleration": acceleration,
             "note": "Hardware observations and driver/API availability are not a benchmark or proof of model compatibility."}
 

@@ -12,14 +12,14 @@ import re
 import subprocess
 import tempfile
 
-from published_release_history import PLATFORM_DIRECTORIES, previous_client_matrix, require_newer_release
+from published_release_history import release_platform_directories, previous_client_matrix, require_newer_release
 
 
 def validate_receipt(path, version):
     require_newer_release(version)
     path = Path(path)
     native = {f"native-{kind}-{directory}.json": platform
-              for kind in ("package", "online") for platform, directory in PLATFORM_DIRECTORIES.items()}
+              for kind in ("package", "online") for platform, directory in release_platform_directories(version).items()}
     historical = {"previous-online-" + item["case"] + ".json": item
                   for item in previous_client_matrix(version)["include"]}
     if path.name not in {"previous-upgrade-validation.json", "online-update-validation.json", *native, *historical}:

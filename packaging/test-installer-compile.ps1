@@ -1,6 +1,8 @@
-# Compile-only syntax gate. Tiny synthetic files are never executed, installed,
-# or published, and this result is not native runtime acceptance evidence.
-param()
+# Installer syntax gate plus a no-installation native coordination probe. Tiny
+# synthetic payloads are never executed, installed or published. The separate
+# mutex probe exercises only Windows APIs and the shared production helper;
+# neither result substitutes for native application installation acceptance.
+param([string]$EvidencePath = (Join-Path $PSScriptRoot "../artifacts/desktop-coordination.json"))
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe'
@@ -31,6 +33,50 @@ try {
         & $iscc @arguments
         if ($LASTEXITCODE -ne 0) { throw "Installer syntax failed for $($case.Name)." }
         Write-Output "Installer syntax compiled: $($case.Name) (synthetic files; not execution acceptance)"
+    }
+    # Execute only a no-installation probe of the same production mutex helper.
+    # The independent .NET API holds a Unicode-named desktop object; a different
+    # string encoding or path-case transformation must not accidentally pass.
+    $probeOutput = Join-Path $work 'coordination'
+    New-Item -ItemType Directory $probeOutput | Out-Null
+    $probeEvidence = Join-Path $probeOutput 'desktop-coordination.json'
+    $probeArguments = @('/Qp', "/DOutputDir=$probeOutput", "/DEvidencePath=$probeEvidence", (Join-Path $PSScriptRoot 'test-desktop-instance.iss'))
+    & $iscc @probeArguments
+    if ($LASTEXITCODE -ne 0) { throw 'Desktop coordination probe did not compile.' }
+    $plainPath = 'C:\Synthetic Coordination\Anna\GetItTaxed'
+    $unicodePath = 'C:\Synthetic Coordination\' + [char]0x00C5 + 'nna-' + [char]0x6771 + [char]0x4EAC + '\GetItTaxed'
+    $digest = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $plainDigest = [BitConverter]::ToString($digest.ComputeHash([Text.Encoding]::UTF8.GetBytes($plainPath))).Replace('-', '')
+        $unicodeDigest = [BitConverter]::ToString($digest.ComputeHash([Text.Encoding]::UTF8.GetBytes($unicodePath))).Replace('-', '')
+    } finally { $digest.Dispose() }
+    $created = $false
+    $heldMutex = [Threading.Mutex]::new($false, ('Local\GetItTaxed.Desktop.' + $unicodeDigest), [ref]$created)
+    $process = $null
+    try {
+        if (-not $created) { throw 'The isolated Unicode coordination probe name was already in use.' }
+        $process = Start-Process -FilePath (Join-Path $probeOutput 'desktop-coordination-probe.exe') -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-') -PassThru
+        if (-not $process.WaitForExit(30000)) { throw 'The isolated coordination probe exceeded its 30-second execution budget.' }
+        if ($process.ExitCode -ne 1) { throw "The no-installation coordination probe returned unexpected exit code $($process.ExitCode)." }
+        $observed = Get-Content -Raw -LiteralPath $probeEvidence | ConvertFrom-Json
+        if ($observed.passed -ne $true -or $observed.unicode_mutex_refused -ne $true -or $observed.owned_handle_released -ne $true -or
+            $observed.ascii_digest -cne $plainDigest -or $observed.unicode_digest -cne $unicodeDigest) {
+            throw 'The compiled production gate and independent .NET UTF-8 mutex identity differ.'
+        }
+        $evidenceDirectory = Split-Path -Parent ([IO.Path]::GetFullPath($EvidencePath))
+        New-Item -ItemType Directory -Force $evidenceDirectory | Out-Null
+        $observed | Add-Member -NotePropertyName production_helper_sha256 -NotePropertyValue ((Get-FileHash -Algorithm SHA256 (Join-Path $PSScriptRoot 'desktop-instance.iss')).Hash.ToLowerInvariant())
+        $observed | Add-Member -NotePropertyName compiled_probe_sha256 -NotePropertyValue ((Get-FileHash -Algorithm SHA256 (Join-Path $probeOutput 'desktop-coordination-probe.exe')).Hash.ToLowerInvariant())
+        $observed | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $EvidencePath -Encoding utf8
+        Write-Output 'Desktop coordination probe passed: actual cross-process UTF-8 identity and temporary-handle lifecycle; no application installation.'
+    } finally {
+        try {
+            if ($null -ne $process) {
+                try {
+                    if (-not $process.HasExited) { $process.Kill(); [void]$process.WaitForExit(5000) }
+                } finally { $process.Dispose() }
+            }
+        } finally { $heldMutex.Dispose() }
     }
 } finally {
     if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force }

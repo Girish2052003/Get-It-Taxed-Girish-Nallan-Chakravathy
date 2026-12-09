@@ -82,7 +82,20 @@ def checked_assembly(receipt_path, installer, platform, version):
     matches = [item for item in receipt.get("artifacts", []) if item.get("name") == installer.name]
     if len(matches) != 1 or matches[0].get("bytes") != installer.stat().st_size or matches[0].get("sha256") != sha256_file(installer):
         raise ValueError("The installer bytes differ from the universal assembly receipt.")
+    if os_name == "linux":
+        linux_payload_requirements(receipt)
     return receipt
+
+
+def linux_payload_requirements(receipt):
+    requirements = receipt.get("payload_glibc_requirements")
+    if (not isinstance(requirements, dict) or set(requirements) != set(receipt.get("inputs", {}))
+            or not requirements):
+        raise ValueError("The Linux assembly receipt must contain measured GLIBC requirements for every included payload.")
+    # Validate the same bounded target/version grammar used during assembly.
+    # Missing receipt observations must never inherit selector defaults.
+    builder().linux_selection_code(requirements)
+    return requirements
 
 
 def expected_metadata(receipt):
@@ -160,7 +173,7 @@ def checked_bundle(root, receipt, *, tar=False):
     if tar:
         population.add("Install Get It Taxed.sh")
         entry = root / "Install Get It Taxed.sh"
-        if entry.read_text() != builder().linux_entry(portable=True) or stat.S_IMODE(entry.stat().st_mode) != 0o755:
+        if entry.read_text() != builder().linux_entry(portable=True, requirements=linux_payload_requirements(receipt)) or stat.S_IMODE(entry.stat().st_mode) != 0o755:
             raise ValueError("The combined tar's native selection entry was changed.")
     actual = set()
     for path in root.rglob("*"):
@@ -236,7 +249,7 @@ def verify(args):
                     seed_root = Path("/usr/lib/get-it-taxed")
                     inspected = checked_bundle(seed_root, receipt)
                     entry = Path("/usr/bin/get-it-taxed")
-                    if entry.read_text() != builder().linux_entry() or stat.S_IMODE(entry.stat().st_mode) != 0o755:
+                    if entry.read_text() != builder().linux_entry(requirements=linux_payload_requirements(receipt)) or stat.S_IMODE(entry.stat().st_mode) != 0o755:
                         raise ValueError("The installed Debian native-selection wrapper differs from this build.")
                 else:
                     seed_root = safe_tar_extract(installer, work / "tar", __version__)

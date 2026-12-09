@@ -65,14 +65,24 @@ class InventoryContractShapes(unittest.TestCase):
         grouped = copy.deepcopy(self.columns)
         for column, role in zip(grouped, ("group", "sum", "sum")):
             column["role"] = role
-        requirements = [self.base, {**self.base, "metric": "table", "output_columns": self.columns},
-                        {**self.base, "metric": "table", "output_columns": grouped},
+        # This test exercises wire shapes. Its resolved table fixtures must
+        # also honor their exact current-template headings at B/C/D, rather
+        # than relying on a relocation that contradicts those citations.
+        requirements = [self.base, {**self.base, "target": "B19", "metric": "table", "output_columns": self.columns},
+                        {**self.base, "target": "B19", "metric": "table", "output_columns": grouped},
                         {**self.base, "metric": "table", "columns_unresolved": "Current wording does not locate the columns"}]
         for requirement in requirements:
             with self.subTest(requirement=requirement):
                 make_manifest(self.template, [requirement])
                 for schema in (INVENTORY_SCHEMA, _portable_schema(INVENTORY_SCHEMA)):
                     _validate_shape(self.proposal(requirement), schema)
+
+    def test_wire_valid_shape_cannot_override_contradictory_physical_positions(self):
+        requirement = {**self.base, "metric": "table", "output_columns": self.columns}
+        for schema in (INVENTORY_SCHEMA, _portable_schema(INVENTORY_SCHEMA)):
+            _validate_shape(self.proposal(requirement), schema)
+        with self.assertRaisesRegex(PlanError, "physical heading.*contiguous"):
+            make_manifest(self.template, [requirement])
 
     def test_required_text_cannot_be_empty_and_typed_alias_values_are_checked(self):
         blank_description = {**self.base, "description": ""}

@@ -1,0 +1,72 @@
+{
+  "version": 1,
+  "passed": true,
+  "recorded_utc": "2026-12-09T13:27:21.093976+00:00",
+  "acceptance_scope": "Authored synthetic plan and independently authored requirement manifest; ordinary Application indexing, scheduling, verification and workbook publication. No live model planning, customer financial acceptance, or performance at an unmeasured scale or on another computer is inferred from this workload.",
+  "engine_version": "0.4.0",
+  "engine_python_tree_sha256": "660e1cd2bc640fb50877401c8ba358d67f9ce60553daa1aa078c780082553de0",
+  "engine_source_unchanged_during_measurement": true,
+  "benchmark_script_sha256": "3fe8c746f0a5dcb7f9030240f23a3121b1e5c301fb760e4ff6c5d98ce84bd8e0",
+  "host": {
+    "system": "Linux",
+    "machine": "x86_64",
+    "python": "3.12.16",
+    "logical_cpus": 9
+  },
+  "workload": {
+    "physical_unique_xlsx_files": 10000,
+    "rows_per_file": 2,
+    "detail_records": 20000,
+    "output_tasks": 3,
+    "model_planning": false,
+    "authored_requirements": true
+  },
+  "application_seconds": 73.87643918299909,
+  "application_cache": "initially empty, fresh data directory",
+  "configured_workers": 1,
+  "task_timeout_seconds": 600.0,
+  "run_timeout_seconds": 1800.0,
+  "run_id": "1a7943e471fe4749b16f9568005d9fd4",
+  "reports": [
+    "001-Audit-All-VERIFIED.xlsx"
+  ],
+  "sampled_process_tree_peak_rss_bytes": 708079616,
+  "memory_measurement": "250 ms Linux process-tree RSS samples; includes shared pages more than once; unavailable on other systems",
+  "independent_source_oracle": {
+    "physical_files": 10000,
+    "distinct_source_hashes": 10000,
+    "detail_records": 20000,
+    "decimal_sum": "2000100.00",
+    "decimal_mean": "100.005",
+    "raw_xml_seconds": 4.0574848409996775,
+    "manifest": "independent-source-manifest.sqlite",
+    "passed": true
+  },
+  "pipeline_verification": {
+    "source_inventory_sha256": "0b316543a2fa395d64ae44a54c02131131e4011d9e4cef20bda241942c553e15",
+    "verified_tasks": 3,
+    "persisted_attempts": {
+      "Population reconciliation!B2": 1,
+      "Population reconciliation!B3": 1,
+      "Population reconciliation!B4": 1
+    },
+    "complete_population_receipts": 2,
+    "verified_publications": 1,
+    "saved_workbook": {
+      "count": "20000",
+      "sum": "2000100.00",
+      "mean": "100.005",
+      "preserved_formula": "B3/B2",
+      "passed": true
+    },
+    "passed": true
+  },
+  "independent_post_run_verification_seconds": 0.8275789569997869,
+  "retained_workload_storage": {
+    "files": 10070,
+    "logical_bytes": 141239554,
+    "allocated_bytes": 167870464
+  },
+  "measurement_environment_note": "Application cache started empty. OS file-cache state and other shared-host workloads were not controlled. This is one measured workload, not a performance comparison or another machine's acceptance.",
+  "path_redaction": "Workspace-specific absolute report/manifest paths omitted from the public receipt. Source corpus is generated synthetic data."
+}

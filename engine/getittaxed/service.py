@@ -27,8 +27,8 @@ from .config import SettingsStore, atomic_json, redact
 from .contracts import PlanError, empty_table_result, fingerprint, validate_plan, query_is_tabular, query_output_offsets
 from .workers import execute_task, verify_task
 from .ledger import Ledger
-from .planning import PlanningContractIncompatible, PlanningPaused, TemplatePlanner, all_cells, attach_formula_dependencies, structural_plan_check
-from .providers import ProviderGateway, ProviderUnavailable
+from .planning import PlanningBudgetInsufficient, PlanningContractIncompatible, PlanningPaused, TemplatePlanner, all_cells, attach_formula_dependencies, structural_plan_check
+from .providers import ProviderBudgetExhausted, ProviderGateway, ProviderUnavailable
 from .shared_budget import SharedBudget
 from .scheduler import run_tasks
 from .sources import index_sources, iter_records, verify_inventory_integrity
@@ -67,6 +67,74 @@ def _in_period(values, fields, scope, date_format=None):
     except (TypeError, ValueError):
         return None
     return (not start or observed >= date.fromisoformat(start)) and (not end or observed <= date.fromisoformat(end))
+
+
+def _company_scope(base, company):
+    """Apply company overrides without losing applicable global scope evidence."""
+    scope = copy.deepcopy({**base, **company})
+    scope.pop("companies", None)
+    if company is base:
+        return scope
+    parent_meta, child_meta = base.get("metadata", {}), company.get("metadata", {})
+    if not isinstance(parent_meta, dict) or not isinstance(child_meta, dict):
+        raise PlanError("Invalid scope metadata.")
+    metadata = copy.deepcopy({**parent_meta, **child_meta})
+    # Company aliases belong to their named entity, not every child entity.
+    if (company.get("company") and _identity(company["company"]) != _identity(base.get("company"))
+            and "aliases" not in company):
+        scope.pop("aliases", None)
+    # [] means deferred discovery. It cannot broaden an explicit common list.
+    if base.get("branches") and not company.get("branches"):
+        scope["branches"] = copy.deepcopy(base["branches"])
+
+    def references(meta, key):
+        value = meta.get(key, [])
+        if not isinstance(value, list):
+            raise PlanError("Scope citations must be lists of original references.")
+        return value
+
+    if "requirement_refs" in parent_meta or "requirement_refs" in child_meta:
+        refs = []
+        for ref in [*references(parent_meta, "requirement_refs"), *references(child_meta, "requirement_refs")]:
+            if ref not in refs:
+                refs.append(copy.deepcopy(ref))
+        metadata["requirement_refs"] = refs
+    child_period = any(company.get(key) for key in ("period_start", "period_end")) or bool(child_meta.get("period_refs"))
+    if not child_period:
+        for key in ("period_start", "period_end"):
+            if key in base:
+                scope[key] = base[key]
+    if "period_refs" in parent_meta or "period_refs" in child_meta:
+        # A grounded company-specific period overrides the default period;
+        # its citations must not be mixed with a contradictory global period.
+        metadata["period_refs"] = copy.deepcopy(references(child_meta if child_period else parent_meta, "period_refs"))
+
+    mappings, canonical_names = {}, {}
+    for meta in (parent_meta, child_meta):
+        aliases = meta.get("branch_aliases", {})
+        if (not isinstance(aliases, dict) or any(not isinstance(key, str) or not key.strip()
+                or not isinstance(values, list) or any(not isinstance(value, str) or not value.strip() for value in values)
+                for key, values in aliases.items())):
+            raise PlanError("Branch aliases must map named branches to lists of names.")
+        for canonical, values in aliases.items():
+            name = canonical_names.setdefault(_identity(canonical), canonical)
+            existing = mappings.setdefault(name, [])
+            existing.extend(value for value in values if value not in existing)
+    inverse = {}
+    for canonical, values in mappings.items():
+        for value in [canonical, *values]:
+            identity = _identity(value)
+            if identity in inverse and _identity(inverse[identity]) != _identity(canonical):
+                raise PlanError("A branch alias identifies more than one branch across global and company scope.")
+            inverse[identity] = canonical
+    if scope.get("branches"):
+        active = {_identity(inverse.get(_identity(value), value)) for value in scope["branches"]}
+        mappings = {name: values for name, values in mappings.items() if _identity(name) in active}
+    if "branch_aliases" in parent_meta or "branch_aliases" in child_meta:
+        metadata["branch_aliases"] = mappings
+    if "metadata" in base or "metadata" in company:
+        scope["metadata"] = metadata
+    return scope
 
 
 def discover_scopes(plan, inventory, issues=None):
@@ -150,8 +218,7 @@ def discover_scopes(plan, inventory, issues=None):
                            "reason": f"The sample-period membership of source row {record.get('row')} cannot be established from the mapped date field {identity[2]!r}. The row was not silently classified as outside scope."})
         return verdict is True
     for company in companies:
-        scope = {**base, **company}
-        scope.pop("companies", None)
+        scope = _company_scope(base, company)
         validate_plan({**plan, "scope": scope})
         if scope.get("company"):
             aliases = {_identity(value) for value in [scope["company"], *scope.get("aliases", [])]}
@@ -1107,7 +1174,7 @@ class Application:
             self.emit({"event": "run.completed", "run_id": run_id, "data": self.record(run_id)})
         except ProviderUnavailable as exc:
             issue = {"category": "planning_waiting", "reason": str(exc)}
-            if isinstance(exc, PlanningContractIncompatible):
+            if isinstance(exc, (PlanningContractIncompatible, PlanningBudgetInsufficient, ProviderBudgetExhausted)):
                 issue.update(category=exc.category, **exc.details)
             self._update(run_id, status="cancelled" if cancel.is_set() else "waiting",
                          issues=[issue],
