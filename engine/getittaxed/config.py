@@ -17,6 +17,9 @@ STABLE_UPDATE_FEED = "https://raw.githubusercontent.com/Girish2052003/Get-It-Tax
 DEFAULTS = {
     "version": 1, "network_mode": "offline", "allow_remote_ai": False,
     "max_workers": max(1, min(4, os.cpu_count() or 1)),
+    # Legacy/programmatic settings retain explicit worker choices. A fresh
+    # interactive installation opts into current hardware measurement below.
+    "worker_selection": "manual",
     "task_timeout_seconds": 120, "run_timeout_seconds": 7200,
     "max_tool_calls": 100, "max_tokens_per_run": 1000000,
     "profiles": [], "roles": {},
@@ -117,6 +120,8 @@ class SettingsStore:
         settings = copy.deepcopy(DEFAULTS)
         if self.path.exists():
             settings.update(json.loads(self.path.read_text(encoding="utf-8")))
+        else:
+            settings["worker_selection"] = "automatic"
         updates = {**DEFAULTS["updates"], **settings.get("updates", {})}
         if not updates.get("manifest_url") and not updates.get("feed_configured"):
             updates["manifest_url"] = STABLE_UPDATE_FEED
@@ -135,6 +140,8 @@ class SettingsStore:
             raise ConfigurationError("Unsupported settings version.")
         if settings["network_mode"] not in {"offline", "local", "online"}:
             raise ConfigurationError("Network mode must be offline, local, or online.")
+        if settings.get("worker_selection") not in {"automatic", "manual"}:
+            raise ConfigurationError("Worker selection must be automatic or manual.")
         for field in ("max_workers", "max_tool_calls", "max_tokens_per_run"):
             value = settings[field]
             if isinstance(value, bool) or not isinstance(value, int) or value < 1:

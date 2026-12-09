@@ -1,0 +1,174 @@
+"""Synthetic PE boundary tests; actual native acceptance runs only in Windows CI."""
+import copy
+import hashlib
+import importlib.util
+import json
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+
+REPOSITORY = Path(__file__).resolve().parents[2]
+SPEC = importlib.util.spec_from_file_location("windows_runtime_build", REPOSITORY / "scripts/windows_runtime.py")
+RUNTIME = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(RUNTIME)
+
+
+def pe_fixture(machine, imports=(), delayed=()):
+    """Minimal inert PE-like bytes for parser tests; never executed as a binary."""
+    data = bytearray(2560)
+    data[:2] = b"MZ"
+    pe, optional, directory = 128, 152, 264
+    struct.pack_into("<I", data, 0x3C, pe)
+    data[pe:pe + 4] = b"PE\0\0"
+    struct.pack_into("<HH", data, pe + 4, machine, 1)
+    struct.pack_into("<H", data, pe + 20, 240)
+    struct.pack_into("<H", data, optional, 0x20B)
+    struct.pack_into("<I", data, directory - 4, 16)
+    struct.pack_into("<IIII", data, optional + 240 + 8, 2048, 0x1000, 2048, 512)
+    if imports:
+        struct.pack_into("<II", data, directory + 8, 0x1000, (len(imports) + 1) * 20)
+        name_offset = 768
+        for index, name in enumerate(imports):
+            value = name.encode("ascii") + b"\0"
+            data[name_offset:name_offset + len(value)] = value
+            struct.pack_into("<IIIII", data, 512 + index * 20, 0, 0, 0, 0x1000 + name_offset - 512, 0)
+            name_offset += len(value)
+    if delayed:
+        struct.pack_into("<II", data, directory + 13 * 8, 0x1180, (len(delayed) + 1) * 32)
+        name_offset = 1280
+        for index, name in enumerate(delayed):
+            value = name.encode("ascii") + b"\0"
+            data[name_offset:name_offset + len(value)] = value
+            struct.pack_into("<IIIIIIII", data, 896 + index * 32, 1, 0x1000 + name_offset - 512, 0, 0, 0, 0, 0, 0)
+            name_offset += len(value)
+    return bytes(data)
+
+
+class WindowsRuntimePackagingTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+
+    def write(self, name, data):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        return path
+
+    def engine_metadata(self, foreign):
+        value = copy.deepcopy(RUNTIME.runtime_metadata("arm64"))
+        value["unused_foreign_files"]["vcruntime140_1.dll"]["sha256"] = hashlib.sha256(foreign).hexdigest()
+        return value
+
+    def population(self, architecture="arm64"):
+        native = pe_fixture(RUNTIME.MACHINES[architecture])
+        files = ["GetItTaxed.Launcher.exe", "app/GetItTaxed.Desktop.exe", "app/coreclr.dll",
+                 "app/clrjit.dll", "app/hostfxr.dll", "app/engine/python.exe", "app/engine/python312.dll",
+                 "app/engine/python3.dll", "app/engine/msvcp140.dll", "app/engine/vcruntime140.dll",
+                 "app/engine/Lib/site-packages/_duckdb.cp312.pyd",
+                 "app/engine/Lib/site-packages/_cffi_backend.cp312.pyd",
+                 "app/engine/Lib/site-packages/lxml/etree.cp312.pyd",
+                 "app/engine/Lib/site-packages/cryptography/hazmat/bindings/_rust.pyd"]
+        for name in files:
+            self.write(name, native)
+        self.write("app/engine/getittaxed/release-platform.txt", ("win-" + architecture + "\n").encode())
+        return files
+
+    def test_native_architecture_comes_from_pe_not_filename(self):
+        path = self.write("claims-arm64.exe", pe_fixture(0x8664))
+        with self.assertRaisesRegex(ValueError, "not native arm64"):
+            RUNTIME.require_pe_architecture(path, "arm64")
+        self.assertEqual(RUNTIME.require_pe_architecture(path, "x64")["machine"], 0x8664)
+
+    def test_direct_and_delayed_runtime_imports_are_read(self):
+        image = RUNTIME.pe_image(pe_fixture(0xAA64, ["MSVCP140.dll"], ["VCRUNTIME140_1.dll"]))
+        self.assertEqual(image["imports"], ["msvcp140.dll", "vcruntime140_1.dll"])
+        with self.assertRaisesRegex(ValueError, "header|Truncated"):
+            RUNTIME.pe_image(b"MZ" + b"\0" * 20)
+
+    def test_only_exact_unreferenced_foreign_extra_may_be_removed(self):
+        foreign = pe_fixture(0x8664)
+        self.write("vcruntime140_1.dll", foreign)
+        self.write("python.exe", pe_fixture(0xAA64, ["vcruntime140.dll"]))
+        with patch.object(RUNTIME, "runtime_metadata", return_value=self.engine_metadata(foreign)):
+            result = RUNTIME.prepare_engine(self.root, "arm64")
+        self.assertFalse((self.root / "vcruntime140_1.dll").exists())
+        self.assertEqual(result["removed_unused_foreign_files"][0]["file"], "vcruntime140_1.dll")
+        self.write("vcruntime140_1.dll", foreign + b"changed")
+        with patch.object(RUNTIME, "runtime_metadata", return_value=self.engine_metadata(foreign)):
+            with self.assertRaisesRegex(ValueError, "differs from"):
+                RUNTIME.prepare_engine(self.root, "arm64")
+
+    def test_referenced_foreign_runtime_is_not_deleted_or_ignored(self):
+        foreign = pe_fixture(0x8664)
+        self.write("vcruntime140_1.dll", foreign)
+        for delayed in (False, True):
+            with self.subTest(delayed=delayed):
+                arguments = {"delayed" if delayed else "imports": ["VCRUNTIME140_1.dll"]}
+                self.write("dependent.pyd", pe_fixture(0xAA64, **arguments))
+                with patch.object(RUNTIME, "runtime_metadata", return_value=self.engine_metadata(foreign)):
+                    with self.assertRaisesRegex(ValueError, "still imported"):
+                        RUNTIME.prepare_engine(self.root, "arm64")
+                self.assertTrue((self.root / "vcruntime140_1.dll").exists())
+
+    def test_full_population_rejects_mixed_machine_and_missing_cpp_runtime(self):
+        self.population()
+        values = RUNTIME.verify_binary_population(self.root, "arm64")
+        self.assertEqual(len(values), 14)
+        self.write("app/engine/wrong-architecture.dll", pe_fixture(0x8664))
+        with self.assertRaisesRegex(ValueError, "not native arm64"):
+            RUNTIME.verify_binary_population(self.root, "arm64")
+        (self.root / "app/engine/wrong-architecture.dll").unlink()
+        self.write("app/engine/Lib/site-packages/_duckdb.cp312.pyd", pe_fixture(0xAA64, ["msvcp140_2.dll"]))
+        with self.assertRaisesRegex(ValueError, "not bundled locally"):
+            RUNTIME.verify_binary_population(self.root, "arm64")
+
+    def test_emulation_is_explicit_and_never_reported_as_native(self):
+        emulated = {"native_arch": "arm64", "process_arch": "x64", "emulated": True}
+        with self.assertRaisesRegex(ValueError, "without emulation"):
+            RUNTIME.require_execution(emulated, "x64")
+        self.assertEqual(RUNTIME.require_execution(emulated, "x64", True), "emulated_compatibility")
+        with self.assertRaisesRegex(ValueError, "without emulation"):
+            RUNTIME.require_execution(emulated, "arm64", True)
+        native = {"native_arch": "arm64", "process_arch": "arm64", "emulated": False}
+        self.assertEqual(RUNTIME.require_execution(native, "arm64", True), "native")
+
+    def test_portable_dotnet_libraries_do_not_disguise_anycpu_launcher(self):
+        self.population()
+        portable = bytearray(pe_fixture(0x14C))
+        struct.pack_into("<II", portable, 264 + 14 * 8, 0x1500, 72)
+        struct.pack_into("<I", portable, 1792, 72)
+        struct.pack_into("<I", portable, 1792 + 16, 1)  # ILONLY, no 32-bit/preferred/native code flags.
+        self.write("app/PortableFacade.dll", portable)
+        result = RUNTIME.verify_binary_population(self.root, "arm64")
+        self.assertEqual(result["app/PortableFacade.dll"]["kind"], "portable_managed_il")
+        self.write("GetItTaxed.Launcher.exe", portable)
+        with self.assertRaisesRegex(ValueError, "not native arm64"):
+            RUNTIME.verify_binary_population(self.root, "arm64")
+
+    def test_manifest_binds_architecture_marker_and_legacy_default(self):
+        marker = self.write("app/engine/getittaxed/release-platform.txt", b"win-arm64\n")
+        command = [sys.executable, str(REPOSITORY / "scripts/package_manifest.py"), str(self.root), "--version", "0.3.0"]
+        mismatch = subprocess.run(command, capture_output=True, text=True, timeout=30)
+        self.assertNotEqual(mismatch.returncode, 0)
+        self.assertFalse((self.root / "manifest.json").exists())
+        subprocess.run(command + ["--platform", "win-arm64"], capture_output=True, check=True, timeout=30)
+        manifest = json.loads((self.root / "manifest.json").read_text())
+        self.assertEqual(manifest["platform"], "win-arm64")
+        self.assertEqual(manifest["min_engine_version"], "0.3.0")
+        self.assertEqual(manifest["files"]["app/engine/getittaxed/release-platform.txt"], hashlib.sha256(marker.read_bytes()).hexdigest())
+        marker.write_bytes(b"win-x64\n")
+        subprocess.run(command, capture_output=True, check=True, timeout=30)
+        manifest = json.loads((self.root / "manifest.json").read_text())
+        self.assertEqual((manifest["platform"], manifest["min_engine_version"]), ("win-x64", "0.1.0"))
+
+
+if __name__ == "__main__":
+    unittest.main()

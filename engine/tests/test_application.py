@@ -22,6 +22,7 @@ from getittaxed.planning import complete_coverage, structural_plan_check
 from getittaxed.providers import Budget, ProviderError, ProviderGateway
 from getittaxed.service import Application
 from getittaxed.updates import REQUIRED_RELEASE_FILES, UpdateError, UpdateManager, canonical
+from engine.tests.update_fixtures import release_payload, write_payload
 from getittaxed.workbooks import inspect_template
 
 
@@ -142,20 +143,20 @@ class UpdateTests(unittest.TestCase):
         self.settings = {**DEFAULTS, "updates": {"trusted_public_key": self.public}}
 
     def make_package(self, name="package.gitu", tamper=False, extra=None):
-        data = b"synthetic-executable-for-signature-test"
-        files = {name: hashlib.sha256(data).hexdigest() for name in REQUIRED_RELEASE_FILES}
-        if extra: files[extra] = hashlib.sha256(data).hexdigest()
+        payload = release_payload()
+        if extra: payload[extra] = b"synthetic unsafe path"
+        files = {name: hashlib.sha256(data).hexdigest() for name, data in payload.items()}
         manifest = {"version": "9.0.0", "platform": "win-x64", "min_engine_version": "0.1.0", "files": files}
         signature = base64.b64encode(self.key.sign(canonical(manifest))).decode()
         path = self.root / name
         with zipfile.ZipFile(path, "w") as archive:
             archive.writestr("manifest.json", json.dumps(manifest))
             archive.writestr("signature.ed25519", signature)
-            for file in files: archive.writestr(file, b"tampered" if tamper else data)
+            for file, data in payload.items(): archive.writestr(file, b"tampered" if tamper else data)
         return path
 
     def test_signature_hash_path_and_active_audit_gates(self):
-        manager = UpdateManager(self.root, self.settings, install_root=self.root / "installation")
+        manager = UpdateManager(self.root, self.settings, install_root=self.root / "installation", inspection_platform="win-x64")
         self.assertTrue(manager.inspect(self.make_package())["verified"])
         with self.assertRaises(UpdateError): manager.inspect(self.make_package("tampered.gitu", True))
         with self.assertRaises(UpdateError): manager.inspect(self.make_package("unsafe.gitu", extra="app/../outside.exe"))
@@ -163,13 +164,10 @@ class UpdateTests(unittest.TestCase):
         with self.assertRaises(UpdateError): active.install(self.make_package())
         (self.root / "installation" / "app").mkdir(parents=True)
         (self.root / "installation" / "GetItTaxed.Launcher.exe").write_bytes(b"launcher")
-        for name in REQUIRED_RELEASE_FILES:
-            path = self.root / "installation" / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(b"old")
+        previous = write_payload(self.root / "installation", content=b"old")
         staged = manager.install(self.make_package())
         self.assertTrue(staged["restart_required"])
-        self.assertEqual((self.root / "installation" / "app" / "GetItTaxed.Desktop.exe").read_bytes(), b"old")
+        self.assertEqual((self.root / "installation" / "app" / "GetItTaxed.Desktop.exe").read_bytes(), previous["app/GetItTaxed.Desktop.exe"])
         self.assertTrue(Path(staged["activation_executable"]).is_file())
         journal = json.loads((self.root / "installation" / "update-transaction.json").read_text())
         self.assertEqual(journal["state"], "prepared")

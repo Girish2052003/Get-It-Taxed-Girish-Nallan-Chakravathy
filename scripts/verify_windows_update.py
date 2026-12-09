@@ -15,6 +15,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 from getittaxed.config import DEFAULTS, atomic_json
 from getittaxed import __version__
+from getittaxed.architecture import architecture_info, installed_platform
 from getittaxed.updates import UpdateError, UpdateManager, sha256_file
 
 
@@ -25,6 +26,10 @@ def main():
     evidence_path = Path(sys.argv[2]).resolve()
     app = root / "app"
     launcher = root / "GetItTaxed.Launcher.exe"
+    payload_platform = installed_platform(app)
+    runtime = architecture_info()
+    if runtime["native_platform"] != payload_platform or runtime["process_platform"] != payload_platform or runtime["emulated"] is not False:
+        raise AssertionError("This native release gate requires the tested payload's real native Windows architecture.")
     manager = UpdateManager(root / "update-test-data", DEFAULTS, install_root=root)
     manager._current_receipt(root)
     original = sha256_file(app / "engine/getittaxed/__main__.py")
@@ -35,6 +40,15 @@ def main():
         if (result.returncode == 0) != success:
             raise AssertionError(f"Launcher {arguments} returned {result.returncode}")
 
+    architecture_path = root / "launcher-update-architecture.json"
+    run("--architecture", str(architecture_path))
+    launcher_architecture = json.loads(architecture_path.read_text(encoding="utf-8"))
+    expected_arch = payload_platform.removeprefix("win-")
+    assert launcher_architecture["native_arch"] == expected_arch
+    assert launcher_architecture["process_arch"] == expected_arch
+    assert launcher_architecture["emulated"] is False
+    assert launcher_architecture["payload_platform"] == payload_platform
+
     def stage(change=None):
         staging = root / ".update-staging"
         shutil.rmtree(staging, ignore_errors=True)
@@ -44,7 +58,7 @@ def main():
             change(incoming)
         files = {"app/" + path.relative_to(incoming).as_posix(): sha256_file(path)
                  for path in sorted(incoming.rglob("*")) if path.is_file()}
-        atomic_json(incoming / "installed-release.json", {"version": __version__, "platform": "win-x64", "files": files})
+        atomic_json(incoming / "installed-release.json", {"version": __version__, "platform": payload_platform, "files": files})
         manager._prepare_activation(root, incoming, rollback=False, wait_pids=[])
         return incoming
 
@@ -106,8 +120,41 @@ def main():
         checks.append("A release without the private runtime was refused before activation")
     else:
         raise AssertionError("A private runtime was not required")
+
+    # Keep real native binaries for all recovery cases. Changing a metadata RID
+    # does not turn them into an ARM/x64 fixture; it must instead be rejected.
+    incoming = stage()
+    journal_path = root / "update-transaction.json"
+    journal_path.unlink()
+    receipt_path = incoming / "installed-release.json"
+    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    receipt["platform"] = "win-arm64" if payload_platform == "win-x64" else "win-x64"
+    atomic_json(receipt_path, receipt)
+    try:
+        manager._prepare_activation(root, incoming, rollback=False, wait_pids=[])
+    except UpdateError:
+        assert not journal_path.exists()
+    else:
+        raise AssertionError("A foreign platform manifest was accepted for activation")
+    unchanged()
+    checks.append("Engine rejected a foreign-platform receipt while preserving the native installed application")
+
+    incoming = stage()
+    receipt_path = incoming / "installed-release.json"
+    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    receipt["platform"] = "win-arm64" if payload_platform == "win-x64" else "win-x64"
+    atomic_json(receipt_path, receipt)
+    journal = json.loads(journal_path.read_text(encoding="utf-8"))
+    journal["manifest_sha256"] = sha256_file(receipt_path)
+    atomic_json(journal_path, journal)
+    run("--activate", "--no-launch", success=False)
+    unchanged()
+    checks.append("Stable launcher independently rejected a foreign-platform receipt even when its journal hash was changed to match")
+
     shutil.rmtree(root / ".update-staging", ignore_errors=True)
     atomic_json(evidence_path, {"status": "passed", "platform": sys.platform, "checks": checks,
+                               "payload_platform": payload_platform, "runtime_architecture": runtime,
+                               "launcher_architecture": launcher_architecture,
                                "launcher_sha256": sha256_file(launcher)})
     print(json.dumps({"native_update_checks": len(checks), "status": "passed", "evidence": str(evidence_path)}))
 

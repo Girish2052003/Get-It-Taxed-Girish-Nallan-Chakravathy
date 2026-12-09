@@ -14,6 +14,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from getittaxed.updates import REQUIRED_RELEASE_FILES, UpdateManager, verify_signature
+from engine.tests.update_fixtures import write_payload
 
 source = Path(__file__).resolve().parents[2] / 'scripts' / 'sign_release.py'
 spec = importlib.util.spec_from_file_location('getittaxed_sign_release', source)
@@ -30,10 +31,7 @@ class PublisherTests(unittest.TestCase):
             key_path = root / 'private.pem'
             key_path.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
             public = base64.b64encode(key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)).decode()
-            for name in REQUIRED_RELEASE_FILES:
-                path = package / name
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(b'synthetic structural signing fixture')
+            write_payload(package, content=b'synthetic structural signing fixture')
             pinned = package / 'app/engine/getittaxed/release-public-key.txt'
             pinned.write_text(public)
             files = {path.relative_to(package).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
@@ -41,7 +39,7 @@ class PublisherTests(unittest.TestCase):
             (package / 'manifest.json').write_text(json.dumps({'version': '0.2.0', 'platform': 'win-x64', 'files': files}))
             target, feed = root / 'release.gitu', root / 'feed.json'
             receipt = signer.sign_release(package, key_path, target, download_url='https://publisher.example/release.gitu', feed=feed)
-            manager = UpdateManager(root / 'data', {'updates': {'trusted_public_key': public}})
+            manager = UpdateManager(root / 'data', {'updates': {'trusted_public_key': public}}, inspection_platform='win-x64')
             self.assertTrue(manager.inspect(target)['verified'])
             signed_feed = json.loads(feed.read_text())
             verify_signature(signed_feed['release'], signed_feed['signature'], public)

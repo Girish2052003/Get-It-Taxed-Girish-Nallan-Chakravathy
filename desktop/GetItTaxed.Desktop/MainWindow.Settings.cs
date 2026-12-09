@@ -131,6 +131,7 @@ public partial class MainWindow
         CurrentNetworkMode = settings.Text("network_mode", "offline");
         AllowRemoteAi.IsChecked = CurrentNetworkMode == "online" && settings.Flag("allow_remote_ai");
         MaxWorkers.Text = settings.NumberText("max_workers", "4");
+        if (automaticWorkers is not null) automaticWorkers.IsChecked = settings.Text("worker_selection", "manual") == "automatic";
         TaskTimeout.Text = settings.NumberText("task_timeout_seconds", "120");
         RunTimeout.Text = settings.NumberText("run_timeout_seconds", "7200");
         MaxToolCalls.Text = settings.NumberText("max_tool_calls", "100");
@@ -170,6 +171,11 @@ public partial class MainWindow
         {
             control.IsEnabled = enabled && !TrackedAuditActive && !pendingSwitch;
             control.ToolTip = TrackedAuditActive || pendingSwitch ? "This audit retains its execution limits and consumed budgets when models change." : null;
+        }
+        if (automaticWorkers is not null)
+        {
+            automaticWorkers.IsEnabled = enabled && !TrackedAuditActive && !pendingSwitch;
+            MaxWorkers.IsEnabled = MaxWorkers.IsEnabled && automaticWorkers.IsChecked is not true;
         }
         RuntimePage.IsEnabled = enabled;
         string savedNetworkMode = settings.Text("network_mode", "offline");
@@ -494,6 +500,7 @@ public partial class MainWindow
         next["network_mode"] = CurrentNetworkMode;
         next["allow_remote_ai"] = CurrentNetworkMode == "online" && AllowRemoteAi.IsChecked is true;
         next["max_workers"] = ReadInteger(MaxWorkers.Text, "Concurrent workers");
+        next["worker_selection"] = automaticWorkers?.IsChecked is true ? "automatic" : "manual";
         next["task_timeout_seconds"] = ReadNumber(TaskTimeout.Text, "Task timeout", 1, 604800);
         next["run_timeout_seconds"] = ReadNumber(RunTimeout.Text, "Run timeout", 1, 604800);
         next["max_tool_calls"] = ReadInteger(MaxToolCalls.Text, "Maximum tool calls");

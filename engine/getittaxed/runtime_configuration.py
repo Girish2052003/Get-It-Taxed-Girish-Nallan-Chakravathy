@@ -9,6 +9,9 @@ ROUTING_FIELDS = frozenset({"profiles", "roles", "network_mode", "allow_remote_a
 
 
 def require_same_limits(original, updated):
+    original, updated = copy.deepcopy(original), copy.deepcopy(updated)
+    original.setdefault("worker_selection", "manual")
+    updated.setdefault("worker_selection", "manual")
     changed = {key for key in original.keys() | updated.keys()
                if original.get(key) != updated.get(key)}
     if changed - ROUTING_FIELDS:

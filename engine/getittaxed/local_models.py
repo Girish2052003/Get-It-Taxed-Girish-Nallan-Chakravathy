@@ -30,6 +30,7 @@ from urllib.parse import urljoin, urlparse
 import httpx
 
 from .config import ConfigurationError, atomic_json, check_endpoint
+from .architecture import ArchitectureError, architecture_info, pe_architecture
 
 
 class LocalModelError(RuntimeError):
@@ -74,6 +75,57 @@ def _safe_zip_path(name):
     if path.is_absolute() or any(p in {".", ".."} or p.rstrip(" .") != p or p.split(".")[0].upper() in reserved for p in path.parts):
         raise LocalModelError("Runtime archive contains an unsafe filename.")
     return path
+
+
+def _native_windows_architecture(info=None):
+    info = architecture_info() if info is None else info
+    if info.get("system") != "Windows":
+        raise LocalModelError("The integrated official installer currently targets Windows. Import a compatible standalone runtime ZIP on other systems.")
+    native = info.get("native_arch")
+    if native not in {"x64", "arm64"}:
+        raise LocalModelError("The native Windows architecture could not be established as x64 or ARM64; no substitute runtime was selected.")
+    return native
+
+
+def _official_windows_asset(release, info=None):
+    native = _native_windows_architecture(info)
+    wanted = {"x64": "ollama-windows-amd64.zip", "arm64": "ollama-windows-arm64.zip"}[native]
+    if not isinstance(release, dict) or not isinstance(release.get("assets"), list):
+        raise LocalModelError("The official runtime release returned an invalid asset catalogue.")
+    assets = [asset for asset in release["assets"] if isinstance(asset, dict) and asset.get("name") == wanted]
+    if len(assets) != 1:
+        raise LocalModelError(f"The official release has no unique native Windows {native} runtime archive. No other architecture was selected.")
+    asset = assets[0]
+    digest = _digest(asset.get("digest"), required=True)
+    download = asset.get("browser_download_url", "")
+    if not isinstance(download, str) or not download.startswith("https://github.com/ollama/ollama/releases/download/") or not download.endswith("/" + wanted):
+        raise LocalModelError("The runtime download is not the matching official Ollama release asset.")
+    return {"url": download, "sha256": digest, "architecture": native}
+
+
+def _validate_windows_runtime(directory, executable, records, info=None):
+    info = architecture_info() if info is None else info
+    if info.get("system") != "Windows":
+        return {"validation": "not_a_windows_payload", "architecture": None}
+    native = _native_windows_architecture(info)
+    directory = Path(directory)
+    checked, main_checked = 0, False
+    for item in records:
+        relative = _safe_zip_path(item["path"])
+        if relative.as_posix() != executable and relative.suffix.lower() not in {".exe", ".dll", ".pyd"}:
+            continue
+        try:
+            actual = pe_architecture(directory.joinpath(*relative.parts))
+        except (ArchitectureError, OSError) as exc:
+            raise LocalModelError("The runtime contains an invalid Windows executable or library: " + relative.as_posix()) from exc
+        if actual != native:
+            raise LocalModelError(f"Runtime component {relative.as_posix()} is {actual}, but this computer requires native {native}. Import the matching runtime; no emulated fallback was used.")
+        checked += 1
+        main_checked |= relative.as_posix() == executable
+    if not checked or not main_checked:
+        raise LocalModelError("The Windows runtime contains no checked native executable.")
+    return {"validation": "native_PE_headers", "architecture": native,
+            "native_files_checked": checked, "host_measurement": info.get("source", "unknown")}
 
 
 class LocalModelManager:
@@ -216,6 +268,9 @@ class LocalModelManager:
         with self.lock:
             result = copy.deepcopy(self.state)
             result["managed_running"] = bool(self.process and self.process.poll() is None)
+        host = architecture_info()
+        result["host_architecture"] = host
+        result["recommended_runtime_architecture"] = host.get("native_arch") if host.get("system") == "Windows" and host.get("native_arch") in {"x64", "arm64"} else None
         result["reachable"], result["models"] = False, []
         if probe and not self.closed:
             try:
@@ -314,15 +369,18 @@ class LocalModelManager:
                     if os.name != "nt" and target.name == "ollama":
                         target.chmod(0o700)
                     receipt.append({"path": relative.as_posix(), "sha256": checksum.hexdigest(), "bytes": info.file_size})
-            executable_name = "ollama.exe" if os.name == "nt" else "ollama"
+            host = architecture_info()
+            executable_name = "ollama.exe" if host.get("system") == "Windows" else "ollama"
             executables = [item["path"] for item in receipt if PurePosixPath(item["path"]).name == executable_name]
             if len(executables) != 1:
                 raise LocalModelError(f"The archive must contain exactly one {executable_name} runtime.")
+            architecture = _validate_windows_runtime(staging, executables[0], receipt, host)
             destination = runtime_root / (digest[:16] + "-" + uuid.uuid4().hex[:8])
             os.replace(staging, destination)
             runtime = {"kind": "ollama", "directory": str(destination), "executable": executables[0],
                        "archive_sha256": digest, "publisher_checksum_supplied": bool(expected),
-                       "origin": origin, "installed_at": _now(), "files": receipt}
+                       "origin": origin, "installed_at": _now(), "files": receipt,
+                       "architecture": architecture["architecture"], "architecture_validation": architecture}
             with self.lock:
                 self.state["runtime"] = runtime
                 self._save()
@@ -340,8 +398,8 @@ class LocalModelManager:
 
     def _official_runtime(self, params):
         self._online()
-        if os.name != "nt":
-            raise LocalModelError("The integrated official installer currently targets Windows. Import a compatible standalone runtime ZIP on other systems.")
+        host = architecture_info()
+        _native_windows_architecture(host)
         url = "https://api.github.com/repos/ollama/ollama/releases/latest"
         check_endpoint(url, self.settings_getter(), ai=False)
         with httpx.Client(timeout=30, trust_env=False, follow_redirects=False) as client:
@@ -349,16 +407,7 @@ class LocalModelManager:
             if response.status_code != 200 or len(response.content) > 4 * 1024**2:
                 raise LocalModelError("The official runtime release could not be checked. Import a verified ZIP instead.")
             release = response.json()
-        wanted = "ollama-windows-amd64.zip"
-        assets = [asset for asset in release.get("assets", []) if asset.get("name") == wanted]
-        if len(assets) != 1:
-            raise LocalModelError("The official release has no unique Windows x64 runtime archive.")
-        asset = assets[0]
-        digest = _digest(asset.get("digest"), required=True)
-        download = asset.get("browser_download_url", "")
-        if not download.startswith("https://github.com/ollama/ollama/releases/download/"):
-            raise LocalModelError("The runtime download is not an official Ollama release asset.")
-        return self._download_runtime({"url": download, "sha256": digest})
+        return self._download_runtime(_official_windows_asset(release, host))
 
     def _start(self, params):
         proposed_deadline = time.monotonic() + min(30, max(.1, float(params.get("deadline_seconds", 30))))
@@ -382,6 +431,11 @@ class LocalModelManager:
         executable = _safe_zip_path(runtime["executable"])
         if executable.as_posix() not in {item["path"] for item in runtime["files"]}:
             raise LocalModelError("The runtime executable is absent from its integrity receipt.")
+        architecture = _validate_windows_runtime(directory, executable.as_posix(), runtime["files"])
+        with self.lock:
+            self.state["runtime"]["architecture"] = architecture["architecture"]
+            self.state["runtime"]["architecture_validation"] = architecture
+            self._save()
         parsed = self._validate_endpoint(self.state["endpoint"])
         with socket.socket(socket.AF_INET6 if ":" in parsed.hostname else socket.AF_INET, socket.SOCK_STREAM) as probe:
             probe.settimeout(.5)

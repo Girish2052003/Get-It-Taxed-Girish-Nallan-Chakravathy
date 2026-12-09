@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
@@ -17,15 +18,27 @@ internal static class Launcher
     private static readonly string App = Path.Combine(Root, "app");
     private static readonly string Journal = Path.Combine(Root, "update-transaction.json");
     private static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 32 * 1024 * 1024 };
+    private const string PlatformMarker = "engine/getittaxed/release-platform.txt";
+    private static readonly string[] NativeFiles = { "GetItTaxed.Desktop.exe", "engine/python.exe", "engine/python312.dll" };
 
     [STAThread]
     private static int Main(string[] args)
     {
         bool quiet = args.Contains("--no-launch") || args.Contains("--recover-only");
-        bool silentErrors = quiet || args.Contains("--smoke-test") || args.Contains("--integration-test");
+        bool silentErrors = quiet || args.Contains("--smoke-test") || args.Contains("--integration-test") || args.Contains("--architecture");
         bool activation = args.Contains("--activate");
         try
         {
+            int architectureArgument = Array.IndexOf(args, "--architecture");
+            if (architectureArgument >= 0)
+            {
+                if (args.Length != 2 || architectureArgument != 0 || string.IsNullOrWhiteSpace(args[1]))
+                    throw new InvalidDataException("Use --architecture followed by a JSON output path.");
+                var architecture = ArchitectureSnapshot();
+                architecture["payload_platform"] = ValidatePayload(App, null);
+                File.WriteAllText(Path.GetFullPath(args[1]), Json.Serialize(architecture), new UTF8Encoding(false));
+                return 0;
+            }
             using (FileStream updateLock = Lock())
             {
                 if (activation)
@@ -54,6 +67,119 @@ internal static class Launcher
         }
     }
 
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsWow64Process2(IntPtr process, out ushort processMachine, out ushort nativeMachine);
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GetCurrentProcess();
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SystemInfo
+    {
+        public ushort Architecture, Reserved;
+        public uint PageSize;
+        public IntPtr MinimumAddress, MaximumAddress, ActiveProcessorMask;
+        public uint Processors, ProcessorType, AllocationGranularity;
+        public ushort ProcessorLevel, ProcessorRevision;
+    }
+
+    [DllImport("kernel32.dll")]
+    private static extern void GetNativeSystemInfo(out SystemInfo info);
+
+    private static string MachineArchitecture(ushort machine)
+    {
+        if (machine == 0x8664) return "x64";
+        if (machine == 0xaa64) return "arm64";
+        if (machine == 0x014c) return "x86";
+        return "unknown";
+    }
+
+    private static Dictionary<string, object> ArchitectureSnapshot()
+    {
+        string native = "unknown", process = "unknown", source = "unavailable";
+        ushort processMachine, nativeMachine;
+        bool measured = false;
+        try
+        {
+            if (IsWow64Process2(GetCurrentProcess(), out processMachine, out nativeMachine))
+            {
+                native = MachineArchitecture(nativeMachine);
+                process = processMachine == 0 ? native : MachineArchitecture(processMachine);
+                source = "IsWow64Process2";
+                measured = true;
+            }
+        }
+        catch (EntryPointNotFoundException) { }
+        if (!measured)
+        {
+            SystemInfo info;
+            GetNativeSystemInfo(out info);
+            // Microsoft documents that this API may report an emulated x64
+            // machine on ARM64. Never turn its Intel fallback into native proof.
+            native = info.Architecture == 12 ? "arm64" : "unknown";
+            using (Process current = Process.GetCurrentProcess()) process = PeArchitecture(current.MainModule.FileName);
+            source = "GetNativeSystemInfo+process_PE";
+        }
+        return new Dictionary<string, object> {
+            { "system", "Windows" }, { "native_arch", native }, { "process_arch", process },
+            { "emulated", native == "unknown" || process == "unknown" ? (object)null : native != process }, { "source", source }
+        };
+    }
+
+    private static string PeArchitecture(string path)
+    {
+        using (var stream = File.OpenRead(path))
+        using (var reader = new BinaryReader(stream))
+        {
+            if (stream.Length < 64 || reader.ReadUInt16() != 0x5a4d) throw new InvalidDataException("Invalid native DOS/PE header.");
+            stream.Position = 60;
+            uint offset = reader.ReadUInt32();
+            if (offset < 64 || offset > 1024 * 1024 || stream.Length < offset + 26) throw new InvalidDataException("Invalid PE header offset.");
+            stream.Position = offset;
+            if (reader.ReadUInt32() != 0x00004550) throw new InvalidDataException("Invalid native PE signature.");
+            string architecture = MachineArchitecture(reader.ReadUInt16());
+            stream.Position = offset + 20;
+            ushort optionalSize = reader.ReadUInt16();
+            stream.Position = offset + 24;
+            ushort magic = reader.ReadUInt16();
+            if (architecture == "unknown" || optionalSize < 2 || magic != (architecture == "x86" ? 0x10b : 0x20b))
+                throw new InvalidDataException("Unsupported native PE architecture.");
+            return architecture;
+        }
+    }
+
+    private static string SupportedPlatform(object value)
+    {
+        string platform = Convert.ToString(value);
+        if (platform != "win-x64" && platform != "win-arm64") throw new InvalidDataException("Unsupported application platform.");
+        return platform;
+    }
+
+    private static string ValidatePayload(string directory, string expected)
+    {
+        string actual = SupportedPlatform("win-" + PeArchitecture(Path.Combine(directory, NativeFiles[0])));
+        if (expected != null && SupportedPlatform(expected) != actual)
+            throw new InvalidDataException("The release platform differs from its native application binaries.");
+        string marker = Path.Combine(directory, PlatformMarker.Replace('/', Path.DirectorySeparatorChar));
+        if (File.Exists(marker))
+        {
+            if (new FileInfo(marker).Length > 64 || File.ReadAllText(marker, Encoding.ASCII).Trim() != actual)
+                throw new InvalidDataException("The release platform marker differs from its native application binaries.");
+        }
+        foreach (string relative in NativeFiles)
+            if ("win-" + PeArchitecture(Path.Combine(directory, relative.Replace('/', Path.DirectorySeparatorChar))) != actual)
+                throw new InvalidDataException("The release mixes incompatible native application components.");
+        // A legacy launcher remains x64, even on an ARM64 operating system. An
+        // architecture migration replaces it through the native installer.
+        var host = ArchitectureSnapshot();
+        if (Convert.ToString(host["native_arch"]) != "x64" && Convert.ToString(host["native_arch"]) != "arm64")
+            throw new InvalidDataException("The native operating system architecture is not supported.");
+        if ("win-" + Convert.ToString(host["process_arch"]) != actual)
+            throw new InvalidDataException("The stable launcher and application payload have different architectures. Run the native installer.");
+        return actual;
+    }
+
     private static FileStream Lock()
     {
         DateTime deadline = DateTime.UtcNow.AddSeconds(150);
@@ -78,6 +204,7 @@ internal static class Launcher
         string state = Convert.ToString(value["state"]);
         if (!new[] { "prepared", "move_old", "move_new", "testing", "committed" }.Contains(state))
             throw new InvalidDataException("Update state is not recognized.");
+        if (value.ContainsKey("platform")) SupportedPlatform(value["platform"]);
         return value;
     }
 
@@ -116,7 +243,7 @@ internal static class Launcher
             return BitConverter.ToString(hash.ComputeHash(file)).Replace("-", "").ToLowerInvariant();
     }
 
-    private static void VerifyFiles(string directory, string manifestHash)
+    private static string VerifyFiles(string directory, string manifestHash)
     {
         string manifestFile = Path.Combine(directory, "installed-release.json");
         if (!File.Exists(manifestFile) || Hash(manifestFile) != manifestHash) throw new InvalidDataException("The staged release manifest changed.");
@@ -154,6 +281,7 @@ internal static class Launcher
             if (!path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) || !File.Exists(path) || Hash(path) != Convert.ToString(item.Value))
                 throw new InvalidDataException("The staged release content changed.");
         }
+        return ValidatePayload(directory, SupportedPlatform(manifest["platform"]));
     }
 
     private static void Activate()
@@ -165,9 +293,11 @@ internal static class Launcher
         string incoming = Path.Combine(Root, Convert.ToString(journal["incoming"]).Replace('/', Path.DirectorySeparatorChar));
         string backup = Path.Combine(Root, Convert.ToString(journal["backup"]));
         string manifestHash = Convert.ToString(journal["manifest_sha256"]);
-        VerifyFiles(incoming, manifestHash);
+        string incomingPlatform = VerifyFiles(incoming, manifestHash);
         if (!Directory.Exists(App)) throw new DirectoryNotFoundException("The current application is missing.");
-        VerifyFiles(App, Convert.ToString(journal["previous_manifest_sha256"]));
+        string currentPlatform = VerifyFiles(App, Convert.ToString(journal["previous_manifest_sha256"]));
+        if (incomingPlatform != currentPlatform || (journal.ContainsKey("platform") && Convert.ToString(journal["platform"]) != currentPlatform))
+            throw new InvalidDataException("An update cannot change the installed application architecture.");
         // A crash before move_old leaves app intact. Afterwards recovery always chooses backup.
         if (Directory.Exists(backup)) Directory.Delete(backup, true);
         SaveJournal(journal, "move_old");
@@ -191,13 +321,16 @@ internal static class Launcher
         if (state == "committed")
         {
             if (!Directory.Exists(App)) throw new DirectoryNotFoundException("The committed application is missing.");
+            VerifyFiles(App, Convert.ToString(journal["manifest_sha256"]));
             File.Delete(Journal);
             return;
         }
         // Prepared means no rename happened; an older rollback directory may still exist.
         if (state != "prepared" && Directory.Exists(backup))
         {
-            VerifyFiles(backup, Convert.ToString(journal["previous_manifest_sha256"]));
+            string previousPlatform = VerifyFiles(backup, Convert.ToString(journal["previous_manifest_sha256"]));
+            if (journal.ContainsKey("platform") && previousPlatform != Convert.ToString(journal["platform"]))
+                throw new InvalidDataException("The recovery baseline has an incompatible platform.");
             string failed = Path.Combine(Root, ".failed-update");
             if (Directory.Exists(failed)) Directory.Delete(failed, true);
             if (Directory.Exists(App)) Directory.Move(App, failed);
@@ -226,6 +359,7 @@ internal static class Launcher
 
     private static int StartDesktop(string[] arguments, bool wait)
     {
+        ValidatePayload(App, null);
         var start = new ProcessStartInfo(Path.Combine(App, "GetItTaxed.Desktop.exe"), string.Join(" ", arguments.Select(Quote)))
         { UseShellExecute = false, WorkingDirectory = App };
         using (Process process = Process.Start(start))

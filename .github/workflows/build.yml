@@ -1,9 +1,4 @@
 name: Test and build Windows deployment
-on:
-  push:
-    branches: [main, 'build/**']
-  pull_request:
-  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
@@ -13,92 +8,216 @@ jobs:
   engine:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - run: python -m pip install -r engine/requirements.txt
-      - run: python -m unittest discover -s engine/tests -v
-        env:
-          PYTHONPATH: engine
-      - run: python -m getittaxed demo --data-dir artifacts/linux-demo
-        env:
-          PYTHONPATH: engine
-      - run: python scripts/verify_demo.py artifacts/linux-demo
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - run: python -m pip install -r engine/requirements.txt
+    - run: python -m unittest discover -s engine/tests -v
+      env:
+        PYTHONPATH: engine
+    - run: python -m getittaxed demo --data-dir artifacts/linux-demo
+      env:
+        PYTHONPATH: engine
+    - run: python scripts/verify_demo.py artifacts/linux-demo
   windows:
-    runs-on: windows-2022
+    runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12.10'
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '10.0.x'
-      - name: Install build dependencies
-        run: python -m pip install -r engine/requirements.txt
-      - name: Run Windows engine tests
-        run: python -m unittest discover -s engine/tests -v
-        env:
-          PYTHONPATH: engine
-      - name: Ensure installer compiler
-        shell: pwsh
-        run: |
-          if (-not (Test-Path 'C:/Program Files (x86)/Inno Setup 6/ISCC.exe')) { choco install innosetup -y --no-progress }
-      - name: Build, install, and test deployment
-        shell: pwsh
-        run: ./packaging/build.ps1
-      - name: Save tested deployment
-        uses: actions/upload-artifact@v4
-        with:
-          name: GetItTaxed-Windows-x64
-          path: |
-            artifacts/GetItTaxed-*-Setup.exe
-            artifacts/GetItTaxed-*-Windows-x64.zip
-            artifacts/bundled-demo-log.jsonl
-          retention-days: 30
-      - name: Save build evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: Windows-validation-evidence
-          path: |
-            artifacts/windows-demo/**/run-manifest.json
-            artifacts/installed-demo/**/run-manifest.json
-            artifacts/installed-demo/desktop-integration.json
-            artifacts/installed-demo/desktop-health-failed.txt
-            artifacts/install-smoke/update-recovery.log
-            artifacts/bundled-demo-log.jsonl
-            artifacts/update-validation.json
-          if-no-files-found: ignore
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: 3.12.10
+        architecture: ${{ matrix.architecture }}
+    - uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: 10.0.x
+    - name: Install build dependencies
+      run: python -m pip install -r engine/requirements.txt
+    - name: Ensure installer compiler
+      shell: pwsh
+      run: |
+        if (-not (Test-Path 'C:/Program Files (x86)/Inno Setup 6/ISCC.exe')) { choco install innosetup -y --no-progress }
+    - name: Compile all installer architecture choices
+      shell: pwsh
+      run: ./packaging/test-installer-compile.ps1
+    - name: Run Windows engine tests
+      run: python -m unittest discover -s engine/tests -v
+      env:
+        PYTHONPATH: engine
+    - name: Build, install, and test deployment
+      shell: pwsh
+      run: ./packaging/build.ps1 -Architecture ${{ matrix.architecture }}
+    - name: Save tested deployment
+      uses: actions/upload-artifact@v4
+      with:
+        name: GetItTaxed-Windows-${{ matrix.architecture }}
+        path: |
+          artifacts/GetItTaxed-*-Setup.exe
+          artifacts/GetItTaxed-*-Windows-${{ matrix.architecture }}.zip
+          artifacts/bundled-demo-log.jsonl
+        retention-days: 30
+    - name: Save build evidence
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: Windows-validation-evidence-${{ matrix.architecture }}
+        path: |-
+          artifacts/windows-demo/**/run-manifest.json
+          artifacts/installed-demo/**/run-manifest.json
+          artifacts/installed-demo/desktop-integration.json
+          artifacts/installed-demo/desktop-health-failed.txt
+          artifacts/install-smoke/update-recovery.log
+          artifacts/bundled-demo-log.jsonl
+          artifacts/update-validation.json
+
+          artifacts/native-architecture.json
+          artifacts/installed-native-architecture.json
+          artifacts/runtime-preparation.json
+          artifacts/python-dependency-install.json
+        if-no-files-found: ignore
+    name: Windows (${{ matrix.architecture }})
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - architecture: x64
+          runner: windows-2022
+        - architecture: arm64
+          runner: windows-11-arm
   release:
-    needs: [engine, windows]
+    needs:
+    - engine
+    - windows
+    - universal-install
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: GetItTaxed-Windows-x64
-          path: release-files
-      - name: Publish the tested version once
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          RELEASE_COMMIT: ${{ github.sha }}
-          RELEASE_RUN_ID: ${{ github.run_id }}
-        run: |
-          version=$(PYTHONPATH=engine python -c 'from getittaxed import __version__; print(__version__)')
-          tag="v$version"
-          if gh release view "$tag" >/dev/null 2>&1; then
-            echo "Release $tag already exists; published binaries are immutable."
-            exit 0
-          fi
-          cp docs/FIRST-START.md release-files/FIRST-START.md
-          cp docs/RELEASE-VALIDATION.md release-files/RELEASE-VALIDATION.md
-          cd release-files
-          sha256sum GetItTaxed-*-Setup.exe GetItTaxed-*-Windows-x64.zip > SHA256SUMS.txt
-          printf '%s\n' "Product: Get It Taxed" "Version: $version" "Source commit: $RELEASE_COMMIT" "Successful workflow: https://github.com/$GH_REPO/actions/runs/$RELEASE_RUN_ID" "Required jobs: engine (Linux), windows (Windows Server 2022 x64)" "Native checks: installed launcher, WPF/private-engine audit, independent workbook oracle, eight update/recovery cases" "Binary hashes: SHA256SUMS.txt" > BUILD-RECEIPT.txt
-          gh release create "$tag" --target "$RELEASE_COMMIT" --title "Get It Taxed $version" --notes-file ../docs/RELEASE-NOTES.md GetItTaxed-*-Setup.exe GetItTaxed-*-Windows-x64.zip FIRST-START.md RELEASE-VALIDATION.md SHA256SUMS.txt BUILD-RECEIPT.txt
+    - uses: actions/checkout@v4
+    - uses: actions/download-artifact@v4
+      with:
+        pattern: GetItTaxed-*
+        path: release-files
+        merge-multiple: true
+    - uses: actions/download-artifact@v4
+      with:
+        pattern: Universal-installer-evidence-*
+        path: release-files
+        merge-multiple: true
+    - name: Publish the tested version once
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GH_REPO: ${{ github.repository }}
+        RELEASE_COMMIT: ${{ github.sha }}
+        RELEASE_RUN_ID: ${{ github.run_id }}
+      run: |
+        version=$(PYTHONPATH=engine python -c 'from getittaxed import __version__; print(__version__)')
+        tag="v$version"
+        if gh release view "$tag" >/dev/null 2>&1; then
+          echo "Release $tag already exists; published binaries are immutable."
+          exit 0
+        fi
+        cp docs/FIRST-START.md release-files/FIRST-START.md
+        cp docs/RELEASE-VALIDATION.md release-files/RELEASE-VALIDATION.md
+        cd release-files
+        cp "GetItTaxed-$version-Setup.exe" GetItTaxed-Setup.exe
+        sha256sum GetItTaxed-*-Setup.exe GetItTaxed-Setup.exe GetItTaxed-*-Windows-*.zip > SHA256SUMS.txt
+        printf '%s\n' "Product: Get It Taxed" "Version: $version" "Source commit: $RELEASE_COMMIT" "Successful workflow: https://github.com/$GH_REPO/actions/runs/$RELEASE_RUN_ID" "Required jobs: engine (Linux), native Windows x64 and ARM64, universal installer x64/ARM64/manual x64-on-ARM64" "Native checks: installed launcher, WPF/private-engine audit, independent workbook oracle, ten update/recovery and architecture-rejection cases per native architecture" "Binary hashes: SHA256SUMS.txt" > BUILD-RECEIPT.txt
+        gh release create "$tag" --target "$RELEASE_COMMIT" --title "Get It Taxed $version" --notes-file ../docs/RELEASE-NOTES.md GetItTaxed-*-Setup.exe GetItTaxed-Setup.exe GetItTaxed-*-Windows-*.zip universal-*.json FIRST-START.md RELEASE-VALIDATION.md SHA256SUMS.txt BUILD-RECEIPT.txt
+  universal-build:
+    name: Assemble universal installer
+    needs:
+    - windows
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: 3.12.10
+    - run: python -m pip install -r engine/requirements.txt
+    - uses: actions/download-artifact@v4
+      with:
+        name: GetItTaxed-Windows-x64
+        path: tested/x64
+    - uses: actions/download-artifact@v4
+      with:
+        name: GetItTaxed-Windows-arm64
+        path: tested/arm64
+    - name: Ensure installer compiler
+      shell: pwsh
+      run: |
+        if (-not (Test-Path 'C:/Program Files (x86)/Inno Setup 6/ISCC.exe')) { choco install innosetup -y --no-progress }
+    - name: Assemble exact native packages
+      shell: pwsh
+      run: |-
+        $version = (Get-Content engine/getittaxed/__init__.py -Raw | Select-String '"(\d+\.\d+\.\d+)"').Matches[0].Groups[1].Value
+        ./packaging/build-universal.ps1 -Version $version -X64Portable "tested/x64/GetItTaxed-$version-Windows-x64.zip" -Arm64Portable "tested/arm64/GetItTaxed-$version-Windows-arm64.zip" -OutputDirectory artifacts -EnableX64OnArm64
+    - uses: actions/upload-artifact@v4
+      with:
+        name: GetItTaxed-Universal
+        path: |-
+          artifacts/GetItTaxed-*-Setup.exe
+          artifacts/universal-build.json
+  universal-install:
+    name: Universal installer (${{ matrix.case }})
+    needs:
+    - universal-build
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - case: x64-native
+          runner: windows-2022
+          python: x64
+          choice: auto
+          platform: win-x64
+        - case: arm64-native
+          runner: windows-11-arm
+          python: arm64
+          choice: auto
+          platform: win-arm64
+        - case: arm64-compatible-x64
+          runner: windows-11-arm
+          python: arm64
+          choice: x64
+          platform: win-x64
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: 3.12.10
+        architecture: ${{ matrix.python }}
+    - run: python -m pip install -r engine/requirements.txt
+    - uses: actions/download-artifact@v4
+      with:
+        name: GetItTaxed-Universal
+        path: tested
+    - name: Install, select architecture, migrate and audit
+      shell: pwsh
+      run: |-
+        $setup = (Get-ChildItem tested/GetItTaxed-*-Setup.exe).FullName
+        python scripts/verify_installer_architecture.py $setup installed-universal tested/universal-${{ matrix.case }}.json --architecture ${{ matrix.choice }} --expected-platform ${{ matrix.platform }}
+        if ($LASTEXITCODE -ne 0) { throw 'Universal installer acceptance failed.' }
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: Universal-installer-evidence-${{ matrix.case }}
+        path: |
+          tested/universal-${{ matrix.case }}.json
+          tested/universal-${{ matrix.case }}-logs/**
+          tested/universal-${{ matrix.case }}-desktop-demo/desktop-integration.json
+          tested/universal-${{ matrix.case }}-desktop-demo/desktop-health-failed.txt
+          tested/universal-${{ matrix.case }}-desktop-demo/**/run-manifest.json
+        if-no-files-found: warn
+'on':
+  push:
+    branches:
+    - main
+    - build/**
+  pull_request: null
+  workflow_dispatch: null

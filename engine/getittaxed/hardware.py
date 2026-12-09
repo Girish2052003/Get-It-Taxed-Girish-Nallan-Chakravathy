@@ -7,6 +7,8 @@ memory and process-affinity APIs. Unobservable limits remain explicitly unknown.
 from __future__ import annotations
 
 import ctypes
+import copy
+from datetime import datetime, timezone
 import math
 import os
 import re
@@ -294,3 +296,25 @@ def recommend_workers(settings=None) -> dict:
             "assumptions": {"memory_per_worker_bytes": GIB, "reserve_memory_bytes": GIB},
             "bounds": {"cpu_workers": cpu_workers, "memory_workers": memory_workers},
             "reasons": reasons, "warnings": list(dict.fromkeys(warnings)), "gpu": {"status": "not_measured"}}
+
+
+def select_execution_workers(settings):
+    """Capture a fresh recommendation once, without changing saved preferences.
+
+    A resumed audit keeps this committed choice. Resource observations can change
+    continuously, but cannot quietly extend an existing audit's execution budget.
+    """
+    result = copy.deepcopy(settings)
+    mode = result.get("worker_selection", "manual")
+    if mode == "manual":
+        return result, {"mode": "manual", "selected_workers": result["max_workers"]}
+    if mode != "automatic":
+        raise ValueError("Worker selection must be automatic or manual")
+    recommendation = recommend_workers(settings)
+    selected = recommendation.get("recommended_workers")
+    if type(selected) is not int or selected < 1:
+        raise ValueError("Hardware measurement returned an invalid worker recommendation")
+    result["max_workers"] = selected
+    return result, {"mode": mode, "selected_workers": selected,
+                    "measured_at": datetime.now(timezone.utc).isoformat(),
+                    "recommendation": recommendation}

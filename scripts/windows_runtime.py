@@ -1,0 +1,351 @@
+"""Validate target-native Windows payloads independently of their filename labels.
+
+Static PE checks and unit fixtures are not native acceptance. The ``verify``
+command also starts the actual bundled interpreter and launcher on Windows and
+rejects emulation. No native acceptance receipt is produced on another OS.
+"""
+from __future__ import annotations
+
+import argparse
+import ctypes
+import hashlib
+import json
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+
+MACHINES = {"x64": 0x8664, "arm64": 0xAA64}
+METADATA = Path(__file__).resolve().parents[1] / "packaging/windows-runtimes.json"
+
+
+def runtime_metadata(architecture):
+    if architecture not in MACHINES:
+        raise ValueError("Only the validated x64 and ARM64 Windows payloads are supported.")
+    data = json.loads(METADATA.read_text(encoding="utf-8"))
+    if data["schema"] != 1:
+        raise ValueError("Unknown Windows runtime metadata schema.")
+    return {**{key: value for key, value in data.items() if key != "architectures"},
+            **data["architectures"][architecture]}
+
+
+def sha256_file(path):
+    with Path(path).open("rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest()
+
+
+def pe_image(data):
+    """Return machine and direct/delay imports; reject malformed PE boundaries."""
+    def unpack(fmt, offset):
+        size = struct.calcsize(fmt)
+        if offset < 0 or offset + size > len(data):
+            raise ValueError("Truncated portable executable header or table.")
+        return struct.unpack_from(fmt, data, offset)
+
+    if data[:2] != b"MZ":
+        raise ValueError("Native payload file does not have a DOS executable header.")
+    pe, = unpack("<I", 0x3C)
+    if data[pe:pe + 4] != b"PE\0\0":
+        raise ValueError("Native payload file does not have a portable executable header.")
+    machine, count = unpack("<HH", pe + 4)
+    optional_size, = unpack("<H", pe + 20)
+    optional = pe + 24
+    magic, = unpack("<H", optional)
+    if magic not in {0x10B, 0x20B}:
+        raise ValueError("Unknown portable executable optional-header format.")
+    directory_start = optional + (112 if magic == 0x20B else 96)
+    directory_count, = unpack("<I", directory_start - 4)
+    if optional_size < directory_start - optional or optional + optional_size > len(data):
+        raise ValueError("Truncated portable executable optional header.")
+    sections = []
+    has_executable_section = False
+    for index in range(count):
+        section = optional + optional_size + index * 40
+        size_virtual, virtual, size_raw, raw = unpack("<IIII", section + 8)
+        if raw + size_raw > len(data):
+            raise ValueError("Portable executable section exceeds its file.")
+        sections.append((virtual, max(size_virtual, size_raw), raw, size_raw))
+        characteristics, = unpack("<I", section + 36)
+        has_executable_section |= bool(characteristics & 0x20000000)
+
+    def offset(rva, size=1):
+        for virtual, extent, raw, size_raw in sections:
+            displacement = rva - virtual
+            if 0 <= displacement < extent and displacement + size <= size_raw:
+                return raw + displacement
+        raise ValueError("Portable executable import points outside a stored section.")
+
+    def string(rva):
+        start = offset(rva)
+        limit = min(len(data), start + 4096)
+        end = data.find(b"\0", start, limit)
+        if end < 0:
+            raise ValueError("Unterminated portable executable import name.")
+        return data[start:end].decode("ascii").lower()
+
+    def directory(index):
+        if index >= directory_count:
+            return 0, 0
+        position = directory_start + index * 8
+        if position + 8 > optional + optional_size:
+            raise ValueError("Portable executable directory exceeds optional header.")
+        return unpack("<II", position)
+
+    imports = set()
+    rva, size = directory(1)
+    if rva:
+        if size < 20:
+            raise ValueError("Invalid portable executable import table size.")
+        start = offset(rva, size)
+        terminated = False
+        for index in range(size // 20):
+            descriptor = unpack("<IIIII", start + index * 20)
+            if not any(descriptor):
+                terminated = True
+                break
+            imports.add(string(descriptor[3]))
+        if not terminated:
+            raise ValueError("Unterminated portable executable import table.")
+    rva, size = directory(13)
+    if rva:
+        if size < 32:
+            raise ValueError("Invalid portable executable delay-import table size.")
+        start = offset(rva, size)
+        terminated = False
+        for index in range(size // 32):
+            descriptor = unpack("<IIIIIIII", start + index * 32)
+            if not any(descriptor):
+                terminated = True
+                break
+            if not descriptor[0] & 1:
+                raise ValueError("Unsupported absolute-address delay-import table.")
+            imports.add(string(descriptor[1]))
+        if not terminated:
+            raise ValueError("Unterminated portable executable delay-import table.")
+    portable_il = False
+    clr_rva, clr_size = directory(14)
+    if clr_rva:
+        if clr_size < 72:
+            raise ValueError("Truncated CLR header.")
+        clr = offset(clr_rva, 72)
+        flags, = unpack("<I", clr + 16)
+        native_header, native_size = unpack("<II", clr + 64)
+        portable_il = (machine == 0x14C and bool(flags & 1) and not flags & (2 | 0x10 | 0x20000)
+                       and native_header == 0 and native_size == 0)
+    entry_point, = unpack("<I", optional + 16)
+    resource_rva, resource_size = directory(2)
+    resource_only = (not clr_rva and entry_point == 0 and not has_executable_section and not imports
+                     and bool(resource_rva) and bool(resource_size))
+    if resource_only:
+        offset(resource_rva, resource_size)
+    return {"machine": machine, "imports": sorted(imports),
+            "portable_il": portable_il, "resource_only": resource_only}
+
+
+def native_files(root):
+    return sorted(path for path in Path(root).rglob("*")
+                  if path.is_file() and path.suffix.lower() in {".dll", ".pyd", ".exe"})
+
+
+def require_pe_architecture(path, architecture):
+    image = pe_image(Path(path).read_bytes())
+    if image["machine"] != MACHINES[architecture]:
+        raise ValueError(f"{Path(path).name} has PE machine 0x{image['machine']:04x}, not native {architecture}.")
+    return image
+
+
+def prepare_engine(engine, architecture):
+    """Drop only a pinned, unreferenced foreign extra from the official ZIP."""
+    engine = Path(engine)
+    metadata = runtime_metadata(architecture)
+    removed = []
+    images = {path: pe_image(path.read_bytes()) for path in native_files(engine)}
+    for name, known in metadata["unused_foreign_files"].items():
+        path = engine / name
+        if not path.exists() or images[path]["machine"] == MACHINES[architecture]:
+            continue
+        if images[path]["machine"] != MACHINES[known["architecture"]] or sha256_file(path) != known["sha256"]:
+            raise ValueError("A foreign runtime file differs from the explicitly reviewed upstream extra.")
+        users = [other.relative_to(engine).as_posix() for other, image in images.items()
+                 if other != path and name.lower() in image["imports"]]
+        if users:
+            raise ValueError("Cannot remove a foreign runtime still imported by: " + ", ".join(users))
+        path.unlink()
+        removed.append({"file": name, "sha256": known["sha256"], "reason": known["reason"]})
+    return {"architecture": architecture, "removed_unused_foreign_files": removed}
+
+
+def native_process():
+    if os.name != "nt":
+        raise RuntimeError("Native Windows architecture evidence requires Windows.")
+    from ctypes import wintypes
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    current = kernel.GetCurrentProcess
+    current.restype = wintypes.HANDLE
+    measure = kernel.IsWow64Process2
+    measure.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.USHORT), ctypes.POINTER(wintypes.USHORT)]
+    measure.restype = wintypes.BOOL
+    process, native = wintypes.USHORT(), wintypes.USHORT()
+    if not measure(current(), ctypes.byref(process), ctypes.byref(native)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    names = {0x8664: "x64", 0xAA64: "arm64", 0x14C: "x86"}
+    return {"native_arch": names.get(native.value, f"unknown-0x{native.value:04x}"),
+            "process_arch": names.get(process.value or native.value, f"unknown-0x{process.value:04x}"),
+            "emulated": process.value != 0, "python_version": ".".join(map(str, sys.version_info[:3]))}
+
+
+def require_native(observed, architecture):
+    if observed.get("native_arch") != architecture or observed.get("process_arch") != architecture or observed.get("emulated") is not False:
+        raise ValueError(f"Native {architecture} acceptance requires that actual OS/process architecture without emulation.")
+
+
+def require_execution(observed, architecture, allow_emulation=False):
+    if allow_emulation and architecture == "x64" and observed.get("native_arch") == "arm64" and observed.get("process_arch") == "x64" and observed.get("emulated") is True:
+        return "emulated_compatibility"
+    require_native(observed, architecture)
+    return "native"
+
+
+def verify_binary_population(root, architecture):
+    root = Path(root)
+    engine = root / "app/engine"
+    marker = engine / "getittaxed/release-platform.txt"
+    if marker.read_text(encoding="ascii").strip() != "win-" + architecture:
+        raise ValueError("Packaged release-platform marker differs from requested architecture.")
+    required = [root / "GetItTaxed.Launcher.exe", root / "app/GetItTaxed.Desktop.exe",
+                root / "app/coreclr.dll", root / "app/clrjit.dll", root / "app/hostfxr.dll",
+                engine / "python.exe", engine / "python312.dll", engine / "python3.dll",
+                engine / "msvcp140.dll", engine / "vcruntime140.dll"]
+    for pattern in ("_duckdb*.pyd", "_cffi_backend*.pyd", "lxml/etree*.pyd", "cryptography/hazmat/bindings/_rust*.pyd"):
+        if not list((engine / "Lib/site-packages").glob(pattern)):
+            raise ValueError("A required native Python dependency is missing: " + pattern)
+    required = set(required)
+    candidates = required | set(native_files(root / "app"))
+    result = {}
+    for path in sorted(candidates):
+        image = pe_image(path.read_bytes())
+        if image["machine"] == MACHINES[architecture]:
+            kind = "target_architecture"
+        elif path not in required and not path.is_relative_to(engine) and path.suffix.lower() == ".dll" and image["portable_il"]:
+            kind = "portable_managed_il"
+        elif path not in required and not path.is_relative_to(engine) and path.suffix.lower() == ".dll" and image["resource_only"]:
+            kind = "resources_only"
+        else:
+            raise ValueError(f"{path.name} has PE machine 0x{image['machine']:04x}, not native {architecture} or architecture-neutral managed/resources data.")
+        result[path.relative_to(root).as_posix()] = {
+            "machine": f"0x{image['machine']:04x}", "kind": kind, "sha256": sha256_file(path)}
+        for dependency in image["imports"]:
+            if dependency.startswith(("msvcp140", "vcruntime140", "concrt140")) and not dependency.endswith("_cor3.dll"):
+                if not (engine / dependency).is_file() and not (path.parent / dependency).is_file():
+                    raise ValueError("Required Visual C++ runtime is not bundled locally: " + dependency)
+    return result
+
+
+# The bundled interpreter executes this standard-library probe directly. It does
+# not import this repository's current engine or depend on the CI Python process.
+ENGINE_PROBE = r'''import ctypes,json,os,sys
+from pathlib import Path
+from ctypes import wintypes
+kernel=ctypes.WinDLL('kernel32',use_last_error=True)
+kernel.GetCurrentProcess.restype=wintypes.HANDLE
+kernel.IsWow64Process2.argtypes=[wintypes.HANDLE,ctypes.POINTER(wintypes.USHORT),ctypes.POINTER(wintypes.USHORT)]
+kernel.IsWow64Process2.restype=wintypes.BOOL
+process,native=wintypes.USHORT(),wintypes.USHORT()
+if not kernel.IsWow64Process2(kernel.GetCurrentProcess(),ctypes.byref(process),ctypes.byref(native)):
+    raise ctypes.WinError(ctypes.get_last_error())
+names={0x8664:'x64',0xAA64:'arm64',0x14c:'x86'}
+import duckdb,lxml.etree,cryptography.hazmat.bindings._rust,_cffi_backend
+with duckdb.connect() as db:
+    assert db.execute('select 1').fetchone()==(1,)
+engine=Path(sys.executable).resolve().parent
+kernel.GetModuleHandleW.argtypes=[wintypes.LPCWSTR]
+kernel.GetModuleHandleW.restype=wintypes.HMODULE
+kernel.GetModuleFileNameW.argtypes=[wintypes.HMODULE,wintypes.LPWSTR,wintypes.DWORD]
+kernel.GetModuleFileNameW.restype=wintypes.DWORD
+loaded={}
+for name in ('msvcp140.dll','vcruntime140.dll'):
+    handle=kernel.GetModuleHandleW(name)
+    if not handle:raise RuntimeError('Required loaded CRT was not found: '+name)
+    path=ctypes.create_unicode_buffer(32768)
+    if not kernel.GetModuleFileNameW(handle,path,len(path)):raise ctypes.WinError(ctypes.get_last_error())
+    if not Path(path.value).resolve().is_relative_to(engine):raise RuntimeError('CRT loaded outside the bundled engine: '+name)
+    loaded[name]='bundled_engine'
+print(json.dumps({'native_arch':names.get(native.value,'unknown'),'process_arch':names.get(process.value or native.value,'unknown'),
+ 'emulated':process.value!=0,'python_version':'.'.join(map(str,sys.version_info[:3])),
+ 'payload_platform':(engine/'getittaxed/release-platform.txt').read_text().strip(),'loaded_crt':loaded,
+ 'native_imports':['duckdb','lxml.etree','cryptography.hazmat.bindings._rust','_cffi_backend']}))'''
+
+
+def run_json(arguments, root):
+    completed = subprocess.run(arguments, cwd=root, capture_output=True, text=True, timeout=90, check=True)
+    return json.loads(completed.stdout.strip().splitlines()[-1])
+
+
+def verify_package_execution(root, architecture, allow_emulation=False):
+    root = Path(root).resolve()
+    host = native_process()
+    if not allow_emulation:
+        require_native(host, architecture)
+    elif host["native_arch"] not in MACHINES:
+        raise ValueError("The Windows verification host has an unsupported native architecture.")
+    binaries = verify_binary_population(root, architecture)
+    engine = run_json([str(root / "app/engine/python.exe"), "-B", "-c", ENGINE_PROBE], root)
+    with tempfile.TemporaryDirectory(prefix="getittaxed-architecture-") as temporary:
+        diagnostic = Path(temporary) / "launcher.json"
+        subprocess.run([str(root / "GetItTaxed.Launcher.exe"), "--architecture", str(diagnostic)],
+                       cwd=root, capture_output=True, text=True, timeout=30, check=True)
+        launcher = json.loads(diagnostic.read_text(encoding="utf-8-sig"))
+    modes = set()
+    for observed in (engine, launcher):
+        modes.add(require_execution(observed, architecture, allow_emulation))
+        if observed.get("native_arch") != host["native_arch"]:
+            raise ValueError("The payload process and verification host reported different native machines.")
+        if observed.get("payload_platform") != "win-" + architecture:
+            raise ValueError("A running process reported a different payload architecture.")
+    if engine["python_version"] != runtime_metadata(architecture)["python_version"]:
+        raise ValueError("Bundled Python version differs from the pinned runtime.")
+    if len(modes) != 1:
+        raise ValueError("The launcher and engine did not execute in the same architecture mode.")
+    mode = modes.pop()
+    return {"schema": 1, "passed": True, "platform": "win-" + architecture,
+            "native_execution": mode == "native", "execution_mode": mode,
+            "engine": engine, "launcher": launcher, "binaries": binaries}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("command", choices=("host", "prepare-runtime", "pe", "verify"))
+    parser.add_argument("--architecture", choices=tuple(MACHINES), required=True)
+    parser.add_argument("--root", type=Path)
+    parser.add_argument("--file", type=Path)
+    parser.add_argument("--evidence", type=Path)
+    parser.add_argument("--allow-emulation", action="store_true", help="Verify explicit x64-on-ARM64 compatibility; never label it native")
+    args = parser.parse_args()
+    if args.command == "host":
+        result = native_process()
+        require_native(result, args.architecture)
+        if result["python_version"] != runtime_metadata(args.architecture)["python_version"]:
+            raise ValueError("The Windows build gate requires the pinned native Python version.")
+    elif args.command == "prepare-runtime":
+        if not args.root:
+            parser.error("prepare-runtime requires --root pointing at the bundled engine")
+        result = prepare_engine(args.root, args.architecture)
+    elif args.command == "pe":
+        if not args.file:
+            parser.error("pe requires --file")
+        result = require_pe_architecture(args.file, args.architecture)
+    else:
+        if not args.root:
+            parser.error("verify requires --root pointing at a packaged or installed application")
+        result = verify_package_execution(args.root, args.architecture, args.allow_emulation)
+    if args.evidence:
+        args.evidence.parent.mkdir(parents=True, exist_ok=True)
+        args.evidence.write_text(json.dumps(result, indent=2, sort_keys=True), encoding="utf-8")
+    print(json.dumps(result))
+
+
+if __name__ == "__main__":
+    main()

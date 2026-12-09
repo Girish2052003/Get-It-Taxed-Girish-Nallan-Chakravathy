@@ -20,6 +20,8 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from . import __version__
+from .architecture import (ArchitectureError, PLATFORM_MARKER, installed_platform,
+                           validate_payload_platform, validate_platform)
 from .config import ConfigurationError, atomic_json, check_endpoint
 
 
@@ -73,13 +75,30 @@ def _safe_member(name):
 
 
 class UpdateManager:
-    def __init__(self, data_dir, settings, *, active=lambda: False, install_root=None):
+    def __init__(self, data_dir, settings, *, active=lambda: False, install_root=None, inspection_platform=None):
         self.data_dir = Path(data_dir).resolve()
         self.settings = settings
         self.active = active
         self.install_root = Path(install_root).resolve() if install_root else None
+        # Publisher tooling may authenticate a different architecture without
+        # executing it. Installation, feed selection and rollback never use it.
+        self.inspection_platform = validate_platform(inspection_platform) if inspection_platform is not None else None
         bundled = Path(__file__).with_name("release-public-key.txt")
         self.public_key = settings.get("updates", {}).get("trusted_public_key") or (bundled.read_text().strip() if bundled.exists() else "")
+
+    def _installed_platform(self, root=None):
+        try:
+            app = (root or self.install_root) / "app" if (root or self.install_root) else None
+            return installed_platform(app)
+        except (ArchitectureError, OSError) as exc:
+            raise UpdateError(str(exc)) from exc
+
+    @staticmethod
+    def _payload_platform(expected, opener, marker_present=False):
+        try:
+            return validate_payload_platform(expected, opener, marker_present)
+        except (ArchitectureError, OSError) as exc:
+            raise UpdateError(str(exc)) from exc
 
     def _idle(self):
         if self.active():
@@ -121,10 +140,35 @@ class UpdateManager:
                     data = json.loads(content)
         except (httpx.HTTPError, ValueError) as exc:
             raise UpdateError("The update feed could not be read.") from exc
-        release = data.get("release", {})
-        verify_signature(release, data.get("signature", ""), self.public_key)
+        target = self._installed_platform()
+        if not isinstance(data, dict):
+            raise UpdateError("The signed update feed must be an object.")
+        releases = data.get("releases", {})
+        if not isinstance(releases, dict):
+            raise UpdateError("The update feed has an invalid platform catalogue.")
+        if target in releases:
+            envelope = releases[target]
+            if not isinstance(envelope, dict) or not isinstance(envelope.get("release"), dict):
+                raise UpdateError("The update feed has an invalid platform release.")
+            release = envelope["release"]
+            verify_signature(release, envelope.get("signature", ""), self.public_key)
+            if release.get("platform") != target:
+                raise UpdateError("The signed update release does not match the installed platform.")
+        elif target == "win-x64":
+            # Versions 0.1/0.2 consume this exact legacy envelope. The extension
+            # does not change it; only x64 clients may use its markerless entry.
+            release = data.get("release", {})
+            if not isinstance(release, dict):
+                raise UpdateError("The update feed has an invalid legacy release.")
+            verify_signature(release, data.get("signature", ""), self.public_key)
+            if release.get("platform", "win-x64") != target:
+                raise UpdateError("The legacy update release is not a Windows x64 package.")
+        else:
+            raise UpdateError("No signed update for the installed Windows ARM64 platform is available in this feed.")
+        if not re.fullmatch(r"[0-9a-f]{64}", str(release.get("sha256", ""))):
+            raise UpdateError("The signed update feed has an invalid package hash.")
         newer = version_tuple(release.get("version")) > version_tuple(__version__)
-        return {**release, "available": newer, "verified": True,
+        return {**release, "platform": target, "available": newer, "verified": True,
                 "message": "A publisher-verified update is available." if newer else "No newer release is available."}
 
     def download(self):
@@ -135,7 +179,7 @@ class UpdateManager:
         check_endpoint(address, self.settings, ai=False)
         directory = self.data_dir / "updates"
         directory.mkdir(parents=True, exist_ok=True)
-        target = directory / ("GetItTaxed-" + release["version"] + ".gitu")
+        target = directory / ("GetItTaxed-" + release["version"] + "-" + release["platform"] + ".gitu")
         temporary = target.with_suffix(".part")
         try:
             with httpx.Client(timeout=120, follow_redirects=False, trust_env=False) as client:
@@ -149,9 +193,11 @@ class UpdateManager:
                             handle.write(chunk)
             if sha256_file(temporary) != release.get("sha256"):
                 raise UpdateError("Downloaded update does not match the signed release hash.")
-            self.inspect(temporary)
+            inspected = self.inspect(temporary)
+            if inspected["manifest"].get("platform") != self._installed_platform() or inspected["version"] != release["version"]:
+                raise UpdateError("The downloaded package version or platform differs from the selected signed release.")
             os.replace(temporary, target)
-            return {"package_path": str(target), "version": release["version"]}
+            return {"package_path": str(target), "version": release["version"], "platform": release["platform"]}
         except httpx.HTTPError as exc:
             raise UpdateError("Update download failed. The installed application was not changed.") from exc
         finally:
@@ -179,8 +225,10 @@ class UpdateManager:
                 signature = archive.read("signature.ed25519").decode("ascii").strip()
                 verify_signature(manifest, signature, self.public_key)
                 version_tuple(manifest.get("version"))
-                if manifest.get("platform") != "win-x64":
-                    raise UpdateError("This package is not for Windows x64.")
+                try:
+                    payload_platform = validate_platform(manifest.get("platform"))
+                except ArchitectureError as exc:
+                    raise UpdateError(str(exc)) from exc
                 if version_tuple(manifest.get("min_engine_version", "0.1.0")) > version_tuple(__version__):
                     raise UpdateError("Install the required intermediate version first.")
                 files = manifest.get("files", {})
@@ -202,7 +250,12 @@ class UpdateManager:
                             hasher.update(chunk)
                     if hasher.hexdigest() != digest:
                         raise UpdateError(f"Update integrity check failed for {name}.")
+                self._payload_platform(payload_platform, lambda name: archive.open("app/" + name), "app/" + PLATFORM_MARKER in files)
+                expected_platform = self.inspection_platform or self._installed_platform()
+                if payload_platform != expected_platform:
+                    raise UpdateError("This package does not match the installed application platform. Use the native installer for an architecture migration.")
                 return {"verified": True, "compatible": True, "version": manifest["version"],
+                        "platform": payload_platform,
                         "files": len(files), "release_notes": manifest.get("release_notes", ""),
                         "manifest": manifest, "message": "Publisher signature and every file hash verified."}
         except (OSError, zipfile.BadZipFile, KeyError, ValueError) as exc:
@@ -224,6 +277,8 @@ class UpdateManager:
         if version_tuple(info["version"]) <= version_tuple(__version__):
             raise UpdateError("Use Rollback for an earlier version; installation requires a newer release.")
         root = self._root()
+        if info["manifest"]["platform"] != self._installed_platform(root):
+            raise UpdateError("This package cannot change the installed application architecture. Use the native installer for migration.")
         if not (root / "GetItTaxed.Launcher.exe").is_file():
             raise UpdateError("The stable startup component is missing. Run the installer to repair the application.")
         if (root / "update-transaction.json").exists():
@@ -287,7 +342,8 @@ class UpdateManager:
                  for path in sorted(app.rglob("*")) if path.is_file()}
         if not REQUIRED_RELEASE_FILES <= files.keys():
             raise UpdateError("The current installation is incomplete and cannot be preserved for rollback.")
-        atomic_json(receipt, {"version": __version__, "platform": "win-x64", "launcher_protocol": 1,
+        platform = self._installed_platform(root)
+        atomic_json(receipt, {"version": __version__, "platform": platform, "launcher_protocol": 1,
                               "files": files, "receipt": "installed baseline"})
 
     def _prepare_activation(self, root, incoming, *, rollback, wait_pids=None):
@@ -305,6 +361,10 @@ class UpdateManager:
             path = incoming.joinpath(*member.parts[1:])
             if not path.is_file() or sha256_file(path) != digest:
                 raise UpdateError("The selected version differs from its recorded file manifest.")
+        incoming_platform = self._payload_platform(manifest.get("platform"), lambda name: (incoming / name).open("rb"),
+                                                   "app/" + PLATFORM_MARKER in manifest["files"])
+        if incoming_platform != self._installed_platform(root):
+            raise UpdateError("The selected version cannot change the installed application architecture.")
         self._current_receipt(root)
         atomic_json(root / "update-transaction.json", {
             "protocol": 1, "operation": "rollback" if rollback else "install", "state": "prepared",
@@ -312,6 +372,7 @@ class UpdateManager:
             "backup": "rollback-failed" if rollback else "rollback",
             "manifest_sha256": sha256_file(receipt),
             "previous_manifest_sha256": sha256_file(root / "app" / "installed-release.json"),
+            "platform": incoming_platform,
             "wait_pids": [os.getpid(), os.getppid()] if wait_pids is None else list(wait_pids),
         })
         return launcher

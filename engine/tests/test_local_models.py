@@ -6,6 +6,7 @@ import json
 import os
 import struct
 import socket
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -16,9 +17,12 @@ from types import SimpleNamespace
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest.mock import patch
 
+from engine.tests.update_fixtures import pe_header
+from getittaxed.architecture import architecture_info, pe_architecture
 from getittaxed.config import DEFAULTS, SettingsStore
-from getittaxed.local_models import LocalModelError, LocalModelManager
+from getittaxed.local_models import LocalModelError, LocalModelManager, _official_windows_asset, _validate_windows_runtime
 
 
 class LocalModelTests(unittest.TestCase):
@@ -32,8 +36,9 @@ class LocalModelTests(unittest.TestCase):
 
     def archive(self, name="runtime.zip", entries=None):
         path = self.root / name
+        default = {"ollama.exe": pe_header(architecture_info()["native_arch"])} if os.name == "nt" else {"ollama": b"runtime"}
         with zipfile.ZipFile(path, "w") as archive:
-            for key, value in (entries or {"ollama.exe" if os.name == "nt" else "ollama": b"runtime"}).items():
+            for key, value in (default if entries is None else entries).items():
                 archive.writestr(key, value)
         return path
 
@@ -112,6 +117,71 @@ class LocalModelTests(unittest.TestCase):
         reopened = LocalModelManager(self.root / "app", self.store.get)
         self.addCleanup(reopened.close)
         self.assertEqual(reopened.status()["runtime"]["archive_sha256"], digest)
+
+    def test_official_runtime_selection_uses_native_windows_architecture(self):
+        release = {"assets": [{"name": name, "digest": "sha256:" + str(index) * 64,
+                               "browser_download_url": "https://github.com/ollama/ollama/releases/download/test/" + name}
+                              for index, name in enumerate(("ollama-windows-amd64.zip", "ollama-windows-arm64.zip"), 1)]}
+        for native, process, expected in (("x64", "x64", "amd64"), ("arm64", "arm64", "arm64"), ("arm64", "x64", "arm64")):
+            with self.subTest(native=native, process=process):
+                chosen = _official_windows_asset(release, {"system": "Windows", "native_arch": native, "process_arch": process})
+                self.assertEqual(chosen["architecture"], native)
+                self.assertTrue(chosen["url"].endswith("ollama-windows-" + expected + ".zip"))
+                self.assertEqual(chosen["sha256"], ("1" if native == "x64" else "2") * 64)
+
+    def test_official_runtime_selection_rejects_missing_ambiguous_or_untrusted_assets(self):
+        host = {"system": "Windows", "native_arch": "arm64", "process_arch": "x64"}
+        arm = {"name": "ollama-windows-arm64.zip", "digest": "sha256:" + "a" * 64,
+               "browser_download_url": "https://github.com/ollama/ollama/releases/download/test/ollama-windows-arm64.zip"}
+        x64 = {**arm, "name": "ollama-windows-amd64.zip"}
+        for release in ({"assets": [x64]}, {"assets": [arm, arm]}, {"assets": [{**arm, "digest": None}]},
+                        {"assets": [{**arm, "browser_download_url": "https://example.com/ollama-windows-arm64.zip"}]},
+                        {"assets": [{**arm, "browser_download_url": arm["browser_download_url"].replace("arm64.zip", "amd64.zip")}]},
+                        {"assets": {}}, []):
+            with self.subTest(release=release):
+                with self.assertRaises(LocalModelError):
+                    _official_windows_asset(release, host)
+        for host in ({"system": "Windows", "native_arch": "unknown", "process_arch": "x64"},
+                     {"system": "Windows", "native_arch": "x86"}, {"system": "Linux", "native_arch": "arm64"}):
+            with self.subTest(host=host):
+                with self.assertRaises(LocalModelError):
+                    _official_windows_asset({"assets": [arm]}, host)
+
+    def test_windows_runtime_headers_are_checked_before_replacing_an_installation(self):
+        host = {"system": "Windows", "native_arch": "arm64", "process_arch": "x64", "source": "fixture: native ARM64 API observation"}
+        # These inert PE files test structural admission only. The separate
+        # compiled subprocess fixture exercises native process lifecycle in CI.
+        good = self.archive("arm-runtime.zip", {"ollama.exe": pe_header("arm64"), "lib/backend.dll": pe_header("arm64")})
+        with patch("getittaxed.local_models.architecture_info", return_value=host):
+            installed = self.run_job("runtime.import", {"path": str(good)})
+            self.assertEqual(installed["state"], "completed", installed)
+            original = self.manager.status()["runtime"]
+            self.assertEqual(original["architecture"], "arm64")
+            self.assertEqual(original["architecture_validation"]["native_files_checked"], 2)
+            self.assertEqual(self.manager.status()["recommended_runtime_architecture"], "arm64")
+            for entries in ({"ollama.exe": pe_header("x64")},
+                            {"ollama.exe": pe_header("arm64"), "lib/backend.dll": pe_header("x64")},
+                            {"ollama.exe": b"not an executable"}):
+                invalid = self.archive("mismatched.zip", entries)
+                failed = self.run_job("runtime.import", {"path": str(invalid)})
+                self.assertEqual(failed["state"], "failed", failed)
+                self.assertEqual(self.manager.status()["runtime"], original)
+            # A registry copied from another architecture must not launch even
+            # when every recorded hash is still valid.
+            with patch("getittaxed.local_models.architecture_info", return_value={**host, "native_arch": "x64"}), \
+                 patch("getittaxed.local_models.subprocess.Popen") as launch:
+                failed = self.run_job("start", {})
+                self.assertEqual(failed["state"], "failed", failed)
+                self.assertIn("requires native x64", failed["error"])
+                launch.assert_not_called()
+
+    def test_windows_runtime_validation_requires_main_executable_in_receipt(self):
+        directory = self.root / "headers"
+        directory.mkdir()
+        (directory / "backend.dll").write_bytes(pe_header("arm64"))
+        host = {"system": "Windows", "native_arch": "arm64"}
+        with self.assertRaisesRegex(LocalModelError, "no checked native executable"):
+            _validate_windows_runtime(directory, "ollama.exe", [{"path": "backend.dll"}], host)
 
     def test_zip_traversal_and_symlink_are_rejected_without_writing_outside_staging(self):
         for entry in ("../escape.txt", "C:/escape.txt", "lib/../escape.txt", "lib/CON.dll", "lib/file:stream"):
@@ -226,10 +296,15 @@ host, port = os.environ['OLLAMA_HOST'].rsplit(':', 1)
 HTTPServer((host, int(port)), Handler).serve_forever()
 """.format(python=sys.executable)
         if os.name == "nt":
-            system_root = Path(os.environ.get("SystemRoot", r"C:\Windows"))
-            compilers = [system_root / "Microsoft.NET" / framework / "v4.0.30319" / "csc.exe"
-                         for framework in ("Framework64", "Framework")]
-            compiler = next((p for p in compilers if p.is_file()), None)
+            native = architecture_info()["native_arch"]
+            self.assertIn(native, {"x64", "arm64"})
+            if native == "arm64":
+                compiler = shutil.which("dotnet")
+            else:
+                system_root = Path(os.environ.get("SystemRoot", r"C:\Windows"))
+                compilers = [system_root / "Microsoft.NET" / framework / "v4.0.30319" / "csc.exe"
+                             for framework in ("Framework64", "Framework")]
+                compiler = next((p for p in compilers if p.is_file()), None)
             if compiler is None:
                 if os.environ.get("GITHUB_ACTIONS") == "true":
                     self.fail("Windows CI requires the native C# process fixture compiler.")
@@ -266,10 +341,24 @@ class RuntimeFixture {
 }
 ''')
             binary = self.root / "ollama.exe"
-            built = subprocess.run([str(compiler), "/nologo", "/target:exe", "/out:" + str(binary),
-                                    "/reference:System.Web.Extensions.dll", str(source)],
-                                   capture_output=True, text=True, timeout=30)
+            if native == "arm64":
+                project = self.root / "RuntimeFixture.csproj"
+                project.write_text('''<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup>
+<TargetFramework>net481</TargetFramework><OutputType>Exe</OutputType><PlatformTarget>ARM64</PlatformTarget>
+<Prefer32Bit>false</Prefer32Bit><AssemblyName>ollama</AssemblyName><EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+<UseSharedCompilation>false</UseSharedCompilation></PropertyGroup><ItemGroup><Compile Include="RuntimeFixture.cs" />
+<Reference Include="System.Web.Extensions" /><PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net481" Version="1.0.3" PrivateAssets="All" />
+</ItemGroup></Project>''')
+                destination = self.root / "fixture-build"
+                built = subprocess.run([str(compiler), "build", str(project), "-c", "Release", "-o", str(destination)],
+                                       capture_output=True, text=True, timeout=120)
+                binary = destination / "ollama.exe"
+            else:
+                built = subprocess.run([str(compiler), "/nologo", "/target:exe", "/platform:x64", "/out:" + str(binary),
+                                        "/reference:System.Web.Extensions.dll", str(source)],
+                                       capture_output=True, text=True, timeout=30)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+            self.assertEqual(pe_architecture(binary), native)
             archive = self.archive(entries={"ollama.exe": binary.read_bytes()})
         else:
             archive = self.archive(entries={"ollama": script.encode()})

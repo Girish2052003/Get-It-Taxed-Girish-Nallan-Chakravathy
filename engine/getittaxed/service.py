@@ -494,6 +494,8 @@ class Application:
         if output == source or source in output.parents or output == template:
             raise ValueError("Choose an output folder outside SOURCE so generated reports cannot become input evidence.")
         settings = self.store.get()
+        from .hardware import select_execution_workers
+        settings, resource_selection = select_execution_workers(settings)
         # A plan file is a developer/import feature, never a hidden automatic fallback.
         plan_file = Path(os.path.abspath(params["plan_path"])) if params.get("plan_path") else None
         if not plan_file:
@@ -508,7 +510,8 @@ class Application:
         record = {"run_id": identity, "status": "queued", "created_at": now(), "template_path": str(template),
                   "source_path": str(source), "snapshot_path": str(snapshot), "output_dir": str(out),
                   "settings": settings, "initial_execution_settings": copy.deepcopy(settings),
-                  "configuration_revisions": [], "reports": [], "issues": [], "summary": {}, "progress": {"message": "Queued"},
+                  "configuration_revisions": [], "resource_selection": resource_selection,
+                  "reports": [], "issues": [], "summary": {}, "progress": {"message": "Queued"},
                   "demonstration": bool(params.get("demonstration", False)), "model_acceptance":bool(model_acceptance), "engine_version": __version__,
                   "snapshot_sha256": None, "imported_plan_path": str(plan_file) if plan_file else None, "elapsed_seconds": 0}
         atomic_json(directory / "run.json", record)
@@ -682,6 +685,12 @@ class Application:
             if self.active and run_id not in self.active:
                 raise ValueError("Finish the other active audit before resolving this interrupted switch.")
             validate_history(record)
+            requested = copy.deepcopy(requested)
+            if (record["settings"].get("worker_selection", "manual") == "automatic"
+                    and requested.get("worker_selection", "manual") == "automatic"):
+                # Automatic measurement is for NEW audits only. A routing
+                # change retains the current invocation's committed capacity.
+                requested["max_workers"] = record["settings"]["max_workers"]
             # Validate BEFORE stopping a worker or writing credentials. Invalid
             # profiles must not disturb correctly running financial work.
             candidate = self.store.save(requested, validate_only=True)
@@ -1142,7 +1151,15 @@ class Application:
                                                    refresh=bool(params.get("refresh", False)))
         if method == "runtime.recommendations":
             from .hardware import recommend_workers
-            return recommend_workers(self.store.get())
+            from .architecture import architecture_info, installed_platform, ArchitectureError
+            result = recommend_workers(self.store.get())
+            platform = architecture_info()
+            try:
+                platform["installed_platform"] = installed_platform()
+            except (ArchitectureError, OSError):
+                platform["installed_platform"] = "unknown"
+            result["platform"] = platform
+            return result
         if method == "audit.start":
             return self.start(params)
         if method == "audit.cancel":

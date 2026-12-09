@@ -18,6 +18,8 @@ def rebuild(portable, metadata, output, public_key):
     version_tuple(manifest["version"])
     if manifest["version"] != feed["release"]["version"]:
         raise ValueError("Manifest and signed feed identify different versions.")
+    if feed["release"].get("platform", "win-x64") != manifest["platform"]:
+        raise ValueError("Manifest and signed feed identify different platforms.")
     with tempfile.TemporaryDirectory() as temporary:
         root = Path(temporary)
         with zipfile.ZipFile(portable) as package:
@@ -43,7 +45,8 @@ def rebuild(portable, metadata, output, public_key):
         if sha256_file(output) != feed["release"]["sha256"]:
             output.unlink()
             raise ValueError("Reconstructed package differs from the signed download hash.")
-        UpdateManager(root / "verification", {"updates": {"trusted_public_key": public_key}}).inspect(output)
+        UpdateManager(root / "verification", {"updates": {"trusted_public_key": public_key}},
+                      inspection_platform=manifest["platform"]).inspect(output)
     return {"version": manifest["version"], "sha256": sha256_file(output), "files": len(manifest["files"])}
 
 

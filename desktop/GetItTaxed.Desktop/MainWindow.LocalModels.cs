@@ -34,7 +34,7 @@ public partial class MainWindow
         localModelsStatus = new TextBlock { Text = "Refresh to see the installed runtime and models.", TextWrapping = TextWrapping.Wrap };
         localModelsPanel.Children.Add(localModelsStatus);
         var runtimeButtons = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
-        AddLocalButton(runtimeButtons, "Install official Ollama runtime", async () => await LocalJobAsync("runtime.install", new()));
+        AddLocalButton(runtimeButtons, "Install official native Ollama runtime", async () => await LocalJobAsync("runtime.install", new()));
         AddLocalButton(runtimeButtons, "Import runtime ZIP", ImportLocalRuntimeAsync);
         AddLocalButton(runtimeButtons, "Start runtime", async () => await LocalJobAsync("start", new JsonObject { ["endpoint"] = localEndpoint!.Text.Trim() }));
         AddLocalButton(runtimeButtons, "Stop runtime", async () => { await RequestAsync("models.local.stop"); await RefreshLocalModelsAsync(); });
@@ -130,6 +130,10 @@ public partial class MainWindow
         localModelsStatus.Text = status.Flag("reachable")
             ? $"Runtime ready · {status.Text("server_version", "version unknown")} · {status.Text("endpoint")}"
             : installed ? "Runtime installed. Start it to load or use a local model." : "No managed runtime installed yet.";
+        string recommendedArchitecture = status.Text("recommended_runtime_architecture");
+        if (recommendedArchitecture.Length > 0) localModelsStatus.Text += $" · Native runtime choice: {recommendedArchitecture.ToUpperInvariant()}";
+        if (status["runtime"] is JsonObject runtime && runtime.Text("architecture").Length > 0)
+            localModelsStatus.Text += $" · Installed runtime: {runtime.Text("architecture").ToUpperInvariant()}";
         string? selected = localInstalledModels.SelectedItem as string;
         string[] models = status["models"].Entries().Select(m => m.Text("name")).Where(m => m.Length > 0).ToArray();
         localInstalledModels.ItemsSource = models;

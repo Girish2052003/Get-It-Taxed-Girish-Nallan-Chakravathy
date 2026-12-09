@@ -62,11 +62,12 @@ def sign_release(root: Path, key_file: Path, output: Path, *, download_url: str 
     try:
         write_signed_archive(root, manifest, signature, temporary)
         with tempfile.TemporaryDirectory() as inspection:
-            UpdateManager(inspection, {"updates": {"trusted_public_key": public}}).inspect(temporary)
+            UpdateManager(inspection, {"updates": {"trusted_public_key": public}},
+                          inspection_platform=manifest["platform"]).inspect(temporary)
         os.replace(temporary, output)
     finally:
         temporary.unlink(missing_ok=True)
-    release = {"version": manifest["version"], "sha256": sha256_file(output),
+    release = {"version": manifest["version"], "platform": manifest["platform"], "sha256": sha256_file(output),
                "download_url": download_url, "release_notes": manifest.get("release_notes", "")}
     if feed is not None:
         if not download_url.startswith("https://"):

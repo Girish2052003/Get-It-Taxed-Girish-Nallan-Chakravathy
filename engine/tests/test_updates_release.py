@@ -13,6 +13,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from getittaxed.config import ConfigurationError, DEFAULTS
 from getittaxed.updates import REQUIRED_RELEASE_FILES, UpdateError, UpdateManager, canonical, sha256_file
+from engine.tests.update_fixtures import release_payload, write_payload
 
 
 class ReleaseUpdateTests(unittest.TestCase):
@@ -23,10 +24,12 @@ class ReleaseUpdateTests(unittest.TestCase):
         self.key = Ed25519PrivateKey.generate()
         public = base64.b64encode(self.key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)).decode()
         self.settings = {**DEFAULTS, "updates": {"trusted_public_key": public}}
-        self.manager = UpdateManager(self.root / "data", self.settings, install_root=self.root / "installation")
+        self.manager = UpdateManager(self.root / "data", self.settings, install_root=self.root / "installation", inspection_platform="win-x64")
 
     def package(self, *, omit=None, extras=None):
-        payload = {name: ("synthetic " + name).encode() for name in REQUIRED_RELEASE_FILES if name != omit}
+        payload = release_payload()
+        if omit:
+            del payload[omit]
         payload.update(extras or {})
         manifest = {"version": "9.0.0", "platform": "win-x64", "files": {name: hashlib.sha256(data).hexdigest() for name, data in payload.items()}}
         path = self.root / "update.gitu"
@@ -41,10 +44,7 @@ class ReleaseUpdateTests(unittest.TestCase):
         root = self.manager.install_root
         root.mkdir()
         (root / "GetItTaxed.Launcher.exe").write_bytes(b"stable startup component")
-        for name in REQUIRED_RELEASE_FILES:
-            path = root / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(b"previous installed version")
+        write_payload(root, content=b"previous installed version")
         return root
 
     def test_signed_desktop_without_runtime_is_rejected(self):

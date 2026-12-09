@@ -17,7 +17,10 @@ public partial class MainWindow
     private TextBox? metadataMapping;
     private TextBlock? discoveryStatus;
     private TextBlock? hardwareStatus;
+    private CheckBox? automaticWorkers;
     private JsonObject? hardwareRecommendation;
+    private bool measuringHardware;
+    private readonly DispatcherTimer hardwareTimer = new() { Interval = TimeSpan.FromSeconds(30) };
     private readonly DispatcherTimer catalogueTimer = new() { Interval = TimeSpan.FromMinutes(1) };
     private DateTime lastCatalogueRefresh = DateTime.MinValue;
     private bool discoveringMetadata;
@@ -79,14 +82,21 @@ public partial class MainWindow
                 await ExecuteUiAsync(() => DiscoverSelectedAsync(catalogue: false, probe: false, refresh: false, automatic: true));
         };
         var hardware = new StackPanel();
-        hardware.Children.Add(new TextBlock { Text = "Worker recommendation", Style = (Style)FindResource("CardTitle") });
+        hardware.Children.Add(new TextBlock { Text = "Automatic setup and hardware", Style = (Style)FindResource("CardTitle") });
+        automaticWorkers = new CheckBox { Content = "Automatically choose recommended workers for each new audit", IsChecked = true };
+        automaticWorkers.Checked += (_, _) => RefreshSettingsAvailability();
+        automaticWorkers.Unchecked += (_, _) => RefreshSettingsAvailability();
+        hardware.Children.Add(automaticWorkers);
         hardwareStatus = new TextBlock { Text = "Open this page while connected to measure available CPU and memory.", TextWrapping = TextWrapping.Wrap, Style = (Style)FindResource("Hint") };
         hardware.Children.Add(hardwareStatus);
         var hardwareButtons = new WrapPanel();
         AddDiscoveryButton(hardwareButtons, "Measure hardware", RefreshHardwareRecommendationAsync);
         AddDiscoveryButton(hardwareButtons, "Apply recommended workers", () =>
         {
+            if (TrackedAuditActive || activeRun.Flag("configuration_update_pending") || historyRun.Flag("configuration_update_pending"))
+                throw new UserInputException("The current audit keeps its recorded worker limit. Apply a new worker choice after it finishes.");
             if (hardwareRecommendation is null) throw new UserInputException("Measure hardware first.");
+            automaticWorkers.IsChecked = false;
             MaxWorkers.Text = hardwareRecommendation.NumberText("recommended_workers", "1");
             ShowNotice("Worker recommendation applied to the draft settings. Save to use it for new work.");
             return Task.CompletedTask;
@@ -98,6 +108,13 @@ public partial class MainWindow
             if (args.NewValue is true && ready && !closing)
                 await ExecuteUiAsync(RefreshHardwareRecommendationAsync);
         };
+        hardwareTimer.Tick += async (_, _) =>
+        {
+            if (ready && !closing && currentPage == "Runtime" && !measuringHardware)
+                await ExecuteUiAsync(RefreshHardwareRecommendationAsync);
+        };
+        hardwareTimer.Start();
+        Closed += (_, _) => hardwareTimer.Stop();
     }
 
     private void AddDiscoveryButton(Panel panel, string text, Func<Task> action)
@@ -272,11 +289,23 @@ public partial class MainWindow
 
     private async Task RefreshHardwareRecommendationAsync()
     {
-        if (!ready || closing) return;
-        hardwareRecommendation = await RequestAsync("runtime.recommendations");
-        hardwareStatus!.Text = $"Recommended concurrent workers: {hardwareRecommendation.NumberText("recommended_workers", "1")}\n"
-            + string.Join("\n", hardwareRecommendation["reasons"].Entries().Select(item => item.TextValue()));
-        foreach (var warning in hardwareRecommendation["warnings"].Entries()) hardwareStatus.Text += "\n" + warning.TextValue();
-        hardwareStatus.Text += "\nThis recommendation uses measured available CPU and memory, with stated resource assumptions. It does not claim GPU detection or change your saved worker limit.";
+        if (!ready || closing || measuringHardware) return;
+        measuringHardware = true;
+        try
+        {
+            hardwareRecommendation = await RequestAsync("runtime.recommendations");
+            hardwareStatus!.Text = $"Recommended concurrent workers: {hardwareRecommendation.NumberText("recommended_workers", "1")}\n"
+                + string.Join("\n", hardwareRecommendation["reasons"].Entries().Select(item => item.TextValue()));
+            foreach (var warning in hardwareRecommendation["warnings"].Entries()) hardwareStatus.Text += "\n" + warning.TextValue();
+            var platform = hardwareRecommendation["platform"];
+            if (platform is not null)
+            {
+                hardwareStatus.Text += $"\nComputer: {platform.Text("native_arch", "unknown")}; running application: {platform.Text("process_arch", "unknown")}.";
+                if (platform.Flag("emulated")) hardwareStatus.Text += " Windows is running this application in compatibility mode.";
+                hardwareStatus.Text += $"\nUpdates select this installation's compatible package: {platform.Text("installed_platform", "unknown")}.";
+            }
+            hardwareStatus.Text += "\nMeasurements refresh every 30 seconds while this page is open. Automatic mode measures again before each new audit. Current and resumed audits retain their recorded limits. Turn automatic mode off to choose your own worker count.";
+        }
+        finally { measuringHardware = false; }
     }
 }
