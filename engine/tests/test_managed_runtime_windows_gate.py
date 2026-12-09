@@ -18,7 +18,8 @@ from engine.tests.update_fixtures import pe_header
 from getittaxed.architecture import architecture_info
 from scripts.verify_managed_runtime import verify
 from scripts.windows_process_probe import (FileTime, ObservedProcess, ProcessEntry, _console_signature,
-                                          descendant_processes, system_directory, verify_console_host)
+                                          descendant_processes, observe_descendant_processes,
+                                          system_directory, verify_console_host)
 
 
 class WindowsApiFixture:
@@ -56,6 +57,10 @@ class WindowsApiFixture:
         stamp = ctypes.cast(created, ctypes.POINTER(FileTime)).contents
         stamp.low, stamp.high = 100, 1
         return 1
+
+    def GetSystemTimePreciseAsFileTime(self, output):
+        stamp = ctypes.cast(output, ctypes.POINTER(FileTime)).contents
+        stamp.low, stamp.high = 200, 1
 
     def WaitForSingleObject(self, handle, timeout):
         assert timeout == 0
@@ -255,6 +260,15 @@ class NativeWindowsProcessTests(unittest.TestCase):
                 self.assertIs(result["emulated"], False)
                 self.assertEqual(len(result["executable_sha256"]), 64)
                 self.assertIn(process.pid, {row["pid"] for row in descendant_processes(os.getpid())})
+                with ObservedProcess(os.getpid()) as parent:
+                    children = observe_descendant_processes(parent)
+                    try:
+                        child = next(row for row in children if row["pid"] == process.pid)
+                        self.assertLess(child["process"].created, child["snapshot_before_filetime"])
+                        self.assertGreaterEqual(child["process"].created, child["parent_created_filetime"])
+                    finally:
+                        for child in children:
+                            child["process"].close()
                 process.terminate()
                 process.wait(timeout=5)
                 self.assertFalse(observed.alive())
@@ -369,7 +383,7 @@ class ConsoleHostTrustTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "not measured native"):
                     verify_console_host(process, self.host, {**measurement, "emulated": True})
                 signature.assert_not_called()
-            def replace_after_signature(*_):
+            def replace_after_signature(*_, **__):
                 self.console.write_bytes(self.console.read_bytes() + b"changed after signature")
                 return self.signature
             with patch("scripts.windows_process_probe._console_signature", side_effect=replace_after_signature):
@@ -377,7 +391,7 @@ class ConsoleHostTrustTests(unittest.TestCase):
                     verify_console_host(process, self.host, measurement)
 
     def test_exited_process_cannot_pass_after_signature_response(self):
-        def verify_then_exit(*_):
+        def verify_then_exit(*_, **__):
             self.api.wait_result = 0
             return self.signature
         with ObservedProcess(11) as process:
@@ -405,13 +419,91 @@ class ConsoleHostTrustTests(unittest.TestCase):
         args, keywords = run.call_args
         self.assertEqual(args[0][0], str(host))
         self.assertEqual(args[0][-2:], ["-LiteralPath", str(self.console)])
-        self.assertEqual(keywords["timeout"], 30)
+        self.assertEqual(keywords["timeout"], 120)
         self.assertEqual(keywords["env"]["PSModulePath"], str(host.parent / "Modules"))
         self.assertNotIn("-ExecutionPolicy", args[0])
         with patch("scripts.windows_process_probe.subprocess.run",
                    return_value=subprocess.CompletedProcess([], 0, "not JSON", "")):
             with self.assertRaisesRegex(RuntimeError, "invalid OS-file signature"):
                 _console_signature(self.console, self.console.parent, 30)
+
+    def test_signature_timeout_retains_only_safe_phases_lengths_and_remaining_budget(self):
+        host = self.console.parent / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+        host.parent.mkdir(parents=True)
+        host.write_bytes(b"not executed: command boundary fixture")
+        stderr = (b'{"phase":"script_started","elapsed_ms":0}\n'
+                  b'{"phase":"authenticode_started","elapsed_ms":120}\n'
+                  b'{"unrelated":"not retained"}\n')
+        error = subprocess.TimeoutExpired("system verifier", 12, output=b"public DER not copied to the receipt", stderr=stderr)
+        observation = {}
+        with patch("scripts.windows_process_probe.subprocess.run", side_effect=error) as run:
+            with self.assertRaisesRegex(RuntimeError, "12.0 second bound.*authenticode_started"):
+                _console_signature(self.console, self.console.parent, 12.0, observation=observation)
+        self.assertEqual(run.call_args.kwargs["timeout"], 12)
+        self.assertTrue(observation["timed_out"])
+        self.assertEqual(observation["phases"][-1], {"phase": "authenticode_started", "elapsed_ms": 120})
+        self.assertGreater(observation["stdout_bytes"], 0)
+        self.assertNotIn("public DER", json.dumps(observation))
+        self.assertNotIn("unrelated", json.dumps(observation))
+
+
+class TreeWindowsApiFixture(WindowsApiFixture):
+    def __init__(self, path):
+        super().__init__(path)
+        self.created = {10: 100, 11: 120, 12: 140}
+
+    def OpenProcess(self, rights, inherit, pid):
+        assert inherit is False
+        return 1000 + pid
+
+    def GetProcessTimes(self, handle, created, *_):
+        stamp = ctypes.cast(created, ctypes.POINTER(FileTime)).contents
+        stamp.low, stamp.high = self.created[handle - 1000], 1
+        return 1
+
+
+class SnapshotLifetimeTests(unittest.TestCase):
+    def setUp(self):
+        self.api = TreeWindowsApiFixture(Path(__file__))
+        kernel = patch("scripts.windows_process_probe._kernel32", return_value=self.api)
+        error = patch("scripts.windows_process_probe._last_error", side_effect=lambda: self.api.last_error)
+        kernel.start()
+        error.start()
+        self.addCleanup(kernel.stop)
+        self.addCleanup(error.stop)
+
+    def test_complete_tree_is_bound_to_retained_parent_lifetimes_and_pre_snapshot_time(self):
+        with ObservedProcess(10) as parent:
+            children = observe_descendant_processes(parent)
+            try:
+                self.assertEqual([row["pid"] for row in children], [11, 12])
+                self.assertEqual(children[1]["parent_created_filetime"], (1 << 32) + 120)
+                self.assertEqual(children[1]["snapshot_before_filetime"], (1 << 32) + 200)
+                self.assertTrue(all(row["process"].alive() for row in children))
+                self.assertFalse(self.api.terminated)
+            finally:
+                for child in children:
+                    child["process"].close()
+        self.assertEqual(self.api.closed, [88, 1011, 1012, 1010])
+
+    def test_pid_recycled_after_snapshot_closes_all_children_without_cleanup_authority(self):
+        for birth in (200, 250):
+            self.api.closed.clear()
+            self.api.created[12] = birth
+            with self.subTest(created=birth), ObservedProcess(10) as parent:
+                with self.assertRaisesRegex(RuntimeError, "not present before the snapshot"):
+                    observe_descendant_processes(parent)
+                self.assertEqual(self.api.closed, [88, 1011, 1012])
+                self.assertTrue(parent.alive())
+                self.assertFalse(self.api.terminated)
+
+    def test_orphan_with_reused_parent_pid_cannot_join_current_owned_tree(self):
+        self.api.created.update({11: 160, 12: 140})
+        with ObservedProcess(10) as parent:
+            with self.assertRaisesRegex(RuntimeError, "predates its current parent"):
+                observe_descendant_processes(parent)
+            self.assertEqual(self.api.closed, [88, 1011, 1012])
+            self.assertFalse(self.api.terminated)
 
 
 if __name__ == "__main__":

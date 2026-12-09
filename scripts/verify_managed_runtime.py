@@ -25,7 +25,7 @@ from getittaxed.config import DEFAULTS, SettingsStore
 from getittaxed.local_models import LocalModelManager
 from getittaxed.providers import ProviderGateway
 from scripts.verify_managed_runtime_posix import TEST_MODEL, sha256
-from scripts.windows_process_probe import (ObservedProcess, SOURCES, descendant_processes,
+from scripts.windows_process_probe import (ObservedProcess, SOURCES, observe_descendant_processes,
                                            system_directory, verify_console_host)
 
 
@@ -52,7 +52,7 @@ def verify(data_dir, evidence, timeout_seconds=1800, model_file=None):
                "customer_data_used": False, "product_defaults_changed": False,
                "process_measurement_sources": SOURCES, "checks": []}
     manager, owned_directory, timer, port = None, False, None, None
-    owned_servers, server_handles, runner_handles, helper_handles = [], [], [], []
+    owned_servers, server_handles, runner_handles, helper_handles, child_handles = [], [], [], [], []
     previous_environment = {}
     last_progress = 0.0
 
@@ -200,8 +200,10 @@ def verify(data_dir, evidence, timeout_seconds=1800, model_file=None):
         if (profile.get("model") != model_name or profile.get("protocol") != "ollama"
                 or profile.get("managed_local") is not True or profile.get("has_api_key")):
             raise AssertionError("The selected managed profile differs from the actual keyless installed model.")
+        # Keep this test model available during bounded Windows trust checks;
+        # its exact loaded digest and retained runner are checked again at stop.
         profile.update(max_output_tokens=128, timeout_seconds=max(1, min(120, remaining())), temperature=0,
-                       extra_body={"think": False, "keep_alive": 60,
+                       extra_body={"think": False, "keep_alive": 300,
                                    "options": {"num_ctx": 1024, "num_thread": 2, "num_gpu": 0}})
         settings["profiles"] = [profile if item["id"] == identity else item for item in settings["profiles"]]
         store.save(settings)
@@ -213,7 +215,8 @@ def verify(data_dir, evidence, timeout_seconds=1800, model_file=None):
         remaining()
         receipt["provider_budget"] = gateway.budget.snapshot()
         receipt["inference_tested"] = True
-        receipt["inference_settings"] = {"cpu_threads": 2, "requested_gpu_layers": 0, "context_tokens": 1024, "maximum_output_tokens": 128}
+        receipt["inference_settings"] = {"cpu_threads": 2, "requested_gpu_layers": 0, "context_tokens": 1024,
+                                         "maximum_output_tokens": 128, "requested_keep_alive_seconds": 300}
         loaded = manager._http("GET", "/api/ps").get("models", [])
         if len(loaded) != 1 or loaded[0].get("name") != model_name or loaded[0].get("digest") != installed.get("digest"):
             raise AssertionError("The runtime did not report the same exact installed test model loaded after inference.")
@@ -224,15 +227,19 @@ def verify(data_dir, evidence, timeout_seconds=1800, model_file=None):
         receipt["inference_runner_processes"] = runner_records
         receipt["os_helper_processes"] = helper_records
         native_system_directory = system_directory()
-        for child in descendant_processes(manager.process.pid):
-            process = ObservedProcess(child["pid"], allow_cleanup_termination=True)
+        children = observe_descendant_processes(server_handles[-1])
+        child_handles.extend(child["process"] for child in children)
+        for child in children:
+            process = child["process"]
             admitted = False
             child_observation = {"direct_server_child": child["parent_pid"] == manager.process.pid,
-                                 "admitted": False}
+                                 "admitted": False,
+                                 "ownership": {"created_filetime": str(process.created),
+                                               "parent_created_filetime": str(child["parent_created_filetime"]),
+                                               "snapshot_before_filetime": str(child["snapshot_before_filetime"]),
+                                               "parent_lifetime_verified": True}}
             receipt.setdefault("child_process_observations", []).append(child_observation)
             try:
-                if process.created < server_handles[-1].created:
-                    raise AssertionError("A child observation predates the owned server; PID reuse cannot prove runner identity.")
                 executable = process.image_path()
                 child_observation["image_name"] = executable.name
                 child_observation["inside_admitted_runtime"] = executable.is_relative_to(runtime_root)
@@ -272,6 +279,13 @@ def verify(data_dir, evidence, timeout_seconds=1800, model_file=None):
                 requests=1, native_runners=len(runner_records), authenticated_os_console_helpers=len(helper_records))
         # Stop with the model still loaded. Windows may deny deletion of mapped
         # GGUF files, and this sequence also exercises real owned runner cleanup.
+        loaded_before_stop = manager._http("GET", "/api/ps").get("models", [])
+        if (len(loaded_before_stop) != 1 or loaded_before_stop[0].get("name") != model_name
+                or loaded_before_stop[0].get("digest") != installed.get("digest")
+                or not all(process.alive() for process in runner_handles)):
+            raise AssertionError("The exact test model and native runner did not remain loaded until explicit stop.")
+        receipt["loaded_model_before_stop"] = {key: loaded_before_stop[0].get(key)
+                                               for key in ("name", "digest", "size", "size_vram", "context_length")}
         manager.stop()
         require_exited([*server_handles, *runner_handles, *helper_handles], "An owned native server, loaded inference runner or OS console helper")
         if owned_servers[-1].poll() is None or not closed_port():
@@ -338,7 +352,10 @@ def verify(data_dir, evidence, timeout_seconds=1800, model_file=None):
         except Exception as exc:
             receipt.update(passed=False, cleanup_error=str(exc))
         finally:
-            for process in [*server_handles, *runner_handles, *helper_handles]:
+            # child_handles also includes any opened observations not yet
+            # admitted when another child failed. They are closed, never
+            # terminated; only authenticated owned helpers/runners may be.
+            for process in [*server_handles, *child_handles]:
                 process.close()
         if owned_directory and not receipt.get("cleanup_error"):
             try:

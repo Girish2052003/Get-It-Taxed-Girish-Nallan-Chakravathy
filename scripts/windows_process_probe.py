@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import time
 
 from getittaxed.architecture import binary_identity, windows_process_architecture
 
@@ -24,6 +25,7 @@ SOURCES = {
     "explicit_process_machine": "https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/ns-processthreadsapi-process_machine_information",
     "executable_path": "https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-queryfullprocessimagenamew",
     "creation_time": "https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-getprocesstimes",
+    "snapshot_time_bound": "https://learn.microsoft.com/en-us/windows/win32/api/sysinfoapi/nf-sysinfoapi-getsystemtimepreciseasfiletime",
     "process_exit": "https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-waitforsingleobject",
     "system_directory": "https://learn.microsoft.com/en-us/windows/win32/api/sysinfoapi/nf-sysinfoapi-getsystemdirectoryw",
     "console_host": "https://learn.microsoft.com/en-us/windows/console/definitions",
@@ -31,6 +33,9 @@ SOURCES = {
     "os_signature": "https://learn.microsoft.com/en-us/dotnet/api/system.management.automation.signature.isosbinary",
 }
 MAX_PROCESSES = 100000
+OS_SIGNATURE_TIMEOUT_SECONDS = 120
+OS_SIGNATURE_PHASES = {"script_started", "image_locked", "first_hash_complete", "authenticode_started",
+                       "authenticode_complete", "stable_hash_complete", "response_ready"}
 
 
 class ProcessEntry(ctypes.Structure):
@@ -72,6 +77,7 @@ def _kernel32():
         "Process32FirstW": ([ctypes.c_void_p, ctypes.POINTER(ProcessEntry)], ctypes.c_int),
         "Process32NextW": ([ctypes.c_void_p, ctypes.POINTER(ProcessEntry)], ctypes.c_int),
         "GetSystemDirectoryW": ([ctypes.c_wchar_p, ctypes.c_uint32], ctypes.c_uint32),
+        "GetSystemTimePreciseAsFileTime": ([ctypes.POINTER(FileTime)], None),
     }
     for name, (arguments, result) in declarations.items():
         function = getattr(kernel, name)
@@ -93,7 +99,25 @@ def system_directory():
     return directory.resolve(strict=True)
 
 
-def _console_signature(executable, directory, timeout_seconds):
+def _signature_phase_diagnostics(result, observation):
+    """Keep only fixed verifier phases/lengths, never raw certificate output."""
+    stdout = getattr(result, "stdout", None) or b""
+    stderr = getattr(result, "stderr", None) or b""
+    stdout = stdout.encode("utf-8") if isinstance(stdout, str) else stdout
+    stderr = stderr.encode("utf-8") if isinstance(stderr, str) else stderr
+    phases = []
+    for line in stderr[-8192:].decode("utf-8", errors="replace").splitlines():
+        try:
+            value = json.loads(line)
+            if (isinstance(value, dict) and value.get("phase") in OS_SIGNATURE_PHASES
+                    and type(value.get("elapsed_ms")) is int and value["elapsed_ms"] >= 0):
+                phases.append({"phase": value["phase"], "elapsed_ms": value["elapsed_ms"]})
+        except (ValueError, TypeError):
+            continue
+    observation.update(stdout_bytes=len(stdout), stderr_bytes=len(stderr), phases=phases[-16:])
+
+
+def _console_signature(executable, directory, timeout_seconds, *, observation=None):
     """Ask Windows to verify embedded/catalog trust while holding a read lock."""
     powershell = directory / "WindowsPowerShell" / "v1.0" / "powershell.exe"
     if not powershell.is_file():
@@ -105,9 +129,24 @@ def _console_signature(executable, directory, timeout_seconds):
     # Resolve the built-in security module from the authoritative system host,
     # without loading user profiles or user-supplied PowerShell modules.
     environment["PSModulePath"] = str(powershell.parent / "Modules")
-    result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True,
-                            encoding="utf-8-sig", errors="strict", env=environment,
-                            timeout=max(.1, min(30.0, timeout_seconds)), check=False)
+    observation = {} if observation is None else observation
+    limit = max(.1, min(float(OS_SIGNATURE_TIMEOUT_SECONDS), timeout_seconds))
+    observation.update(timeout_seconds=limit, timed_out=False)
+    began = time.monotonic()
+    try:
+        result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True,
+                                encoding="utf-8-sig", errors="strict", env=environment,
+                                timeout=limit, check=False)
+    except subprocess.TimeoutExpired as exc:
+        _signature_phase_diagnostics(exc, observation)
+        observation["timed_out"] = True
+        last_phase = observation["phases"][-1]["phase"] if observation["phases"] else "no script phase received"
+        raise RuntimeError("Windows OS-file signature verification exceeded its " + str(limit) +
+                           " second bound; last verifier phase: " + last_phase + ".") from exc
+    finally:
+        observation["elapsed_seconds"] = round(time.monotonic() - began, 3)
+    _signature_phase_diagnostics(result, observation)
+    observation["exit_code"] = result.returncode
     if result.returncode:
         # This command reads only the known OS binary and emits no credentials
         # or audit data. Preserve bounded interpreter diagnostics for real CI.
@@ -148,7 +187,9 @@ def verify_console_host(process, host, measurement, *, timeout_seconds=30, obser
             or measurement.get("emulated") is not False or measurement.get("process_arch") != host.get("native_arch")
             or measurement.get("native_arch") != host.get("native_arch")):
         raise RuntimeError("The Windows console helper is not measured native to the actual host.")
-    signature = _console_signature(expected, directory, timeout_seconds)
+    verifier_observation = {}
+    observation["signature_verification"] = verifier_observation
+    signature = _console_signature(expected, directory, timeout_seconds, observation=verifier_observation)
     observation.update({key: signature.get(key) for key in
                         ("status", "status_message", "signature_type", "is_os_binary", "file_sha256", "file_version")})
     if (signature.get("status") != "Valid" or signature.get("is_os_binary") is not True
@@ -304,3 +345,44 @@ class ObservedProcess:
 
     def __exit__(self, *_):
         self.close()
+
+
+def observe_descendant_processes(parent):
+    """Retain children only when each lifetime is bound to the snapshot tree.
+
+    A PID can recycle after Toolhelp enumerates it and before OpenProcess. Read
+    native FILETIME *before* taking the snapshot and reject any opened process
+    created at/after that mark. Validate every child against its retained direct
+    parent's creation time as well, so an older orphan with a recycled parent
+    PID cannot be mistaken for part of the current owned tree. No child is
+    admitted for cleanup until the whole lifetime/parent graph passes.
+    """
+    if not parent.alive():
+        raise RuntimeError("The owned parent exited before its child snapshot.")
+    stamp = FileTime()
+    parent.kernel.GetSystemTimePreciseAsFileTime(ctypes.byref(stamp))
+    bound = (int(stamp.high) << 32) | int(stamp.low)
+    if not bound or not parent.created or parent.created >= bound:
+        raise RuntimeError("The native process-snapshot time bound is invalid.")
+    rows = descendant_processes(parent.pid)
+    observations, success = [], False
+    try:
+        for row in rows:
+            process = ObservedProcess(row["pid"], allow_cleanup_termination=True)
+            observations.append({**row, "process": process, "snapshot_before_filetime": bound})
+            if process.created >= bound:
+                raise RuntimeError("A child process was not present before the snapshot; PID reuse cannot prove ownership.")
+        handles = {parent.pid: parent, **{row["pid"]: row["process"] for row in observations}}
+        for row in observations:
+            direct_parent = handles.get(row["parent_pid"])
+            if direct_parent is None or row["process"].created < direct_parent.created:
+                raise RuntimeError("The retained child predates its current parent; a recycled parent PID cannot prove ownership.")
+            row["parent_created_filetime"] = direct_parent.created
+        if not all(process.alive() for process in handles.values()):
+            raise RuntimeError("An observed parent or child exited during lifetime verification.")
+        success = True
+        return observations
+    finally:
+        if not success:
+            for row in observations:
+                row["process"].close()
