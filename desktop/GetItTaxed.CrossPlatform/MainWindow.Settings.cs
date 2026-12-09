@@ -467,7 +467,7 @@ public sealed partial class MainWindow
         hardwareRecommendation = await RequestAsync("runtime.recommendations");
         var devices = await RequestAsync("hardware.discover");
         hardwareSummary.Text = $"Recommended workers: {hardwareRecommendation.NumberText("recommended_workers", "unknown")} · native architecture: {devices["platform"].Text("native_arch", "unknown")} · process: {devices["platform"].Text("process_arch", "unknown")}\n" +
-            devices.Text("note", "Available memory and processor limits are measured for this process. GPU detection does not prove inference support.");
+            devices["platform_support"].Text("summary", "Operating system prerequisites have not been measured.") + "\n" + devices.Text("note", "Available memory and processor limits are measured for this process. GPU detection does not prove inference support.");
         hardwareDetails.Text = new JsonObject { ["workers"] = hardwareRecommendation.DeepClone(), ["hardware"] = devices.DeepClone() }.ToJsonString(JsonFields.Indented);
     }
 }

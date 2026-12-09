@@ -5,9 +5,28 @@ env:
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
   AVALONIA_TELEMETRY_OPTOUT: '1'
 concurrency:
-  group: build-${{ github.ref }}
+  group: build-${{ github.ref }}-${{ inputs.platform_scope || 'all' }}
   cancel-in-progress: true
 jobs:
+  targets:
+    name: Select native evidence targets
+    runs-on: ubuntu-latest
+    outputs:
+      posix: ${{ steps.select.outputs.posix }}
+      universal_posix_build: ${{ steps.select.outputs.universal_posix_build }}
+      universal_posix_install: ${{ steps.select.outputs.universal_posix_install }}
+      publication_allowed: ${{ steps.select.outputs.publication_allowed }}
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Keep manual priority evidence separate from complete release gates
+      id: select
+      env:
+        BUILD_EVENT: ${{ github.event_name }}
+        BUILD_PLATFORM_SCOPE: ${{ inputs.platform_scope || 'all' }}
+      run: python scripts/select_build_targets.py --event "$BUILD_EVENT" --scope "$BUILD_PLATFORM_SCOPE" --github-output "$GITHUB_OUTPUT"
   engine:
     runs-on: ubuntu-latest
     steps:
@@ -163,24 +182,12 @@ jobs:
           execution: WOW64 on x64
   posix:
     name: Native desktop (${{ matrix.platform }})
+    needs: targets
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 75
     strategy:
       fail-fast: false
-      matrix:
-        include:
-        - platform: linux-x64
-          runner: ubuntu-24.04
-          architecture: x64
-        - platform: linux-arm64
-          runner: ubuntu-24.04-arm
-          architecture: arm64
-        - platform: osx-x64
-          runner: macos-15-intel
-          architecture: x64
-        - platform: osx-arm64
-          runner: macos-15
-          architecture: arm64
+      matrix: ${{ fromJSON(needs.targets.outputs.posix) }}
     steps:
     - uses: actions/checkout@v4
     - uses: actions/setup-python@v5
@@ -272,12 +279,13 @@ jobs:
         if-no-files-found: warn
   release:
     needs:
+    - targets
     - engine
     - windows
     - posix
     - universal-install
     - universal-posix-install
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.targets.outputs.publication_allowed == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -471,19 +479,13 @@ jobs:
     name: Assemble universal ${{ matrix.label }} installers
     if: ${{ !cancelled() }}
     needs:
+    - targets
     - posix
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      matrix:
-        include:
-        - os: linux
-          label: Linux
-          runner: ubuntu-24.04
-        - os: osx
-          label: macOS
-          runner: macos-15
+      matrix: ${{ fromJSON(needs.targets.outputs.universal_posix_build) }}
     steps:
     - uses: actions/checkout@v4
     - uses: actions/setup-python@v5
@@ -524,51 +526,18 @@ jobs:
         retention-days: 30
   universal-posix-install:
     name: Universal installer (${{ matrix.case }})
-    if: ${{ !cancelled() && needs['universal-posix-build'].result == 'success' }}
+    # Each case must download its own exact assembly and pass its native gate.
+    # A missing macOS assembly must not skip valid Linux installation evidence.
+    # Missing artifacts still fail their case and block a complete release.
+    if: ${{ !cancelled() && needs.targets.result == 'success' }}
     needs:
+    - targets
     - universal-posix-build
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
     strategy:
       fail-fast: false
-      matrix:
-        include:
-        - case: linux-x64-deb
-          os: linux
-          platform: linux-x64
-          label: Linux
-          form: deb
-          runner: ubuntu-24.04
-        - case: linux-arm64-deb
-          os: linux
-          platform: linux-arm64
-          label: Linux
-          form: deb
-          runner: ubuntu-24.04-arm
-        - case: linux-x64-tar
-          os: linux
-          platform: linux-x64
-          label: Linux
-          form: tar.gz
-          runner: ubuntu-24.04
-        - case: linux-arm64-tar
-          os: linux
-          platform: linux-arm64
-          label: Linux
-          form: tar.gz
-          runner: ubuntu-24.04-arm
-        - case: osx-x64-pkg
-          os: osx
-          platform: osx-x64
-          label: macOS
-          form: pkg
-          runner: macos-15-intel
-        - case: osx-arm64-pkg
-          os: osx
-          platform: osx-arm64
-          label: macOS
-          form: pkg
-          runner: macos-15
+      matrix: ${{ fromJSON(needs.targets.outputs.universal_posix_install) }}
     steps:
     - uses: actions/checkout@v4
     - uses: actions/setup-python@v5
@@ -613,4 +582,13 @@ jobs:
     - publisher/**
     - updates/**
   pull_request: null
-  workflow_dispatch: null
+  workflow_dispatch:
+    inputs:
+      platform_scope:
+        description: Native evidence targets (manual runs do not publish)
+        type: choice
+        required: true
+        default: all
+        options:
+        - all
+        - windows-linux

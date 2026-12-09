@@ -24,7 +24,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -125,15 +125,8 @@ def native_fixture(root, daemon):
         process.stdin.close()
         backend = LinuxSecretService("native-storage-gate")
         try:
-            deadline = time.monotonic() + 15
-            while time.monotonic() < deadline:
-                if process.poll() is not None:
-                    raise RuntimeError("The isolated keyring daemon exited before readiness.")
-                if backend.status()["available"]:
-                    break
-                time.sleep(0.1)
-            else:
-                raise RuntimeError("The isolated keyring did not become ready.")
+            phase("Linux: wait for the owned keyring service without D-Bus activation")
+            wait_for_owned_secret_service(process, backend)
             def lock():
                 with backend._collection() as collection:
                     collection.lock()
@@ -143,6 +136,7 @@ def native_fixture(root, daemon):
                     raise RuntimeError("The actual keyring remained locked after its authenticated unlock response.")
             yield lock, unlock, {"service": "GNOME Keyring", "private_dbus_session": True,
                                  "password_protected_test_collection": True,
+                                 "startup_ownership_verified": True,
                                  "unlock_method": "Owned daemon control protocol, peer PID/UID verified; generated test password only"}
         finally:
             process.terminate()
@@ -202,6 +196,35 @@ def native_fixture(root, daemon):
         phase("macOS: optional-interaction policy restored")
     else:
         raise RuntimeError("Use the native Windows DPAPI test on Windows; this isolated gate covers Linux/macOS.")
+
+
+def wait_for_owned_secret_service(process, backend, *, timeout=15):
+    """Wait without activating a second GNOME daemon against the same keyring.
+
+    SecretStorage's availability check includes services *available to start*.
+    Calling backend.status() before our process registers can therefore launch
+    a competing daemon, corrupting this isolated fixture's initial keyring.
+    The bus daemon's ownership calls never activate the queried service.
+    """
+    import secretstorage
+    from jeepney.bus_messages import message_bus
+    from jeepney.io.blocking import Proxy
+
+    deadline = time.monotonic() + timeout
+    with closing(secretstorage.dbus_init()) as connection:
+        bus = Proxy(message_bus, connection, timeout=min(timeout, 1))
+        while time.monotonic() < deadline:
+            if process.poll() is not None:
+                raise RuntimeError("The isolated keyring daemon exited before readiness.")
+            if bus.NameHasOwner("org.freedesktop.secrets")[0]:
+                owner = bus.GetNameOwner("org.freedesktop.secrets")[0]
+                if (bus.GetConnectionUnixProcessID(owner)[0] != process.pid or
+                        bus.GetConnectionUnixUser(owner)[0] != os.geteuid()):
+                    raise RuntimeError("The Secret Service bus owner is not this gate's owned daemon.")
+                if backend.status()["available"]:
+                    return
+            time.sleep(.025)
+    raise RuntimeError("The isolated keyring did not become ready.")
 
 
 def perform(root, daemon):

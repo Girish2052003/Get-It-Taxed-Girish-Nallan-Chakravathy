@@ -59,6 +59,41 @@ schema. Automatic selection applies to a new run's committed execution settings.
 Manual worker counts remain user choices; resume and active model switching do
 not silently replace the existing run's resource budget.
 
+### Platform prerequisite observations (0.4.0 development)
+
+`hardware.discover.platform_support` adds a readable summary to both desktop
+interfaces and preserves the detailed observations in their hardware panels.
+It observes the native processor separately from the running process, reports
+whether a native application payload is implemented, and always leaves
+`execution_verified` false. It does not change settings, select a foreign
+payload, install dependencies, or make network requests.
+
+On Linux, this field reads distribution identity as bounded data, observes
+glibc's reported version or an actually mapped musl loader, and tests loading
+the documented X11 libraries (`libX11.so.6`, `libICE.so.6`, `libSM.so.6`, and
+`libfontconfig.so.1`) in a separate process with a five-second timeout and an
+8 KiB output limit. A missing library is reported explicitly; a failed,
+incomplete, or timed-out probe remains unknown. Distribution names are
+informational and never stand in for an ABI check. A musl environment cannot
+claim compatibility with the current glibc packages.
+
+The probe reports display configuration as an observation, without attempting
+to connect to it. An unset `DISPLAY` does not mark a processor or operating
+system unsupported. Even when all four libraries load, the response explicitly
+leaves the package's complete minimum-version requirements and actual launch
+unverified. Neither GPU discovery nor these prerequisites establish successful
+inference or financial acceptance.
+
+ARM32, big-endian ARM, and RISC-V executable identities are now distinguishable
+from an unknown processor. They do not gain native packages by being detected.
+ELF identity checks bind the instruction set, class, and byte order; big-endian
+images cannot pass as supported little-endian Linux packages. The experimental
+RV64ILP32 ABI is explicitly unsupported rather than being misidentified as RV32.
+The implemented application target set remains Windows x86/x64/ARM64, Linux
+x64/ARM64, and macOS x64/ARM64. In particular, native Linux x86, ARM32, RISC-V,
+and native ChromeOS acceptance remain separate work requiring actual packages
+and execution evidence.
+
 ## Model resource recommendations
 
 `models.local.recommendations` reads the configured server's actual `/api/tags`
@@ -181,5 +216,8 @@ real-model quality evidence.
 - [Linux AMDGPU memory metadata](https://www.kernel.org/doc/html/latest/gpu/amdgpu/driver-misc.html)
 - [NVIDIA read-only management queries](https://docs.nvidia.com/deploy/nvidia-smi/index.html)
 - [Linux process filesystem](https://docs.kernel.org/filesystems/proc.html)
+- [Avalonia supported platforms and Linux desktop libraries](https://docs.avaloniaui.net/docs/supported-platforms)
+- [.NET 10 supported operating systems and architectures](https://github.com/dotnet/core/blob/main/release-notes/10.0/supported-os.md)
+- [RISC-V ELF ABI, including RV64ILP32](https://github.com/riscv-non-isa/riscv-elf-psabi-doc/blob/master/riscv-elf.adoc)
 - [Apple process architecture structure/flavor](https://github.com/apple/darwin-xnu/blob/main/bsd/sys/proc_info.h)
 - [Apple libproc implementation](https://github.com/apple-oss-distributions/xnu/blob/main/libsyscall/wrappers/libproc/libproc.c)

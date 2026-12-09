@@ -334,6 +334,7 @@ def discover_hardware(storage_path=None):
     """Read hardware and its observation limits without changing any setting."""
     from .architecture import architecture_info
     from .hardware_devices import discover_devices
+    from .platform_support import discover_platform_support
     observed = _measure_resources()
     observed["cpu"].update(_cpu_identity())
     path = Path(storage_path).expanduser().resolve() if storage_path is not None else Path.cwd()
@@ -352,7 +353,11 @@ def discover_hardware(storage_path=None):
                      "inference_verified": False, "source": "Operating-system CPU observations"}]
     for device in gpu["devices"]:
         acceleration.extend({**entry, "device_id": device["id"]} for entry in device.get("acceleration", []))
-    return {"version": 1, "measured_at": datetime.now(timezone.utc).isoformat(), "platform": architecture_info(),
+    platform_identity = architecture_info()
+    support = discover_platform_support(platform_identity)
+    observed["warnings"].extend(support["warnings"])
+    return {"version": 1, "measured_at": datetime.now(timezone.utc).isoformat(), "platform": platform_identity,
+            "platform_support": support,
             **observed, "storage": storage, "gpu": gpu, "acceleration": acceleration,
             "note": "Hardware observations and driver/API availability are not a benchmark or proof of model compatibility."}
 

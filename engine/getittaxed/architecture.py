@@ -22,7 +22,15 @@ PLATFORM_MARKER = "engine/getittaxed/release-platform.txt"
 NATIVE_PAYLOAD_FILES = ("GetItTaxed.Desktop.exe", "engine/python.exe", "engine/python312.dll")
 _PE_ARCHITECTURES = {0x014c: "x86", 0x8664: "x64", 0xaa64: "arm64"}
 _MACH_ARCHITECTURES = {0x01000007: "x64", 0x0100000c: "arm64"}
-_ELF_ARCHITECTURES = {3: "x86", 62: "x64", 183: "arm64"}
+# Identification and deliverable support are deliberately separate. These keys
+# bind machine, ELF class and byte order; a big-endian ARM image is not the
+# little-endian linux-arm64 payload, and recognizing RISC-V does not enable one.
+_ELF_ARCHITECTURES = {
+    (3, 1, 1): "x86", (62, 2, 1): "x64",
+    (40, 1, 1): "arm32", (40, 1, 2): "arm32be",
+    (183, 2, 1): "arm64", (183, 2, 2): "arm64be",
+    (243, 1, 1): "riscv32", (243, 2, 1): "riscv64",
+}
 _PLATFORM_FORMATS = {"win": "PE", "linux": "ELF", "osx": "Mach-O"}
 POSIX_NATIVE_PAYLOAD_FILES = ("GetItTaxed.Desktop", "engine/runtime/bin/python3.12")
 
@@ -57,11 +65,17 @@ def binary_identity(source):
         if header[:4] == b"\x7fELF":
             if len(header) < 52 or header[4] not in (1, 2) or header[5] not in (1, 2) or header[6] != 1:
                 raise ArchitectureError("A native ELF component has an invalid executable header.")
+            if header[4] == 2 and len(header) < 64:
+                raise ArchitectureError("A native ELF component has a truncated executable header.")
             endian = "<" if header[5] == 1 else ">"
             kind, machine, version = struct.unpack_from(endian + "HHI", header, 16)
-            arch = _ELF_ARCHITECTURES.get(machine)
-            if arch is None or kind not in (2, 3) or version != 1 or header[4] != (1 if arch == "x86" else 2):
+            arch = _ELF_ARCHITECTURES.get((machine, header[4], header[5]))
+            if arch is None or kind not in (2, 3) or version != 1:
                 raise ArchitectureError("A native ELF component has an unsupported architecture or image type.")
+            # ELFCLASS32 alone cannot distinguish RV32 from the experimental
+            # RV64ILP32 ABI. Do not misidentify that ABI as a 32-bit ISA.
+            if machine == 243 and struct.unpack_from(endian + "I", header, 36 if header[4] == 1 else 48)[0] & 0x20:
+                raise ArchitectureError("The RV64ILP32 ELF ABI is not supported by this identity checker.")
             size = struct.unpack_from(endian + "H", header, 40 if header[4] == 1 else 52)[0]
             if size != (52 if header[4] == 1 else 64) or len(header) < size:
                 raise ArchitectureError("A native ELF component has a truncated executable header.")
@@ -392,7 +406,11 @@ def architecture_info():
     else:
         measured = platform.machine().lower()
         native = process = {"amd64": "x64", "x86_64": "x64", "aarch64": "arm64", "arm64": "arm64",
-                            "i386": "x86", "i686": "x86", "x86": "x86"}.get(measured, "unknown")
+                            "i386": "x86", "i486": "x86", "i586": "x86", "i686": "x86", "x86": "x86",
+                            "armv6l": "arm32", "armv7l": "arm32", "armv7hl": "arm32", "armv8l": "arm32",
+                            "armv6b": "arm32be", "armv7b": "arm32be", "armeb": "arm32be",
+                            "aarch64_be": "arm64be", "arm64_be": "arm64be",
+                            "riscv32": "riscv32", "riscv64": "riscv64"}.get(measured, "unknown")
         source = "kernel machine and executable header"
         try:
             candidates = binary_architectures(sys.executable)
