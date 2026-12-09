@@ -146,10 +146,21 @@ class SchedulerTests(unittest.TestCase):
     def test_cancel_resume_and_deadline(self):
         p = plan(task("slow", 1, sleep=0.5))
         stop = threading.Event()
-        timer = threading.Timer(0.25, stop.set)
-        timer.start()
-        self.addCleanup(timer.cancel)
-        cancelled = self.run_plan(p, cancel=stop)
+        claim_deadline = time.monotonic() + 30
+
+        def cancel_after_claim():
+            self.assertLess(time.monotonic(), claim_deadline,
+                            "The scheduler did not persist its first attempt within 30 seconds")
+            # Preparation and process startup vary across native CI runners.
+            # Cancel only after the claim is committed, using the public ledger.
+            if any(event["kind"] == "attempt.started" and event["task_id"] == "slow"
+                   and event["data"]["attempt"] == 1
+                   for event in self.ledger.events("audit", "")):
+                stop.set()
+            return stop.is_set()
+
+        cancelled = self.run_plan(p, cancel=cancel_after_claim)
+        self.assertTrue(stop.is_set())
         self.assertEqual(cancelled["status"], "cancelled")
         self.assertEqual(cancelled["attempts"], {"slow": 1})
         resumed = self.run_plan(p, ledger=Ledger(self.path))
