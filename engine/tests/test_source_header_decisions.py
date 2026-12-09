@@ -373,7 +373,7 @@ class SourceHeaderDecisions(unittest.TestCase):
                 before_states, before_events = ledger.states(run_id, ""), ledger.events(run_id)
                 before_budget = budget.snapshot()
                 app._run(run_id, threading.Event())
-                self.assertEqual("waiting", app.record(run_id)["status"])
+                self.assertEqual("waiting", app.record(run_id)["status"], app.record(run_id)["issues"])
                 committed = {"source-inventory.json": (directory / "source-inventory.json").read_bytes()}
                 source_capture = copy.deepcopy(app.record(run_id)["source_capture"])
                 with self.assertRaises(SourcePopulationIncompatible):

@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import getittaxed.service as service
+from getittaxed import workers
 from getittaxed.contracts import canonical
 from getittaxed.requirements import make_manifest
 from getittaxed.service import Application
@@ -18,6 +19,21 @@ import test_retained_receipt_readmission as retained
 
 def digest(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def observed_concurrent_verify(task, result, context):
+    directory = Path(context["run_dir"]) / "concurrent-current-checks"
+    directory.mkdir(exist_ok=True)
+    # Separate worker processes must not append to one shared text file: an
+    # append can lose another process's observation on Windows. Exclusive
+    # temporary-file creation records every invocation without shared offsets.
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=directory,
+                                     suffix=".json", delete=False) as handle:
+        json.dump({"task": task["id"], "attempt": context["attempt_number"],
+                   "upstream": sorted(context["upstream"]),
+                   "available": sorted(context["available_upstream"]),
+                   "tool_budget": context["max_tool_calls"]}, handle)
+    return workers.verify_task(task, result, context)
 
 
 class CompletedRunReadmissionTests(unittest.TestCase):
@@ -134,7 +150,7 @@ class CompletedRunReadmissionTests(unittest.TestCase):
             inventory.write_bytes(inventory_bytes)
 
         with patch.object(service, "run_tasks", side_effect=lambda *args, **kwargs: ordered_tasks(*args, reverse=True, **kwargs)):
-            current = self.resume(app, run)
+            current = self.resume(app, run, verifier=observed_concurrent_verify)
         self.assertEqual("verified", current["status"], current["issues"])
         self.assertEqual(completed["reports"], current["reports"])
         self.assertEqual([], current.get("historical_reports", []))
@@ -142,7 +158,8 @@ class CompletedRunReadmissionTests(unittest.TestCase):
         self.assertEqual(publications, {branch: app.ledger.publication_state(run, branch + ":workbook") for branch in branches})
         self.assertEqual(history, retained.RetainedReceiptReadmissionTests().history(app.ledger))
         self.assertEqual(original, {path: Path(path).read_bytes() for path in original})
-        checked = [json.loads(line) for line in (app._run_path(run) / "current-checks.jsonl").read_text().splitlines()]
+        checked = [json.loads(path.read_text(encoding="utf-8"))
+                   for path in (app._run_path(run) / "concurrent-current-checks").glob("*.json")]
         self.assertEqual(10, len(checked))
         self.assertTrue(all(row["attempt"] == 1 and row["tool_budget"] == 0 for row in checked))
 

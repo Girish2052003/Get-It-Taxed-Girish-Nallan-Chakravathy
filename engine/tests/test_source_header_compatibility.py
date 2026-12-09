@@ -21,7 +21,9 @@ class SourceHeaderCompatibilityTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name)
+        # Match the real indexer's canonical root, including Windows 8.3
+        # temporary-directory aliases, in these hand-built historical shards.
+        self.root = Path(temporary.name).resolve()
         self.incoming = self.root / "incoming"
         self.incoming.mkdir()
         self.cache = self.root / "cache"

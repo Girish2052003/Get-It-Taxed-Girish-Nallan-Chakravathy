@@ -70,10 +70,30 @@ def _withheld_notice_process(record, result):
     bounded child, including notices for an invocation that cannot start.
     """
     try:
-        output = Path(record["output_dir"])
-        if not output.is_absolute():
+        selection = Path(record["output_dir"])
+        if not selection.is_absolute():
             raise PlanError("The retained output folder is not an absolute path.")
+        output = selection.resolve(strict=True)
+        if output != selection:
+            # Recent historical runs could retain an initial spelling alias,
+            # while their published report paths recorded the real directory.
+            # Only that recorded parent can authorize an alias here; do not
+            # open report files or adopt a newly redirected destination.
+            reports = record["historical_reports"]
+            if not reports or any(not Path(item["path"]).is_absolute()
+                                  or Path(item["path"]).parent != output for item in reports):
+                raise PlanError("The retained output alias differs from the recorded report directory.")
+
+        def selection_identity():
+            observed = selection.lstat()
+            reparse = getattr(observed, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+            if not stat.S_ISDIR(observed.st_mode) or reparse or selection.resolve(strict=True) != output:
+                raise PlanError("The retained output folder was redirected.")
+            return observed.st_dev, observed.st_ino
+
         identity = _output_identity(output)
+        if selection_identity() != identity:
+            raise PlanError("The retained output folder changed during its identity check.")
         paths = [record.get(key) for key in ("source_path", "template_path", "snapshot_path", "snapshot_source_path", "run_dir")]
         paths.append(record.get("source_capture", {}).get("path"))
         for value in filter(None, paths):
@@ -84,7 +104,7 @@ def _withheld_notice_process(record, result):
                 raise PlanError("The retained output folder overlaps protected audit inputs.")
 
         def recheck():
-            if _output_identity(output) != identity:
+            if selection_identity() != identity or _output_identity(output) != identity:
                 raise PlanError("The output folder changed while its history notice was being written.")
 
         status = "rechecking" if record["status"] == "queued" else record["status"]
@@ -1274,6 +1294,11 @@ class Application:
                 raise PlanError("The audit output destination was redirected before creation.")
             output.mkdir(parents=True, exist_ok=True)
             output_identity = _output_identity(output)
+            if record["output_dir"] != str(output):
+                # Retain the directory actually admitted for publication. An
+                # initial path alias (including Windows short names) is not a
+                # later redirect when its historical notice is refreshed.
+                record = self._update(run_id, output_dir=str(output))
 
             def recheck_output():
                 if _output_identity(output) != output_identity:

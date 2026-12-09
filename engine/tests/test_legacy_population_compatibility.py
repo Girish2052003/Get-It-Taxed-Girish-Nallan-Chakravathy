@@ -31,7 +31,9 @@ class LegacyPopulationCompatibility(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name)
+        # Handwritten published paths use the canonical directory that the
+        # supervised application captures, including on Windows short paths.
+        self.root = Path(temporary.name).resolve()
         self.number = 0
         book = Workbook()
         book.active.title = "Audit"
