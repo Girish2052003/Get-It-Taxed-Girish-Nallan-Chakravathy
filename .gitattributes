@@ -1,3 +1,5 @@
 # Published signature inputs and provenance retain their recorded bytes on every
 # checkout platform. This controls line-ending conversion, not user editability.
 publisher/** -text
+# The retained planning contract authenticates these historical source bytes.
+engine/tests/fixtures/historical_planning_selection.py -text
