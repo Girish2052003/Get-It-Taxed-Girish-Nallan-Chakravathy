@@ -25,6 +25,15 @@ of main's 0.4.1 identity changed exactly five version fields; the remaining
 The final candidate still requires its own Windows/Linux, installer and saved
 financial-output CI; earlier native results do not certify these later changes.
 
+The first candidate, `fe0f3fa805b2b60bd47bd26770723dbdac17d6f8`, passed
+the full hosted Python suite (1,190 cases, 13 skips) and the 10,000-workbook
+financial gate. Its desktop probes failed compilation with CS4007 because an
+awaited file read occurred inside a byte-span comparison. The four affected
+statements in the two desktop probe files now await into a byte-array local
+before the unchanged equality check. This later probe-only correction needs
+fresh native execution; the failed run is not an installed-desktop pass.
+[Compile follow-up](validation/native-probe-async-followup-0.4.1.json)
+
 [Exact local suite and version transition](validation/engine-suite-financial-integrity-0.4.1.json)
 · [Follow-up review](validation/financial-integrity-review-0.4.1.json)
 · [Header decisions](specs/source-header-decisions.md)

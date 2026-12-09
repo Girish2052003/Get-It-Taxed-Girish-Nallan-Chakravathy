@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "kind": "native_desktop_probe_async_compile_followup",
+  "failed_source_commit": "fe0f3fa805b2b60bd47bd26770723dbdac17d6f8",
+  "failed_workflow_run": 48360362515,
+  "observed_failure": "CS4007: ReadOnlySpan<byte> cannot be preserved across an await boundary in the new saved-workbook byte comparisons.",
+  "affected_files": [
+    "desktop/GetItTaxed.CrossPlatform/MainWindow.Integration.cs",
+    "desktop/GetItTaxed.Desktop/MainWindow.Integration.cs"
+  ],
+  "correction": "Await each file read into a byte[] local before the unchanged SequenceEqual assertion. Four comparison sites retain their original expected bytes and failure messages.",
+  "scope": "Desktop integration probes only; no Python engine, task, verifier, financial selection or expected-value changes.",
+  "corrected_file_sha256": {
+    "desktop/GetItTaxed.CrossPlatform/MainWindow.Integration.cs": "e25f3ac723b25dfb2796bb92a27855fa6a6c6106a256bbbee2c6359edeec7ef2",
+    "desktop/GetItTaxed.Desktop/MainWindow.Integration.cs": "c79b12a60b6c1a9d8ce99d23de9bf20af08287c1fa18ef4cf5b48d53a68f2c9e"
+  },
+  "earlier_run_results": {
+    "standalone_python_cases": 1190,
+    "standalone_python_skips": 13,
+    "standalone_python_failures": 0,
+    "standalone_python_seconds": 205.725,
+    "linux_arm64_python_cases": 1190,
+    "linux_arm64_python_skips": 13,
+    "linux_arm64_python_failures": 0,
+    "linux_arm64_python_seconds": 159.273,
+    "financial_workbooks": 10000,
+    "financial_detail_records": 20000,
+    "financial_verified_tasks": 3,
+    "financial_reports": 1,
+    "financial_model_requests": 0,
+    "financial_passed": true,
+    "desktop_compile_passed": false
+  },
+  "corrected_native_outcome": "Requires a fresh workflow for the corrected source; compilation success or installed behavior is not inferred from source inspection."
+}

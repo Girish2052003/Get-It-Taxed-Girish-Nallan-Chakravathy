@@ -230,7 +230,10 @@ public partial class MainWindow
                 && ReportsList.Items.Count == 0,
                 "A rejected completed-run recheck left an earlier verified report displayed as current.");
             foreach (var report in reports)
-                BindingRequire(report.Value.SequenceEqual(await File.ReadAllBytesAsync(report.Key)), "Rechecking rewrote an original saved workbook.");
+            {
+                byte[] currentBytes = await File.ReadAllBytesAsync(report.Key);
+                BindingRequire(report.Value.SequenceEqual(currentBytes), "Rechecking rewrote an original saved workbook.");
+            }
         }
         finally { await File.WriteAllBytesAsync(inventoryPath, inventory); }
         await ChangeRunAsync("audit.resume", id);
@@ -239,7 +242,10 @@ public partial class MainWindow
         BindingRequire(activeRun.Text("status") == "verified" && activeRun["reports"].Entries().Count() == reports.Count,
             "Restoring the original synthetic input did not readmit its unchanged completed reports.");
         foreach (var report in reports)
-            BindingRequire(report.Value.SequenceEqual(await File.ReadAllBytesAsync(report.Key)), "Readmission rewrote an original saved workbook.");
+        {
+            byte[] currentBytes = await File.ReadAllBytesAsync(report.Key);
+            BindingRequire(report.Value.SequenceEqual(currentBytes), "Readmission rewrote an original saved workbook.");
+        }
     }
 
     private async Task VerifyStaleFailedProbeAsync()
