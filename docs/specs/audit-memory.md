@@ -12,12 +12,13 @@ current output cell.
 | --- | --- | --- |
 | Working | Run identity, exact template/source hashes, current execution phase and bounded progress summaries. Detailed task receipts, attempts and planning checkpoints remain in the existing run store and execution ledger. | The existing run can resume its committed state. Working entries are not retrieved as cross-run advice. |
 | Episodic | Imported historical examples or completed verified local runs, retained template/source/report bytes, summary counts, provenance, trust and lifecycle history. A company episode groups its branches from the same run. | Episodes provide the provenance for learned methods. Their report values and raw workbooks are never inserted into planning hints. |
-| Procedural | Declarative method structure extracted from verified effective tasks, including aggregate types, relation/union/join structure, grouping, dependency slots, projection and supported expression grammar. Historical template/report imports also produce candidate formula and output-change patterns. | Approved patterns can suggest a method. Every scope, source identity, target, literal, comparison, rounding rule and other variable input must be bound to the current audit. |
-| Corrective | User corrections with invalidation of the old example and its descendants; methods that succeeded after an actual bounded repair can also be retained from a verified run. | A finite correction category and, for verified repairs, a safe method skeleton. Raw correction notes, historical answers and financial numbers stay out of prompts. |
+| Procedural | Declarative method structure extracted from verified effective tasks, including aggregate types, relation/union/join structure, grouping, dependency slots, projection and supported expression grammar. Historical template/report imports also produce candidate formula and output-change patterns. Finite observation-writing features retain paragraph/list layout, sentence/paragraph length categories, typical word-length category, formality/evidence markers and value-placeholder frequency. | Approved patterns can suggest a method or observation format. Every scope, source identity, target, literal, comparison, rounding rule and other variable input must be bound to the current audit. No historical narrative is retrieved. |
+| Corrective | User corrections with invalidation of the old example and its descendants; methods that succeeded after an actual bounded repair; and automatically collected unsuccessful-attempt candidates from immutable local attempt events. | A finite correction category, a safe method skeleton where supported, and bounded approved company-specific manual interpretation with historical values/references replaced. Failed-attempt candidates remain pending until user approval, and always retain an explicit negative disposition. Raw failure reasons and original notes are not attached to prompts. |
 | Semantic | Verified logical-to-physical field mappings, source schema headings and company/branch/date column roles. Historical imports derive pending exact header matches. Users can approve their own company field mappings and company aliases. | Company-specific quoted identifiers, subject to current source binding and requirement checks. An alias never broadens which company's memory is retrieved. |
 
-These layers are implemented in `engine/getittaxed/audit_memory.py` and
-`audit_memory_patterns.py`. SQLite metadata and content-addressed artifact
+These layers are implemented in `engine/getittaxed/audit_memory.py`,
+`audit_memory_patterns.py`, `audit_memory_style.py`, `audit_memory_guidance.py` and the bounded unsuccessful
+attempt collector in `audit_experience.py`. SQLite metadata and content-addressed artifact
 snapshots reside beneath the existing application data directory in `memory/`.
 They are not part of a provider account, model context window or installation
 version directory. No memory data is uploaded merely by enabling this feature.
@@ -46,6 +47,23 @@ local task receipts, every published report's SHA-256 and its publication receip
 Unresolved, partial, missing or tampered receipts cannot become trusted learning.
 Bundled demonstrations and model-acceptance samples do not become client learning.
 
+Failed/partial/cancelled runs can contribute **pending failure candidates**, not
+engine-verified successful methods. `learn_failures` uses the failure collector's
+checked input commitments and immutable local attempt events. Its candidates
+identify the observed failure category and attempt phase; an original method
+shape is attached only when that exact failed operation is defensibly retained.
+Unsuccessful repair attempts whose effective operation was not retained do not
+receive an invented method shape. A timeout or unavailable provider does not
+prove that a financial algorithm was wrong. After explicit user approval, the
+retrieved pattern still says `previous_attempt_failed`, requiring investigation
+and current verification rather than recommending execution of a failed method.
+
+The optional collector has explicit candidate/time budgets and reports examined,
+observed and skipped counts and truncation. It cannot change a financial run's
+verification status. Failure candidates retain private task/attempt context for
+inspection and input/ledger provenance; their source data remain in the original
+retained audit run. They do not label old numerical results as accepted answers.
+
 User approval of an episodic example approves its company-specific candidate
 descendants. Imported global methods require a separate explicit approval.
 Invalidation cascades to derived methods, including global derivatives. An
@@ -72,8 +90,34 @@ initial attempt plus at most three repairs contract.
 
 Retrieval returns at most eight hints and at most 8,192 UTF-8 bytes for the complete
 guidance object. Episodic payloads, working checkpoints, report values, artifact
-paths and raw correction notes are never returned by retrieval. Procedural
-patterns are revalidated on retrieval and on import.
+paths and the original private note field are not attached. Procedural patterns
+and sanitized corrective guidance are revalidated on retrieval and on import.
+
+A manual correction retains its method meaning. For example, “exclude freight
+from purchase value” and “include freight when current instructions request
+landed cost” remain distinct company-specific interpretations. The desktop's
+**Approve correction** action authorizes a bounded, quoted guidance copy. Old
+numerical/date literals, English number-word quantities, local paths, filenames,
+URLs, record identifiers and labelled credentials are replaced with explicit
+current-input placeholders or a credential redaction marker. This copy is limited
+to 1,400 UTF-8 bytes; an overlong explanation must be shortened rather than
+silently truncated into a different rule. The original note stays in local
+history for inspection.
+
+Corrective guidance is explicitly marked `historical_hint_only` with
+`current_template_and_source_evidence_required`. It is never inserted into the
+requirement evidence index, never becomes a valid current requirement citation,
+and cannot provide a financial constant. It is returned only after user approval,
+only for that exact company, and is removed entirely on global promotion. Memory
+package validation rejects company prose attached to a global method. Users can
+inspect the actual sanitized guidance in the entry details; the UI states that
+future planning requests through their selected model may contain this copy.
+
+Relevance is ranked separately from trust. The same template structure ranks
+highest, current physical-source-label overlap ranks next, and compatible general
+method structures rank lower. Adding a worksheet, renaming an annexure or changing
+columns does not discard all learning. A general match is explicitly labelled as
+such; it does not establish semantic applicability to the new requirement.
 
 Company-specific entries match the explicitly established company identity after
 Unicode normalization, case folding and whitespace normalization. There is no
@@ -90,7 +134,7 @@ not restrict which labels or values the current audit engine can read. A field
 whose label contains a number continues to require fresh current interpretation.
 
 Promoting a method globally strips all literal labels, aliases, company and branch
-identifiers, private notes and artifact references. Only the safe method structure
+identifiers, private notes, private failed-attempt context and artifact references. Only the safe method structure
 and provenance digests remain. Global lifecycle displays also omit private
 invalidation/correction details. A global method has no financial answer to reuse.
 
@@ -120,11 +164,28 @@ formula shapes; it does not infer a report's correctness from its appearance.
 The original files remain untouched. Symbolic links, junctions/reparse points,
 path traversal and nonregular inputs are rejected. A file that changes while
 being snapshotted fails the import instead of becoming a committed example.
+Failed imports remove only newly created, unreferenced artifacts. Pending artifact
+references and file publication share a SQLite write transaction, so cleanup
+cannot remove a snapshot still being used by another import. Cleanup is deferred
+until that concurrent job commits a permanent reference or releases its pending
+reference. Existing referenced memory is retained.
+
+Observation format learning uses verified observation tasks or narrative cells
+whose text actually changed from the historical template. Unchanged instructions,
+short headings and numerical cells are not narrative examples. Extraction returns
+only finite categories; source prose, company names, amounts, thresholds and
+literal record references never appear in style hints. Formality/evidence features
+are observable language markers, not certification of a professional writing
+standard or the correctness of a cited source. Historical style candidates still
+require user approval. Current template wording and reporting requirements take
+precedence over remembered presentation preferences.
 
 Export and backup create the same portable `.gtmemory` ZIP format. It includes a
 versioned JSON manifest, lifecycle metadata, preference values and retained
 artifact bytes named only by SHA-256. It is a private evidence backup, so the
 desktop explicitly identifies that its contents can include client documents.
+The export destination must be outside all private application data; a backup
+cannot overwrite the live memory database, audit receipts, settings or credentials.
 
 Import validates the complete manifest shape, identifiers, company lineage,
 acyclic parent links, pattern grammar, declared sizes and artifact hashes before
@@ -167,6 +228,7 @@ Internal interfaces:
 MemoryStore(data_dir)
 store.retrieve(template, inventory, scope, limit=8, run_id=None)
 store.learn_run(run_dir, run_record=None, user_approved=False)
+store.learn_failures(run_dir, run_record=None)
 store.record_working(run_id, scope, template_sha256=None, source_sha256=None,
                      phase="", task_summary=None)
 ```
@@ -211,7 +273,12 @@ It then learns from the committed local receipts. The second run changes the
 threshold to 50 and changes the source quantities and amounts. It verifies new
 branch totals of 701.25 and 802.80, one qualifying transaction per branch, while
 checking that blind requirement discovery did not receive historical hints and
-that the saved current plan contains the new threshold. This is functional
+that the saved current plan contains the new threshold. The same test checks that
+finite verified observation-format features reach the actual observation planning
+request without historical prose, and that meaningful approved manual method
+interpretation reaches planning without its old threshold. Separate tests change worksheet names and add
+annexures/columns while retaining relevant company methods and mapping hints.
+This is functional
 integration evidence; the provider fixture is not a live-model quality claim.
 
 Memory improves reuse and accountability within this checked workflow. It does

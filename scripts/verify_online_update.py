@@ -9,7 +9,7 @@ import zipfile
 from pathlib import Path
 
 
-from verify_previous_upgrade import PUBLISHED_PORTABLES
+from published_release_history import PUBLISHED_PORTABLES, require_newer_release
 
 
 def sha256_file(path):
@@ -29,6 +29,7 @@ def main():
     parser.add_argument("evidence", type=Path)
     parser.add_argument("--from-version", choices=sorted(PUBLISHED_PORTABLES), default="0.1.0")
     args = parser.parse_args()
+    require_newer_release(args.expected_version, [args.from_version])
     old_hash = PUBLISHED_PORTABLES[args.from_version]
     if os.name != "nt":
         raise RuntimeError("The online delivery gate requires native Windows.")

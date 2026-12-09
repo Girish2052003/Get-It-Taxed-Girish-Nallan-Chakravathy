@@ -2,8 +2,15 @@ name: Verify published online update delivery
 on:
   push:
     branches: [main]
-    paths: ['updates/stable.json', 'scripts/verify_online_update.py', '.github/workflows/verify-distribution.yml']
+    # A test-code merge must not run a same-version "upgrade" against the old
+    # active feed. Publisher completion also covers its GITHUB_TOKEN feed push.
+    paths: ['updates/stable.json']
   workflow_dispatch:
+    inputs:
+      release_version:
+        description: 'Optional expected activated version (for example 0.3.0)'
+        required: false
+        type: string
   workflow_run:
     workflows: ['Publish authenticated update feed']
     types: [completed]
@@ -21,6 +28,17 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Require the intended newer feed to be activated
+        id: target
+        shell: pwsh
+        env:
+          EXPECTED_RELEASE: ${{ inputs.release_version }}
+        run: |
+          $arguments = @('scripts/published_release_history.py')
+          if ($env:EXPECTED_RELEASE) { $arguments += @('--expected-version', $env:EXPECTED_RELEASE) }
+          $version = & python @arguments
+          if ($LASTEXITCODE -ne 0) { throw 'Online delivery cannot be tested before the intended newer feed is activated.' }
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
       - name: Fetch both previous published applications
         shell: pwsh
         env:
@@ -33,8 +51,10 @@ jobs:
           }
       - name: Check and download through both previous Windows clients
         shell: pwsh
+        env:
+          VERSION: ${{ steps.target.outputs.version }}
         run: |
-          $version = (Get-Content publisher/current.json -Raw | ConvertFrom-Json).version
+          $version = $env:VERSION
           $feed = 'https://raw.githubusercontent.com/${{ github.repository }}/main/updates/stable.json'
           $results = @()
           foreach ($previous in @('0.1.0', '0.2.0')) {
@@ -48,15 +68,18 @@ jobs:
         if: always()
         with:
           name: online-update-delivery-evidence
-          path: tested/online-update-validation.json
+          path: |
+            tested/online-update-validation.json
+            tested/online-from-*.json
           if-no-files-found: warn
       - name: Attach delivery evidence to the release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          VERSION: ${{ steps.target.outputs.version }}
         run: |
-          $version = (Get-Content publisher/current.json -Raw | ConvertFrom-Json).version
+          $version = $env:VERSION
           gh release download "v$version" --pattern online-update-validation.json --dir existing
           if ($LASTEXITCODE -ne 0) {
             gh release upload "v$version" tested/online-update-validation.json

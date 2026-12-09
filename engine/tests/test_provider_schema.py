@@ -105,5 +105,27 @@ class ProviderSchemaTests(unittest.TestCase):
         with self.assertRaises(PlanError):
             grounded_refs([citation],{('Custom schedule Ω','C9'):['Count requests with New metric > 50']})
 
+    def test_inventory_array_minima_match_existing_grounding_contract(self):
+        from getittaxed.planning_schemas import INVENTORY_SCHEMA
+        requirement={'sheet':'Custom','target':'D9','metric':'table','description':'Requested detail',
+                     'refs':[{'sheet':'Custom','cell':'A1'}],
+                     'output_columns':[{'heading':'New field','role':'value','refs':[{'sheet':'Custom','cell':'A2'}]}]}
+        valid={'requirements':[requirement],'scope':{},'issues':[]}
+        for location in ('companies','refs','columns','column_refs'):
+            invalid=copy.deepcopy(valid)
+            if location=='companies': invalid['scope']['companies']=[]
+            elif location=='refs': invalid['requirements'][0]['refs']=[]
+            elif location=='columns': invalid['requirements'][0]['output_columns']=[]
+            else: invalid['requirements'][0]['output_columns'][0]['refs']=[]
+            with self.subTest(location=location):
+                with self.assertRaises(ProviderError): _validate_shape(invalid,INVENTORY_SCHEMA)
+                with self.assertRaises(ProviderError): _validate_shape(invalid,_portable_schema(INVENTORY_SCHEMA))
+        _validate_shape(valid,INVENTORY_SCHEMA)
+        # Existing scope normalization permits empty unused references when no
+        # company, branch or period is declared on this workbook page.
+        _validate_shape({'requirements':[],'scope':{'metadata':{'requirement_refs':[],'period_refs':[]}},'issues':[]},INVENTORY_SCHEMA)
+        _validate_shape([{'value':1}],{'type':'array','minItems':1,'items':{'type':'object'}})
+        with self.assertRaises(ProviderError): _validate_shape([],{'type':'array','minItems':1})
+
 
 if __name__=='__main__': unittest.main()

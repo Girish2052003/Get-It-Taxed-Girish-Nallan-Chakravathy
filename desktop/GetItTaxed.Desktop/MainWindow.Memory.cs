@@ -84,6 +84,11 @@ public partial class MainWindow
             Text = "Historical import retains the old master, every file in its SOURCE folder and selected completed reports. Imported examples remain pending. Approving one trusts its method patterns; it does not certify the old financial answers. Backup packages include private evidence—choose their destination deliberately.",
             Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap
         });
+        content.Children.Add(new TextBlock
+        {
+            Text = "Unsuccessful-attempt entries also remain pending. Approval lets their diagnostic patterns guide a future review; it does not declare a failed method correct. Observation styles retain only format and language markers, never old prose or amounts.",
+            Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 5, 0, 0)
+        });
 
         var filters = new WrapPanel { Margin = new Thickness(0, 12, 0, 6) };
         foreach (string value in new[] { "All layers", "working", "episodic", "procedural", "corrective", "semantic" })
@@ -139,13 +144,18 @@ public partial class MainWindow
 
         var correction = new StackPanel { Margin = new Thickness(0, 10, 0, 0) };
         correction.Children.Add(new TextBlock { Text = "Correct a learned example", Style = (Style)FindResource("FieldLabel") });
+        correction.Children.Add(new TextBlock
+        {
+            Text = "Explain the reusable method for this company. A bounded copy with historical values, dates and source references replaced by current-input placeholders can guide future audits through your selected model. Review the saved guidance in the entry details; current instructions and evidence always take priority.",
+            Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 5)
+        });
         foreach (string value in new[] { "source_population", "scope_mapping", "threshold", "formula", "dependency", "duplicate", "missing_evidence", "output_mapping", "other" })
             memoryCorrectionKind.Items.Add(value);
         memoryCorrectionKind.SelectedIndex = 0;
         correction.Children.Add(memoryCorrectionKind);
         correction.Children.Add(memoryCorrection);
         var correctionButtons = new WrapPanel();
-        memoryCorrectButton = AddMemoryButton(correctionButtons, "Record correction and invalidate old method", async () =>
+        memoryCorrectButton = AddMemoryButton(correctionButtons, "Approve correction and invalidate old method", async () =>
         {
             if (string.IsNullOrWhiteSpace(memoryCorrection.Text)) throw new UserInputException("Explain the correction first.");
             await RequestAsync("memory.correct", new JsonObject

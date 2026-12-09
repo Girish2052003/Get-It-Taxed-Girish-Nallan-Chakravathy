@@ -28,10 +28,15 @@ jobs:
           import json, os, sys
           from pathlib import Path
           sys.path.insert(0, 'engine')
+          sys.path.insert(0, 'scripts')
+          from getittaxed import __version__
           from getittaxed.updates import verify_signature, version_tuple
+          from published_release_history import require_newer_release
           current = json.loads(Path('publisher/current.json').read_text())
           version = current['version']
           version_tuple(version)
+          require_newer_release(version)
+          assert version == __version__, 'Publisher target must match the tested source release identity'
           metadata = Path('publisher') / ('v' + version)
           feed = json.loads((metadata / 'feed.json').read_text())
           key = Path('engine/getittaxed/release-public-key.txt').read_text().strip()
@@ -96,7 +101,9 @@ jobs:
         if: always()
         with:
           name: previous-version-upgrade-evidence
-          path: tested/previous-upgrade-validation.json
+          path: |
+            tested/previous-upgrade-validation.json
+            tested/upgrade-from-*.json
           if-no-files-found: warn
   publish:
     needs: [prepare, upgrade]

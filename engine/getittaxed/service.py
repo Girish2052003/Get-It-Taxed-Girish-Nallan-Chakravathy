@@ -420,6 +420,7 @@ class Application:
         self.store = SettingsStore(self.data_dir)
         self.emit = emit or (lambda value: None)
         self.active = {}
+        self.supervisors = set()
         self.reconfiguring = None
         self.lock = threading.RLock()
         self.state_lock = threading.RLock()
@@ -523,6 +524,7 @@ class Application:
             cancel = ctx.Event()
             thread = threading.Thread(target=self._supervise, args=(run_id, cancel), daemon=True, name="audit-supervisor")
             self.active[run_id] = (cancel, thread)
+            self.supervisors.add(thread)
             thread.start()
 
     def _supervise(self, run_id, cancel):
@@ -630,9 +632,21 @@ class Application:
             self._update(run_id, **changes)
             with self.lock:
                 self.active.pop(run_id, None)
+            # Failure observations are optional, bounded and based on the
+            # settled immutable attempt history, including watchdog-terminated
+            # invocations. They cannot award verified-method trust or change
+            # the financial status. A later successful resume may add further
+            # candidates without resurrecting invalidated ones.
+            try:
+                experience = self.memory.learn_failures(self._run_path(run_id))
+            except Exception as exc:
+                experience = {"recorded": False, "candidate_ids": [], "reason": str(exc)}
+            self._update(run_id, experience_learning=experience)
             if reason or optional_learning_stopped:
                 notify({"event": "run.completed", "run_id": run_id, "data": self.record(run_id)})
             notifications_done.set()
+            with self.lock:
+                self.supervisors.discard(threading.current_thread())
 
     def cancel(self, run_id):
         with self.lock:
@@ -1175,10 +1189,11 @@ class Application:
 
     def shutdown(self):
         with self.lock:
-            threads = list(self.active.values())
-            for cancel, _ in threads:
+            active = list(self.active.values())
+            threads = set(self.supervisors) | {thread for _, thread in active}
+            for cancel, _ in active:
                 cancel.set()
-        for _, thread in threads:
+        for thread in threads:
             thread.join(timeout=10)
         self.local_models.close()
 

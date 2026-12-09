@@ -35,6 +35,7 @@ public partial class MainWindow
         });
         autoCatalogue = new CheckBox { Content = "Automatically refresh the selected provider catalogue", IsChecked = true };
         autoCapabilities = new CheckBox { Content = "Discover confirmed capabilities when the selected model changes", IsChecked = true };
+        autoCapabilities.Checked += (_, _) => QueueModelDiscovery();
         catalogueMinutes = new TextBox { Text = "60", Width = 90, HorizontalAlignment = HorizontalAlignment.Left };
         panel.Children.Add(autoCatalogue); panel.Children.Add(autoCapabilities);
         panel.Children.Add(LocalLabel("Refresh interval in minutes")); panel.Children.Add(catalogueMinutes);
@@ -256,7 +257,12 @@ public partial class MainWindow
         if (detected.ContainsKey("structured_output")) SupportsStructuredOutput.IsChecked = detected.Flag("structured_output");
         if (detected.ContainsKey("temperature")) SupportsTemperature.IsChecked = detected.Flag("temperature");
         if (detected.ContainsKey("thinking_budget")) SupportsThinking.IsChecked = detected.Flag("thinking_budget");
-        if (detected["reasoning_efforts"] is JsonArray efforts) SupportedEfforts.Text = string.Join(", ", efforts.Select(x => x.TextValue()));
+        if (detected["reasoning_efforts"] is JsonArray efforts)
+        {
+            string selectedEffort = ChoiceId(ProfileEffort);
+            SupportedEfforts.Text = string.Join(", ", efforts.Select(x => x.TextValue()));
+            RebuildEffortChoices(selectedEffort);
+        }
         if (detected["max_output_tokens"] is JsonValue maximum && maximum.TryGetValue<long>(out long limit)
             && long.TryParse(ProfileTokens.Text, out long current) && current > limit)
             ProfileTokens.Text = limit.ToString(CultureInfo.InvariantCulture);

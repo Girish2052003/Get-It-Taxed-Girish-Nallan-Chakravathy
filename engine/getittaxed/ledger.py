@@ -35,6 +35,10 @@ class Ledger:
                     seq INTEGER PRIMARY KEY, ts REAL NOT NULL, run TEXT NOT NULL,
                     branch TEXT NOT NULL, task_id TEXT, kind TEXT NOT NULL, data TEXT NOT NULL);
                 CREATE INDEX IF NOT EXISTS audit_events_run ON audit_events(run,branch,seq);
+                CREATE TRIGGER IF NOT EXISTS immutable_audit_event
+                    BEFORE UPDATE ON audit_events BEGIN SELECT RAISE(ABORT,'audit event history is immutable'); END;
+                CREATE TRIGGER IF NOT EXISTS permanent_audit_event
+                    BEFORE DELETE ON audit_events BEGIN SELECT RAISE(ABORT,'audit event history is immutable'); END;
                 CREATE TABLE IF NOT EXISTS audit_receipts(
                     run TEXT, branch TEXT, logical TEXT, attempt INTEGER,
                     receipt TEXT NOT NULL, PRIMARY KEY(run,branch,logical,attempt));

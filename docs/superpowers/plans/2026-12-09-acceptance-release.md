@@ -32,19 +32,19 @@
 
 **Owner:** excel_compatibility. Files: `expressions.py`, `formula_functions.py`, `workbooks.py`, narrowly `execution.formula_result` and `planning.attach_formula_dependencies`, focused new tests.
 
-- [ ] Reproduce unsupported audit-relevant functions and references.
-- [ ] Implement deterministic functions and checked named/table/shared references while preserving formula text.
-- [ ] Run literal-answer regressions and existing arithmetic/publication tests.
-- [ ] State native Excel/VBA and untested advanced-feature boundaries explicitly.
+- [x] Reproduce unsupported audit-relevant functions and references.
+- [x] Implement deterministic functions and checked named/table/shared references while preserving formula text.
+- [x] Run literal-answer regressions and existing arithmetic/publication tests.
+- [x] State native Excel/VBA and untested advanced-feature boundaries explicitly.
 
 ## Task 2: Source completeness and measured scale
 
 **Owner:** source_completeness_scale. Files: `sources.py`, source-grid/scope/catalog/relation modules, source tests and `scripts/benchmark_sources.py`.
 
-- [ ] Reproduce records omitted outside declared Excel Tables.
-- [ ] Index residual regions without duplicate records; extend deterministic source format/encoding support.
-- [ ] Remove redundant identical-content cache work and run a measured physical-file inventory benchmark.
-- [ ] Independently verify inventory counts, source hashes and selected row totals; distinguish inventory scale from a full audit and from Anna's hardware.
+- [x] Reproduce records omitted outside declared Excel Tables.
+- [x] Index residual regions without duplicate records; extend deterministic source format/encoding support.
+- [x] Remove redundant identical-content cache work and run a measured physical-file inventory benchmark.
+- [x] Independently verify inventory counts, source hashes and selected row totals; distinguish inventory scale from a full audit and from Anna's hardware.
 
 ## Task 3: Managed local inference
 
@@ -52,10 +52,10 @@
 
 **Interface:** `LocalModelManager(data_dir, settings_getter, emit=None, settings_saver=None)`, `dispatch(method, params)` for `models.local.*`, and `close()`.
 
-- [ ] Reproduce absent UI provisioning and validate required official runtime APIs.
-- [ ] Implement verified runtime installation/import, model import/pull/list/delete, owned process lifecycle and saved local profiles.
-- [ ] Exercise real local transport/process boundaries, cancellation and offline restrictions.
-- [ ] Integrate asynchronous status and desktop controls without blocking the host.
+- [x] Reproduce absent UI provisioning and validate required official runtime APIs.
+- [x] Implement verified runtime installation/import, model import/pull/list/delete, owned process lifecycle and saved local profiles.
+- [x] Exercise real local transport/process boundaries, cancellation and offline restrictions.
+- [x] Integrate asynchronous status and desktop controls without blocking the host.
 
 ## Task 4: Independent completeness and real-workbook acceptance
 
@@ -63,17 +63,17 @@
 
 **Interfaces:** blind inventory uses the verifier profile without the first proposal; `compare_workbooks(actual_path, expected_path, scope, ...)` reads both OOXML files separately and emits a persistent acceptance receipt.
 
-- [ ] Write omission tests where an initial planner misses explicit sum/count/table requests.
-- [ ] Combine grounded blind inventories without discarding differences; preserve checkpoint and repair limits.
-- [ ] Write whole-workbook comparison tests for missing/extra cells, wrong values, formula/cache differences, structure and scope mismatch.
-- [ ] Implement usable local baseline comparison and prevent a passed comparison from overwriting audit execution status.
-- [ ] Inspect available private inputs and run applicable probes without publishing client data.
+- [x] Write omission tests where an initial planner misses explicit sum/count/table requests.
+- [x] Combine grounded blind inventories without discarding differences; preserve checkpoint and repair limits.
+- [x] Write whole-workbook comparison tests for missing/extra cells, wrong values, formula/cache differences, structure and scope mismatch.
+- [x] Implement usable local baseline comparison and prevent a passed comparison from overwriting audit execution status.
+- [x] Inspect available private inputs and run applicable probes without publishing client data.
 
 ## Task 5: Release and maintained identity
 
 **Owner:** root. Files: packaging/workflows/version files, original-goal traceability and release notes.
 
-- [ ] Run complete engine tests, deterministic demo/oracle and desktop build.
+- [x] Run complete engine tests, deterministic demo/oracle and desktop build (native release gates remain below).
 - [ ] Review all agent changes and resolve failures before publication.
 - [ ] Update every versioned application/installer layer and publish a new immutable release.
 - [ ] Preserve pinned update publisher trust, sign the exact built payload and verify upgrade/rollback and public delivery on Windows.
@@ -89,19 +89,19 @@ The user explicitly added both requirements during implementation; neither repla
 
 **Owner:** excel_compatibility for new memory modules/tests/UI; root for planner, repair and service integration.
 
-- [ ] Persist working, episodic, procedural, corrective and semantic knowledge locally across model/version changes.
-- [ ] Import historical templates, reports and sources with integrity/provenance; approve examples and extract reusable methods automatically.
-- [ ] Retrieve approved methods/corrections without historical financial answers or stale thresholds; current template and SOURCE remain authoritative.
-- [ ] Separate company-specific knowledge from explicitly approved deidentified global methods.
-- [ ] Implement review, correction, invalidation, enable/disable, export/import/backup/delete controls.
-- [ ] Prove changed thresholds, source hashes and companies cannot inherit previous answers or inappropriate lessons.
+- [x] Persist working, episodic, procedural, corrective and semantic knowledge locally across model/version changes.
+- [x] Import historical templates, reports and sources with integrity/provenance; approve examples and extract reusable methods automatically.
+- [x] Retrieve approved methods/corrections without historical financial answers or stale thresholds; current template and SOURCE remain authoritative.
+- [x] Separate company-specific knowledge from explicitly approved deidentified global methods.
+- [x] Implement review, correction, invalidation, enable/disable, export/import/backup/delete controls.
+- [x] Prove changed thresholds, source hashes and companies cannot inherit previous answers or inappropriate lessons.
 
 ### Task 7: Adaptive configuration and safe model switching
 
 **Owner:** model_provisioning for catalogue/capabilities/UI; source_completeness_scale for hardware facts; root for switching.
 
-- [ ] Refresh model catalogues on a configurable schedule under current network policy.
-- [ ] Read actual provider capability metadata; distinguish observed support from unknown capabilities without guessing from model names.
-- [ ] Recommend worker counts using observed CPU/memory constraints with editable user control.
-- [ ] Switch configured models in an active audit through a bounded pause and recorded configuration revision; preserve successful tasks, consumed budgets and repair counts.
-- [ ] Run a real local model acceptance sample separately from deterministic protocol doubles; record exact model/runtime identity and outcome.
+- [x] Refresh model catalogues on a configurable schedule under current network policy.
+- [x] Read actual provider capability metadata; distinguish observed support from unknown capabilities without guessing from model names.
+- [x] Recommend worker counts using observed CPU/memory constraints with editable user control.
+- [x] Switch configured models in an active audit through a bounded pause and recorded configuration revision; preserve successful tasks, consumed budgets and repair counts.
+- [x] Run a real local model acceptance sample separately from deterministic protocol doubles; record exact model/runtime identity and outcome.

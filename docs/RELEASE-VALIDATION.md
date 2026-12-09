@@ -10,6 +10,8 @@ The published `BUILD-RECEIPT.txt` identifies the exact source commit and success
 |---|---|
 | Persistent learning | `audit_memory`, `audit_memory_patterns`, `learning_context`; actual historical import/approval, artifact integrity, company/global isolation, corrective lifecycle, import trust stripping, backup/delete and same-run context retention tests |
 | Current requirements outrank history | An actual two-branch audit at threshold 25 learns methods; a new template at threshold 50 with changed quantities/amounts produces the new branch totals 701.25 and 802.80. Planning receives bounded hints; blind inventory does not. No previous financial answer is a current input. |
+| Failed-attempt learning | Real ambiguous lookup consumes four attempts, creates pending observations, then approval permits advisory retrieval. A new threshold 50 and changed sources produce 73.91. Changed commitments, fabricated attempt histories and cross-company retrieval are rejected; real unexpected worker death retains completed failure observations. |
+| Observation style and corrections | Finite approved style features reach actual planning; changed template structure retains compatible methods. Company-specific correction meaning is quoted as bounded advisory guidance, with historical numeric/date/path literals removed and global promotion stripped. |
 | Safe model switching | Real spawned task regression records physical executor entries: accepted count remains attempt 1 with byte-identical receipt; interrupted sum continues at attempt 2 with replacement-model repair/review. Cancelled requests remain charged. Invalid settings do not interrupt active work. |
 | Interrupted switch | Fault injection after credentials/settings save leaves an explicit pending journal. Reopening refuses ordinary resume until desired settings are reapplied. Altered revision history fails validation. |
 | Managed local inference | Runtime integrity/import/download, process ownership/start/stop/restart, interrupted operations, model list/pull/GGUF import/delete/profile selection; actual loopback HTTP and real subprocess tests on Linux and Windows |
@@ -34,20 +36,20 @@ The reproducible `scripts/benchmark_sources.py` harness created **1,000,000 phys
 | Distinct repeated-content groups | 16 |
 | Detail records | 2,000,000 |
 | Source payload bytes | 33,875,000 |
-| Corpus generation | 15.576s |
-| Indexing | 44.186s |
-| Catalog verification | 15.108s |
-| Independent raw-file count/sum | 85.291s |
-| Indexing peak RSS | 918.59MiB |
-| Final process peak RSS | 1,218.84MiB |
+| Original corpus generation | 15.576s |
+| Final-code indexing | 122.726s |
+| Catalog verification | 15.050s |
+| Independent raw-file count/sum | 63.557s |
+| Indexing peak RSS | 886.67MiB |
+| Final process peak RSS | 1,188.89MiB |
 | Raw and indexed decimal sums | 170000.00 each |
 | Extraction errors | 0 |
 
-This is a repeated-content CSV inventory benchmark on the measured Linux host. It does not benchmark one million distinct Excel workbooks, all AI planning, a million-task graph, complete report publication or Anna's own hardware. Distinct file identities and original record multiplicity are retained; cached parsing is not a license to discard legitimate records.
+The final-code measurement reused the previously generated corpus and retained snapshot/catalog caches; operating-system caches were not flushed or controlled. It ran in a shared Linux development container. The receipt preserves the earlier measurement separately and pins the measured implementation hashes. This is a repeated-content CSV inventory benchmark, not a cold-cache disk benchmark. It does not benchmark one million distinct Excel workbooks, all AI planning, a million-task graph, complete report publication or Anna's own hardware. Distinct file identities and original record multiplicity are retained; cached parsing is not a license to discard legitimate records.
 
 ## Actual master and source evidence
 
-The final private master envelope check covers **32 worksheets and 68,643 cells**. It passed with 20 controlled provider requests, a largest request of 36,716 UTF-8 bytes and 808,217 conservative budget units including reserved output capacity, within the configured default budget. These are byte-based reservation units, not measured provider token usage. The envelope check does not claim semantic interpretation by a live model.
+The final private master envelope check covers **32 worksheets and 68,643 cells**. It passed with 20 controlled provider requests, a largest request of 36,836 UTF-8 bytes and 809,657 conservative budget units including reserved output capacity, within the configured default budget. These are byte-based reservation units, not measured provider token usage. The envelope check does not claim semantic interpretation by a live model.
 
 The supplied private source archive contains 183 physical inputs: 182 workbooks and one signature-confirmed Office owner artifact. The new reader indexed the workbooks with zero extraction errors. Eight representative probes across four branch folders matched 36,902 physical detail records, 199 groups and 398 count/sum comparisons against a separate raw-worksheet-XML reader. Physical row membership, headings and numeric results matched. These are representative population checks, not all annexures.
 
@@ -58,6 +60,20 @@ Private inspection also found overlapping exports among candidate populations fo
 The release includes a configurable live interpretation exercise and a complete actual-master execution path. Real local inference evaluation uses an explicitly configured test-only model and loopback endpoint, without a supplied plan or simulated provider responses. It is not a product default or an endorsement of that model for every audit. Each attempt retains its real outcome; protocol/grammar fixes do not rewrite failed attempts or reset a run's repair budget.
 
 Live connectivity is separate from semantic audit acceptance. A model may reach the endpoint and return valid JSON yet produce unsupported requirements, incorrect scope or incomplete source mappings. Such outcomes remain partial/unresolved. A real-model evaluation receipt must be read alongside the controlled integration tests.
+
+The actual evaluation used official **Qwen3-4B Q4_K_M** weights and the official **llama.cpp b12977** CPU runtime, with both downloaded artifacts checked against their published hashes. The allowlisted [live-inference receipt](validation/local-inference-0.3.0.json) records exact identities, settings and all five attempts without client names, private paths, source figures or prompts.
+
+| Actual observation | Result |
+|---|---|
+| Live connection and JSON response | Passed |
+| Live model catalogue refresh | Passed |
+| Per-model capability metadata | Unknown: this endpoint returned HTTP 404 |
+| Final typed synthetic audit | Partial after 631.79 seconds: 0 verified and 27 unresolved cells |
+| Actual master and source audit | Waiting after 469.32 seconds; first planning request reached the configured 300-second timeout |
+| Actual source extraction in that live run | 182 workbooks, 182 tables, zero extraction errors |
+| Actual branch reports published | 0 |
+
+Live testing exposed structured-response portability defects that were fixed and regression-tested. The private run used the typed schema before the optional requirement identifier was added; the final synthetic run preceded the subsequent nonempty-array constraints. Their checkpoint fingerprints and those differences are recorded in the receipt. Later corrections do not turn those observed failed or waiting runs into successful live financial acceptance. No model budget or repair counter was reset to conceal a failure.
 
 No confirmed accepted baseline for the same company, branches and H1 period was supplied. The older report is useful historical material, but its totals cannot be substituted for an accepted same-period oracle. The new comparator implements the acceptance path; the absence of that independent financial baseline remains an unclosed professional-acceptance milestone.
 

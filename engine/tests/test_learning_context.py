@@ -175,6 +175,58 @@ class LearningContextTests(unittest.TestCase):
         self.assertFalse(next_audit["enabled"])
         self.assertEqual([], next_audit["hints"])
 
+    def test_shutdown_waits_for_optional_parent_collector_after_financial_completion(self):
+        entered, release = threading.Event(), threading.Event()
+        shutting_down, shutdown_done = threading.Event(), threading.Event()
+        original = self.app.memory.learn_failures
+
+        def delayed(*args, **kwargs):
+            entered.set()
+            if not release.wait(10):
+                raise TimeoutError("The test did not release its optional collector")
+            return original(*args, **kwargs)
+
+        def stop():
+            shutting_down.set()
+            try:
+                self.app.shutdown()
+            finally:
+                shutdown_done.set()
+
+        stop_thread = None
+        with patch.object(self.app.memory, "learn_failures", side_effect=delayed):
+            try:
+                run = self.begin("parent-learning-shutdown", 30, service._run_process)
+                self.assertTrue(entered.wait(15), "Native financial execution must finish before optional collection begins")
+                self.assertNotIn(run, self.app.active)
+                before = self.app.record(run)
+                self.assert_actual_reports(before)
+                supervisors = list(self.app.supervisors)
+                self.assertTrue(supervisors)
+                self.assertTrue(all(thread.is_alive() for thread in supervisors))
+
+                stop_thread = threading.Thread(target=stop, name="test-application-shutdown")
+                stop_thread.start()
+                self.assertTrue(shutting_down.wait(2))
+                self.assertFalse(shutdown_done.wait(.2),
+                                 "Shutdown must not abandon the optional collector merely because financial execution left active")
+                release.set()
+                stop_thread.join(8)
+                self.assertTrue(shutdown_done.is_set(), "Shutdown must finish after optional collection settles")
+                self.assertFalse(stop_thread.is_alive())
+                self.assertTrue(all(not thread.is_alive() for thread in supervisors))
+                self.assertEqual(set(), self.app.supervisors)
+                self.assertEqual({}, self.app.active)
+                after = self.app.record(run)
+                self.assertEqual(before["status"], after["status"])
+                self.assertEqual(before["reports"], after["reports"])
+                self.assertEqual(before["issues"], after["issues"])
+                self.assertIn("experience_learning", after)
+            finally:
+                release.set()
+                if stop_thread is not None:
+                    stop_thread.join(10)
+
 
 if __name__ == "__main__":
     unittest.main()

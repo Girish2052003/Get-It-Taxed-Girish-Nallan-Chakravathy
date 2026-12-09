@@ -9,6 +9,10 @@ This feature and correctness release supersedes 0.2.0 while retaining the same W
 - Completed real runs can contribute reusable methods only after checking retained inputs, independent task receipts, publication commitments and saved reports. Demonstrations and model samples are excluded from automatic client learning.
 - Reusable method shapes remove historical amounts, thresholds, periods, paths and source identities. Approved company-specific source mappings retain useful quoted labels and require fresh binding. Current template requirements and current evidence remain authoritative.
 - Settings provides review, correction, invalidation, company/global scope, explicit mappings, enable/disable, export, backup, import and deletion. Deidentified global promotion cannot carry company evidence or private lifecycle notes.
+- Approved company-specific corrections provide bounded method guidance with historical numeric/date/path literals replaced by current-binding placeholders. Global promotion removes that private guidance.
+- Observation-style extraction retains finite layout, sentence/paragraph length, formality/evidence-marker and value-placeholder features, with no copied historical prose or financial values.
+- Actual unsuccessful execution attempts create pending corrective candidates from retained input commitments and append-only attempt events. Approval is required before reuse. Failure does not prove that the method is always wrong; current requirements and evidence still govern.
+- Retrieval ranks exact structure, current schema overlap and compatible general method patterns, so adding an annexure does not discard all prior applicable knowledge.
 - The current run captures its learning context for reproducibility. Changes to memory affect new audits. Optional learning failure cannot revoke financial reports that were already verified within the execution deadline.
 
 ## Model freedom and operation
@@ -34,3 +38,5 @@ This feature and correctness release supersedes 0.2.0 while retaining the same W
 The Windows installer, desktop, launcher and private engine carry version 0.3.0. Linux and native Windows regression/build gates precede release publication. The authenticated update pipeline checks actual upgrades, rollback and re-upgrade from both published 0.1.0 and 0.2.0 clients; it also checks preservation of approved memory and online delivery through both clients.
 
 Read [release validation](RELEASE-VALIDATION.md) and the [user-request matrix](USER-REQUESTS-0.3.0.md). Neither this release nor its test count guarantees interpretation of arbitrary future instructions, all proprietary formats or all Excel/VBA behavior. Full same-period professional acceptance requires actual current reports and an independently accepted matching baseline. A Windows-trusted Authenticode certificate remains a separate publisher dependency.
+
+Actual local inference was exercised with a test-only Qwen3-4B model. Connection and catalogue checks passed, but the synthetic financial audit remained partial, and the actual master paused at its first configured request timeout with no branch reports published. The complete measured outcomes and subsequent schema corrections are preserved in `docs/validation/local-inference-0.3.0.json`. This release does not claim that full real-data financial acceptance has passed.

@@ -9,6 +9,7 @@ import json
 import os
 import posixpath
 import shutil
+import stat
 import tempfile
 import zipfile
 from collections import OrderedDict
@@ -548,17 +549,30 @@ def _build_index(snapshot, fmt, target):
 
 
 def _stat_identity(value):
+    # Compare this full signature only between calls to the SAME stat API.
+    # CPython Windows 3.12 path stat reports birthtime in st_ctime_ns, while
+    # fstat can report ChangeTime (python/cpython#157671). Cross-API file
+    # identity is checked separately with samestat, not timestamp equality.
     return value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns, value.st_ctime_ns
+
+
+def _check_snapshot_source(path, source, handle_before, path_before):
+    if (handle_before != _stat_identity(os.fstat(source.fileno()))
+            or path_before != _stat_identity(path.stat(follow_symlinks=False))):
+        raise ValueError("Source file changed during snapshot")
 
 
 def _snapshot(path, cache, verified=None):
     # Hash each real source file, including equal-content copies. Only create a
     # retained file for new content; duplicate paths still get distinct IDs.
     with path.open("rb") as source:
-        before = _stat_identity(os.fstat(source.fileno()))
-        sha = hashlib.file_digest(source, "sha256").hexdigest()
-        if before != _stat_identity(path.stat()):
+        opened, located = os.fstat(source.fileno()), path.stat(follow_symlinks=False)
+        if (not stat.S_ISREG(opened.st_mode) or not stat.S_ISREG(located.st_mode)
+                or not os.path.samestat(opened, located)):
             raise ValueError("Source file changed during snapshot")
+        handle_before, path_before = _stat_identity(opened), _stat_identity(located)
+        sha = hashlib.file_digest(source, "sha256").hexdigest()
+        _check_snapshot_source(path, source, handle_before, path_before)
     previous = verified.get(sha) if verified is not None else None
     target = previous[1] if previous else cache / (sha + ".source")
     if target.is_symlink():
@@ -573,9 +587,11 @@ def _snapshot(path, cache, verified=None):
             name = Path(staged.name)
             try:
                 with path.open("rb") as source:
+                    _check_snapshot_source(path, source, handle_before, path_before)
                     shutil.copyfileobj(source, staged)
+                    _check_snapshot_source(path, source, handle_before, path_before)
                 staged.flush()
-                if before != _stat_identity(path.stat()) or wb.digest_file(name) != sha:
+                if path_before != _stat_identity(path.stat(follow_symlinks=False)) or wb.digest_file(name) != sha:
                     raise ValueError("Source file changed during snapshot")
             except BaseException:
                 staged.close()

@@ -65,12 +65,14 @@ This map follows the requested order: governing instructions, the previous relea
 | Working memory | Durable current-run, company and phase metadata; input hashes and resumable context. |
 | Episodic memory | Retained historical examples and verified-run summaries with provenance, artifacts and lifecycle history. |
 | Procedural memory | Safe reusable calculation/retrieval/dependency shapes extracted from verified effective tasks and historical formulas. |
-| Corrective memory | Approved user corrections, invalidations and methods that passed after bounded repair. |
+| Corrective memory | Approved method guidance with historical numeric/date/path literals removed, invalidation of obsolete entries, successful repairs and pending candidates from actual unsuccessful attempts. |
 | Semantic memory | Company-scoped logical/physical field mappings, source schema roles and explicitly approved terminology/aliases. |
 | Import historical templates, sources and reports | Snapshot/hash validation and pending candidates; source files are treated as data. |
 | Approve prior completed audits | Explicit user-approval trust label; never falsely relabelled as independently engine-verified. |
 | Automatic learning from successful real runs | Input commitments, local task receipts and final reports verified first; synthetic demonstrations/model samples excluded. |
-| Learn successful and failed experience | Verified methods/repairs and user corrections retained; unverified outcomes do not become trusted financial answers. |
+| Learn successful and failed experience | Verified methods/repairs plus automatically captured actual attempt failures. Negative candidates require approval and retain their failure disposition. Initial attempts carry the committed method shape; repair attempts without a retained effective operation keep only truthful category/phase evidence. |
+| Anna’s observation style | Approved finite layout, sentence/paragraph/word-length, formality/evidence-marker and value-placeholder features; current facts and current observation requirements remain binding. No historical prose or answers are copied. |
+| Added annexures or changed template layout | Retrieval ranks exact structure, current source-header overlap and compatible general methods; useful company knowledge is not restricted to an identical previous layout. |
 | Change threshold25 to50 and use current amounts | End-to-end two-audit regression observes bounded hints in planning, no hints in blind inventory, current filter50 and independently checked changed branch totals. |
 | Current template/source outrank history | Planner/repair instructions, fresh citations/mappings, deterministic execution, independent verification and answer-free reusable patterns. Historical labels are advisory. |
 | No company evidence mixing | Exact normalized company scope; unknown company retrieves global methods only; imported lineage cannot cross scope or company. |

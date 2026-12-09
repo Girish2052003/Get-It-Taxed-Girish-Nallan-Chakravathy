@@ -16,6 +16,6 @@ for path in sorted((root / "app").rglob("*")):
         with path.open("rb") as handle:
             files[path.relative_to(root).as_posix()] = hashlib.file_digest(handle, "sha256").hexdigest()
 manifest = {"version": args.version, "platform": "win-x64", "min_engine_version": "0.1.0", "created_at": datetime.now(timezone.utc).isoformat(),
-            "release_notes": "Get It Taxed corrective release: source population reconciliation, independent requirement inventory, grouped output, calendar and formula support, bounded publication repair and signed online updates. See the acceptance evidence for validated scope.", "files": files}
+            "release_notes": f"Get It Taxed {args.version}. See the bundled docs/RELEASE-NOTES.md and docs/RELEASE-VALIDATION.md for changes, measured acceptance and remaining limitations.", "files": files}
 (root / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8")
 print(f"Manifest contains {len(files)} hashed application files.")

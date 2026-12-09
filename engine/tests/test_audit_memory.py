@@ -3,6 +3,7 @@ import copy
 import csv
 import json
 import os
+import sqlite3
 from pathlib import Path
 import tempfile
 import threading
@@ -118,6 +119,96 @@ class AuditMemoryTests(unittest.TestCase):
             self.memory.dispatch("memory.approve", {"id": imported["id"]})
         self.memory.dispatch("memory.delete", {"id": corrected["id"]})
         self.assertEqual([], self.retrieve()["hints"])
+
+    def test_manual_corrections_preserve_distinct_method_meaning_without_old_values_or_paths(self):
+        imported = self.import_history()
+        first = self.memory.correct(imported["id"], "source_population",
+            "Exclude freight from purchase value. The old threshold was 25 and old answer ₹234.56 for 2026-04-01. "
+            "Consult C:\\Private Client\\April\\purchases.xlsx and https://private.example/audit?amount=234.56.")
+        hints = self.retrieve()["hints"]
+        first_guidance = next(h["corrective_guidance"] for h in hints if "corrective_guidance" in h)
+        text = first_guidance["quoted_user_interpretation"]
+        self.assertIn("Exclude freight from purchase value", text)
+        self.assertEqual("historical_hint_only", first_guidance["authority"])
+        for forbidden in ("25", "234.56", "2026-04-01", "Private Client", "purchases.xlsx", "private.example"):
+            self.assertNotIn(forbidden, text)
+        self.assertIn("{current_requirement_value}", text)
+        self.assertIn("{current_period}", text)
+        self.assertIn("{current_source_reference}", text)
+        second = self.memory.correct(first["id"], "source_population", "Include freight in purchase value when the current audit instructions request landed cost.")
+        current = next(h["corrective_guidance"]["quoted_user_interpretation"] for h in self.retrieve()["hints"] if "corrective_guidance" in h)
+        self.assertIn("Include freight in purchase value", current)
+        self.assertNotEqual(text, current)
+        self.assertEqual([], self.retrieve("Synthetic Birch Trading")["hints"])
+        global_method = self.memory.approve(second["id"], "global")
+        global_entry = self.memory.get(global_method["id"])
+        self.assertNotIn("guidance", global_entry["payload"])
+        self.assertNotIn("note", global_entry["payload"])
+        global_hints = self.retrieve("Synthetic Birch Trading")["hints"]
+        self.assertTrue(global_hints)
+        self.assertFalse(any("corrective_guidance" in h for h in global_hints))
+        self.assertNotIn("freight", canonical(global_entry))
+
+    def test_guidance_import_validation_cannot_bypass_redaction(self):
+        from getittaxed.audit_memory_guidance import correction_guidance, validate_guidance
+        note = "Exclude freight. Prior amount was twenty five thousand, ⅩⅩⅤ and ₹１，２３４.５０. Old run was H1 2026; source was old-report.csv."
+        safe = correction_guidance(note)
+        validate_guidance(safe)
+        self.assertEqual(safe, correction_guidance(safe))
+        self.assertNotIn("twenty five", safe)
+        self.assertNotIn("XXV", safe)
+        self.assertFalse(any(char.isnumeric() for char in safe))
+        self.assertNotIn("old-report.csv", safe)
+        with self.assertRaises(ValueError):
+            validate_guidance("Use the previous answer 234.56")
+        with self.assertRaises(ValueError):
+            validate_guidance("Use C:\\private\\source.xlsx")
+        with self.assertRaises(ValueError):
+            self.memory._validate_payload("corrective", {"pattern": {"schema": 1, "category": "other", "fresh_binding_required": True},
+                "basis": "user_correction", "guidance": "Exclude freight from purchase value."}, "global")
+
+    def test_guidance_redacts_entire_authorization_and_quoted_credential_values(self):
+        from getittaxed.audit_memory_guidance import correction_guidance, validate_guidance
+        for header, secret in (("Authorization: Bearer sk-SYNTHETICSECRET", "sk-SYNTHETICSECRET"),
+                               ("Authorization: Basic dXNlcjpTeW50aGV0aWNTZWNyZXQ=", "dXNlcjpTeW50aGV0aWNTZWNyZXQ="),
+                               ('"api_key": "sk-SYNTHETICSECRET"', "sk-SYNTHETICSECRET"),
+                               ('“client_secret”: “SYNTHETICSECRET”', "SYNTHETICSECRET"),
+                               ("token: SYNTHETICSECRET", "SYNTHETICSECRET"),
+                               ("password: synthetic secret passphrase", "secret passphrase")):
+            with self.subTest(header=header):
+                sanitized = correction_guidance(header + "; exclude freight from purchase value.")
+                self.assertNotIn(secret, sanitized)
+                self.assertEqual("{redacted_credential}; exclude freight from purchase value.", sanitized)
+                self.assertIn("exclude freight from purchase value", sanitized)
+                validate_guidance(sanitized)
+
+    def test_spaced_credential_label_saves_one_complete_redacted_correction(self):
+        imported = self.import_history()
+        self.memory.approve(imported["id"])
+        result = self.memory.correct(imported["id"], "source_population",
+                                     "API  key: sk-SYNTHETICSECRET; exclude freight from purchase value.")
+        saved = self.memory.get(result["id"])
+        self.assertEqual("{redacted_credential}; exclude freight from purchase value.", saved["payload"]["guidance"])
+        self.assertEqual("user_approved", saved["trust"])
+        self.assertEqual("invalidated", self.memory.get(imported["id"])["state"])
+        self.assertNotIn("sk-SYNTHETICSECRET", canonical(self.retrieve()["hints"]))
+
+    def test_rejected_correction_preserves_previous_entries_and_lifecycle_atomically(self):
+        imported = self.import_history()
+        self.memory.approve(imported["id"])
+        ids = [imported["id"], *imported["candidate_ids"]]
+        previous = {ident: self.memory.get(ident) for ident in ids}
+        hints = self.retrieve()["hints"]
+        # A real database constraint fails insertion after validation. The
+        # original and all its descendants must survive with unchanged history.
+        with self.memory._db(write=True) as db:
+            db.execute("""CREATE TRIGGER reject_correction_insert BEFORE INSERT ON memory_entries
+                          WHEN NEW.layer='corrective' BEGIN SELECT RAISE(ABORT,'synthetic storage rejection'); END""")
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "synthetic storage rejection"):
+            self.memory.correct(imported["id"], "source_population", "Exclude freight from purchase value.")
+        self.assertEqual(previous, {ident: self.memory.get(ident) for ident in ids})
+        self.assertEqual(hints, self.retrieve()["hints"])
+        self.assertEqual(0, self.memory.list(layer="corrective")["total"])
 
     def test_persistence_configuration_and_working_memory_are_model_independent(self):
         item = self.import_history()
@@ -486,6 +577,25 @@ class AuditMemoryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.memory.dispatch("memory.learn_run", {"status": "verified", "model_says_passed": True})
 
+    @unittest.skipUnless(os.name == "nt", "Windows short-path identity requires the Windows filesystem API")
+    def test_windows_short_path_aliases_preserve_run_confinement(self):
+        import ctypes
+        from ctypes import wintypes
+        directory, record = self.make_verified_run()
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.GetShortPathNameW.argtypes = [wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD]
+        kernel.GetShortPathNameW.restype = wintypes.DWORD
+        buffer = ctypes.create_unicode_buffer(32768)
+        length = kernel.GetShortPathNameW(str(directory.resolve()), buffer, len(buffer))
+        if not length or length >= len(buffer):
+            self.skipTest("This Windows filesystem does not expose a short path for the fixture")
+        short = Path(buffer.value)
+        self.assertTrue(self.memory.learn_run(short, record)["learned"])
+        outside = self.root / ("b" * 32)
+        outside.mkdir()
+        with self.assertRaisesRegex(ValueError, "private run store"):
+            self.memory.learn_run(outside)
+
     def test_two_branch_service_learns_then_uses_current_threshold_and_current_amounts(self):
         from engine.tests.test_service_release import model_settings, planner_server, wait_for
         from getittaxed.demo import create_demo
@@ -505,6 +615,9 @@ class AuditMemoryTests(unittest.TestCase):
         learned = self.memory.get(episodes[0]["id"])
         self.assertEqual(2, learned["payload"]["summary"]["branches"])
         self.assertEqual(2, len([a for a in learned["provenance"]["artifacts"] if a["role"] == "report"]))
+        old_mapping = next(entry for entry in self.memory.list(layer="semantic")["entries"] if entry["trust"] == "engine_verified")
+        self.memory.correct(old_mapping["id"], "source_population",
+            "Preserve every source transaction and include all requested source populations; use the current threshold instead of historical 25.")
 
         # A new current audit uses a different threshold and different source
         # values. Reusing the prior filter or prior answers gives wrong figures.
@@ -554,6 +667,9 @@ class AuditMemoryTests(unittest.TestCase):
         self.assertTrue(any("style" in hint["pattern"] for request in plans
                             for hint in request.get("historical_learning", {}).get("hints", [])),
                         "Finite verified observation styles must reach actual observation planning")
+        self.assertTrue(any("Preserve every source transaction" in hint.get("corrective_guidance", {}).get("quoted_user_interpretation", "")
+                            for request in plans for hint in request.get("historical_learning", {}).get("hints", [])),
+                        "The actual planning request must receive meaningful approved manual interpretation")
         saved = json.loads((app._run_path(second["run_id"]) / "plan.json").read_text(encoding="utf-8"))
         self.assertTrue(all(predicate["value"] == "50" for task in saved["tasks"]
                             for predicate in task["operation"].get("filters", [])))

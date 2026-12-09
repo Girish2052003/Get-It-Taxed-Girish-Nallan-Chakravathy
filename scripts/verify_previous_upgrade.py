@@ -10,11 +10,7 @@ from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"engine"))
 from getittaxed import __version__
 from getittaxed.updates import sha256_file
-
-PUBLISHED_PORTABLES = {
-    "0.1.0": "2378497ff93061673aa8108103114833f4f1f635fe5216f1241b66e9f28fdace",
-    "0.2.0": "0cbeb891dc034ee08200b6cb324634718e2f0ddbc49d204b80ffe83dc82c3c96",
-}
+from published_release_history import PUBLISHED_PORTABLES, require_newer_release
 
 
 def main():
@@ -25,6 +21,7 @@ def main():
     parser.add_argument("evidence",type=Path)
     parser.add_argument("--from-version", choices=sorted(PUBLISHED_PORTABLES), default="0.1.0")
     args=parser.parse_args()
+    require_newer_release(__version__, [args.from_version])
     old_hash = PUBLISHED_PORTABLES[args.from_version]
     if os.name != "nt":raise RuntimeError("This gate requires native Windows.")
     if sha256_file(args.old_portable) != old_hash:raise RuntimeError("Old public release bytes changed.")
@@ -51,7 +48,9 @@ def main():
 from pathlib import Path
 from getittaxed.config import SettingsStore
 store=SettingsStore(sys.argv[1]); settings=store.get()
-settings['profiles']=[{'id':'retained-local','protocol':'openai_chat','model':'synthetic-upgrade-fixture','base_url':'http://127.0.0.1:19000','api_key':'synthetic-upgrade-token'}]
+settings['profiles']=[{'id':'retained-local','protocol':'openai_chat','model':'synthetic-upgrade-fixture','base_url':'http://127.0.0.1:19000','api_key':'synthetic-upgrade-token','max_output_tokens':4096,'timeout_seconds':73,'temperature':0.2}]
+settings['roles']={role:'retained-local' for role in ('planner','verifier','repair')}
+settings['max_workers']=2
 store.save(settings)
 print(json.dumps({'configured':True}))'''
     script(prepare,data)
@@ -61,8 +60,13 @@ from pathlib import Path
 store=SettingsStore(sys.argv[1]); settings=store.get()
 with sqlite3.connect(Path(sys.argv[1])/'audit.db') as db:
  rows=db.execute('SELECT run,branch,logical,attempts,state FROM audit_tasks ORDER BY run,branch,logical').fetchall()
-print(json.dumps({'profiles':[p['id'] for p in settings['profiles']], 'credential_retained':store.credentials.get('retained-local')=='synthetic-upgrade-token','tasks':rows}))'''
+fields=('id','protocol','model','base_url','max_output_tokens','timeout_seconds','temperature')
+print(json.dumps({'profiles':[{key:p.get(key) for key in fields} for p in settings['profiles']],
+ 'roles':settings['roles'],'max_workers':settings['max_workers'],'network_mode':settings['network_mode'],
+ 'allow_remote_ai':settings['allow_remote_ai'],
+ 'credential_retained':store.credentials.get('retained-local')=='synthetic-upgrade-token','tasks':rows}))'''
     before=script(inspect_state,data)
+    assert before['credential_retained'] and before['tasks']
     install = '''import json,sys
 from getittaxed.updates import UpdateManager
 from getittaxed.config import SettingsStore
@@ -78,7 +82,8 @@ from getittaxed.audit_memory import MemoryStore
 memory=MemoryStore(sys.argv[1])
 created=memory.dispatch('memory.add_mapping',{'company':'Synthetic Upgrade Company','mapping_kind':'field','logical':'Quantity','physical':'Units'})
 print(json.dumps(created))'''
-    script(memory_seed,data)
+    created_memory=script(memory_seed,data)
+    assert created_memory['trust'] == 'user_approved'
     memory_fingerprint = '''import json,sys,hashlib
 from pathlib import Path
 root=Path(sys.argv[1])/'memory'
@@ -98,7 +103,15 @@ print(json.dumps(UpdateManager(sys.argv[1],SettingsStore(sys.argv[1]).get()).rol
     assert script(memory_fingerprint,data)==retained_memory
     checks.append("Rollback reopened the original published runtime with user state intact")
     script(install,data,args.update.resolve());activate();assert version()==__version__
+    assert script(inspect_state,data)==before
     assert script(memory_fingerprint,data)==retained_memory
+    memory_read='''import json,sys
+from getittaxed.audit_memory import MemoryStore
+entry=MemoryStore(sys.argv[1]).get(sys.argv[2])
+print(json.dumps({'trust':entry['trust'],'labels':entry['payload']['labels']}))'''
+    restored_memory=script(memory_read,data,created_memory['id'])
+    assert restored_memory['trust']=='user_approved'
+    assert restored_memory['labels']==[{'mapping_kind':'field','logical':'Quantity','physical':'Units','schema_headers':[]}]
     checks.append("The same authenticated update safely activated again after rollback")
     checks.append("Provider-independent approved audit knowledge survived rollback and re-upgrade byte-for-byte")
     args.evidence.parent.mkdir(parents=True,exist_ok=True)

@@ -92,6 +92,8 @@ def _validate_shape(value, schema, path="response"):
             if key in properties:
                 _validate_shape(item, properties[key], f"{path}.{key}")
     if isinstance(value, list):
+        if "minItems" in schema and len(value) < schema["minItems"]:
+            raise ProviderError(f"{path} must contain at least {schema['minItems']} item(s).")
         for index, item in enumerate(value):
             _validate_shape(item, schema.get("items", {}), f"{path}[{index}]")
 
