@@ -1,0 +1,497 @@
+"""Executable optional adapters. Nothing here installs code or downloads models.
+
+Optional fitted libraries are reconstructed from bounded, validated JSON training
+examples. This avoids pickle/joblib and cross-version executable model imports;
+its extra fitting cost is included in the observed latency and selection budget.
+"""
+from __future__ import annotations
+
+import copy
+import hashlib
+import importlib.util
+import json
+import os
+import threading
+from importlib.machinery import PathFinder
+import math
+from pathlib import Path
+
+from ..contracts import Algorithm, AlgorithmSpec
+from .common import abstain, bound, features, items, matrix, number, params, query_groups, result, sequence_groups, training
+from .reliability import stream
+from .supervised import CLASSIFY, RANK, classify_output
+from .unsupervised import rows_from
+
+_ASSET_CACHE = {}
+_ASSET_LOCK = threading.RLock()
+
+
+def dependencies(names, config=None):
+    missing = []
+    for name in names:
+        try:
+            found = importlib.util.find_spec(name)
+        except (ImportError, ModuleNotFoundError, ValueError):
+            found = None
+        if found is None:
+            roots = (config or {}).get("_dependency_paths", [])
+            if not isinstance(roots, list) or any(not isinstance(p, str) or not Path(p).is_absolute() for p in roots):
+                raise ValueError("Admitted dependency roots must be absolute paths supplied by the runtime")
+            # PathFinder with an explicit search path does not change sys.path,
+            # import the package, or process .pth startup code in the parent.
+            found = PathFinder.find_spec(name, roots) if roots else None
+        if found is None:
+            missing.append(name)
+    return missing
+
+
+def local_asset(config):
+    asset = params(config).get("local_asset")
+    path = asset.get("path") if isinstance(asset, dict) else asset
+    if not isinstance(path, str) or not path or not Path(path).is_absolute():
+        raise ValueError("An explicitly configured absolute local model directory is required")
+    root = Path(path)
+    if not root.is_dir() or root.is_symlink():
+        raise ValueError("The local model directory is missing or linked")
+    files = [p for p in root.rglob("*") if p.is_file()]
+    if len(files) > bound(config, "max_asset_files", 10000):
+        raise ValueError("The local model asset exceeds its file budget")
+    if any(p.is_symlink() for p in root.rglob("*")):
+        raise ValueError("Local model assets must not contain links")
+    pin = asset.get("files") if isinstance(asset, dict) else None
+    expected = asset.get("sha256") if isinstance(asset, dict) else None
+    if expected is not None and (not isinstance(expected, str) or len(expected) != 64 or any(c not in "0123456789abcdef" for c in expected.lower())):
+        raise ValueError("The local asset SHA-256 commitment is invalid")
+    if pin:
+        actual = {p.relative_to(root).as_posix() for p in files}
+        if actual != set(pin):
+            raise ValueError("Local model file population differs from its admitted commitment")
+    if pin or expected:
+        fingerprint = tuple((p.relative_to(root).as_posix(), s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns, s.st_mode)
+                            for p in sorted(files) for s in [p.stat()])
+        key = (str(root.resolve()), json.dumps(pin, sort_keys=True), expected)
+        with _ASSET_LOCK:
+            if _ASSET_CACHE.get(key) == fingerprint:
+                return root, "content_hashes_verified"
+        actual_hashes = {}
+        for path in files:
+            name = path.relative_to(root).as_posix()
+            digest = hashlib.sha256()
+            with path.open("rb") as handle:
+                for block in iter(lambda: handle.read(1024 * 1024), b""):
+                    digest.update(block)
+            actual_hashes[name] = digest.hexdigest()
+            if pin and digest.hexdigest() != pin[name]:
+                raise ValueError("A local model file differs from its admitted hash")
+        commitment = hashlib.sha256(json.dumps(actual_hashes, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")).hexdigest()
+        if expected and commitment != expected.lower():
+            raise ValueError("The local model directory differs from its aggregate SHA-256 commitment")
+        current_files = sorted(p for p in root.rglob("*") if p.is_file())
+        current_fingerprint = tuple((p.relative_to(root).as_posix(), s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns, s.st_mode)
+                                    for p in current_files for s in [p.stat()])
+        if current_fingerprint != fingerprint or any(p.is_symlink() for p in root.rglob("*")):
+            raise ValueError("The local model directory changed while its hashes were checked")
+        with _ASSET_LOCK:
+            if len(_ASSET_CACHE) >= 32:
+                _ASSET_CACHE.clear()
+            _ASSET_CACHE[key] = fingerprint
+    return root, "content_hashes_verified" if pin or expected else "locally_provided_unpinned"
+
+
+class OptionalAlgorithm(Algorithm):
+    requires = ()
+    needs_asset = False
+
+    def availability(self, config=None):
+        missing = dependencies(self.requires, config)
+        if missing:
+            return {"available": False, "reason": "Optional local libraries are absent: " + ", ".join(missing)}
+        if self.needs_asset:
+            try:
+                _, trust = local_asset(config)
+            except (OSError, ValueError) as exc:
+                return {"available": False, "reason": str(exc)}
+            return {"available": True, "reason": "Local libraries and model directory are present", "asset_trust": trust}
+        return {"available": True, "reason": "Required optional local libraries are installed"}
+
+    def require(self, config):
+        available = self.availability(config)
+        if not available["available"]:
+            raise ValueError(available["reason"])
+
+
+class Boosting(OptionalAlgorithm):
+    def __init__(self, mode):
+        self.mode = mode
+        self.requires = ("lightgbm",) if mode in {"lightgbm", "lambdamart"} else (mode,)
+        self.spec = AlgorithmSpec(mode, "retrieval" if mode == "lambdamart" else "document",
+                                  ("retrieval_ranking",) + RANK if mode == "lambdamart" else CLASSIFY,
+                                  supervised=True, min_samples=4, backend="optional", complexity=5,
+                                  target_kind="ranking" if mode == "lambdamart" else "classification",
+                                  description="Native library gradient-boosted trees" if mode != "lambdamart" else "LightGBM LambdaMART with genuine query groups")
+
+    def build(self, samples, config):
+        data, names = matrix(samples, config=config)
+        classes = sorted({str(s["y"]) for s in samples})
+        labels = [classes.index(str(s["y"])) for s in samples]
+        if len(classes) < 2 or not names:
+            raise ValueError("Boosting needs features and at least two observed label values")
+        rounds = bound(config, "n_estimators", 24, high=500)
+        if self.mode in {"lightgbm", "lambdamart"}:
+            import lightgbm
+            options = {"n_estimators": rounds, "n_jobs": 1, "random_state": 17, "verbosity": -1, "min_child_samples": 1}
+            if self.mode == "lambdamart":
+                groups = query_groups(samples)
+                relevance = sorted({number(sample["y"]) for sample in samples})
+                labels = [relevance.index(number(sample["y"])) for sample in samples]
+                if not any(len({labels[i] for i in group}) > 1 for group in groups):
+                    raise ValueError("LambdaMART needs different relevance labels within the same audit query")
+                order = [i for group in groups for i in group]
+                model = lightgbm.LGBMRanker(objective="lambdarank", label_gain=list(range(len(relevance))), **options)
+                model.fit([data[i] for i in order], [labels[i] for i in order], group=[len(group) for group in groups])
+                return model, names, classes
+            model = lightgbm.LGBMClassifier(**options)
+        elif self.mode == "xgboost":
+            import xgboost
+            model = xgboost.XGBClassifier(n_estimators=rounds, max_depth=bound(config, "max_depth", 4, high=16), n_jobs=1, random_state=17, verbosity=0)
+        else:
+            import catboost
+            model = catboost.CatBoostClassifier(iterations=rounds, depth=bound(config, "max_depth", 4, high=16), thread_count=1, random_seed=17, verbose=False, allow_writing_files=False)
+        model.fit(data, labels)
+        return model, names, classes
+
+    def fit(self, samples, *, config=None, previous=None):
+        self.require(config)
+        samples = training(samples, config)
+        self.build(samples, config)
+        return {"examples": copy.deepcopy(samples), "samples": len(samples), "state_format": "validated_examples_replay"}
+
+    def run(self, payload, *, state=None, config=None):
+        self.require(config)
+        if not state or not state.get("examples"):
+            return abstain("This boosting model requires labelled training examples")
+        model, names, classes = self.build(state["examples"], config)
+        data, _ = matrix(items(payload, config), names, config)
+        if not data:
+            return abstain()
+        if self.mode == "lambdamart":
+            return result([float(x) for x in model.predict(data)], "lambdamart_rank_score")
+        return classify_output(model.predict_proba(data).tolist(), classes)
+
+
+class RiverOnline(OptionalAlgorithm):
+    requires = ("river",)
+
+    def __init__(self, mode):
+        self.mode = mode
+        self.spec = AlgorithmSpec(mode, "continual", CLASSIFY, supervised=True, online=True, min_samples=4,
+                                  backend="optional", complexity=4, description="River " + mode.replace("_", " ") + " learned with predict/learn-one semantics")
+
+    def build(self, samples, config):
+        from river import ensemble, forest, tree
+        if self.mode == "hoeffding_tree":
+            model = tree.HoeffdingTreeClassifier(grace_period=bound(config, "grace_period", 20))
+        elif self.mode == "adaptive_random_forest":
+            model = forest.ARFClassifier(n_models=bound(config, "n_trees", 5, high=64), seed=17, grace_period=bound(config, "grace_period", 20))
+        else:
+            model = ensemble.BaggingClassifier(model=tree.HoeffdingTreeClassifier(grace_period=bound(config, "grace_period", 20)), n_models=bound(config, "n_trees", 5, high=64), seed=17)
+        for sample in samples:
+            model.learn_one(features(sample), str(sample["y"]))
+        return model
+
+    def fit(self, samples, *, config=None, previous=None):
+        self.require(config)
+        samples = list((previous or {}).get("examples", [])) + training(samples, config)
+        samples = training(samples, config)
+        self.build(samples, config)
+        return {"examples": copy.deepcopy(samples), "samples": len(samples), "classes": sorted({str(s["y"]) for s in samples}), "state_format": "validated_examples_replay"}
+
+    def run(self, payload, *, state=None, config=None):
+        self.require(config)
+        if not state or not state.get("examples"):
+            return abstain()
+        model = self.build(state["examples"], config)
+        probabilities = []
+        for row in items(payload, config):
+            p = model.predict_proba_one(features(row))
+            probabilities.append([float(p.get(label, 0)) for label in state["classes"]])
+        return classify_output(probabilities, state["classes"])
+
+
+class RiverUnsupervised(OptionalAlgorithm):
+    requires = ("river",)
+
+    def __init__(self, mode):
+        self.mode = mode
+        self.spec = AlgorithmSpec(mode, "analytics" if mode == "half_space_trees" else "reliability",
+                                  ("anomaly_detection",) if mode == "half_space_trees" else ("reliability", "temporal_change"),
+                                  input_kind="items" if mode == "half_space_trees" else "values", online=True,
+                                  target_kind="diagnostic",
+                                  backend="optional", complexity=3, description="River online half-space mass trees" if mode == "half_space_trees" else "River adaptive-window drift detection")
+
+    def run(self, payload, *, state=None, config=None):
+        self.require(config)
+        if self.mode == "adwin":
+            from river import drift
+            model = drift.ADWIN(delta=number(params(config).get("delta", .002)))
+            scores, changes = [], []
+            for i, value in enumerate(stream(payload, config)):
+                model.update(value)
+                scores.append(float(model.drift_detected))
+                if model.drift_detected:
+                    changes.append(i)
+            return result(scores, "adwin_change_indicator", details={"change_indices": changes})
+        from river import anomaly
+        data, names = matrix(rows_from(payload, config), config=config)
+        if len(data) < 4 or not names:
+            return abstain("Half-space trees require numeric reference observations")
+        lows = [min(row[j] for row in data) for j in range(len(names))]
+        spans = [max(1e-8, max(row[j] for row in data) - lows[j]) for j in range(len(names))]
+        rows = [{key: (row[j] - lows[j]) / spans[j] for j, key in enumerate(names)} for row in data]
+        model = anomaly.HalfSpaceTrees(n_trees=bound(config, "n_trees", 10, high=128), height=bound(config, "height", 6, high=12), window_size=max(2, min(len(data) // 2, 250)), seed=17)
+        for row in rows:
+            model.learn_one(row)
+        return result([float(model.score_one(row)) for row in rows], "half_space_anomaly")
+
+
+class SklearnAnomaly(OptionalAlgorithm):
+    requires = ("sklearn", "numpy")
+
+    def __init__(self, mode):
+        self.mode = mode
+        self.spec = AlgorithmSpec(mode, "analytics", ("anomaly_detection",), backend="optional", complexity=4,
+                                  description="Kernel one-class support-vector machine" if mode == "one_class_svm" else "Minimum-covariance-determinant robust Mahalanobis distance")
+
+    def run(self, payload, *, state=None, config=None):
+        self.require(config)
+        data, names = matrix(rows_from(payload, config), config=config)
+        if not names or len(data) < max(4, len(names) + 2):
+            return abstain("The estimator needs more observations than numeric dimensions")
+        from sklearn.preprocessing import StandardScaler
+        normalized = StandardScaler().fit_transform(data)
+        if self.mode == "one_class_svm":
+            from sklearn.svm import OneClassSVM
+            model = OneClassSVM(nu=number(params(config).get("nu", .1)), gamma="scale").fit(normalized)
+            scores = -model.decision_function(normalized)
+        else:
+            from sklearn.covariance import MinCovDet
+            model = MinCovDet(random_state=17).fit(normalized)
+            scores = model.mahalanobis(normalized)
+        return result([float(x) for x in scores], "one_class_anomaly_margin" if self.mode == "one_class_svm" else "robust_mahalanobis_squared")
+
+
+class HDBSCAN(OptionalAlgorithm):
+    requires = ("hdbscan", "numpy")
+    spec = AlgorithmSpec("hdbscan", "patterns", ("pattern_discovery",), backend="optional", complexity=4,
+                         description="Hierarchical density-based cluster selection and outlier scoring")
+
+    def run(self, payload, *, state=None, config=None):
+        self.require(config)
+        import hdbscan
+        import numpy as np
+        data, names = matrix(rows_from(payload, config), config=config)
+        if len(data) < 4 or not names:
+            return abstain("Hierarchical density learning needs at least four numeric observations")
+        model = hdbscan.HDBSCAN(min_cluster_size=min(len(data) - 1, bound(config, "min_cluster_size", 5)), core_dist_n_jobs=1).fit(np.asarray(data, dtype=float))
+        return result([float(x) for x in model.outlier_scores_], "hierarchical_density_outlier", labels=model.labels_.tolist())
+
+
+class HNSW(OptionalAlgorithm):
+    requires = ("hnswlib", "numpy")
+    spec = AlgorithmSpec("hnsw", "retrieval", ("retrieval_ranking", "semantic_similarity"), backend="optional", complexity=3,
+                         description="Hierarchical navigable small-world nearest-neighbor index over admitted vectors")
+
+    def run(self, payload, *, state=None, config=None):
+        self.require(config)
+        import hnswlib
+        import numpy as np
+        current = items(payload, config)
+        data, names = matrix(current, config=config)
+        query = payload.get("query_features")
+        if not data or not names or not isinstance(query, dict):
+            return abstain("HNSW requires numeric candidate vectors and query_features in the same feature space")
+        q, _ = matrix([{"features": query}], names, config)
+        if not any(q[0]) or any(not any(row) for row in data):
+            return abstain("Cosine indexing requires nonzero vectors")
+        index = hnswlib.Index(space="cosine", dim=len(names))
+        index.init_index(max_elements=len(data), ef_construction=100, M=16, random_seed=17)
+        index.set_num_threads(1)
+        index.add_items(np.asarray(data, dtype=np.float32), np.arange(len(data)))
+        count = min(len(data), bound(config, "neighbors", 32))
+        index.set_ef(max(count, 64))
+        ids, distances = index.knn_query(np.asarray(q, dtype=np.float32), k=count)
+        scores = [-1.] * len(data)
+        for identifier, value in zip(ids[0], distances[0]):
+            scores[int(identifier)] = 1 - float(value)
+        return result(scores, "approximate_cosine", details={"retrieved_indices": ids[0].tolist(), "unretrieved_score": -1})
+
+
+class CRF(OptionalAlgorithm):
+    requires = ("sklearn_crfsuite",)
+    spec = AlgorithmSpec("conditional_random_field", "spreadsheet", ("spreadsheet_structure",), input_kind="sequence", supervised=True,
+                         min_samples=4, backend="optional", complexity=4, description="Linear-chain CRF fitted to grouped labelled row sequences")
+
+    def build(self, samples, config):
+        import sklearn_crfsuite
+        groups = [[samples[index] for index in group] for group in sequence_groups(samples)]
+        model = sklearn_crfsuite.CRF(algorithm="lbfgs", max_iterations=bound(config, "iterations", 40, high=300), all_possible_transitions=True)
+        model.fit([[features(s) for s in group] for group in groups], [[str(s["y"]) for s in group] for group in groups])
+        return model
+
+    def fit(self, samples, *, config=None, previous=None):
+        self.require(config)
+        samples = training(samples, config)
+        self.build(samples, config)
+        return {"examples": copy.deepcopy(samples), "samples": len(samples), "state_format": "validated_examples_replay"}
+
+    def run(self, payload, *, state=None, config=None):
+        self.require(config)
+        if not state or not state.get("examples"):
+            return abstain()
+        model = self.build(state["examples"], config)
+        rows = [features(s) for s in items(payload, config)]
+        labels = model.predict_single(rows)
+        probabilities = model.predict_marginals_single(rows)
+        classes = list(model.classes_)
+        return result([float(p[label]) for p, label in zip(probabilities, labels)], "crf_state_probability_uncalibrated", labels=list(labels),
+                      details={"classes": classes, "class_scores": [[float(p.get(label, 0)) for label in classes] for p in probabilities]})
+
+
+class NeuralText(OptionalAlgorithm):
+    needs_asset = True
+
+    def __init__(self, mode):
+        self.mode = mode
+        self.requires = ("sentence_transformers", "torch") if mode in {"sentence_transformer", "cross_encoder"} else ("transformers", "torch", "safetensors")
+        self.spec = AlgorithmSpec(mode, "semantic" if mode != "sequence_classifier" else "spreadsheet",
+                                  ("semantic_similarity", "retrieval_ranking", "entity_resolution") if mode in {"sentence_transformer", "cross_encoder"} else (("semantic_similarity", "entity_resolution") if mode == "named_entity_recognition" else ("document_classification", "spreadsheet_structure")),
+                                  backend="optional", complexity=8, description={
+                                      "sentence_transformer": "Local Sentence Transformer shared Siamese encoder; multilingual only when the admitted model supports it",
+                                      "cross_encoder": "Local cross-encoder joint pair scoring",
+                                      "named_entity_recognition": "Local pretrained token-classification entity recognition",
+                                      "sequence_classifier": "Local pretrained transformer sequence classification",
+                                  }[mode])
+
+    def availability(self, config=None):
+        available = super().availability(config)
+        if available["available"]:
+            root, _ = local_asset(config)
+            if not any(root.rglob("*.safetensors")):
+                return {"available": False, "reason": "Neural assets require local safetensors weights; unsafe pickle weights are not admitted"}
+            if any(p.suffix.lower() in {".bin", ".pt", ".pth", ".pickle", ".pkl", ".joblib"} for p in root.rglob("*") if p.is_file()):
+                return {"available": False, "reason": "The neural asset contains an unsafe executable/pickle weight format"}
+            modules = root / "modules.json"
+            if modules.is_file():
+                import json
+                allowed = {"sentence_transformers.models." + name for name in ("Transformer", "Pooling", "Normalize", "Dense", "WeightedLayerPooling")}
+                # Sentence Transformers 6 writes the same built-in classes at
+                # their new module locations. No wildcard/custom module import.
+                allowed.update({"sentence_transformers.base.modules.transformer.Transformer",
+                                "sentence_transformers.base.modules.dense.Dense",
+                                "sentence_transformers.base.modules.normalize.Normalize",
+                                "sentence_transformers.sentence_transformer.modules.pooling.Pooling",
+                                "sentence_transformers.sentence_transformer.modules.weighted_layer_pooling.WeightedLayerPooling"})
+                try:
+                    records = json.loads(modules.read_text(encoding="utf-8"))
+                    if not isinstance(records, list) or any(not isinstance(r, dict) or r.get("type") not in allowed for r in records):
+                        return {"available": False, "reason": "The sentence model requests an unadmitted custom executable module"}
+                    for record in records:
+                        relative = record.get("path", "")
+                        if not isinstance(relative, str) or "\\" in relative or Path(relative).is_absolute() or ".." in Path(relative).parts:
+                            return {"available": False, "reason": "The sentence model module path escapes the admitted local asset"}
+                except (OSError, ValueError, TypeError):
+                    return {"available": False, "reason": "The sentence model module list is invalid"}
+        return available
+
+    @staticmethod
+    def within_token_budget(model, texts, config, *, pairs=None):
+        tokenizer = getattr(model, "tokenizer", None)
+        if tokenizer is None:
+            raise ValueError("This local neural model has no supported text tokenizer")
+        maximum = bound(config, "max_tokens", 512, high=4096)
+        for observed in (getattr(model, "max_seq_length", None), getattr(tokenizer, "model_max_length", None)):
+            if isinstance(observed, int) and 0 < observed < 1000000:
+                maximum = min(maximum, observed)
+        if pairs is None:
+            encoded = tokenizer(texts, truncation=False, padding=False)
+        else:
+            encoded = tokenizer([p[0] for p in pairs], [p[1] for p in pairs], truncation=False, padding=False)
+        return all(len(ids) <= maximum for ids in encoded["input_ids"])
+
+    def run(self, payload, *, state=None, config=None):
+        self.require(config)
+        root, trust = local_asset(config)
+        current = items(payload, config)
+        texts = [str(x.get("text", "")) for x in current]
+        pairs = payload.get("pairs") if self.mode in {"sentence_transformer", "cross_encoder"} else None
+        if pairs is not None:
+            if not isinstance(pairs, list) or len(pairs) > bound(config, "max_items", 2048):
+                raise ValueError("The neural pair budget was exceeded")
+            if any(not isinstance(p, dict) and (not isinstance(p, (list, tuple)) or len(p) != 2) for p in pairs):
+                raise ValueError("Each neural pair needs exactly two text inputs")
+            pairs = [[str(p.get("left", "")), str(p.get("right", ""))] if isinstance(p, dict) else [str(p[0]), str(p[1])] for p in pairs]
+            texts = [text for pair in pairs for text in pair]
+        if not texts:
+            return abstain("The local neural model needs text items")
+        query = str(payload.get("query", ""))
+        if sum(map(len, texts)) + (len(query) if pairs is None else 0) > bound(config, "max_text_characters", 100000, high=1000000):
+            raise ValueError("The local neural text budget was exceeded")
+        if self.mode == "sentence_transformer":
+            from sentence_transformers import SentenceTransformer
+            model = SentenceTransformer(str(root), device="cpu", local_files_only=True, trust_remote_code=False,
+                                        model_kwargs={"use_safetensors": True, "local_files_only": True})
+            encoded_texts = texts if pairs is not None else [query, *texts]
+            if not self.within_token_budget(model, encoded_texts, config):
+                return abstain("The local neural input exceeds its explicit token budget; no text was silently truncated")
+            if pairs is not None:
+                vectors = model.encode(texts, prompt="", normalize_embeddings=True, show_progress_bar=False)
+                return result([float((vectors[2 * i] * vectors[2 * i + 1]).sum()) for i in range(len(pairs))],
+                              "shared_encoder_pair_cosine", details={"asset_trust": trust, "architecture": "shared_weight_siamese_encoder", "semantic_quality_verified": False})
+            vectors = model.encode(encoded_texts, prompt="", normalize_embeddings=True, show_progress_bar=False)
+            scores = [float((v * vectors[0]).sum()) for v in vectors[1:]]
+            return result(scores, "neural_embedding_cosine", details={"asset_trust": trust, "model_path": str(root)})
+        if self.mode == "cross_encoder":
+            from sentence_transformers import CrossEncoder
+            model = CrossEncoder(str(root), device="cpu", local_files_only=True, trust_remote_code=False,
+                                 model_kwargs={"use_safetensors": True, "local_files_only": True})
+            pair_inputs = pairs if pairs is not None else [[query, text] for text in texts]
+            if not self.within_token_budget(model, texts, config, pairs=pair_inputs):
+                return abstain("The local neural input exceeds its explicit token budget; no text was silently truncated")
+            predictions = model.predict(pair_inputs, show_progress_bar=False)
+            if len(predictions.shape) != 1:
+                return abstain("This cross-encoder needs an explicitly supported scalar relevance head")
+            return result([float(x) for x in predictions], "cross_encoder_model_score", details={"asset_trust": trust})
+        from transformers import AutoModelForSequenceClassification, AutoModelForTokenClassification, AutoTokenizer
+        import torch
+        tokenizer = AutoTokenizer.from_pretrained(str(root), local_files_only=True, trust_remote_code=False)
+        kind = AutoModelForTokenClassification if self.mode == "named_entity_recognition" else AutoModelForSequenceClassification
+        model = kind.from_pretrained(str(root), local_files_only=True, trust_remote_code=False, use_safetensors=True)
+        model.eval()
+        maximum = bound(config, "max_tokens", 512, high=4096)
+        for observed in (getattr(model.config, "max_position_embeddings", None), getattr(tokenizer, "model_max_length", None)):
+            if isinstance(observed, int) and 0 < observed < 1000000:
+                maximum = min(maximum, observed)
+        encoded = tokenizer(texts, padding=True, truncation=False, return_tensors="pt")
+        if int(encoded["input_ids"].shape[1]) > maximum:
+            return abstain("The local neural input exceeds its explicit token budget; no text was silently truncated")
+        with torch.no_grad():
+            probabilities = torch.softmax(model(**encoded).logits, dim=-1)
+        if self.mode == "sequence_classifier":
+            confidence, classes = probabilities.max(dim=-1)
+            return result(confidence.tolist(), "neural_class_probability_uncalibrated", labels=[model.config.id2label[int(k)] for k in classes], details={"asset_trust": trust})
+        labels, scores, entities = [], [], []
+        for i in range(len(texts)):
+            row_labels, row_entities, row_scores = [], [], []
+            for j, token in enumerate(encoded["input_ids"][i].tolist()):
+                if not int(encoded["attention_mask"][i][j]) or token in tokenizer.all_special_ids:
+                    continue
+                confidence, index = probabilities[i][j].max(dim=-1)
+                label = model.config.id2label[int(index)]
+                row_labels.append(label)
+                row_scores.append(float(confidence))
+                if label != "O":
+                    row_entities.append({"token": tokenizer.convert_ids_to_tokens(token), "label": label, "score": float(confidence)})
+            labels.append(row_labels)
+            scores.append(sum(row_scores) / len(row_scores) if row_scores else 0.)
+            entities.append(row_entities)
+        return result(scores, "token_label_confidence_uncalibrated", labels=labels, details={"entities": entities, "asset_trust": trust})

@@ -1,0 +1,102 @@
+"""Real local learning and exact schema checks; signed binary transitions run in CI."""
+import copy
+import importlib
+import json
+from pathlib import Path
+import sqlite3
+import sys
+import tempfile
+import unittest
+
+from getittaxed.audit_memory import MemoryStore
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+fixture = importlib.import_module("upgrade_learning_fixture")
+
+
+class UpgradeLearningFixtureTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+
+    def legacy_memory(self):
+        memory = MemoryStore(self.root)
+        memory.dispatch("memory.add_mapping", {"company": "Synthetic Upgrade Company", "mapping_kind": "field",
+                                              "logical": "Quantity", "physical": "Units"})
+        path = self.root / "memory/memory.sqlite3"
+        with sqlite3.connect(path) as database:
+            database.execute("DROP TABLE memory_entry_owners")
+            database.execute("DROP TABLE memory_intelligence_revocations")
+            # An unknown old record shape and binary value must be retained,
+            # even though the current application never interprets this table.
+            database.execute('CREATE TABLE "legacy extension"(id INTEGER, payload BLOB, quantity REAL, unknown TEXT)')
+            database.executemany('INSERT INTO "legacy extension" VALUES(?,?,?,?)',
+                                 [(1, b"\x00\xff", 1.25, None), (1, b"\x00\xff", 1.25, None)])
+        (self.root / "memory/retained-artifact.bin").write_bytes(b"synthetic historical artifact")
+        return fixture.memory_snapshot(self.root), fixture.file_fingerprints(self.root / "memory")
+
+    def test_actual_empty_additive_schema_preserves_every_legacy_column_row_and_artifact(self):
+        before, files = self.legacy_memory()
+        MemoryStore(self.root)
+        result = fixture.verify_memory_transition(before, fixture.memory_snapshot(self.root), files,
+                                                   fixture.file_fingerprints(self.root / "memory"))
+        self.assertTrue(result["legacy_rows_and_schema_unchanged"])
+        self.assertTrue(result["retained_artifact_bytes_unchanged"])
+        self.assertEqual(len(result["added_schema_objects"]), 5)
+        self.assertEqual(before["tables"]["legacy extension"]["rows"], 2)
+
+    def test_additive_migration_cannot_rewrite_unknown_old_payloads_or_columns(self):
+        before, files = self.legacy_memory()
+        MemoryStore(self.root)
+        with sqlite3.connect(self.root / "memory/memory.sqlite3") as database:
+            database.execute('UPDATE "legacy extension" SET payload=? WHERE rowid=1', (b"changed",))
+        with self.assertRaisesRegex(AssertionError, "columns or rows"):
+            fixture.verify_memory_transition(before, fixture.memory_snapshot(self.root), files,
+                                               fixture.file_fingerprints(self.root / "memory"))
+
+    def test_migration_rejects_undocumented_objects_or_seeded_owner_rows(self):
+        before, files = self.legacy_memory()
+        MemoryStore(self.root)
+        after = fixture.memory_snapshot(self.root)
+        altered = copy.deepcopy(after)
+        altered["objects"]["unexpected"] = {"type": "table", "table": "unexpected", "sql": "CREATE TABLE unexpected(id)"}
+        with self.assertRaisesRegex(AssertionError, "undocumented"):
+            fixture.verify_memory_transition(before, altered, files, fixture.file_fingerprints(self.root / "memory"))
+        with sqlite3.connect(self.root / "memory/memory.sqlite3") as database:
+            database.execute("INSERT INTO memory_entry_owners VALUES('synthetic','foreign','foreign')")
+        with self.assertRaisesRegex(AssertionError, "inserted an owner"):
+            fixture.verify_memory_transition(before, fixture.memory_snapshot(self.root), files,
+                                               fixture.file_fingerprints(self.root / "memory"))
+
+    def test_migration_cannot_hide_an_artifact_change(self):
+        before, files = self.legacy_memory()
+        MemoryStore(self.root)
+        (self.root / "memory/retained-artifact.bin").write_bytes(b"changed")
+        with self.assertRaisesRegex(AssertionError, "retained artifacts"):
+            fixture.verify_memory_transition(before, fixture.memory_snapshot(self.root), files,
+                                               fixture.file_fingerprints(self.root / "memory"))
+
+    def test_real_evaluated_model_and_preferences_are_reusable_after_service_restart(self):
+        before = fixture.seed_learning(self.root)
+        retained_files = fixture.file_fingerprints(self.root / "intelligence")
+        self.assertIn("learning.sqlite3", retained_files)
+        self.assertEqual(before["feedback"], 64)
+        self.assertEqual(before["models"], 1)
+        self.assertTrue(before["actual_model_prediction"])
+        self.assertFalse(before["financial_acceptance_claimed"])
+        self.assertEqual(before["ranking"], ["helpful", "unhelpful"])
+        self.assertEqual(fixture.observe_learning(self.root), before)
+        # The persisted model is JSON with recorded evaluation and disjoint
+        # training/holdout feedback. A receipt cannot substitute for fitting.
+        with sqlite3.connect(self.root / "intelligence/learning.sqlite3") as database:
+            payload = json.loads(database.execute("SELECT payload FROM models").fetchone()[0])
+        self.assertIsInstance(payload["state"], dict)
+        self.assertEqual(payload["metrics"]["evaluation"]["version"], 2)
+        self.assertFalse(set(payload["training_ids"]) & set(payload["holdout_ids"]))
+        self.assertGreater(payload["training_count"], 0)
+        self.assertGreater(payload["holdout_count"], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

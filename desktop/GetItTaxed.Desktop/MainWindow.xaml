@@ -39,6 +39,8 @@
                                  Style="{StaticResource NavButton}" Checked="Navigate_Checked" />
                     <RadioButton x:Name="RuntimeNavigation" GroupName="Page" Tag="Runtime" Content="_Runtime settings"
                                  Style="{StaticResource NavButton}" Checked="Navigate_Checked" />
+                    <RadioButton x:Name="LearningNavigation" GroupName="Page" Tag="Learning" Content="_Learning"
+                                 Style="{StaticResource NavButton}" Checked="Navigate_Checked" />
                     <RadioButton x:Name="UpdatesNavigation" GroupName="Page" Tag="Updates" Content="_Updates"
                                  Style="{StaticResource NavButton}" Checked="Navigate_Checked" />
                     <RadioButton GroupName="Page" Tag="Diagnostics" Content="_Diagnostics"
@@ -54,6 +56,7 @@
             </Grid.RowDefinitions>
             <ScrollViewer x:Name="ContentScroller" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <Grid Margin="28,25,28,12" MaxWidth="1250">
+                    <StackPanel x:Name="LearningPage" Visibility="Collapsed" />
                     <StackPanel x:Name="AuditPage">
                         <TextBlock Text="New audit" Style="{StaticResource PageTitle}" />
                         <TextBlock Text="Choose the workbook, source folder, and report destination."

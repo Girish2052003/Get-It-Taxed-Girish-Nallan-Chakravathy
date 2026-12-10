@@ -206,6 +206,11 @@ def run_tasks(ledger, run_id, plan, context, *, execute_task, verify_task, branc
 
 def _schedule(ledger, run, branch, plan, context, policy, logical, temp, execute_task, verify_task, cancel, emit):
     tasks = {t["id"]: t for t in plan["tasks"]}
+    advice = context.get("adaptive_intelligence") or {}
+    ordering = advice.get("task_ordering", []) if isinstance(advice, dict) else []
+    if not isinstance(ordering, list) or not all(isinstance(k, str) and k in tasks for k in ordering):
+        ordering = []
+    priorities = {key: index for index, key in enumerate(dict.fromkeys(ordering))}
     issues, results, active, remaining = {}, {}, {}, {}
     retained = {}
     dependencies = {k: list(task["depends_on"]) for k, task in tasks.items()}
@@ -314,7 +319,13 @@ def _schedule(ledger, run, branch, plan, context, policy, logical, temp, execute
             while ready and status != "waiting" and len(active) < policy["max_workers"]:
                 if _cancelled(cancel) or time.monotonic() >= deadline:
                     break
-                k = ready.popleft()
+                if priorities:
+                    # Only reorder already-ready tasks. No proposal can remove
+                    # a task, bypass a dependency, add a worker or reset limits.
+                    k = min(ready, key=lambda key: priorities.get(key, len(priorities)))
+                    ready.remove(k)
+                else:
+                    k = ready.popleft()
                 if k in issues or k in results:
                     continue
                 task = tasks[k]

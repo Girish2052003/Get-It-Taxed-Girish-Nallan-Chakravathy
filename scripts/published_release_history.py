@@ -45,6 +45,43 @@ def version_components(value):
     return tuple(map(int, value.split(".")))
 
 
+def validate_publication(publication, version, portables):
+    """Bind pinned portable hashes to an observed published GitHub release.
+
+    This receipt records public API metadata; it does not invent a build result
+    or replace the actual old-archive hash and signed-upgrade checks in CI.
+    """
+    if not isinstance(publication, dict):
+        raise ValueError("Published release observation must be an object.")
+    source = publication.get("source_url", "")
+    match = re.fullmatch(r"https://api\.github\.com/repos/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/releases/tags/v" + re.escape(version), source)
+    if (not match or type(publication.get("id")) is not int or publication["id"] <= 0
+            or publication.get("tag_name") != "v" + version
+            or publication.get("draft") is not False or publication.get("prerelease") is not False
+            or not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", str(publication.get("published_at", "")))
+            or not re.fullmatch(r"[a-f0-9]{40}", str(publication.get("target_commitish", "")))):
+        raise ValueError("The observed GitHub release is not a matching published stable identity.")
+    assets = publication.get("assets")
+    if not isinstance(assets, list):
+        raise ValueError("Published release observation lacks its portable assets.")
+    expected = {item["asset"]: item["sha256"] for item in portables.values()}
+    observed, ids = {}, set()
+    prefix = "https://github.com/" + match[1] + "/releases/download/v" + version + "/"
+    for asset in assets:
+        if not isinstance(asset, dict):
+            raise ValueError("Invalid observed published asset.")
+        name, identity = asset.get("name"), asset.get("id")
+        if (name not in expected or name in observed or type(identity) is not int or identity <= 0 or identity in ids
+                or asset.get("state") != "uploaded" or type(asset.get("size")) is not int or asset["size"] <= 0
+                or asset.get("browser_download_url") != prefix + name
+                or asset.get("digest") != "sha256:" + expected[name]):
+            raise ValueError("Published portable differs from its observed public asset identity.")
+        observed[name] = expected[name]
+        ids.add(identity)
+    if observed != expected:
+        raise ValueError("The observed public portable population is incomplete.")
+
+
 def load_published_clients(path=None):
     """Read exact historical release artifacts, not candidate publisher metadata."""
     path = Path(path) if path is not None else Path(__file__).resolve().parents[1] / "packaging/published-clients.json"
@@ -87,6 +124,8 @@ def load_published_clients(path=None):
                 checked[target] = {"asset": entry.get("portable_name"), "sha256": str(entry.get("portable_digest", "")).removeprefix("sha256:")}
             if checked != portables:
                 raise ValueError("Published portable population differs from its verified provenance.")
+        if "publication" in release:
+            validate_publication(release["publication"], version, portables)
         result[version] = portables
     if not result:
         raise ValueError("Published-client registry cannot be empty.")
@@ -98,7 +137,7 @@ PUBLISHED_PORTABLES = {version: platforms["win-x64"]["sha256"]
                       for version, platforms in PUBLISHED_CLIENTS.items() if "win-x64" in platforms}
 
 
-def previous_client_matrix(target_version, *, include_retired=False):
+def previous_client_matrix(target_version, *, include_retired=False, published_version=None):
     """Select actual prior clients for platforms receiving the new release.
 
     Historical Apple clients remain in the authenticated registry. A diagnostic
@@ -107,6 +146,13 @@ def previous_client_matrix(target_version, *, include_retired=False):
     """
     target = version_components(target_version)
     receiving = set(PLATFORM_DIRECTORIES if include_retired else release_platform_directories(target_version))
+    if published_version is not None and published_version != target_version:
+        require_newer_release(target_version, [published_version])
+        baseline = PUBLISHED_CLIENTS.get(published_version)
+        expected = ({"win-x64"} if version_components(published_version) < (0, 3, 0)
+                    else set(release_platform_directories(published_version)))
+        if baseline is None or not expected.issubset(baseline):
+            raise ValueError("The active published release is missing exact historical portable identities; record it before publishing the next update.")
     runners = {"win-x64": "windows-2022", "win-arm64": "windows-11-arm", "win-x86": "windows-2022",
                "linux-x64": "ubuntu-24.04", "linux-arm64": "ubuntu-24.04-arm",
                "osx-x64": "macos-15-intel", "osx-arm64": "macos-15"}

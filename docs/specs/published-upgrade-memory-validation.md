@@ -1,13 +1,18 @@
 # Published-client upgrades and audit memory
 
-The 0.4.0 publication gate derives the previous client population from
-`packaging/published-clients.json`, checked against retained release provenance.
-The current Windows/Linux scope requires six upgrade cases: the two original
-Windows x64 clients and the Windows x64/ARM64 plus Linux x64/ARM64 clients from
-0.3.0. Original six-platform 0.3.0 metadata, including Apple, remains fully
-verifiable as historical evidence. The new Windows x86 payload has no previously published x86 client;
-its current-package inspection and measured WOW64 installation are separate
-cases, not invented historical or native 32-bit OS results.
+The 0.5.0 publication gate derives the previous client population from
+`packaging/published-clients.json`. Existing provenance is retained; the actual
+0.4.1 public GitHub release observation pins its five asset IDs, URLs and exact
+SHA-256 digests without inventing a build receipt. The Windows/Linux scope now
+requires eleven upgrade cases: the two original Windows x64 clients, Windows
+x64/ARM64 plus Linux x64/ARM64 from 0.3.0, and all five Windows/Linux clients
+from 0.4.1. The six older gates remain required. The current stable version must
+have a complete historical portable record before a new release can publish.
+
+Original six-platform 0.3.0 metadata, including Apple, remains verifiable as
+historical evidence. The published 0.4.1 Windows x86 client now has an actual
+upgrade/rollback/re-upgrade case on Windows x64 with explicitly measured WOW64
+execution. That case does not claim native 32-bit Windows acceptance.
 
 ## The actual native upgrade gate
 
@@ -25,9 +30,9 @@ is approved for learning; approval does not certify professional financial
 correctness. At each subsequent stage the gate checks:
 
 - The protected credential, provider choices and original task states and attempt counts.
-- Every original indexed record and its provenance, including the actual old DuckDB index population.
+- Every original indexed record and its provenance, including the actual old DuckDB or SQLite population supported by that client.
 - The exact approved historical entries, retained artifact hashes and sizes, actual method retrieval and company isolation.
-- Memory database/artifact bytes and the original independent recovery files.
+- Memory database/artifact bytes and the original independent recovery files, subject only to the explicit first-initialization schema transition below.
 
 The upgraded application also executes the installed desktop demonstration and
 passes a separate workbook oracle. This remains a synthetic deployment test.
@@ -45,6 +50,32 @@ The previously published 0.1.0/0.2.0 upgrade harness remains separate because
 those clients expose an earlier protocol. Both still exercise their real
 signed update and rollback sequence.
 
+## Additive memory schema and actual learned models
+
+On the first 0.5.0 initialization, the gate snapshots every existing SQLite
+schema object, column and row without interpreting legacy payloads. It permits
+only the empty `memory_entry_owners` and `memory_intelligence_revocations`
+tables, their primary-key indexes and `memory_owner_namespace`. Every legacy
+row, schema object and artifact must remain unchanged. No owner or revocation
+is invented for existing knowledge. After this verified additive transition,
+the gate freezes the new exact database bytes for rollback and re-upgrade.
+
+The new application also records 64 generated explicit usefulness preferences
+in a separate synthetic company, fits an actual online SGD model, evaluates
+it against disjoint held-out feedback groups and activates it only if its
+measured improvement passes the normal promotion gate. An inference must use
+that active model to rank the preferred example first. The fixture captures
+learning configuration, scoped preferences, model JSON, evaluation/lifecycle
+records and their exact stored file bytes.
+
+Those learning files must survive rollback and re-upgrade byte-for-byte. After
+re-upgrade, the new installed private interpreter must load the same evaluated
+model and produce identical real predictions. The old application is never
+asked to interpret the new learning store. The fixture labels are explicit
+synthetic preferences and do not claim professional financial correctness.
+Both retained legacy Windows 0.1.0/0.2.0 gates include this new-state retention
+check after their first upgrade; they retain all their original checks.
+
 ## Current evidence boundaries
 
 The local [source compatibility receipt](../validation/legacy-memory-readback-0.4.0.json)
@@ -57,8 +88,12 @@ publication workflow must supply those separate receipts before publication.
 
 `test_upgrade_memory_fixture.py` exercises the gate's actual memory API calls,
 including changed-artifact rejection and loss of approved methods.
-`test_published_upgrade_gate.py` rejects incomplete or incorrectly identified
-receipts; fixture results cannot substitute for the native workflow.
+`test_upgrade_learning_fixture.py` runs the actual local fitting/restart/prediction
+fixture and rejects undocumented schema changes, old-row mutations, inserted
+owners and altered artifacts. `test_published_upgrade_gate.py` rejects missing
+0.4.1 platforms, false WOW64 claims, absent learning preservation and incorrectly
+identified receipts. These source tests cannot substitute for the actual
+signed native workflow, whose 0.5.0 receipts are required before publication.
 
 ## Refreshing public evidence
 

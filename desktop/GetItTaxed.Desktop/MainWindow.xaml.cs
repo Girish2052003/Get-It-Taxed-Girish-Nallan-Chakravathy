@@ -34,6 +34,7 @@ public partial class MainWindow : Window
             ["History"] = HistoryPage,
             ["Providers"] = ProvidersPage,
             ["Runtime"] = RuntimePage,
+            ["Learning"] = LearningPage,
             ["Updates"] = UpdatesPage,
             ["Diagnostics"] = DiagnosticsPage,
         };
@@ -41,6 +42,7 @@ public partial class MainWindow : Window
         InitializeLocalModels();
         InitializeAcceptance();
         InitializeMemory();
+        InitializeIntelligence();
         InitializeMaintenance();
         RefreshAvailability();
         if (!smokeTest)
@@ -127,6 +129,7 @@ public partial class MainWindow : Window
             {
                 await ExecuteUiAsync(() => RefreshHistoryAsync());
             }
+            if (currentPage == "Learning") await ExecuteUiAsync(() => RefreshIntelligenceAsync());
             _ = MaybeCheckUpdatesAsync();
         }
         catch (Exception exception) when (IsUiException(exception))
@@ -155,6 +158,7 @@ public partial class MainWindow : Window
         {
             if (activeRunId is not null && RunIsBusy(activeRun)) await RefreshRunAsync(activeRunId);
             else if (historyRun is not null && RunIsBusy(historyRun)) await LoadHistoryDetailsAsync(historyRun.Text("run_id"));
+            if (currentPage == "Learning") await PollIntelligenceAsync();
         }
         catch (Exception exception) when (IsUiException(exception)) { if (!closing) ShowNotice(UserMessage(exception), error: true); }
         finally { pollingWorkspace = false; }
@@ -245,6 +249,7 @@ public partial class MainWindow : Window
         {
             await ExecuteUiAsync(() => RefreshHistoryAsync(), RefreshHistoryButton);
         }
+        if (page == "Learning" && ready) await ExecuteUiAsync(() => RefreshIntelligenceAsync());
     }
 
     private void RefreshAvailability()
@@ -255,6 +260,7 @@ public partial class MainWindow : Window
         RefreshLocalModelsAvailability();
         RefreshAcceptanceAvailability();
         RefreshMemoryAvailability();
+        RefreshIntelligenceAvailability();
     }
 
     private async void Window_Closing(object? sender, CancelEventArgs args)

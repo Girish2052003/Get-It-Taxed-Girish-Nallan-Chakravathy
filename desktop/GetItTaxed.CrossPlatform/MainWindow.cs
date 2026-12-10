@@ -42,7 +42,7 @@ public sealed partial class MainWindow : Window
         heading.Children.Add(connection);
         header.Child = heading; Grid.SetColumnSpan(header, 2); layout.Children.Add(header);
         var nav = new StackPanel { Spacing = 8, Margin = new Thickness(16) };
-        foreach (string name in new[] { "Audit", "History", "Providers", "Local models", "Runtime", "Audit memory", "Updates" })
+        foreach (string name in new[] { "Audit", "History", "Providers", "Local models", "Runtime", "Audit memory", "Learning", "Updates" })
         {
             var button = new Button { Content = name, HorizontalAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(16, 12) };
             button.Click += async (_, _) => await RunUiAsync(() => NavigateAsync(name));
@@ -57,7 +57,7 @@ public sealed partial class MainWindow : Window
         var scroller = new ScrollViewer { Content = pageHost, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled };
         Grid.SetRow(scroller, 1); area.Children.Add(scroller); Grid.SetColumn(area, 1); Grid.SetRow(area, 1); layout.Children.Add(area);
         Content = layout;
-        BuildAuditPage(); BuildHistoryPage(); BuildProvidersPage(); BuildLocalModelsPage(); BuildRuntimePage(); BuildMemoryPage(); BuildUpdatesPage();
+        BuildAuditPage(); BuildHistoryPage(); BuildProvidersPage(); BuildLocalModelsPage(); BuildRuntimePage(); BuildMemoryPage(); BuildIntelligencePage(); BuildUpdatesPage();
         pageHost.Content = pages[pageName];
         Opened += async (_, _) => { if (!probe) await RunUiAsync(ConnectAsync); };
         Closing += async (_, args) =>
@@ -65,7 +65,7 @@ public sealed partial class MainWindow : Window
             if (closeAllowed) return;
             args.Cancel = true;
             if (closing) return;
-            if ((RunIsBusy(activeRun) || localJobRunning) && !await ConfirmAsync("Close Get It Taxed?",
+            if ((RunIsBusy(activeRun) || localJobRunning || intelligenceBusy) && !await ConfirmAsync("Close Get It Taxed?",
                 "Active work will stop and its retained checkpoints will remain available. Resume the audit from History when you reopen the application.")) return;
             closing = true; RefreshActions(); pollTimer.Stop();
             await StopEngineAsync(); ClearProfileSecrets(); closeAllowed = true; Close();
@@ -79,6 +79,7 @@ public sealed partial class MainWindow : Window
                 if (activeRun.Text("run_id").Length > 0 && (RunIsBusy(activeRun) || activeRun.Flag("configuration_update_pending")))
                     await RefreshActiveAsync();
                 if (pageName == "Local models" || localJobRunning) await RefreshLocalModelsAsync();
+                if (pageName == "Learning") await PollIntelligenceAsync();
                 await MaybeDiscoverAutomaticallyAsync();
                 _ = MaybeCheckUpdatesAsync();
             }
@@ -92,7 +93,7 @@ public sealed partial class MainWindow : Window
     internal static bool IsActiveRun(string state) => state is "queued" or "running" or "planning" or "indexing" or "reporting" or "started" or "cancelling";
     internal static bool RunIsBusy(JsonObject record) => IsActiveRun(record.Text("status")) || record.Flag("invocation_active");
     private static bool CanResume(string state) => state is "interrupted" or "cancelled" or "waiting" or "partial" or "failed" or "verified";
-    private bool Idle => ready && !closing && !changingRun && !RunIsBusy(activeRun);
+    private bool Idle => ready && !closing && !changingRun && !RunIsBusy(activeRun) && !intelligenceBusy;
 
     private async Task ConnectAsync()
     {
@@ -198,6 +199,7 @@ public sealed partial class MainWindow : Window
     private void RefreshActions()
     {
         foreach (var (button, enabled) in actions) button.IsEnabled = !inFlightActions.Contains(button) && enabled();
+        RefreshIntelligencePreferenceAvailability();
     }
     private static long Integer(TextBox control, string label, long min = 1)
     {

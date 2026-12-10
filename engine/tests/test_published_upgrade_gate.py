@@ -36,7 +36,7 @@ def receipt(platform="linux-arm64", previous="0.3.0", current="0.4.0", *, wow64=
                "execution_mode": mode, "native_execution": execution, **process_proof}
               for name, version in (("original", previous), ("staged", previous), ("activated", current),
                                     ("rolled_back", previous), ("reactivated", current))]
-    return {"passed": True, "upgrade_performed": True, "platform": platform,
+    value = {"passed": True, "upgrade_performed": True, "platform": platform,
             "from_version": previous, "to_version": current, "stages": stages,
             "execution_mode": mode, "native_execution": execution,
             "verified": {name: True for name in ("protected_credential", "provider_configuration",
@@ -44,6 +44,9 @@ def receipt(platform="linux-arm64", previous="0.3.0", current="0.4.0", *, wow64=
                           "independent_desktop_workbook_oracle", "original_recovery_component", "production_publisher_signature",
                           "approved_historical_examples", "historical_artifact_integrity", "historical_method_retrieval",
                           "new_memory_bytes_retained_through_rollback", "new_memory_retrieved_after_reupgrade")}}
+    if history.version_components(current) >= (0, 5, 0):
+        value["verified"].update({name: True for name in ("legacy_memory_schema_retained", *gate.LEARNING_CHECKS)})
+    return value
 
 
 class PublishedUpgradeGateTests(unittest.TestCase):
@@ -142,15 +145,52 @@ class PublishedUpgradeGateTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     gate.validate_upgrade_result(value, "linux-arm64", "0.3.0", "0.4.0")
 
-    def evidence_fixture(self, directory):
-        for item in history.previous_client_matrix("0.4.0")["include"]:
-            package = directory / collector.update_asset("0.4.0", item["platform"])
+    def evidence_fixture(self, directory, target="0.4.0"):
+        for item in history.previous_client_matrix(target)["include"]:
+            package = directory / collector.update_asset(target, item["platform"])
             package.write_bytes(b"synthetic receipt-validation fixture: " + item["platform"].encode())
-            value = receipt(item["platform"]) if item["from_version"] == "0.3.0" else {
-                "passed": True, "from_version": item["from_version"], "to_version": "0.4.0",
-                "checks": ["synthetic retained legacy check"] * 6}
+            value = receipt(item["platform"], item["from_version"], target,
+                            wow64=item["execution_mode"] == "wow64_compatibility") if item["from_version"] not in {"0.1.0", "0.2.0"} else {
+                "passed": True, "from_version": item["from_version"], "to_version": target,
+                "checks": ["synthetic retained legacy check"] * 6,
+                "verified": {name: True for name in gate.LEARNING_CHECKS}}
             value.update(old_portable_sha256=item["sha256"], update_sha256=hashlib.sha256(package.read_bytes()).hexdigest())
             (directory / ("upgrade-from-" + item["case"] + ".json")).write_text(json.dumps(value))
+
+    def test_current_release_requires_eleven_clients_and_every_041_platform(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.evidence_fixture(root, "0.5.0")
+            combined = collector.collect(root, "0.5.0")
+            self.assertEqual(combined["expected_client_count"], 11)
+            self.assertEqual(len(combined["upgrades"]), 11)
+            for platform in history.PUBLISHED_CLIENTS["0.4.1"]:
+                with self.subTest(platform=platform):
+                    path = root / ("upgrade-from-0.4.1-" + platform + ".json")
+                    data = path.read_bytes(); path.unlink()
+                    with self.assertRaisesRegex(ValueError, "exact historical client population"):
+                        collector.collect(root, "0.5.0")
+                    path.write_bytes(data)
+            path = root / "upgrade-from-0.4.1-win-x86.json"
+            value = json.loads(path.read_text()); value["native_execution"] = True
+            path.write_text(json.dumps(value))
+            with self.assertRaisesRegex(ValueError, "mislabels"):
+                collector.collect(root, "0.5.0")
+
+    def test_current_receipts_require_ml_preservation_and_legacy_schema_validation(self):
+        for name in ("legacy_memory_schema_retained", *gate.LEARNING_CHECKS):
+            with self.subTest(name=name):
+                value = receipt("win-x64", "0.4.1", "0.5.0")
+                del value["verified"][name]
+                with self.assertRaisesRegex(ValueError, "missing a required"):
+                    gate.validate_upgrade_result(value, "win-x64", "0.4.1", "0.5.0")
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary); self.evidence_fixture(root, "0.5.0")
+            path = root / "upgrade-from-0.1.0-win-x64.json"
+            value = json.loads(path.read_text()); value.pop("verified")
+            path.write_text(json.dumps(value))
+            with self.assertRaisesRegex(ValueError, "learning state"):
+                collector.collect(root, "0.5.0")
 
     def test_release_collection_requires_exact_six_receiving_historical_clients_and_package_bytes(self):
         with tempfile.TemporaryDirectory() as temporary:

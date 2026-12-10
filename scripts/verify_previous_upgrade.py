@@ -10,7 +10,8 @@ from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"engine"))
 from getittaxed import __version__
 from getittaxed.updates import sha256_file
-from published_release_history import PUBLISHED_PORTABLES, require_newer_release
+from published_release_history import PUBLISHED_PORTABLES, require_newer_release, version_components
+from upgrade_learning_fixture import LEARNING_CHECKS, file_fingerprints
 
 
 def main():
@@ -19,7 +20,7 @@ def main():
     parser.add_argument("update",type=Path)
     parser.add_argument("workspace",type=Path)
     parser.add_argument("evidence",type=Path)
-    parser.add_argument("--from-version", choices=sorted(PUBLISHED_PORTABLES), default="0.1.0")
+    parser.add_argument("--from-version", choices=("0.1.0", "0.2.0"), default="0.1.0")
     args=parser.parse_args()
     require_newer_release(__version__, [args.from_version])
     old_hash = PUBLISHED_PORTABLES[args.from_version]
@@ -39,6 +40,17 @@ def main():
         return subprocess.run([sys.executable,"-c",trampoline,str(python),"-B",*map(str,arguments)],
                               capture_output=True,text=True,check=True,timeout=timeout).stdout
     def script(text,*args):return json.loads(invoke("-c",text,*args).strip().splitlines()[-1])
+    def learning_fixture(action):
+        if action not in {"seed_learning", "observe_learning"}:
+            raise ValueError("Unknown upgrade learning fixture action")
+        return script('''import json,sys
+from pathlib import Path
+import getittaxed
+assert Path(getittaxed.__file__).resolve().is_relative_to(Path(sys.argv[2]).resolve())
+sys.path.insert(0,sys.argv[3])
+import upgrade_learning_fixture
+print(json.dumps(getattr(upgrade_learning_fixture,sys.argv[4])(sys.argv[1])))''',
+            data, root/"app/engine", Path(__file__).parent, action)
     def version():return script("import json;from getittaxed import __version__;print(json.dumps(__version__))")
     def activate():
         subprocess.run([str(launcher),"--activate","--no-launch"],check=True,timeout=180)
@@ -94,6 +106,14 @@ print(json.dumps({str(p.relative_to(root)):hashlib.sha256(p.read_bytes()).hexdig
     subprocess.run([str(launcher),"--integration-test",str(integration)],check=True,timeout=240)
     subprocess.run([sys.executable,str(Path(__file__).with_name('verify_demo.py')),str(integration)],check=True,timeout=30)
     checks.append("Upgraded WPF desktop and its private engine completed the independent two-branch workbook oracle")
+    has_learning = version_components(__version__) >= (0, 5, 0)
+    learning_before = learning_fixture("seed_learning") if has_learning else None
+    learning_files = file_fingerprints(data / "intelligence") if has_learning else None
+    if has_learning and not learning_files:
+        raise AssertionError("The installed new application did not persist its evaluated learning model.")
+    def retained_learning_bytes():
+        if has_learning and file_fingerprints(data / "intelligence") != learning_files:
+            raise AssertionError("Rollback or re-upgrade changed the retained learning model, preferences or lifecycle bytes.")
     rollback='''import json,sys
 from getittaxed.updates import UpdateManager
 from getittaxed.config import SettingsStore
@@ -101,10 +121,12 @@ print(json.dumps(UpdateManager(sys.argv[1],SettingsStore(sys.argv[1]).get()).rol
     script(rollback,data);activate();assert version()==args.from_version
     assert script(inspect_state,data)==before
     assert script(memory_fingerprint,data)==retained_memory
+    retained_learning_bytes()
     checks.append("Rollback reopened the original published runtime with user state intact")
     script(install,data,args.update.resolve());activate();assert version()==__version__
     assert script(inspect_state,data)==before
     assert script(memory_fingerprint,data)==retained_memory
+    retained_learning_bytes()
     memory_read='''import json,sys
 from getittaxed.audit_memory import MemoryStore
 entry=MemoryStore(sys.argv[1]).get(sys.argv[2])
@@ -114,9 +136,19 @@ print(json.dumps({'trust':entry['trust'],'labels':entry['payload']['labels']}))'
     assert restored_memory['labels']==[{'mapping_kind':'field','logical':'Quantity','physical':'Units','schema_headers':[]}]
     checks.append("The same authenticated update safely activated again after rollback")
     checks.append("Provider-independent approved audit knowledge survived rollback and re-upgrade byte-for-byte")
+    learning_preservation = {}
+    if has_learning:
+        if learning_fixture("observe_learning") != learning_before:
+            raise AssertionError("Re-upgrade could not reuse the evaluated learning model for actual predictions.")
+        checks.append("Scoped preferences, learning configuration and the evaluated JSON model survived rollback and produced identical predictions after re-upgrade")
+        learning_preservation = {"files": learning_files, "observation": learning_before,
+            "old_binary_interpretation_tested": False, "actual_prediction_after_reupgrade": True,
+            "financial_acceptance_claimed": False}
     args.evidence.parent.mkdir(parents=True,exist_ok=True)
     args.evidence.write_text(json.dumps({'passed':True,'from_version':args.from_version,'to_version':__version__,
-        'old_portable_sha256':old_hash,'update_sha256':sha256_file(args.update),'checks':checks},indent=2),encoding='utf-8')
+        'old_portable_sha256':old_hash,'update_sha256':sha256_file(args.update),'checks':checks,
+        'verified':{key:True for key in LEARNING_CHECKS} if has_learning else {},
+        'learning_preservation':learning_preservation},indent=2),encoding='utf-8')
     print(json.dumps({'passed':True,'checks':len(checks),'from_version':args.from_version,'to_version':__version__}))
 
 

@@ -48,6 +48,8 @@ jobs:
           assert version == __version__, 'Publisher target must match the tested source release identity'
           metadata = Path('publisher') / ('v' + version)
           feed = json.loads((metadata / 'feed.json').read_text())
+          active_version = json.loads(Path('updates/stable.json').read_text())['release']['version']
+          upgrade_matrix = previous_client_matrix(version, published_version=active_version)
           key = Path('engine/getittaxed/release-public-key.txt').read_text().strip()
           verify_signature(feed['release'], feed['signature'], key)
           expected = f'https://github.com/{os.environ["GITHUB_REPOSITORY"]}/releases/download/v{version}/GetItTaxed-{version}.gitu'
@@ -59,7 +61,7 @@ jobs:
               assert release['version'] == version and release['download_url'] == url
           with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
               f.write('version=' + version + '\n')
-              f.write('upgrade_matrix=' + json.dumps(previous_client_matrix(version), separators=(',', ':')) + '\n')
+              f.write('upgrade_matrix=' + json.dumps(upgrade_matrix, separators=(',', ':')) + '\n')
           PY
       - name: Download the exact source-bound native candidate
         env:

@@ -162,7 +162,7 @@ public partial class MainWindow
 
     private void RefreshSettingsAvailability()
     {
-        bool enabled = ready && !closing && !savingSettings && !memoryBusy && !maintenanceBusy && !localModelsBusy && !startingRun && changingRuns.Count == 0;
+        bool enabled = ready && !closing && !savingSettings && !memoryBusy && !intelligenceBusy && !maintenanceBusy && !localModelsBusy && !startingRun && changingRuns.Count == 0;
         AddProfileButton.IsEnabled = enabled && !runningModelProbe;
         RemoveProfileButton.IsEnabled = enabled && currentProfile is not null && !runningModelProbe;
         ProfilePicker.IsEnabled = enabled && !runningModelProbe;
@@ -480,8 +480,8 @@ public partial class MainWindow
         RefreshAvailability();
         try
         {
-            if (runningModelProbe || maintenanceBusy || memoryBusy || localModelsBusy || startingRun || changingRuns.Count > 0)
-                throw new UserInputException("Wait for the current model, maintenance, memory or audit-start operation before saving settings.");
+            if (runningModelProbe || maintenanceBusy || memoryBusy || intelligenceBusy || localModelsBusy || startingRun || changingRuns.Count > 0)
+                throw new UserInputException("Wait for the current model, maintenance, learning, memory or audit-start operation before saving settings.");
             await operation();
         }
         finally

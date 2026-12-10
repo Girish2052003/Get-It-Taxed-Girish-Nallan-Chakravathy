@@ -388,11 +388,13 @@ jobs:
           for evidence in native-architecture installed-native-architecture update-validation managed-runtime-validation runtime-preparation crt-bundle-validation portable-integrity; do
             cp "native-evidence/Windows-validation-evidence-$architecture/$evidence.json" "release-files/$evidence-$architecture.json"
           done
+          cp "native-evidence/Windows-validation-evidence-$architecture/installed-demo/desktop-integration.json" "release-files/desktop-learning-win-$architecture.json"
         done
         for platform in linux-x64 linux-arm64; do
           for evidence in native-credentials managed-runtime-validation runtime-preparation native-architecture installed-native-architecture portable-integrity installer-validation update-validation posix-build; do
             cp "native-evidence/POSIX-validation-evidence-$platform/$evidence.json" "release-files/$evidence-$platform.json"
           done
+          cp "native-evidence/POSIX-validation-evidence-$platform/installed-demo/desktop-integration.json" "release-files/desktop-learning-$platform.json"
         done
     - name: Stage the tested version as a source-bound draft
       env:
@@ -423,6 +425,7 @@ jobs:
           exit 0
         fi
         cp docs/FIRST-START.md release-files/FIRST-START.md
+        cp docs/LEARNING.md release-files/LEARNING.md
         cp docs/RELEASE-VALIDATION.md release-files/RELEASE-VALIDATION.md
         cd release-files
         cp "GetItTaxed-$version-Setup.exe" GetItTaxed-Setup.exe
@@ -440,7 +443,7 @@ jobs:
         python - <<'PY'
         import os, subprocess, sys
         from pathlib import Path
-        assets = sorted(str(p) for p in Path('.').iterdir() if p.is_file() and (p.name.startswith('GetItTaxed-') or p.suffix == '.json' or p.name in {'FIRST-START.md', 'RELEASE-VALIDATION.md', 'SHA256SUMS.txt', 'BUILD-RECEIPT.txt'}))
+        assets = sorted(str(p) for p in Path('.').iterdir() if p.is_file() and (p.name.startswith('GetItTaxed-') or p.suffix == '.json' or p.name in {'FIRST-START.md', 'LEARNING.md', 'RELEASE-VALIDATION.md', 'SHA256SUMS.txt', 'BUILD-RECEIPT.txt'}))
         version = next(line.split(': ', 1)[1] for line in Path('BUILD-RECEIPT.txt').read_text().splitlines() if line.startswith('Version: '))
         subprocess.run([sys.executable, '../scripts/delete_merged_branches.py', '--repo', '..',
                         '--tested-main', os.environ['RELEASE_COMMIT'], '--require-only-main',

@@ -1,0 +1,77 @@
+{
+  "schema": 1,
+  "version": "0.5.0",
+  "status": "passed",
+  "date": "2026-12-10",
+  "boundary": "Focused source validation. Actual signed native/WOW64 upgrade and publisher CI receipts are still required before publication.",
+  "checks": {
+    "focused_tests": {
+      "command": "PYTHONPATH=engine python -m unittest engine.tests.test_release_sequence engine.tests.test_publish_release_evidence engine.tests.test_published_upgrade_gate engine.tests.test_upgrade_learning_fixture engine.tests.test_windows_linux_release_scope -q",
+      "passed": 43,
+      "failed": 0,
+      "reported_seconds": 0.792
+    },
+    "historical_matrix": {
+      "required_cases": 11,
+      "retained_older_cases": 6,
+      "added_published_041_cases": 5,
+      "x86_mode": "wow64_compatibility",
+      "counts_derived_from_registry": true,
+      "active_stable_baseline_must_be_registered": true
+    },
+    "public_041_observation": {
+      "source": "https://api.github.com/repos/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/tags/v0.4.1",
+      "release_id": 475659902,
+      "target_commitish": "680e8307710e9d50d86beaf4295f4382e3c68f7d",
+      "published_at": "2026-12-09T18:54:49Z",
+      "portable_assets": 5,
+      "build_provenance_invented": false
+    },
+    "source_readback": {
+      "status": "passed",
+      "old_source_commit": "e0c9b61b06decb563c856929461dec12fec3437c",
+      "sequence": [
+        "0.4.1",
+        "0.5.0",
+        "0.4.1",
+        "0.5.0"
+      ],
+      "native_signed_upgrade_tested": false,
+      "legacy_tables": 6,
+      "legacy_rows": 23,
+      "added_schema_objects": [
+        "memory_entry_owners",
+        "memory_intelligence_revocations",
+        "memory_owner_namespace",
+        "sqlite_autoindex_memory_entry_owners_1",
+        "sqlite_autoindex_memory_intelligence_revocations_1"
+      ],
+      "legacy_rows_columns_and_schema_unchanged": true,
+      "retained_artifact_bytes_unchanged": true,
+      "historical_entries": 4,
+      "historical_artifacts": 4,
+      "new_report_only_entries": 5,
+      "model_feedback": 64,
+      "evaluated_models": 1,
+      "learning_bytes_survive_old_reader": true,
+      "same_evaluated_model_predictions_after_reupgrade": true,
+      "financial_acceptance_claimed": false
+    },
+    "git_diff_check": "passed"
+  },
+  "source_sha256": {
+    ".github/workflows/publish-update.yml": "7b746623f7d1b6397ccf8708c57b95268cde9aeeae7c1953a98b2757224d66b7",
+    "packaging/published-clients.json": "2c5ecd23fb1031f4dc9b2392ddb9e687461e7ecf0659d1f78b1d77bd138d7f63",
+    "scripts/published_release_history.py": "3fc3111217c3b8cc5e20c3b2d8da25ab4583576dfd0cce995fc463cb79c87945",
+    "scripts/verify_published_upgrade.py": "5fa59225bc34df6d5b3dd4ae76f3e67fd37173346a68e7d3c3c7a515d1f51fa1",
+    "scripts/verify_previous_upgrade.py": "5478bb2b2daf6ea44101feddcc2b70cb133dffa12bb880a0b593b23bfada2526",
+    "scripts/collect_upgrade_evidence.py": "b5235f7e23f58dce9e33b6977ced046b138b328dcdbe6627c63e21fee485549b",
+    "scripts/upgrade_learning_fixture.py": "00346d16b87e1cb758770e9f262d4172c0806af140ac0e4d7e0f2d2ec6e1afb0",
+    "engine/tests/test_release_sequence.py": "89ab3e91882f47446b7c8cc48f410c3536074eef6c5c33a956dc9bf5fe8b0b5b",
+    "engine/tests/test_published_upgrade_gate.py": "ed666754607c66a2323cdfacdb7549a2005d31711a0bf13b390581ace7409790",
+    "engine/tests/test_publish_release_evidence.py": "288c0159079264742acb83a4189a1a4f01fcbe9fab1c36af54d8141ce44f30c9",
+    "engine/tests/test_upgrade_learning_fixture.py": "0ccea4e3a598a0c54b5ef971df1d7f3121c81f57f895b93015922758b7ada9c8",
+    "docs/MAINTENANCE.md": "13baafd60ca576fa1402efcf35f176cb26a5273ff06ec65775b9a676c552c69e",
+    "docs/specs/published-upgrade-memory-validation.md": "6baf2f5a5ba3eb2f82848a385be10040d2d394b167b0d4fec44c965d94c33710"
+  }
+}

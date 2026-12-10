@@ -1,0 +1,232 @@
+{
+  "base_commit": "e0c9b61b06decb563c856929461dec12fec3437c",
+  "client_date": "2026-12-10",
+  "code_and_tests_frozen": true,
+  "executions": [
+    {
+      "command": "PYTHONPATH=engine:. /tmp/get-it-taxed-ml-python/bin/python -m unittest engine.tests.test_aicl_audit_integration engine.tests.test_audit_memory engine.tests.test_report_only_memory engine.tests.test_learning_context engine.tests.test_upgrade_memory_fixture -v",
+      "errors": 0,
+      "failures": 0,
+      "passed": 61,
+      "seconds": 20.684,
+      "skip_reason": "Windows short-path identity requires the Windows filesystem API",
+      "skipped": 1,
+      "tests": 62
+    },
+    {
+      "cases": [
+        "MemoryIntelligenceBoundaryTests.test_unreadable_learning_namespace_abstains_without_breaking_core_memory_reads",
+        "MemoryIntelligenceBoundaryTests.test_run_with_unavailable_namespace_cannot_inherit_local_history_after_recovery",
+        "RealLearningAuditIntegrationTests.test_explicit_preferences_train_evaluate_promote_rerank_and_revoke_real_models",
+        "RealLearningAuditIntegrationTests.test_verified_audit_executes_real_algorithms_and_teaches_only_its_captured_namespace"
+      ],
+      "command": "PYTHONPATH=engine:. /tmp/get-it-taxed-ml-python/bin/python /tmp/aicl-bridge-validation.py",
+      "errors": 0,
+      "failures": 0,
+      "note": "Temporary runner only prints validation_summary from the ordinary unittest cases; it does not replace adapters or execution.",
+      "passed": 4,
+      "seconds": 1.149,
+      "skipped": 0,
+      "tests": 4
+    },
+    {
+      "command": "PYTHONPATH=engine:. /tmp/get-it-taxed-ml-python/bin/python -m unittest engine.tests.test_aicl_audit_integration.CurrentEvidenceIntelligenceTests.test_identical_evidence_in_new_audit_gets_distinct_decision_receipts -v",
+      "passed": 1,
+      "seconds": 0.009,
+      "tests": 1
+    },
+    {
+      "command": "PYTHONPATH=engine:. /tmp/get-it-taxed-ml-python/bin/python -m unittest engine.tests.test_aicl_audit_integration.ApplicationLearningBoundaryTests -v",
+      "corrected_test_error": "Disabled-learning fixture supplied {enabled:false}; RPC requires {config:{enabled:false}}. The test argument was corrected and that case rerun below. Corrupt-store financial execution and mutation ownership gates passed in this invocation.",
+      "errors": 1,
+      "passed": 2,
+      "seconds": 2.334,
+      "tests": 3
+    },
+    {
+      "command": "PYTHONPATH=engine:. /tmp/get-it-taxed-ml-python/bin/python -m unittest engine.tests.test_aicl_audit_integration.ApplicationLearningBoundaryTests.test_learning_disabled_keeps_complete_independent_financial_execution -v",
+      "passed": 1,
+      "seconds": 2.244,
+      "tests": 1
+    },
+    {
+      "command": "PYTHONPATH=engine:. /tmp/get-it-taxed-ml-python/bin/python -m unittest engine.tests.test_aicl_audit_integration.RealLearningAuditIntegrationTests.test_verified_audit_executes_real_algorithms_and_teaches_only_its_captured_namespace -v",
+      "note": "Final configuration/namespace commitment validation rejects edited run ownership before verified memory learning.",
+      "passed": 1,
+      "seconds": 0.337,
+      "tests": 1
+    },
+    {
+      "command": "PYTHONPATH=engine:. /tmp/get-it-taxed-ml-python/bin/python /tmp/aicl-metric-validation.py",
+      "errors": 0,
+      "failures": 0,
+      "modules": [
+        "engine.tests.test_learning_metrics",
+        "engine.tests.test_intelligence_lifecycle",
+        "engine.tests.test_aicl_audit_integration"
+      ],
+      "note": "Temporary ordinary unittest runner additionally printed validation_summary. The two final monitoring-retention tests were added after this invocation. Controlled metric fixtures use InlineExecutor explicitly; the real memory and audit integration cases use the actual isolated service/adapters.",
+      "passed": 59,
+      "reproducible_module_command": "PYTHONPATH=engine:. /tmp/get-it-taxed-ml-python/bin/python -m unittest engine.tests.test_learning_metrics engine.tests.test_intelligence_lifecycle engine.tests.test_aicl_audit_integration -v",
+      "seconds": 9.427,
+      "skipped": 0,
+      "tests": 59
+    },
+    {
+      "bundled_algorithms_executed": 45,
+      "command": "PYTHONPATH=engine:. /tmp/get-it-taxed-ml-python/bin/python -m getittaxed.intelligence.demo",
+      "domains": 12,
+      "lifecycle_checks_passed": 16,
+      "note": "Installed-style isolated synthetic acceptance demonstration after typed-metric and sequence fixes. No client feedback or training state was changed.",
+      "status": "passed"
+    },
+    {
+      "command": "PYTHONPATH=engine:. /tmp/get-it-taxed-ml-python/bin/python -m unittest engine.tests.test_learning_metrics.LearningMetricLifecycleTests.test_monitor_history_exceeds_public_cap_and_keeps_model_metric_scope_boundaries engine.tests.test_learning_metrics.LearningMetricLifecycleTests.test_interleaved_event_pruning_reports_insufficient_monitor_history engine.tests.test_learning_metrics.LearningMetricLifecycleTests.test_regression_drift_grows_on_fixed_scale_and_compares_previous_on_same_scale -v",
+      "corrected_test_error": "The operational-feedback starvation fixture left auto_learn disabled, so the service correctly retained zero operational samples and no model could be promoted. Enabled collection in this test fixture; production code was unchanged by the correction.",
+      "errors": 1,
+      "failures": 0,
+      "passed": 2,
+      "seconds": 0.124,
+      "skipped": 0,
+      "tests": 3
+    },
+    {
+      "command": "PYTHONPATH=engine:. /tmp/get-it-taxed-ml-python/bin/python -m unittest engine.tests.test_learning_metrics.LearningMetricLifecycleTests.test_monitor_history_exceeds_public_cap_and_keeps_model_metric_scope_boundaries engine.tests.test_learning_metrics.LearningMetricLifecycleTests.test_interleaved_event_pruning_reports_insufficient_monitor_history engine.tests.test_learning_metrics.LearningMetricLifecycleTests.test_regression_drift_grows_on_fixed_scale_and_compares_previous_on_same_scale engine.tests.test_intelligence_lifecycle.LearningLifecycle.test_observed_drift_restores_better_previous_model -v",
+      "errors": 0,
+      "failures": 0,
+      "note": "Final code-changing boundary checks: 1,200 retained model observations exceed the unchanged 1,000-event public cap; different company/model/metric/kind excluded; impossible event budgets rejected; interleaved pruning explicitly reports insufficient retained monitoring history; fixed-scale drift and previous-model rollback still work.",
+      "passed": 4,
+      "seconds": 0.949,
+      "skipped": 0,
+      "tests": 4
+    },
+    {
+      "command": "git diff --check -- engine/getittaxed/audit_memory.py engine/getittaxed/intelligence/integration.py engine/getittaxed/intelligence/learning.py engine/getittaxed/intelligence/evaluation.py engine/getittaxed/intelligence/store.py engine/getittaxed/planning.py engine/getittaxed/workers.py engine/getittaxed/scheduler.py engine/tests/test_aicl_audit_integration.py engine/tests/test_learning_metrics.py",
+      "exit_code": 0
+    }
+  ],
+  "financial_independence": {
+    "corrupt_optional_learning_database": "Two exact verified financial reports published; unknown namespace did not inherit local history.",
+    "exact_fixture_outputs": {
+      "totals": [
+        300.3,
+        550.55
+      ],
+      "verified_reports": 2
+    },
+    "existing_current_evidence_regression": "Passed existing two-branch real service regression changing threshold from 25 to 50 and changing current amounts; prior historical constants did not supply new outputs.",
+    "learning_disabled": "Two exact verified financial reports published; zero ML decisions and feedback; existing historical-memory learning remains independently usable."
+  },
+  "kind": "focused_aicl_audit_integration_handover",
+  "limitations": [
+    "Focused suites only; no full suite was run by this agent.",
+    "Windows-only filesystem identity check remains for native Windows CI.",
+    "Untrained supervised capabilities abstain until reliable groups and discriminating labels support evaluated promotion.",
+    "No code commits, pushes, deployment or signing changes were made by this agent.",
+    "Synthetic fixtures establish executable integration and explicit validation boundaries; they do not establish financial accuracy or generalization on client audits.",
+    "Ranking monitors require differently labelled candidates within the same retained query; sequence monitors require the complete prediction context.",
+    "Drift windows can be incomplete under bounded interleaved event retention; this condition is reported explicitly rather than treated as demonstrated stability."
+  ],
+  "metric_contract": {
+    "classification": "Canonical labels for multiclass targets, including numeric labels 0/1/2. Binary Brier loss requires declared actual probabilities or complete normalized class probabilities; raw margins are never clipped into probabilities.",
+    "intervals": "Proper interval score includes interval width and out-of-interval penalties; nominal and observed coverage are recorded. Interval half-width is never substituted for the target prediction.",
+    "model_admission": "Active models require evaluation contract version 2. Champion comparisons are performed on the same held-out samples with one compatible typed metric; incompatible prediction targets are explicitly excluded from numeric comparison.",
+    "monitor_retention": "An internal scope/model/metric-filtered query supports up to two configured drift windows beyond the public 1,000-event display cap. A minimum event budget of two windows is necessary but not sufficient because retention is scope-wide. Interleaved activity can prune model observations; persisted drift_monitor then reports insufficient_retained_history with actual/required counts and does not fabricate drift or rollback.",
+    "operational_limits": "Current or captured-run memory/item/resource limits overlay frozen learned hyperparameters during evaluation and inference.",
+    "ranking": "Equal-query-weighted pairwise discordance with half loss for ties and a constant tied baseline. Query identity combines the original audit group with metadata.query_id. No unequal relevance labels within held-out queries means insufficient_comparisons, not successful evaluation.",
+    "regression_and_reward": "Point losses use the retained training-derived target scale. Reward evaluation uses expected reward predictions, separately from exploration/acquisition scores. Previous and active models are measured on the same scale and compatible contract.",
+    "sequence_boundaries": "Fitting/evaluation use original audit/table identities and contiguous physical row positions. Unrelated tables, gaps or malformed positions reset sequences. An isolated outcome cannot reproduce a full sequence monitor context and reports complete_sequence_required.",
+    "version": 2
+  },
+  "ownership_contract": {
+    "import": "New IDs, pending trust, current namespace; explicit approval required.",
+    "initialization": "Adds the two ownership/revocation tables and indexes only; legacy table populations remain unchanged. Missing ownership rows remain local/local, never reassigned on approval.",
+    "legacy": "Missing ownership row means local/local only.",
+    "normalization": "NFKC, casefold, whitespace collapsed",
+    "revocations": "memory_intelligence_revocations(evidence_id TEXT PRIMARY KEY, created_at TEXT NOT NULL); owner tombstone persists after deletion until the matching namespace confirms invalidation.",
+    "table": "memory_entry_owners(entry_id TEXT PRIMARY KEY, organization_id TEXT NOT NULL, user_id TEXT NOT NULL)"
+  },
+  "real_algorithm_evidence": {
+    "active_models_from_one_verified_audit": 0,
+    "automatic_training_cycles": 3,
+    "brier_loss": 9.360616542069935e-07,
+    "champions_after_underlying_memory_invalidation": 0,
+    "constant_baseline_brier_loss": 0.25,
+    "evaluation": {
+      "baseline": 0.5,
+      "loss_kind": "brier",
+      "target_kind": "classification",
+      "version": 2
+    },
+    "executed_capabilities": {
+      "anomaly_detection": [
+        "isolation_forest",
+        "autoencoder"
+      ],
+      "entity_resolution": [
+        "fellegi_sunter",
+        "jaro_winkler"
+      ],
+      "pattern_discovery": [
+        "apriori",
+        "dbscan"
+      ],
+      "repair_ranking": [
+        "bm25",
+        "latent_semantic"
+      ],
+      "retrieval_ranking": [
+        "bm25",
+        "latent_semantic"
+      ],
+      "semantic_similarity": [
+        "latent_semantic"
+      ],
+      "spreadsheet_structure": [
+        "autoencoder"
+      ],
+      "temporal_change": [
+        "change_point",
+        "cusum"
+      ]
+    },
+    "feedback_capabilities": [
+      "document_classification",
+      "memory_ranking",
+      "online_prediction",
+      "reliability",
+      "repair_ranking",
+      "retrieval_ranking",
+      "spreadsheet_structure",
+      "task_ordering"
+    ],
+    "interpretation": "Controlled synthetic verification and preference fixtures. These demonstrate executable integration and evaluation gates, not client financial accuracy or generalization.",
+    "later_holdout_groups": 2,
+    "ordinary_workflow_effect": "Approved memory preferences caused automatic training, evaluated promotion and changed future memory ordering; invalidating the underlying memory removed all dependent active champions.",
+    "preference_feedback_rows": 16,
+    "promoted_algorithm": "ftrl",
+    "source_rows_in_verified_fixture": 4,
+    "superseded_diagnostic": "An earlier diagnostic reported content_recommendation cosine scores using Brier loss. That was mathematically invalid and is not performance evidence. The final preference result uses actual FTRL probabilities, separate audit groups and the version 2 typed evaluation contract.",
+    "training_groups": 6,
+    "verified_or_observed_feedback_rows": 9
+  },
+  "source_file_hashes_at_handover": {
+    "engine/getittaxed/audit_memory.py": "666c1c20ac6850dcbfd17ee0c4c89f929993569c8fc5725630e3fc326cdea326",
+    "engine/getittaxed/intelligence/algorithms/common.py": "c5d7c796c4500111ff7c51b5b43887d5705b1fcf94840004b0fe7c8898bee645",
+    "engine/getittaxed/intelligence/evaluation.py": "daa678ef8c8dc5184e2b8b984a50d932339dd92893b0bd25a3f00c675fd1a0ce",
+    "engine/getittaxed/intelligence/integration.py": "48c7fa871faaa267342e4de6c5e42eb74307acce3ac86cb27389e0d50cdf3a27",
+    "engine/getittaxed/intelligence/learning.py": "03a7efa3b8ce7aacb9ef59c95adfec0bb8d4c94f3dfa0a41fe054f66fb500be4",
+    "engine/getittaxed/intelligence/registry.py": "52f56252bb91c3470bada0ba86e90de8929f50d5984cf23000156449b5feb304",
+    "engine/getittaxed/intelligence/service.py": "7b6c39096a6ef235e8b5cf47275145eab1c8ae769e73d887c90ffc0d5a0e262b",
+    "engine/getittaxed/intelligence/store.py": "a8393a35d4bc3902594d1c7cae5d049507ae63b5d6969e3eb2ef84c135508002",
+    "engine/getittaxed/planning.py": "33221f9175a2d910dd7611739fa28efef5e5828c78b2ea59b9cadd123c9eb928",
+    "engine/getittaxed/scheduler.py": "995c9f59eac55d3d9f966f85271687a116756267a2829f2b562215c6b9025d6b",
+    "engine/getittaxed/service.py": "1208b8d09276cfad4b34887c5e961b7ce50b8d1edfe3a3cb93bfa2bce1557338",
+    "engine/getittaxed/workers.py": "3b094302a737c7fcec8eace336d28c062061280543364ccfd92ded86a03c7b87",
+    "engine/tests/test_aicl_audit_integration.py": "7df9fbdca8e19e53d2d1200d780a4495dc7e3c747aadcda0d73050f482582d90",
+    "engine/tests/test_intelligence_lifecycle.py": "5163516ac7d0a09e987bc41a7f84eacf083502ca276b79234fa61395b385b80f",
+    "engine/tests/test_learning_metrics.py": "566fef6f81063a09f58518e0a22f3f17ab86d4831bab9057c06a83c22dca72ea"
+  },
+  "source_snapshot_note": "Hashes identify the final frozen integration/metric handover source. The original 62-test batch preceded final namespace-fault, commitment and metric changes. The later 59-test focused batch covered all metric, lifecycle and audit integration modules before the narrow monitoring-retention fix; the final four targeted checks cover that fix and existing drift rollback. The release owner runs the consolidated suite after this code freeze.",
+  "version": "0.5.0"
+}

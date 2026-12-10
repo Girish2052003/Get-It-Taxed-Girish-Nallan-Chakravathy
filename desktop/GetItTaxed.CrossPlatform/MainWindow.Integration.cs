@@ -159,6 +159,14 @@ public sealed partial class MainWindow
             mappingKind.SelectedItem = "field"; memoryLogical.Text = "Purchase value"; memoryPhysical.Text = "Amount";
             await InvokeBindingAsync("Approve company mapping");
             memoryEntries.SelectedItem = memoryEntries.ItemsSource!.Cast<MemoryItem>().First(entry => entry.Layer == "semantic" && entry.State == "active");
+            string ratedMemoryId = MemoryId();
+            await InvokeBindingAsync("This memory was useful");
+            await InvokeBindingAsync("This memory was not useful");
+            var ratedMemory = await RequestAsync("memory.get", new JsonObject { ["id"] = ratedMemoryId });
+            var ratings = ratedMemory["history"].Entries().Where(item => item.Text("action") == "ranking_feedback").ToArray();
+            Require(ratings.Length == 2 && ratings[0]["details"].Flag("useful") && !ratings[1]["details"].Flag("useful")
+                && ratings.All(item => !item["details"].Flag("financial_correctness_claim")), "Memory usefulness controls did not record explicit ranking preferences.");
+            evidence["memory_usefulness_feedback_controls"] = true;
             memoryNote.Text = "Exclude freight from purchase value; historical threshold 25 must use the current template instead.";
             correctionCategory.SelectedItem = "source_population";
             await InvokeBindingAsync("Approve correction and invalidate the old method");
@@ -206,6 +214,7 @@ public sealed partial class MainWindow
             evidence["paused_model_switch_explicit_action_and_future_settings_separation"] = true;
             await VerifyRejectedCompletedRecheckAsync(demo, dataDirectory);
             evidence["rejected_completed_recheck_refreshes_current_reports"] = true;
+            evidence["learning"] = await ExerciseIntelligenceBindingsAsync(client, demo);
             return evidence;
         }
         finally

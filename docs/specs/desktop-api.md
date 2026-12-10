@@ -44,3 +44,104 @@ API keys are entered through a password control. An omitted `api_key` keeps the 
 The reasoning selector comes from `capabilities.reasoning_efforts`. Thinking budget can be set for Anthropic and Gemini profiles that declare support. Temperature is sent when declared and specified. Chat Completions profiles can select the documented `max_completion_tokens` or `max_tokens` output limit parameter; both use the same enforced token budget. Provider settings and runtime settings share one save operation. The update source has a separate save action that leaves provider and runtime drafts in the editor.
 
 Update activation is delegated to the engine's verified staging flow. After user confirmation and successful staging, the desktop requires the reported executable to be `<install-root>/GetItTaxed.Launcher.exe`. It closes the engine, starts that stable launcher with `--activate`, and closes the desktop. The launcher waits for the recorded processes to exit, verifies both staged and previous version hashes, writes a flushed transaction journal before directory changes, and tests the replacement desktop's private engine before committing. A startup after an incomplete transaction restores the previous version. Online checks are initiated by the user; redirects are bounded and each destination must satisfy the current network policy. Offline imports accept the signed package file directly. Diagnostic export creates a user-selected ZIP locally.
+
+## AICL Learning page (0.5.0)
+
+Both WPF and Avalonia expose the same Learning page. Framework-specific view
+builders share `MainWindow.Intelligence.Shared.cs` for request correlation,
+preference persistence, lifecycle actions and executable binding assertions.
+The page complements Audit Memory: the existing page manages retained methods,
+examples and corrections; Learning shows algorithm executions, statistical
+models, preferences and evaluation evidence.
+
+Learning configuration has its own engine store and `intelligence.configure`
+method. Saving a provider or execution-settings draft cannot overwrite it.
+Simple learning saves clone the complete saved configuration before changing
+their displayed fields, preserving advanced algorithm, model-asset, resource
+and evaluation settings. The full JSON editor is an explicit separate save
+action. Invalid JSON is rejected; status refresh does not erase either draft.
+Reload saved preferences intentionally replaces both editors with engine state.
+
+The scope controls show known companies and accept the exact company used by an
+audit. An explicit general-workspace checkbox admits model and feedback actions
+for the empty company scope. The overview separates selected-scope counters
+from totals across the saved organization/user namespace. Organization and
+profile labels are local namespaces within the operating-system account, not
+remote authentication. Response correlation includes company, saved namespace,
+engine connection and revision, preventing delayed results from replacing a
+newly selected scope.
+
+| Desktop action | Engine method | Parameters | Evidence displayed |
+| --- | --- | --- | --- |
+| Refresh learning | `intelligence.status` | Optional `company` | Scope, config, selected and namespace counts, known companies, message |
+| Inspect algorithms | `intelligence.algorithms` | Optional `company` | Executable IDs, domains, availability reason, learning state, execution and model counts |
+| Inspect recorded choices | `intelligence.events` | Optional `company`, `limit:50` | Event identity, capability, time and complete bounded details |
+| Inspect statistical models | `intelligence.models` | Optional `company` | Version identity, status, train/holdout counts, metrics and provenance |
+| Save learning preferences | `intelligence.configure` | Complete `config` object | Engine-normalized saved configuration |
+| Learn from checked examples | `intelligence.train` | `company`, optional `capability` and selected `algorithm_id` | Actual training/evaluation outcome or explicit lack of eligible data |
+| Evaluate or activate selected model | `intelligence.evaluate`, `intelligence.promote` | `company`, `model_id` | Engine evaluation and promotion receipt |
+| Restore previous model | `intelligence.rollback` | `company`, selected model's `capability` | Previous model restoration receipt |
+| Rate a recorded choice | `intelligence.feedback` | `company`, `decision_id`, `score:0` or `1`, optional `reason` | Scoped usefulness preference; no financial approval |
+| Export, import or forget selected learning | `intelligence.export`, `intelligence.import`, `intelligence.forget` | `company`, file `path` for export/import; explicit optional `approve_preferences` for import | Scope-specific action receipt |
+| Suggest next action | `intelligence.recommendations` | `company`, allowlisted action IDs/labels and bounded status context | Ranked buttons, actual decision/model identity, learned/starting-state explanation |
+| Click a suggested action | `intelligence.preference` | `company`, `decision_id`, `action_id`, `reason` | Explicit relative preference before the existing UI action runs |
+| Inspect local library packs | `intelligence.runtime.status` | None | Admitted local pack list and provenance |
+| Import local library pack | `intelligence.runtime.import` | Local `path`, optional expected `sha256` | Verified import receipt and refreshed algorithm availability |
+| Check learning | `intelligence.demo` | None | Isolated real fit/predict/evaluation/promotion/rollback checks and executed algorithm IDs |
+
+Algorithm rows distinguish `ready`, `awaiting_evaluated_model`, `active` and
+`unavailable`. An installed supervised adapter is not presented as a trained
+model. Details preserve the exact missing-dependency or model-asset reason.
+Model activation remains subject to engine evaluation; imported model state
+cannot bypass local retraining and evaluation. The import preference checkbox
+is cleared after use, and its label requires review of the chosen file.
+
+Suggestions can only reorder four existing actions: review recorded choices,
+review saved models, learn from checked examples, and run the isolated learning
+check. Unknown IDs are ignored. A recommendation response never navigates or
+executes an action; only an actual click records a preference and calls the
+existing allowlisted handler. Viewing suggestions can record the algorithm's
+decision, but it never creates a training preference. For a new scope, the UI
+retains the original available-action order and
+explicitly says that no learned ordering is active; an underlying `fallback`
+decision with no executed algorithms is never relabeled as successful ML.
+Automatic suggestion refresh is bounded to once per minute while the Learning page is visible;
+status polling is bounded to once per five seconds. Disabling learning or
+changing the saved configuration clears earlier suggestion buttons.
+
+Status, catalogue, event and model inspection remain available during an audit.
+Configuration, model training/activation/rollback, feedback, imports, deletion
+and the synthetic learning check require an idle workspace. The UI also checks
+the retained `invocation_active` flag when a terminal status is visible. The
+engine independently enforces mutation ownership. Learning mutations disable
+audit start/resume and conflicting configuration actions until they finish.
+
+Library-pack import accepts a user-selected local `.gitml` or `.zip` archive and
+an optional 64-hexadecimal expected SHA-256. The UI explains that these are
+trusted executable Python/native libraries, can run with the account's
+permissions, and stay outside signed application files. Import does not
+download anything; a locally calculated hash alone does not authenticate the
+publisher. Model weights and algorithm parameters remain separately configured.
+
+The Audit Memory page adds useful/not-useful controls for active approved or
+engine-verified procedural, semantic and corrective entries. Both call
+`memory.feedback {id,useful}` and retain the engine's statement that relevance
+feedback does not claim financial correctness. Pending, invalidated, episodic
+and working entries do not expose those actions.
+
+### Executable desktop acceptance
+
+Both existing native integration probes now invoke the shared learning binding
+checks through the real private `EngineClient`. The Avalonia headless harness
+also accepts `--learning-only` after its fresh isolated output directory to run
+the new controls without repeating unrelated form checks during development.
+The normal harness and native installation gates retain all existing checks.
+
+The learning probe exercises real preference/configuration persistence,
+provider-settings preservation, unsaved drafts, invalid JSON, stale scope
+responses, suggested-action preference capture, runtime-pack status and missing
+file rejection, active-audit mutation guards, and the full isolated learning
+demo. It asserts that the demo did not add company learning records. Native
+form probes also exercise both memory relevance controls. Synthetic statistical
+model execution is reported separately from configured LLM inference and from
+native-window/install acceptance; a headless pass cannot establish the latter.

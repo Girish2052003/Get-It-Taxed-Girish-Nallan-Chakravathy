@@ -15,7 +15,9 @@ import subprocess
 import sys
 import tempfile
 
-from published_release_history import PUBLISHED_CLIENTS, require_newer_release
+from published_release_history import PUBLISHED_CLIENTS, require_newer_release, version_components
+from upgrade_learning_fixture import (LEARNING_CHECKS, file_fingerprints, memory_snapshot,
+                                      verify_memory_transition)
 from verify_native_distribution import (LINUX_ABI_MODE, execution_mode, native_execution_verdict,
                                         private_interpreter, require_host_family, sha256_file, verify_linux_abi_evidence)
 
@@ -52,6 +54,8 @@ def validate_upgrade_result(result, platform, previous, current, *, allow_wow64=
                 "original_recovery_component", "production_publisher_signature",
                 "approved_historical_examples", "historical_artifact_integrity", "historical_method_retrieval",
                 "new_memory_bytes_retained_through_rollback", "new_memory_retrieved_after_reupgrade")
+    if version_components(current) >= (0, 5, 0):
+        required += ("legacy_memory_schema_retained", *LEARNING_CHECKS)
     if any(result.get("verified", {}).get(name) is not True for name in required):
         raise ValueError("Published upgrade receipt is missing a required preservation or execution check.")
 
@@ -125,6 +129,14 @@ assert Path(getittaxed.__file__).resolve().is_relative_to(Path(sys.argv[2]).reso
 import upgrade_memory_fixture
 print(json.dumps(getattr(upgrade_memory_fixture,sys.argv[4])(sys.argv[1],json.loads(sys.argv[5]))))
 """, Path(__file__).parent, action, json.dumps(fixture))
+
+    def learning_fixture(action):
+        if action not in {"seed_learning", "observe_learning"}:
+            raise ValueError("Unknown upgrade learning fixture action")
+        return script("""sys.path.insert(0,sys.argv[3])
+import upgrade_learning_fixture
+print(json.dumps(getattr(upgrade_learning_fixture,sys.argv[4])(sys.argv[1])))
+""", Path(__file__).parent, action)
 
     checks, stages = [], []
     receipt = {"schema": 1, "passed": False, "upgrade_performed": False, "platform": platform,
@@ -224,8 +236,12 @@ print(json.dumps(memory.dispatch('memory.add_mapping',{'company':'Synthetic Publ
         memory_files = {p.relative_to(data / "memory").as_posix(): sha256_file(p)
                         for p in (data / "memory").rglob("*") if p.is_file()}
         original_memory_files = dict(memory_files)
+        has_learning = version_components(current) >= (0, 5, 0)
+        legacy_memory = memory_snapshot(data) if has_learning else None
+        migration = None
 
-        def retained():
+        def retained(*, initialize_learning_schema=False):
+            nonlocal memory_files, migration
             if script(inspect_state, created["id"]) != before:
                 raise AssertionError("Published upgrade changed credentials, configuration, approved memory or original task attempts.")
             if script(inspect_sources) != old_sources:
@@ -234,7 +250,12 @@ print(json.dumps(memory.dispatch('memory.add_mapping',{'company':'Synthetic Publ
                 raise AssertionError("Published upgrade changed approved historical examples, artifact integrity or actual method retrieval.")
             current_memory = {p.relative_to(data / "memory").as_posix(): sha256_file(p)
                               for p in (data / "memory").rglob("*") if p.is_file()}
-            if current_memory != memory_files:
+            if initialize_learning_schema:
+                migration = verify_memory_transition(legacy_memory, memory_snapshot(data), memory_files, current_memory)
+                # Only after every legacy row, column, object and artifact has
+                # been verified can the documented additive schema be frozen.
+                memory_files = current_memory
+            elif current_memory != memory_files:
                 raise AssertionError("Published upgrade changed the retained audit-memory database bytes.")
             if {name: sha256_file(root / name) for name in recovery_hashes} != recovery_hashes:
                 raise AssertionError("An application update replaced the original independent recovery component.")
@@ -243,7 +264,7 @@ print(json.dumps(memory.dispatch('memory.add_mapping',{'company':'Synthetic Publ
         if staged.get("version") != current or not Path(staged["activation_executable"]).samefile(launcher):
             raise AssertionError("The actual old updater did not stage the intended signed update through its recovery launcher.")
         observe("staged", previous)
-        activate(); observe("activated", current); retained()
+        activate(); observe("activated", current); retained(initialize_learning_schema=has_learning)
         checks.append("Original published client authenticated the production-signed update; actual activation preserved user state and legacy source rows")
         integration = root / "upgraded-desktop-audit"
         subprocess.run([str(launcher), "--integration-test", str(integration)], check=True, timeout=300, env=environment)
@@ -255,17 +276,40 @@ print(json.dumps(memory.dispatch('memory.add_mapping',{'company':'Synthetic Publ
         # Subsequent rollback/re-upgrade must preserve its new exact bytes too.
         memory_files = {p.relative_to(data / "memory").as_posix(): sha256_file(p)
                         for p in (data / "memory").rglob("*") if p.is_file()}
+        learning_before = learning_fixture("seed_learning") if has_learning else None
+        learning_files = file_fingerprints(data / "intelligence") if has_learning else None
+        if has_learning and not learning_files:
+            raise AssertionError("The installed new application did not persist its evaluated learning model.")
+
+        def retained_learning_bytes():
+            if has_learning and file_fingerprints(data / "intelligence") != learning_files:
+                raise AssertionError("Rollback or re-upgrade changed the retained learning model, preferences or lifecycle bytes.")
+
         script(rollback); activate(); observe("rolled_back", previous); retained()
+        retained_learning_bytes()
         checks.append("Real rollback retained new report-only memory bytes and reopened preexisting historical methods; the old binary was not asked to interpret the new record kind")
-        script(install, update); activate(); observe("reactivated", current); retained()
+        script(install, update); activate(); observe("reactivated", current)
+        # Check before current memory retrieval is allowed to record a fresh ML
+        # decision. The old binary is never asked to interpret future ML state.
+        retained_learning_bytes(); retained()
         if memory_fixture("observe_report_only", report_only_fixture) != report_only_before:
             raise AssertionError("Re-upgrade changed or could not retrieve the new approved report-only memory.")
         checks.append("The same production-signed update activated again and retained exact historical record populations")
+        if has_learning:
+            if learning_fixture("observe_learning") != learning_before:
+                raise AssertionError("Re-upgrade could not reuse the exact evaluated learning model and preference state.")
+            checks.append("New learning configuration, scoped preferences and evaluated JSON model survived rollback byte-for-byte; re-upgrade reused the same model for actual predictions")
         receipt["verified"] = {key: True for key in ("protected_credential", "provider_configuration", "verified_tasks_and_attempts",
                                                      "approved_audit_memory", "legacy_source_rows", "independent_desktop_workbook_oracle",
                                                      "original_recovery_component", "production_publisher_signature",
                                                      "approved_historical_examples", "historical_artifact_integrity", "historical_method_retrieval",
                                                      "new_memory_bytes_retained_through_rollback", "new_memory_retrieved_after_reupgrade")}
+        if has_learning:
+            receipt["verified"].update({key: True for key in ("legacy_memory_schema_retained", *LEARNING_CHECKS)})
+            receipt["memory_schema_transition"] = migration
+            receipt["learning_preservation"] = {"files": learning_files, "observation": learning_before,
+                "old_binary_interpretation_tested": False, "actual_prediction_after_reupgrade": True,
+                "financial_acceptance_claimed": False}
         receipt.update(passed=True, upgrade_performed=True, retained_source_populations=old_sources,
                        original_approved_memory_files=original_memory_files, approved_memory_files=memory_files,
                        recovery_component_files=recovery_hashes,

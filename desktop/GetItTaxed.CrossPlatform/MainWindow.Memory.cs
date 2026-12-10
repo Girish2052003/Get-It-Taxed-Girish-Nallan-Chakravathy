@@ -97,6 +97,12 @@ public sealed partial class MainWindow
             await RequestAsync("memory.delete", new JsonObject { ["id"] = id }, TimeSpan.FromMinutes(30)); memoryDetails.Text = ""; await RefreshMemoryAsync();
         }, () => SelectedMemory is not null);
         review.Children.Add(memoryDetails);
+        var feedback = Row(review);
+        MemoryAction(feedback, "This memory was useful", () => SubmitMemoryUsefulnessAsync(true),
+            () => SelectedMemory is { State: "active", Trust: "user_approved" or "engine_verified", Layer: "procedural" or "semantic" or "corrective" });
+        MemoryAction(feedback, "This memory was not useful", () => SubmitMemoryUsefulnessAsync(false),
+            () => SelectedMemory is { State: "active", Trust: "user_approved" or "engine_verified", Layer: "procedural" or "semantic" or "corrective" });
+        review.Children.Add(Hint("Rate only an approved method, mapping or correction. This teaches relevance preferences; it does not mark a financial answer as correct."));
         review.Children.Add(Hint("Unsuccessful-attempt candidates remain pending. Their approved diagnostic patterns can guide review but do not declare a failed method correct. Learned observation styles retain finite language and format features, without old prose or amounts."));
         var corrections = Section(page, "Correct a reusable method", "Describe the method meaning for this company. Saved guidance removes historical numbers, dates and source references and remains advisory. Inspect the saved result before using it in future audits.");
         Field(corrections, "Correction category", correctionCategory); Field(corrections, "Correction or invalidation explanation", memoryNote);
@@ -121,6 +127,12 @@ public sealed partial class MainWindow
         memoryBusy = true; RefreshActions();
         try { await handler(); } finally { memoryBusy = false; RefreshActions(); }
     }, () => MemoryAvailable && (selection?.Invoke() ?? true));
+    private async Task SubmitMemoryUsefulnessAsync(bool useful)
+    {
+        await RequestAsync("memory.feedback", new JsonObject { ["id"] = MemoryId(), ["useful"] = useful });
+        await RefreshMemoryAsync();
+        ShowNotice("Preference saved. Financial verification is unchanged.");
+    }
     private async Task RefreshMemoryAsync()
     {
         if (refreshingMemory) return;

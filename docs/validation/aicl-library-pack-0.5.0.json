@@ -1,0 +1,97 @@
+{
+  "schema": 1,
+  "executed_at_utc": "2026-12-10T01:34:26.169823+00:00",
+  "python": "3.12.16",
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "fixture_data": "synthetic only; no user or company records",
+  "network_used": false,
+  "source_sha256": {
+    "engine/getittaxed/intelligence/algorithms/__init__.py": "994ae9cc43b6f86c42ccebb3f09cb060227fb6780d434f85e8cf7a99222a70be",
+    "engine/getittaxed/intelligence/algorithms/common.py": "f13a321ab312e890ab28ed32a5b99aa1b3ba19b1118a433f3f693a029aab49b1",
+    "engine/getittaxed/intelligence/algorithms/optimization.py": "7572b141181d398038fdea09c49b6bb59b7420baa0cbea432676ae444342265c",
+    "engine/getittaxed/intelligence/algorithms/optional.py": "98046ad1f673ae88d060bb11e241a231925caec73548a34b5a43351a713c6112",
+    "engine/getittaxed/intelligence/algorithms/relationships.py": "4083e964ddb4ca58afcaaea127da364d47654a2f387eba407130b3922d6edba2",
+    "engine/getittaxed/intelligence/algorithms/reliability.py": "1c8e4ac5536d6d0a1230d8d55b2c533db85dadcf04bba5d8b4288be0e67cd155",
+    "engine/getittaxed/intelligence/algorithms/retrieval.py": "00c5697f5808056653e580f8e69fba92698f62c626a38eb3add6b49b6fd092ab",
+    "engine/getittaxed/intelligence/algorithms/sequence.py": "fc3bd83f0b6e0f35e9996d4683f5d448763d9d8439bccc12ade67a582abe8420",
+    "engine/getittaxed/intelligence/algorithms/supervised.py": "8335d337a8adca94798b50a10f8084cff278088ced769681cf557ac9812b31fe",
+    "engine/getittaxed/intelligence/algorithms/unsupervised.py": "47a3c6bbf56170fe0d41dc55da709bc9f2959ed0c0142779167443fbd1a27ce6",
+    "engine/getittaxed/intelligence/library_packs.py": "79357a77ed1819fffff8e81579041167fb4993ecab74c01111f29142137d7d03",
+    "engine/getittaxed/intelligence/runtime.py": "eec0a7dcfc6e4ede701afb2eef3221013675f21d08f82756ed351375101f2d8b",
+    "scripts/build_ml_library_pack.py": "fe0e3718dc049ddde7573cf82b019a28982314dcd7dd496b9aebe99de4d98210",
+    "scripts/verify_optional_ml.py": "3d248549f5f608d8b199c3ae035c91ce6fb6006af8791f1366037e3efb963bcb"
+  },
+  "kind": "admitted-native-library-pack-worker-execution",
+  "source_archive_sha256": "4cf0e676d515e7e1647ca4ffcaf12b3a46b36578609cb90dc503b9f753a41f13",
+  "parent_initially_has_numpy_or_lightgbm": false,
+  "distributions": [
+    {
+      "name": "joblib",
+      "version": "1.5.3"
+    },
+    {
+      "name": "lightgbm",
+      "version": "4.7.0"
+    },
+    {
+      "name": "narwhals",
+      "version": "2.31.0"
+    },
+    {
+      "name": "numpy",
+      "version": "2.3.5"
+    },
+    {
+      "name": "scikit-learn",
+      "version": "1.8.0"
+    },
+    {
+      "name": "scipy",
+      "version": "1.17.0"
+    },
+    {
+      "name": "threadpoolctl",
+      "version": "3.6.0"
+    }
+  ],
+  "archive_files": 3149,
+  "expanded_bytes": 208121210,
+  "provenance": "expected_sha256_verified",
+  "algorithm": "lightgbm",
+  "training_examples": 80,
+  "prediction": {
+    "status": "ok",
+    "scores": [
+      0.09791080350949462,
+      0.9020891964905053
+    ],
+    "score_kind": "model_probability_uncalibrated",
+    "higher_is_better": true,
+    "labels": [
+      "0",
+      "1"
+    ],
+    "details": {
+      "classes": [
+        "0",
+        "1"
+      ],
+      "class_scores": [
+        [
+          0.9020891964905053,
+          0.09791080350949462
+        ],
+        [
+          0.09791080350949466,
+          0.9020891964905053
+        ]
+      ]
+    }
+  },
+  "child_process_used": true,
+  "parent_import_path_unchanged": true,
+  "population_unchanged_after_native_execution": true,
+  "mutation_rejected_before_execution": true,
+  "worker_closed_after_mutation": true,
+  "passed": true
+}

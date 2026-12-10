@@ -188,11 +188,29 @@ public partial class MainWindow
                 "Windows report-only import lost missing historical context or granted premature trust.");
             evidence["report_only_memory_optional_controls_and_real_import"] = true;
 
+            var ratedMapping = await RequestAsync("memory.add_mapping", new JsonObject
+            {
+                ["company"] = "Example Trading", ["mapping_kind"] = "field", ["logical"] = "Learning control probe", ["physical"] = "Mapped source heading"
+            });
+            await RefreshMemoryAsync();
+            memoryEntries.SelectedItem = memoryEntries.ItemsSource.Cast<MemoryRow>().Single(row => row.Id == ratedMapping.Text("id"));
+            RefreshMemoryAvailability();
+            BindingRequire(memoryUsefulButton?.IsEnabled is true && memoryNotUsefulButton?.IsEnabled is true,
+                "Approved memory usefulness controls are unavailable.");
+            await SubmitMemoryUsefulnessAsync(true);
+            await SubmitMemoryUsefulnessAsync(false);
+            var ratedMemory = await RequestAsync("memory.get", new JsonObject { ["id"] = ratedMapping.Text("id") });
+            var ratings = ratedMemory["history"].Entries().Where(item => item.Text("action") == "ranking_feedback").ToArray();
+            BindingRequire(ratings.Length == 2 && ratings[0]["details"].Flag("useful") && !ratings[1]["details"].Flag("useful")
+                && ratings.All(item => !item["details"].Flag("financial_correctness_claim")), "Windows memory feedback did not retain both relevance preferences.");
+            evidence["memory_usefulness_feedback_controls"] = true;
+
             ProfileProtocol.SelectedValue = "openai_chat"; ProfileModel.Text = "synthetic-old-model"; ProfileTimeout.Text = "10";
             await VerifyStaleFailedProbeAsync();
             evidence["stale_failed_model_test_discarded"] = true;
             await VerifyRejectedCompletedRecheckAsync(demonstration, dataDirectory);
             evidence["rejected_completed_recheck_refreshes_current_reports"] = true;
+            evidence["learning"] = await ExerciseIntelligenceBindingsAsync(client, demonstration);
             return evidence;
         }
         finally
@@ -226,7 +244,7 @@ public partial class MainWindow
             try { await ChangeRunAsync("audit.resume", id); }
             catch (Exception exception) when (exception.Message.Contains("integrity commitment", StringComparison.Ordinal)) { rejected = true; }
             BindingRequire(rejected && activeRun.Text("status") == "waiting" && !activeRun["reports"].Entries().Any()
-                && historyRun.Text("status") == "waiting" && !historyRun["reports"].Entries().Any()
+                && historyRun is not null && historyRun.Text("status") == "waiting" && !historyRun["reports"].Entries().Any()
                 && ReportsList.Items.Count == 0,
                 "A rejected completed-run recheck left an earlier verified report displayed as current.");
             foreach (var report in reports)

@@ -1,0 +1,73 @@
+"""Executable, extensible capability registry. It never installs packages."""
+from __future__ import annotations
+
+import copy
+import re
+from .contracts import Algorithm
+
+
+class AlgorithmRegistry:
+    def __init__(self, algorithms=None, *, dependency_paths=None):
+        if algorithms is None:
+            from .algorithms import get_algorithms
+            algorithms = get_algorithms()
+        self._algorithms = {}
+        self.dependency_paths = dependency_paths or (lambda: [])
+        for algorithm in algorithms:
+            self.register(algorithm)
+
+    def register(self, algorithm):
+        if not isinstance(algorithm, Algorithm) or type(algorithm).run is Algorithm.run:
+            raise ValueError("A registered algorithm must have an executable implementation.")
+        spec = algorithm.spec
+        if not re.fullmatch(r"[a-z][a-z0-9_.-]{1,95}", spec.id) or not spec.capabilities:
+            raise ValueError("An algorithm needs a stable identifier and capabilities.")
+        if spec.id in self._algorithms:
+            raise ValueError("Duplicate algorithm identifier: " + spec.id)
+        if type(spec.implementation_version) is not int or spec.implementation_version < 1:
+            raise ValueError("An algorithm needs a positive implementation version.")
+        if spec.supervised and type(algorithm).fit is Algorithm.fit:
+            raise ValueError("A learning algorithm must implement fitting.")
+        self._algorithms[spec.id] = algorithm
+
+    def get(self, identity):
+        if identity not in self._algorithms:
+            raise ValueError("Unknown installed learning algorithm: " + str(identity))
+        return self._algorithms[identity]
+
+    def parameters(self, identity, config, *, dependency_paths=None):
+        params = copy.deepcopy(config)
+        params.update(config.get("algorithm_parameters", {}).get(identity, {}))
+        params["local_asset"] = copy.deepcopy(config.get("local_assets", {}).get(identity))
+        params["_dependency_paths"] = list(self.dependency_paths() if dependency_paths is None else dependency_paths)
+        return params
+
+    def execution_parameters(self, identity, config, model_parameters=None):
+        params = copy.deepcopy(model_parameters) if model_parameters else self.parameters(identity, config)
+        # A learned coefficient/asset remains reproducible; an older model does
+        # not have permission to exceed today's request/run resource limits.
+        for key in ("resource_adaptation", "max_memory_mb", "memory_reserve_mb", "max_items"):
+            if key in config:
+                params[key] = config[key]
+        return params
+
+    def catalogue(self, config, capability=None):
+        result = []
+        dependency_paths = self.dependency_paths()
+        for adapter in self._algorithms.values():
+            spec = adapter.spec
+            if capability and capability not in spec.capabilities:
+                continue
+            try:
+                availability = adapter.availability(self.parameters(spec.id, config, dependency_paths=dependency_paths))
+                if not isinstance(availability, dict) or type(availability.get("available")) is not bool:
+                    raise ValueError("Adapter did not report availability.")
+            except Exception as exc:
+                availability = {"available": False, "reason": str(exc)[:500]}
+            if spec.id in config.get("disabled_algorithms", []):
+                availability = {"available": False, "reason": "Disabled in the saved learning settings."}
+            result.append({**spec.public(), **availability})
+        return result
+
+    def candidates(self, config, capability):
+        return [self.get(item["id"]) for item in self.catalogue(config, capability) if item["available"]]

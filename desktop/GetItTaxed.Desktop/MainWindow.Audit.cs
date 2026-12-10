@@ -35,7 +35,7 @@ public partial class MainWindow
     private bool TrackedAuditActive => RunIsBusy(activeRun) || RunIsBusy(historyRun);
     private bool AuditOwnsWorkspace => startingRun || changingRuns.Count > 0 || TrackedAuditActive
         || activeRun.Flag("configuration_update_pending") || historyRun.Flag("configuration_update_pending");
-    private bool CanRunIdleOperation => ready && !closing && !AuditOwnsWorkspace && !savingSettings && !memoryBusy
+    private bool CanRunIdleOperation => ready && !closing && !AuditOwnsWorkspace && !savingSettings && !memoryBusy && !intelligenceBusy
         && !localModelsBusy && !maintenanceBusy && !runningModelProbe;
 
     private void RequireIdleOperation()

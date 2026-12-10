@@ -744,8 +744,18 @@ class Application:
                                                settings_saver=self.store.save)
         from .model_catalog import ModelCatalog
         self.model_catalog = ModelCatalog(self.data_dir, lambda: ProviderGateway(self.store.get(), self.store.credentials))
+        self.intelligence_busy = False
+        self.intelligence_error = None
+        try:
+            from .intelligence import IntelligenceService
+            self.intelligence = IntelligenceService(self.data_dir, event=self.emit)
+        except Exception as exc:
+            # Optional learning storage/dependencies cannot remove the user's
+            # existing audit workflow. The Learning page reports the real cause.
+            self.intelligence = None
+            self.intelligence_error = str(exc)
         from .audit_memory import MemoryStore
-        self.memory = MemoryStore(self.data_dir)
+        self.memory = MemoryStore(self.data_dir, intelligence=self.intelligence)
         for path in (self.data_dir / "runs").glob("*/run.json") if recover else ():
             record = json.loads(path.read_text(encoding="utf-8"))
             if record.get("status") in {"queued", "indexing", "planning", "running"} or (record.get("invocation_started_at") and record.get("status") != "verified"):
@@ -791,8 +801,22 @@ class Application:
         self._update(run_id, progress=data)
         self.emit({"event": "progress", "run_id": run_id, "data": data})
 
+    def _capture_learning(self):
+        try:
+            if self.intelligence is None:
+                raise ValueError(self.intelligence_error or "Learning is unavailable.")
+            return self.intelligence.config(), True
+        except Exception as exc:
+            from .intelligence.store import DEFAULTS
+            self.intelligence_error = str(exc)
+            # Disabled execution is explicit; this must not reassign a failed
+            # namespace to local/local historical memory.
+            return {**copy.deepcopy(DEFAULTS), "enabled": False, "auto_learn": False, "auto_promote": False}, False
+
     def start(self, params, *, authored_requirements=None, model_acceptance=False):
         with self.lock:
+            if self.intelligence_busy:
+                raise ValueError("Wait for the current learning update to finish before starting an audit.")
             if self.active or self.reconfiguring:
                 raise ValueError("An audit is already active. Finish or cancel it first.")
             if self.local_models.is_busy:
@@ -819,12 +843,16 @@ class Application:
         directory.mkdir(parents=True)
         snapshot = directory / ("template" + template.suffix.lower())
         out = output / (datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + identity[:8])
+        intelligence_config, namespace_available = self._capture_learning()
         record = {"run_id": identity, "status": "queued", "created_at": now(), "template_path": str(template),
                   "source_path": str(source), "snapshot_path": str(snapshot), "output_dir": str(out),
                   "settings": settings, "initial_execution_settings": copy.deepcopy(settings),
                   "configuration_revisions": [], "resource_selection": resource_selection,
                   "reports": [], "issues": [], "summary": {}, "progress": {"message": "Queued"},
                   "demonstration": bool(params.get("demonstration", False)), "model_acceptance":bool(model_acceptance), "engine_version": __version__,
+                  "intelligence_contract": 1,
+                  "intelligence_config": intelligence_config,
+                  "intelligence_namespace_available": namespace_available,
                   "snapshot_sha256": None, "imported_plan_path": str(plan_file) if plan_file else None, "elapsed_seconds": 0}
         atomic_json(directory / "run.json", record)
         # This internal argument is used by the bundled demonstration and
@@ -838,6 +866,8 @@ class Application:
 
     def _launch(self, run_id):
         with self.lock:
+            if self.intelligence_busy:
+                raise ValueError("Wait for the current learning update before resuming the audit.")
             if self.active or self.reconfiguring:
                 raise ValueError("An audit is already active. Its branches and tasks execute concurrently; finish it before starting another run.")
             ctx = mp.get_context("spawn")
@@ -1014,7 +1044,7 @@ class Application:
         if self.local_models.is_busy:
             raise ValueError("Wait for local model provisioning to finish before resuming an audit.")
         with self.lock:
-            if self.active or self.reconfiguring:
+            if self.active or self.reconfiguring or self.intelligence_busy:
                 raise ValueError("An audit is already active. Its branches and tasks execute concurrently; finish it before starting another run.")
         record = self.record(run_id)
         had_previous_reports = bool(record.get("reports") or record.get("historical_reports"))
@@ -1117,7 +1147,7 @@ class Application:
         with self.lock:
             if run_id in self.supervisor_failures:
                 raise ValueError(self.supervisor_failures[run_id])
-            if self.reconfiguring or self.local_models.is_busy:
+            if self.reconfiguring or self.local_models.is_busy or self.intelligence_busy:
                 raise ValueError("Wait for the current model operation to finish.")
             record = self.record(run_id)
             self._require_retained_population_compatible(run_id, record)
@@ -1279,6 +1309,10 @@ class Application:
                 record = self._update(run_id, source_capture={"path": str(source_directory),
                     "inventory_file_sha256": inventory_digest})
             current_commitment = {"template_sha256": template["sha256"], "inventory_file_sha256": inventory_digest}
+            if record.get("intelligence_contract") == 1:
+                current_commitment["intelligence_config_sha256"] = fingerprint(record.get("intelligence_config", {}))
+                if "intelligence_namespace_available" in record:
+                    current_commitment["intelligence_namespace_available"] = record["intelligence_namespace_available"]
             if commitment and any(commitment.get(key) != value for key, value in current_commitment.items()):
                 raise PlanError("The retained template or source inventory failed the run's input integrity commitment.")
             verify_inventory_integrity(inventory, require_current_reader=True)
@@ -1441,6 +1475,12 @@ class Application:
                            "historical_learning": learning,
                            "cell_input_policy": policy_receipt, "publication_policy": publication_policy,
                            "verified_catalog_sha256": catalog_commitment}
+                if self.intelligence is not None and record.get("intelligence_contract") == 1:
+                    from .intelligence.integration import retained_audit_intelligence
+                    advice = retained_audit_intelligence(self.intelligence, directory, template, inventory,
+                        scope, settings, phase="execution", tasks=plan["tasks"])
+                    if advice:
+                        context["adaptive_intelligence"] = advice
                 # Final-gate failures revoke acceptance while retaining immutable
                 # receipt history. The same scheduler resumes the same counters;
                 # independent accepted tasks are never executed again.
@@ -1725,18 +1765,33 @@ class Application:
                 writer.writerow({k: ("'"+str(v) if str(v).startswith(("=", "+", "-", "@")) else v) for k, v in issue.items()})
 
     def dispatch(self, method, params):
+        if method.startswith("intelligence."):
+            if self.intelligence is None:
+                raise ValueError("Learning is unavailable; the audit core is still available. " + str(self.intelligence_error))
+            reads = {"intelligence.status", "intelligence.algorithms", "intelligence.events", "intelligence.models", "intelligence.runtime.status", "intelligence.recommendations", "intelligence.label_candidates"}
+            if method in reads:
+                return self.intelligence.dispatch(method, params)
+            with self.lock:
+                if self.active or self.reconfiguring or self.intelligence_busy or self.local_models.is_busy:
+                    raise ValueError("Finish or cancel the current audit or model operation before changing learning.")
+                self.intelligence_busy = True
+            try:
+                return self.intelligence.dispatch(method, params)
+            finally:
+                with self.lock:
+                    self.intelligence_busy = False
         if method == "models.local.recommendations":
             # Read-only hardware/vendor queries must not hold the audit
             # ownership lock or block cancellation while a driver responds.
             return self.local_models.recommendations()
         if method.startswith("memory."):
             with self.lock:
-                if (self.active or self.reconfiguring) and method not in {"memory.status", "memory.list", "memory.get", "memory.export", "memory.backup"}:
+                if (self.active or self.reconfiguring or self.intelligence_busy) and method not in {"memory.status", "memory.list", "memory.get", "memory.export", "memory.backup"}:
                     raise ValueError("Finish or cancel the current audit before changing its learning knowledge.")
                 return self.memory.dispatch(method, params)
         if method.startswith("models.local."):
             with self.lock:
-                if (self.active or self.reconfiguring) and method not in {"models.local.status", "models.local.cancel", "models.local.recommendations"}:
+                if (self.active or self.reconfiguring or self.intelligence_busy) and method not in {"models.local.status", "models.local.cancel", "models.local.recommendations"}:
                     raise ValueError("Wait for active audits to finish before changing managed inference.")
                 return self.local_models.dispatch(method, params)
         if method == "acceptance.compare":
@@ -1751,7 +1806,7 @@ class Application:
         if method == "credentials.unlock":
             return self.store.credentials.unlock()
         if method == "settings.save":
-            if self.active or self.reconfiguring or self.local_models.is_busy:
+            if self.active or self.reconfiguring or self.local_models.is_busy or self.intelligence_busy:
                 raise ValueError("Finish or cancel the current audit or model provisioning before changing execution settings.")
             return {"settings": self.store.save(params["settings"])}
         if method in {"models.list", "models.test"}:
@@ -1838,9 +1893,9 @@ class Application:
                     "privacy": "No source paths, records, template contents, prompts, credentials, or issue text included."}, indent=2))
             return {"output_path": str(path)}
         if method.startswith("updates."):
-            if method in {"updates.install", "updates.rollback"} and self.local_models.is_busy:
+            if method in {"updates.install", "updates.rollback"} and (self.local_models.is_busy or self.intelligence_busy):
                 raise ValueError("Finish or cancel model provisioning before replacing the application.")
-            updater = UpdateManager(self.data_dir, self.store.get(), active=lambda: bool(self.active or self.reconfiguring))
+            updater = UpdateManager(self.data_dir, self.store.get(), active=lambda: bool(self.active or self.reconfiguring or self.intelligence_busy))
             if method == "updates.check":
                 return updater.check()
             if method == "updates.download":
@@ -1862,6 +1917,8 @@ class Application:
         for thread in threads:
             thread.join(timeout=10)
         self.local_models.close()
+        if self.intelligence is not None:
+            self.intelligence.close()
 
 
 def serve(data_dir):
@@ -1887,7 +1944,7 @@ def serve(data_dir):
                 request = json.loads(line)
                 if not isinstance(request, dict) or not isinstance(request.get("id"), str):
                     raise ValueError("Invalid application request.")
-                if request["method"] in {"models.list", "models.test", "models.catalog", "models.capabilities", "models.local.recommendations", "hardware.discover", "credentials.unlock", "updates.check", "updates.download", "updates.inspect", "acceptance.compare", "audit.reconfigure", "memory.import_history", "memory.export", "memory.backup", "memory.import", "memory.approve", "memory.delete"}:
+                if request["method"] == "intelligence.label_candidates" or request["method"] in {"models.list", "models.test", "models.catalog", "models.capabilities", "models.local.recommendations", "hardware.discover", "credentials.unlock", "updates.check", "updates.download", "updates.inspect", "acceptance.compare", "audit.reconfigure", "memory.import_history", "memory.export", "memory.backup", "memory.import", "memory.approve", "memory.delete", "memory.feedback", "intelligence.train", "intelligence.evaluate", "intelligence.promote", "intelligence.rollback", "intelligence.export", "intelligence.import", "intelligence.forget", "intelligence.feedback", "intelligence.demo", "intelligence.runtime.import", "intelligence.runtime.status", "intelligence.recommendations", "intelligence.preference", "intelligence.status", "intelligence.algorithms"}:
                     slow_requests.submit(respond, request)
                 else:
                     respond(request)

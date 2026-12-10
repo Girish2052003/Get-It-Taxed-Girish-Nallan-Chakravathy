@@ -24,7 +24,7 @@ class ReleaseSequenceTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
 
-    def fixture(self, target="0.4.0", active="0.4.0", manifest="0.4.0"):
+    def fixture(self, target="0.5.0", active="0.5.0", manifest="0.5.0"):
         metadata = self.root / "publisher" / ("v" + target)
         metadata.mkdir(parents=True)
         (self.root / "updates").mkdir()
@@ -55,9 +55,9 @@ class ReleaseSequenceTests(unittest.TestCase):
 
     def test_activated_newer_target_is_pinned_for_manual_revalidation(self):
         self.multi_arch_fixture()
-        self.assertEqual(HISTORY.delivery_target(self.root, "0.4.0"), "0.4.0")
+        self.assertEqual(HISTORY.delivery_target(self.root, "0.5.0"), "0.5.0")
         with self.assertRaisesRegex(ValueError, "differs from publisher target"):
-            HISTORY.delivery_target(self.root, "0.5.0")
+            HISTORY.delivery_target(self.root, "0.6.0")
         active = self.root / "updates/stable.json"
         modified = json.loads(active.read_text())
         modified["signature"] = "different-commitment"
@@ -68,7 +68,7 @@ class ReleaseSequenceTests(unittest.TestCase):
     def test_current_generation_cannot_omit_the_entire_platform_population(self):
         self.fixture()
         with self.assertRaisesRegex(ValueError, "every exact signed platform"):
-            HISTORY.delivery_target(self.root, "0.4.0")
+            HISTORY.delivery_target(self.root, "0.5.0")
 
     def test_pre_platform_generation_retains_its_legacy_readiness_layout(self):
         self.fixture(target="0.2.0", active="0.2.0", manifest="0.2.0")
@@ -82,7 +82,7 @@ class ReleaseSequenceTests(unittest.TestCase):
                 cases = HISTORY.previous_client_matrix("0.5.0")["include"]
             except ValueError as exc:
                 self.fail("The next release lost its recorded x86 upgrade case: " + str(exc))
-        x86 = [item for item in cases if item["platform"] == "win-x86"]
+        x86 = [item for item in cases if item["platform"] == "win-x86" and item["from_version"] == "0.4.0"]
         self.assertEqual(x86, [{"case": "0.4.0-win-x86", "from_version": "0.4.0", "platform": "win-x86",
                                "architecture": "x86", "runner": "windows-2022",
                                "execution_mode": "wow64_compatibility", **recorded}])
@@ -97,9 +97,53 @@ class ReleaseSequenceTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("--from-version", result.stdout)
 
+    def test_050_adds_all_five_actual_041_clients_without_removing_six_older_gates(self):
+        original = HISTORY.previous_client_matrix("0.4.0")["include"]
+        current = HISTORY.previous_client_matrix("0.5.0", published_version="0.4.1")["include"]
+        self.assertEqual(len(current), 11)
+        self.assertEqual(current[:len(original)], original)
+        latest = {row["platform"]: row for row in current if row["from_version"] == "0.4.1"}
+        self.assertEqual(set(latest), {"win-x64", "win-arm64", "win-x86", "linux-x64", "linux-arm64"})
+        self.assertEqual(latest["win-x86"]["runner"], "windows-2022")
+        self.assertEqual(latest["win-x86"]["architecture"], "x86")
+        self.assertEqual(latest["win-x86"]["execution_mode"], "wow64_compatibility")
+        self.assertEqual(latest["win-arm64"]["runner"], "windows-11-arm")
+        self.assertEqual(latest["linux-arm64"]["runner"], "ubuntu-24.04-arm")
+        self.assertTrue(all(row["sha256"] == HISTORY.PUBLISHED_CLIENTS["0.4.1"][platform]["sha256"]
+                            for platform, row in latest.items()))
+
+    def test_active_published_baseline_cannot_be_omitted_or_partially_registered(self):
+        with patch.dict(HISTORY.PUBLISHED_CLIENTS, {"0.4.1": {"win-x64": HISTORY.PUBLISHED_CLIENTS["0.4.1"]["win-x64"]}}):
+            with self.assertRaisesRegex(ValueError, "missing exact historical"):
+                HISTORY.previous_client_matrix("0.5.0", published_version="0.4.1")
+        with self.assertRaisesRegex(ValueError, "missing exact historical"):
+            HISTORY.previous_client_matrix("0.6.0", published_version="0.5.0")
+        # A publisher rerun after successful feed activation remains possible.
+        self.assertEqual(len(HISTORY.previous_client_matrix("0.5.0", published_version="0.5.0")["include"]), 11)
+
+    def test_publication_receipt_rejects_draft_different_digest_and_incomplete_assets(self):
+        entry = next(row for row in json.loads((REPOSITORY / "packaging/published-clients.json").read_text())["releases"]
+                     if row["version"] == "0.4.1")
+        HISTORY.validate_publication(entry["publication"], "0.4.1", entry["portables"])
+        for change in ("draft", "digest", "missing", "foreign_url", "duplicate"):
+            with self.subTest(change=change):
+                observed = json.loads(json.dumps(entry["publication"]))
+                if change == "draft":
+                    observed["draft"] = True
+                elif change == "digest":
+                    observed["assets"][0]["digest"] = "sha256:" + "0" * 64
+                elif change == "missing":
+                    observed["assets"].pop()
+                elif change == "foreign_url":
+                    observed["assets"][0]["browser_download_url"] = "https://example.invalid/other.zip"
+                else:
+                    observed["assets"].append(observed["assets"][0])
+                with self.assertRaises(ValueError):
+                    HISTORY.validate_publication(observed, "0.4.1", entry["portables"])
+
     def test_published_registry_retains_old_windows_and_every_real_six_platform_client(self):
         history = HISTORY.load_published_clients()
-        self.assertEqual(set(history), {"0.1.0", "0.2.0", "0.3.0"})
+        self.assertEqual(set(history), {"0.1.0", "0.2.0", "0.3.0", "0.4.1"})
         self.assertEqual(set(history["0.3.0"]), {"win-x64", "win-arm64", "linux-x64", "linux-arm64", "osx-x64", "osx-arm64"})
         self.assertNotIn("win-x86", history["0.3.0"], "A new target has no fictional previous published application")
         matrix = HISTORY.previous_client_matrix("0.4.0")["include"]
@@ -122,7 +166,7 @@ class ReleaseSequenceTests(unittest.TestCase):
         registry.write_text(json.dumps(original))
         self.assertEqual(HISTORY.load_published_clients(registry), HISTORY.PUBLISHED_CLIENTS)
         altered = json.loads(json.dumps(original))
-        altered["releases"][-1]["portables"]["win-x64"]["sha256"] = "0" * 64
+        next(r for r in altered["releases"] if r["version"] == "0.3.0")["portables"]["win-x64"]["sha256"] = "0" * 64
         registry.write_text(json.dumps(altered))
         with self.assertRaisesRegex(ValueError, "differs from.*provenance"):
             HISTORY.load_published_clients(registry)
@@ -154,7 +198,7 @@ class ReleaseSequenceTests(unittest.TestCase):
 
     def multi_arch_fixture(self):
         self.fixture()
-        metadata = self.root / "publisher/v0.4.0"
+        metadata = self.root / "publisher/v0.5.0"
         (metadata / "manifest.json").unlink()
         envelopes = {}
         # Keep this fixture independent of the implementation's platform map:
@@ -164,10 +208,10 @@ class ReleaseSequenceTests(unittest.TestCase):
         for platform, directory in platforms.items():
             folder = metadata / directory
             folder.mkdir()
-            release = {"version": "0.4.0", "platform": platform, "sha256": platform * 8,
+            release = {"version": "0.5.0", "platform": platform, "sha256": platform * 8,
                        "download_url": "https://publisher.example/" + platform, "release_notes": "sequencing only"}
             envelopes[platform] = {"release": release, "signature": "sequencing-" + platform}
-            (folder / "manifest.json").write_text(json.dumps({"version": "0.4.0", "platform": platform}))
+            (folder / "manifest.json").write_text(json.dumps({"version": "0.5.0", "platform": platform}))
             (folder / "feed.json").write_text(json.dumps(envelopes[platform]))
         combined = {"release": {key: envelopes["win-x64"]["release"][key] for key in ("version", "sha256", "download_url", "release_notes")},
                     "signature": "legacy-sequencing", "releases": envelopes}
@@ -177,16 +221,16 @@ class ReleaseSequenceTests(unittest.TestCase):
 
     def test_windows_linux_layout_requires_all_exact_platform_metadata_entries(self):
         metadata, combined = self.multi_arch_fixture()
-        self.assertEqual(HISTORY.delivery_target(self.root, "0.4.0"), "0.4.0")
+        self.assertEqual(HISTORY.delivery_target(self.root, "0.5.0"), "0.5.0")
         # This is the first distribution job: no current engine or third-party
         # package is installed yet, so the readiness command must remain stdlib.
         command = subprocess.run(
             [sys.executable, "-S", str(REPOSITORY / "scripts/published_release_history.py"),
-             "--repository-root", str(self.root), "--expected-version", "0.4.0"],
+             "--repository-root", str(self.root), "--expected-version", "0.5.0"],
             env=dict(os.environ, PYTHONPATH=""), cwd=self.root,
             capture_output=True, text=True, timeout=30)
         self.assertEqual(command.returncode, 0, command.stderr)
-        self.assertEqual(command.stdout.strip(), "0.4.0")
+        self.assertEqual(command.stdout.strip(), "0.5.0")
         altered = json.loads((metadata / "arm64/feed.json").read_text())
         altered["signature"] = "different-platform-commitment"
         (metadata / "arm64/feed.json").write_text(json.dumps(altered))
@@ -213,7 +257,7 @@ class ReleaseSequenceTests(unittest.TestCase):
         combined["releases"]["win-x86"] = removed
         (metadata / "feed.json").write_text(json.dumps(combined))
         (self.root / "updates/stable.json").write_text(json.dumps(combined))
-        self.assertEqual(HISTORY.delivery_target(self.root), "0.4.0")
+        self.assertEqual(HISTORY.delivery_target(self.root), "0.5.0")
         folder.rename(metadata / "misplaced-x86")
         with self.assertRaisesRegex(ValueError, "win-x86.*directory"):
             HISTORY.delivery_target(self.root)
@@ -237,12 +281,12 @@ class ReleaseSequenceTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "different architecture"):
                     HISTORY.delivery_target(self.root)
                 identity["platform"] = "linux-arm64"
-                identity["version"] = "0.5.0"
+                identity["version"] = "0.6.0"
                 path.write_text(json.dumps(altered))
                 with self.assertRaisesRegex(ValueError, "different versions"):
                     HISTORY.delivery_target(self.root)
                 path.write_text(original)
-        self.assertEqual(HISTORY.delivery_target(self.root), "0.4.0")
+        self.assertEqual(HISTORY.delivery_target(self.root), "0.5.0")
 
     def test_windows_linux_readiness_preserves_the_exact_legacy_x64_release(self):
         metadata, combined = self.multi_arch_fixture()
@@ -250,7 +294,7 @@ class ReleaseSequenceTests(unittest.TestCase):
                   for key in ("version", "sha256", "download_url", "release_notes")}
         self.assertEqual(combined["release"], legacy)
         self.assertNotIn("platform", combined["release"])
-        self.assertEqual(HISTORY.delivery_target(self.root), "0.4.0")
+        self.assertEqual(HISTORY.delivery_target(self.root), "0.5.0")
         combined["release"]["sha256"] = "different signed x64 commitment"
         (metadata / "feed.json").write_text(json.dumps(combined))
         (self.root / "updates/stable.json").write_text(json.dumps(combined))

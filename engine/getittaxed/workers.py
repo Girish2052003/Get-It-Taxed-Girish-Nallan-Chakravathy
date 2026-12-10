@@ -284,6 +284,10 @@ def _session(task, context, template, documents):
             context.get("publication_policy"),
             context.get("historical_learning"),
         ]
+    if context.get("adaptive_intelligence"):
+        # Old audits retain their original identity. New advice is captured by
+        # the service and becomes part of the current repair's fixed inputs.
+        identity_parts.append(context["adaptive_intelligence"])
     identity = fingerprint(identity_parts)
     path = Path(context["run_dir"]) / "repair-checkpoints" / (identity + ".json")
     attempt = context["attempt_number"]
@@ -377,6 +381,10 @@ def execute_task(task, context):
         learning = context.get("historical_learning")
         if learning and learning.get("enabled") and learning.get("hints"):
             prompt["historical_learning"] = learning
+        from .intelligence.integration import prompt_advice
+        adaptive = prompt_advice(context.get("adaptive_intelligence"))
+        if adaptive:
+            prompt["adaptive_intelligence"] = adaptive
         instruction = (
             "Return only one proposed replacement declarative operation. Keep every cited requirement, the "
             "output target, existing formulas and exact scope. Variable bindings may use another listed already verified task; never bind an unverified result. Keep the executable "

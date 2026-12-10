@@ -4,7 +4,8 @@ import json
 from pathlib import Path
 
 from combine_update_feeds import update_asset
-from published_release_history import previous_client_matrix
+from published_release_history import previous_client_matrix, version_components
+from upgrade_learning_fixture import LEARNING_CHECKS
 from verify_native_distribution import sha256_file
 from verify_published_upgrade import validate_upgrade_result
 
@@ -32,6 +33,8 @@ def collect(directory, version):
                 raise ValueError("Published upgrade evidence differs from its declared execution mode.")
         elif item["platform"] != "win-x64" or not isinstance(result.get("checks"), list) or len(result["checks"]) < 6:
             raise ValueError("The retained original Windows upgrade checks did not complete.")
+        if version_components(version) >= (0, 5, 0) and any(result.get("verified", {}).get(key) is not True for key in LEARNING_CHECKS):
+            raise ValueError("The installed learning state did not survive rollback and real prediction after re-upgrade.")
         receipts.append({"case": item["case"], "platform": item["platform"], **result})
     return {"schema": 1, "passed": True, "to_version": version, "expected_client_count": len(expected), "upgrades": receipts}
 

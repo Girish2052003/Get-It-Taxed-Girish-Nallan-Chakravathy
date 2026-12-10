@@ -120,7 +120,7 @@ public sealed partial class MainWindow
         discovery.Children.Add(discoveryStatus);
         var roles = Section(page, "Agent roles", "Profiles may use different models. When an audit is active, Save requests a controlled model switch that retains completed work, remaining time and attempt budgets.");
         Field(roles, "Planner", plannerRole); Field(roles, "Independent verifier", verifierRole); Field(roles, "Repair agent", repairRole);
-        Action(Row(roles), "Save providers and execution settings", SaveSettingsAsync, () => ready && !savingSettings && !localJobRunning && !discoveryBusy);
+        Action(Row(roles), "Save providers and execution settings", SaveSettingsAsync, () => ready && !savingSettings && !intelligenceBusy && !localJobRunning && !discoveryBusy);
         Action(Row(roles), "Apply models and resume retained audit", ApplyRetainedModelsAsync,
             () => Idle && !savingSettings && !localJobRunning && !discoveryBusy && AuditModelRouting.IsPaused(activeRun));
         roles.Children.Add(Hint("For a paused audit, choose it from Audit or History, then apply models and resume here. This keeps that audit's original execution limits and spent budgets. Ordinary Save while idle changes settings for new audits."));
@@ -254,7 +254,11 @@ public sealed partial class MainWindow
         savingSettings = true;
         foreach (string page in new[] { "Providers", "Runtime", "Updates" }) pages[page].IsEnabled = false;
         RefreshActions();
-        try { await operation(); }
+        try
+        {
+            if (intelligenceBusy) throw new InvalidOperationException("Wait for the current learning operation before saving provider and execution settings.");
+            await operation();
+        }
         finally
         {
             savingSettings = false; settingsWriteGate.Release();
@@ -450,7 +454,7 @@ public sealed partial class MainWindow
         execution.Children.Add(automaticPlanningPages);
         Field(execution, "Evidence per model request (page bytes)", planningPageBytes);
         execution.Children.Add(Hint("Automatic mode measures the starting inventory requests with the selected provider's token-counting API and can reduce the page size. Measurement uses this audit's request budget and network policy. If unavailable, the saved value remains the fallback. Manual override: 2,048–22,000 bytes. Smaller pages need more calls. Set this before a new audit; resume and model switches retain its layout."));
-        Action(Row(execution), "Save providers and execution settings", SaveSettingsAsync, () => ready && !savingSettings && !localJobRunning && !discoveryBusy);
+        Action(Row(execution), "Save providers and execution settings", SaveSettingsAsync, () => ready && !savingSettings && !intelligenceBusy && !localJobRunning && !discoveryBusy);
         var hardware = Section(page, "Available hardware"); hardware.Children.Add(hardwareSummary); var buttons = Row(hardware);
         Action(buttons, "Measure available resources", RefreshHardwareAsync);
         Action(buttons, "Use recommended worker count", () =>

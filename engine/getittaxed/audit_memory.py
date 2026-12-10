@@ -47,6 +47,10 @@ MAX_MANIFEST = 128 * 1024 * 1024  # Explicit import resource budget, not an audi
 MAX_HINT_BYTES = 8192
 
 
+class _NamespaceUnavailable(ValueError):
+    """Abstain from private history when its current owner is not established."""
+
+
 def now():
     return datetime.now(timezone.utc).isoformat()
 
@@ -121,7 +125,7 @@ def _summary(summary):
 
 
 class MemoryStore:
-    def __init__(self, data_dir):
+    def __init__(self, data_dir, intelligence=None):
         self.data_dir = checked_path(data_dir, directory=True, must_exist=False)
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.root = checked_path(self.data_dir / "memory", directory=True, must_exist=False)
@@ -130,6 +134,7 @@ class MemoryStore:
         checked_path(self.artifacts, directory=True, must_exist=False).mkdir(exist_ok=True)
         self.db_path = checked_path(self.root / "memory.sqlite3", must_exist=False)
         self._snapshot_state = threading.local()
+        self.intelligence = intelligence
         with self._db() as db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS memory_meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -148,12 +153,132 @@ class MemoryStore:
                 CREATE TABLE IF NOT EXISTS memory_artifact_pending(
                     batch TEXT NOT NULL, sha256 TEXT NOT NULL, created INTEGER NOT NULL, PRIMARY KEY(batch,sha256));
                 CREATE TABLE IF NOT EXISTS memory_artifact_cleanup(sha256 TEXT PRIMARY KEY);
+                CREATE TABLE IF NOT EXISTS memory_intelligence_revocations(
+                    evidence_id TEXT PRIMARY KEY, created_at TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS memory_entry_owners(
+                    entry_id TEXT PRIMARY KEY, organization_id TEXT NOT NULL, user_id TEXT NOT NULL);
+                CREATE INDEX IF NOT EXISTS memory_owner_namespace ON memory_entry_owners(organization_id,user_id);
             """)
             schema = db.execute("SELECT value FROM memory_meta WHERE key='schema'").fetchone()
             if schema and json.loads(schema[0]) != SCHEMA:
                 raise ValueError("Unsupported audit memory database schema; no automatic destructive migration was attempted")
             for key, value in (("schema", SCHEMA), ("enabled", True), ("auto_learn", True)):
                 db.execute("INSERT OR IGNORE INTO memory_meta VALUES(?,?)", (key, canonical(value)))
+
+    @staticmethod
+    def _normalized_namespace(config):
+        if not isinstance(config, dict):
+            raise _NamespaceUnavailable("The learning namespace is unavailable or invalid")
+        result = []
+        for key in ("organization_id", "user_id"):
+            value = config.get(key, "local")
+            if not isinstance(value, str) or not value.strip() or len(value) > 1024:
+                raise _NamespaceUnavailable("The learning namespace is unavailable or invalid")
+            result.append(" ".join(unicodedata.normalize("NFKC", value).casefold().split()))
+        return tuple(result)
+
+    def _namespace(self):
+        retained = getattr(self._snapshot_state, "namespace", None)
+        if retained is not None:
+            return retained
+        try:
+            if self.intelligence is not None:
+                return self._normalized_namespace(self.intelligence.config())
+            # Reading legacy memory must not initialize a learner or drain another
+            # namespace's revocations while a memory transaction is open.
+            path = self.data_dir / "intelligence" / "learning.sqlite3"
+            if not path.exists():
+                return ("local", "local")
+            path = checked_path(path)
+            with sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=.5) as db:
+                row = db.execute("SELECT value FROM meta WHERE key='config'").fetchone()
+            if row is None:
+                raise _NamespaceUnavailable("The current memory namespace could not be established")
+            return self._normalized_namespace(json.loads(row[0]))
+        except Exception as exc:
+            raise _NamespaceUnavailable("The current organization/user namespace could not be loaded; historical hints are unavailable") from exc
+
+    def _namespace_for_run(self, run_id):
+        if isinstance(run_id, str) and IDENT.fullmatch(run_id):
+            path = self.data_dir / "runs" / run_id / "run.json"
+            if path.exists():
+                record = _json_file(path)
+                if record.get("intelligence_contract") == 1:
+                    if record.get("intelligence_namespace_available") is False:
+                        raise _NamespaceUnavailable("This audit did not establish a learning namespace at creation")
+                    return self._normalized_namespace(record.get("intelligence_config", {}))
+                return ("local", "local")
+        return self._namespace()
+
+    @staticmethod
+    def _owned_sql(alias="memory_entries"):
+        return ("COALESCE((SELECT organization_id FROM memory_entry_owners WHERE entry_id=" + alias + ".id),'local')=? "
+                "AND COALESCE((SELECT user_id FROM memory_entry_owners WHERE entry_id=" + alias + ".id),'local')=?")
+
+    def _learning_service(self):
+        """Lazily attach optional ML and finish durable lineage revocations."""
+        try:
+            if self.intelligence is None:
+                from .intelligence import IntelligenceService
+                self.intelligence = IntelligenceService(self.data_dir)
+            namespace = self._normalized_namespace(self.intelligence.config())
+            with self._db() as db:
+                pending = [row[0] for row in db.execute("""SELECT r.evidence_id FROM memory_intelligence_revocations r
+                    LEFT JOIN memory_entry_owners o ON o.entry_id=r.evidence_id
+                    WHERE COALESCE(o.organization_id,'local')=? AND COALESCE(o.user_id,'local')=?""", namespace)]
+            if pending:
+                response = self.intelligence.invalidate_evidence(pending, company="")
+                if not isinstance(response, dict) or response.get("status") not in {"invalidated", "revoked"}:
+                    return None
+                with self._db(write=True) as db:
+                    db.executemany("DELETE FROM memory_intelligence_revocations WHERE evidence_id=?", [(x,) for x in pending])
+                    db.executemany("DELETE FROM memory_entry_owners WHERE entry_id=? AND NOT EXISTS "
+                                   "(SELECT 1 FROM memory_entries WHERE id=entry_id)", [(x,) for x in pending])
+            return self.intelligence
+        except Exception:
+            # The core remains usable. A pending revocation blocks learned
+            # ranking; the durable outbox is retried at the next boundary.
+            return None
+
+    def _approved_learning(self, identities, *, namespace=None):
+        if not identities or not self.status()["enabled"]:
+            return
+        from .intelligence.integration import approved_memory_feedback
+        approved_memory_feedback(self._learning_service(), [self.get(ident, namespace=namespace) for ident in identities])
+
+    @staticmethod
+    def _revoke_learning(db, identities):
+        db.executemany("INSERT OR IGNORE INTO memory_intelligence_revocations VALUES(?,?)",
+                       [(ident, now()) for ident in identities])
+
+    def feedback(self, ident, useful):
+        """An explicit user's ranking preference, never a financial proof."""
+        if type(useful) is not bool:
+            raise ValueError("Memory usefulness feedback must be true or false")
+        entry = self.get(ident)
+        if (entry["state"] != "active" or entry["trust"] not in {"user_approved", "engine_verified"}
+                or entry["layer"] not in {"procedural", "semantic", "corrective"}):
+            raise ValueError("Choose an active approved historical method for usefulness feedback")
+        for artifact in entry["provenance"].get("artifacts", []):
+            if digest_file(self.artifact_path(artifact["sha256"])) != artifact["sha256"]:
+                raise ValueError("Historical memory artifact changed; feedback refused")
+        with self._db(write=True) as db:
+            current = db.execute("SELECT version,state,trust FROM memory_entries WHERE id=?", (ident,)).fetchone()
+            if current is None or current["version"] != entry["version"] or current["state"] != "active":
+                raise ValueError("The historical method changed; reload it before giving feedback")
+            version = current["version"] + 1
+            db.execute("UPDATE memory_entries SET version=?,updated_at=? WHERE id=?", (version, now(), ident))
+            self._event(db, ident, "ranking_feedback", version,
+                        {"useful": useful, "financial_correctness_claim": False})
+        result = {"id": ident, "version": version, "useful": useful, "financial_correctness_claim": False}
+        service = self._learning_service() if self.status()["enabled"] else None
+        if service is not None:
+            from .intelligence.integration import memory_features, _optional
+            result["learning"] = _optional(service.record_feedback, "memory_ranking", memory_features(entry), int(useful),
+                company=entry.get("company") or "", run_id="preference:" + ident + ":" + str(version),
+                evidence_ids=[ident], source="approved_preference", feedback_id="memory-preference:" + ident + ":" + str(version),
+                metadata={"label_meaning": "explicit_user_usefulness_preference", "financial_correctness_claim": False})
+        return result
 
     @contextmanager
     def _db(self, write=False):
@@ -190,7 +315,8 @@ class MemoryStore:
         return entry
 
     def _insert(self, db, layer, company, payload, provenance, *, trust="pending", scope="company",
-                origin="historical_import", parent_id=None, title="", unique_key=None, state="active"):
+                origin="historical_import", parent_id=None, title="", unique_key=None, state="active", namespace=None):
+        namespace = namespace or self._namespace()
         key = company_identity(company)
         if layer not in LAYERS or trust not in TRUST or scope not in {"company", "global"} or state not in STATES:
             raise ValueError("Unsupported memory entry classification")
@@ -204,23 +330,40 @@ class MemoryStore:
             origin = "deidentified"
         self._validate_payload(layer, payload, scope)
         self._validate_provenance(provenance, global_entry=scope == "global")
+        if parent_id and not db.execute("SELECT 1 FROM memory_entries WHERE id=? AND " + self._owned_sql(),
+                                       (parent_id, *namespace)).fetchone():
+            raise ValueError("Memory lineage cannot cross organization or user namespaces")
+        if unique_key and namespace != ("local", "local"):
+            unique_key = "namespace:" + fingerprint(namespace) + ":" + unique_key
         if unique_key:
             row = db.execute("SELECT id FROM memory_entries WHERE unique_key=?", (unique_key,)).fetchone()
             if row:
+                if not db.execute("SELECT 1 FROM memory_entries WHERE id=? AND " + self._owned_sql(),
+                                  (row[0], *namespace)).fetchone():
+                    raise ValueError("An existing memory identity belongs to another namespace")
                 return row[0]
         ident, timestamp = uuid.uuid4().hex, now()
         db.execute("INSERT INTO memory_entries VALUES(?,1,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                    (ident, layer, state, trust, scope, key, company, timestamp, timestamp, origin, parent_id,
                     title or layer.capitalize() + " audit memory", canonical(payload), canonical(provenance), unique_key))
+        db.execute("INSERT INTO memory_entry_owners VALUES(?,?,?)", (ident, *namespace))
         self._event(db, ident, "created", 1, {"layer": layer, "trust": trust, "scope": scope})
         return ident
 
     def status(self):
         with self._db() as db:
             meta = {r[0]: json.loads(r[1]) for r in db.execute("SELECT key,value FROM memory_meta")}
-            counts = {r[0]: r[1] for r in db.execute("SELECT layer,COUNT(*) FROM memory_entries GROUP BY layer")}
-            total = db.execute("SELECT COALESCE(SUM(size),0) FROM memory_artifacts").fetchone()[0]
-            pending = db.execute("SELECT COUNT(*) FROM memory_entries WHERE trust='pending' AND state='active'").fetchone()[0]
+            try:
+                namespace = self._namespace()
+            except _NamespaceUnavailable:
+                return {**meta, "enabled": False, "counts": {layer: 0 for layer in sorted(LAYERS)}, "entries": 0,
+                        "pending": 0, "artifact_bytes": 0, "path": str(self.root), "policy": POLICY,
+                        "namespace_available": False, "reason": "The current learning namespace is unavailable; no private history was accessed."}
+            counts = {r[0]: r[1] for r in db.execute("SELECT layer,COUNT(*) FROM memory_entries WHERE " + self._owned_sql() + " GROUP BY layer", namespace)}
+            hashes = {a["sha256"] for row in db.execute("SELECT provenance FROM memory_entries WHERE " + self._owned_sql(), namespace)
+                      for a in json.loads(row[0]).get("artifacts", [])}
+            total = sum(row[1] for row in db.execute("SELECT sha256,size FROM memory_artifacts") if row[0] in hashes)
+            pending = db.execute("SELECT COUNT(*) FROM memory_entries WHERE trust='pending' AND state='active' AND " + self._owned_sql(), namespace).fetchone()[0]
         return {**meta, "counts": {layer: counts.get(layer, 0) for layer in sorted(LAYERS)},
                 "entries": sum(counts.values()), "pending": pending, "artifact_bytes": total,
                 "path": str(self.root), "policy": POLICY}
@@ -234,13 +377,14 @@ class MemoryStore:
             self._event(db, None, "configured", SCHEMA, params)
         return self.status()
 
-    def get(self, ident):
+    def get(self, ident, *, namespace=None):
         if not isinstance(ident, str) or not IDENT.fullmatch(ident):
             raise ValueError("Invalid memory entry identifier")
         with self._db() as db:
-            row = db.execute("SELECT * FROM memory_entries WHERE id=?", (ident,)).fetchone()
+            row = db.execute("SELECT * FROM memory_entries WHERE id=? AND " + self._owned_sql(),
+                             (ident, *(namespace or self._namespace()))).fetchone()
             if row is None:
-                raise ValueError("This memory entry is unavailable or has been deleted")
+                raise ValueError("This memory entry is unavailable in the current organization/user namespace or has been deleted")
             result = self._entry(row)
             result["history"] = [{**dict(event), "details": json.loads(event["details"])}
                                  for event in db.execute("SELECT seq,ts,action,version,details FROM memory_events WHERE entry_id=? ORDER BY seq", (ident,))]
@@ -256,7 +400,7 @@ class MemoryStore:
             raise ValueError("Unknown memory layer or lifecycle state")
         if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= 500:
             raise ValueError("Memory list page requires an offset >= 0 and limit from 1 to 500")
-        conditions, values = [], []
+        conditions, values = [self._owned_sql()], list(self._namespace())
         for column, value in (("layer", layer), ("state", state), ("company_key", company_identity(company))):
             if value is not None:
                 conditions.append(column + "=?")
@@ -279,7 +423,7 @@ class MemoryStore:
         return checked_path(self.artifacts / (digest + ".blob"))
 
     @contextmanager
-    def _snapshot_batch(self):
+    def _snapshot_batch(self, namespace=None):
         """Clean failed-operation files without deleting another job's evidence.
 
         A pending reference is registered in the same SQLite write transaction
@@ -292,6 +436,8 @@ class MemoryStore:
             yield
             return
         batch, failed = uuid.uuid4().hex, False
+        previous_namespace = getattr(self._snapshot_state, "namespace", None)
+        self._snapshot_state.namespace = namespace or self._namespace()
         self._snapshot_state.batch = batch
         try:
             yield
@@ -300,6 +446,7 @@ class MemoryStore:
             raise
         finally:
             self._snapshot_state.batch = None
+            self._snapshot_state.namespace = previous_namespace
             with self._db(write=True) as db:
                 pending = db.execute("SELECT sha256,created FROM memory_artifact_pending WHERE batch=?", (batch,)).fetchall()
                 if pending:
@@ -447,9 +594,11 @@ class MemoryStore:
 
     @staticmethod
     def _descendants(db, ident):
+        owner = db.execute("SELECT organization_id,user_id FROM memory_entry_owners WHERE entry_id=?", (ident,)).fetchone()
+        namespace = tuple(owner) if owner else ("local", "local")
         return [r[0] for r in db.execute("""WITH RECURSIVE descendants(id) AS (
-            SELECT id FROM memory_entries WHERE id=? UNION SELECT e.id FROM memory_entries e JOIN descendants d ON e.parent_id=d.id)
-            SELECT id FROM descendants""", (ident,))]
+            SELECT id FROM memory_entries WHERE id=? UNION SELECT e.id FROM memory_entries e JOIN descendants d ON e.parent_id=d.id
+            WHERE """ + MemoryStore._owned_sql("e") + ") SELECT id FROM descendants", (ident, *namespace))]
 
     @staticmethod
     def _global_provenance(provenance):
@@ -457,7 +606,8 @@ class MemoryStore:
                 "origin_digest": fingerprint(provenance)}
 
     def approve(self, ident, scope=None):
-        entry = self.get(ident)
+        namespace = self._namespace()
+        entry = self.get(ident, namespace=namespace)
         if entry["state"] != "active":
             raise ValueError("Invalidated memory cannot be reapproved; import or learn corrected evidence as a new entry")
         if scope is not None and scope not in {"company", "global"}:
@@ -474,26 +624,31 @@ class MemoryStore:
                     raise ValueError("Select a learned method to promote globally; historical evidence remains company-specific")
                 payload = {k: v for k, v in entry["payload"].items() if k not in {"note", "labels", "failure_context", "guidance"}}
                 global_id = self._insert(db, entry["layer"], None, payload, self._global_provenance(entry["provenance"]),
-                                         trust="user_approved", scope="global", parent_id=ident)
-                return {"id": global_id, "approved_ids": [global_id], "trust": "user_approved", "scope": "global"}
-            approved = []
-            for child in self._descendants(db, ident):
-                row = db.execute("SELECT version,trust,state,scope FROM memory_entries WHERE id=?", (child,)).fetchone()
-                if row["state"] != "active" or row["trust"] == "engine_verified":
-                    continue
-                if child != ident and row["scope"] == "global":
-                    continue  # Imported global methods require a separate explicit approval.
-                version = row["version"] + 1
-                db.execute("UPDATE memory_entries SET trust='user_approved',version=?,updated_at=? WHERE id=?", (version, now(), child))
-                self._event(db, child, "user_approved", version, {"correctness_claim": "user_trust_only"})
-                approved.append(child)
-        return {"id": ident, "approved_ids": approved, "trust": "user_approved"}
+                                         trust="user_approved", scope="global", parent_id=ident, namespace=namespace)
+                approved = [global_id]
+                result = {"id": global_id, "approved_ids": approved, "trust": "user_approved", "scope": "global"}
+            else:
+                approved = []
+                for child in self._descendants(db, ident):
+                    row = db.execute("SELECT version,trust,state,scope FROM memory_entries WHERE id=?", (child,)).fetchone()
+                    if row["state"] != "active" or row["trust"] == "engine_verified":
+                        continue
+                    if child != ident and row["scope"] == "global":
+                        continue  # Imported global methods require a separate explicit approval.
+                    version = row["version"] + 1
+                    db.execute("UPDATE memory_entries SET trust='user_approved',version=?,updated_at=? WHERE id=?", (version, now(), child))
+                    self._event(db, child, "user_approved", version, {"correctness_claim": "user_trust_only"})
+                    approved.append(child)
+                result = {"id": ident, "approved_ids": approved, "trust": "user_approved"}
+        self._approved_learning(approved, namespace=namespace)
+        return result
 
     def invalidate(self, ident, reason="User invalidated the historical example or method"):
         _text(reason, "invalidation reason")
         self.get(ident)
         with self._db(write=True) as db:
             affected = self._invalidate_in_transaction(db, ident, reason)
+        self._learning_service()
         return {"id": ident, "invalidated_ids": affected}
 
     def _invalidate_in_transaction(self, db, ident, reason):
@@ -504,6 +659,7 @@ class MemoryStore:
             db.execute("UPDATE memory_entries SET state='invalidated',version=?,updated_at=? WHERE id=?", (version, now(), child))
             safe_reason = "This method or its parent evidence was invalidated; private reasons remain with company evidence." if row["scope"] == "global" else reason
             self._event(db, child, "invalidated", version, {"reason": safe_reason})
+        self._revoke_learning(db, affected)
         return affected
 
     def correct(self, ident, category, note):
@@ -512,7 +668,8 @@ class MemoryStore:
         _text(note, "correction note")
         if not note.strip():
             raise ValueError("Explain the correction so its local history is reviewable")
-        previous = self.get(ident)
+        namespace = self._namespace()
+        previous = self.get(ident, namespace=namespace)
         guidance = correction_guidance(note) if previous["scope"] == "company" else None
         payload = {"pattern": {"schema": 1, "category": category, "fresh_binding_required": True},
                    "basis": "user_correction"}
@@ -533,8 +690,10 @@ class MemoryStore:
             self._invalidate_in_transaction(db, ident, note)
             correction = self._insert(db, "corrective", previous.get("company"), payload, previous["provenance"],
                                       trust="user_approved", scope=previous["scope"], origin="user_correction",
-                                      title="Correction requiring fresh current evidence")
+                                      title="Correction requiring fresh current evidence", namespace=namespace)
             self._event(db, correction, "supersedes", 1, {"previous_id": ident})
+        self._learning_service()
+        self._approved_learning([correction], namespace=namespace)
         return {"id": correction, "invalidated_id": ident, "trust": "user_approved"}
 
     def add_mapping(self, *, company, mapping_kind, logical, physical, schema_headers=None):
@@ -549,15 +708,18 @@ class MemoryStore:
         field_slots = [{"bind": "current_source_field"}] if mapping_kind != "alias" else []
         payload = {"pattern": {"schema": 1, "mapping_roles": [{"roles": roles, "field_slots": field_slots}], "fresh_binding_required": True},
                    "basis": "user_mapping", "labels": [label]}
+        namespace = self._namespace()
         with self._db(write=True) as db:
             ident = self._insert(db, "semantic", company, payload, {}, trust="user_approved", origin="user_mapping",
-                                 title="Approved company terminology and field mapping")
+                                 title="Approved company terminology and field mapping", namespace=namespace)
+        self._approved_learning([ident], namespace=namespace)
         return {"id": ident, "trust": "user_approved"}
 
     def delete(self, ident):
         self.get(ident)
         with self._db(write=True) as db:
             affected = self._descendants(db, ident)
+            self._revoke_learning(db, affected)
             for child in affected:
                 db.execute("DELETE FROM memory_entries WHERE id=?", (child,))
                 # Deletion removes private notes/provenance from lifecycle history too.
@@ -571,6 +733,7 @@ class MemoryStore:
             for digest in removable:
                 checked_path(self.artifacts / (digest + ".blob"), must_exist=False).unlink(missing_ok=True)
                 db.execute("DELETE FROM memory_artifacts WHERE sha256=?", (digest,))
+        self._learning_service()
         return {"deleted_ids": affected, "removed_artifacts": len(removable)}
 
     def record_working(self, run_id, scope, template_sha256=None, source_sha256=None, phase="", task_summary=None):
@@ -588,16 +751,23 @@ class MemoryStore:
             if value is not None:
                 provenance[key] = _hash(value, key)
         payload = {"phase": phase, "summary": _summary(task_summary or {}), "basis": "working_checkpoint"}
+        try:
+            namespace = self._namespace_for_run(run_id)
+        except _NamespaceUnavailable:
+            return {"recorded": False, "reason": "learning_namespace_unavailable"}
         with self._db(write=True) as db:
             unique_key = "working:" + run_id + ":" + company_identity(company)
-            row = db.execute("SELECT id,version FROM memory_entries WHERE unique_key=?", (unique_key,)).fetchone()
+            lookup_key = "namespace:" + fingerprint(namespace) + ":" + unique_key if namespace != ("local", "local") else unique_key
+            row = db.execute("SELECT id,version FROM memory_entries WHERE unique_key=? AND " + self._owned_sql(),
+                             (lookup_key, *namespace)).fetchone()
             if row:
                 ident, version = row[0], row[1] + 1
                 db.execute("UPDATE memory_entries SET payload=?,provenance=?,version=?,updated_at=? WHERE id=?",
                            (canonical(payload), canonical(provenance), version, now(), ident))
                 self._event(db, ident, "checkpoint", version, {"phase": phase})
             else:
-                ident = self._insert(db, "working", company, payload, provenance, origin="run_checkpoint", unique_key=unique_key)
+                ident = self._insert(db, "working", company, payload, provenance, origin="run_checkpoint", unique_key=unique_key,
+                                     namespace=namespace)
         return {"recorded": True, "id": ident}
 
     def retrieve(self, template, inventory, scope, limit=8, run_id=None):
@@ -609,6 +779,10 @@ class MemoryStore:
                   "context_sha256": fingerprint({"template": template.get("sha256"), "source": inventory.get("sha256"), "scope": scope})}
         if not result["enabled"] or limit == 0:
             return result
+        try:
+            namespace = self._namespace_for_run(run_id)
+        except _NamespaceUnavailable:
+            return {**result, "enabled": False, "reason": "learning_namespace_unavailable"}
         headers = {str(c).casefold() for t in inventory.get("tables", []) for c in t.get("columns", [])}
         has_tables = bool(inventory.get("tables"))
         has_formulas = any(cell.get("formula") for sheet in template.get("sheets", []) for cell in sheet.get("cells", []))
@@ -622,12 +796,25 @@ class MemoryStore:
             for entry in entries
         )
         best = []
+        intelligence = self._learning_service()
+        snapshot = None
+        candidate_limit = limit
+        if intelligence is not None:
+            try:
+                snapshot = intelligence.pin(run_id, company=scope.get("company", "") if isinstance(scope, dict) else "") if run_id else None
+                configuration = snapshot["config"] if snapshot else intelligence.config()
+                if configuration.get("enabled", True):
+                    candidate_limit = max(limit, min(2048, int(configuration.get("max_items", 256))))
+                else:
+                    intelligence = None
+            except Exception:
+                intelligence = None
         with self._db() as db:
             rows = db.execute("""SELECT * FROM memory_entries WHERE state='active'
                 AND trust IN ('user_approved','engine_verified') AND layer IN ('procedural','semantic','corrective')
-                AND (scope='global' OR (scope='company' AND company_key=?))
+                AND (scope='global' OR (scope='company' AND company_key=?)) AND """ + self._owned_sql() + """
                 ORDER BY CASE layer WHEN 'corrective' THEN 0 ELSE 1 END,
-                CASE scope WHEN 'company' THEN 0 ELSE 1 END,updated_at DESC,id""", (key,))
+                CASE scope WHEN 'company' THEN 0 ELSE 1 END,updated_at DESC,id""", (key, *namespace))
             for row in rows:
                 provenance, payload = json.loads(row["provenance"]), json.loads(row["payload"])
                 # Revalidate on read, even if a DB was restored/edited outside this process.
@@ -680,10 +867,18 @@ class MemoryStore:
                     rank = (score, int(row["layer"] == "corrective"), int(not is_style),
                             int(row["scope"] == "company"), row["updated_at"], row["id"])
                     heapq.heappush(best, (rank, hint))
-                    if len(best) > limit:
+                    if len(best) > candidate_limit:
                         heapq.heappop(best)
-        for _, hint in sorted(best, reverse=True):
+        ranked, ranking = sorted(best, reverse=True), None
+        if intelligence is not None:
+            from .intelligence.integration import rank_memory
+            ranked, ranking = rank_memory(intelligence, ranked, template, inventory, scope, run_id, snapshot=snapshot)
+        for _, hint in ranked[:limit]:
             candidate = {**result, "hints": [*result["hints"], hint]}
+            if len(canonical(candidate).encode("utf-8")) <= MAX_HINT_BYTES:
+                result = candidate
+        if ranking is not None:
+            candidate = {**result, "intelligence_ranking": ranking}
             if len(canonical(candidate).encode("utf-8")) <= MAX_HINT_BYTES:
                 result = candidate
         return result
@@ -705,6 +900,12 @@ class MemoryStore:
             raise ValueError("The learning template must be the retained run snapshot")
         output = checked_path(record.get("output_dir", ""), directory=True)
         commitment = _json_file(directory / "input-commitment.json")
+        if record.get("intelligence_contract") == 1:
+            if commitment.get("intelligence_config_sha256") != fingerprint(record.get("intelligence_config", {})):
+                raise ValueError("Memory learning rejected a changed learning namespace/configuration commitment")
+            if ("intelligence_namespace_available" in record and
+                    commitment.get("intelligence_namespace_available") is not record["intelligence_namespace_available"]):
+                raise ValueError("Memory learning rejected a changed learning namespace availability commitment")
         template = inspect_template(snapshot)
         for actual, expected, label in ((template["sha256"], record.get("snapshot_sha256"), "template snapshot"),
             (template["sha256"], commitment.get("template_sha256"), "template commitment"),
@@ -774,7 +975,7 @@ class MemoryStore:
             "plan_sha256": commitment["plan_sha256"], "manifest_sha256": digest_file(manifest_path)}
 
     def learn_run(self, run_dir, run_record=None, user_approved=False):
-        with self._snapshot_batch():
+        with self._snapshot_batch(namespace=self._namespace_for_run(Path(run_dir).name)):
             return self._learn_run(run_dir, run_record, user_approved)
 
     def _learn_run(self, run_dir, run_record=None, user_approved=False):
@@ -789,8 +990,10 @@ class MemoryStore:
         directory, record, template, inventory, manifest, branches, verified_hashes = validated
         # Repeated completion/resume is idempotent and cannot resurrect invalidated entries.
         with self._db() as db:
-            existing = [r[0] for r in db.execute("SELECT id FROM memory_entries WHERE origin=? ORDER BY created_at,id", ("run:" + directory.name,))]
+            existing = [r[0] for r in db.execute("SELECT id FROM memory_entries WHERE origin=? AND " + self._owned_sql() +
+                        " ORDER BY created_at,id", ("run:" + directory.name, *self._namespace()))]
         if existing:
+            self._learn_intelligence(validated, existing)
             return {"learned": True, "entry_ids": sorted(existing), "reason": "already_recorded"}
         def retained(path, role, expected, name=None):
             artifact = self._snapshot(path, role, name)
@@ -836,7 +1039,16 @@ class MemoryStore:
                             {"pattern": {"schema": 1, "category": "other", "method": pattern, "fresh_binding_required": True},
                              "basis": "verified_repair"}, provenance, trust="engine_verified", origin="run:" + directory.name,
                             parent_id=episode, title="Method verified after a bounded repair", unique_key=unique + ":repair:" + fingerprint(pattern)))
+        self._learn_intelligence(validated, identities)
         return {"learned": True, "entry_ids": sorted(set(identities))}
+
+    def _learn_intelligence(self, validated, identities):
+        from .intelligence.integration import record_verified_audit_feedback
+        service = self._learning_service()
+        if service is not None:
+            entries = [self.get(ident, namespace=self._namespace_for_run(validated[0].name)) for ident in sorted(set(identities))]
+            return record_verified_audit_feedback(service, validated, entries)
+        return {"recorded": 0, "reason": "intelligence_unavailable"}
 
     def learn_failures(self, run_dir, run_record=None):
         """Automatically retain observed failure candidates, never success trust.
@@ -879,7 +1091,8 @@ class MemoryStore:
                 identities.append(self._insert(db, "corrective", company,
                     {"pattern": pattern, "basis": "failed_local_attempt", "failure_context": context}, provenance,
                     trust="pending", origin="failure:" + directory.name,
-                    title="Unsuccessful audit attempt requiring method review", unique_key=unique))
+                    title="Unsuccessful audit attempt requiring method review", unique_key=unique,
+                    namespace=self._namespace_for_run(directory.name)))
         return {"recorded": bool(identities), "candidate_ids": sorted(set(identities)),
                 "observed_count": observed.get("observed_count", 0), "examined_count": observed.get("examined_count", 0),
                 "skipped": observed.get("skipped", []), "truncated": bool(observed.get("truncated")),
@@ -987,12 +1200,17 @@ class MemoryStore:
         if destination == self.data_dir or self.data_dir in destination.parents:
             raise ValueError("Save the memory backup outside all private application data so it cannot overwrite audit receipts, settings or credentials")
         checked_path(destination.parent, directory=True)
+        namespace = self._namespace()
         with self._db(write=True) as db:
-            entries = [self._entry(row) for row in db.execute("SELECT * FROM memory_entries ORDER BY created_at,id")]
+            entries = [self._entry(row) for row in db.execute("SELECT * FROM memory_entries WHERE " + self._owned_sql() +
+                       " ORDER BY created_at,id", namespace)]
             # Internal parent links travel in the package so invalidation remains recursive.
-            parents = {r[0]: r[1] for r in db.execute("SELECT id,parent_id FROM memory_entries WHERE parent_id IS NOT NULL")}
+            included = {entry["id"] for entry in entries}
+            parents = {r[0]: r[1] for r in db.execute("SELECT id,parent_id FROM memory_entries WHERE parent_id IS NOT NULL AND " +
+                       self._owned_sql(), namespace) if r[1] in included}
             meta = {r[0]: json.loads(r[1]) for r in db.execute("SELECT key,value FROM memory_meta")}
-            history = [{**dict(row), "details": json.loads(row["details"])} for row in db.execute("SELECT * FROM memory_events ORDER BY seq")]
+            history = [{**dict(row), "details": json.loads(row["details"])} for row in db.execute("SELECT * FROM memory_events ORDER BY seq")
+                       if row["entry_id"] in included or row["entry_id"] is None]
         hashes = sorted({artifact["sha256"] for entry in entries for artifact in entry["provenance"].get("artifacts", [])})
         for entry in entries:
             self._validate_payload(entry["layer"], entry["payload"], entry["scope"])
@@ -1181,6 +1399,7 @@ class MemoryStore:
             "memory.approve": {"id", "scope"}, "memory.invalidate": {"id", "reason"},
             "memory.add_mapping": {"company", "mapping_kind", "logical", "physical", "schema_headers"},
             "memory.correct": {"id", "category", "note"}, "memory.delete": {"id"},
+            "memory.feedback": {"id", "useful"},
             "memory.export": {"output_path"}, "memory.backup": {"output_path"}, "memory.import": {"package_path"},
         }
         if method not in allowed or not set(params) <= allowed[method]:
@@ -1208,6 +1427,8 @@ class MemoryStore:
             return self.invalidate(params.get("id"), params.get("reason", "User invalidated this memory"))
         if method == "memory.correct":
             return self.correct(params.get("id"), params.get("category"), params.get("note"))
+        if method == "memory.feedback":
+            return self.feedback(params.get("id"), params.get("useful"))
         if method == "memory.delete":
             return self.delete(params.get("id"))
         if method in {"memory.export", "memory.backup"}:

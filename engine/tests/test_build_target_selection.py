@@ -24,7 +24,7 @@ class BuildTargetSelectionTests(unittest.TestCase):
             root = Path(temporary)
             (root / "docs").mkdir()
             (root / "release-files").mkdir()
-            for name in ("FIRST-START.md", "RELEASE-VALIDATION.md"):
+            for name in ("FIRST-START.md", "LEARNING.md", "RELEASE-VALIDATION.md"):
                 (root / "docs" / name).write_text("current release instructions")
             for name, value in (("GetItTaxed-0.4.0-Setup.exe", b"verified Windows installer"),
                                 ("GetItTaxed-0.4.0-Linux-Universal.deb", b"verified Linux installer")):
@@ -34,6 +34,7 @@ class BuildTargetSelectionTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual((root / "release-files/GetItTaxed-Setup.exe").read_bytes(), b"verified Windows installer")
             self.assertEqual((root / "release-files/GetItTaxed-Linux.deb").read_bytes(), b"verified Linux installer")
+            self.assertEqual((root / "release-files/LEARNING.md").read_text(), "current release instructions")
 
     def test_scale_and_native_verification_gate_cleanup_and_draft(self):
         workflow = (ROOT / ".github/workflows/build.yml").read_text(encoding="utf-8")

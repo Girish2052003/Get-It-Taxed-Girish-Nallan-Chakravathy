@@ -686,6 +686,10 @@ class TemplatePlanner:
         manifest, scope, issues = self.inventory_requirements(template, allow_partial=True, for_execution=True)
         from .learning_context import retained_guidance
         learning = retained_guidance(self.memory_store, self.run_dir, template, inventory, scope, phase="planning")
+        from .intelligence.integration import prompt_advice, retained_audit_intelligence
+        intelligence_service = self.memory_store._learning_service() if self.memory_store is not None else None
+        adaptive = prompt_advice(retained_audit_intelligence(intelligence_service, self.run_dir, template,
+            inventory, scope, getattr(self.gateway, "settings", {}), phase="planning"))
         self.reviewed_scope = copy.deepcopy(scope)
         self.reviewed_fragments = []
         original = all_cells(template)
@@ -725,6 +729,8 @@ class TemplatePlanner:
                     "sources": self.documents.sources()}
             if learning and learning.get("enabled") and learning.get("hints"):
                 data["historical_learning"] = learning
+            if adaptive:
+                data["adaptive_intelligence"] = adaptive
             try:
                 if scope_uncertain:
                     raise PlanError("Conflicting scope declarations prevent a scoped financial result.")

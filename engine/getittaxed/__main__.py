@@ -48,8 +48,11 @@ def main(argv=None):
             assert database.execute("SELECT value FROM exact_text").fetchone()[0] == "12345678901234567890.01"
         assert str(evaluate("0.1+0.2", {})) == "0.3"
         assert evaluate("0.1+0.2", {}) == evaluate_independent("0.1+0.2", {})
+        from .intelligence.selftest import self_test as learning_self_test
+        learning = learning_self_test()
         print(json.dumps({"ok": True, "version": __version__, "source_index_backend": BACKEND,
-                          "checks": ["dependencies", "source row-store text preservation", "exact arithmetic", "independent evaluator"]}))
+                          "learning": learning,
+                          "checks": ["dependencies", "source row-store text preservation", "exact arithmetic", "independent evaluator", "local ML execution and fitting"]}))
         return 0
     from .service import Application
     app = Application(args.data_dir, lambda message: print(json.dumps(message, default=str), flush=True))

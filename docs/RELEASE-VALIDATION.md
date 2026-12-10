@@ -1,4 +1,79 @@
-# Get It Taxed 0.4.1 — implementation and acceptance evidence
+# Get It Taxed 0.5.0 — implementation and acceptance evidence
+
+## Current continual-learning release
+
+Version 0.5.0 extends the published 0.4.1 source with actual statistical learning
+inside the audit workflow. The [learning guide](LEARNING.md) explains the controls
+and boundaries; the [AICL contract](specs/aicl-0.5.0.md) maps the requested
+architecture to implementation and executable checks.
+
+The registry contains 63 executable adapters across 12 domains: 45 bundled
+standard-library methods and 18 adapters for optional local libraries/models.
+The bundled methods need no network, GPU or paid API. Installed code, evaluated
+models, and algorithms actually used by a request are reported separately.
+
+Evidence for this release is separated by what actually ran:
+
+| Evidence | What it establishes |
+|---|---|
+| [Consolidated engine receipt](validation/engine-suite-aicl-0.5.0.json) | One frozen local integration run, exact source fingerprints, test population and explicit skips. Native execution remains separate. |
+| [Audit integration](validation/aicl-audit-integration-0.5.0.json) | Actual verified-audit feedback, learned memory ranking, ownership/revocation, current-input authority, and exact financial execution with ML disabled or unavailable. |
+| [Desktop learning](validation/aicl-desktop-ui-0.5.0.json) | Both interface builds; actual Avalonia headless EngineClient-driven learning controls, isolated algorithm/model lifecycle, feedback, cold-start honesty and draft preservation. Headless rendering is not native-window proof. |
+| [Optional adapters](validation/aicl-optional-adapters-0.5.0.json) | All 18 adapters executed against actual libraries on Linux x64. Tiny random neural fixtures prove APIs, not language or financial quality. |
+| [Native query/sequence boundaries](validation/aicl-native-boundaries-0.5.0.json) | The later LambdaMART and CRF corrections executed against their actual libraries: independent task queries, numeric relevance order, and contiguous table sequences. |
+| [External library pack](validation/aicl-library-pack-0.5.0.json) | A clean baseline interpreter imported an admitted native pack, trained/predicted with LightGBM in its worker, and revoked a modified pack without changing parent imports. |
+| [Published-client migration](validation/aicl-published-migration-0.5.0.json) | Actual old/current source readback, exact legacy records and artifacts, checked additive schema migration, and a real learned model preserved across rollback/re-upgrade. Signed native package execution remains the publisher gate. |
+
+The consolidated local run completed 1,304 tests in 233.442 seconds: 1,286 passed,
+17 environment-specific skips, and one release-staging fixture failure. Its
+inputs stayed unchanged. The fixture lacked the newly shipped `LEARNING.md`;
+adding that required input and asserting the staged guide corrected it. All
+eight tests in the affected module then passed. No production code changed
+after the full run. The receipt preserves that failure and focused follow-up
+separately; final-source full regression runs again in the required native CI.
+
+Model evaluation records its target contract. Binary probabilities use Brier
+loss; multiclass predictions use classification error; raw relevance scores use
+within-query concordance; duration/reward errors use a fixed training-derived
+scale; conformal intervals use an interval score and coverage. Missing comparable
+ranking groups cannot claim a measured improvement. Evaluation populations are
+held out by audit/feedback group, with task-query and physical-sequence boundaries
+preserved inside those groups. Earlier development receipts using a different
+metric are not authority to activate a current model.
+
+The required release workflow retains its full engine regression, 10,000-workbook
+saved-financial-output gate, five platform builds, native installation, managed
+model/credential checks and universal installers. Every installed desktop also
+runs the learning controls and the isolated 45-method, 12-domain lifecycle check.
+After successful native gates, the published release carries their actual receipts as
+`desktop-learning-win-x86.json`, `desktop-learning-win-x64.json`,
+`desktop-learning-win-arm64.json`, `desktop-learning-linux-x64.json` and
+`desktop-learning-linux-arm64.json`.
+
+Publication additionally requires **eleven actual historical clients**: the six
+retained 0.1/0.2/0.3 cases and all five published 0.4.1 Windows/Linux platforms.
+Each performs signed upgrade, rollback and re-upgrade. The 32-bit Windows case
+retains its explicit WOW64 execution identity. New learning files must survive
+rollback byte-for-byte, and the upgraded client must reproduce its actual model
+predictions. An older binary is not required to understand 0.5.0's model format.
+
+The build first creates a source-bound draft. Only the successful signing and
+upgrade gates publish it and activate the feed; the public-delivery workflow
+then tests the actual HTTPS downloads. Consult the release's `BUILD-RECEIPT.txt`,
+hashes and native/upgrade/delivery receipts for the exact committed candidate.
+A local receipt or this document alone does not declare an unfinished CI job
+successful. The release workflow links remain the current publication authority.
+
+Continual learning is included in 0.5.0. Windows Authenticode publisher
+certification and Apple Developer ID/notarization remain separate and excluded.
+Controlled synthetic learning results do not establish universal real-client
+financial accuracy, pretrained semantic quality, or a deployed global service.
+
+## Retained 0.4.1 development and acceptance history
+
+The remaining sections preserve their original 0.4.1 checkpoints. Their version,
+commit, test population and native execution boundaries are historical; they
+are not substituted for the 0.5.0 release gates above.
 
 This record distinguishes executable implementation, measured local behavior,
 exact-source native deployment and professional financial acceptance. A larger

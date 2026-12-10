@@ -1,0 +1,203 @@
+{
+  "schema": 1,
+  "executed_at_utc": "2026-12-10T01:34:26.176069+00:00",
+  "python": "3.12.16",
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "fixture_data": "synthetic only; no user or company records",
+  "network_used": false,
+  "source_sha256": {
+    "engine/getittaxed/intelligence/algorithms/__init__.py": "994ae9cc43b6f86c42ccebb3f09cb060227fb6780d434f85e8cf7a99222a70be",
+    "engine/getittaxed/intelligence/algorithms/common.py": "f13a321ab312e890ab28ed32a5b99aa1b3ba19b1118a433f3f693a029aab49b1",
+    "engine/getittaxed/intelligence/algorithms/optimization.py": "7572b141181d398038fdea09c49b6bb59b7420baa0cbea432676ae444342265c",
+    "engine/getittaxed/intelligence/algorithms/optional.py": "98046ad1f673ae88d060bb11e241a231925caec73548a34b5a43351a713c6112",
+    "engine/getittaxed/intelligence/algorithms/relationships.py": "4083e964ddb4ca58afcaaea127da364d47654a2f387eba407130b3922d6edba2",
+    "engine/getittaxed/intelligence/algorithms/reliability.py": "1c8e4ac5536d6d0a1230d8d55b2c533db85dadcf04bba5d8b4288be0e67cd155",
+    "engine/getittaxed/intelligence/algorithms/retrieval.py": "00c5697f5808056653e580f8e69fba92698f62c626a38eb3add6b49b6fd092ab",
+    "engine/getittaxed/intelligence/algorithms/sequence.py": "fc3bd83f0b6e0f35e9996d4683f5d448763d9d8439bccc12ade67a582abe8420",
+    "engine/getittaxed/intelligence/algorithms/supervised.py": "8335d337a8adca94798b50a10f8084cff278088ced769681cf557ac9812b31fe",
+    "engine/getittaxed/intelligence/algorithms/unsupervised.py": "47a3c6bbf56170fe0d41dc55da709bc9f2959ed0c0142779167443fbd1a27ce6",
+    "engine/getittaxed/intelligence/library_packs.py": "79357a77ed1819fffff8e81579041167fb4993ecab74c01111f29142137d7d03",
+    "engine/getittaxed/intelligence/runtime.py": "eec0a7dcfc6e4ede701afb2eef3221013675f21d08f82756ed351375101f2d8b",
+    "scripts/build_ml_library_pack.py": "fe0e3718dc049ddde7573cf82b019a28982314dcd7dd496b9aebe99de4d98210",
+    "scripts/verify_optional_ml.py": "3d248549f5f608d8b199c3ae035c91ce6fb6006af8791f1366037e3efb963bcb"
+  },
+  "kind": "optional-adapter-api-execution",
+  "semantic_quality_verified": false,
+  "financial_quality_verified": false,
+  "neural_fixture": "seeded random tiny BERT; no pretrained knowledge or downloaded weights",
+  "versions": {
+    "numpy": "2.3.5",
+    "scipy": "1.17.0",
+    "scikit-learn": "1.8.0",
+    "lightgbm": "4.7.0",
+    "xgboost-cpu": "3.4.1",
+    "catboost": "1.2.10",
+    "river": "0.27.0",
+    "hdbscan": "0.8.44",
+    "hnswlib": "0.8.0",
+    "sklearn-crfsuite": "0.5.0",
+    "python-crfsuite": "0.9.12",
+    "torch": "2.15.0+cpu",
+    "sentence-transformers": "6.3.0",
+    "transformers": "5.27.0",
+    "safetensors": "0.8.0",
+    "tokenizers": "0.23.3"
+  },
+  "results": [
+    {
+      "algorithm": "lightgbm",
+      "status": "ok",
+      "scores": 80,
+      "score_kind": "model_probability_uncalibrated",
+      "fit_executed": true,
+      "milliseconds": 51.759
+    },
+    {
+      "algorithm": "xgboost",
+      "status": "ok",
+      "scores": 80,
+      "score_kind": "model_probability_uncalibrated",
+      "fit_executed": true,
+      "milliseconds": 26.467
+    },
+    {
+      "algorithm": "catboost",
+      "status": "ok",
+      "scores": 80,
+      "score_kind": "model_probability_uncalibrated",
+      "fit_executed": true,
+      "milliseconds": 111.541
+    },
+    {
+      "algorithm": "lambdamart",
+      "status": "ok",
+      "scores": 80,
+      "score_kind": "lambdamart_rank_score",
+      "fit_executed": true,
+      "milliseconds": 30.187
+    },
+    {
+      "algorithm": "hoeffding_tree",
+      "status": "ok",
+      "scores": 80,
+      "score_kind": "model_probability_uncalibrated",
+      "fit_executed": true,
+      "milliseconds": 67.381
+    },
+    {
+      "algorithm": "adaptive_random_forest",
+      "status": "ok",
+      "scores": 80,
+      "score_kind": "model_probability_uncalibrated",
+      "fit_executed": true,
+      "milliseconds": 8.365
+    },
+    {
+      "algorithm": "online_bagging",
+      "status": "ok",
+      "scores": 80,
+      "score_kind": "model_probability_uncalibrated",
+      "fit_executed": true,
+      "milliseconds": 4.704
+    },
+    {
+      "algorithm": "half_space_trees",
+      "status": "ok",
+      "scores": 80,
+      "score_kind": "half_space_anomaly",
+      "fit_executed": false,
+      "milliseconds": 8.042
+    },
+    {
+      "algorithm": "adwin",
+      "status": "ok",
+      "scores": 160,
+      "score_kind": "adwin_change_indicator",
+      "fit_executed": false,
+      "milliseconds": 0.112
+    },
+    {
+      "algorithm": "one_class_svm",
+      "status": "ok",
+      "scores": 80,
+      "score_kind": "one_class_anomaly_margin",
+      "fit_executed": false,
+      "milliseconds": 22.77
+    },
+    {
+      "algorithm": "robust_covariance",
+      "status": "ok",
+      "scores": 80,
+      "score_kind": "robust_mahalanobis_squared",
+      "fit_executed": false,
+      "milliseconds": 25.754
+    },
+    {
+      "algorithm": "hdbscan",
+      "status": "ok",
+      "scores": 80,
+      "score_kind": "hierarchical_density_outlier",
+      "fit_executed": false,
+      "milliseconds": 51.213
+    },
+    {
+      "algorithm": "hnsw",
+      "status": "ok",
+      "scores": 80,
+      "score_kind": "approximate_cosine",
+      "fit_executed": false,
+      "milliseconds": 2.519
+    },
+    {
+      "algorithm": "conditional_random_field",
+      "status": "ok",
+      "scores": 80,
+      "score_kind": "crf_state_probability_uncalibrated",
+      "fit_executed": true,
+      "milliseconds": 22.692
+    },
+    {
+      "algorithm": "sentence_transformer",
+      "status": "ok",
+      "scores": 2,
+      "score_kind": "neural_embedding_cosine",
+      "fit_executed": false,
+      "milliseconds": 22.11,
+      "shared_siamese_pair_execution": {
+        "status": "ok",
+        "scores": 2,
+        "score_kind": "shared_encoder_pair_cosine"
+      },
+      "multilingual_quality_verified": false,
+      "overlong_text_abstained_without_truncation": true
+    },
+    {
+      "algorithm": "cross_encoder",
+      "status": "ok",
+      "scores": 2,
+      "score_kind": "cross_encoder_model_score",
+      "fit_executed": false,
+      "milliseconds": 24.715,
+      "overlong_text_abstained_without_truncation": true
+    },
+    {
+      "algorithm": "named_entity_recognition",
+      "status": "ok",
+      "scores": 2,
+      "score_kind": "token_label_confidence_uncalibrated",
+      "fit_executed": false,
+      "milliseconds": 17.767,
+      "overlong_text_abstained_without_truncation": true
+    },
+    {
+      "algorithm": "sequence_classifier",
+      "status": "ok",
+      "scores": 2,
+      "score_kind": "neural_class_probability_uncalibrated",
+      "fit_executed": false,
+      "milliseconds": 18.785,
+      "overlong_text_abstained_without_truncation": true
+    }
+  ],
+  "passed": 18
+}

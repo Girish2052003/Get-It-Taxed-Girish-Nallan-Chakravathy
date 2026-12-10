@@ -1,0 +1,49 @@
+{
+  "schema": 1,
+  "executed_at_utc": "2026-12-10T01:49:51.140731+00:00",
+  "python": "3.12.16",
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "fixture_data": "synthetic only; no user or company records",
+  "network_used": false,
+  "source_sha256": {
+    "engine/getittaxed/intelligence/algorithms/__init__.py": "994ae9cc43b6f86c42ccebb3f09cb060227fb6780d434f85e8cf7a99222a70be",
+    "engine/getittaxed/intelligence/algorithms/common.py": "c5d7c796c4500111ff7c51b5b43887d5705b1fcf94840004b0fe7c8898bee645",
+    "engine/getittaxed/intelligence/algorithms/optimization.py": "01ee04b644d506ea2516f710fd579fb0c7b16593a2ae61c6811819b9d8fcb8e4",
+    "engine/getittaxed/intelligence/algorithms/optional.py": "436cabf8dc03d676d2d315e74ae053fea49c3d24a3c732350f6bd8036cfbbf48",
+    "engine/getittaxed/intelligence/algorithms/relationships.py": "4083e964ddb4ca58afcaaea127da364d47654a2f387eba407130b3922d6edba2",
+    "engine/getittaxed/intelligence/algorithms/reliability.py": "1c8e4ac5536d6d0a1230d8d55b2c533db85dadcf04bba5d8b4288be0e67cd155",
+    "engine/getittaxed/intelligence/algorithms/retrieval.py": "632a80978648891b761d94cf0184707859a5bcb4a87a2d4dba2e7802ef6846ba",
+    "engine/getittaxed/intelligence/algorithms/sequence.py": "d377629aeb0c5df434efee03e105785e8b461489caac5ea7d05bba5148688d73",
+    "engine/getittaxed/intelligence/algorithms/supervised.py": "8335d337a8adca94798b50a10f8084cff278088ced769681cf557ac9812b31fe",
+    "engine/getittaxed/intelligence/algorithms/unsupervised.py": "47a3c6bbf56170fe0d41dc55da709bc9f2959ed0c0142779167443fbd1a27ce6",
+    "engine/getittaxed/intelligence/library_packs.py": "79357a77ed1819fffff8e81579041167fb4993ecab74c01111f29142137d7d03",
+    "engine/getittaxed/intelligence/runtime.py": "eec0a7dcfc6e4ede701afb2eef3221013675f21d08f82756ed351375101f2d8b",
+    "scripts/build_ml_library_pack.py": "fe0e3718dc049ddde7573cf82b019a28982314dcd7dd496b9aebe99de4d98210",
+    "scripts/verify_optional_ml.py": "66664452f9afc160a8f68ae332cb0caaa98dd04ac9657ff6dd6011b5946300b2"
+  },
+  "kind": "native-nested-query-and-sequence-execution",
+  "versions": {
+    "lightgbm": "4.7.0",
+    "sklearn-crfsuite": "0.5.0",
+    "python-crfsuite": "0.9.12"
+  },
+  "lambdamart": {
+    "query_groups": 8,
+    "audit_groups": 4,
+    "scores": [
+      -2.128449583171374,
+      -0.34428640011057676,
+      2.0785184063646445
+    ],
+    "numeric_relevance_order_preserved": true
+  },
+  "conditional_random_field": {
+    "contiguous_sequences": 12,
+    "audit_groups": 4,
+    "labels": [
+      "header",
+      "record"
+    ]
+  },
+  "passed": 2
+}

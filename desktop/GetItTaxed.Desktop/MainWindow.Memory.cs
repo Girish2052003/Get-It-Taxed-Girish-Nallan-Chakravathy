@@ -39,6 +39,8 @@ public partial class MainWindow
     private Button? memoryInvalidateButton;
     private Button? memoryDeleteButton;
     private Button? memoryCorrectButton;
+    private Button? memoryUsefulButton;
+    private Button? memoryNotUsefulButton;
     private bool memoryInitialized;
 
     private sealed record MemoryRow(string Id, string Title, string Layer, string Trust, string State, string Scope, string Company)
@@ -159,6 +161,15 @@ public partial class MainWindow
             await RefreshMemoryAsync();
         });
         content.Children.Add(controls);
+        var feedback = new WrapPanel { Margin = new Thickness(0, 3, 0, 7) };
+        memoryUsefulButton = AddMemoryButton(feedback, "This memory was useful", () => SubmitMemoryUsefulnessAsync(true));
+        memoryNotUsefulButton = AddMemoryButton(feedback, "This memory was not useful", () => SubmitMemoryUsefulnessAsync(false));
+        content.Children.Add(feedback);
+        content.Children.Add(new TextBlock
+        {
+            Text = "Rate only an approved method, mapping or correction. This teaches relevance preferences; it does not mark a financial answer as correct.",
+            Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap
+        });
         content.Children.Add(memoryDetails);
 
         var correction = new StackPanel { Margin = new Thickness(0, 10, 0, 0) };
@@ -243,6 +254,13 @@ public partial class MainWindow
     private MemoryRow SelectedMemory() => memoryEntries.SelectedItem as MemoryRow
         ?? throw new UserInputException("Select a memory entry first.");
 
+    private async Task SubmitMemoryUsefulnessAsync(bool useful)
+    {
+        await RequestAsync("memory.feedback", new JsonObject { ["id"] = SelectedMemory().Id, ["useful"] = useful });
+        await RefreshMemoryAsync();
+        ShowNotice("Preference saved. Financial verification is unchanged.");
+    }
+
     private void RefreshMemoryAvailability()
     {
         if (!memoryInitialized) return;
@@ -257,6 +275,9 @@ public partial class MainWindow
         if (memoryInvalidateButton is not null) memoryInvalidateButton.IsEnabled = available && row is { State: "active" };
         if (memoryDeleteButton is not null) memoryDeleteButton.IsEnabled = available && row is not null;
         if (memoryCorrectButton is not null) memoryCorrectButton.IsEnabled = available && row is not null && row.Layer != "working";
+        bool canRate = available && row is { State: "active", Trust: "user_approved" or "engine_verified", Layer: "procedural" or "semantic" or "corrective" };
+        if (memoryUsefulButton is not null) memoryUsefulButton.IsEnabled = canRate;
+        if (memoryNotUsefulButton is not null) memoryNotUsefulButton.IsEnabled = canRate;
         memoryEnabled.IsEnabled = available;
         memoryAutoLearn.IsEnabled = available;
     }
