@@ -207,7 +207,9 @@ class LearningLifecycle(unittest.TestCase):
         model = self.teach()
         original = copy.deepcopy(model["parameters"])
         self.service.configure({"max_memory_mb": 128, "memory_reserve_mb": 64, "max_items": 256,
+                                "worker_startup_timeout_ms": 30000,
                                 "algorithm_parameters": {"online_sgd": {"epochs": 100}}})
+        self.service.executor.close()  # A persisted model must cold-start with the current operational budget.
         with patch.object(self.service.executor, "execute", wraps=self.service.executor.execute) as executed:
             result = self.service.request("memory_ranking", {"items": [{"id": "one", "features": synthetic_samples()[1]["x"]}]}, company="client")
             self.assertEqual(result["status"], "executed", result)
@@ -215,6 +217,8 @@ class LearningLifecycle(unittest.TestCase):
         self.assertEqual(used["max_memory_mb"], 128)
         self.assertEqual(used["memory_reserve_mb"], 64)
         self.assertEqual(used["max_items"], 256)
+        self.assertEqual(used["worker_startup_timeout_ms"], 30000)
+        self.assertEqual(self.service.executor.last_startup["budget_ms"], 30000)
         self.assertEqual(used.get("epochs"), original.get("epochs"))
         self.assertEqual(model["parameters"], original)
 

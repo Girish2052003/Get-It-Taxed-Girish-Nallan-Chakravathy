@@ -7,6 +7,7 @@ financial correctness.
 """
 from __future__ import annotations
 
+from contextlib import closing
 import hashlib
 import json
 from pathlib import Path
@@ -54,7 +55,7 @@ def file_fingerprints(directory):
 def memory_snapshot(data_dir):
     """Capture every old schema object, column and row without rewriting it."""
     path = Path(data_dir).resolve() / "memory" / "memory.sqlite3"
-    with sqlite3.connect(path.as_uri() + "?mode=ro", uri=True) as database:
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as database, database:
         database.execute("BEGIN")
         objects = {name: {"type": kind, "table": table, "sql": sql}
                    for kind, name, table, sql in database.execute(

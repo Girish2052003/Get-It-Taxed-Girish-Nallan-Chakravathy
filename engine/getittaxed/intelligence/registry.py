@@ -47,7 +47,7 @@ class AlgorithmRegistry:
         params = copy.deepcopy(model_parameters) if model_parameters else self.parameters(identity, config)
         # A learned coefficient/asset remains reproducible; an older model does
         # not have permission to exceed today's request/run resource limits.
-        for key in ("resource_adaptation", "max_memory_mb", "memory_reserve_mb", "max_items"):
+        for key in ("resource_adaptation", "max_memory_mb", "memory_reserve_mb", "max_items", "worker_startup_timeout_ms"):
             if key in config:
                 params[key] = config[key]
         return params

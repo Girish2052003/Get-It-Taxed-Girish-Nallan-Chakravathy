@@ -1,4 +1,5 @@
 """Real local learning and exact schema checks; signed binary transitions run in CI."""
+from contextlib import closing
 import copy
 import importlib
 import json
@@ -7,6 +8,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from getittaxed.audit_memory import MemoryStore
 
@@ -25,7 +27,7 @@ class UpgradeLearningFixtureTests(unittest.TestCase):
         memory.dispatch("memory.add_mapping", {"company": "Synthetic Upgrade Company", "mapping_kind": "field",
                                               "logical": "Quantity", "physical": "Units"})
         path = self.root / "memory/memory.sqlite3"
-        with sqlite3.connect(path) as database:
+        with closing(sqlite3.connect(path)) as database, database:
             database.execute("DROP TABLE memory_entry_owners")
             database.execute("DROP TABLE memory_intelligence_revocations")
             # An unknown old record shape and binary value must be retained,
@@ -49,7 +51,7 @@ class UpgradeLearningFixtureTests(unittest.TestCase):
     def test_additive_migration_cannot_rewrite_unknown_old_payloads_or_columns(self):
         before, files = self.legacy_memory()
         MemoryStore(self.root)
-        with sqlite3.connect(self.root / "memory/memory.sqlite3") as database:
+        with closing(sqlite3.connect(self.root / "memory/memory.sqlite3")) as database, database:
             database.execute('UPDATE "legacy extension" SET payload=? WHERE rowid=1', (b"changed",))
         with self.assertRaisesRegex(AssertionError, "columns or rows"):
             fixture.verify_memory_transition(before, fixture.memory_snapshot(self.root), files,
@@ -63,7 +65,7 @@ class UpgradeLearningFixtureTests(unittest.TestCase):
         altered["objects"]["unexpected"] = {"type": "table", "table": "unexpected", "sql": "CREATE TABLE unexpected(id)"}
         with self.assertRaisesRegex(AssertionError, "undocumented"):
             fixture.verify_memory_transition(before, altered, files, fixture.file_fingerprints(self.root / "memory"))
-        with sqlite3.connect(self.root / "memory/memory.sqlite3") as database:
+        with closing(sqlite3.connect(self.root / "memory/memory.sqlite3")) as database, database:
             database.execute("INSERT INTO memory_entry_owners VALUES('synthetic','foreign','foreign')")
         with self.assertRaisesRegex(AssertionError, "inserted an owner"):
             fixture.verify_memory_transition(before, fixture.memory_snapshot(self.root), files,
@@ -77,6 +79,30 @@ class UpgradeLearningFixtureTests(unittest.TestCase):
             fixture.verify_memory_transition(before, fixture.memory_snapshot(self.root), files,
                                                fixture.file_fingerprints(self.root / "memory"))
 
+    def test_memory_snapshot_closes_read_connection_after_success_or_corrupt_database(self):
+        MemoryStore(self.root)
+        connect = sqlite3.connect
+        connections = []
+        def retained_connection(*args, **kwargs):
+            connection = connect(*args, **kwargs)
+            # Keep a reference so garbage collection cannot hide a leaked
+            # handle on platforms that permit deleting an open database.
+            connections.append(connection)
+            return connection
+        try:
+            with patch.object(fixture.sqlite3, "connect", side_effect=retained_connection):
+                self.assertIn("memory_entries", fixture.memory_snapshot(self.root)["tables"])
+                (self.root / "memory/memory.sqlite3").write_bytes(b"not a SQLite database")
+                with self.assertRaises(sqlite3.DatabaseError):
+                    fixture.memory_snapshot(self.root)
+            self.assertEqual(len(connections), 2)
+            for connection in connections:
+                with self.assertRaises(sqlite3.ProgrammingError):
+                    connection.execute("SELECT 1")
+        finally:
+            for connection in connections:
+                connection.close()
+
     def test_real_evaluated_model_and_preferences_are_reusable_after_service_restart(self):
         before = fixture.seed_learning(self.root)
         retained_files = fixture.file_fingerprints(self.root / "intelligence")
@@ -89,7 +115,7 @@ class UpgradeLearningFixtureTests(unittest.TestCase):
         self.assertEqual(fixture.observe_learning(self.root), before)
         # The persisted model is JSON with recorded evaluation and disjoint
         # training/holdout feedback. A receipt cannot substitute for fitting.
-        with sqlite3.connect(self.root / "intelligence/learning.sqlite3") as database:
+        with closing(sqlite3.connect(self.root / "intelligence/learning.sqlite3")) as database, database:
             payload = json.loads(database.execute("SELECT payload FROM models").fetchone()[0])
         self.assertIsInstance(payload["state"], dict)
         self.assertEqual(payload["metrics"]["evaluation"]["version"], 2)

@@ -247,7 +247,10 @@ public partial class MainWindow
             BindingRequire(rejected && activeRun.Text("status") == "waiting" && !activeRun["reports"].Entries().Any()
                 && historyRun is not null && historyRun.Text("status") == "waiting" && !historyRun["reports"].Entries().Any()
                 && ReportsList.Items.Count == 0,
-                "A rejected completed-run recheck left an earlier verified report displayed as current.");
+                "A rejected completed-run recheck left an earlier verified report displayed as current. "
+                + $"Observed: rejected={rejected}; active={activeRun.Text("status")}; activeReports={activeRun?["reports"].Entries().Count()}; "
+                + $"historyLoaded={historyRun is not null}; history={historyRun.Text("status")}; historyReports={historyRun?["reports"].Entries().Count()}; "
+                + $"selectedRunMatches={SelectedHistoryId == id}; visibleReports={ReportsList.Items.Count}.");
             foreach (var report in reports)
             {
                 byte[] currentBytes = await File.ReadAllBytesAsync(report.Key);

@@ -1024,8 +1024,10 @@ class Application:
                 self._update(run_id, **changes)
                 if reason:
                     self._refresh_withheld_report_notice(run_id)
-                with self.lock:
-                    self.active.pop(run_id, None)
+                # The outer supervisor releases ownership only after the last
+                # durable update below. A verified financial result can be
+                # displayed now, but review/resume/settings mutations must not
+                # race the remaining final-record bookkeeping.
                 # Failure observations are optional, bounded and based on the
                 # settled immutable attempt history, including watchdog-terminated
                 # invocations. They cannot award verified-method trust or change

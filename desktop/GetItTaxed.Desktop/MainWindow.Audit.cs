@@ -17,6 +17,7 @@ public partial class MainWindow
     private long historyDetailsRevision;
     private bool startingRun;
     private bool loadingHistory;
+    private bool replacingHistoryRows;
     private readonly HashSet<string> changingRuns = new(StringComparer.Ordinal);
 
     private sealed record HistoryRow(string RunId, string TemplateName, string CreatedAt, string StatusLabel,
@@ -450,19 +451,32 @@ public partial class MainWindow
         }
         loadingHistory = true;
         RefreshAuditAvailability();
+        var client = engine;
         try
         {
             JsonObject reply = await RequestAsync("history.list");
+            if (closing || !ReferenceEquals(client, engine)) return;
             var rows = reply["runs"].Entries().Select(RunRow).Where(row => row.RunId.Length > 0).ToArray();
             string? selected = SelectedHistoryId;
-            HistoryGrid.ItemsSource = rows;
-            HistoryGrid.Visibility = rows.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-            HistoryEmpty.Visibility = rows.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-            HistoryGrid.SelectedItem = rows.FirstOrDefault(row => row.RunId == selected);
+            // Replacing WPF rows raises SelectionChanged twice. Those
+            // programmatic events must not start an unawaited details read or
+            // clear a freshly withheld report after a rejected recheck.
+            replacingHistoryRows = true;
+            try
+            {
+                HistoryGrid.ItemsSource = rows;
+                HistoryGrid.Visibility = rows.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+                HistoryEmpty.Visibility = rows.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+                HistoryGrid.SelectedItem = rows.FirstOrDefault(row => row.RunId == selected);
+            }
+            finally { replacingHistoryRows = false; }
+            if (SelectedHistoryId is string current) await LoadHistoryDetailsAsync(current);
+            else ClearHistoryDetails();
         }
         finally
         {
             loadingHistory = false;
+            RefreshAuditAvailability();
         }
     }
 
@@ -490,10 +504,9 @@ public partial class MainWindow
 
     private async void HistorySelection_Changed(object sender, SelectionChangedEventArgs args)
     {
+        if (replacingHistoryRows) return;
         string? runId = SelectedHistoryId;
-        historyRun = null;
-        RunDetailsCard.Visibility = Visibility.Collapsed;
-        RefreshAuditAvailability();
+        ClearHistoryDetails();
         if (runId is not null && ready)
         {
             await ExecuteUiAsync(() => LoadHistoryDetailsAsync(runId));
@@ -501,11 +514,24 @@ public partial class MainWindow
         }
     }
 
+    private void ClearHistoryDetails()
+    {
+        historyDetailsRevision++;
+        historyRun = null;
+        RunDetailsCard.Visibility = Visibility.Collapsed;
+        ReportsList.ItemsSource = Array.Empty<ReportRow>();
+        correctionRevision++; correctionLoadedRun = ""; correctionEntries = [];
+        correctionReviews.ItemsSource = Array.Empty<CorrectionEntry>();
+        correctionDetails.Text = ""; correctionConfirmed.IsChecked = false;
+        RefreshAvailability();
+    }
+
     private async Task LoadHistoryDetailsAsync(string runId)
     {
         long revision = ++historyDetailsRevision;
+        var client = engine;
         JsonObject record = await RequestAsync("run.details", RunParams(runId));
-        if (SelectedHistoryId != runId || revision != historyDetailsRevision)
+        if (closing || !ReferenceEquals(client, engine) || SelectedHistoryId != runId || revision != historyDetailsRevision)
         {
             return;
         }

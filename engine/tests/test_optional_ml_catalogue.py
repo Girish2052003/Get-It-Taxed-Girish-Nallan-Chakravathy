@@ -138,6 +138,29 @@ class OptionalCatalogueTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "archive"):
             builder.merge_catalogues([path], self.root / "rejected.json", expected_source=self.source)
 
+    def test_pip_resolution_absent_binary_diagnostic_preserves_failure_boundaries(self):
+        # Observed in the native win-x86, win-arm64 and linux-arm64 CI jobs:
+        # identical requirement/constraint pins can produce ResolutionImpossible
+        # instead of pip's older "No matching distribution found" wording.
+        missing = ("ERROR: Cannot install hdbscan==0.8.44 because these package versions have conflicting dependencies.\n"
+                   "The user requested hdbscan==0.8.44\nThe user requested (constraint) hdbscan==0.8.44\n"
+                   "Additionally, some packages in these conflicts have no matching distributions available for your environment:\n"
+                   "    hdbscan\nERROR: ResolutionImpossible\n")
+        def resolver(message):
+            def execute(args, **kwargs):
+                kwargs["stdout"].write(message)
+                kwargs["stdout"].flush()
+                return SimpleNamespace(returncode=1)
+            return execute
+        with patch.object(builder.subprocess, "run", resolver(missing)), self.assertRaises(builder.BinaryUnavailable):
+            builder.install_wheels(["hdbscan==0.8.44"], ["hdbscan==0.8.44"], self.root)
+        with patch.object(builder.subprocess, "run", resolver("WARNING: Retrying after SSLError\n" + missing)), \
+             self.assertRaisesRegex(RuntimeError, "reached reliably"):
+            builder.install_wheels(["hdbscan==0.8.44"], ["hdbscan==0.8.44"], self.root)
+        conflict = "ERROR: Cannot install package-a and package-b because these versions have conflicting dependencies.\nERROR: ResolutionImpossible\n"
+        with patch.object(builder.subprocess, "run", resolver(conflict)), self.assertRaisesRegex(RuntimeError, "installation failed"):
+            builder.install_wheels(["package-a==1.0"], ["package-b==2.0"], self.root)
+
     def test_build_failure_removes_archive_and_never_advertises_download_url(self):
         def synthetic_pack(roots, path, requirements):
             path.write_bytes(b"not a published pack")

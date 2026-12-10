@@ -233,7 +233,7 @@ class LearningContextTests(unittest.TestCase):
         self.assertFalse(next_audit["enabled"])
         self.assertEqual([], next_audit["hints"])
 
-    def test_shutdown_waits_for_optional_parent_collector_after_financial_completion(self):
+    def test_final_record_ownership_blocks_mutation_and_shutdown_waits_for_parent_collector(self):
         entered, release = threading.Event(), threading.Event()
         shutting_down, shutdown_done = threading.Event(), threading.Event()
         original = self.app.memory.learn_failures
@@ -255,10 +255,26 @@ class LearningContextTests(unittest.TestCase):
         with patch.object(self.app.memory, "learn_failures", side_effect=delayed):
             try:
                 run = self.begin("parent-learning-shutdown", 30, service._run_process)
-                self.assertTrue(entered.wait(15), "Native financial execution must finish before optional collection begins")
-                self.assertNotIn(run, self.app.active)
+                # The rendezvous must allow the audit's existing deadline,
+                # including native Windows process startup, plus bounded
+                # supervisor cleanup. This does not extend the audit budget;
+                # the verified report assertions below still reject a timeout.
+                rendezvous = self.app.record(run)["settings"]["run_timeout_seconds"] + 15
+                self.assertTrue(entered.wait(rendezvous), "Native financial execution must finish before optional collection begins")
+                self.assertIn(run, self.app.active)
                 before = self.app.record(run)
                 self.assert_actual_reports(before)
+                # Financial completion is visible, but the supervisor still
+                # owes its final experience/checkpoint write. Releasing this
+                # owner early lets correction approval compare two different
+                # run records or lets a new invocation overwrite that record.
+                self.assertTrue(self.app.dispatch("audit.status", {"run_id": run})["invocation_active"])
+                with self.assertRaisesRegex(ValueError, "current audit"):
+                    self.app.dispatch("corrections.approve", {"id": "synthetic", "confirmed": True})
+                with self.assertRaisesRegex(ValueError, "active"):
+                    self.app.resume(run)
+                with self.assertRaisesRegex(ValueError, "current audit"):
+                    self.app.dispatch("settings.save", {"settings": self.app.store.get()})
                 supervisors = list(self.app.supervisors)
                 self.assertTrue(supervisors)
                 self.assertTrue(all(thread.is_alive() for thread in supervisors))
@@ -267,7 +283,7 @@ class LearningContextTests(unittest.TestCase):
                 stop_thread.start()
                 self.assertTrue(shutting_down.wait(2))
                 self.assertFalse(shutdown_done.wait(.2),
-                                 "Shutdown must not abandon the optional collector merely because financial execution left active")
+                                 "Shutdown must retain the collector until the final record has settled")
                 release.set()
                 stop_thread.join(8)
                 self.assertTrue(shutdown_done.is_set(), "Shutdown must finish after optional collection settles")

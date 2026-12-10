@@ -155,7 +155,8 @@ def install_wheels(requirements, constraints, directory):
                      "403 forbidden", "401 unauthorized", "502 bad gateway", "503 service unavailable", "429 too many")
         if any(needle in message.casefold() for needle in transport):
             raise RuntimeError("The binary package index/download could not be reached reliably. " + message[-1000:])
-        if "No matching distribution found" in message or "Could not find a version that satisfies" in message:
+        if ("No matching distribution found" in message or "Could not find a version that satisfies" in message
+                or "no matching distributions available for your environment" in message.casefold()):
             raise BinaryUnavailable("No complete compatible binary-wheel closure exists under the selected version policy. " + message[-1000:])
         raise RuntimeError("The binary-only dependency installation failed. " + message[-1000:])
     resolution = strict_json(report.read_text(encoding="utf-8"))
