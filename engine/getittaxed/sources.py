@@ -24,7 +24,7 @@ from openpyxl.utils.datetime import CALENDAR_MAC_1904, CALENDAR_WINDOWS_1900, fr
 
 from . import workbooks as wb
 from .source_grid import grid_tables as _grid_tables, retained_header_candidate
-from .source_store import ShardWriter, iter_rows, publish_content
+from .source_store import ShardWriter, content_digest, iter_rows, publish_content
 
 INDEX_VERSION = "v18"
 FORMATS = {
@@ -667,7 +667,7 @@ def _snapshot(path, cache, verified=None):
     if target.exists():
         stamp = _stat_identity(target.stat())
         if not previous or stamp != previous[2]:
-            if wb.digest_file(target) != sha:
+            if content_digest(target) != sha:
                 raise ValueError("Existing evidence snapshot failed integrity check")
     else:
         with tempfile.NamedTemporaryFile(dir=cache, delete=False) as staged:

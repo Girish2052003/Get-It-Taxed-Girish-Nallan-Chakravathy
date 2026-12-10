@@ -1,0 +1,121 @@
+name: Diagnose Windows learning worker and native GUI
+'on':
+  workflow_dispatch:
+  push:
+    branches: [diagnostics/learning-worker]
+permissions:
+  contents: read
+concurrency:
+  group: learning-worker-diagnostics-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: 1
+  AVALONIA_TELEMETRY_OPTOUT: 1
+jobs:
+  native:
+    name: Quiet learning and native GUI (${{ matrix.architecture }}; ${{ matrix.execution }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: x64
+            runner: windows-2022
+            execution: native
+          - architecture: arm64
+            runner: windows-11-arm
+            execution: native
+          - architecture: x86
+            runner: windows-2022
+            execution: WOW64 on x64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: 3.12.10
+          architecture: ${{ matrix.architecture }}
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Record exact source before any build or probe
+        id: source
+        shell: pwsh
+        run: |
+          python scripts/diagnose_learning_worker.py --capture-source-only --expected-source-sha $env:GITHUB_SHA --expected-platform 'win-${{ matrix.architecture }}' --output artifacts/learning-worker-diagnostic
+          if ($LASTEXITCODE -ne 0) { throw 'The diagnostic checkout does not match its exact source commitment.' }
+      - name: Install exact selected build dependencies
+        id: dependencies
+        shell: pwsh
+        run: |
+          python scripts/windows_runtime.py requirements --architecture '${{ matrix.architecture }}' --requirements engine/requirements.txt --output artifacts/windows-build-requirements.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Windows dependency selection failed.' }
+          python -m pip install -r artifacts/windows-build-requirements.txt -r engine/requirements-dev.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Windows build dependency installation failed.' }
+      - name: Verify only pipe transport and concurrent source-cache regressions
+        shell: pwsh
+        env:
+          PYTHONPATH: engine
+        run: |
+          python -m unittest -v `
+            engine.tests.test_stdio_transport `
+            engine.tests.test_source_snapshot `
+            engine.tests.test_source_store.SourceRowStore.test_concurrent_scans_publish_valid_independent_inventories `
+            engine.tests.test_source_store.SourceRowStore.test_windows_concurrent_publication_preserves_the_open_winner `
+            engine.tests.test_source_store.SourceRowStore.test_windows_snapshot_read_retries_transient_denial_and_checks_all_bytes `
+            engine.tests.test_source_store.SourceRowStore.test_cache_read_retry_preserves_persistent_and_unrelated_failures `
+            engine.tests.test_source_store.SourceRowStore.test_windows_publication_race_accepts_only_an_identical_completed_file `
+            engine.tests.test_source_store.SourceRowStore.test_source_scan_reconciles_a_snapshot_won_by_another_reader `
+            engine.tests.test_source_store.SourceRowStore.test_failed_publication_never_returns_a_partially_bound_inventory `
+            2>&1 | Tee-Object -FilePath artifacts/learning-worker-focused-tests.log
+          if ($LASTEXITCODE -ne 0) { throw 'A focused native regression failed; its complete log is retained.' }
+      - name: Build exact bundled desktop without installer or broad suite repetitions
+        id: package
+        if: ${{ !cancelled() && steps.source.outcome == 'success' && steps.dependencies.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $options = @{ Architecture = '${{ matrix.architecture }}'; SkipInstaller = $true }
+          if ('${{ matrix.architecture }}' -eq 'x86') { $options.AllowCompatibilityHost = $true }
+          $tail = [System.Collections.Generic.Queue[string]]::new()
+          try {
+            ./packaging/build.ps1 @options 2>&1 | ForEach-Object {
+              $line = [string]$_
+              Write-Host $line
+              $tail.Enqueue($line.Substring(0, [Math]::Min(4096, $line.Length)))
+              while ($tail.Count -gt 500) { $null = $tail.Dequeue() }
+            }
+            if ($LASTEXITCODE -ne 0) { throw 'The exact native package build failed.' }
+          } catch {
+            $tail.Enqueue($_.ToString())
+            throw
+          } finally {
+            $tail | Set-Content -Encoding utf8 artifacts/learning-worker-build-tail.log
+          }
+      - name: Keep host input open through learning, then exercise the complete native GUI
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          python scripts/diagnose_learning_worker.py --package-root artifacts/package --expected-source-sha $env:GITHUB_SHA --expected-platform 'win-${{ matrix.architecture }}' --output artifacts/learning-worker-diagnostic
+          if ($LASTEXITCODE -ne 0) { throw 'Quiet-host learning or full native GUI acceptance failed; exact-source receipts are retained.' }
+      - name: Preserve bounded diagnostic evidence without publishing a release
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Learning-worker-diagnostic-${{ matrix.architecture }}
+          if-no-files-found: warn
+          retention-days: 30
+          path: |
+            artifacts/learning-worker-diagnostic/*.json
+            artifacts/learning-worker-diagnostic/*.jsonl
+            artifacts/learning-worker-diagnostic/gui/desktop-integration.json
+            artifacts/learning-worker-diagnostic/gui/desktop-health-failed.txt
+            artifacts/learning-worker-diagnostic/gui/**/run-manifest.json
+            artifacts/learning-worker-focused-tests.log
+            artifacts/learning-worker-build-tail.log
+            artifacts/native-architecture.json
+            artifacts/runtime-preparation.json
+            artifacts/python-dependency-install.json
+            artifacts/dependency-selection.json
+            artifacts/crt-preflight.json
+            artifacts/crt-bundle-validation.json
+            artifacts/portable-integrity.json

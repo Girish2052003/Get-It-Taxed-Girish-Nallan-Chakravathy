@@ -1983,6 +1983,15 @@ class Application:
 
 def serve(data_dir):
     import sys
+    from .stdio_transport import isolated_protocol_input
+    # Windows child interpreters must not inherit the protocol pipe while the
+    # host is waiting for its next command. Isolate input before any background
+    # or request thread can spawn a child, and retain the original wire privately.
+    with isolated_protocol_input(sys.stdin) as protocol_input:
+        _serve_transport(data_dir, protocol_input)
+
+
+def _serve_transport(data_dir, protocol_input):
     output_lock = threading.Lock()
     def emit(message):
         with output_lock:
@@ -1999,7 +2008,7 @@ def serve(data_dir):
         except Exception as exc:
             emit({"id": request["id"], "ok": False, "error": {"code": type(exc).__name__, "message": str(exc)}})
     try:
-        for line in sys.stdin:
+        for line in protocol_input:
             request = {}
             try:
                 if len(line) > 8 * 1024 * 1024:

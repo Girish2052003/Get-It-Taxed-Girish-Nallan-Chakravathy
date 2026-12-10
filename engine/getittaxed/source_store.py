@@ -8,6 +8,7 @@ No filesystem immutable flags or editing restrictions are applied.
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import itertools
 import json
@@ -15,6 +16,7 @@ import os
 import re
 import sqlite3
 import tempfile
+import time
 from collections import OrderedDict
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -26,6 +28,7 @@ APPLICATION_ID = 0x47495453
 SHARD_MEMBERS = 256
 SHARD_ROWS = 100_000
 _HEX = re.compile(r"[0-9a-f]{64}\Z")
+_WINDOWS = os.name == "nt"
 
 
 def encoded(value):
@@ -42,9 +45,29 @@ def member_key(source_sha256, source_format, index_version):
     return hashlib.sha256(encoded([source_sha256, source_format, index_version]).encode()).hexdigest()
 
 
-def _digest(path):
-    with Path(path).open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
+def content_digest(path):
+    """Hash retained cache bytes, allowing a brief Windows publication overlap.
+
+    The CRT reports a conflicting rename handle as EACCES, sometimes without a
+    winerror. Retry only that Windows read denial, for at most one second. A
+    persistent denial still fails; every successful attempt hashes all bytes.
+    Original source reads and extraction errors do not use this retry.
+    """
+    deadline = time.monotonic() + 1.0 if _WINDOWS else 0.
+    delay = .01
+    while True:
+        try:
+            with Path(path).open("rb") as stream:
+                return hashlib.file_digest(stream, "sha256").hexdigest()
+        except PermissionError as error:
+            if (not _WINDOWS or error.errno != errno.EACCES
+                    or getattr(error, "winerror", None) not in {None, 5, 32, 33}):
+                raise
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise
+            time.sleep(min(delay, remaining))
+            delay = min(.1, delay * 2)
 
 
 def _regular(path):
@@ -59,20 +82,24 @@ def publish_content(staged, target, digest):
 
     Windows cannot replace a destination while another scan reads it. Two
     successful scans may nevertheless publish exactly the same hash-named file.
-    Check that winner's regular-file type and full digest, rather than retrying
-    writes, closing another reader, or treating arbitrary access errors as hits.
+    Windows rename refuses an existing destination, so an absence-check race
+    cannot replace bytes another scan has already opened. Check the winner's
+    regular-file type and full digest; arbitrary access errors are not hits.
     """
     staged, target = Path(staged), Path(target)
 
     def checked_existing():
-        if _digest(_regular(target)) != digest:
+        if content_digest(_regular(target)) != digest:
             raise ValueError("Concurrent source cache publication differs from its expected content hash")
 
     if target.exists() or target.is_symlink():
         checked_existing()
         return
     try:
-        os.replace(staged, target)
+        if _WINDOWS:
+            os.rename(staged, target)
+        else:
+            os.replace(staged, target)
     except OSError:
         if not target.exists() and not target.is_symlink():
             raise
@@ -260,7 +287,7 @@ class ShardWriter:
         stamp = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
         previous = self.checked.get(str(path))
         if previous != (digest, stamp):
-            if _digest(path) != digest:
+            if content_digest(path) != digest:
                 raise ValueError("Cached source shard failed its recorded hash")
             self.checked[str(path)] = (digest, stamp)
             self.checked.move_to_end(str(path))
@@ -371,7 +398,7 @@ class ShardWriter:
             self.connection.commit()
             self.connection.close()
             self.connection = None
-            digest = _digest(self.staged)
+            digest = content_digest(self.staged)
             target = self.shards / (digest + ".sqlite3")
             publish_content(self.staged, target, digest)
             rows = [(entry.key, entry.source_sha256, entry.source_format, entry.index_version, target.name, digest)

@@ -1,15 +1,17 @@
 import builtins
 import copy
+import errno
 import hashlib
 import io
 import json
 import sqlite3
 import tempfile
+import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
-from contextlib import closing, redirect_stdout
+from contextlib import ExitStack, closing, redirect_stdout
 
 from getittaxed import sources
 from getittaxed.catalog_proof import verify_catalog
@@ -138,17 +140,18 @@ class SourceRowStore(unittest.TestCase):
 
     def test_failed_publication_never_returns_a_partially_bound_inventory(self):
         self.write("a.csv", "11.00")
-        # Snapshot publication also uses os.replace, so fail only the completed
+        # Snapshot publication also uses the native rename, so fail only the completed
         # shard transition and allow the ordinary retained source snapshot.
         from getittaxed import source_store
-        original = source_store.os.replace
+        operation = "rename" if source_store._WINDOWS else "replace"
+        original = getattr(source_store.os, operation)
 
         def fail_shard(source, target):
             if Path(target).parent.name == "shards":
                 raise OSError("Synthetic shard publication failure")
             return original(source, target)
 
-        with patch.object(source_store.os, "replace", side_effect=fail_shard):
+        with patch.object(source_store.os, operation, side_effect=fail_shard):
             with self.assertRaisesRegex(OSError, "shard publication failure"):
                 sources.index_sources(self.folder, self.cache)
         with closing(sqlite3.connect(self.cache / "source-index-locations.sqlite3")) as db:
@@ -196,18 +199,118 @@ class SourceRowStore(unittest.TestCase):
             verify_catalog(inventory)
         self.assertEqual(results[0]["sha256"], results[1]["sha256"])
 
+    def test_windows_concurrent_publication_preserves_the_open_winner(self):
+        from getittaxed import source_store
+        staged = [self.root / "first-staged", self.root / "second-staged"]
+        for path in staged:
+            path.write_bytes(b"Current exact evidence\n")
+        target = self.root / "retained.source"
+        digest = digest_file(staged[0])
+        absent = threading.Barrier(2)
+        publication = threading.Lock()
+        original = source_store.os.rename
+        winners = []
+
+        with ExitStack() as readers:
+            def no_replace(source, destination):
+                # Both publishers passed the absent-target check. Model the
+                # Windows atomic no-replace contract on every test platform,
+                # keeping the winner open while the second publisher arrives.
+                absent.wait(timeout=5)
+                with publication:
+                    if Path(destination).exists():
+                        raise FileExistsError(errno.EEXIST, "Concurrent publisher won", str(destination))
+                    original(source, destination)
+                    readers.enter_context(Path(destination).open("rb"))
+                    winners.append(Path(destination).stat())
+
+            with patch.object(source_store, "_WINDOWS", True), \
+                    patch.object(source_store.os, "rename", side_effect=no_replace) as renamed, \
+                    patch.object(source_store.os, "replace", side_effect=AssertionError("A Windows cache winner must not be replaced")):
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    list(pool.map(lambda path: publish_content(path, target, digest), staged))
+            self.assertEqual(renamed.call_count, 2)
+            self.assertEqual(len(winners), 1)
+            self.assertEqual((winners[0].st_dev, winners[0].st_ino), (target.stat().st_dev, target.stat().st_ino))
+            self.assertEqual(digest, digest_file(target))
+            self.assertEqual(sum(path.exists() for path in staged), 1)
+
+    def test_windows_snapshot_read_retries_transient_denial_and_checks_all_bytes(self):
+        from getittaxed import source_store
+        source = self.write("a.csv", "12.30")
+        captured = sources.index_sources(self.folder, self.cache)
+        snapshot = Path(captured["files"][0]["snapshot_path"])
+        original = Path.open
+        denied = []
+
+        def overlapped_read(path, *args, **kwargs):
+            if path == snapshot and args == ("rb",) and len(denied) < 2:
+                denied.append(path)
+                # CPython's Windows CRT open reports sharing denial as EACCES
+                # without necessarily attaching a Win32 error number.
+                raise PermissionError(errno.EACCES, "Publication handle still closing", str(path))
+            return original(path, *args, **kwargs)
+
+        with patch.object(source_store, "_WINDOWS", True), patch.object(Path, "open", new=overlapped_read), \
+                patch.object(source_store.time, "sleep") as slept:
+            inventory = sources.index_sources(self.folder, self.cache)
+        self.assertEqual(len(denied), 2)
+        self.assertEqual(slept.call_count, 2)
+        self.assertEqual(inventory["errors"], [])
+        self.assertEqual("12.30", self.authored_body(inventory["tables"][0])["values"]["Amount"])
+        self.assertEqual(digest_file(source), inventory["files"][0]["sha256"])
+        verify_catalog(inventory)
+
+        denied.clear()
+        snapshot.write_bytes(b"Changed retained bytes\n")
+        with patch.object(source_store, "_WINDOWS", True), patch.object(Path, "open", new=overlapped_read), \
+                patch.object(source_store.time, "sleep"):
+            rejected = sources.index_sources(self.folder, self.cache)
+        self.assertEqual(len(denied), 2)
+        self.assertEqual(rejected["tables"], [])
+        self.assertEqual(rejected["errors"][0]["category"], "processing_failure")
+        self.assertIn("snapshot failed integrity check", rejected["errors"][0]["message"])
+
+    def test_cache_read_retry_preserves_persistent_and_unrelated_failures(self):
+        from getittaxed import source_store
+        target = self.root / "retained.source"
+        target.write_bytes(b"Current exact evidence\n")
+        persistent = PermissionError(errno.EACCES, "Persistent permission denial", str(target))
+        with patch.object(source_store, "_WINDOWS", True), patch.object(Path, "open", side_effect=persistent) as opened, \
+                patch.object(source_store.time, "monotonic", side_effect=[0., .25, .5, .75, 1.]), \
+                patch.object(source_store.time, "sleep") as slept:
+            with self.assertRaises(PermissionError) as raised:
+                source_store.content_digest(target)
+        self.assertIs(raised.exception, persistent)
+        self.assertEqual(opened.call_count, 4)
+        self.assertEqual(slept.call_count, 3)
+
+        unrelated = PermissionError(errno.EACCES, "Unrelated Windows denial", str(target))
+        unrelated.winerror = 1314
+        for windows, failure in ((False, persistent), (True, unrelated),
+                                 (True, FileNotFoundError(errno.ENOENT, "Missing cache", str(target)))):
+            with self.subTest(windows=windows, failure=type(failure).__name__), \
+                    patch.object(source_store, "_WINDOWS", windows), patch.object(Path, "open", side_effect=failure) as opened, \
+                    patch.object(source_store.time, "sleep") as slept:
+                with self.assertRaises(type(failure)) as raised:
+                    source_store.content_digest(target)
+                self.assertIs(raised.exception, failure)
+                self.assertEqual(opened.call_count, 1)
+                slept.assert_not_called()
+
     def test_windows_publication_race_accepts_only_an_identical_completed_file(self):
         staged = self.root / "staged"
         target = self.root / "captured"
         staged.write_bytes(b"Current exact evidence\n")
         digest = digest_file(staged)
         from getittaxed import source_store
+        operation = "rename" if source_store._WINDOWS else "replace"
 
         def won(source, destination):
             Path(destination).write_bytes(Path(source).read_bytes())
             raise PermissionError("Synthetic Windows open-reader replacement denial")
 
-        with patch.object(source_store.os, "replace", side_effect=won):
+        with patch.object(source_store.os, operation, side_effect=won):
             publish_content(staged, target, digest)
         self.assertEqual(target.read_bytes(), staged.read_bytes())
         target.unlink()
@@ -216,17 +319,18 @@ class SourceRowStore(unittest.TestCase):
             Path(destination).write_bytes(b"Different evidence")
             raise PermissionError("Synthetic Windows open-reader replacement denial")
 
-        with patch.object(source_store.os, "replace", side_effect=corrupted), self.assertRaisesRegex(ValueError, "content hash"):
+        with patch.object(source_store.os, operation, side_effect=corrupted), self.assertRaisesRegex(ValueError, "content hash"):
             publish_content(staged, target, digest)
         self.assertEqual(b"Different evidence", target.read_bytes())
         target.unlink()
-        with patch.object(source_store.os, "replace", side_effect=PermissionError("No winner")), self.assertRaisesRegex(PermissionError, "No winner"):
+        with patch.object(source_store.os, operation, side_effect=PermissionError("No winner")), self.assertRaisesRegex(PermissionError, "No winner"):
             publish_content(staged, target, digest)
 
     def test_source_scan_reconciles_a_snapshot_won_by_another_reader(self):
         source = self.write("a.csv", "12.30")
         from getittaxed import source_store
-        original = source_store.os.replace
+        operation = "rename" if source_store._WINDOWS else "replace"
+        original = getattr(source_store.os, operation)
 
         def simultaneous(source_path, target_path):
             if Path(target_path).suffix == ".source":
@@ -234,7 +338,7 @@ class SourceRowStore(unittest.TestCase):
                 raise PermissionError("Synthetic concurrent reader owns the exact published snapshot")
             return original(source_path, target_path)
 
-        with patch.object(source_store.os, "replace", side_effect=simultaneous):
+        with patch.object(source_store.os, operation, side_effect=simultaneous):
             inventory = sources.index_sources(self.folder, self.cache)
         self.assertEqual([], inventory["errors"])
         self.assertEqual("12.30", self.authored_body(inventory["tables"][0])["values"]["Amount"])
