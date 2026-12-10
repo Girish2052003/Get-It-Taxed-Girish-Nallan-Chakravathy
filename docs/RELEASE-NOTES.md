@@ -1,4 +1,76 @@
-# Get It Taxed 0.4.1
+# Get It Taxed 0.5.0
+
+Version **0.5.0** adds adaptive continual learning to the existing audit workflow.
+Learning runs on current evidence, learns from authenticated audit outcomes and
+approved feedback, and evaluates models before allowing them to affect later
+recommendations. The current template, exact financial calculations, complete
+source population and independent verification still govern every report.
+
+## Learning in real audit work
+
+- An executable registry covers 12 domains with **45 bundled methods** and
+  **18 adapters for optional local libraries and models**. Bundled methods need
+  no extra download, GPU or paid API. Trained methods require suitable reliable
+  examples; missing optional dependencies are shown explicitly.
+- The orchestrator chooses applicable methods using available data and models,
+  observed usefulness, latency, errors and measured resource headroom. It can
+  combine results or perform dependent reranking. Decision records identify
+  the methods that actually ran and any sampling or fallback.
+- Real audit context now receives document, spreadsheet, retrieval, relation,
+  anomaly, pattern, temporal and repair advice. Learned memory ranking acts
+  only after the existing scope and evidence-admission checks. Ready-task
+  scheduling preserves dependencies, worker limits and the repair budget.
+- Verified outcomes and explicit usefulness choices feed scoped statistical
+  learning. Training continues after the replay window fills and survives
+  restart. Predictions do not become their own labels.
+
+## Evaluated models and user controls
+
+- Earlier audit groups train each candidate; later groups evaluate it. Metrics
+  distinguish class probabilities, class labels, query-relative ranking,
+  durations, rewards and prediction intervals. Task queries and contiguous
+  spreadsheet sequences remain separate within each audit group.
+- Model versions retain parameters, lineage and evaluation evidence. Measured
+  improvements can be promoted automatically. Worse candidates are rejected;
+  drift can restore a better retained model. Missing monitoring history is
+  explicit. Withdrawing approved evidence invalidates dependent models.
+- Organization, user and company namespaces separate local learning and memory.
+  Retained audits keep their captured configuration and model choices. Disabling
+  ML preserves the existing audit workflow.
+- Both desktop interfaces include **Learning** controls for decisions, feedback,
+  models, fitting, evaluation, promotion, rollback, export/import, deletion and
+  optional library packs. Suggestions learn from actual authorized choices.
+  **Check learning** executes all 45 bundled methods and 16 lifecycle checks in
+  an isolated synthetic workspace; it does not train a client's models.
+- Optional trusted library packs live outside the signed application. Import
+  checks platform, Python ABI, native headers and exact file hashes. Local neural
+  models use admitted local assets; no model or library is silently downloaded.
+
+Read the [easy Learning guide](LEARNING.md),
+[algorithm mapping](specs/aicl-algorithms.md) and
+[implementation/evidence contract](specs/aicl-0.5.0.md) for full coverage.
+
+## Installation and release acceptance
+
+The release retains all five Windows/Linux targets and eight universal-installer
+cases. Installed desktop checks now execute the learning controls. Signed
+upgrade coverage adds all five actual 0.4.1 clients to the six older cases, for
+**eleven historical upgrade/rollback/re-upgrade cases**. Learning state, approved
+memory and existing private data must survive these transitions.
+
+The source-bound native build, 10,000-workbook financial check, signed publication
+and real public-download receipts establish the delivered version. See
+[release validation](RELEASE-VALIDATION.md) for measured outcomes and limits.
+Synthetic checks do not establish universal financial accuracy or a deployed
+global service. Windows Authenticode certification and Apple Developer ID /
+notarization remain separate; **continual ML is included in 0.5.0**.
+
+---
+
+# Historical Get It Taxed 0.4.1 release notes
+
+The following notes retain the previous release's scope and evidence. Its
+continual-learning exclusion was superseded by the 0.5.0 implementation above.
 
 Version **0.4.1** extends the existing application with measured planning capacity,
 additional grounded financial transformations, report-only historical learning,
@@ -90,7 +162,7 @@ Eligibility is not acceptance of the method's applicability. Equal-relevance
 calculation methods are not displaced solely by later style approvals. Current
 requirements and current records still determine every financial result.
 
-No continuous model retraining is introduced. Long-term accuracy improvement must
+Version 0.4.1 introduced no continuous model retraining. Long-term accuracy improvement must
 be measured through independently checked audits rather than inferred from the
 size of the knowledge base.
 
@@ -148,5 +220,5 @@ baseline is not an explanation for all earlier failures.
 Complete Excel/VBA/add-in semantics, every possible future instruction/provider or
 file format, universal hardware compatibility and century-scale binary operation
 are not established. Windows publisher certification, Apple Developer ID and
-notarization, and continuous ML retraining are explicitly excluded from this round.
+notarization, and continuous ML retraining were excluded from the 0.4.1 round.
 Ed25519 update authenticity remains implemented and required.
