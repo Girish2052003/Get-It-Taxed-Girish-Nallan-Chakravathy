@@ -44,6 +44,9 @@ public partial class MainWindow : Window
         InitializeMemory();
         InitializeIntelligence();
         InitializeMaintenance();
+        InitializeBehavior();
+        InitializeCorrections();
+        InitializeMlProvisioning();
         RefreshAvailability();
         if (!smokeTest)
         {
@@ -117,6 +120,7 @@ public partial class MainWindow : Window
                 return;
             }
             ready = true;
+            behaviorLoaded = false; behaviorScope = ""; behaviorPending.Clear(); behaviorRevision++;
             ConnectionStatus.Text = "Audit engine ready";
             InstalledVersion.Text = $"Installed version {hello.Text("version", "unknown")}";
             NoticeBar.Visibility = Visibility.Collapsed;
@@ -130,6 +134,8 @@ public partial class MainWindow : Window
                 await ExecuteUiAsync(() => RefreshHistoryAsync());
             }
             if (currentPage == "Learning") await ExecuteUiAsync(() => RefreshIntelligenceAsync());
+            await PollBehaviorAsync();
+            ApplyMlProvisioningStatus(await RequestAsync("intelligence.provisioning.status"));
             _ = MaybeCheckUpdatesAsync();
         }
         catch (Exception exception) when (IsUiException(exception))
@@ -159,6 +165,8 @@ public partial class MainWindow : Window
             if (activeRunId is not null && RunIsBusy(activeRun)) await RefreshRunAsync(activeRunId);
             else if (historyRun is not null && RunIsBusy(historyRun)) await LoadHistoryDetailsAsync(historyRun.Text("run_id"));
             if (currentPage == "Learning") await PollIntelligenceAsync();
+            await PollBehaviorAsync();
+            await PollMlProvisioningAsync();
         }
         catch (Exception exception) when (IsUiException(exception)) { if (!closing) ShowNotice(UserMessage(exception), error: true); }
         finally { pollingWorkspace = false; }
@@ -180,7 +188,7 @@ public partial class MainWindow : Window
         {
             throw new EngineException("engine_closed", "Connect to the audit engine to continue.");
         }
-        return engine.RequestAsync(method, parameters, timeout);
+        return ObserveBehaviorRequestAsync(engine, method, parameters, timeout);
     }
 
     private async Task ExecuteUiAsync(Func<Task> action, Button? button = null)
@@ -244,12 +252,14 @@ public partial class MainWindow : Window
             view.Visibility = name == page ? Visibility.Visible : Visibility.Collapsed;
         }
         currentPage = page;
+        BehaviorNavigated(page);
         ContentScroller.ScrollToTop();
         if (page == "History" && ready)
         {
             await ExecuteUiAsync(() => RefreshHistoryAsync(), RefreshHistoryButton);
         }
         if (page == "Learning" && ready) await ExecuteUiAsync(() => RefreshIntelligenceAsync());
+        if (ready && !installationProbe) _ = PollBehaviorAsync();
     }
 
     private void RefreshAvailability()
@@ -261,6 +271,9 @@ public partial class MainWindow : Window
         RefreshAcceptanceAvailability();
         RefreshMemoryAvailability();
         RefreshIntelligenceAvailability();
+        RefreshBehaviorAvailability();
+        RefreshCorrectionAvailability();
+        RefreshMlProvisioningAvailability();
     }
 
     private async void Window_Closing(object? sender, CancelEventArgs args)
@@ -274,7 +287,9 @@ public partial class MainWindow : Window
         {
             return;
         }
+        QueueBehavior("duration", behaviorPage, duration: Environment.TickCount64 - behaviorEnteredAt);
         closing = true;
+        await CloseBehaviorAsync();
         try
         {
             await StopEngineAsync();

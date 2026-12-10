@@ -1,6 +1,44 @@
 # Component interfaces — version 1
 All wire values are JSON, money/decimal values represented as strings. No secrets in persisted plans or audit output. Each task is branch-scoped by runner context.
 
+## Everyday learning extension
+
+These methods use the existing private engine connection and local namespace.
+See [the nine-workstream contract](everyday-learning-0.5.0.md) for admission,
+evidence and lifecycle rules.
+
+| Request | Purpose and boundary |
+|---|---|
+| `intelligence.behavior.record {event,company?,expected_scope?}` | Admit a schema-checked permitted interaction only with behavior consent. |
+| `intelligence.behavior.record_batch {events,company?,expected_scope?}` | Atomically admit at most 64 events; repeated IDs are deduplicated and stale scopes rejected. |
+| `intelligence.behavior.activity {idle_ms}` | Update app-idle scheduling without persisting user input content. |
+| `intelligence.behavior.recommendations {page,actions,company?,expected_scope?,context?}` | Rank offered known page actions and return evaluated preference hints or explicit cold-start state. |
+| `intelligence.behavior.preferences {page,company?,expected_scope?,setting?,candidate_tokens?}` | Return hints for a permitted setting or offered model hashes; never apply settings. |
+| `intelligence.behavior.forget {company?,expected_scope?}` | Remove the scope's behavior and derived preference state; retain independent audit evidence. |
+| `intelligence.background.status {company?}` | Read scoped durable work and current defer/resource/startup diagnostics. |
+| `intelligence.background.cancel {job_id,company?}` | Cancel eligible scoped work without treating it as completed. |
+| `intelligence.compact {company?}` | Reclaim unused scoped state while preserving live/pinned evidence and replay protection. |
+| `corrections.submit {run_id,report_path,category,reason,edited_path?}` | Capture a private pending report proposal; financial values are not learned. |
+| `corrections.list {run_id?}` / `corrections.get {id}` | Read reviews in the current namespace, including the selected follow-up audit. |
+| `corrections.investigate {id}` | Start a distinct ordinary audit with committed, scoped, unverified method guidance. |
+| `corrections.approve {id,verified_run_id?,report_path?,confirmed:true}` | Independently revalidate the investigation and explicit method approval. |
+| `corrections.reject {id,reason?}` | Reject a proposal or revoke its approved derived knowledge. |
+| `intelligence.provisioning.recommendations {}` / `.status {}` | Show registry-derived groups, current runtime/hardware and durable operation state without network access. |
+| `intelligence.provisioning.discover {consent:true,url?}` | Explicitly fetch this version's compatible published catalogue, without downloading library code. |
+| `intelligence.provisioning.configure {sources}` | Save an explicitly selected bounded catalogue with registry/platform/checksum metadata. |
+| `intelligence.provisioning.install {source_id,consent:true}` | Download and admit the selected compatible published pack. |
+| `intelligence.provisioning.download {url,sha256,consent:true}` | Authorized HTTPS pack download with a required expected digest. |
+| `intelligence.provisioning.import {path,sha256?,consent:true}` | Admit a chosen local pack offline with existing file/runtime checks. |
+| `intelligence.provisioning.asset {algorithm_id,path,sha256?,consent:true}` | Fingerprint and register chosen safe local model files. |
+| `intelligence.provisioning.remove {pack_id,consent:true}` / `.cancel {}` | Explicit pack removal or bounded cancellation of pending work. |
+
+Provisioning operations return a job identity; status distinguishes completion,
+failure, cancellation and interruption. Privacy switches and lightweight behavior
+requests remain available during an audit. Report-review mutation, namespace
+changes, library mutation and execution-setting changes retain exclusive idle
+ownership. A correction investigation takes normal audit ownership before that
+reservation is released. Model text never becomes a desktop command.
+
 ## Inventory
 `workbooks.inspect_template(path: str) -> dict` returns path, sha256, sheets [{name,state,cells:[{address,value,formula,style,kind}], merged_ranges, dimensions}], metadata. Cells include stored/format-bearing cells; relevant ranges/blank cells can be added by plan. Reads never mutate original.
 `workbooks.write_report(template_path: str, output_path: str, writes: list[dict], annotations: list[dict]|None=None) -> dict` copy-on-write OOXML, each write {sheet,cell,value,kind: value|formula}; preserve unrelated ZIP parts. Verify structural integrity and reject conflicting/invalid writes.

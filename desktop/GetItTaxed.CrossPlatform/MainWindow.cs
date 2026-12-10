@@ -52,10 +52,11 @@ public sealed partial class MainWindow : Window
         var reconnect = new Button { Content = "Reconnect engine", HorizontalAlignment = HorizontalAlignment.Stretch };
         reconnect.Click += async (_, _) => await RunUiAsync(ConnectAsync); nav.Children.Add(reconnect);
         Grid.SetRow(nav, 1); layout.Children.Add(nav);
-        var area = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), Margin = new Thickness(12, 14, 24, 20) };
+        var area = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,*"), Margin = new Thickness(12, 14, 24, 20) };
         notice.IsVisible = false; notice.Margin = new Thickness(8, 0, 8, 12); area.Children.Add(notice);
+        var behaviorPanel = BuildBehaviorPanel(); Grid.SetRow(behaviorPanel, 1); area.Children.Add(behaviorPanel);
         var scroller = new ScrollViewer { Content = pageHost, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled };
-        Grid.SetRow(scroller, 1); area.Children.Add(scroller); Grid.SetColumn(area, 1); Grid.SetRow(area, 1); layout.Children.Add(area);
+        Grid.SetRow(scroller, 2); area.Children.Add(scroller); Grid.SetColumn(area, 1); Grid.SetRow(area, 1); layout.Children.Add(area);
         Content = layout;
         BuildAuditPage(); BuildHistoryPage(); BuildProvidersPage(); BuildLocalModelsPage(); BuildRuntimePage(); BuildMemoryPage(); BuildIntelligencePage(); BuildUpdatesPage();
         pageHost.Content = pages[pageName];
@@ -67,7 +68,9 @@ public sealed partial class MainWindow : Window
             if (closing) return;
             if ((RunIsBusy(activeRun) || localJobRunning || intelligenceBusy) && !await ConfirmAsync("Close Get It Taxed?",
                 "Active work will stop and its retained checkpoints will remain available. Resume the audit from History when you reopen the application.")) return;
+            QueueBehavior("duration", behaviorPage, duration: Environment.TickCount64 - behaviorEnteredAt);
             closing = true; RefreshActions(); pollTimer.Stop();
+            await CloseBehaviorAsync();
             await StopEngineAsync(); ClearProfileSecrets(); closeAllowed = true; Close();
         };
         pollTimer.Tick += async (_, _) =>
@@ -80,6 +83,8 @@ public sealed partial class MainWindow : Window
                     await RefreshActiveAsync();
                 if (pageName == "Local models" || localJobRunning) await RefreshLocalModelsAsync();
                 if (pageName == "Learning") await PollIntelligenceAsync();
+                await PollBehaviorAsync();
+                await PollMlProvisioningAsync();
                 await MaybeDiscoverAutomaticallyAsync();
                 _ = MaybeCheckUpdatesAsync();
             }
@@ -93,7 +98,8 @@ public sealed partial class MainWindow : Window
     internal static bool IsActiveRun(string state) => state is "queued" or "running" or "planning" or "indexing" or "reporting" or "started" or "cancelling";
     internal static bool RunIsBusy(JsonObject record) => IsActiveRun(record.Text("status")) || record.Flag("invocation_active");
     private static bool CanResume(string state) => state is "interrupted" or "cancelled" or "waiting" or "partial" or "failed" or "verified";
-    private bool Idle => ready && !closing && !changingRun && !RunIsBusy(activeRun) && !intelligenceBusy;
+    private bool Idle => ready && !closing && !changingRun && !RunIsBusy(activeRun) && !intelligenceBusy
+        && !mlProvisioningBusy && !mlProvisioningRunning && !correctionBusy;
 
     private async Task ConnectAsync()
     {
@@ -112,6 +118,9 @@ public sealed partial class MainWindow : Window
         var result = await RequestAsync("settings.get");
         LoadSettings(result["settings"] as JsonObject ?? throw new InvalidOperationException("The engine did not return settings."));
         ready = true; RefreshActions(); pollTimer.Start();
+        behaviorLoaded = false; behaviorScope = ""; behaviorPending.Clear(); behaviorRevision++;
+        await PollBehaviorAsync();
+        ApplyMlProvisioningStatus(await RequestAsync("intelligence.provisioning.status"));
         await RefreshHistoryAsync();
         await NavigateAsync(pageName);
         }
@@ -126,7 +135,8 @@ public sealed partial class MainWindow : Window
     }
 
     private Task<JsonObject> RequestAsync(string method, JsonObject? parameters = null, TimeSpan? timeout = null) =>
-        engine?.RequestAsync(method, parameters, timeout) ?? throw new InvalidOperationException("Reconnect the private audit engine first.");
+        engine is { } connected ? ObserveBehaviorRequestAsync(connected, method, parameters, timeout)
+            : throw new InvalidOperationException("Reconnect the private audit engine first.");
 
     private async Task RunUiAsync(Func<Task> action, Button? button = null)
     {
@@ -154,7 +164,9 @@ public sealed partial class MainWindow : Window
     private async Task NavigateAsync(string name)
     {
         pageName = name; pageHost.Content = pages[name]; RefreshActions();
+        BehaviorNavigated(name);
         if (ready && refreshers.TryGetValue(name, out var refresh)) await refresh();
+        if (ready && !probe) _ = PollBehaviorAsync();
     }
 
     private StackPanel Page(string name, string title, string explanation)
@@ -200,6 +212,9 @@ public sealed partial class MainWindow : Window
     {
         foreach (var (button, enabled) in actions) button.IsEnabled = !inFlightActions.Contains(button) && enabled();
         RefreshIntelligencePreferenceAvailability();
+        RefreshBehaviorAvailability();
+        RefreshCorrectionAvailability();
+        RefreshMlProvisioningAvailability();
     }
     private static long Integer(TextBox control, string label, long min = 1)
     {

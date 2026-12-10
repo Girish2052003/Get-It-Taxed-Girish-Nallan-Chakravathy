@@ -131,6 +131,7 @@ class MemoryIntelligenceBoundaryTests(unittest.TestCase):
         self.memory.approve(pending)
         self.assertEqual("approved_preference", self.intelligence.feedback[-1][3]["source"])
         self.assertFalse(self.intelligence.feedback[-1][3]["metadata"]["financial_correctness_claim"])
+        self.assertTrue(self.intelligence.feedback[-1][3]["defer_training"])
 
     def test_revocation_is_durable_and_failed_drain_prevents_using_stale_models(self):
         identity = self.mapping()
@@ -172,6 +173,7 @@ class MemoryIntelligenceBoundaryTests(unittest.TestCase):
         fixture.memory.learn_run(directory, record)
         verified = [x for x in self.intelligence.feedback if x[3]["source"] == "verified_outcome"]
         self.assertTrue(verified)
+        self.assertTrue(all(item[3]["defer_training"] for item in self.intelligence.feedback))
         self.assertTrue(any(x[0] == "online_prediction" for x in verified))
         self.assertTrue(any(x[0] == "memory_ranking" for x in verified))
         self.assertNotIn("234.56", canonical([x[1] for x in verified]))
@@ -351,7 +353,7 @@ class CurrentEvidenceIntelligenceTests(unittest.TestCase):
     def test_resume_reuses_exact_captured_algorithms_even_after_model_or_config_change(self):
         initial = self.advise()
         self.service.version = "a-newer-model"
-        self.service.settings["enabled"] = False
+        self.service.settings["max_algorithms"] = 1
         count = len(self.service.requests)
         self.assertEqual(initial, self.advise())
         self.assertEqual(count, len(self.service.requests))
@@ -428,7 +430,7 @@ class RealLearningAuditIntegrationTests(unittest.TestCase):
         atomic_json(directory / "input-commitment.json", commitment)
         validated = fixture.memory._validated_run(directory, record)
         _, _, template, inventory, _, branches, _ = validated
-        service.configure({"organization_id": "Other organization", "enabled": False})
+        service.configure({"organization_id": "Other organization", "enabled": True})
         advice = retained_audit_intelligence(service, directory, template, inventory, branches[0][0],
             {"max_workers": 1, "profiles": []}, phase="execution", tasks=branches[0][1])
         executed = {action["capability"]: action for action in advice["actions"] if action["status"] == "executed"}

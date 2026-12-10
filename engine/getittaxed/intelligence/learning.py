@@ -10,6 +10,7 @@ from .evaluation import (EVALUATION_VERSION, IncompatiblePrediction, Insufficien
                          baseline_predictions, canonical_label, comparable_groups, compatible,
                          evaluation_contract, extra_metrics, measured_loss, numeric, prediction_values)
 from .store import digest
+from .runtime import LearningInterrupted
 
 
 def grouped_split(samples, fraction):
@@ -27,7 +28,7 @@ class LearningManager:
         self.store, self.registry, self.executor = store, registry, executor
         self.model_allowed = model_allowed or (lambda model: True)
 
-    def _outputs(self, adapter, state, examples, config, parameters=None):
+    def _outputs(self, adapter, state, examples, config, parameters=None, *, cancelled=None):
         parameters = self.registry.execution_parameters(adapter.spec.id, config, parameters)
         maximum = parameters["max_items"]
         if adapter.spec.input_kind == "sequence":
@@ -45,7 +46,7 @@ class LearningManager:
             items = [{"id": examples[index]["id"], "features": examples[index]["x"],
                       "text": str(examples[index]["x"].get("text", ""))} for index in positions]
             output = self.executor.execute(adapter, "run", {"items": items}, state=state,
-                config=parameters, timeout_ms=remaining)
+                config=parameters, timeout_ms=remaining, **({"cancelled": cancelled} if cancelled is not None else {}))
             outputs.append((positions, output))
         return outputs
 
@@ -59,10 +60,10 @@ class LearningManager:
                 values[index] = prediction
         return values
 
-    def _predict(self, adapter, state, examples, config, parameters=None, *, metric):
-        return self._values(adapter, examples, self._outputs(adapter, state, examples, config, parameters), metric)
+    def _predict(self, adapter, state, examples, config, parameters=None, *, metric, cancelled=None):
+        return self._values(adapter, examples, self._outputs(adapter, state, examples, config, parameters, cancelled=cancelled), metric)
 
-    def train(self, company="", capability=None, algorithm_id=None, *, config=None):
+    def train(self, company="", capability=None, algorithm_id=None, *, config=None, cancelled=None):
         config = config or self.store.config()
         if not config["enabled"]:
             return {"status": "disabled", "models": [], "summary": "Enable learning to train a model."}
@@ -72,7 +73,11 @@ class LearningManager:
         started = time.monotonic()
         total_budget = config["training_timeout_ms"] * config["max_algorithms"] / 1000
         for current in capabilities:
+            if cancelled is not None and cancelled():
+                return {"status": "cancelled", "models": outcomes, "summary": "Optional training yielded before completion."}
             samples = self.store.samples(scope, current)
+            if not config.get("behavior_enabled", False):
+                samples = [sample for sample in samples if sample.get("source") != "implicit_preference"]
             training, holdout = grouped_split(samples, config["holdout_fraction"])
             if len(samples) < config["min_training_samples"] or not training or not holdout:
                 outcomes.append({"capability": current, "status": "insufficient_data", "samples": len(samples),
@@ -137,8 +142,9 @@ class LearningManager:
                             fit_samples = [s for s in training if s["id"] not in old_ids]
                             prior_state = previous["state"]
                     state = self.executor.execute(adapter, "fit", fit_samples, state=prior_state,
-                        config=self.registry.parameters(adapter.spec.id, config), timeout_ms=config["training_timeout_ms"])
-                    outputs = self._outputs(adapter, state, holdout, config)
+                        config=self.registry.parameters(adapter.spec.id, config), timeout_ms=config["training_timeout_ms"],
+                        **({"cancelled": cancelled} if cancelled is not None else {}))
+                    outputs = self._outputs(adapter, state, holdout, config, cancelled=cancelled)
                     metric = evaluation_contract(adapter.spec.target_kind, training, holdout, outputs)
                     predicted = self._values(adapter, holdout, outputs, metric)
                     loss = measured_loss(holdout, predicted, metric)
@@ -157,7 +163,7 @@ class LearningManager:
                             raise ValueError("The active model has already seen the proposed holdout; collect a later audit group.")
                         try:
                             champion_predictions = self._predict(champion_adapter, champion["state"], holdout, config,
-                                                                 champion.get("parameters"), metric=metric)
+                                                                 champion.get("parameters"), metric=metric, cancelled=cancelled)
                         except IncompatiblePrediction as exc:
                             excluded_comparisons.append({"model_id": champion["id"], "reason": str(exc)})
                             continue
@@ -179,10 +185,14 @@ class LearningManager:
                                "loss_kind": metric["loss_kind"], "evaluation": metric,
                                "target_scale": metric.get("target_scale"),
                                **extra_metrics(holdout, predicted, metric)}
+                    if cancelled is not None and cancelled():
+                        raise LearningInterrupted("Optional training was paused before accepting the evaluated model.")
                     model = self.store.add_model(scope, current, adapter.spec.id, state,
                         training=training, holdout=holdout, metrics=metrics, status="evaluated" if accepted else "rejected",
                         parameters=self.registry.parameters(adapter.spec.id, config),
                         implementation_version=adapter.spec.implementation_version)
+                    if cancelled is not None and cancelled():
+                        raise LearningInterrupted("Optional training was paused before model promotion.")
                     promoted = self.store.activate(scope, model["id"]) if accepted and config["auto_promote"] else None
                     public = {key: value for key, value in model.items() if key != "state"}
                     if promoted:
@@ -191,11 +201,19 @@ class LearningManager:
                     self.store.add_event(scope, "model_evaluated", current,
                         {"summary": ("Promoted " if promoted else "Evaluated ") + adapter.spec.id + " on separate audit groups.",
                          "algorithm_ids": [adapter.spec.id], "model_id": model["id"], "metrics": metrics})
+                except LearningInterrupted:
+                    return {"status": "cancelled", "models": outcomes,
+                            "summary": "Optional training yielded to current work; its pending examples are retained."}
                 except Exception as exc:
                     outcomes.append({"algorithm_id": adapter.spec.id, "capability": current, "status": "failed", "summary": str(exc)[:1000]})
             self.store.prune(scope, current)
         active = sum(item.get("status") == "active" for item in outcomes)
-        return {"status": "completed", "models": outcomes,
+        evaluated = sum(item.get("status") in {"active", "evaluated", "rejected"} for item in outcomes)
+        failed = any(item.get("status") == "failed" for item in outcomes)
+        unfinished = any(item.get("status") == "budget_reached" for item in outcomes)
+        status = ("partial" if evaluated else "failed") if failed else (("partial" if evaluated else "deferred") if unfinished
+                 else "completed" if evaluated else "insufficient_data")
+        return {"status": status, "models": outcomes,
                 "summary": f"Reviewed {len(outcomes)} training outcomes; activated {active} measured improvements. Existing audit checks remain unchanged."}
 
     def evaluate(self, company, identity):

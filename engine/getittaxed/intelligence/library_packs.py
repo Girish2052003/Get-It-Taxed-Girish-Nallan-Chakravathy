@@ -264,7 +264,9 @@ class LibraryPacks:
         ready.sort(key=lambda p: (p.get("imported_at", ""), p["id"]), reverse=True)
         return [p["site_packages"] for p in ready]
 
-    def import_pack(self, path, expected_sha256=None):
+    def import_pack(self, path, expected_sha256=None, *, check_cancel=None):
+        check_cancel = check_cancel or (lambda: None)
+        check_cancel()
         source = Path(path)
         if not source.is_file():
             raise FileNotFoundError("The selected ML library pack is unavailable: " + str(source))
@@ -281,6 +283,7 @@ class LibraryPacks:
             with source.open("rb") as incoming, snapshot.open("xb") as frozen:
                 before = signature(os.fstat(incoming.fileno()))
                 for block in iter(lambda: incoming.read(1024 * 1024), b""):
+                    check_cancel()
                     count += len(block)
                     if count > MAX_ARCHIVE_BYTES:
                         raise ValueError("The library archive exceeds its byte budget")
@@ -300,6 +303,7 @@ class LibraryPacks:
             with zipfile.ZipFile(snapshot) as archive:
                 entries, folded = {}, set()
                 for entry in archive.infolist():
+                    check_cancel()
                     if entry.is_dir():
                         raise ValueError("Library archives must contain only declared regular files")
                     name = entry.filename
@@ -326,6 +330,7 @@ class LibraryPacks:
                 if shutil.disk_usage(self.root).free < total + 64 * 1024 ** 2:
                     raise ValueError("There is not enough free space for this ML library pack")
                 for name, commitment in manifest["files"].items():
+                    check_cancel()
                     entry = entries["site-packages/" + name]
                     if entry.file_size != commitment["bytes"]:
                         raise ValueError("A library member size differs from its manifest")
@@ -334,6 +339,7 @@ class LibraryPacks:
                     digest, written = hashlib.sha256(), 0
                     with archive.open(entry) as incoming, target.open("xb") as outgoing:
                         for block in iter(lambda: incoming.read(1024 * 1024), b""):
+                            check_cancel()
                             written += len(block)
                             if written > commitment["bytes"]:
                                 raise ValueError("A library member expanded beyond its declared size")
@@ -354,5 +360,6 @@ class LibraryPacks:
             staging_identity = temporary / identifier
             stage.rename(staging_identity)
             self._check(staging_identity)
+            check_cancel()
             staging_identity.rename(destination)
             return self._check(destination)

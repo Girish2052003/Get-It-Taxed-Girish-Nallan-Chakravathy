@@ -73,6 +73,7 @@ public sealed partial class MainWindow
         modelRecommendations.SelectionChanged += (_, _) => RefreshActions();
         recommendations.Children.Add(new Expander { Header = "Measurements, estimates and limitations", Content = recommendationDetails });
         refreshers["Local models"] = RefreshLocalModelsAsync;
+        BuildMlProvisioningPanel(page);
     }
     private string SelectedModel() => installedModels.SelectedItem as string ?? throw new InvalidOperationException("Select an installed model first.");
     private async Task RefreshLocalModelsAsync()

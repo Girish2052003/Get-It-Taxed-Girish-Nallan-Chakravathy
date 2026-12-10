@@ -11,6 +11,13 @@ The audit's language-model interpretation still needs your chosen local or remot
 model, just as before. Statistical learning complements that model and the audit
 core; it does not make unsupported documents readable by itself.
 
+**Use the application normally. You do not need to visit Learning to teach it.**
+Verified audits supply checked experience automatically. The ordinary pages also
+offer an independent **Learn from app use** choice. It starts off. If you turn it
+on, page choices, permitted settings, action outcomes and app task durations can
+teach local preferences. Suggestions appear on the pages where you already work.
+Learning remains the optional place to inspect and manage the details.
+
 ## 1. See learning work
 
 1. Open **Learning** in the application.
@@ -85,7 +92,7 @@ budget. A budget failure is visible and does not weaken the audit checks.
 
 ## 5. Continued learning, drift and rollback
 
-New reliable feedback continues to trigger fitting after the replay window fills.
+New reliable feedback continues to queue fitting after the replay window fills.
 The trigger uses durable insertion progress, rather than a count that stops
 changing when old examples are pruned. Recent independent groups share the
 replay window so one large workbook does not remove every earlier audit.
@@ -109,6 +116,20 @@ the moving replay window has advanced.
 Withdrawing, correcting or deleting approved memory invalidates derived models.
 A durable revocation record covers interruptions between the memory and learning
 databases. A model with withdrawn evidence cannot continue to rank new requests.
+
+The desktop's private engine runs a small background scheduler while the app is
+open. By default it checks every five seconds and waits for 30 seconds without
+app input. It also checks CPU load, available memory, battery and active audits.
+An unknown resource reading defers optional training. The limits can be changed
+in the learning settings. Offline operation does not stop available local work.
+
+Verified audit completion queues work, including when completion happens in a
+separate audit process. It does not wait for a training run. Pending work is saved
+in the private database and resumes on the next launch. Cancelled, failed,
+resource-paused and interrupted jobs have distinct states. They do not become
+successful training or advance its progress. The ordinary-page controls show
+pending work and let you cancel it. Closing the app stops its workers; this is
+not a service that stays running after you close Get It Taxed.
 
 ## 6. How algorithms are chosen
 
@@ -135,11 +156,26 @@ personalization and operations.
 
 ## 7. Safe personalization
 
-The Learning page can suggest its existing review, train and check actions.
-Suggestions use the current workspace and can improve from your actual choices.
-The page distinguishes a learned suggestion from one made before an evaluated
-preference model exists. A suggestion never performs an action automatically.
-Only known desktop actions can be clicked; model text cannot become a command.
+Every existing navigation page shares the same optional behavior controls and
+suggestion area: Audit, History, Providers, Local models, Runtime, Audit memory,
+Learning, Updates and Diagnostics. Home, running-audit and report work stay in
+their existing Audit/History views. There is no separate training task for you.
+Suggestions distinguish an evaluated preference from an initial suggestion.
+They can recommend your next page and previously preferred allowed settings or
+available local models. You choose whether to act. A suggestion cannot rearrange
+your forms, change your provider or apply settings by itself.
+
+The collector accepts only declared event fields: page/action identifiers,
+success or failure, bounded duration, a few allowed setting choices, and hashed
+identifiers for offered local models. It rejects arbitrary form text. It does
+not store passwords, API keys, keystrokes, report figures, file paths or activity
+in other applications. Input hooks update an app-idle timer without retaining
+the key or pointer content. Choices stay within the current local workspace.
+
+Turning off behavior collection stops new events independently of verified
+audit learning. Turning off personalized suggestions stops their use. **Forget
+app-use learning** removes its examples and derived models. Changing workspace
+discards queued old-workspace events and stale asynchronous page responses.
 
 Usefulness feedback also changes later algorithm selection. A preference for an
 interface action or a fast method is not permission to change an audit rule,
@@ -152,8 +188,18 @@ maximum population is 128 items; results state when sampling occurred. The
 original evidence remains available to the audit. Inputs, JSON model sizes,
 candidate counts, event history and training populations have separate limits.
 
+The 128-item inference budget is not a permanent first-128-files rule. A persistent
+local source index rotates through files and tables, retains row progress, mixes
+representative and unfamiliar examples, and samples across large tables. A later
+part of SOURCE can therefore receive attention within bounded work. Index items,
+stored feature bytes and scan time are limited; receipts state partial coverage.
+Changed files or feature formats invalidate their old index entries. This sparse
+text/feature index is an aid to retrieval, not a claim that every row has already
+been read or that it is a neural embedding database. The financial engine keeps
+its complete source catalogue and performs the required source checks.
+
 The worker starts separately from the desktop/audit host. Startup has a separate
-five-second readiness allowance. Slow actions are stopped and the existing audit
+15-second readiness allowance, separately configurable from action time. Slow actions are stopped and the existing audit
 workflow continues. CPU and available memory come from the existing hardware
 reader. The default worker-memory budget is 1 GiB, reduced when measured available
 memory would otherwise consume the configured 256 MiB reserve. Both values and
@@ -166,6 +212,18 @@ large neural libraries may need more memory than the default. Their absence or
 failure does not remove the bundled methods or the original audit features.
 
 ## 9. Add optional local libraries
+
+Open **Providers / Local models**, or use the shortcut in **Learning**, to see optional library groups, their uses,
+measured hardware information and their current missing requirements. You can
+import a trusted pack, select an explicitly configured compatible download, or
+provide its HTTPS URL and expected SHA-256. **Find published ML packs** explicitly
+loads this version's catalogue while online, without downloading any library.
+Only actually built, checked packs for the current private Python and processor
+are offered. Missing compatible binary libraries stay unavailable. A trusted catalogue can be imported
+without typing library commands. The app asks for permission, shows progress,
+supports cancellation, and reports a failed or interrupted installation honestly.
+It also lets you register a complete local model directory and remove a pack.
+No optional pack is fetched merely because a recommendation appeared.
 
 Use **Import library pack** only for an archive you chose and trust as executable
 code. An optional expected SHA-256 lets you check the complete archive against a
@@ -200,6 +258,9 @@ Changing a namespace does not move or re-approve its old knowledge.
 
 New audits capture their learning configuration and model choices. A paused audit
 continues under its original workspace, even if the current UI workspace changes.
+The present global learning-off switch still stops optional new inference and
+collection, including in an older captured audit. It does not rewrite saved
+audit evidence or alter any financial requirement.
 An old audit without the 0.5.0 learning contract keeps its old execution identity.
 
 These are local ownership rules, not cloud account authentication or encryption
@@ -222,18 +283,63 @@ historical knowledge. Ordinary application upgrades preserve private data, so
 approved library packs and learned models survive replacement of program files.
 Older application versions only understand their original record contracts.
 
-Turning learning off leaves the existing audit architecture operational. It stops
-new learning decisions for new runs and uses the existing workflow. A retained
-audit continues with its captured configuration, which is part of its evidence;
-start a new audit when changing that configuration should apply to execution.
+Turning learning off leaves the existing audit architecture operational and
+stops optional new inference and collection immediately. Turning automatic
+learning off stops new feedback/training. Saved observations remain inspectable
+until you explicitly forget them. Compatible learning survives an application
+update; incompatible feature contracts are kept unavailable instead of guessed
+into a new shape. Compaction retains examples needed by live models and pinned
+audit evidence. Rebuildable source indexes are not portable financial knowledge.
 
-## 12. Evidence and limits
+## 12. Correct a report during ordinary work
+
+1. Open the audit in **History** and select its published report.
+2. In the report-review area, choose the problem type and explain the method or
+   evidence that needs checking. You can select a separate edited Excel copy to
+   show the expected differences. Keep the original published report unchanged.
+3. Save the proposal. The app shows differences but does not learn your numbers.
+4. Choose **Investigate**. This starts a new normal audit against the committed
+   template and source inputs. Its planner receives your answer-free method
+   proposal, clearly marked as unverified. All ordinary checks and limits apply.
+5. Review the independently generated report. If you supplied an edited proposal,
+   the generated result must match it. Then explicitly approve the method.
+
+Changed inputs, incomplete verification or a mismatching edited report prevent
+approval. Approval admits checked methods with evidence links; it does not train
+the app to reuse a replacement amount or count. The old report stays available.
+Rejecting or withdrawing the correction invalidates the methods admitted through
+that approval and their derived learning.
+
+## 13. Learn which approach helped
+
+Each decision retains the algorithms, order and allowed parameter choices that
+actually ran. Verified source use and explicit exclusions can credit a matching
+candidate; unrelated successful audits and merely unused files cannot. A receipt
+can be recorded once. This evidence can change later algorithm and combination
+choices for similar inputs. It measures observed use, not a claim that one method
+caused an audit to succeed or saved a known number of paid model calls.
+
+Planning and repair can also request current source-analysis capabilities during
+an investigation. These requests retain their input/decision receipts and use
+the existing model-call, context and repair budgets. Older paused runs keep their
+original protocol. New runs never gain extra repair attempts by asking for ML.
+
+## 14. Evidence and limits
 
 [The implementation contract](specs/aicl-0.5.0.md) maps the architecture to code
 and executable checks. [Release validation](RELEASE-VALIDATION.md) records what
 actually passed. The installed native desktop gate exercises the real engine,
 not a web mock-up. Full audit regression, saved financial outputs, native
 installation, prior-client upgrades and published delivery retain their gates.
+
+`scripts/benchmark_lifelong_learning.py` compares separate learning-on and
+learning-off installations over chronological synthetic sessions. It checks a
+recommendation before giving that session's feedback, then checks real saved
+financial reports against independently authored expected values. Its report
+includes measured timing, resources, calls and repairs; human effort stays
+unmeasured. CI runs it once per final build and attaches `lifelong-learning.json`
+to the source-bound release. A gain in this controlled preference scenario does
+not establish gains for every algorithm or real client.
 
 Continual learning means the application can continue collecting reliable
 feedback and evaluating updates over its use. It does not promise zero future

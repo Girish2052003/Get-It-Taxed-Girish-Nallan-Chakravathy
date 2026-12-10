@@ -51,10 +51,12 @@
 
         <Grid Grid.Column="1">
             <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
-            <ScrollViewer x:Name="ContentScroller" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <ContentControl x:Name="BehaviorHost" Grid.Row="0" />
+            <ScrollViewer x:Name="ContentScroller" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <Grid Margin="28,25,28,12" MaxWidth="1250">
                     <StackPanel x:Name="LearningPage" Visibility="Collapsed" />
                     <StackPanel x:Name="AuditPage">
@@ -478,7 +480,7 @@
                 </Grid>
             </ScrollViewer>
 
-            <Border x:Name="NoticeBar" Grid.Row="1" Background="White" BorderBrush="{StaticResource Line}"
+            <Border x:Name="NoticeBar" Grid.Row="2" Background="White" BorderBrush="{StaticResource Line}"
                     BorderThickness="0,1,0,0" Visibility="Collapsed" Padding="27,9,17,9">
                 <DockPanel>
                     <Button DockPanel.Dock="Right" Content="Dismiss" Click="DismissNotice_Click" Margin="14,0,0,0"

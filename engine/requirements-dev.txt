@@ -1,0 +1,2 @@
+# Build/catalogue tests only; private application packaging uses requirements.txt.
+packaging==26.4

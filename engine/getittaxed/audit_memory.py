@@ -5,7 +5,7 @@ non-executable patterns whose inputs must be bound to the current audit. Engine
 trust is awarded only through local execution/publication receipts; imported
 reports and model claims cannot award it.
 """
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 import hashlib
 import heapq
@@ -190,7 +190,7 @@ class MemoryStore:
             if not path.exists():
                 return ("local", "local")
             path = checked_path(path)
-            with sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=.5) as db:
+            with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=.5)) as db:
                 row = db.execute("SELECT value FROM meta WHERE key='config'").fetchone()
             if row is None:
                 raise _NamespaceUnavailable("The current memory namespace could not be established")

@@ -26,6 +26,26 @@ public partial class MainWindow
         ["train"] = "Learn from checked examples",
         ["check_learning"] = "Run the learning check"
     };
+    private static readonly (string Key, string Label, bool AllowZero)[] IntelligenceBudgetFields =
+    [
+        ("worker_startup_timeout_ms", "Time to start a local learning worker (milliseconds)", false),
+        ("training_timeout_ms", "Time per training job (milliseconds)", false),
+        ("background_idle_seconds", "App idle time before training (seconds)", false),
+        ("background_poll_seconds", "Background check interval (seconds)", false),
+        ("background_max_cpu_percent", "Defer training above CPU use (percent)", false),
+        ("background_min_battery_percent", "Defer training below battery charge (percent)", true),
+        ("background_min_memory_mb", "Free memory required for background work (MiB)", false),
+        ("background_retry_seconds", "Delay before retrying interrupted training (seconds)", false),
+        ("background_max_attempts", "Maximum automatic attempts per training job", false),
+        ("max_memory_mb", "Learning memory budget (MiB)", false),
+        ("memory_reserve_mb", "Memory reserved for other work (MiB)", true),
+        ("sample_rows_per_table", "Representative rows per source table", false),
+        ("source_scan_rows", "Source rows scanned per incremental pass", false),
+        ("source_index_max_items", "Maximum items retained in the source index", false),
+        ("source_index_timeout_ms", "Time per source indexing pass (milliseconds)", false),
+        ("strategy_max_candidates", "Maximum strategy candidates per evaluation", false),
+        ("max_events", "Maximum retained learning events per workspace", false)
+    ];
     private string intelligenceTenantKey = "";
     private bool intelligenceApplyingCompanyChoices;
     private Func<Task>? beforeIntelligenceApplyProbeSnapshot;
@@ -177,6 +197,8 @@ public partial class MainWindow
         intelligenceItems.Text = config.NumberText("max_items", "256");
         intelligenceTrainingSamples.Text = config.NumberText("max_training_samples", "512");
         intelligenceMinimumSamples.Text = config.NumberText("min_training_samples", "8");
+        foreach (var field in IntelligenceBudgetFields)
+            intelligenceBudgets[field.Key].Text = config.NumberText(field.Key);
         intelligenceAdvanced.Text = config.ToJsonString(JsonFields.Indented);
         intelligenceLoaded = true;
     }
@@ -208,13 +230,15 @@ public partial class MainWindow
         next["max_items"] = LearningInteger(intelligenceItems.Text, "Items per learning request");
         next["max_training_samples"] = LearningInteger(intelligenceTrainingSamples.Text, "Training sample limit");
         next["min_training_samples"] = LearningInteger(intelligenceMinimumSamples.Text, "Minimum training examples");
+        foreach (var field in IntelligenceBudgetFields)
+            next[field.Key] = LearningInteger(intelligenceBudgets[field.Key].Text, field.Label, field.AllowZero);
         return next;
     }
 
-    private static long LearningInteger(string? text, string label)
+    private static long LearningInteger(string? text, string label, bool allowZero = false)
     {
-        if (!long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out long value) || value < 1)
-            throw new InvalidOperationException(label + " must be a positive whole number.");
+        if (!long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out long value) || value < (allowZero ? 0 : 1))
+            throw new InvalidOperationException(label + (allowZero ? " must be zero or a positive whole number." : " must be a positive whole number."));
         return value;
     }
 
@@ -225,6 +249,7 @@ public partial class MainWindow
             ?? throw new InvalidOperationException("The engine did not return its saved learning preferences."));
         intelligenceRevision++;
         ClearIntelligenceSuggestions();
+        await RefreshBehaviorConfigurationAsync(reloadControls: true);
         await RefreshIntelligenceAsync();
         ShowNotice("Learning preferences saved. Existing audit requirements, evidence and checks still apply.");
     }
@@ -335,7 +360,14 @@ public partial class MainWindow
 
     private async Task CheckIntelligenceAsync()
     {
-        var result = await RequestAsync("intelligence.demo", timeout: TimeSpan.FromMinutes(10));
+        JsonObject result;
+        try { result = await RequestAsync("intelligence.demo", timeout: TimeSpan.FromMinutes(10)); }
+        catch (EngineException exception)
+        {
+            // Installed acceptance receipts retain the safe engine message and
+            // this stage, without copying private worker stderr or form data.
+            throw new InvalidOperationException("The isolated learning self-check failed: " + exception.Message, exception);
+        }
         intelligenceLastCheck = (JsonObject)result.DeepClone();
         intelligenceActionStatus.Text = result.Text("summary", result.Text("status"));
         intelligenceDetails.Text = LearningDetails(result);
@@ -373,6 +405,9 @@ public partial class MainWindow
         if (!await ConfirmForgetIntelligenceAsync(IntelligenceCompany)) return;
         await IntelligenceActionAsync("intelligence.forget", parameters);
     }
+
+    private Task CompactIntelligenceAsync() => IntelligenceActionAsync("intelligence.compact",
+        IntelligenceParameters(companyRequired: true));
 
     private bool HasIntelligenceSuggestion(string action) => intelligenceRecommendation.Text("decision_id").Length > 0
         && intelligenceRecommendationCompany == IntelligenceCompany && intelligenceRecommendationTenant == intelligenceTenantKey
@@ -515,13 +550,16 @@ public partial class MainWindow
             evidence["real_algorithm_catalog_rendered"] = true;
             intelligenceEnabled.IsChecked = false;
             intelligenceAutoLearn.IsChecked = false;
+            intelligenceBudgets["worker_startup_timeout_ms"].Text = "16000";
             await InvokeIntelligenceBindingAsync("Save learning preferences");
             var saved = await RequestAsync("intelligence.status");
             LearningRequire(!saved.Flag("enabled") && !saved["config"].Flag("auto_learn"), "Learning control values did not survive engine persistence.");
+            LearningRequire(saved["config"].Number("worker_startup_timeout_ms") == 16000, "The local worker startup budget did not survive the ordinary numeric control round trip.");
             LearningRequire(!IntelligenceSafeActions.Keys.Any(HasIntelligenceSuggestion), "Disabled learning retained actionable algorithm suggestions.");
             LearningRequire(JsonNode.DeepEquals(beforeSettings, (await RequestAsync("settings.get"))["settings"]),
                 "Saving learning preferences modified provider or execution settings.");
             evidence["learning_preferences_round_trip"] = true;
+            evidence["background_resource_budget_round_trip"] = true;
             evidence["disabled_learning_hides_suggestions"] = true;
             evidence["provider_settings_preserved"] = true;
 

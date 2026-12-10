@@ -8,6 +8,28 @@ source population and independent verification still govern every report.
 
 ## Learning in real audit work
 
+- Optional behavior learning works on existing pages. Allowed navigation, action
+  outcome, duration, setting and offered-model choices can produce evaluated
+  next-page and preference hints. Collection starts off and has its own controls;
+  a separate Learning-page visit is unnecessary.
+- Durable background jobs wait for app idle time and measured CPU, memory and
+  battery headroom. New activity, audits, cancellation and permission withdrawal
+  stop optional work before promotion. Interrupted work is retained honestly.
+- Source learning rotates through a bounded persistent index with representative
+  sampling and file/feature invalidation. The full financial population remains
+  authoritative. Exact candidate-use receipts teach combination, order and
+  permitted parameter choices; success alone does not credit every algorithm.
+- History includes report review, optional edited-workbook comparison, a fresh
+  audit investigation and explicit method approval. A proposed replacement number
+  never becomes a learned financial answer. Approval withdrawal revokes both
+  the corrective and ordinary knowledge admitted through that review.
+- Optional pack discovery lists actual compatible published CPU packs. Downloads,
+  imports, local model-file admission and removal need explicit permission.
+  Missing binary libraries remain unavailable; the bundled algorithms still work.
+- The release adds a chronological learning-on/off benchmark with actual saved
+  synthetic financial outputs. It reports measured utility and resource fields
+  without turning unmeasured human effort or model-cost savings into claims.
+
 - An executable registry covers 12 domains with **45 bundled methods** and
   **18 adapters for optional local libraries and models**. Bundled methods need
   no extra download, GPU or paid API. Trained methods require suitable reliable

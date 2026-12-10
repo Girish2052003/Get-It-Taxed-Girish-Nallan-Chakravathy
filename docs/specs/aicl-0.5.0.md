@@ -5,6 +5,11 @@ extends the user's 10 December 2026 architecture and replaces the previous
 round's exclusion of continuous statistical learning. Windows publisher
 certification and Apple delivery remain outside this round.
 
+The later [everyday-learning extension](everyday-learning-0.5.0.md) maps all nine
+requested workstreams to code, ordinary desktop controls and executable checks.
+It covers behavior, idle training, attribution, source coverage, report review,
+optional provisioning, strategy learning, resilience and longitudinal evidence.
+
 ## The promise
 
 Keep the current audit core, provider choices, memory, checks, repair limits,

@@ -391,6 +391,17 @@ def execute_task(task, context):
             "operation type unless the original task was unresolved. Use only identified source fields. "
             "If the repair lacks evidence, keep the result unresolved. " + _STRATEGY[attempt]
         )
+        from .intelligence.integration import agent_contract_enabled, investigate
+        intelligence_query = None
+        if agent_contract_enabled(context["run_dir"]):
+            def intelligence_query(request):
+                from .intelligence import IntelligenceService
+                learner = IntelligenceService(context["data_dir"])
+                try:
+                    return investigate(learner, context["run_dir"], template, context["inventory"],
+                        context["scope"], request, phase="repair_investigation", task_id=task["id"])
+                finally:
+                    learner.close()
         proposal = state.get("proposal")
         if proposal is None:
             proposal = paged_request(
@@ -402,7 +413,7 @@ def execute_task(task, context):
                 documents,
                 state.setdefault("repair", {}),
                 save,
-                "repair_operation",
+                "repair_operation", intelligence=intelligence_query,
             )
         _require(
             isinstance(proposal, dict) and set(proposal) == {"operation"}, "Repair must contain only an operation."
@@ -438,7 +449,7 @@ def execute_task(task, context):
                 documents,
                 state.setdefault("verifier", {}),
                 save,
-                "review_repair",
+                "review_repair", intelligence=intelligence_query,
             )
             _require(
                 review.get("accepted") is True and review.get("issues") == [],

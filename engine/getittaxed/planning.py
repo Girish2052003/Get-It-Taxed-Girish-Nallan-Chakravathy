@@ -382,6 +382,11 @@ class TemplatePlanner:
         wire_schema = {"type": "object", "properties": {**schema["properties"], **READ_SCHEMA["properties"]},
                        "anyOf": [schema, {**READ_SCHEMA, "required": ["read"], "additionalProperties": False}],
                        "additionalProperties": False}
+        intelligence_query = getattr(self, "intelligence_query", None) if schema != INVENTORY_SCHEMA else None
+        if intelligence_query is not None:
+            from .intelligence.integration import INVESTIGATION_SCHEMA
+            wire_schema["properties"].update(INVESTIGATION_SCHEMA["properties"])
+            wire_schema["anyOf"].append(INVESTIGATION_SCHEMA)
         if schema == INVENTORY_SCHEMA:
             wire_schema = self._inventory_request_schema()
         cursor = state.setdefault(role + "_retrieval", {})
@@ -412,6 +417,12 @@ class TemplatePlanner:
             if pending:
                 body["required_pages_remaining"] = len(pending)
             prompt = SECURITY + system + READ_LANGUAGE
+            if intelligence_query is not None:
+                from .intelligence.integration import INVESTIGATION_LANGUAGE
+                prompt += INVESTIGATION_LANGUAGE
+                if cursor.get("intelligence_result"):
+                    body["requested_intelligence"] = cursor["intelligence_result"]
+                    body["working_notes"] = cursor.get("notes", "")
             if pending:
                 prompt += " Read every required page before your final decision. Carry relevant source identities and unresolved questions forward in retrieval notes; the notes never replace original citations."
             schema_bytes = wire_size(wire_schema) + 70
@@ -421,6 +432,19 @@ class TemplatePlanner:
             if current:
                 delivered.add((current["document"],current["page"]))
                 cursor["delivered"] = sorted(delivered)
+            if "intelligence" in result and intelligence_query is not None:
+                from .intelligence.integration import INVESTIGATION_SCHEMA
+                _validate_shape(result, INVESTIGATION_SCHEMA)
+                notes = result.get("notes", "")
+                if wire_size(notes) > self.documents.limit // 2:
+                    raise PlanError("Investigation notes exceed the context budget.")
+                query_key = fingerprint(result["intelligence"])
+                if cursor.get("intelligence_query") == query_key and notes == cursor.get("notes", ""):
+                    raise PlanError("Repeated intelligence request without new evidence or a decision.")
+                cursor.update(intelligence_query=query_key, intelligence_result=intelligence_query(result["intelligence"]), notes=notes)
+                cursor.pop("read", None)
+                atomic_json(self.state_path, self.state)
+                continue
             if "read" not in result:
                 _validate_shape(result, schema)
                 if any(p not in delivered for p in required):
@@ -445,6 +469,9 @@ class TemplatePlanner:
         # affect this request. A later wire-only change must pause retained
         # attempts even when its explanatory prompt happens to be unchanged.
         contract = [schema, self._inventory_request_schema()] if schema == INVENTORY_SCHEMA else schema
+        if schema != INVENTORY_SCHEMA and getattr(self, "intelligence_query", None) is not None:
+            from .intelligence.integration import INVESTIGATION_SCHEMA, INVESTIGATION_LANGUAGE
+            contract = [contract, INVESTIGATION_SCHEMA, INVESTIGATION_LANGUAGE]
         return fingerprint([self.input_identity, system, data, contract])
 
     def _checked_request(self, identity, system, data, schema, checker=None, *, max_attempts=4,
@@ -690,6 +717,10 @@ class TemplatePlanner:
         intelligence_service = self.memory_store._learning_service() if self.memory_store is not None else None
         adaptive = prompt_advice(retained_audit_intelligence(intelligence_service, self.run_dir, template,
             inventory, scope, getattr(self.gateway, "settings", {}), phase="planning"))
+        from .intelligence.integration import agent_contract_enabled, investigate
+        if intelligence_service is not None and agent_contract_enabled(self.run_dir):
+            self.intelligence_query = lambda request: investigate(intelligence_service, self.run_dir,
+                template, inventory, scope, request, phase="planning_investigation")
         self.reviewed_scope = copy.deepcopy(scope)
         self.reviewed_fragments = []
         original = all_cells(template)

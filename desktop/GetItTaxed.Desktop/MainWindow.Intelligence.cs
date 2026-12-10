@@ -15,6 +15,7 @@ public partial class MainWindow
     private readonly CheckBox intelligenceApproveImportedPreferences = new() { Content = "I reviewed the usefulness ratings in the file I will import" };
     private readonly TextBox intelligenceCompany = new(), intelligenceOrganization = new(), intelligenceUser = new();
     private readonly TextBox intelligenceRuntime = new(), intelligenceItems = new(), intelligenceTrainingSamples = new(), intelligenceMinimumSamples = new();
+    private readonly Dictionary<string, TextBox> intelligenceBudgets = new(StringComparer.Ordinal);
     private readonly TextBox intelligenceLibraryPath = new(), intelligenceLibraryHash = new();
     private readonly ComboBox intelligenceMode = new(), intelligenceCapability = new(), intelligenceCompanyChoices = new();
     private readonly TextBlock intelligenceStatus = new() { TextWrapping = TextWrapping.Wrap };
@@ -133,6 +134,14 @@ public partial class MainWindow
         LearningField(limits, "Maximum items per request", intelligenceItems, true);
         LearningField(limits, "Maximum training examples", intelligenceTrainingSamples, true);
         LearningField(limits, "Minimum examples before training", intelligenceMinimumSamples, true);
+        var budgets = new StackPanel();
+        foreach (var field in IntelligenceBudgetFields)
+        {
+            var input = new TextBox(); intelligenceBudgets[field.Key] = input;
+            LearningField(budgets, field.Label, input, true);
+        }
+        budgets.Children.Add(new TextBlock { Text = "Saved defaults work automatically. Change these limits only when this computer or workload needs them; the engine checks the supported ranges.", Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap });
+        limits.Children.Add(new Expander { Header = "Background learning, resources and source coverage", Content = budgets });
         preferences.Children.Add(new Expander { Header = "Learning resource limits", Content = limits, Margin = new Thickness(0, 10, 0, 5) });
         var preferenceButtons = new WrapPanel();
         LearningAction(preferenceButtons, "Save learning preferences", () => SaveIntelligencePreferencesAsync(false));
@@ -171,6 +180,7 @@ public partial class MainWindow
         LearningAction(backupButtons, "Export company learning", ExportIntelligenceAsync, selection: () => HasIntelligenceCompany);
         LearningAction(backupButtons, "Import company learning", ImportIntelligenceAsync, selection: () => HasIntelligenceCompany);
         LearningAction(backupButtons, "Forget company learning", ForgetIntelligenceAsync, selection: () => HasIntelligenceCompany);
+        LearningAction(backupButtons, "Reclaim unused learning storage", CompactIntelligenceAsync, selection: () => HasIntelligenceCompany);
         backup.Children.Add(backupButtons);
 
         var libraries = LearningSection("Optional local ML libraries", "Import only a pack from a source you trust. Its Python and native libraries can run with your account's permissions. Import reads a local file, keeps libraries in private application data, and does not download anything or change the signed app files.");
@@ -178,6 +188,7 @@ public partial class MainWindow
         LearningField(libraries, "Expected SHA-256 from a trusted source (optional)", intelligenceLibraryHash);
         libraries.Children.Add(new TextBlock { Text = "Without an expected hash, the recorded hash identifies the file but does not establish who published it. Model weights and algorithm settings remain separate choices.", Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap });
         var libraryButtons = new WrapPanel();
+        LearningAction(libraryButtons, "Find suitable optional ML packs", OpenMlProvisioningAsync, mutation: false);
         LearningAction(libraryButtons, "Choose ML library pack", ChooseIntelligenceLibraryAsync, mutation: false);
         LearningAction(libraryButtons, "Show library packs", ShowIntelligenceRuntimeAsync, mutation: false);
         LearningAction(libraryButtons, "Import ML library pack", ImportIntelligenceLibraryAsync);

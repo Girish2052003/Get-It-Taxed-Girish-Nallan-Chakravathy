@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "version": "0.5.0",
+  "kind": "focused-local-integration",
+  "status": "passed",
+  "source_binding": "The combined125-test run preceded the final immutable decision-retry change; the4 targeted follow-up tests exercise that change. Final CI binds the complete source revision.",
+  "combined": {
+    "tests": 125,
+    "seconds": 38.809,
+    "log_sha256": "02951493c07197387bcfa743e22f74a224546f17b2c0098ade66194d06edde49"
+  },
+  "decision_retry_followup": {
+    "tests": 4,
+    "seconds": 0.63,
+    "log_sha256": "a16782a1fc8bca4302313484d796feeb5dd38310ce2b152978e3e7899e7ab5e7"
+  },
+  "selection_correction": "An attempted follow-up also named a nonexistent test_intelligence module. The selector was corrected to concrete existing lifecycle cases; this was not a production failure.",
+  "desktop": {
+    "wpf_build": "passed;0 warnings/errors",
+    "avalonia_build": "passed;0 warnings/errors",
+    "adaptive_probe": "passed",
+    "learning_probe": "passed;45 bundled algorithms/12 domains in isolated workspace",
+    "native_windows_acceptance": false
+  },
+  "longitudinal_summary": {
+    "warm_recommendation_usefulness_on": 1.0,
+    "warm_recommendation_usefulness_off": 0.0,
+    "financial_trials": 8,
+    "financial_trials_correct": 8,
+    "mean_audit_seconds_on": 3.332844506499896,
+    "mean_audit_seconds_off": 2.797699517000183
+  },
+  "limits": [
+    "Synthetic preference and financial fixtures only; no universal or real-client financial acceptance claimed.",
+    "Local form/build evidence does not establish installed native Windows behavior.",
+    "The final native,financial,signed-upgrade and public-delivery gates remain required.",
+    "Follow-up tests overlap the combined run; counts are separate executions, not a sum of distinct tests."
+  ]
+}

@@ -4,6 +4,31 @@
 
 The unpublished 0.4.0 draft remains historical candidate evidence. Version 0.4.1 is the published Windows/Linux baseline. The 0.5.0 publisher must use its own exact tested portables and signatures; its gates do not reuse a previous build receipt.
 
+## Optional learning packs and longitudinal evidence
+
+The final build also runs the chronological learning-on/off comparison and
+attaches `lifelong-learning.json` to the exact source-bound draft. Its synthetic
+scope and unmeasured human/model-cost fields remain explicit. It supplements the
+full financial, native, update and public-delivery gates.
+
+Each of the five native process targets runs
+`scripts/build_optional_ml_catalogue.py`. The editable
+`scripts/optional_ml_policy.json` maps registry module requirements to tested
+distribution versions. Default CPU groups are resolved as binary wheels only,
+packed outside the application, admitted through the production validator and
+executed in a clean private worker. A missing compatible binary is recorded as
+unavailable; other build or execution failures fail the gate. There is no source
+compilation or automatic pretrained-model download.
+
+The release merger checks exact source identity, platform/Python metadata,
+successful native verification and the bytes of every adjacent `.gitml` archive.
+It requires receipts from all five current platforms. `ML-Catalogue.json` and the
+actual packs are attached to the same draft and become public with that release.
+The app's explicit **Find published ML packs** action reads that version's
+catalogue; installation remains a separate authorized operation. Custom catalogue
+and offline pack paths remain available. Never publish placeholder download URLs
+or describe an absent native dependency as installed.
+
 ## Installation and data
 
 Each payload includes its matching private Python, native engine dependencies, desktop runtime and independent startup/recovery components. Windows retains WPF; Linux packages the Avalonia desktop using the same private-engine transport.

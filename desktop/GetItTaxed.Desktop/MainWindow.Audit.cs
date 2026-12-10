@@ -36,7 +36,7 @@ public partial class MainWindow
     private bool AuditOwnsWorkspace => startingRun || changingRuns.Count > 0 || TrackedAuditActive
         || activeRun.Flag("configuration_update_pending") || historyRun.Flag("configuration_update_pending");
     private bool CanRunIdleOperation => ready && !closing && !AuditOwnsWorkspace && !savingSettings && !memoryBusy && !intelligenceBusy
-        && !localModelsBusy && !maintenanceBusy && !runningModelProbe;
+        && !localModelsBusy && !maintenanceBusy && !runningModelProbe && !mlProvisioningBusy && !mlProvisioningRunning && !correctionBusy;
 
     private void RequireIdleOperation()
     {
@@ -334,6 +334,7 @@ public partial class MainWindow
 
     private void ApplyEngineEvent(EngineEvent signal)
     {
+        ObserveBehaviorAuditOutcome(signal);
         string? runId = signal.RunId;
         if (string.IsNullOrEmpty(runId))
         {
@@ -496,6 +497,7 @@ public partial class MainWindow
         if (runId is not null && ready)
         {
             await ExecuteUiAsync(() => LoadHistoryDetailsAsync(runId));
+            QueueBehavior("action", "history", "history_review");
         }
     }
 
@@ -536,6 +538,7 @@ public partial class MainWindow
         IssuesEmpty.Visibility = issues.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         RunDetailsJson.Text = record.ToJsonString(JsonFields.Indented);
         RefreshAvailability();
+        await RefreshCorrectionsAsync();
     }
 
     private static string FormatCounts(JsonNode? summary)
@@ -564,6 +567,7 @@ public partial class MainWindow
             if (ReportsList.SelectedItem is ReportRow report)
             {
                 OpenLocalItem(report.Path, directory: false);
+                QueueBehavior("action", "reports", "report_open");
             }
             return Task.CompletedTask;
         });

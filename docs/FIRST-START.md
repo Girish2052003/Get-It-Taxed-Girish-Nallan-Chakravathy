@@ -2,6 +2,15 @@
 
 This guide describes the 0.5.0 Windows and Linux packages. Use the installer from a published release for your operating system and check its `BUILD-RECEIPT.txt` and `SHA256SUMS.txt`. Existing Mac users can find the historical 0.3.0 instructions below.
 
+**Everyday learning:** the ordinary pages have an optional **Learn from app use**
+choice. Turn it on if you want private suggestions based on your page, allowed
+setting and local-model choices. It starts off. Verified audit learning already
+works without visiting Learning, and optional training waits for idle time and
+available resources. The app keeps pending jobs when you close it and resumes
+eligible work after reopening. [The Learning guide](LEARNING.md) explains the
+controls, report corrections in History, optional library installation and how
+to export or forget knowledge.
+
 [GitHub releases](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases) · [Release validation](RELEASE-VALIDATION.md)
 
 ## Install once
@@ -113,7 +122,7 @@ The versioned memory export contains records and hash-checked retained artifacts
 
 The five layers are working context, historical episodes, reusable methods, corrections and semantic mappings. Successful runs contribute methods only after retained input commitments, verified receipts and saved reports are checked. Demonstrations and configured-model samples do not automatically become client knowledge.
 
-The current template governs thresholds, periods and scope; current source evidence supplies amounts. A remembered method for a threshold of 25 must be rebound if the next template says 50. Historical answers do not become current calculations. Learning guidance is captured per audit for reproducibility; new approvals, corrections, disabling and invalidations affect new audits. Active audits keep their captured interpretation, inputs and remaining budgets.
+The current template governs thresholds, periods and scope; current source evidence supplies amounts. A remembered method for a threshold of 25 must be rebound if the next template says 50. Historical answers do not become current calculations. Learning guidance is captured per audit for reproducibility; new approvals and corrections apply to later work. Global learning-off immediately stops optional new inference and collection. Active audits retain their financial interpretation, inputs, evidence and remaining budgets.
 
 ## Start a real audit
 

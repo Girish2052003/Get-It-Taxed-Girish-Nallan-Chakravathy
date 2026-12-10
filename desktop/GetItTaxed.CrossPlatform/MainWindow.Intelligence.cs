@@ -13,6 +13,7 @@ public sealed partial class MainWindow
     private readonly CheckBox intelligenceApproveImportedPreferences = Check("I reviewed the usefulness ratings in the file I will import");
     private readonly TextBox intelligenceCompany = Input(), intelligenceOrganization = Input(), intelligenceUser = Input();
     private readonly TextBox intelligenceRuntime = Input(), intelligenceItems = Input(), intelligenceTrainingSamples = Input(), intelligenceMinimumSamples = Input();
+    private readonly Dictionary<string, TextBox> intelligenceBudgets = new(StringComparer.Ordinal);
     private readonly TextBox intelligenceLibraryPath = Input(), intelligenceLibraryHash = Input();
     private readonly ComboBox intelligenceMode = new(), intelligenceCapability = new(), intelligenceCompanyChoices = new();
     private readonly TextBlock intelligenceStatus = Hint(""), intelligenceActionStatus = Hint("");
@@ -100,6 +101,14 @@ public sealed partial class MainWindow
         LearningField(limits, "Maximum items per request", intelligenceItems, true);
         LearningField(limits, "Maximum training examples", intelligenceTrainingSamples, true);
         LearningField(limits, "Minimum examples before training", intelligenceMinimumSamples, true);
+        var budgets = new StackPanel { Spacing = 6 };
+        foreach (var field in IntelligenceBudgetFields)
+        {
+            var input = Input(); intelligenceBudgets[field.Key] = input;
+            LearningField(budgets, field.Label, input, true);
+        }
+        budgets.Children.Add(Hint("Saved defaults work automatically. Change these limits only when this computer or workload needs them; the engine checks the supported ranges."));
+        limits.Children.Add(new Expander { Header = "Background learning, resources and source coverage", Content = budgets });
         preferences.Children.Add(new Expander { Header = "Learning resource limits", Content = limits });
         var preferenceButtons = Row(preferences);
         LearningAction(preferenceButtons, "Save learning preferences", () => SaveIntelligencePreferencesAsync(false));
@@ -135,12 +144,14 @@ public sealed partial class MainWindow
         LearningAction(backupButtons, "Export company learning", ExportIntelligenceAsync, selection: () => HasIntelligenceCompany);
         LearningAction(backupButtons, "Import company learning", ImportIntelligenceAsync, selection: () => HasIntelligenceCompany);
         LearningAction(backupButtons, "Forget company learning", ForgetIntelligenceAsync, selection: () => HasIntelligenceCompany);
+        LearningAction(backupButtons, "Reclaim unused learning storage", CompactIntelligenceAsync, selection: () => HasIntelligenceCompany);
 
         var libraries = Section(page, "Optional local ML libraries", "Import only a pack from a source you trust. Its Python and native libraries can run with your account's permissions. Import reads a local file, keeps libraries in private application data, and does not download anything or change the signed app files.");
         LearningField(libraries, "Local ML library pack", intelligenceLibraryPath);
         LearningField(libraries, "Expected SHA-256 from a trusted source (optional)", intelligenceLibraryHash);
         libraries.Children.Add(Hint("Without an expected hash, the recorded hash identifies the file but does not establish who published it. Model weights and algorithm settings remain separate choices."));
         var libraryButtons = Row(libraries);
+        LearningAction(libraryButtons, "Find suitable optional ML packs", OpenMlProvisioningAsync, mutation: false);
         LearningAction(libraryButtons, "Choose ML library pack", ChooseIntelligenceLibraryAsync, mutation: false);
         LearningAction(libraryButtons, "Show library packs", ShowIntelligenceRuntimeAsync, mutation: false);
         LearningAction(libraryButtons, "Import ML library pack", ImportIntelligenceLibraryAsync);

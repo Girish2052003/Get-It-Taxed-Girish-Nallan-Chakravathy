@@ -7,6 +7,7 @@ money, verification, routing and attempt budgets remain owned by the core.
 from __future__ import annotations
 
 from collections import defaultdict
+from contextlib import closing
 from decimal import Decimal, InvalidOperation
 from datetime import datetime
 import json
@@ -25,6 +26,110 @@ POLICY = (
     "and independently verify every financial result. An unusual value is a review candidate, not an error. "
     "No advice authorizes changed scope, deduplication, historical amounts, relaxed checks, new providers or larger budgets."
 )
+
+INVESTIGATION_SCHEMA = {
+    "type": "object", "properties": {
+        "intelligence": {"type": "object", "properties": {
+            "capability": {"type": "string", "enum": ["retrieval_ranking", "semantic_similarity",
+                "document_classification", "spreadsheet_structure", "pattern_discovery", "anomaly_detection"]},
+            "query": {"type": "string"}, "table_id": {"type": "string"}, "column": {"type": "string"}},
+            "required": ["capability", "query"], "additionalProperties": False},
+        "notes": {"type": "string"}}, "required": ["intelligence"], "additionalProperties": False,
+}
+INVESTIGATION_LANGUAGE = (
+    ' You may request local statistical advice with {"intelligence":{"capability":"retrieval_ranking",'
+    '"query":"current requirement wording","table_id":"optional current table","column":"optional current column"},'
+    '"notes":"brief notes"}. Supported capabilities are retrieval_ranking, semantic_similarity, document_classification, '
+    'spreadsheet_structure, pattern_discovery and anomaly_detection. Anomaly advice needs one table and column. '
+    'Advice is a bounded sample, never proof of absence, complete source coverage or financial correctness. '
+    'Continue reading original evidence and preserve every verification requirement.'
+)
+
+
+def agent_contract_enabled(run_dir):
+    path = Path(run_dir) / "run.json"
+    if not path.is_file():
+        return False
+    return json.loads(path.read_text(encoding="utf-8")).get("agent_intelligence_contract") == 1
+
+
+def investigate(service, run_dir, template, inventory, scope, request, *, phase="investigation", task_id=""):
+    """Current-source, budgeted algorithm request made inside an agent inquiry."""
+    from ..providers import _validate_shape
+    _validate_shape({"intelligence": request}, INVESTIGATION_SCHEMA)
+    if not isinstance(request.get("query"), str) or not 1 <= len(request["query"]) <= 2048:
+        raise ValueError("An intelligence query needs current wording of at most 2048 characters.")
+    directory = Path(run_dir)
+    if service is None or not agent_contract_enabled(directory):
+        return {"status": "disabled", "summary": "This retained audit has no on-demand intelligence contract."}
+    if not service.config().get("enabled", True):
+        return {"status": "disabled", "summary": "Optional intelligence is paused by the current privacy setting."}
+    identity = {"version": 1, "run_id": directory.name, "phase": phase, "task_id": task_id,
+                "template": template.get("sha256"), "source": inventory.get("sha256"), "scope": scope, "request": request}
+    path = directory / "intelligence-investigations" / (fingerprint(identity) + ".json")
+    if path.exists():
+        envelope = json.loads(path.read_text(encoding="utf-8"))
+        value = {key: item for key, item in envelope.items() if key != "sha256"}
+        if envelope.get("sha256") != fingerprint(value) or envelope.get("identity") != identity:
+            raise PlanError("The retained investigation receipt failed its integrity check.")
+        return envelope["result"]
+    company = scope.get("company", "")
+    snapshot = service.pin(directory.name, company=company)
+    config = snapshot["config"]
+    if not config.get("enabled", True):
+        return {"status": "disabled", "summary": "Optional learning is disabled for this audit."}
+    maximum, text_limit = config["max_items"], config.get("max_text_chars", 2048)
+    selected = inventory
+    if request.get("table_id"):
+        table = next((item for item in inventory.get("tables", []) if item["id"] == request["table_id"]), None)
+        if table is None:
+            raise ValueError("Choose a table in this audit's current source catalogue.")
+        # A query-specific subpopulation never replaces the complete catalogue.
+        selected = {**inventory, "root": str(inventory.get("root", "")) + "#table:" + table["id"],
+                    "tables": [table], "files": [item for item in inventory.get("files", []) if table["id"] in item.get("table_ids", [])]}
+    evidence = _current_evidence(selected, maximum, config.get("sample_rows_per_table", 32), text_limit,
+        config.get("max_numeric_groups", 8), store=getattr(service, "store", None),
+        scope=snapshot.get("scope", {}).get("key"), config=config)
+    capability = request["capability"]
+    payload = {"query": request["query"]}
+    if capability in {"retrieval_ranking", "semantic_similarity"}:
+        from .source_index import SourceIndex
+        indexed = (SourceIndex(service.store).search(selected, request["query"], scope=snapshot["scope"]["key"], maximum=maximum)
+                   if getattr(service, "store", None) and snapshot.get("scope", {}).get("key") else [])
+        candidates = {item["id"]: item for item in [*indexed, *evidence["tables"]]}
+        payload["items"] = list(candidates.values())[:maximum]
+    elif capability == "document_classification":
+        payload["items"] = evidence["documents"]
+    elif capability == "anomaly_detection":
+        if not request.get("table_id") or not request.get("column"):
+            raise ValueError("Anomaly advice needs one current table and one column so units remain separate.")
+        observations = evidence["numeric"].get((request["table_id"], request["column"]), [])
+        payload["items"] = [{"id": row["id"], "features": {"observed_value": row["value"]},
+                             "evidence": {"table_id": request["table_id"], "row": row["row"]}} for row in observations]
+        payload["values"] = [row["value"] for row in observations]
+    else:
+        payload["items"] = evidence["rows"]
+        if capability == "pattern_discovery":
+            payload["transactions"] = [row["tokens"] for row in evidence["rows"]]
+        elif len({row["table_id"] for row in evidence["rows"]}) > 1:
+            raise ValueError("Spreadsheet sequence advice needs one current table; choose its table_id.")
+        else:
+            segments = []
+            for row in evidence["rows"]:
+                if not segments or row["row"] != segments[-1][-1]["row"] + 1:
+                    segments.append([])
+                segments[-1].append(row)
+            payload["items"] = max(segments, key=len, default=[])
+    result = _optional(service.request, capability, payload, company=company, run_id=directory.name,
+        evidence_ids=[str(value) for value in (template.get("sha256"), inventory.get("sha256")) if value],
+        request_id=fingerprint(identity), snapshot=snapshot)
+    compact = _compact_decision(capability, result, payload.get("items", []),
+        context={"task_id": task_id, "phase": phase, "on_demand": True})
+    response = {**compact, "sampling": evidence["sampling"], "advisory_only": True,
+                "complete_source_catalogue_still_required": True, "financial_authority": False}
+    envelope = {"identity": identity, "result": response}
+    atomic_json(path, {**envelope, "sha256": fingerprint(envelope)})
+    return response
 
 
 def _bounded_int(config, name, default, minimum=1, maximum=100000):
@@ -117,14 +222,15 @@ def approved_memory_feedback(service, entries):
              "run_id": "approval:" + entry["id"] + ":" + str(entry["version"]),
              "feedback_id": "memory-approval:" + entry["id"] + ":" + str(entry["version"]),
              "metadata": {"label_meaning": "user_approved_historical_hint", "financial_correctness_claim": False}}))
-    return _feedback_batch(service, requests)
+    return _feedback_batch(service, requests, defer_training=True)
 
 
-def _feedback_batch(service, requests):
+def _feedback_batch(service, requests, *, defer_training=False):
     """Record every label, considering training once per capability/company."""
     last = {(capability, options.get("company", "")): index
             for index, (capability, features, label, options) in enumerate(requests)}
     return [_optional(service.record_feedback, capability, features, label, **options,
+                      **({"defer_training": True} if defer_training else {}),
                       auto_train=index == last[(capability, options.get("company", ""))])
             for index, (capability, features, label, options) in enumerate(requests)]
 
@@ -212,57 +318,85 @@ def _document_features(file):
             "table_count": len(file.get("table_ids", [])), "read_error": bool(file.get("error"))}
 
 
-def _current_evidence(inventory, maximum, per_table, text_limit, numeric_groups=8):
-    """Bounded advisory sample. The original source catalogue is not modified."""
-    files, tables = inventory.get("files", []), inventory.get("tables", [])
-    documents = [{"id": "file:" + str(index), "text": str(f.get("path", ""))[:text_limit],
-                  "evidence": {"source_path": str(f.get("path", ""))[:text_limit]},
-                  "features": _document_features(f)}
-                 for index, f in enumerate(files[:maximum])]
-    table_items = [{"id": str(t.get("id", index)),
-                    "text": _bounded_text([t.get("sheet"), *t.get("columns", [])], text_limit),
-                    "evidence": {"table_id": str(t.get("id", index))},
-                    "features": _table_features(t)}
-                   for index, t in enumerate(tables[:maximum])]
-    rows, numeric, errors, examined_tables = [], defaultdict(list), [], 0
-    if tables:
+def _source_row(table, record, text_limit, maximum, numeric_groups=8):
+    values = record.get("values", {})
+    unavailable = record.get("evidence", {}).get("unavailable_fields", {})
+    features = _row_features(values, unavailable)
+    numbers = {}
+    for key, value in values.items():
+        if key not in unavailable and (number := _numeric(value)) is not None:
+            numbers[str(key)] = number
+        if len(numbers) >= numeric_groups:
+            break
+    return {"id": fingerprint([table["id"], table.get("sha256"), record.get("row")]),
+            "text": _bounded_text(values.values(), text_limit), "features": features,
+            "feature_signature": fingerprint(features), "table_id": table["id"], "row": record.get("row"),
+            "evidence": {"table_id": table["id"], "row": record.get("row")},
+            "role": record.get("evidence", {}).get("row_role", "detail"),
+            "numeric_values": numbers,
+            "tokens": [str(k) for k, v in list(values.items())[:maximum] if v is not None and v != ""]}
+
+
+def _current_evidence(inventory, maximum, per_table, text_limit, numeric_groups=8, *, store=None, scope=None, config=None):
+    """Representative bounded advice with persistent rotation when a store exists."""
+    from .source_index import SourceIndex, reservoir, spread_indices
+    config = config or {}
+    def file_item(file, index):
+        return {"id": "file:" + str(index), "text": str(file.get("path", ""))[:text_limit],
+                "evidence": {"source_path": str(file.get("path", ""))[:text_limit]},
+                "features": _document_features(file)}
+    def table_item(table):
+        return {"id": str(table["id"]), "text": _bounded_text([table.get("sheet"), *table.get("columns", [])], text_limit),
+                "evidence": {"table_id": str(table["id"])}, "features": _table_features(table)}
+    def row_item(table, record):
+        return _source_row(table, record, text_limit, maximum, numeric_groups)
+    if store is not None and scope:
+        try:
+            value = SourceIndex(store).sample(inventory, scope=scope, maximum=maximum, per_table=per_table,
+                text_limit=text_limit, config=config, row_builder=row_item, table_builder=table_item, file_builder=file_item)
+        except Exception as exc:
+            value = {"documents": [], "tables": [], "rows": [], "sampling": {
+                "method": "unavailable", "row_limit": maximum, "per_table_limit": per_table,
+                "rows_examined": 0, "rows_selected": 0, "catalogue_rows": sum(
+                    item.get("row_count", 0) for item in inventory.get("tables", []) if type(item.get("row_count", 0)) is int),
+                "catalogue_tables": len(inventory.get("tables", [])), "tables_examined": 0,
+                "complete": False, "read_errors": [{"reason": type(exc).__name__}], "financial_population_changed": False}}
+    else:
+        # Lightweight nonpersistent adapters still get whole-catalogue strata.
         from ..sources import iter_records
-        for table in tables[:maximum]:
-            if len(rows) >= maximum:
+        import itertools
+        files, tables = inventory.get("files", []), inventory.get("tables", [])
+        chosen = [tables[i] for i in spread_indices(len(tables), maximum)]
+        rows, errors, scanned = [], [], 0
+        budget = config.get("source_scan_rows", 4096)
+        quota = max(1, min(per_table, maximum // max(1, len(chosen))))
+        for table in chosen:
+            if scanned >= budget or len(rows) >= maximum:
                 break
-            count = 0
-            examined_tables += 1
             try:
-                for record in iter_records(inventory, table["id"]):
-                    if count >= per_table or len(rows) >= maximum:
-                        break
-                    count += 1
-                    values = record.get("values", {})
-                    unavailable = record.get("evidence", {}).get("unavailable_fields", {})
-                    identity = fingerprint([table["id"], record.get("row"), count])
-                    numeric_values = {str(k): number for k, value in values.items()
-                                      if k not in unavailable and (number := _numeric(value)) is not None}
-                    features = _row_features(values, unavailable)
-                    # Preserve units by keeping numerical observations separated
-                    # by the exact current table and column; never pool money
-                    # and quantities into one anomaly/time series.
-                    for column, value in numeric_values.items():
-                        key = (str(table["id"]), column)
-                        if key in numeric or len(numeric) < numeric_groups:
-                            numeric[key].append({"id": identity, "value": value, "row": record.get("row")})
-                    rows.append({"id": identity, "text": _bounded_text(values.values(), text_limit),
-                                 "features": features, "table_id": table["id"], "row": record.get("row"),
-                                 "role": record.get("evidence", {}).get("row_role", "detail"),
-                                 "tokens": [str(k) for k, v in list(values.items())[:maximum] if v is not None and v != ""]})
+                sample, count = reservoir(itertools.islice(iter_records(inventory, table["id"]), budget - scanned),
+                                          min(quota, maximum - len(rows)), table["id"])
+                scanned += count
+                rows.extend(row_item(table, record) for record in sorted(sample, key=lambda x: x.get("row", 0)))
             except Exception as exc:
-                errors.append({"table_id": table.get("id"), "reason": type(exc).__name__})
-    available = sum(t.get("row_count", 0) for t in tables if type(t.get("row_count", 0)) is int)
-    return {"documents": documents, "tables": table_items, "rows": rows, "numeric": numeric,
-            "sampling": {"row_limit": maximum, "per_table_limit": per_table, "rows_examined": len(rows),
-                         "catalogue_rows": available, "catalogue_tables": len(tables), "tables_examined": examined_tables,
-                         "numeric_group_limit": numeric_groups,
-                         "complete": len(rows) == available and examined_tables == len(tables) and not errors,
-                         "read_errors": errors, "financial_population_changed": False}}
+                errors.append({"table_id": table["id"], "reason": type(exc).__name__})
+        available = sum(t.get("row_count", 0) for t in tables if type(t.get("row_count", 0)) is int)
+        value = {"documents": [file_item(files[i], i) for i in spread_indices(len(files), maximum)],
+                 "tables": [table_item(table) for table in chosen], "rows": rows,
+                 "sampling": {"method": "stratified_reservoir", "row_limit": maximum,
+                              "per_table_limit": per_table, "rows_examined": scanned, "rows_selected": len(rows),
+                              "catalogue_rows": available, "catalogue_tables": len(tables), "tables_examined": len(chosen),
+                              "complete": scanned == available and len(chosen) == len(tables) and not errors,
+                              "read_errors": errors, "financial_population_changed": False}}
+    numeric = defaultdict(list)
+    for row in value["rows"]:
+        for column, number in row.get("numeric_values", {}).items():
+            key = (str(row["table_id"]), column)
+            if key in numeric or len(numeric) < numeric_groups:
+                numeric[key].append({"id": row["id"], "value": number, "row": row["row"]})
+    value["numeric"] = numeric
+    value["sampling"]["numeric_group_limit"] = numeric_groups
+    return value
 
 
 def _compact_decision(capability, result, input_items=(), *, context=None):
@@ -311,7 +445,7 @@ def retained_audit_intelligence(service, run_dir, template, inventory, scope, se
     The retained envelope includes all action receipts; the smaller prompt view
     refers to this evidence and keeps complete original source documents usable.
     """
-    if service is None:
+    if service is None or not service.config().get("enabled", True):
         return None
     directory = Path(run_dir)
     identity = {"schema": 1, "template": template.get("sha256"), "source": inventory.get("sha256"),
@@ -341,7 +475,8 @@ def retained_audit_intelligence(service, run_dir, template, inventory, scope, se
     per_table = _bounded_int(config, "sample_rows_per_table", 32, maximum=10000)
     text_limit = _bounded_int(config, "max_text_chars", 2048, maximum=100000)
     numeric_groups = _bounded_int(config, "max_numeric_groups", 8, maximum=128)
-    evidence = _current_evidence(inventory, maximum, per_table, text_limit, numeric_groups)
+    evidence = _current_evidence(inventory, maximum, per_table, text_limit, numeric_groups,
+        store=getattr(service, "store", None), scope=snapshot.get("scope", {}).get("key"), config=config)
     query = _query(template, text_limit)
     actions = []
     company = scope.get("company", "")
@@ -382,7 +517,10 @@ def retained_audit_intelligence(service, run_dir, template, inventory, scope, se
     # Match current wording to current labels; an algorithm may suggest a match
     # but never establishes company aliases or financial join cardinality.
     labels = {}
-    for table in inventory.get("tables", [])[:maximum]:
+    sampled_tables = {item["id"] for item in evidence["tables"]}
+    for table in inventory.get("tables", []):
+        if str(table.get("id")) not in sampled_tables:
+            continue
         for column in table.get("columns", []):
             labels.setdefault(str(column), None)
             if len(labels) >= maximum:
@@ -477,7 +615,7 @@ def _task_durations(directory, scope):
     totals, starts = defaultdict(float), {}
     branch = json.dumps([scope.get("company"), scope.get("branch")], ensure_ascii=False)
     try:
-        with sqlite3.connect(database.as_uri() + "?mode=ro", uri=True) as db:
+        with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
             rows = db.execute("SELECT ts,task_id,kind,json_extract(data,'$.attempt') FROM audit_events "
                               "WHERE run=? AND branch=? AND task_id IS NOT NULL ORDER BY seq", (directory.name, branch))
             for timestamp, task, kind, attempt in rows:
@@ -569,12 +707,54 @@ def _verified_source_features(task, inventory):
                   {"label_meaning": "different_dataset_exclusion_accepted_by_independent_current_checks"}
 
 
+def _attribute_verified_sources(service, directory, company, tasks, inventory, evidence_ids, config):
+    """Link ranked current candidates to this run's independently checked bindings."""
+    if not hasattr(service, "orchestrator") or not hasattr(service, "store"):
+        return []
+    scope = service.store.scope(company, config)["key"]
+    with service.store.db() as db:
+        decisions = [{"id": row[0], **json.loads(row[1])} for row in db.execute(
+            "SELECT id,payload FROM events WHERE scope=? AND kind='decision' AND json_extract(payload,'$.run_id')=?",
+            (scope, directory.name))]
+    outcomes = []
+    for task in tasks:
+        used_tables, excluded_tables = set(), set()
+        for capability, _, label, key, _ in _verified_source_features(task, inventory):
+            if capability != "retrieval_ranking":
+                continue
+            if label == 1:
+                used_tables.add(key.removeprefix("retrieved:"))
+            elif label == 0:
+                excluded_tables.add(key.removeprefix("excluded:"))
+        for decision in decisions:
+            if not decision.get("candidate_evidence"):
+                continue
+            used, excluded = [], []
+            for identity, reference in decision["candidate_evidence"].items():
+                # Table selection is the verified event. A high-ranked row in a
+                # used table has not thereby been proved relevant or correct.
+                if "row" in reference or "table_id" not in reference:
+                    continue
+                if reference["table_id"] in used_tables:
+                    used.append(identity)
+                if reference["table_id"] in excluded_tables:
+                    excluded.append(identity)
+            if used:
+                outcomes.append(_optional(service.orchestrator.attribute_outcome, decision["id"],
+                    company=company, run_id=directory.name, task_id=task["id"], used_candidate_ids=used,
+                    excluded_candidate_ids=excluded, evidence_ids=evidence_ids, config=config))
+    return outcomes
+
+
 def record_verified_audit_feedback(service, validated, entries):
     """Bridge only MemoryStore's authenticated execution/publication result."""
     if service is None or validated is None:
         return {"recorded": 0, "reason": "intelligence_unavailable"}
+    current = service.config()
+    if not current.get("enabled", True) or not current.get("auto_learn", True):
+        return {"recorded": 0, "reason": "paused_by_current_privacy_setting"}
     directory, record, template, inventory, manifest, branches, verified_hashes = validated
-    requests = []
+    requests, attributions = [], []
     by_company = defaultdict(list)
     for entry in entries:
         if entry.get("trust") == "engine_verified" and entry.get("state") == "active":
@@ -611,6 +791,8 @@ def record_verified_audit_feedback(service, validated, entries):
                     {"company": company, "run_id": directory.name, "evidence_ids": evidence_ids, "source": "verified_outcome",
                      "feedback_id": f"verified-source:{directory.name}:{fingerprint(scope)}:{task['id']}:{key}",
                      "metadata": {**metadata, "query_id": task["id"]}}))
+        attribution_config = record.get("intelligence_config") or service.config()
+        attributions.extend(_attribute_verified_sources(service, directory, company, tasks, inventory, evidence_ids, attribution_config))
         elapsed = record.get("elapsed_seconds")
         if manifest.get("finished_at") and record.get("invocation_started_at"):
             try:
@@ -626,6 +808,9 @@ def record_verified_audit_feedback(service, validated, entries):
                 {"company": company, "run_id": directory.name, "evidence_ids": evidence_ids, "source": "observed_operation",
                  "feedback_id": "verified-duration:" + directory.name + ":" + fingerprint(scope),
                  "metadata": {"label_meaning": "whole_run_observed_seconds", "not_per_task_or_branch_time": True}}))
-    results = _feedback_batch(service, requests)
+    results = _feedback_batch(service, requests, defer_training=True)
     recorded = sum(result.get("status") == "recorded" for result in results)
-    return {"recorded": recorded, "observations": len(results), "reason": "validated_local_outcomes_only"}
+    return {"recorded": recorded, "observations": len(results), "reason": "validated_local_outcomes_only",
+            "attributed_decisions": sum(item.get("status") == "recorded" for item in attributions),
+            "attribution": "verified_candidate_use_or_explicit_verified_exclusion_only",
+            "causal_improvement_claim": False}

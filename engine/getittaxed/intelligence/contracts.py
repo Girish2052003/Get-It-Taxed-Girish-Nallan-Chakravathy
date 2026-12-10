@@ -1,7 +1,7 @@
 """Versioned, JSON-only contracts for the complementary learning system."""
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from typing import Any
 
 
@@ -20,6 +20,7 @@ class AlgorithmSpec:
     target_kind: str = "classification"
     implementation_version: int = 1
     purpose: str = "prediction"
+    parameter_space: dict[str, tuple] = field(default_factory=dict)
 
     def public(self) -> dict[str, Any]:
         value = asdict(self)

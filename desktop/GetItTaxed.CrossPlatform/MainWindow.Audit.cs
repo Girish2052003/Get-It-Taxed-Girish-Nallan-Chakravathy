@@ -124,6 +124,7 @@ public sealed partial class MainWindow
     }
     private void ApplyEvent(EngineEvent signal)
     {
+        ObserveBehaviorAuditOutcome(signal);
         if (signal.RunId is not null && signal.RunId == activeRun.Text("run_id"))
         {
             string message = signal.Data.Text("message", signal.Data.Text("reason"));
@@ -163,11 +164,11 @@ public sealed partial class MainWindow
         historyList.SelectionChanged += async (_, _) =>
         {
             if (!refreshingHistory && ready && historyList.SelectedItem is HistoryItem row)
-                await RunUiAsync(() => LoadHistoryAsync(row.Id));
+                await RunUiAsync(async () => { await LoadHistoryAsync(row.Id); QueueBehavior("action", "history", "history_review"); });
         };
         var details = Section(page, "Selected audit"); details.Children.Add(historySummary); details.Children.Add(reportList);
         var buttons = Row(details);
-        Action(buttons, "Open selected report", () => { OpenLocal(SelectedReport()); return Task.CompletedTask; }, () => ready && reportList.SelectedItem is ReportItem);
+        Action(buttons, "Open selected report", () => { OpenLocal(SelectedReport()); QueueBehavior("action", "reports", "report_open"); return Task.CompletedTask; }, () => ready && reportList.SelectedItem is ReportItem);
         Action(buttons, "Open audit folder", () => { OpenLocal(selectedRun.Text("output_dir")); return Task.CompletedTask; }, () => ready && Directory.Exists(selectedRun.Text("output_dir")));
         Action(buttons, "Resume or recheck selected audit", () => ChangeRunAsync("audit.resume", selectedRun.Text("run_id")), () => Idle && CanResume(selectedRun.Text("status")));
         Action(buttons, "Choose models for selected audit", () => SelectRetainedModelsAsync(selectedRun.Text("run_id")),
@@ -185,6 +186,7 @@ public sealed partial class MainWindow
         Action(compare, "Compare every cell", CompareBaselineAsync, () => Idle && reportList.SelectedItem is ReportItem);
         Action(compare, "Open comparison receipt", () => { OpenLocal(baselineReceipt!); return Task.CompletedTask; }, () => baselineReceipt is not null && File.Exists(baselineReceipt));
         baseline.Children.Add(baselineResult); refreshers["History"] = RefreshHistoryAsync;
+        BuildCorrectionPanel(page);
     }
     private async Task SelectRetainedModelsAsync(string id)
     {
@@ -230,6 +232,7 @@ public sealed partial class MainWindow
         historyDetails.Text = record.ToJsonString(JsonFields.Indented);
         reportList.ItemsSource = record["reports"].Entries().Select(report => new ReportItem(report.TextValue(report.Text("path")))).Where(r => r.Path.Length > 0).ToArray();
         reportList.SelectedIndex = reportList.ItemCount > 0 ? 0 : -1; RefreshActions();
+        await RefreshCorrectionsAsync();
     }
     private async Task CompareBaselineAsync()
     {

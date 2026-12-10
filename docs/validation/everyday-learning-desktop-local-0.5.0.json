@@ -1,0 +1,36 @@
+{
+  "headless_controls": true,
+  "native_window_acceptance": false,
+  "real_engine": true,
+  "model_inference_tested": false,
+  "credentials_persistence_tested": false,
+  "hello": {
+    "name": "Get It Taxed",
+    "version": "0.5.0",
+    "protocol": 1
+  },
+  "adaptive_workspace_bindings": {
+    "real_private_engine": true,
+    "synthetic_only": true,
+    "native_window_acceptance": false,
+    "opt_out_collects_no_activity": true,
+    "ordinary_pages_record_navigation": true,
+    "request_payload_and_error_text_excluded": true,
+    "cold_start_suggestions_are_honest_and_advisory": true,
+    "ordinary_page_suggestion_opens_existing_action": true,
+    "stale_page_suggestions_discarded": true,
+    "idle_heartbeat_stores_no_keys_or_input": true,
+    "background_queue_visible_and_cancellation_durable": true,
+    "inline_correction_pending_confirmation_and_followup_guards": true,
+    "published_pack_discovery_requires_consent": true,
+    "registry_guidance_and_no_silent_library_install": true,
+    "local_catalogue_metadata_runtime_and_version_validation": true,
+    "activity_forget_works_in_general_workspace": true,
+    "passed": true
+  },
+  "memory_retrieval": {},
+  "audit_status": "verified",
+  "audit_branches": 2,
+  "audit_repairs": 0,
+  "passed": true
+}

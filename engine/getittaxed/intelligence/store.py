@@ -8,6 +8,7 @@ import math
 import os
 import re
 import sqlite3
+import time
 import unicodedata
 import uuid
 from contextlib import contextmanager, nullcontext
@@ -18,7 +19,7 @@ FEATURE_VERSION = 1
 DEFAULTS = {
     "version": 1, "enabled": True, "auto_learn": True, "auto_promote": True,
     "organization_id": "local", "user_id": "local", "selection_mode": "adaptive",
-    "max_runtime_ms": 1200, "training_timeout_ms": 5000,
+    "max_runtime_ms": 1200, "training_timeout_ms": 5000, "worker_startup_timeout_ms": 15000,
     "max_items": 128, "max_training_samples": 512, "min_training_samples": 12,
     "replay_groups": 16,
     "holdout_fraction": .25, "min_improvement": .005, "max_models": 12,
@@ -27,6 +28,15 @@ DEFAULTS = {
     "drift_window": 20, "drift_tolerance": .15,
     "resource_adaptation": True, "max_memory_mb": 1024, "memory_reserve_mb": 256,
     "algorithm_parameters": {}, "disabled_algorithms": [], "local_assets": {},
+    "behavior_enabled": False, "behavior_personalization": True,
+    "background_learning": True, "background_idle_seconds": 30,
+    "background_poll_seconds": 5, "background_max_cpu_percent": 85,
+    "background_min_battery_percent": 20, "background_min_memory_mb": 128,
+    "background_retry_seconds": 60, "background_max_attempts": 3,
+    "sample_rows_per_table": 32, "max_text_chars": 2048,
+    "max_numeric_groups": 8, "source_scan_rows": 4096,
+    "source_index_max_items": 100000, "source_index_timeout_ms": 1000,
+    "strategy_learning": True, "strategy_max_candidates": 24,
 }
 
 
@@ -58,11 +68,14 @@ def normalized(value):
 def validate_config(updates, current=None):
     if not isinstance(updates, dict) or set(updates) - set(DEFAULTS):
         raise ValueError("Unknown learning setting. Load the current settings before editing.")
-    result = copy.deepcopy(current or DEFAULTS)
+    # New optional settings have safe defaults in retained installations too.
+    result = copy.deepcopy(DEFAULTS)
+    result.update(copy.deepcopy(current or {}))
     result.update(clean(updates, limit=1024 * 1024))
     if result["version"] != 1:
         raise ValueError("Unsupported learning settings version.")
-    for key in ("enabled", "auto_learn", "auto_promote", "resource_adaptation"):
+    for key in ("enabled", "auto_learn", "auto_promote", "resource_adaptation",
+                "behavior_enabled", "behavior_personalization", "background_learning", "strategy_learning"):
         if type(result[key]) is not bool:
             raise ValueError(key + " must be true or false.")
     for key in ("organization_id", "user_id"):
@@ -70,13 +83,20 @@ def validate_config(updates, current=None):
             raise ValueError(key + " must not be empty.")
     if result["selection_mode"] not in {"adaptive", "single", "ensemble", "sequence"}:
         raise ValueError("Choose adaptive, single, ensemble or sequence selection.")
-    bounds = {"max_runtime_ms": (20, 60000), "training_timeout_ms": (100, 300000),
+    bounds = {"max_runtime_ms": (20, 60000), "training_timeout_ms": (100, 300000), "worker_startup_timeout_ms": (100, 60000),
               "max_items": (2, 4096), "max_training_samples": (8, 100000),
               "min_training_samples": (4, 100000), "max_models": (2, 1000),
               "replay_groups": (3, 1000),
               "max_events": (100, 1000000), "max_state_bytes": (65536, 128 * 1024 * 1024),
               "max_algorithms": (1, 16), "drift_window": (4, 10000)}
     bounds.update({"max_memory_mb": (16, 65536), "memory_reserve_mb": (0, 65536)})
+    bounds.update({"background_idle_seconds": (1, 86400), "background_poll_seconds": (1, 60),
+                   "background_max_cpu_percent": (1, 100), "background_min_battery_percent": (0, 100),
+                   "background_min_memory_mb": (16, 65536), "background_retry_seconds": (1, 86400),
+                   "background_max_attempts": (1, 100), "sample_rows_per_table": (1, 4096),
+                   "max_text_chars": (64, 8192), "max_numeric_groups": (1, 128),
+                   "source_scan_rows": (16, 1000000), "source_index_max_items": (128, 1000000),
+                   "source_index_timeout_ms": (20, 60000), "strategy_max_candidates": (1, 128)})
     for key, (low, high) in bounds.items():
         if type(result[key]) is not int or not low <= result[key] <= high:
             raise ValueError(f"{key} must be a whole number between {low} and {high}.")
@@ -161,12 +181,22 @@ class LearningStore:
                     last_seq INTEGER NOT NULL, PRIMARY KEY(scope, capability));
                 CREATE TABLE IF NOT EXISTS feedback_receipts(id TEXT PRIMARY KEY, scope TEXT NOT NULL,
                     payload_sha256 TEXT NOT NULL, source TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS learning_jobs(id TEXT PRIMARY KEY, scope TEXT NOT NULL,
+                    capability TEXT NOT NULL, state TEXT NOT NULL, target_seq INTEGER NOT NULL,
+                    attempts INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL,
+                    next_attempt REAL NOT NULL DEFAULT 0, payload TEXT NOT NULL);
+                CREATE INDEX IF NOT EXISTS learning_jobs_ready ON learning_jobs(state,next_attempt);
+                CREATE UNIQUE INDEX IF NOT EXISTS learning_jobs_active ON learning_jobs(scope,capability)
+                    WHERE state IN ('queued','running','deferred');
+                CREATE TABLE IF NOT EXISTS behavior_receipts(id TEXT PRIMARY KEY, scope TEXT NOT NULL,
+                    payload_sha256 TEXT NOT NULL, created_at TEXT NOT NULL);
             """)
             db.execute("INSERT OR IGNORE INTO meta VALUES('installation',?)", (uuid.uuid4().hex,))
             db.execute("INSERT OR IGNORE INTO meta VALUES('config',?)", (canonical(DEFAULTS),))
             db.execute("INSERT OR IGNORE INTO meta VALUES('schema','1')")
             if db.execute("SELECT value FROM meta WHERE key='schema'").fetchone()[0] != "1":
                 raise ValueError("Unsupported learning database version.")
+        self.quarantine_incompatible_models()
         try:
             self.root.chmod(0o700)
             self.path.chmod(0o600)
@@ -176,10 +206,10 @@ class LearningStore:
     @contextmanager
     def db(self):
         connection = sqlite3.connect(self.path, timeout=5)
-        connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA busy_timeout=5000")
-        connection.execute("PRAGMA journal_mode=WAL")
         try:
+            connection.row_factory = sqlite3.Row
+            connection.execute("PRAGMA busy_timeout=5000")
+            connection.execute("PRAGMA journal_mode=WAL")
             with connection:
                 yield connection
         finally:
@@ -261,14 +291,22 @@ class LearningStore:
 
     def add_feedback(self, scope, capability, features, label, *, group, source, evidence_ids,
                      identity=None, metadata=None, valid=True, _db=None):
-        if source not in {"verified_outcome", "approved_preference", "observed_operation", "imported_pending"}:
+        if source not in {"verified_outcome", "approved_preference", "implicit_preference", "observed_operation", "imported_pending"}:
             raise ValueError("Unsupported learning feedback authority.")
+        if source == "implicit_preference" and capability != "personalization":
+            raise ValueError("Ordinary app behavior can teach preferences only, never financial correctness.")
         if not group or not isinstance(group, str):
             raise ValueError("Training feedback needs its original audit or feedback group.")
         if not isinstance(features, dict) or not features:
             raise ValueError("Training feedback needs named features.")
+        if metadata and metadata.get("feature_version", FEATURE_VERSION) != FEATURE_VERSION:
+            raise ValueError("Feedback must use the current feature contract.")
+        feature_metadata = dict(metadata or {})
+        if FEATURE_VERSION != 1 or "feature_version" in feature_metadata:
+            feature_metadata["feature_version"] = FEATURE_VERSION
         value = clean({"x": features, "y": label, "group": group,
-                       "evidence_ids": sorted(set(map(str, evidence_ids))), "metadata": metadata or {}}, limit=128 * 1024)
+                       "evidence_ids": sorted(set(map(str, evidence_ids))),
+                       "metadata": feature_metadata}, limit=128 * 1024)
         if source in {"verified_outcome", "approved_preference"} and not value["evidence_ids"]:
             raise ValueError("Learning labels need traceable verified or approved evidence.")
         identity = identity or digest([scope, capability, source, value])
@@ -319,35 +357,152 @@ class LearningStore:
         # Preserve recent independent audit groups. A large latest workbook
         # must not push every earlier audit out of the evaluation population.
         groups = [row[0] for row in db.execute(
-            "SELECT group_id FROM feedback WHERE scope=? AND capability=? AND valid=1 GROUP BY group_id ORDER BY max(seq) DESC LIMIT ?",
-            (scope, capability, min(replay_groups, max(3, limit // 2))))]
+            "SELECT group_id FROM feedback WHERE scope=? AND capability=? AND valid=1 "
+            "AND coalesce(json_extract(payload,'$.metadata.feature_version'),1)=? GROUP BY group_id ORDER BY max(seq) DESC LIMIT ?",
+            (scope, capability, FEATURE_VERSION, min(replay_groups, max(3, limit // 2))))]
         if not groups:
             return []
         quota, remainder = divmod(limit, len(groups))
         rows = []
         for index, group in enumerate(groups):
-            rows.extend(db.execute("SELECT * FROM feedback WHERE scope=? AND capability=? AND group_id=? AND valid=1 ORDER BY seq DESC LIMIT ?",
-                                   (scope, capability, group, quota + int(index < remainder))).fetchall())
+            rows.extend(db.execute("SELECT * FROM feedback WHERE scope=? AND capability=? AND group_id=? AND valid=1 "
+                                   "AND coalesce(json_extract(payload,'$.metadata.feature_version'),1)=? ORDER BY seq DESC LIMIT ?",
+                                   (scope, capability, group, FEATURE_VERSION, quota + int(index < remainder))).fetchall())
         return sorted(rows, key=lambda row: row["seq"])
 
     def capabilities_with_feedback(self, scope):
         with self.db() as db:
-            return [r[0] for r in db.execute("SELECT DISTINCT capability FROM feedback WHERE scope=? AND valid=1", (scope,))]
+            return [r[0] for r in db.execute("SELECT DISTINCT capability FROM feedback WHERE scope=? AND valid=1 "
+                    "AND coalesce(json_extract(payload,'$.metadata.feature_version'),1)=?", (scope, FEATURE_VERSION))]
 
     def claim_training(self, scope, capability, *, minimum, step):
-        """Use durable insertion progress, not a bounded-window modulo."""
+        """Check eligibility without claiming that the training already completed."""
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
-            count, latest = db.execute("SELECT count(*),coalesce(max(seq),0) FROM feedback WHERE scope=? AND capability=? AND valid=1",
-                                       (scope, capability)).fetchone()
+            count, latest = db.execute("SELECT count(*),coalesce(max(seq),0) FROM feedback WHERE scope=? AND capability=? AND valid=1 "
+                                      "AND coalesce(json_extract(payload,'$.metadata.feature_version'),1)=?",
+                                       (scope, capability, FEATURE_VERSION)).fetchone()
             row = db.execute("SELECT last_seq FROM training_progress WHERE scope=? AND capability=?", (scope, capability)).fetchone()
             previous = row[0] if row else 0
-            inserted = db.execute("SELECT count(*) FROM feedback WHERE scope=? AND capability=? AND valid=1 AND seq>?",
-                                 (scope, capability, previous)).fetchone()[0]
+            inserted = db.execute("SELECT count(*) FROM feedback WHERE scope=? AND capability=? AND valid=1 AND seq>? "
+                                 "AND coalesce(json_extract(payload,'$.metadata.feature_version'),1)=?",
+                                 (scope, capability, previous, FEATURE_VERSION)).fetchone()[0]
             if count < minimum or inserted < step:
                 return False
-            db.execute("INSERT OR REPLACE INTO training_progress VALUES(?,?,?)", (scope, capability, latest))
-        return True
+        return latest
+
+    def acknowledge_training(self, scope, capability, latest):
+        with self.db() as db:
+            db.execute("INSERT INTO training_progress VALUES(?,?,?) ON CONFLICT(scope,capability) "
+                       "DO UPDATE SET last_seq=max(last_seq,excluded.last_seq)", (scope, capability, latest))
+
+    def enqueue_training(self, company, capability, *, config=None):
+        config = validate_config(config or self.config())
+        scope_value = self.scope(company, config)
+        scope = scope_value["key"]
+        latest = self.claim_training(scope, capability, minimum=config["min_training_samples"],
+                                     step=max(4, config["min_training_samples"] // 2))
+        if not latest:
+            return {"status": "waiting_for_examples", "queued": False}
+        payload = {"company": company, "scope_identity": scope_value, "config": config,
+                   "feature_version": FEATURE_VERSION, "reason": "new_reliable_feedback"}
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            current = db.execute("SELECT id,state,target_seq FROM learning_jobs WHERE scope=? AND capability=? "
+                                 "AND state IN ('queued','running','deferred')", (scope, capability)).fetchone()
+            if current:
+                db.execute("UPDATE learning_jobs SET target_seq=max(target_seq,?),updated_at=?, "
+                           "next_attempt=CASE WHEN target_seq<? AND state='deferred' THEN 0 ELSE next_attempt END WHERE id=?",
+                           (latest, now(), latest, current["id"]))
+                return {"status": current["state"], "job_id": current["id"], "queued": True}
+            old = db.execute("SELECT id,state,target_seq FROM learning_jobs WHERE scope=? AND capability=? "
+                             "AND state IN ('failed','cancelled') ORDER BY updated_at DESC LIMIT 1",
+                             (scope, capability)).fetchone()
+            if old and old["target_seq"] >= latest:
+                return {"status": old["state"], "job_id": old["id"], "queued": False}
+            identity = digest([scope, capability, latest, uuid.uuid4().hex])
+            db.execute("INSERT INTO learning_jobs VALUES(?,?,?,?,?,0,?,0,?)",
+                       (identity, scope, capability, "queued", latest, now(), canonical(payload)))
+        return {"status": "queued", "job_id": identity, "queued": True}
+
+    def training_jobs(self, scope, limit=30):
+        with self.db() as db:
+            rows = db.execute("SELECT * FROM learning_jobs WHERE scope=? ORDER BY updated_at DESC LIMIT ?",
+                              (scope, max(1, min(1000, int(limit))))).fetchall()
+        return [self._job(row) for row in rows]
+
+    @staticmethod
+    def _job(row):
+        return {"id": row["id"], "scope": row["scope"], "capability": row["capability"],
+                "state": row["state"], "target_seq": row["target_seq"], "attempts": row["attempts"],
+                "updated_at": row["updated_at"], "next_attempt": row["next_attempt"], **json.loads(row["payload"])}
+
+    def recover_training_jobs(self):
+        """A dead host cannot leave a durable job falsely marked as completed."""
+        maximum = self.config()["background_max_attempts"]
+        with self.db() as db:
+            cursor = db.execute("UPDATE learning_jobs SET state=CASE WHEN attempts>=? THEN 'failed' ELSE 'queued' END,updated_at=?,next_attempt=0 "
+                                "WHERE state='running'", (maximum, now()))
+        return cursor.rowcount
+
+    def claim_training_job(self, scopes):
+        if not scopes:
+            return None
+        placeholders = ",".join("?" for _ in scopes)
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM learning_jobs WHERE scope IN (" + placeholders + ") "
+                             "AND state IN ('queued','deferred') AND next_attempt<=? ORDER BY updated_at LIMIT 1",
+                             (*scopes, time.time())).fetchone()
+            if row is None:
+                return None
+            payload = json.loads(row["payload"])
+            payload["claimed_seq"] = row["target_seq"]
+            db.execute("UPDATE learning_jobs SET state='running',attempts=attempts+1,updated_at=?,payload=? WHERE id=?",
+                       (now(), canonical(payload), row["id"]))
+            return self._job(db.execute("SELECT * FROM learning_jobs WHERE id=?", (row["id"],)).fetchone())
+
+    def finish_training_job(self, job, state, result, *, retry_after=0):
+        if state not in {"completed", "deferred", "cancelled", "failed"}:
+            raise ValueError("Unsupported background training outcome.")
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM learning_jobs WHERE id=? AND scope=?", (job["id"], job["scope"])).fetchone()
+            if not row:
+                return {"state": "forgotten"}
+            if row["state"] != "running":
+                return {"state": row["state"]}
+            payload = json.loads(row["payload"])
+            payload["result"] = clean(result, limit=512 * 1024)
+            target = int(job.get("claimed_seq", job["target_seq"]))
+            if state == "completed":
+                db.execute("INSERT INTO training_progress VALUES(?,?,?) ON CONFLICT(scope,capability) "
+                           "DO UPDATE SET last_seq=max(last_seq,excluded.last_seq)",
+                           (job["scope"], job["capability"], target))
+                if row["target_seq"] > target:
+                    state, retry_after = "queued", 0
+            db.execute("UPDATE learning_jobs SET state=?,updated_at=?,next_attempt=?,payload=? WHERE id=?",
+                       (state, now(), time.time() + retry_after, canonical(payload), job["id"]))
+            # Keep durable pending work and a bounded recent job history.
+            db.execute("DELETE FROM learning_jobs WHERE scope=? AND state IN ('completed','cancelled','failed') "
+                       "AND id NOT IN (SELECT id FROM learning_jobs WHERE scope=? ORDER BY updated_at DESC LIMIT ?)",
+                       (job["scope"], job["scope"], self.config()["max_events"]))
+        return {"state": state, "job_id": job["id"]}
+
+    def cancel_training_job(self, scope, identity):
+        with self.db() as db:
+            row = db.execute("SELECT state FROM learning_jobs WHERE scope=? AND id=?", (scope, identity)).fetchone()
+            if not row:
+                raise ValueError("That background job does not belong to this workspace.")
+            if row[0] in {"queued", "running", "deferred"}:
+                db.execute("UPDATE learning_jobs SET state='cancelled',updated_at=? WHERE scope=? AND id=?",
+                           (now(), scope, identity))
+        return {"state": "cancelled" if row[0] in {"queued", "running", "deferred"} else row[0], "job_id": identity}
+
+    def training_job_running(self, identity):
+        with self.db() as db:
+            row = db.execute("SELECT state FROM learning_jobs WHERE id=?", (identity,)).fetchone()
+        return bool(row and row[0] == "running")
 
     def _model_from_row(self, row, *, include_state=True):
         model = {"id": row["id"], "scope": row["scope"], "capability": row["capability"],
@@ -358,7 +513,9 @@ class LearningStore:
         if digest([model["scope"], model["capability"], model["algorithm_id"], json.loads(row["payload"])]) != model["id"]:
             raise ValueError("A retained model's parameters or evaluation receipt changed.")
         if model.get("feature_version") != FEATURE_VERSION:
-            raise ValueError("This model uses a different feature contract.")
+            model["status"] = "incompatible"
+            model["compatibility"] = {"status": "incompatible_feature_contract", "current": FEATURE_VERSION,
+                                      "retained": model.get("feature_version"), "retraining_required": True}
         if not include_state:
             model.pop("state", None)
         return model
@@ -369,6 +526,25 @@ class LearningStore:
         if not row:
             raise ValueError("That model does not belong to the selected learning scope.")
         return self._model_from_row(row, include_state=include_state)
+
+    def quarantine_incompatible_models(self):
+        """Preserve old receipts as history; never reinterpret an old feature model."""
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            changed = db.execute("UPDATE models SET status='incompatible' "
+                                 "WHERE coalesce(json_extract(payload,'$.feature_version'),0)!=? AND status!='incompatible'",
+                                 (FEATURE_VERSION,)).rowcount
+            db.execute("DELETE FROM champions WHERE model_id IN (SELECT id FROM models WHERE status='incompatible')")
+        return {"quarantined_models": changed, "feature_version": FEATURE_VERSION}
+
+    def compatibility(self, scope):
+        with self.db() as db:
+            feedback = db.execute("SELECT count(*) FROM feedback WHERE scope=? AND valid=1 "
+                                  "AND coalesce(json_extract(payload,'$.metadata.feature_version'),1)!=?",
+                                  (scope, FEATURE_VERSION)).fetchone()[0]
+            models = db.execute("SELECT count(*) FROM models WHERE scope=? AND status='incompatible'", (scope,)).fetchone()[0]
+        return {"feature_version": FEATURE_VERSION, "incompatible_feedback": feedback, "incompatible_models": models,
+                "policy": "Compatible feedback is retained; incompatible model history is quarantined and requires fresh compatible examples."}
 
     def models(self, scope, capability=None, *, include_state=False):
         args = [scope]
@@ -475,6 +651,7 @@ class LearningStore:
     def invalidate(self, scope, evidence_ids):
         evidence_ids = set(map(str, evidence_ids))
         invalidated_feedback, invalidated_models = [], []
+        invalidated_strategies, affected_performance = set(), set()
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
             for row in db.execute("SELECT id,payload FROM feedback WHERE scope=? AND valid=1", (scope,)).fetchall():
@@ -486,13 +663,62 @@ class LearningStore:
                     db.execute("UPDATE models SET status='invalidated' WHERE id=? AND scope=?", (row["id"], scope))
                     db.execute("DELETE FROM champions WHERE scope=? AND model_id=?", (scope, row["id"]))
                     invalidated_models.append(row["id"])
-        return {"feedback": len(invalidated_feedback), "models": invalidated_models}
+            tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if "strategy_evidence" in tables:
+                # This compact lineage survives the bounded observation log.
+                # Adapter reward windows can still contain an older receipt.
+                for evidence_id in evidence_ids:
+                    for row in db.execute("SELECT receipt_id,capability,algorithm_id FROM strategy_evidence "
+                                          "WHERE scope=? AND evidence_id=?", (scope, evidence_id)):
+                        invalidated_strategies.add(row["receipt_id"])
+                        affected_performance.add((row["capability"], row["algorithm_id"]))
+            if "strategy_observations" in tables:
+                # Also cover retained pre-lineage observations during migration.
+                for row in db.execute("SELECT id,capability,payload FROM strategy_observations WHERE scope=?", (scope,)).fetchall():
+                    observation = json.loads(row["payload"])
+                    if not evidence_ids.intersection(observation.get("evidence_ids", [])):
+                        continue
+                    invalidated_strategies.add(row["id"])
+                    adapters = set(observation.get("algorithm_rewards", {}))
+                    decision = db.execute("SELECT payload FROM events WHERE scope=? AND id=?",
+                                          (scope, observation.get("decision_id", ""))).fetchone()
+                    if decision:
+                        adapters.update(json.loads(decision[0]).get("algorithm_ids", []))
+                    for algorithm_id in adapters or {""}:
+                        affected_performance.add((row["capability"], algorithm_id))
+                db.executemany("DELETE FROM strategy_observations WHERE scope=? AND id=?",
+                               [(scope, identity) for identity in invalidated_strategies])
+            if "strategy_evidence" in tables:
+                db.executemany("DELETE FROM strategy_evidence WHERE scope=? AND receipt_id=?",
+                               [(scope, identity) for identity in invalidated_strategies])
+            cleared = set()
+            for capability, algorithm_id in affected_performance:
+                # Existing blended aggregates cannot subtract one old reward
+                # reliably. Clear only the affected preference statistics while
+                # preserving measured executions, failures and elapsed time.
+                rows = db.execute("SELECT algorithm_id,payload FROM performance WHERE scope=? AND capability=?" +
+                                  (" AND algorithm_id=?" if algorithm_id else ""),
+                                  (scope, capability, algorithm_id) if algorithm_id else (scope, capability)).fetchall()
+                for row in rows:
+                    value = json.loads(row["payload"])
+                    value.update(rewards=[], observations=[])
+                    db.execute("UPDATE performance SET payload=? WHERE scope=? AND capability=? AND algorithm_id=?",
+                               (canonical(value), scope, capability, row["algorithm_id"]))
+                    cleared.add((capability, row["algorithm_id"]))
+            # strategy_receipts stay immutable: revoked experience must not be
+            # accepted again merely because its observation was removed.
+        return {"feedback": len(invalidated_feedback), "models": invalidated_models,
+                "strategy_observations": len(invalidated_strategies), "performance_rewards_cleared": len(cleared)}
 
     def forget(self, scope):
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
-            for table in ("feedback", "feedback_receipts", "models", "champions", "promotions", "performance", "events", "pins", "training_progress"):
+            for table in ("feedback", "feedback_receipts", "models", "champions", "promotions", "performance", "events", "pins", "training_progress", "learning_jobs", "behavior_receipts"):
                 db.execute("DELETE FROM " + table + " WHERE scope=?", (scope,))
+            existing = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            for table in ("source_collections", "source_members", "source_items", "source_terms", "source_progress", "strategy_observations", "strategy_receipts", "strategy_evidence"):
+                if table in existing:
+                    db.execute("DELETE FROM " + table + " WHERE scope=?", (scope,))
         return {"status": "forgotten", "summary": "The selected scope's learned features, models and decisions were removed. Audit evidence is retained."}
 
     def prune(self, scope, capability):
@@ -520,6 +746,32 @@ class LearningStore:
             for row in db.execute("SELECT id FROM feedback WHERE scope=? AND capability=?", (scope, capability)).fetchall():
                 if row[0] not in fresh and row[0] not in retained_feedback:
                     db.execute("DELETE FROM feedback WHERE scope=? AND id=?", (scope, row[0]))
+
+    def compact(self, scope):
+        """Apply retention, checkpoint the journal and reclaim unused DB pages.
+
+        Small hashed receipt IDs are retained so forgotten replay-window rows
+        cannot be submitted again as new experience. Active/pinned lineage is
+        retained independently of the moving replay window.
+        """
+        before = self.path.stat().st_size
+        for capability in self.capabilities_with_feedback(scope):
+            self.prune(scope, capability)
+        maximum = self.config()["max_events"]
+        with self.db() as db:
+            db.execute("DELETE FROM events WHERE scope=? AND seq NOT IN (SELECT seq FROM events WHERE scope=? ORDER BY seq DESC LIMIT ?)",
+                       (scope, scope, maximum))
+            db.execute("DELETE FROM learning_jobs WHERE scope=? AND state IN ('completed','cancelled','failed') "
+                       "AND id NOT IN (SELECT id FROM learning_jobs WHERE scope=? ORDER BY updated_at DESC LIMIT ?)",
+                       (scope, scope, maximum))
+        with self.db() as db:
+            checkpoint = tuple(db.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchone())
+            # VACUUM is intentionally outside a write transaction and only
+            # exposed through the coordinator's maintenance exclusion.
+            db.execute("VACUUM")
+        return {"status": "compacted", "before_bytes": before, "after_bytes": self.path.stat().st_size,
+                "checkpoint_busy": bool(checkpoint[0]), "anti_replay_receipts_retained": True,
+                "summary": "Reclaimed unused learning storage while retaining active model evidence and replay protection."}
 
     def performance(self, scope, capability):
         with self.db() as db:

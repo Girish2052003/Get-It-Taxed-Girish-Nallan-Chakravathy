@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "version_source": "docs/validation/aicl-optional-adapters-0.5.0.json",
+  "modules": {
+    "lightgbm": {"requirement": "lightgbm==4.7.0", "default": true},
+    "river": {"requirement": "river==0.27.0", "default": true},
+    "sklearn": {"requirement": "scikit-learn==1.8.0", "default": true},
+    "numpy": {"requirement": "numpy==2.3.5", "default": true},
+    "sklearn_crfsuite": {"requirement": "sklearn-crfsuite==0.5.0", "default": true},
+    "hdbscan": {"requirement": "hdbscan==0.8.44", "default": true},
+    "hnswlib": {"requirement": "hnswlib==0.8.0", "default": false},
+    "xgboost": {"requirement": "xgboost-cpu==3.4.1", "default": false},
+    "catboost": {"requirement": "catboost==1.2.10", "default": false}
+  },
+  "constraints": ["numpy==2.3.5", "scipy==1.17.0", "python-crfsuite==0.9.12"],
+  "policy": "Build only binary PyPI wheels in a disposable target. Default to bounded CPU libraries. Neural adapters require separately authorized model assets; no pretrained model is downloaded by this builder. Additional CPU groups can be selected explicitly."
+}

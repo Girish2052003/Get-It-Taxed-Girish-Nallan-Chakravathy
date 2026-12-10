@@ -45,7 +45,7 @@ def dependencies(names, config=None):
     return missing
 
 
-def local_asset(config):
+def local_asset(config, *, check_cancel=None):
     asset = params(config).get("local_asset")
     path = asset.get("path") if isinstance(asset, dict) else asset
     if not isinstance(path, str) or not path or not Path(path).is_absolute():
@@ -53,7 +53,12 @@ def local_asset(config):
     root = Path(path)
     if not root.is_dir() or root.is_symlink():
         raise ValueError("The local model directory is missing or linked")
-    files = [p for p in root.rglob("*") if p.is_file()]
+    files = []
+    for candidate in root.rglob("*"):
+        if check_cancel:
+            check_cancel()
+        if candidate.is_file():
+            files.append(candidate)
     if len(files) > bound(config, "max_asset_files", 10000):
         raise ValueError("The local model asset exceeds its file budget")
     if any(p.is_symlink() for p in root.rglob("*")):
@@ -79,6 +84,8 @@ def local_asset(config):
             digest = hashlib.sha256()
             with path.open("rb") as handle:
                 for block in iter(lambda: handle.read(1024 * 1024), b""):
+                    if check_cancel:
+                        check_cancel()
                     digest.update(block)
             actual_hashes[name] = digest.hexdigest()
             if pin and digest.hexdigest() != pin[name]:
@@ -123,7 +130,9 @@ class OptionalAlgorithm(Algorithm):
 class Boosting(OptionalAlgorithm):
     def __init__(self, mode):
         self.mode = mode
-        self.requires = ("lightgbm",) if mode in {"lightgbm", "lambdamart"} else (mode,)
+        # These adapters call the libraries' sklearn interfaces, whose wheels
+        # do not necessarily declare scikit-learn as a core dependency.
+        self.requires = ("lightgbm", "sklearn") if mode in {"lightgbm", "lambdamart"} else ("xgboost", "sklearn") if mode == "xgboost" else (mode,)
         self.spec = AlgorithmSpec(mode, "retrieval" if mode == "lambdamart" else "document",
                                   ("retrieval_ranking",) + RANK if mode == "lambdamart" else CLASSIFY,
                                   supervised=True, min_samples=4, backend="optional", complexity=5,

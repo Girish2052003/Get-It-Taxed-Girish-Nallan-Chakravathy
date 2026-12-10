@@ -2,6 +2,39 @@
 
 ## Current continual-learning release
 
+The [nine-workstream extension](specs/everyday-learning-0.5.0.md) adds ordinary-page
+learning, durable idle training, source rotation, attributed strategy feedback,
+checked report review and optional library provisioning. Its changed paths have
+focused executable tests in `test_behavior_background`,
+`test_continual_source_strategy`, `test_report_review` and `test_ml_provisioning`.
+Both desktop implementations include the actual EngineClient adaptive probe.
+The final CI engine job runs `benchmark_lifelong_learning.py` and binds its
+`lifelong-learning.json` to the source commit. The native installed probes include
+the same ordinary-page controls; headless results alone are not native proof.
+
+The earlier candidate's Windows tests exposed SQLite handles left open during
+cleanup; native desktop checks also exposed a worker-readiness failure. The
+extension closes handles on success/failure, supplies bounded configurable
+readiness and distinct child-exit/channel/timeout diagnostics, and keeps both
+gates required. The exact final workflow result establishes whether those
+Windows paths passed. An earlier Linux pass cannot establish a Windows result.
+
+**Earlier 0.5.0 receipts below describe their recorded source snapshots.** They
+remain evidence for that development history, not a claim that the later changed
+source has already passed every gate. The source-bound release receipts and
+current workflow run are authoritative for the delivered files.
+
+| Extension evidence | Measured local result |
+|---|---|
+| [Focused integration](validation/everyday-learning-focused-local-0.5.0.json) | 125 affected tests passed in 38.809 seconds; four later decision-retry/selection/privacy checks also passed. Overlapping test executions are recorded separately. |
+| [Everyday desktop controls](validation/everyday-learning-desktop-local-0.5.0.json) | Actual private-engine form checks passed, including opt-in, ordinary-page events, stale responses, correction guards, queue cancellation and compatible catalogue import. Both WPF and Avalonia builds passed. |
+| [Chronological comparison](validation/everyday-learning-longitudinal-local-0.5.0.json) | Later synthetic recommendation usefulness: enabled 1.0, disabled 0.0; eight of eight saved financial trials matched independent expected values. Measured timing did not establish a speed gain. |
+
+The local comparison records its development-source hashes and scope. Final CI
+repeats this required benchmark on the exact committed release source. This
+allows a measured preference gain without relabelling a local run as native
+deployment or claiming real-auditor time/cost savings.
+
 Version 0.5.0 extends the published 0.4.1 source with actual statistical learning
 inside the audit workflow. The [learning guide](LEARNING.md) explains the controls
 and boundaries; the [AICL contract](specs/aicl-0.5.0.md) maps the requested

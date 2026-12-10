@@ -37,7 +37,8 @@ class AlgorithmRegistry:
 
     def parameters(self, identity, config, *, dependency_paths=None):
         params = copy.deepcopy(config)
-        params.update(config.get("algorithm_parameters", {}).get(identity, {}))
+        params.update({key: value for key, value in config.get("algorithm_parameters", {}).get(identity, {}).items()
+                       if key != "parameter_candidates"})
         params["local_asset"] = copy.deepcopy(config.get("local_assets", {}).get(identity))
         params["_dependency_paths"] = list(self.dependency_paths() if dependency_paths is None else dependency_paths)
         return params

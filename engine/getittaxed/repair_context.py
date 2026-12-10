@@ -134,7 +134,7 @@ READ_PROPS = {
 }
 
 
-def paged_request(gateway, role, system, prompt, schema, documents, cursor, save, name):
+def paged_request(gateway, role, system, prompt, schema, documents, cursor, save, name, *, intelligence=None):
     contract = {
         "type": "object",
         "properties": {**schema["properties"], **READ_PROPS},
@@ -142,6 +142,10 @@ def paged_request(gateway, role, system, prompt, schema, documents, cursor, save
         "anyOf": [schema, {"type": "object", "properties": READ_PROPS,
                             "required": ["read_documents"], "additionalProperties": False}],
     }
+    if intelligence is not None:
+        from .intelligence.integration import INVESTIGATION_SCHEMA
+        contract["properties"].update(INVESTIGATION_SCHEMA["properties"])
+        contract["anyOf"].append(INVESTIGATION_SCHEMA)
     required = cursor.setdefault("required_next", {doc: 1 for doc in documents.required})
     while True:
         reads = cursor.get("reads")
@@ -160,6 +164,12 @@ def paged_request(gateway, role, system, prompt, schema, documents, cursor, save
         if required:
             body["required_pages_pending"] = required.copy()
         instruction = system + "\n" + READ
+        if intelligence is not None:
+            from .intelligence.integration import INVESTIGATION_LANGUAGE
+            instruction += INVESTIGATION_LANGUAGE
+            if cursor.get("intelligence_result"):
+                body["requested_intelligence"] = cursor["intelligence_result"]
+                body["working_notes"] = cursor.get("notes", "")
         total = len(instruction.encode("utf-8")) + wire_size(body) + wire_size(contract) + 70
         if total > REQUEST_BYTES:
             raise PlanError("Repair request exceeds the explicit UTF-8 prompt budget.")
@@ -176,6 +186,19 @@ def paged_request(gateway, role, system, prompt, schema, documents, cursor, save
                 seen = cursor.setdefault("upstream_inputs", {})
                 if ident not in seen:
                     seen[ident] = value_digest(documents.upstream[ident])
+        if "intelligence" in response and intelligence is not None:
+            from .intelligence.integration import INVESTIGATION_SCHEMA
+            _validate_shape(response, INVESTIGATION_SCHEMA)
+            notes = response.get("notes", "")
+            if wire_size(notes) > documents.limit // 2:
+                raise PlanError("Investigation notes exceed the context budget.")
+            query_key = fingerprint(response["intelligence"])
+            if cursor.get("intelligence_query") == query_key and notes == cursor.get("notes", ""):
+                raise PlanError("Repeated intelligence request without new evidence or a decision.")
+            cursor.update(intelligence_query=query_key, intelligence_result=intelligence(response["intelligence"]), notes=notes)
+            cursor.pop("reads", None)
+            save()
+            continue
         if "read_documents" not in response:
             if required:
                 cursor.pop("reads", None)

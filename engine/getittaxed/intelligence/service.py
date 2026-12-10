@@ -7,6 +7,7 @@ import math
 import re
 import sqlite3
 import threading
+from contextlib import closing
 from pathlib import Path
 
 from ..config import atomic_json
@@ -29,6 +30,10 @@ class IntelligenceService:
         self.lock = threading.RLock()
         self.orchestrator = Orchestrator(self.store, self.registry, self.executor, model_allowed=self._model_allowed)
         self.learner = LearningManager(self.store, self.registry, self.executor, model_allowed=self._model_allowed)
+        from .behavioral import BehavioralLearning
+        from .background import BackgroundLearning
+        self.background = BackgroundLearning(self)
+        self.behavior = BehavioralLearning(self)
 
     def config(self):
         return self.store.config()
@@ -48,7 +53,7 @@ class IntelligenceService:
         if not path.is_file() or path.is_symlink():
             return False
         try:
-            with sqlite3.connect("file:" + str(path) + "?mode=ro", uri=True, timeout=.5) as db:
+            with closing(sqlite3.connect("file:" + str(path) + "?mode=ro", uri=True, timeout=.5)) as db:
                 tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
                 if "memory_entries" not in tables:
                     return False
@@ -68,6 +73,12 @@ class IntelligenceService:
         return True
 
     def _model_allowed(self, model):
+        config = self.config()
+        if model.get("feature_version") != FEATURE_VERSION:
+            return False
+        if any(str(value).startswith("behavior:") for value in model.get("evidence_ids", [])) and (
+                not config["behavior_enabled"] or not config["behavior_personalization"]):
+            return False
         if model.get("metrics", {}).get("evaluation", {}).get("version") != 2:
             return False
         try:
@@ -80,7 +91,17 @@ class IntelligenceService:
     def configure(self, updates):
         with self.lock:
             self.store.configure(updates)
+        self.background.wake()
         return self.status()
+
+    def start_background(self, *, active_audit=None):
+        self.background.start(active_audit=active_audit)
+
+    def notify_activity(self, idle_ms=None):
+        self.background.notify_activity(idle_ms)
+
+    def record_behavior(self, params):
+        return self.behavior.record(params)
 
     def pin(self, run_id, company=""):
         config = self.config()
@@ -103,6 +124,10 @@ class IntelligenceService:
 
     def request(self, capability, payload, *, company="", run_id="", evidence_ids=(), request_id=None, snapshot=None):
         try:
+            if not self.config()["enabled"]:
+                return {"status": "disabled", "decision_id": None, "algorithms": [], "results": [],
+                        "scores": [], "ranking": [], "model_versions": {}, "duration_ms": 0.,
+                        "summary": "Learning is paused by the current privacy setting."}
             result = self.orchestrator.request(capability, payload, company=company, run_id=run_id,
                 evidence_ids=evidence_ids, request_id=request_id, snapshot=snapshot)
             if result.get("status") == "executed":
@@ -116,10 +141,12 @@ class IntelligenceService:
                     "reason": str(exc)[:1000]}
 
     def record_feedback(self, capability, features, label, *, company="", run_id="", evidence_ids=(),
-                        source="verified_outcome", decision_id="", feedback_id=None, metadata=None, auto_train=True):
+                        source="verified_outcome", decision_id="", feedback_id=None, metadata=None, auto_train=True,
+                        defer_training=False):
         if capability not in CAPABILITIES:
             raise ValueError("Unknown learning feedback capability.")
         config = self.config()
+        current_privacy = config
         if run_id and re.fullmatch(r"[a-f0-9]{32}", str(run_id)):
             path = self.store.data_dir / "runs" / run_id / "run.json"
             if path.exists():
@@ -130,10 +157,14 @@ class IntelligenceService:
                     config = record.get("intelligence_config", config)
                 else:
                     config = {**config, "organization_id": "local", "user_id": "local"}
-        if not config["enabled"] or (source != "approved_preference" and not config["auto_learn"]):
+        # A retained audit identity cannot revoke a present opt-out.
+        if (not current_privacy["enabled"] or not config["enabled"]
+                or (source != "approved_preference" and (not current_privacy["auto_learn"] or not config["auto_learn"]))):
             return {"status": "disabled", "learned": False}
-        if source not in {"verified_outcome", "approved_preference", "observed_operation"}:
+        if source not in {"verified_outcome", "approved_preference", "implicit_preference", "observed_operation"}:
             raise ValueError("Only verified outcomes, approved preferences and observed operations can teach a model.")
+        if source == "implicit_preference" and (capability != "personalization" or not current_privacy["behavior_enabled"]):
+            raise ValueError("App interaction learning requires permission and can teach preferences only.")
         scope_value = self.store.scope(company, config)
         if not self._memory_evidence_valid(evidence_ids, scope_value):
             return {"status": "rejected", "learned": False, "reason": "The underlying memory evidence is no longer active and approved."}
@@ -157,9 +188,19 @@ class IntelligenceService:
             if decision_id and receipt["inserted"]:
                 self._reward_decision(scope, decision_id, float(label) if type(label) in {int, float, bool} and 0 <= float(label) <= 1 else 1.)
             trained = None
-            if receipt["inserted"] and auto_train and config["auto_learn"] and self.store.claim_training(scope, capability,
-                    minimum=config["min_training_samples"], step=max(4, config["min_training_samples"] // 2)):
-                trained = self.learner.train(company, capability, config=config)
+            if receipt["inserted"] and auto_train and config["auto_learn"] and current_privacy["auto_learn"]:
+                if defer_training or self.background.running or re.fullmatch(r"[a-f0-9]{32}", str(run_id)):
+                    trained = self.store.enqueue_training(company, capability, config=config)
+                    self.background.wake()
+                else:
+                    # Preserve explicit/headless event-triggered use, but advance
+                    # its cursor only after the fit completed, never on a claim.
+                    target = self.store.claim_training(scope, capability,
+                        minimum=config["min_training_samples"], step=max(4, config["min_training_samples"] // 2))
+                    if target:
+                        trained = self.learner.train(company, capability, config=config)
+                        if trained.get("status") == "completed":
+                            self.store.acknowledge_training(scope, capability, target)
             self.store.prune(scope, capability)
         return {"status": "recorded" if receipt["inserted"] else "already_recorded", "learned": receipt["valid"],
                 "feedback_id": receipt["id"], "training": trained}
@@ -171,6 +212,9 @@ class IntelligenceService:
         for algorithm_id in decision.get("algorithm_ids", []):
             self.store.observe_performance(scope, decision["capability"], algorithm_id,
                 reward=score, context=decision.get("feature_summary", {}))
+        self.orchestrator.strategies.observe(scope, decision["capability"], decision, score,
+            algorithm_rewards={}, receipt=["explicit-usefulness", decision_id, score],
+            source="explicit_user_usefulness", evidence_ids=[decision_id])
 
     def user_feedback(self, company, decision_id, score, reason=""):
         if type(score) not in {int, float} or not math.isfinite(score) or not 0 <= score <= 1:
@@ -191,13 +235,15 @@ class IntelligenceService:
         scopes = [current] if company else self.store.namespace_scopes(current)
         results = [self.store.invalidate(scope["key"], evidence_ids) for scope in scopes]
         return {"status": "invalidated", "feedback": sum(item["feedback"] for item in results),
-                "models": [identity for item in results for identity in item["models"]]}
+                "models": [identity for item in results for identity in item["models"]],
+                "strategy_observations": sum(item["strategy_observations"] for item in results),
+                "performance_rewards_cleared": sum(item["performance_rewards_cleared"] for item in results)}
 
     def recommendations(self, company, actions, context=None):
         with self.lock:
             return self._recommendations(company, actions, context)
 
-    def _recommendations(self, company, actions, context=None):
+    def _recommendations(self, company, actions, context=None, *, behavioral=False):
         if not isinstance(actions, list) or not 1 <= len(actions) <= 32:
             raise ValueError("Provide between one and 32 available desktop actions.")
         context = clean(context or {}, limit=8192)
@@ -220,11 +266,19 @@ class IntelligenceService:
             result["presentation"] = "algorithm_ranking"
         if result.get("decision_id"):
             scope = self.store.scope(company)["key"]
+            if behavioral:
+                self.mark_behavioral_decision(scope, result["decision_id"])
             self.store.add_event(scope, "recommendation", "personalization",
                 {"decision_id": result["decision_id"], "actions": [{"id": item["id"], "features": item["features"]} for item in items],
+                 "behavioral": behavioral,
                  "ranking": result["ranking"], "summary": "Suggested available desktop actions; no action was performed."},
                 identity=result["decision_id"] + ":actions")
         return {**result, "learned": bool(result.get("model_versions")), "actions_performed": 0}
+
+    def mark_behavioral_decision(self, scope, decision_id):
+        with self.store.db() as db:
+            db.execute("UPDATE events SET payload=json_set(payload,'$.behavioral',json('true')) "
+                       "WHERE scope=? AND id=? AND kind='decision'", (scope, decision_id))
 
     def label_candidates(self, company):
         with self.lock:
@@ -271,6 +325,11 @@ class IntelligenceService:
                 "counts": counts, "namespace_counts": aggregate,
                 "companies": sorted(s["company"] for s in namespaces if s["company"]),
                 "last_decision": events[0] if events else None,
+                "background": self.background.status(company),
+                "worker_startup": getattr(self.executor, "last_startup", {"status": "not_measured"}),
+                "compatibility": self.store.compatibility(scope["key"]),
+                "behavior": {"enabled": config["behavior_enabled"], "personalization": config["behavior_personalization"],
+                             "privacy": "App categories only; no input text, credentials, paths or financial values."},
                 "message": "Learning runs locally on current evidence. Models learn from verified outcomes and your approved feedback; every financial check remains required." if config["enabled"] else "Learning is off. Existing audit features remain available."}
 
     def algorithms(self, company="", capability=None):
@@ -351,15 +410,36 @@ class IntelligenceService:
         company = params.get("company", "")
         if not isinstance(company, str):
             raise ValueError("Choose a company name for this learning scope.")
+        if method in {"intelligence.behavior", "intelligence.behavior.record"}:
+            return self.behavior.record(params)
+        if method == "intelligence.behavior.record_batch":
+            return self.behavior.record_batch(params)
+        if method == "intelligence.behavior.recommendations":
+            return self.behavior.recommendations(params)
+        if method == "intelligence.behavior.preferences":
+            return self.behavior.preferences(params)
+        if method == "intelligence.behavior.activity":
+            self.notify_activity(params.get("idle_ms"))
+            return {"status": "observed", "stored": False}
+        if method == "intelligence.behavior.forget":
+            return self.behavior.forget(company, params.get("expected_scope"))
+        if method == "intelligence.background.status":
+            return self.background.status(company)
+        if method == "intelligence.background.cancel":
+            return self.store.cancel_training_job(self.store.scope(company)["key"], params["job_id"])
         if method == "intelligence.status":
             return self.status(company)
         if method == "intelligence.runtime.status":
             return self.library_packs.status()
         if method == "intelligence.runtime.import":
-            self.executor.close()
-            receipt = self.library_packs.import_pack(params["path"], params.get("sha256") or None)
+            with self.background.maintenance(), self.lock:
+                self.executor.close()
+                receipt = self.library_packs.import_pack(params["path"], params.get("sha256") or None)
             return {"status": "imported", "pack": receipt,
                     "summary": "Imported and verified the local library pack. Available algorithms can now use it in the separate learning worker."}
+        if method == "intelligence.compact":
+            with self.background.maintenance(), self.lock:
+                return self.store.compact(self.store.scope(company)["key"])
         if method == "intelligence.configure":
             return self.configure(params["config"])
         if method == "intelligence.algorithms":
@@ -406,4 +486,5 @@ class IntelligenceService:
         raise ValueError("Unknown learning action.")
 
     def close(self):
+        self.background.close()
         self.executor.close()

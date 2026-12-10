@@ -215,6 +215,7 @@ public sealed partial class MainWindow
             await VerifyRejectedCompletedRecheckAsync(demo, dataDirectory);
             evidence["rejected_completed_recheck_refreshes_current_reports"] = true;
             evidence["learning"] = await ExerciseIntelligenceBindingsAsync(client, demo);
+            evidence["adaptive_workspace"] = await ExerciseAdaptiveWorkspaceBindingsAsync(client, demo);
             return evidence;
         }
         finally

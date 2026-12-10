@@ -30,7 +30,10 @@ class Retrieval(Algorithm):
         self.mode = mode
         domain = "semantic" if mode == "latent_semantic" else "retrieval"
         capabilities = (("semantic_similarity",) if mode == "latent_semantic" else ()) + ("retrieval_ranking", "memory_ranking", "repair_ranking", "personalization")
-        self.spec = AlgorithmSpec(mode, domain, capabilities, description={
+        tuning = {"bm25": {"k1": (0.8, 1.5, 2.0), "b": (0.4, 0.75, 0.9)},
+                  "minhash": {"permutations": (16, 32, 64)}, "lsh": {"hash_bits": (32, 64, 128)},
+                  "latent_semantic": {"components": (2, 4, 8)}, "rrf": {"rank_offset": (20, 60, 100)}}
+        self.spec = AlgorithmSpec(mode, domain, capabilities, parameter_space=tuning.get(mode, {}), description={
             "bm25": "Corpus document-frequency and length-normalized BM25 retrieval",
             "tfidf": "Current-corpus TF-IDF cosine retrieval", "latent_semantic": "Corpus-fitted orthogonal latent semantic projection",
             "lsh": "Seeded random-hyperplane cosine locality-sensitive hashes",

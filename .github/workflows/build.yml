@@ -35,7 +35,7 @@ jobs:
     - uses: actions/setup-python@v5
       with:
         python-version: '3.12'
-    - run: python -m pip install -r engine/requirements.txt
+    - run: python -m pip install -r engine/requirements.txt -r engine/requirements-dev.txt
     - run: python -m unittest discover -s engine/tests -v
       env:
         PYTHONPATH: engine
@@ -43,6 +43,27 @@ jobs:
       env:
         PYTHONPATH: engine
     - run: python scripts/verify_demo.py artifacts/linux-demo
+    - name: Compare chronological learning with a disabled baseline
+      run: python scripts/benchmark_lifelong_learning.py --rounds 4 --output artifacts/lifelong-learning.json
+    - name: Bind lifelong learning evidence to this source revision
+      run: |
+        python - <<'PYCODE'
+        import json, os
+        from pathlib import Path
+        evidence = json.loads(Path('artifacts/lifelong-learning.json').read_text())
+        assert evidence['status'] == 'passed' and evidence['synthetic'] is True
+        assert evidence['identity']['git_head'] == os.environ['GITHUB_SHA']
+        assert evidence['summary']['financial_trials'] == 8
+        assert evidence['summary']['financial_trials_correct'] == 8
+        assert all(evidence['acceptance'].values())
+        PYCODE
+    - name: Preserve longitudinal comparison evidence
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: Lifelong-learning-validation
+        path: artifacts/lifelong-learning.json
+        if-no-files-found: warn
     - uses: actions/setup-dotnet@v4
       with:
         dotnet-version: 10.0.x
@@ -60,6 +81,58 @@ jobs:
         name: Desktop-form-validation
         path: artifacts/desktop-form-validation/headless-*
         if-no-files-found: warn
+  optional-ml-packs:
+    name: Build checked optional ML packs (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - platform: win-x64
+          runner: windows-2022
+          architecture: x64
+        - platform: win-arm64
+          runner: windows-11-arm
+          architecture: arm64
+        - platform: win-x86
+          runner: windows-2022
+          architecture: x86
+        - platform: linux-x64
+          runner: ubuntu-24.04
+          architecture: x64
+        - platform: linux-arm64
+          runner: ubuntu-24.04-arm
+          architecture: arm64
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+        architecture: ${{ matrix.architecture }}
+    - name: Install native builder dependencies
+      shell: bash
+      run: |
+        if [ "$RUNNER_OS" = Windows ]; then
+          python scripts/windows_runtime.py requirements --architecture '${{ matrix.architecture }}' --requirements engine/requirements.txt --output optional-builder-requirements.txt
+          python -m pip install -r optional-builder-requirements.txt
+        else
+          python -m pip install -r engine/requirements.txt
+        fi
+        python -m pip install -r engine/requirements-dev.txt
+    - name: Build binary-only libraries and verify admitted worker execution
+      shell: bash
+      run: |
+        version=$(PYTHONPATH=engine python -c 'from getittaxed import __version__; print(__version__)')
+        python scripts/build_optional_ml_catalogue.py --output artifacts/optional-ml --release-base-url "https://github.com/${{ github.repository }}/releases/download/v$version"
+    - name: Preserve optional library packages and availability evidence
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: Optional-ML-${{ matrix.platform }}
+        path: artifacts/optional-ml/
+        if-no-files-found: warn
+        retention-days: 30
   financial-scale:
     name: Verify saved financial results across 10000 unique workbooks
     runs-on: ubuntu-24.04
@@ -122,7 +195,7 @@ jobs:
       run: |
         python scripts/windows_runtime.py requirements --architecture '${{ matrix.architecture }}' --requirements engine/requirements.txt --output artifacts/windows-build-requirements.txt
         if ($LASTEXITCODE -ne 0) { throw 'Windows dependency selection failed.' }
-        python -m pip install -r artifacts/windows-build-requirements.txt
+        python -m pip install -r artifacts/windows-build-requirements.txt -r engine/requirements-dev.txt
         if ($LASTEXITCODE -ne 0) { throw 'Windows build dependency installation failed.' }
     - name: Ensure installer compiler
       shell: pwsh
@@ -247,7 +320,7 @@ jobs:
         sudo apt-get install -y xvfb xauth libx11-6 libice6 libsm6 libfontconfig1 libglib2.0-0 libgl1 libicu74 libssl3 zlib1g gnome-keyring dbus-x11 binutils
     - name: Install native build dependencies
       id: dependencies
-      run: python -m pip install -r engine/requirements.txt
+      run: python -m pip install -r engine/requirements.txt -r engine/requirements-dev.txt
     - name: Run native engine and recovery regression tests
       shell: bash
       run: |
@@ -323,7 +396,7 @@ jobs:
     needs:
     - targets
   cleanup:
-    needs: [targets, engine, financial-scale, windows, posix, universal-build, universal-install, universal-posix-build, universal-posix-install]
+    needs: [targets, engine, optional-ml-packs, financial-scale, windows, posix, universal-build, universal-install, universal-posix-build, universal-posix-install]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.targets.outputs.publication_allowed == 'true'
     permissions:
       contents: write
@@ -333,6 +406,7 @@ jobs:
   release:
     needs:
     - engine
+    - optional-ml-packs
     - financial-scale
     - windows
     - posix
@@ -359,6 +433,33 @@ jobs:
         name: Financial-scale-validation
         path: financial-scale-evidence
     - run: cp financial-scale-evidence/financial-execution-10000.json release-files/financial-execution-10000.json
+    - uses: actions/download-artifact@v4
+      with:
+        name: Lifelong-learning-validation
+        path: lifelong-learning-evidence
+    - run: cp lifelong-learning-evidence/lifelong-learning.json release-files/lifelong-learning.json
+    - uses: actions/download-artifact@v4
+      with:
+        pattern: Optional-ML-*
+        path: optional-ml-evidence
+        merge-multiple: true
+    - name: Validate exact native optional libraries and stage their catalogue
+      run: |
+        python -m pip install -r engine/requirements.txt -r engine/requirements-dev.txt
+        python scripts/build_optional_ml_catalogue.py --merge optional-ml-evidence/optional-ml-catalogue-*.json --output release-files/ML-Catalogue.json
+        python - <<'PYCODE'
+        import json, os, shutil
+        from pathlib import Path
+        catalogue = json.loads(Path('release-files/ML-Catalogue.json').read_text())
+        assert catalogue['source_commit'] == os.environ['GITHUB_SHA']
+        assert catalogue['source_dirty'] is False
+        assert {runtime['platform'] for runtime in catalogue['runtimes']} == {'win-x86', 'win-x64', 'win-arm64', 'linux-x64', 'linux-arm64'}
+        assert len(catalogue['runtimes']) == 5
+        for pack in catalogue['packs']:
+            shutil.copyfile(Path('optional-ml-evidence') / pack['filename'], Path('release-files') / pack['filename'])
+        for path in Path('optional-ml-evidence').glob('optional-ml-catalogue-*.json'):
+            shutil.copyfile(path, Path('release-files') / path.name)
+        PYCODE
     - uses: actions/download-artifact@v4
       with:
         pattern: GetItTaxed-*
@@ -433,13 +534,13 @@ jobs:
         python - <<'PY'
         import hashlib
         from pathlib import Path
-        files = sorted(path for path in Path('.').glob('GetItTaxed-*') if path.is_file() and (path.suffix in {'.exe', '.zip', '.deb', '.pkg', '.dmg'} or path.name.endswith('.tar.gz')))
+        files = sorted(path for path in Path('.').glob('GetItTaxed-*') if path.is_file() and (path.suffix in {'.exe', '.zip', '.deb', '.pkg', '.dmg', '.gitml'} or path.name.endswith('.tar.gz')))
         with Path('SHA256SUMS.txt').open('w') as output:
             for path in files:
                 with path.open('rb') as source:
                     output.write(hashlib.file_digest(source, 'sha256').hexdigest() + '  ' + path.name + '\n')
         PY
-        printf '%s\n' "Product: Get It Taxed" "Version: $version" "Source commit: $RELEASE_COMMIT" "Successful workflow: https://github.com/$GH_REPO/actions/runs/$RELEASE_RUN_ID" "Required jobs: engine, complete synthetic financial-scale validation (10000 unique workbooks), native Windows x64/ARM64 and Linux x64/ARM64, Windows x86 execution on x64 under WOW64, universal Windows automatic and explicit compatibility cases, universal Linux deb/tar on x64/ARM64" "Execution checks: installed desktop/private-engine audit, independent workbook oracle, secure credentials, local inference lifecycle, update/recovery and architecture rejection" "x86 boundary: WOW64 execution does not establish a native 32-bit Windows OS or native 32-bit inference runtime" "Binary hashes: SHA256SUMS.txt" > BUILD-RECEIPT.txt
+        printf '%s\n' "Product: Get It Taxed" "Version: $version" "Source commit: $RELEASE_COMMIT" "Successful workflow: https://github.com/$GH_REPO/actions/runs/$RELEASE_RUN_ID" "Required jobs: engine including chronological learning-on/off comparison, verified optional-library catalogues for all five native process targets, complete synthetic financial-scale validation (10000 unique workbooks), native Windows x64/ARM64 and Linux x64/ARM64, Windows x86 execution on x64 under WOW64, universal Windows automatic and explicit compatibility cases, universal Linux deb/tar on x64/ARM64" "Execution checks: installed desktop/private-engine audit, independent workbook oracle, secure credentials, local inference lifecycle, update/recovery and architecture rejection" "x86 boundary: WOW64 execution does not establish a native 32-bit Windows OS or native 32-bit inference runtime" "Binary hashes: SHA256SUMS.txt" > BUILD-RECEIPT.txt
         python - <<'PY'
         import os, subprocess, sys
         from pathlib import Path

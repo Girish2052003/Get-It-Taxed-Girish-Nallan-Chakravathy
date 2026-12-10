@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import copy
+import json
 import math
 import time
 from .contracts import CAPABILITIES
 from .store import clean, digest
 from .resources import resources
+from .strategies import StrategyLearning
 
 
 def request_features(payload):
@@ -57,6 +59,7 @@ class Orchestrator:
     def __init__(self, store, registry, executor, *, model_allowed=None):
         self.store, self.registry, self.executor = store, registry, executor
         self.model_allowed = model_allowed or (lambda model: True)
+        self.strategies = StrategyLearning(store)
 
     def _models(self, scope, capability, snapshot):
         if snapshot is None:
@@ -101,6 +104,17 @@ class Orchestrator:
         ids = [item["id"] for item in items]
         if len(set(ids)) != len(ids):
             raise ValueError("Intelligence item identifiers must be unique.")
+        input_sha256 = digest(payload)
+        if request_id:
+            with self.store.db() as db:
+                previous = db.execute("SELECT capability,payload FROM events WHERE scope=? AND kind='decision' "
+                    "AND (id=? OR json_extract(payload,'$.logical_request_id')=?) ORDER BY seq DESC LIMIT 1",
+                    (scope["key"], request_id, request_id)).fetchone()
+            if previous:
+                recorded = json.loads(previous[1])
+                if (previous[0] != capability or recorded.get("input_sha256") != input_sha256
+                        or recorded.get("run_id") != run_id):
+                    raise ValueError("A retained intelligence request cannot change its audit, capability or sampled inputs. Use a new request identity.")
         context = request_features(payload)
         hardware = resources(config)
         if hardware["available_cores"] is not None:
@@ -161,9 +175,23 @@ class Orchestrator:
                 utility -= .02 * descriptor["complexity"] / max(.25, hardware["available_cores"])
             if algorithm_id in models:
                 utility += .1 * max(0., models[algorithm_id].get("metrics", {}).get("improvement", 0.))
+            descriptor["active_model_id"] = models.get(algorithm_id, {}).get("id")
             candidates.append((utility, algorithm_id, descriptor))
         candidates.sort(key=lambda row: (-row[0], row[1]))
-        count = 1 if mode == "single" else config["max_algorithms"]
+        strategy = None
+        overrides = {}
+        if mode == "adaptive" and config.get("strategy_learning", True):
+            sequence_allowed = capability in sequence_capabilities and not any(row[2].get("input_kind") == "matrix" for row in candidates)
+            sequence_allowed = sequence_allowed and not any(key in payload and len(payload[key]) != len(ids)
+                for key in ("pairs", "matrix", "values", "transactions", "sequences", "probabilities"))
+            strategy = self.strategies.select(scope["key"], capability, candidates, config, context,
+                                               sequence_allowed=sequence_allowed)
+            if strategy:
+                order = [step["algorithm_id"] for step in strategy["steps"]]
+                candidates.sort(key=lambda row: (order.index(row[1]) if row[1] in order else len(order), -row[0], row[1]))
+                overrides = {step["algorithm_id"]: step["parameters"] for step in strategy["steps"]}
+                mode = strategy["mode"]
+        count = len(strategy["steps"]) if strategy else (1 if mode == "single" else config["max_algorithms"])
         if mode == "adaptive":
             count = min(count, 2 if len(candidates) > 1 else 1)
         # Try another eligible candidate if an adapter abstains. Failed adapters
@@ -182,9 +210,12 @@ class Orchestrator:
             model = models.get(algorithm_id)
             before = time.monotonic()
             try:
+                runtime_config = copy.deepcopy(config)
+                if algorithm_id in overrides and model is None:
+                    runtime_config.setdefault("algorithm_parameters", {})[algorithm_id] = overrides[algorithm_id]
+                parameters = self.registry.execution_parameters(algorithm_id, runtime_config, model.get("parameters") if model else None)
                 output = self.executor.execute(adapter, "run", current,
-                    state=model["state"] if model else None,
-                    config=self.registry.execution_parameters(algorithm_id, config, model.get("parameters") if model else None), timeout_ms=remaining_ms)
+                    state=model["state"] if model else None, config=parameters, timeout_ms=remaining_ms)
                 output = clean(output, limit=512 * 1024)
                 if not isinstance(output, dict):
                     raise ValueError("An algorithm returned a non-object result.")
@@ -201,7 +232,9 @@ class Orchestrator:
                 self.store.observe_performance(scope["key"], capability, algorithm_id, duration_ms=max(.001, elapsed))
                 results.append({"algorithm_id": algorithm_id, "model_id": model["id"] if model else None,
                                 "output": output, "item_ids": current_ids, "duration_ms": elapsed,
-                                "selection_utility": utility, "backend": descriptor["backend"]})
+                                "selection_utility": utility, "backend": descriptor["backend"],
+                                "strategy_parameters": {} if model else copy.deepcopy(overrides.get(algorithm_id, config.get("algorithm_parameters", {}).get(algorithm_id, {}))),
+                                "implementation_version": descriptor.get("implementation_version", 1)})
                 if model:
                     versions[algorithm_id] = model["id"]
                 if mode == "sequence" and scores and current_ids:
@@ -246,15 +279,82 @@ class Orchestrator:
                   "evidence_ids": list(map(str, evidence_ids)), "errors": errors, "excluded": excluded,
                   "inspected_items": len(ids), "available_items": original_count,
                   "sampled": original_count > len(ids), "financial_authority": False}
+        actual_strategy = {"version": 1, "mode": mode, "steps": [
+            {"algorithm_id": row["algorithm_id"], "parameters": row["strategy_parameters"],
+             "implementation_version": row["implementation_version"], "model_version": row["model_id"]} for row in results]}
+        actual_strategy["id"] = digest(actual_strategy)
+        result["strategy"] = {**actual_strategy, "selection": (strategy or {}).get("selection", "user_selected_mode"),
+                              "candidate_count": (strategy or {}).get("candidate_count", 0),
+                              "measured_observations": (strategy or {}).get("measured_observations", 0)}
         result["resources"] = hardware
         result["requested_selection_mode"] = requested_mode
         result["selection_note"] = selection_note
-        identity = request_id or digest([scope["key"], run_id, capability, payload, versions, time.time_ns()])
-        result["decision_id"] = self.store.add_event(scope["key"], "decision", capability,
-            {"summary": summary, "algorithm_ids": result["algorithms"], "model_versions": versions,
+        receipt = {"summary": summary, "algorithm_ids": result["algorithms"], "model_versions": versions,
              "status": status, "duration_ms": duration, "run_id": run_id,
              "evidence_ids": result["evidence_ids"], "feature_summary": context,
-             "input_sha256": digest(payload), "selection_mode": mode,
+             "input_sha256": input_sha256, "selection_mode": mode, "logical_request_id": request_id,
+             "output_sha256": digest([{key: row[key] for key in ("algorithm_id", "model_id", "output", "item_ids")} for row in results]),
              "inspected_items": len(ids), "available_items": original_count,
-             "errors": errors, "excluded": excluded}, identity=identity)
+             "strategy": result["strategy"], "ranking": ranking,
+             "candidate_evidence": {item["id"]: item.get("evidence", {}) for item in items},
+             "candidate_features": {item["id"]: item.get("features", {}) for item in items},
+             "algorithm_rankings": {row["algorithm_id"]: self._ranking_receipt(row) for row in results},
+             "errors": errors, "excluded": excluded}
+        # A logical request can be retried after a crash. Its actual execution
+        # receipt binds all outputs (including stochastic labels/order), so no
+        # returned prediction can inherit a prior execution's provenance.
+        identity = digest([scope["key"], capability, receipt])
+        result["decision_id"] = self.store.add_event(scope["key"], "decision", capability, receipt, identity=identity)
         return result
+
+
+    @staticmethod
+    def _ranking_receipt(result):
+        ids, output = result["item_ids"], result["output"]
+        scores = output.get("scores", [])
+        if len(scores) != len(ids):
+            return {"ranking": [], "labels": {}}
+        order = sorted(range(len(scores)), key=lambda index: (-scores[index] if output.get("higher_is_better", True) else scores[index], index))
+        labels = output.get("labels", [])
+        return {"ranking": [ids[index] for index in order],
+                "labels": dict(zip(ids, labels)) if len(labels) == len(ids) else {}}
+
+    def attribute_outcome(self, decision_id, *, company, run_id, task_id, used_candidate_ids,
+                          evidence_ids, excluded_candidate_ids=(), config=None):
+        """Called only after independent task and publication verification.
+
+        Source use measures where the actually used candidates appeared in each
+        algorithm's ranking. An unrelated successful task gives no credit.
+        Explicit verified exclusions permit stronger pairwise comparisons;
+        merely unused candidates never acquire negative financial labels.
+        """
+        scope = self.store.scope(company, config or self.store.config())["key"]
+        decision = self.store.event(scope, decision_id)
+        if decision["kind"] != "decision" or decision.get("run_id") != run_id or not run_id or not task_id:
+            raise ValueError("An attributed result must match the decision's audit and an actual verified task.")
+        if not evidence_ids:
+            raise ValueError("An attributed outcome needs independently verified evidence identities.")
+        known = set(decision.get("candidate_evidence", {}))
+        used, excluded = set(map(str, used_candidate_ids)), set(map(str, excluded_candidate_ids))
+        if (used | excluded) - known or used & excluded:
+            raise ValueError("Outcome candidates must belong to this exact decision and cannot be both used and excluded.")
+        if not used:
+            return {"status": "unattributed", "reason": "no_verified_candidate_contribution"}
+        def measure(ranking):
+            positions = {identity: index for index, identity in enumerate(ranking)}
+            comparable = [(left, right) for left in used for right in excluded if left in positions and right in positions]
+            if comparable:
+                return sum(positions[left] < positions[right] for left, right in comparable) / len(comparable)
+            retained = [identity for identity in used if identity in positions]
+            if not retained:
+                return None
+            return sum(1 / math.log2(positions[identity] + 2) for identity in retained) / len(retained)
+        algorithm_rewards = {identity: value for identity, receipt in decision.get("algorithm_rankings", {}).items()
+                             if (value := measure(receipt.get("ranking", []))) is not None}
+        reward = measure(decision.get("ranking", []))
+        if reward is None or not algorithm_rewards:
+            return {"status": "unattributed", "reason": "no_candidate_aligned_prediction"}
+        source = "verified_pairwise_order" if excluded else "verified_candidate_use"
+        return self.strategies.observe(scope, decision["capability"], decision, reward,
+            algorithm_rewards=algorithm_rewards, receipt=["verified-task", run_id, task_id, sorted(used), sorted(excluded)],
+            source=source, evidence_ids=evidence_ids)
