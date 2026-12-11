@@ -16,7 +16,7 @@ import sys
 import tempfile
 
 from published_release_history import PUBLISHED_CLIENTS, require_newer_release, version_components
-from upgrade_learning_fixture import (LEARNING_CHECKS, file_fingerprints, memory_snapshot,
+from upgrade_learning_fixture import (LEARNING_CHECKS, LEARNING_COMPANY, file_fingerprints, memory_snapshot,
                                       verify_memory_transition)
 from verify_native_distribution import (LINUX_ABI_MODE, execution_mode, native_execution_verdict,
                                         private_interpreter, require_host_family, sha256_file, verify_linux_abi_evidence)
@@ -132,13 +132,13 @@ import upgrade_memory_fixture
 print(json.dumps(getattr(upgrade_memory_fixture,sys.argv[4])(sys.argv[1],json.loads(sys.argv[5]))))
 """, Path(__file__).parent, action, json.dumps(fixture))
 
-    def learning_fixture(action):
+    def learning_fixture(action, *, company=LEARNING_COMPANY):
         if action not in {"seed_learning", "observe_learning"}:
             raise ValueError("Unknown upgrade learning fixture action")
         return script("""sys.path.insert(0,sys.argv[3])
 import upgrade_learning_fixture
-print(json.dumps(getattr(upgrade_learning_fixture,sys.argv[4])(sys.argv[1])))
-""", Path(__file__).parent, action)
+print(json.dumps(getattr(upgrade_learning_fixture,sys.argv[4])(sys.argv[1],company=sys.argv[5])))
+""", Path(__file__).parent, action, company)
 
     checks, stages = [], []
     receipt = {"schema": 1, "passed": False, "upgrade_performed": False, "platform": platform,
@@ -320,28 +320,37 @@ print(json.dumps({'builtin_feed_migrated':True,'custom_trust_and_disabled_feed_r
         # Subsequent rollback/re-upgrade must preserve its new exact bytes too.
         memory_files = {p.relative_to(data / "memory").as_posix(): sha256_file(p)
                         for p in (data / "memory").rglob("*") if p.is_file()}
-        learning_before = learning_fixture("seed_learning") if has_learning else None
+        # A handoff already retained a real prior model. Teach a distinct scope
+        # here so this stage proves new learning without reusing its receipts.
+        learning_company = LEARNING_COMPANY + " After Upgrade" if handoff else LEARNING_COMPANY
+        learning_before = learning_fixture("seed_learning", company=learning_company) if has_learning else None
         learning_files = file_fingerprints(data / "intelligence") if has_learning else None
         if has_learning and not learning_files:
             raise AssertionError("The installed new application did not persist its evaluated learning model.")
 
-        def retained_learning_bytes():
-            if has_learning and file_fingerprints(data / "intelligence") != learning_files:
+        def retained_learning_bytes(expected_files):
+            observed_files = file_fingerprints(data / "intelligence") if has_learning else None
+            if has_learning and observed_files != expected_files:
                 raise AssertionError("Rollback or re-upgrade changed the retained learning model, preferences or lifecycle bytes.")
+            return observed_files
 
-        script(rollback); activate(); observe("rolled_back", baseline); retained()
-        retained_learning_bytes()
+        script(rollback); activate()
+        rollback_learning_files = retained_learning_bytes(learning_files)
+        observe("rolled_back", baseline); retained()
         checks.append("Real rollback retained new report-only memory bytes and reopened preexisting historical methods; the old binary was not asked to interpret the new record kind")
-        script(install, update); activate(); observe("reactivated", current)
-        # Check before current memory retrieval is allowed to record a fresh ML
-        # decision. The old binary is never asked to interpret future ML state.
-        retained_learning_bytes(); retained()
+        # Historical retrieval in the rolled-back client may record a new ML
+        # decision. Preserve that actual use as the next activation's baseline.
+        reupgrade_learning_files = file_fingerprints(data / "intelligence") if has_learning else None
+        script(install, update); activate()
+        reactivated_learning_files = retained_learning_bytes(reupgrade_learning_files)
+        # Check both activation boundaries before application observation/use.
+        observe("reactivated", current); retained()
         if memory_fixture("observe_report_only", report_only_fixture) != report_only_before:
             raise AssertionError("Re-upgrade changed or could not retrieve the new approved report-only memory.")
         checks.append("The same acceptance-only update activated again under the new publisher key and retained exact historical record populations"
                       if handoff else "The same production-signed update activated again and retained exact historical record populations")
         if has_learning:
-            if learning_fixture("observe_learning") != learning_before:
+            if learning_fixture("observe_learning", company=learning_company) != learning_before:
                 raise AssertionError("Re-upgrade could not reuse the exact evaluated learning model and preference state.")
             checks.append("New learning configuration, scoped preferences and evaluated JSON model survived rollback byte-for-byte; re-upgrade reused the same model for actual predictions")
         receipt["verified"] = {key: True for key in ("protected_credential", "provider_configuration", "verified_tasks_and_attempts",
@@ -352,7 +361,10 @@ print(json.dumps({'builtin_feed_migrated':True,'custom_trust_and_disabled_feed_r
         if has_learning:
             receipt["verified"].update({key: True for key in ("legacy_memory_schema_retained", *LEARNING_CHECKS)})
             receipt["memory_schema_transition"] = migration
-            receipt["learning_preservation"] = {"files": learning_files, "observation": learning_before,
+            receipt["learning_preservation"] = {"files": learning_files, "reupgrade_files": reupgrade_learning_files,
+                "byte_boundaries": {"rollback": {"before": learning_files, "after": rollback_learning_files},
+                                    "reupgrade": {"before": reupgrade_learning_files, "after": reactivated_learning_files}},
+                "observation": learning_before,
                 "old_binary_interpretation_tested": False, "actual_prediction_after_reupgrade": True,
                 "financial_acceptance_claimed": False}
         receipt.update(passed=True, upgrade_performed=True, retained_source_populations=old_sources,

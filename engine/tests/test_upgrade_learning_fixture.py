@@ -123,6 +123,35 @@ class UpgradeLearningFixtureTests(unittest.TestCase):
         self.assertGreater(payload["training_count"], 0)
         self.assertGreater(payload["holdout_count"], 0)
 
+    def test_post_upgrade_cohort_creates_new_learning_without_changing_retained_model(self):
+        prior = fixture.seed_learning(self.root)
+        database_path = self.root / "intelligence/learning.sqlite3"
+        with closing(sqlite3.connect(database_path)) as database, database:
+            prior_feedback = database.execute("SELECT * FROM feedback WHERE scope=? ORDER BY id",
+                                              (prior["scope"]["key"],)).fetchall()
+
+        company = fixture.LEARNING_COMPANY + " After Upgrade"
+        added = fixture.seed_learning(self.root, company=company)
+        self.assertNotEqual(prior["scope"]["key"], added["scope"]["key"])
+        for observation in (prior, added):
+            self.assertEqual(observation["feedback"], 64)
+            self.assertEqual(observation["models"], 1)
+            self.assertTrue(observation["actual_model_prediction"])
+            self.assertFalse(observation["financial_acceptance_claimed"])
+            self.assertEqual(observation["ranking"], ["helpful", "unhelpful"])
+        self.assertEqual(fixture.observe_learning(self.root), prior)
+        self.assertEqual(fixture.observe_learning(self.root, company=company), added)
+
+        with closing(sqlite3.connect(database_path)) as database, database:
+            self.assertEqual(database.execute("SELECT * FROM feedback WHERE scope=? ORDER BY id",
+                                              (prior["scope"]["key"],)).fetchall(), prior_feedback)
+            cohorts = [set(row[0] for row in database.execute("SELECT id FROM feedback WHERE scope=?", (scope,)))
+                       for scope in (prior["scope"]["key"], added["scope"]["key"])]
+            self.assertEqual([len(rows) for rows in cohorts], [64, 64])
+            self.assertFalse(cohorts[0] & cohorts[1])
+            self.assertEqual(database.execute("SELECT COUNT(*) FROM feedback").fetchone()[0], 128)
+            self.assertEqual(database.execute("SELECT COUNT(*) FROM models").fetchone()[0], 2)
+
 
 if __name__ == "__main__":
     unittest.main()

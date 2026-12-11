@@ -104,7 +104,7 @@ def _features(index):
             "score": .8 if index % 2 else .2, "prediction": .9 if index % 2 else .1}
 
 
-def seed_learning(data_dir):
+def seed_learning(data_dir, *, company=LEARNING_COMPANY):
     from getittaxed.intelligence.service import IntelligenceService
 
     service = IntelligenceService(data_dir)
@@ -117,35 +117,35 @@ def seed_learning(data_dir):
             "algorithm_parameters": {"online_sgd": {"epochs": 30, "learning_rate": .08}}})
         for index in range(64):
             result = service.record_feedback("memory_ranking", _features(index), index % 2,
-                company=LEARNING_COMPANY, run_id="synthetic-upgrade-group-" + str(index // 8),
+                company=company, run_id="synthetic-upgrade-group-" + str(index // 8),
                 evidence_ids=["synthetic:upgrade-preference:" + str(index)], source="approved_preference",
                 feedback_id="synthetic-upgrade-preference-" + str(index), auto_train=False)
             if result["status"] != "recorded":
                 raise AssertionError("The new installed client did not record the synthetic preference.")
-        trained = service.dispatch("intelligence.train", {"company": LEARNING_COMPANY,
+        trained = service.dispatch("intelligence.train", {"company": company,
             "capability": "memory_ranking", "algorithm_id": "online_sgd"})
         if not any(model.get("status") == "active" for model in trained["models"]):
             raise AssertionError("The new installed client did not evaluate and activate its real learning model: " + str(trained))
     finally:
         service.close()
-    return observe_learning(data_dir)
+    return observe_learning(data_dir, company=company)
 
 
-def observe_learning(data_dir):
+def observe_learning(data_dir, *, company=LEARNING_COMPANY):
     from getittaxed.intelligence.service import IntelligenceService
 
     service = IntelligenceService(data_dir)
     try:
-        scope = service.store.scope(LEARNING_COMPANY)
+        scope = service.store.scope(company)
         models = service.store.models(scope["key"], "memory_ranking", include_state=True)
         result = service.request("memory_ranking", {"items": [
             {"id": "unhelpful", "features": _features(0)}, {"id": "helpful", "features": _features(1)}]},
-            company=LEARNING_COMPANY)
+            company=company)
         if (result["status"] != "executed" or result["algorithms"] != ["online_sgd"]
                 or not result["model_versions"] or result["ranking"][0] != "helpful"):
             raise AssertionError("The new installed client did not use its evaluated model for real predictions: " + str(result))
         return {"scope": scope, "config": service.config(), "models_sha256": _digest(models),
-                "models": len(models), "feedback": service.status(LEARNING_COMPANY)["counts"]["feedback"],
+                "models": len(models), "feedback": service.status(company)["counts"]["feedback"],
                 "model_versions": result["model_versions"], "scores": result["scores"], "ranking": result["ranking"],
                 "actual_model_prediction": True, "financial_acceptance_claimed": False}
     finally:

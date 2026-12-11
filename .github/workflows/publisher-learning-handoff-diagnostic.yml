@@ -1,0 +1,431 @@
+name: Diagnose publisher learning handoff and retire superseded draft
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publisher-learning-handoff-diagnostic.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: publisher-learning-handoff-diagnostic-v060
+  cancel-in-progress: false
+env:
+  OLD_PUBLICATION_RUN: '48895158822'
+  OLD_PUBLICATION_SHA: '5914a0ae89fff39f215203261df068fc8938e473'
+  OLD_PREPARE_JOB: '150371635638'
+  OLD_ARTIFACT_ID: '16579962750'
+  CANDIDATE_SOURCE: 'c445dad8db4d88a7488cd70e39accefaa9df5d7a'
+  OLD_DRAFT_ID: '478951039'
+  VERSION: '0.6.0'
+jobs:
+  bind:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Draft visibility requires push access; this job performs only API reads.
+    permissions:
+      contents: write
+      actions: read
+    outputs:
+      old_draft_present: ${{ steps.bind.outputs.present }}
+      migration_matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pin the failed publication, successful prepare, artifact and unpublished draft
+        id: bind
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const repo = context.repo;
+            if (`${repo.owner}/${repo.repo}` !== 'Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy') {
+              throw new Error('Diagnostic repository differs from the explicitly authorized repository.');
+            }
+            const directory = 'diagnostic-binding';
+            fs.mkdirSync(directory, {recursive: true});
+            const save = (name, value) => fs.writeFileSync(`${directory}/${name}.json`, JSON.stringify(value, null, 2) + '\n');
+            const binding = {schema: 1, diagnostic_only: true, release_acceptance: false,
+              diagnostic_run_id: context.runId, diagnostic_source_commit: context.sha,
+              candidate_source_commit: process.env.CANDIDATE_SOURCE,
+              publication_run_id: Number(process.env.OLD_PUBLICATION_RUN),
+              publication_source_commit: process.env.OLD_PUBLICATION_SHA,
+              old_release_id: Number(process.env.OLD_DRAFT_ID)};
+            let release;
+            try {
+              const response = await github.rest.repos.getRelease({...repo, release_id: binding.old_release_id});
+              release = response.data;
+              save('release-before', release);
+            } catch (error) {
+              if (error.status !== 404) throw error;
+              save('release-before', {id: binding.old_release_id, http_status: 404});
+              save('binding', {...binding, old_draft_present: false, action: 'old_id_already_absent'});
+              core.setOutput('present', 'false');
+              return;
+            }
+            if (release.id !== binding.old_release_id || release.tag_name !== 'v0.6.0' ||
+                release.target_commitish !== binding.candidate_source_commit || release.draft !== true ||
+                release.published_at !== null || release.prerelease !== false) {
+              throw new Error('The exact old release is no longer the authorized unpublished c445 draft.');
+            }
+            const {data: main} = await github.rest.git.getRef({...repo, ref: 'heads/main'});
+            save('main-before', main);
+            if (main.object.sha !== context.sha) throw new Error('Main moved before diagnostic binding.');
+            const {data: run} = await github.rest.actions.getWorkflowRun({...repo, run_id: binding.publication_run_id});
+            save('publication-run-before', run);
+            if (run.id !== binding.publication_run_id || run.head_sha !== binding.publication_source_commit ||
+                run.head_branch !== 'main' || run.path !== '.github/workflows/publish-update.yml' ||
+                run.event !== 'push' || run.run_attempt !== 1 || run.status !== 'completed' || run.conclusion !== 'failure') {
+              throw new Error('The pinned original publication is not the same completed failed run.');
+            }
+            const {data: prepare} = await github.rest.actions.getJobForWorkflowRun({...repo, job_id: Number(process.env.OLD_PREPARE_JOB)});
+            save('prepare-job-before', prepare);
+            if (prepare.id !== Number(process.env.OLD_PREPARE_JOB) || prepare.run_id !== run.id ||
+                prepare.head_sha !== run.head_sha || prepare.run_attempt !== 1 || prepare.name !== 'prepare' ||
+                prepare.status !== 'completed' || prepare.conclusion !== 'success') {
+              throw new Error('The original authenticated-update preparation did not succeed.');
+            }
+            const {data: artifact} = await github.rest.actions.getArtifact({...repo, artifact_id: Number(process.env.OLD_ARTIFACT_ID)});
+            save('artifact-before', artifact);
+            if (artifact.id !== Number(process.env.OLD_ARTIFACT_ID) || artifact.name !== 'authenticated-update' ||
+                artifact.expired !== false || artifact.size_in_bytes !== 3945399086 ||
+                artifact.digest !== 'sha256:2759fb79c58c6c67db061c9b808dd97895a2726c830d457f548bb76bcc6b406e' ||
+                artifact.workflow_run.id !== run.id || artifact.workflow_run.head_sha !== run.head_sha) {
+              throw new Error('The exact authenticated-update artifact identity changed.');
+            }
+            save('binding', {...binding, old_draft_present: true, authenticated_artifact_id: artifact.id,
+              authenticated_artifact_sha256: artifact.digest, authenticated_artifact_size: artifact.size_in_bytes});
+            core.setOutput('present', 'true');
+      - name: Use the existing complete five-platform migration matrix
+        id: matrix
+        shell: bash
+        run: |
+          python - <<'PY'
+          import ast, json, os, subprocess, sys
+          from pathlib import Path
+          sys.path.insert(0, 'scripts')
+          from release_trust import migration_matrix
+          matrix = migration_matrix('0.6.0')
+          assert len(matrix['include']) == 5
+          assert {row['platform'] for row in matrix['include']} == {'win-x64','win-arm64','win-x86','linux-x64','linux-arm64'}
+          assert all(row['from_version'] == '0.5.0' and row['acceptance_version'] == '0.6.1' for row in matrix['include'])
+          assert subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip() == os.environ['GITHUB_SHA']
+          # The corrected data fixture must not change either strict validator.
+          for path, name in [('scripts/verify_published_upgrade.py','validate_upgrade_result'),
+                             ('scripts/verify_publisher_migration.py','validate_migration_result')]:
+              original = subprocess.check_output(['git','show',os.environ['CANDIDATE_SOURCE']+':'+path],text=True)
+              current = Path(path).read_text()
+              def body(source):
+                  return ast.dump(next(node for node in ast.parse(source).body if isinstance(node,ast.FunctionDef) and node.name == name),include_attributes=False)
+              assert body(original) == body(current), 'Diagnostic changed an existing acceptance validator'
+          with open(os.environ['GITHUB_OUTPUT'],'a') as output:
+              output.write('matrix='+json.dumps(matrix,separators=(',',':'))+'\n')
+          Path('diagnostic-binding/matrix.json').write_text(json.dumps(matrix,indent=2)+'\n')
+          PY
+      - name: Preserve original API identity and diagnostic scope
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Publisher-learning-diagnostic-binding
+          path: diagnostic-binding/
+          if-no-files-found: error
+          retention-days: 30
+  migration:
+    name: Diagnostic publisher handoff (${{ matrix.platform }}; ${{ matrix.execution_mode }})
+    needs: bind
+    if: needs.bind.outputs.old_draft_present == 'true'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 50
+    # Match the publisher's push-capable token for unpublished draft downloads.
+    # No release, tag, feed or repository mutation is performed by these jobs.
+    permissions:
+      contents: write
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.bind.outputs.migration_matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.architecture == 'x86' && '3.12.10' || '3.12' }}
+          architecture: ${{ matrix.architecture }}
+      - name: Install native Linux desktop and isolated credential services
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth libx11-6 libice6 libsm6 libfontconfig1 libglib2.0-0 libgl1 libicu74 libssl3 zlib1g gnome-keyring dbus-x11
+      - name: Install platform inspection dependencies
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          ARCHITECTURE: ${{ matrix.architecture }}
+        run: |
+          requirements=engine/requirements.txt
+          if [[ "$PLATFORM" == win-* ]]; then
+            requirements="$RUNNER_TEMP/trust-migration-requirements.txt"
+            python scripts/windows_runtime.py requirements --architecture "$ARCHITECTURE" --requirements engine/requirements.txt --output "$requirements"
+          fi
+          python -m pip install -r "$requirements"
+      - uses: actions/download-artifact@v4
+        with:
+          name: Publisher-learning-diagnostic-binding
+          path: diagnostic-binding
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: '16579962750'
+          merge-multiple: true
+          path: tested
+          run-id: 48895158822
+          github-token: ${{ github.token }}
+      - name: Diagnose the actual old-key rejection, installer, update and rollback
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PLATFORM: ${{ matrix.platform }}
+          PREVIOUS: ${{ matrix.from_version }}
+          PORTABLE: ${{ matrix.asset }}
+          EXECUTION_MODE: ${{ matrix.execution_mode }}
+        run: |
+          python - <<'PY'
+          import hashlib, json, os, re, subprocess, sys
+          from pathlib import Path
+          sys.path[:0] = ['scripts','engine']
+          from combine_update_feeds import PLATFORMS, portable_asset, update_asset
+          from getittaxed.updates import verify_signature
+          from release_trust import acceptance_version
+          from verify_publisher_migration import validate_migration_result
+          platform, version, previous = os.environ['PLATFORM'], os.environ['VERSION'], os.environ['PREVIOUS']
+          directory = Path('diagnostic-results'); directory.mkdir()
+          evidence = directory / ('publisher-migration-'+platform+'.json')
+          binding = json.loads(Path('diagnostic-binding/binding.json').read_text())
+          assert binding['diagnostic_source_commit'] == os.environ['GITHUB_SHA'] and binding['old_draft_present'] is True
+          release = json.loads(subprocess.check_output(['gh','api','repos/'+os.environ['GH_REPO']+'/releases/'+os.environ['OLD_DRAFT_ID']],text=True))
+          assert release['id'] == 478951039 and release['tag_name'] == 'v0.6.0'
+          assert release['target_commitish'] == os.environ['CANDIDATE_SOURCE'] and release['draft'] is True and release['published_at'] is None
+          (directory / ('release-before-'+platform+'.json')).write_text(json.dumps(release,indent=2)+'\n')
+          def sha(path):
+              with Path(path).open('rb') as stream: return hashlib.file_digest(stream,'sha256').hexdigest()
+          def verify_file(path, expected):
+              assert sha(path) == expected, 'Installer/portable/update differs from its exact authenticated commitment'
+          for name in ('BUILD-RECEIPT.txt','SHA256SUMS.txt'):
+              assets = [asset for asset in release['assets'] if asset['name'] == name]
+              assert len(assets) == 1 and assets[0]['state'] == 'uploaded'
+              assert assets[0]['digest'] == 'sha256:'+sha(Path('tested')/name)
+          lines = Path('tested/BUILD-RECEIPT.txt').read_text().splitlines()
+          assert [line.removeprefix('Source commit: ') for line in lines if line.startswith('Source commit: ')] == [os.environ['CANDIDATE_SOURCE']]
+          assert [line.removeprefix('Version: ') for line in lines if line.startswith('Version: ')] == ['0.6.0']
+          hashes = {}
+          for line in Path('tested/SHA256SUMS.txt').read_text().splitlines():
+              digest, name = line.split('  ',1)
+              assert name not in hashes and re.fullmatch(r'[0-9a-f]{64}',digest)
+              hashes[name] = digest
+          def pinned(relative):
+              return subprocess.check_output(['git','show',os.environ['OLD_PUBLICATION_SHA']+':'+relative],text=True)
+          public_key = pinned('engine/getittaxed/release-public-key.txt').strip()
+          assert Path('engine/getittaxed/release-public-key.txt').read_text().strip() == public_key
+          package_hashes = {}
+          for target in (version,acceptance_version(version)):
+              prefix = 'publisher/v0.6.0/' + ('' if target == version else 'acceptance-v'+target+'/') + PLATFORMS[platform]
+              feed = json.loads(pinned(prefix+'/feed.json'))
+              verify_signature(feed['release'],feed['signature'],public_key)
+              assert feed['release']['version'] == target and feed['release']['platform'] == platform
+              name = update_asset(target,platform)
+              verify_file('tested/'+name,feed['release']['sha256'])
+              package_hashes[name] = feed['release']['sha256']
+          identity = {**binding, 'platform':platform, 'diagnostic_only':True, 'release_acceptance':False,
+              'signed_package_sha256':package_hashes, 'build_receipt_sha256':sha('tested/BUILD-RECEIPT.txt'),
+              'fixture_sha256':{name:sha(name) for name in ('scripts/upgrade_learning_fixture.py','scripts/verify_published_upgrade.py')},
+              'status':'started'}
+          identity_path = directory / ('identity-'+platform+'.json')
+          identity_path.write_text(json.dumps(identity,indent=2)+'\n')
+          def download(release, name, directory='tested'):
+              subprocess.run(['gh','release','download','v'+release,'--pattern',name,'--dir',directory],check=True)
+          download(previous,os.environ['PORTABLE'])
+          production = portable_asset(version,platform)
+          download(version,production)
+          verify_file('tested/'+production,hashes[production])
+          command = [sys.executable,'scripts/verify_publisher_migration.py','--old-portable','tested/'+os.environ['PORTABLE'],
+              '--production-portable','tested/'+production,'--production-update','tested/'+update_asset(version,platform),
+              '--next-update','tested/'+update_asset(acceptance_version(version),platform),'--installed-version',version,
+              '--platform',platform,'--workspace','publisher-handoff-'+platform,'--evidence',str(evidence)]
+          if platform.startswith('win-'):
+              arch = platform.removeprefix('win-')
+              old_setup = f'GetItTaxed-{previous}-Windows-{arch}-Setup.exe'
+              setup = f'GetItTaxed-{version}-Windows-{arch}-Setup.exe'
+              download(previous,old_setup); download(version,setup)
+              download(previous,'SHA256SUMS.txt','tested/legacy-hashes')
+              old_hashes = dict(line.split('  ',1)[::-1] for line in Path('tested/legacy-hashes/SHA256SUMS.txt').read_text().splitlines())
+              verify_file('tested/'+old_setup,old_hashes[old_setup]); verify_file('tested/'+setup,hashes[setup])
+              command += ['--old-installer','tested/'+old_setup,'--installer','tested/'+setup]
+          if os.environ['EXECUTION_MODE'] == 'wow64_compatibility': command.append('--allow-wow64')
+          if platform.startswith('linux-'): command = ['xvfb-run','-a','-s','-screen 0 1600x1000x24',*command]
+          try:
+              subprocess.run(command,check=True)
+              result = json.loads(evidence.read_text())
+              validate_migration_result(result,platform,version,allow_wow64=platform == 'win-x86')
+              assert result['passed'] is True
+              identity['status'] = 'passed'
+          finally:
+              if evidence.exists():
+                  result = json.loads(evidence.read_text())
+                  result.update(diagnostic_only=True,release_acceptance=False,
+                      diagnostic_source_commit=os.environ['GITHUB_SHA'],candidate_source_commit=os.environ['CANDIDATE_SOURCE'])
+                  evidence.write_text(json.dumps(result,indent=2)+'\n')
+              identity_path.write_text(json.dumps(identity,indent=2)+'\n')
+          PY
+      - name: Preserve diagnostic evidence without contributing release acceptance
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Publisher-learning-handoff-diagnostic-${{ matrix.platform }}
+          path: diagnostic-results/
+          if-no-files-found: warn
+          retention-days: 30
+  retire-old-draft:
+    name: Retire only the superseded unpublished c445 draft
+    needs: [bind, migration]
+    if: ${{ always() && needs.bind.result == 'success' && (needs.bind.outputs.old_draft_present == 'false' || needs.migration.result == 'success') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Publisher-learning-diagnostic-binding
+          path: diagnostic-binding
+      - uses: actions/download-artifact@v4
+        if: needs.bind.outputs.old_draft_present == 'true'
+        with:
+          pattern: Publisher-learning-handoff-diagnostic-*
+          merge-multiple: true
+          path: diagnostic-results
+      - name: Freshly guard and delete only release ID 478951039
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs'), crypto = require('crypto');
+            const repo = context.repo, releaseId = 478951039;
+            if (`${repo.owner}/${repo.repo}` !== 'Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy') {
+              throw new Error('Retirement repository differs from the explicitly authorized repository.');
+            }
+            fs.mkdirSync('retirement-evidence', {recursive: true});
+            const save = (name,value) => fs.writeFileSync(`retirement-evidence/${name}.json`,JSON.stringify(value,null,2)+'\n');
+            const outcome = {schema:1,diagnostic_only:true,release_acceptance:false,diagnostic_run_id:context.runId,
+              diagnostic_source_commit:context.sha,candidate_source_commit:process.env.CANDIDATE_SOURCE,
+              target_release_id:releaseId,deletion_attempted:false,deleted:false};
+            try {
+              let release;
+              try {
+                const response = await github.rest.repos.getRelease({...repo,release_id:releaseId});
+                release = response.data; save('release-before',release);
+              } catch (error) {
+                if (error.status !== 404) throw error;
+                save('release-before',{id:releaseId,http_status:404});
+                save('release-after',{id:releaseId,http_status:404});
+                outcome.action = 'old_id_already_absent_no_replacement_touched';
+                return;
+              }
+              const binding = JSON.parse(fs.readFileSync('diagnostic-binding/binding.json','utf8'));
+              if (!binding.old_draft_present || binding.diagnostic_source_commit !== context.sha ||
+                  binding.candidate_source_commit !== process.env.CANDIDATE_SOURCE) {
+                throw new Error('No matching initial diagnostic binding permits retirement.');
+              }
+              const platforms = ['win-x64','win-arm64','win-x86','linux-x64','linux-arm64'];
+              const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun,
+                {...repo,run_id:context.runId,filter:'latest',per_page:100});
+              const nativeJobs = jobs.filter(job => job.name.startsWith('Diagnostic publisher handoff ('));
+              save('native-jobs',nativeJobs);
+              if (nativeJobs.length !== 5 || platforms.some(platform =>
+                  nativeJobs.filter(job => job.name.startsWith(`Diagnostic publisher handoff (${platform};`) &&
+                    job.head_sha === context.sha && job.status === 'completed' && job.conclusion === 'success').length !== 1)) {
+                throw new Error('All five native diagnostic handoffs must have succeeded before retirement.');
+              }
+              const hashes = {};
+              for (const platform of platforms) {
+                const path = `diagnostic-results/publisher-migration-${platform}.json`;
+                const bytes = fs.readFileSync(path), receipt = JSON.parse(bytes);
+                if (receipt.passed !== true || receipt.platform !== platform || receipt.diagnostic_only !== true ||
+                    receipt.release_acceptance !== false || receipt.diagnostic_source_commit !== context.sha ||
+                    receipt.candidate_source_commit !== process.env.CANDIDATE_SOURCE) {
+                  throw new Error('A required native diagnostic receipt is missing or belongs to another source.');
+                }
+                hashes[platform] = crypto.createHash('sha256').update(bytes).digest('hex');
+              }
+              save('diagnostic-receipt-hashes',hashes);
+              const {data: main} = await github.rest.git.getRef({...repo,ref:'heads/main'});
+              save('main-before',main);
+              if (main.object.sha !== context.sha) throw new Error('Main moved; retirement requires this exact diagnostic revision.');
+              const {data: run} = await github.rest.actions.getWorkflowRun({...repo,run_id:Number(process.env.OLD_PUBLICATION_RUN)});
+              save('publication-run-before',run);
+              if (run.id !== 48895158822 || run.head_sha !== process.env.OLD_PUBLICATION_SHA || run.head_branch !== 'main' ||
+                  run.path !== '.github/workflows/publish-update.yml' || run.run_attempt !== 1 ||
+                  run.status !== 'completed' || run.conclusion !== 'failure') {
+                throw new Error('The exact old publication run is no longer the same completed failure.');
+              }
+              try {
+                const response = await github.rest.git.getRef({...repo,ref:'tags/v0.6.0'});
+                save('tag-before',response.data);
+                throw new Error('The v0.6.0 tag exists; no release or tag will be deleted.');
+              } catch (error) {
+                if (error.status !== 404) throw error;
+                save('tag-before',{ref:'refs/tags/v0.6.0',http_status:404});
+              }
+              // Re-read the exact numeric ID immediately before the sole mutation.
+              let fresh;
+              try {
+                const response = await github.rest.repos.getRelease({...repo,release_id:releaseId});
+                fresh = response.data;
+              } catch (error) {
+                if (error.status !== 404) throw error;
+                save('release-immediately-before',{id:releaseId,http_status:404});
+                save('release-after',{id:releaseId,http_status:404});
+                outcome.action = 'old_id_already_absent_no_replacement_touched';
+                return;
+              }
+              save('release-immediately-before',fresh);
+              if (fresh.id !== releaseId || fresh.tag_name !== 'v0.6.0' || fresh.target_commitish !== process.env.CANDIDATE_SOURCE ||
+                  fresh.draft !== true || fresh.published_at !== null || fresh.prerelease !== false) {
+                throw new Error('The old release changed identity or publication state; retirement is forbidden.');
+              }
+              outcome.deletion_attempted = true;
+              save('outcome',outcome);
+              try {
+                const deleted = await github.rest.repos.deleteRelease({...repo,release_id:releaseId});
+                if (deleted.status !== 204) throw new Error('Release deletion did not return the required HTTP 204.');
+                outcome.delete_http_status = deleted.status;
+              } catch (error) {
+                if (error.status !== 404) throw error;
+                outcome.delete_http_status = 404;
+              }
+              try {
+                const response = await github.rest.repos.getRelease({...repo,release_id:releaseId});
+                save('release-after',response.data);
+                throw new Error('The old release ID is still observable after deletion.');
+              } catch (error) {
+                if (error.status !== 404) throw error;
+                save('release-after',{id:releaseId,http_status:404});
+              }
+              outcome.deleted = outcome.delete_http_status === 204;
+              outcome.action = outcome.deleted ? 'retired_exact_unpublished_draft_only' : 'old_id_already_absent_no_replacement_touched';
+            } finally {
+              save('outcome',outcome);
+            }
+      - name: Preserve before and after retirement API evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Publisher-learning-draft-retirement
+          path: retirement-evidence/
+          if-no-files-found: error
+          retention-days: 30
