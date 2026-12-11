@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+from contextlib import nullcontext
 import hashlib
 import json
 from pathlib import Path
@@ -30,17 +31,21 @@ PUBLISHED_CATALOGUE = "https://github.com/Girish2052003/Get-It-Taxed-Girish-Nall
 
 
 class MLProvisioner:
-    def __init__(self, service, settings_getter, active_audit=lambda: False):
+    def __init__(self, service, settings_getter, active_audit=lambda: False, *, ownership_factory=None):
         self.service, self.settings_getter, self.active_audit = service, settings_getter, active_audit
         self.root = checked_path(service.store.root / "provisioning", directory=True, must_exist=False)
         self.root.mkdir(mode=0o700, exist_ok=True)
         self.path = checked_path(self.root / "state.json", must_exist=False)
+        self.cancel_path = checked_path(self.root / "cancel.json", must_exist=False)
         self.lock, self.cancelled = threading.RLock(), threading.Event()
         self.thread, self.closed = None, False
+        self.ownership_factory, self._ownership = ownership_factory, None
         self.state = json.loads(self.path.read_text(encoding="utf-8")) if self.path.exists() else {"version": 1, "sources": [], "job": None}
         if self.state.get("version") != 1:
             raise ValueError("Unsupported ML provisioning state.")
-        if (self.state.get("job") or {}).get("state") == "running":
+        # A coordinated desktop may attach while the independent ALIA process
+        # is still installing. Only the scheduler owner recovers that job.
+        if ownership_factory is None and (self.state.get("job") or {}).get("state") == "running":
             self.state["job"].update(state="interrupted", summary="The previous installation stopped. Retry it explicitly; no success was assumed.")
             self._save()
 
@@ -51,12 +56,20 @@ class MLProvisioner:
     def _save(self):
         atomic_json(self.path, self.state)
 
+    def _reload(self):
+        if not self.busy and self.path.exists():
+            state = json.loads(self.path.read_text(encoding="utf-8"))
+            if state.get("version") != 1:
+                raise ValueError("Unsupported ML provisioning state.")
+            self.state = state
+
     def status(self):
         with self.lock:
+            self._reload()
             result = copy.deepcopy(self.state)
         # A status poll must not wait behind a potentially large extraction.
-        result["packs"] = [] if self.busy else self.service.library_packs.status()["packs"]
-        result["busy"] = self.busy
+        result["busy"] = self.busy or (result.get("job") or {}).get("state") == "running"
+        result["packs"] = [] if result["busy"] else self.service.library_packs.status()["packs"]
         return result
 
     def recommendations(self):
@@ -76,6 +89,7 @@ class MLProvisioner:
             group["available"] = group["available"] and descriptor["available"]
         platform = runtime_identity()
         with self.lock:
+            self._reload()
             sources = copy.deepcopy(self.state["sources"])
         for group in groups.values():
             identities = {a["id"] for a in group["algorithms"]}
@@ -121,9 +135,11 @@ class MLProvisioner:
             self._url(source.get("url"))
             seen.add(identifier)
             selected.append(copy.deepcopy(source))
-        with self.lock:
+        ownership = self.ownership_factory() if self.ownership_factory is not None and not internal else nullcontext()
+        with ownership, self.lock:
             if self.busy and not internal:
                 raise ValueError("Wait for the current optional-library operation.")
+            self._reload()
             self.state["sources"] = selected
             self._save()
         return {"configured_sources": len(selected), "summary": "Saved the selected optional library catalogue. Refresh choices to see compatible packs."}
@@ -131,6 +147,12 @@ class MLProvisioner:
     def _check(self):
         if self.cancelled.is_set() or self.closed:
             raise ProvisionCancelled("Optional library installation was cancelled.")
+        if self.cancel_path.exists():
+            if self.cancel_path.stat().st_size > 4096:
+                raise ProvisionCancelled("The optional operation cancellation record is invalid.")
+            request = json.loads(self.cancel_path.read_text(encoding="utf-8"))
+            if request.get("job_id") == (self.state.get("job") or {}).get("id"):
+                raise ProvisionCancelled("Optional library installation was cancelled.")
         if self.active_audit():
             raise ProvisionCancelled("Optional library installation stopped because an audit became active.")
 
@@ -193,10 +215,13 @@ class MLProvisioner:
                 "packages_downloaded": 0, "summary": "Loaded compatible published choices. Select a pack and explicitly authorize its installation." if selected else
                 "This catalogue has no verified pack for this private runtime. The bundled algorithms and local import remain available."}
 
-    def _download(self, url, expected, target):
+    def _download(self, url, expected, target, *, byte_budget=None):
         if self.settings_getter().get("network_mode") != "online":
             raise ValueError("Enable online mode before an authorized pack download, or import a local pack while offline.")
         self._url(url)
+        budget = MAX_ARCHIVE_BYTES if byte_budget is None else byte_budget
+        if type(budget) is not int or not 1 <= budget <= MAX_ARCHIVE_BYTES:
+            raise ValueError("The authorized download needs a valid byte budget.")
         total, content_digest = 0, hashlib.sha256()
         with httpx.Client(timeout=httpx.Timeout(30, connect=10), trust_env=False, follow_redirects=False) as client:
             for _ in range(6):
@@ -211,7 +236,7 @@ class MLProvisioner:
                     if response.status_code != 200:
                         raise ValueError("The optional library download returned HTTP " + str(response.status_code) + ".")
                     length = int(response.headers.get("content-length", "0"))
-                    if length < 0 or length > MAX_ARCHIVE_BYTES or shutil.disk_usage(target.parent).free < max(length, 256 * 1024**2):
+                    if length < 0 or length > budget or shutil.disk_usage(target.parent).free < max(length, 256 * 1024**2):
                         raise ValueError("The pack download exceeds the available storage or archive budget.")
                     last = 0.
                     with target.open("xb") as stream:
@@ -220,7 +245,7 @@ class MLProvisioner:
                             if self.settings_getter().get("network_mode") != "online":
                                 raise ProvisionCancelled("Online permission was withdrawn.")
                             total += len(block)
-                            if total > MAX_ARCHIVE_BYTES:
+                            if total > budget:
                                 raise ValueError("The optional library download exceeded its byte budget.")
                             stream.write(block)
                             content_digest.update(block)
@@ -232,34 +257,46 @@ class MLProvisioner:
                     return
         raise ValueError("The optional library download exceeded its redirect limit.")
 
-    def start(self, action, params):
+    def start(self, action, params, *, byte_budget=None):
         if params.get("consent") is not True:
             raise ValueError("Explicitly authorize this optional library or local model operation.")
         with self.lock:
             if self.closed or self.busy or self.active_audit():
                 raise ValueError("Finish the active audit or optional library operation first.")
-            if action == "install":
-                source = next((s for s in self.state["sources"] if s["id"] == params.get("source_id")), None)
-                if not source or source["platform"] != runtime_identity()["platform"]:
-                    raise ValueError("Choose a configured pack for this exact application platform.")
-                action, params = "download", {"url": source["url"], "sha256": source["sha256"], "consent": True}
-            if action == "discover":
-                params["url"] = self._url(params.get("url") or PUBLISHED_CATALOGUE)
-                if self.settings_getter().get("network_mode") != "online":
-                    raise ValueError("Online mode is required to find published packs. Offline import remains available.")
-            if action == "download":
-                self._url(params.get("url"))
-                if not SHA256.fullmatch(str(params.get("sha256", ""))):
-                    raise ValueError("A downloaded executable library pack needs its expected SHA-256.")
-                if self.settings_getter().get("network_mode") != "online":
-                    raise ValueError("Online mode is required for a pack download. Offline import remains available.")
-            identity = uuid.uuid4().hex
-            self.cancelled.clear()
-            self.state["job"] = {"id": identity, "state": "running", "action": action, "created_at": now(),
-                                 "summary": "Preparing the explicitly selected optional capability", "progress": {}}
-            self._save()
-            self.thread = threading.Thread(target=self._run, args=(action, copy.deepcopy(params)), daemon=True, name="ml-provisioning")
-            self.thread.start()
+            self._ownership = self.ownership_factory() if self.ownership_factory is not None else None
+            try:
+                self._reload()
+                if action == "install":
+                    source = next((s for s in self.state["sources"] if s["id"] == params.get("source_id")), None)
+                    if not source or source["platform"] != runtime_identity()["platform"]:
+                        raise ValueError("Choose a configured pack for this exact application platform.")
+                    action, params = "download", {"url": source["url"], "sha256": source["sha256"], "consent": True}
+                if action == "discover":
+                    params["url"] = self._url(params.get("url") or PUBLISHED_CATALOGUE)
+                    if self.settings_getter().get("network_mode") != "online":
+                        raise ValueError("Online mode is required to find published packs. Offline import remains available.")
+                if action == "download":
+                    self._url(params.get("url"))
+                    if not SHA256.fullmatch(str(params.get("sha256", ""))):
+                        raise ValueError("A downloaded executable library pack needs its expected SHA-256.")
+                    if self.settings_getter().get("network_mode") != "online":
+                        raise ValueError("Online mode is required for a pack download. Offline import remains available.")
+                    if byte_budget is not None:
+                        if type(byte_budget) is not int or not 1 <= byte_budget <= MAX_ARCHIVE_BYTES:
+                            raise ValueError("The authorized download needs a valid byte budget.")
+                        params = {**params, "_byte_budget": byte_budget}
+                identity = uuid.uuid4().hex
+                self.cancelled.clear()
+                self.state["job"] = {"id": identity, "state": "running", "action": action, "created_at": now(),
+                                     "summary": "Preparing the explicitly selected optional capability", "progress": {}}
+                self._save()
+                self.thread = threading.Thread(target=self._run, args=(action, copy.deepcopy(params)), daemon=True, name="ml-provisioning")
+                self.thread.start()
+            except BaseException:
+                if self._ownership is not None:
+                    self._ownership.close()
+                    self._ownership = None
+                raise
         return {"job_id": identity, "state": "running"}
 
     def _run(self, action, params):
@@ -271,7 +308,7 @@ class MLProvisioner:
                 with tempfile.TemporaryDirectory(prefix="pack-", dir=self.root) as directory:
                     path = Path(directory) / "selected-pack.zip" if action == "download" else checked_path(params["path"])
                     if action == "download":
-                        self._download(params["url"], params["sha256"], path)
+                        self._download(params["url"], params["sha256"], path, byte_budget=params.get("_byte_budget"))
                     self._progress("Checking the selected pack's files, platform and libraries")
                     with self.service.background.maintenance(), self.service.lock:
                         self._check()
@@ -281,6 +318,19 @@ class MLProvisioner:
                 adapter = self.service.registry.get(params["algorithm_id"])
                 if not getattr(adapter, "needs_asset", False):
                     raise ValueError("This algorithm does not use a local neural model directory.")
+                provenance = params.get("provenance")
+                if provenance is not None:
+                    if not isinstance(provenance, dict) or set(provenance) != {"source", "licence"}:
+                        raise ValueError("Model provenance requires a declared source and licence.")
+                    source, licence = provenance["source"], provenance["licence"]
+                    if (not isinstance(source, str) or len(source) > 2048 or any(ord(c) < 32 for c in source)
+                            or not isinstance(licence, str) or not licence.strip() or len(licence) > 512
+                            or any(ord(c) < 32 for c in licence)):
+                        raise ValueError("Use a bounded public model source and licence description.")
+                    self._url(source)
+                    if urlsplit(source).query:
+                        raise ValueError("Use the public model source URL without private query parameters.")
+                    provenance = {"source": source, "licence": licence, "authority": "user_declared"}
                 root = checked_path(params["path"], directory=True)
                 files, total = {}, 0
                 for path in root.rglob("*"):
@@ -304,6 +354,8 @@ class MLProvisioner:
                     config = self.service.config()
                     assets = copy.deepcopy(config["local_assets"])
                     assets[adapter.spec.id] = {"path": str(root), "sha256": aggregate, "files": files}
+                    if provenance is not None:
+                        assets[adapter.spec.id]["provenance"] = provenance
                     from .algorithms.optional import local_asset
                     local_asset({"local_asset": assets[adapter.spec.id]}, check_cancel=self._check)
                     self.service.store.configure({"local_assets": assets})
@@ -327,12 +379,22 @@ class MLProvisioner:
             state, summary, result = "cancelled", str(exc), None
         except Exception as exc:
             state, summary, result = "failed", "The optional capability operation failed: " + type(exc).__name__ + ". " + str(exc)[:500], None
-        with self.lock:
-            self.state["job"].update(state=state, summary=summary, result=result, finished_at=now())
-            self._save()
+        try:
+            with self.lock:
+                self.state["job"].update(state=state, summary=summary, result=result, finished_at=now())
+                self._save()
+        finally:
+            if self._ownership is not None:
+                self._ownership.close()
+                self._ownership = None
 
     def cancel(self):
         self.cancelled.set()
+        with self.lock:
+            self._reload()
+            job = self.state.get("job") or {}
+            if job.get("state") == "running":
+                atomic_json(self.cancel_path, {"version": 1, "job_id": job["id"]})
         return {"status": "cancellation_requested", "summary": "The optional operation will stop at its next bounded file or network step."}
 
     def close(self):
@@ -346,7 +408,7 @@ class MLProvisioner:
         allowed = {"status": set(), "recommendations": set(), "cancel": set(), "configure": {"sources"},
                    "discover": {"url", "consent"},
                    "install": {"source_id", "consent"}, "download": {"url", "sha256", "consent"},
-                   "import": {"path", "sha256", "consent"}, "asset": {"algorithm_id", "path", "sha256", "consent"},
+                   "import": {"path", "sha256", "consent"}, "asset": {"algorithm_id", "path", "sha256", "consent", "provenance"},
                    "remove": {"pack_id", "consent"}}
         if action not in allowed or not isinstance(params, dict) or set(params) - allowed[action]:
             raise ValueError("Unknown optional library request.")

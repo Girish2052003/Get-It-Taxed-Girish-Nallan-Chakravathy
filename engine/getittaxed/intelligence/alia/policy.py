@@ -1,0 +1,119 @@
+"""Explicit per-user ALIA permission, without rewriting retained AICL choices."""
+from __future__ import annotations
+
+import copy
+import time
+
+from .lifecycle import FileLock, private_root, read_private_json, write_private_json
+
+
+POLICY_VERSION = 1
+DEFAULT_POLICY = {
+    "version": POLICY_VERSION, "onboarding_completed": False,
+    "persistent_runtime": False, "login_startup": False, "proactive": True,
+    "autonomous_provisioning": False, "catalogue_sha256": None,
+    "max_pack_bytes": 512 * 1024**2, "daily_download_bytes": 1024**3,
+    "min_free_disk_mb": 1024, "experiment_interval_seconds": 3600,
+    "recovery_interval_seconds": 300,
+}
+PRIVACY_CHOICES = frozenset({"enabled", "auto_learn", "auto_promote", "behavior_enabled",
+                            "behavior_personalization", "background_learning"})
+POLICY_CHOICES = frozenset(DEFAULT_POLICY) - {"version", "onboarding_completed", "catalogue_sha256"}
+
+
+def validate_policy(value):
+    if not isinstance(value, dict) or set(value) - (set(DEFAULT_POLICY) | {"updated_epoch", "consent_epoch"}):
+        raise ValueError("Unknown persistent intelligence policy.")
+    result = copy.deepcopy(DEFAULT_POLICY)
+    result.update(value)
+    if type(result["version"]) is not int or result["version"] != POLICY_VERSION:
+        raise ValueError("This intelligence policy requires a compatible application version.")
+    for key in ("onboarding_completed", "persistent_runtime", "login_startup", "proactive", "autonomous_provisioning"):
+        if type(result[key]) is not bool:
+            raise ValueError("Intelligence permission switches must be true or false.")
+    for key, low, high in (("max_pack_bytes", 1024, 8 * 1024**3),
+                           ("daily_download_bytes", 1024, 32 * 1024**3),
+                           ("min_free_disk_mb", 128, 1048576),
+                           ("experiment_interval_seconds", 60, 604800),
+                           ("recovery_interval_seconds", 30, 86400)):
+        if type(result[key]) is not int or not low <= result[key] <= high:
+            raise ValueError("The intelligence resource policy has an invalid bounded setting.")
+    if result["max_pack_bytes"] > result["daily_download_bytes"]:
+        raise ValueError("The individual pack budget exceeds the daily download budget.")
+    commitment = result["catalogue_sha256"]
+    if commitment is not None:
+        import re
+        if not isinstance(commitment, str) or not re.fullmatch(r"[0-9a-f]{64}", commitment):
+            raise ValueError("Authorize an exact verified catalogue fingerprint.")
+    if result["autonomous_provisioning"] and not commitment:
+        raise ValueError("Automatic provisioning needs an explicitly authorized catalogue.")
+    if result["login_startup"] and not result["persistent_runtime"]:
+        raise ValueError("Login startup requires permission for the persistent runtime.")
+    if not result["onboarding_completed"] and (result["persistent_runtime"] or result["autonomous_provisioning"]):
+        raise ValueError("Complete intelligence onboarding before authorizing autonomous work.")
+    return result
+
+
+class PolicyStore:
+    def __init__(self, data_dir, *, fresh_install=False):
+        self.root = private_root(data_dir)
+        self.path = self.root / "policy.json"
+        self.fresh_install = bool(fresh_install)
+
+    def get(self):
+        return validate_policy(read_private_json(self.path, default=DEFAULT_POLICY))
+
+    def status(self, service=None):
+        value = self.get()
+        config = service.config() if service is not None else None
+        recommendations = {"persistent_runtime": True, "login_startup": True, "proactive": True,
+                           "behavior_enabled": True, "enabled": True, "auto_learn": True,
+                           "auto_promote": True, "background_learning": True}
+        return {"policy": value, "onboarding_required": not value["onboarding_completed"],
+                "recommended_choices": recommendations,
+                "current_privacy_choices": {k: config[k] for k in sorted(PRIVACY_CHOICES)} if config else {},
+                "fresh_install": self.fresh_install,
+                "disclosure": "Optional local intelligence uses approved audit experience and app interaction categories. "
+                              "Login startup and work after closing the window require your permission. "
+                              "It does not observe other applications or collect input text, credentials, or financial values.",
+                "existing_choices_preserved": True}
+
+    def configure(self, choices, *, consent=False, service=None, catalogue_sha256=None):
+        if not isinstance(choices, dict) or set(choices) - (POLICY_CHOICES | PRIVACY_CHOICES):
+            raise ValueError("Choose the disclosed intelligence permission and resource settings.")
+        privacy = {key: value for key, value in choices.items() if key in PRIVACY_CHOICES}
+        if any(type(value) is not bool for value in privacy.values()):
+            raise ValueError("Learning privacy choices must be true or false.")
+        if privacy and service is None:
+            raise ValueError("The existing learning service is required to save privacy choices.")
+        with FileLock(self.root / "policy.lock", timeout=5):
+            previous = self.get()
+            proposed = {**previous, **{k: v for k, v in choices.items() if k in POLICY_CHOICES}}
+            permission_increase = any(proposed[key] and not previous[key] for key in
+                                      ("persistent_runtime", "login_startup", "autonomous_provisioning"))
+            if service is not None:
+                old_privacy = service.config()
+                permission_increase = permission_increase or any(value and not old_privacy[key] for key, value in privacy.items())
+            if permission_increase and consent is not True:
+                raise ValueError("Explicitly authorize these intelligence permissions first.")
+            if consent is True:
+                proposed.update(onboarding_completed=True, consent_epoch=time.time())
+            if catalogue_sha256 is not None:
+                if consent is not True:
+                    raise ValueError("Authorize the selected catalogue before changing its trust commitment.")
+                proposed["catalogue_sha256"] = catalogue_sha256
+            if not proposed["persistent_runtime"]:
+                proposed["login_startup"] = False
+            proposed["updated_epoch"] = time.time()
+            validated = validate_policy(proposed)
+            # Permission reduction reaches the durable ALIA gate before changing
+            # AICL; an interrupted save cannot leave autonomous collection on.
+            write_private_json(self.path, validated)
+            if privacy:
+                service.configure(privacy)
+        return self.status(service)
+
+    def authorized(self, service=None):
+        value = self.get()
+        return bool(value["onboarding_completed"] and value["persistent_runtime"]
+                    and (service is None or service.config()["enabled"]))

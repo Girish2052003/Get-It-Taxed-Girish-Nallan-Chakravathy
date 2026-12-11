@@ -147,7 +147,8 @@ class BackgroundLearning:
                                                  "AND source!='implicit_preference' LIMIT 1", (scope["key"], capability)).fetchone()
                     if not independent:
                         continue
-                self.store.enqueue_training(scope["company"], capability, config=config)
+                scoped_config = {**config, "_scope_branch": scope["branch"]} if scope.get("branch") else config
+                self.store.enqueue_training(scope["company"], capability, config=scoped_config)
 
     def _run(self):
         while not self._stop.is_set():
@@ -240,6 +241,8 @@ class BackgroundLearning:
                 # Identity stays pinned to the job; present privacy/resource choices govern work.
                 execution_config = {**config, "organization_id": job["scope_identity"]["organization_id"],
                                     "user_id": job["scope_identity"]["user_id"]}
+                if job["scope_identity"].get("branch"):
+                    execution_config["_scope_branch"] = job["scope_identity"]["branch"]
                 try:
                     result = self.learner.train(job["company"], job["capability"], config=execution_config, cancelled=cancelled)
                 except Exception as exc:
