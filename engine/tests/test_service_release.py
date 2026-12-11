@@ -30,8 +30,23 @@ def wait_for(app, run_id, timeout=30):
     while run_id in app.active and time.monotonic() < until:
         time.sleep(.025)
     if run_id in app.active:
-        app.cancel(run_id)
-        raise AssertionError("Audit supervisor failed to settle within the test deadline")
+        try:
+            # Failure-only observation: do not import or inspect anything on a
+            # successful wait, and retain the original deadline/cancellation.
+            from scripts.diagnose_service_release import snapshot
+            observed = snapshot(app, run_id, "before_original_cancel", time.monotonic() - (until - timeout))
+            # Keep the pending phase before the bounded parent-stack tail.
+            ordered = {key: observed[key] for key in (
+                "phase", "elapsed_wait_seconds", "observed_before_original_cancel", "run",
+                "planning_checkpoints", "active_owner", "parent") if key in observed}
+            detail = json.dumps(ordered, ensure_ascii=True, allow_nan=False, separators=(",", ":"))
+            if len(detail) > 65536:
+                detail = detail[:65500] + "... [diagnostic truncated at 64 KiB]"
+        except Exception as error:
+            detail = "Diagnostic unavailable: " + type(error).__name__
+        finally:
+            app.cancel(run_id)
+        raise AssertionError("Audit supervisor failed to settle within the test deadline\nPre-cancel state: " + detail)
     return app.record(run_id)
 
 
@@ -563,6 +578,97 @@ class ServiceReleaseTests(unittest.TestCase):
         self.assertEqual(book["Audit"]["C2"].value, 4)
         self.assertEqual(book["Audit"]["E2"].value, 8)
         book.close()
+
+
+class ServiceWaitDiagnostics(unittest.TestCase):
+    def test_timeout_preserves_selected_state_before_cancelling(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        run_id = "a" * 32
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            directory = root / "runs" / run_id
+            directory.mkdir(parents=True)
+            path = directory / "run.json"
+            path.write_text(json.dumps({"status": "planning", "progress": {"message": "Interpreting fixture"},
+                                        "settings": {"api_key": "DO_NOT_EXPORT"}, "reports": [], "issues": []}))
+            (directory / "planning-checkpoints.json").write_text(json.dumps({
+                "plan:page:1": {"attempts": 1, "in_flight": True, "proposal": {"secret": "DO_NOT_EXPORT"}}}))
+            owner = threading.current_thread()
+            app = SimpleNamespace(data_dir=root, active={run_id: (None, owner)}, lock=threading.RLock(),
+                                  foreground_leases={}, supervisors={owner}, supervisor_failures={}, record=Mock())
+            def cancel(identity):
+                self.assertEqual(identity, run_id)
+                path.write_text(json.dumps({"status": "cancelled"}))
+                app.active.clear()
+            app.cancel = Mock(side_effect=cancel)
+            self.assertEqual(wait_for.__defaults__, (30,))
+            with patch.object(time, "monotonic", side_effect=[10, 41, 41.25]), patch.object(time, "sleep") as sleep:
+                with self.assertRaisesRegex(AssertionError, "Audit supervisor failed to settle within the test deadline") as raised:
+                    wait_for(app, run_id)
+            detail = str(raised.exception).split("\nPre-cancel state: ", 1)[1]
+            observed = json.loads(detail)
+            self.assertEqual(observed["run"]["status"], "planning")
+            self.assertEqual(observed["run"]["progress"]["message"], "Interpreting fixture")
+            self.assertEqual(observed["planning_checkpoints"]["plan:page:1"], {"attempts": 1, "in_flight": True})
+            self.assertTrue(observed["observed_before_original_cancel"])
+            self.assertEqual(observed["elapsed_wait_seconds"], 31.25)
+            self.assertTrue(observed["active_owner"]["present"])
+            self.assertEqual(observed["parent"]["scope"], "parent_process_only")
+            self.assertNotIn("DO_NOT_EXPORT", detail)
+            self.assertLessEqual(len(detail), 65536)
+            self.assertEqual(json.loads(path.read_text())["status"], "cancelled")
+            app.cancel.assert_called_once_with(run_id)
+            app.record.assert_not_called()
+            sleep.assert_not_called()
+
+    def test_observation_errors_still_cancel_and_fail(self):
+        import builtins
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        import scripts.diagnose_service_release as diagnostics
+        original_import = builtins.__import__
+        run_id = "a" * 32
+        for boundary, category in (("import", "ImportError"), ("snapshot", "RuntimeError"), ("encoding", "TypeError")):
+            with self.subTest(boundary=boundary):
+                app = SimpleNamespace(active={run_id: None}, cancel=Mock(), record=Mock())
+                def import_module(name, *args, **kwargs):
+                    if boundary == "import" and name == "scripts.diagnose_service_release":
+                        raise ImportError("Injected observation import failure")
+                    return original_import(name, *args, **kwargs)
+                observation = patch.object(diagnostics, "snapshot", return_value={"phase": "before_original_cancel"},
+                    side_effect=RuntimeError("Injected observation failure") if boundary == "snapshot" else None)
+                original_encoder = json.dumps
+                def encode(*args, **kwargs):
+                    if boundary == "encoding":
+                        raise TypeError("Injected diagnostic encoding failure")
+                    return original_encoder(*args, **kwargs)
+                with observation, patch.object(builtins, "__import__", side_effect=import_module), \
+                        patch.object(json, "dumps", side_effect=encode), \
+                        patch.object(time, "monotonic", side_effect=[10, 41, 41.25]):
+                    with self.assertRaisesRegex(AssertionError, "Audit supervisor failed to settle within the test deadline") as raised:
+                        wait_for(app, run_id)
+                self.assertIn("Diagnostic unavailable: " + category, str(raised.exception))
+                app.cancel.assert_called_once_with(run_id)
+                app.record.assert_not_called()
+
+    def test_successful_wait_returns_original_record_without_diagnostic_import(self):
+        import builtins
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        original_import = builtins.__import__
+        def import_module(name, *args, **kwargs):
+            if name == "scripts.diagnose_service_release":
+                raise AssertionError("A successful wait must not import diagnostics")
+            return original_import(name, *args, **kwargs)
+        record = {"status": "verified"}
+        app = SimpleNamespace(active={}, cancel=Mock(), record=Mock(return_value=record))
+        with patch.object(builtins, "__import__", side_effect=import_module), patch.object(time, "monotonic", return_value=10), \
+                patch.object(time, "sleep") as sleep:
+            self.assertIs(wait_for(app, "a" * 32), record)
+        app.record.assert_called_once_with("a" * 32)
+        app.cancel.assert_not_called()
+        sleep.assert_not_called()
 
 
 if __name__ == "__main__":
