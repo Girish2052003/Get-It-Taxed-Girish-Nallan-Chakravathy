@@ -111,9 +111,18 @@ def exercise(workspace, iterations, seconds, result):
             result["repeatability_checks"] += 1
 
             before = os.stat(source, follow_symlinks=False)
-            os.utime(source, ns=(before.st_atime_ns, before.st_mtime_ns + 2_000_000_000), follow_symlinks=False)
+            demand(stat.S_ISREG(before.st_mode) and not getattr(before, "st_file_attributes", 0) & 0x400
+                   and before.st_ino != 0,
+                   "Timestamp mutation requires the probe's identified regular non-reparse fixture file.")
+            # Windows Python cannot pass follow_symlinks=False to utime. This
+            # is our freshly created private file, before any fixture link is
+            # created; verify its identity again after the supported mutation.
+            os.utime(source, ns=(before.st_atime_ns, before.st_mtime_ns + 2_000_000_000))
             after = os.stat(source, follow_symlinks=False)
             mutation = {"relative_path": "records.csv", "before": metadata(before), "after": metadata(after)}
+            demand(stat.S_ISREG(after.st_mode) and not getattr(after, "st_file_attributes", 0) & 0x400
+                   and (after.st_dev, after.st_ino, after.st_mode) == (before.st_dev, before.st_ino, before.st_mode),
+                   "Timestamp mutation changed the synthetic fixture file identity or type.")
             demand(after.st_mtime_ns != before.st_mtime_ns and after.st_size == before.st_size,
                    "The real same-size timestamp mutation was not observed on this filesystem.")
             changed = scan(root, "metadata_changed", observations, deadline)
