@@ -267,18 +267,8 @@ class LoginStartup:
         if type(enabled) is not bool:
             raise ValueError("Choose whether this user may start intelligence at login.")
         if os.name == "nt":
-            import winreg
-            with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run",
-                                    0, winreg.KEY_SET_VALUE) as key:
-                if enabled:
-                    winreg.SetValueEx(key, self.identity, 0, winreg.REG_SZ,
-                                     subprocess.list2cmdline(runtime_command(self.data_dir)))
-                else:
-                    try:
-                        winreg.DeleteValue(key, self.identity)
-                    except FileNotFoundError:
-                        pass
-            return {"registered": enabled, "backend": "windows_current_user_run"}
+            from .windows_startup import configure_registration
+            return configure_registration(self.identity, runtime_command(self.data_dir), enabled)
         if not sys.platform.startswith("linux"):
             return {"registered": False, "backend": "unsupported", "reason": "Login startup is supported on Windows and Linux."}
         directory = self.config_home / "systemd" / "user"
@@ -306,12 +296,9 @@ class LoginStartup:
     def status(self):
         try:
             if os.name == "nt":
-                import winreg
-                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run",
-                                    0, winreg.KEY_QUERY_VALUE) as key:
-                    value, kind = winreg.QueryValueEx(key, self.identity)
-                return {"registered": kind == winreg.REG_SZ and value == subprocess.list2cmdline(runtime_command(self.data_dir)),
-                        "backend": "windows_current_user_run"}
+                from .windows_startup import inspect_registration
+                result = inspect_registration(self.identity, runtime_command(self.data_dir))
+                return {"registered": result["registered"], "backend": result["backend"]}
             if sys.platform.startswith("linux"):
                 directory = self.config_home / "systemd" / "user"
                 path = _ordinary(directory / (self.identity + ".service"))

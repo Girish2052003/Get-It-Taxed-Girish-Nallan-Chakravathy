@@ -35,6 +35,7 @@ model-written amount.
 | `three-mode-benchmark.json` | Actual independent application runs on identical template/source bytes | Saved financial equivalence, real shared ML, deterministic provider isolation and measured time/CPU/memory for this workload |
 | `financial-execution-1000.json` and `financial-execution-10000.json` | Actual complete audits over unique synthetic XLSX populations, with independent raw and saved-report checks | The declared complete financial workloads produced the checked results |
 | `source-scale-100000.json` and `source-scale-1000000.json` | Real physical source files, retained indexes and independent raw-record reconciliation | Full source discovery/index coverage at these sizes; this is not a million-report audit |
+| `alia-installed-<platform>.json` for each of the five release platforms | Actual installed registration and startup command, authenticated detached runtime, engine-owner exit, process-loss recovery and permission cleanup | The installed startup mechanism and retained scoped work survive the declared process transitions; an OS login or reboot is not claimed |
 | `v06-requirements-engine.json` | Requirement, source and executed-test reconciliation | Engine acceptance only; publication is still disallowed |
 | `previous-upgrade-validation.json` | Retained historical upgrade cases and five actual publisher installer handoffs, updates and rollbacks | Original trust is preserved; installed private state and compatible learning survive the real transitions |
 | `v06-requirements-release.json` | Final reconciliation of engine, scale and actual native migration receipts | All recorded mandatory release gates passed for the exact built source |
@@ -56,10 +57,28 @@ paths, passing executed tests and source-bound benchmark evidence. It rejects a
 missing requirement, empty test coverage, stale source or a failed check.
 
 The engine stage deliberately reports `engine_validated_release_pending`.
-Publication still needs the two financial scales, two source scales and all
-five genuine installer/update/rollback transitions. The publisher runs the
-release stage before making the draft public or activating the new feed.
+Publication still needs the two financial scales, two source scales, all five
+installed ALIA lifecycle receipts and all five genuine installer/update/rollback
+transitions. The publisher runs the release stage before making the draft public
+or activating the new feed.
 The separate online delivery workflow then verifies the live public route.
+
+Installed ALIA evidence is separate from the desktop forms probe. The forms
+receipt deliberately records `persistent_startup_tested: false`; testing its
+controls does not establish a background process or OS registration. The
+installed lifecycle probe must record the actual current-user registration,
+installed command and private runtime identity, authenticated process generations,
+durable scoped state and jobs before and after the declared exits, and successful
+revocation and cleanup. A collection of successful Boolean flags cannot replace
+those observations. The release gate rejects missing platforms, stale source,
+different installed engine files and incomplete lifecycle records.
+
+The probe invokes the registered installed startup command and exercises actual
+process loss. It does not reboot the runner or observe an OS login event. Its
+receipt preserves both limits explicitly. This component acceptance supports the
+implemented startup and recovery mechanism; it is not evidence that a physical
+reboot or interactive login was performed. The supplied architecture's restart
+scenario must retain this distinction in release reporting.
 
 During development, run the checks affected by a change. The final build runs
 the mandatory complete gates. An unrelated small edit does not justify repeatedly

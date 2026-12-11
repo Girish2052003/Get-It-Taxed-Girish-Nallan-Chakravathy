@@ -273,7 +273,8 @@ def engine_acceptance(register, suite, desktop, longitudinal, three_modes, *, so
             "limits": register.get("evidence_limits", []),
             "required_release_gates": ["five_native_targets", "actual_installer_publisher_handoff", "signed_update_rollback",
                                        "1000_and_10000_financial_workbooks", "100000_and_1000000_source_files",
-                                       "qualified_optional_model_and_native_provisioning"]}
+                                       "qualified_optional_model_and_native_provisioning",
+                                       "installed_alia_startup_persistence_and_recovery"]}
 
 
 def verify_scale_receipts(financial, sources, *, source_commit, current=None):
@@ -344,6 +345,61 @@ def verify_optional_model_release(directory, source_commit):
                                                           "receipt_sha256": sha256(path)} for path in paths}}
 
 
+def validate_installed_alia_summary(summary):
+    """Keep public receipt refreshes within the measured lifecycle claim."""
+    reason = "Formal release evidence has incomplete installed ALIA lifecycle acceptance"
+    demand(isinstance(summary, dict) and summary.get("scope") == "installed_command_and_process_loss"
+           and all(summary.get(field) is False for field in
+                   ("os_login_event_observed", "os_reboot_observed", "gui_close_observed")), reason)
+    platforms = summary.get("platforms", {})
+    demand(isinstance(platforms, dict) and set(platforms) == PLATFORMS, reason)
+    for platform, item in platforms.items():
+        demand(isinstance(item, dict) and all(isinstance(item.get(field), str) and re.fullmatch(r"[0-9a-f]{64}", item[field])
+               for field in ("receipt_sha256", "private_runtime_sha256", "startup_command_sha256")), reason)
+        if platform.startswith("linux-"):
+            demand(item.get("registration_backend") == "linux_user_systemd"
+                   and item.get("execution_mode") == "matching_linux_abi"
+                   and "native_execution" in item and item["native_execution"] is None, reason)
+        else:
+            modes = {"native", "wow64_compatibility"} if platform == "win-x86" else {"native"}
+            demand(item.get("registration_backend") in {"windows_current_user_run", "windows_current_user_startup_folder"}
+                   and item.get("execution_mode") in modes
+                   and item.get("native_execution") is (item["execution_mode"] == "native"), reason)
+    return summary
+
+
+def verify_installed_alia_release(directory, source_commit):
+    """Require observed installed lifecycle transitions for every release target."""
+    from verify_alia_installation import source_identity, validate_result
+    directory = Path(directory)
+    expected_names = {f"alia-installed-{platform}.json" for platform in PLATFORMS}
+    demand({path.name for path in directory.glob("alia-installed-*.json")} == expected_names,
+           "Installed ALIA evidence must cover exactly all five release platforms")
+    demand(re.fullmatch(r"[0-9a-f]{40}", str(source_commit)), "Installed ALIA evidence needs its exact candidate commit")
+    # Publisher metadata may have a later Git HEAD. The existing engine gate
+    # binds all current release inputs to the accepted candidate; compare the
+    # native receipt's canonical engine/probe bytes with those same current
+    # inputs and retain the actual built candidate identity here.
+    expected_source = {**source_identity(), "source_commit": source_commit}
+    verified = {}
+    for platform in sorted(PLATFORMS):
+        path = directory / f"alia-installed-{platform}.json"
+        demand(path.is_file() and not path.is_symlink(), "Installed ALIA evidence must be a regular generated receipt")
+        receipt = load(path)
+        demand(isinstance(receipt, dict) and receipt.get("source_identity") == expected_source,
+               "Installed ALIA evidence belongs to different candidate source or acceptance code")
+        # This validates measured registration, native identity and ordered
+        # process/job observations. A passed flag or forms receipt is not enough.
+        validate_result(receipt, platform, "0.6.0", expected_source=expected_source)
+        verified[platform] = {"receipt_sha256": sha256(path), "execution_mode": receipt["execution_mode"],
+                              "native_execution": receipt["native_execution"],
+                              "private_runtime_sha256": receipt["private_runtime_sha256"],
+                              "registration_backend": receipt["registration"]["backend"],
+                              "startup_command_sha256": receipt["registration"]["command_sha256"]}
+    return validate_installed_alia_summary({"scope": "installed_command_and_process_loss", "platforms": verified,
+            "os_login_event_observed": False, "os_reboot_observed": False, "gui_close_observed": False})
+
+
 def release_acceptance(engine, upgrades, financial, sources, *, source_commit, directory=None):
     demand(engine.get("status") == "engine_validated_release_pending" and engine.get("passed") is True
            and engine.get("requirement_count") == 145 and [item["id"] for item in engine["requirements"]] == EXPECTED_IDS,
@@ -367,11 +423,13 @@ def release_acceptance(engine, upgrades, financial, sources, *, source_commit, d
     verify_scale_receipts(financial, sources, source_commit=source_commit, current=current)
     demand(directory is not None, "Optional model delivery evidence is mandatory")
     optional_models = verify_optional_model_release(directory, source_commit)
+    installed_alia = verify_installed_alia_release(directory, source_commit)
     return {**engine, "status": "release_validated", "publication_allowed": True,
             "requirements": [{**row, "status": "validated", "release_gates_pending": []} for row in engine["requirements"]],
             "native_platforms": sorted(PLATFORMS), "historical_upgrade_cases": len(expected),
             "financial_workloads": sorted(financial), "source_workloads": sorted(sources),
             "optional_models": optional_models,
+            "installed_alia": installed_alia,
             "online_delivery": "The activated public feed is checked after publication by the separate live delivery workflow."}
 
 

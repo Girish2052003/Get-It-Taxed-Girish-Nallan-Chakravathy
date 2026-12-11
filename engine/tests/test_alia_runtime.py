@@ -276,6 +276,7 @@ class PolicyAndOwnership(RuntimeFixture):
             DeleteValue=lambda key, name: values.pop(name))
         with patch("getittaxed.intelligence.alia.lifecycle.os", SimpleNamespace(name="nt")), \
              patch.dict(sys.modules, {"winreg": registry}), \
+             patch("getittaxed.intelligence.alia.windows_startup.startup_folder", return_value=self.root / "Startup"), \
              patch("getittaxed.intelligence.alia.lifecycle.runtime_command",
                    return_value=[r"C:\Synthetic Program\pythonw.exe", r"C:\Synthetic Program\runtime.py", "supervise"]):
             self.assertTrue(startup.configure(True)["registered"])

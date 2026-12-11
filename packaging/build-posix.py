@@ -273,6 +273,10 @@ def installed_gate(platform, installers, output, version):
                "default_user_data_writable": os.access(default_data, os.W_OK),
                "repeat_system_seed_launch_preserved_user_copy": platform.startswith("linux-"),
                "desktop_integration_receipt": "installed-demo/desktop-integration.json"})
+    if platform.startswith("linux-"):
+        run([sys.executable, ROOT / "scripts/verify_alia_installation.py", "--installed", installed,
+             "--workspace", output / "alia-installed-workspace", "--evidence", output / "alia-installed.json",
+             "--platform", platform, "--version", version], timeout=360)
     # The update harness owns an isolated native installation copy and restores
     # its test signing key. It never mutates the portable or a production pin.
     isolated = output / "native-update-installation"

@@ -436,7 +436,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          for evidence in v06-requirements-engine.json engine-tests.json alia-longitudinal.json three-mode-benchmark.json headless-bindings.json financial-execution-1000.json financial-execution-10000.json source-scale-100000.json source-scale-1000000.json ML-Catalogue.json 'pretrained-provisioning-*.json'; do
+          for evidence in v06-requirements-engine.json engine-tests.json alia-longitudinal.json three-mode-benchmark.json headless-bindings.json financial-execution-1000.json financial-execution-10000.json source-scale-100000.json source-scale-1000000.json ML-Catalogue.json 'pretrained-provisioning-*.json' 'alia-installed-*.json'; do
             gh release download "v$VERSION" --pattern "$evidence" --dir tested
           done
           source_commit=$(python -c 'from pathlib import Path; print(next(x.removeprefix("Source commit: ") for x in Path("tested/BUILD-RECEIPT.txt").read_text().splitlines() if x.startswith("Source commit: ")))')

@@ -75,6 +75,15 @@
           "kind": "engine",
           "path": "engine/tests/test_intelligence_completion_ownership.py",
           "scenario": "Audit status remains occupied until its actual foreground lease is released; status reads stay responsive and another registered owner is preserved."
+        },
+        {
+          "kind": "engine",
+          "path": "engine/tests/test_installed_alia_probe.py",
+          "scenario": "Installed-runtime evidence must bind the complete source population, actual private process, authenticated singleton and ordered recovery observations."
+        },
+        {
+          "kind": "native_release",
+          "scenario": "All five installed targets execute their actual registered startup command and preserve authenticated runtime ownership after the installed engine host exits. This component gate does not claim an OS login, reboot or GUI-window-close event."
         }
       ],
       "evidence": [],
@@ -88,6 +97,8 @@
       "implementation": [
         "engine/getittaxed/intelligence/alia/runtime.py",
         "engine/getittaxed/intelligence/alia/recovery.py",
+        "engine/getittaxed/intelligence/alia/lifecycle.py",
+        "engine/getittaxed/intelligence/alia/windows_startup.py",
         "engine/getittaxed/intelligence/alia/operational_runtime.py"
       ],
       "acceptance": [
@@ -102,8 +113,18 @@
           "scenario": "Authorized login startup follows the installed engine; stale ownership and interrupted work recover without completed labels."
         },
         {
+          "kind": "engine",
+          "path": "engine/tests/test_alia_windows_startup.py",
+          "scenario": "Windows persists short Run commands or complete long Unicode Startup shortcuts, reads back the selected representation and removes both owned representations on revocation."
+        },
+        {
+          "kind": "engine",
+          "path": "engine/tests/test_installed_alia_probe.py",
+          "scenario": "Reject absent, stale or flags-only native startup evidence and require actual ordered process-loss recovery with retained learning state and requeued pending work."
+        },
+        {
           "kind": "native_release",
-          "scenario": "Authorized login startup follows the installed engine; stale ownership and interrupted work recover without completed labels."
+          "scenario": "Invoke each installed target's actual current-user registration, observe daemon recovery, restart after losing both processes and verify retained synthetic model, feedback and pending job. Actual OS login and reboot events remain outside this component experiment."
         }
       ],
       "evidence": [],
@@ -124,6 +145,15 @@
           "kind": "engine",
           "path": "engine/tests/test_alia_runtime_operations.py",
           "scenario": "An explicitly authorized detached runtime continues permitted local work after the GUI and its service close."
+        },
+        {
+          "kind": "engine",
+          "path": "engine/tests/test_alia_runtime.py",
+          "scenario": "Detached learning and update quiescence use actual runtime processes after the desktop-side controller and service have closed; resource observations are controlled in this separate learning experiment."
+        },
+        {
+          "kind": "native_release",
+          "scenario": "The installed registered runtime retains its authenticated generation and synthetic learned state after the real installed engine host exits. This component observation complements the separate detached-learning test and does not claim observed GUI-window closure or completed post-exit training."
         }
       ],
       "evidence": [],

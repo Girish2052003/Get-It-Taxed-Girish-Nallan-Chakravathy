@@ -119,6 +119,19 @@ jobs:
             python scripts/windows_runtime.py requirements --architecture "$ARCHITECTURE" --requirements engine/requirements.txt --output "$requirements"
           fi
           python -m pip install -r "$requirements" -r engine/requirements-dev.txt
+      - name: Prepare the real Linux current-user service manager
+        if: runner.os == 'Linux'
+        id: alia-user-service
+        shell: bash
+        run: |
+          alia_uid=$(id -u)
+          alia_linger=$(loginctl show-user "$alia_uid" --property=Linger --value 2>/dev/null || true)
+          if [ "$alia_linger" != yes ]; then alia_linger=no; fi
+          echo "previous_linger=$alia_linger" >> "$GITHUB_OUTPUT"
+          sudo loginctl enable-linger "$alia_uid"
+          sudo systemctl start "user@$alia_uid.service"
+          echo "GETITTAXED_ALIA_USER_RUNTIME_DIR=/run/user/$alia_uid" >> "$GITHUB_ENV"
+          XDG_RUNTIME_DIR="/run/user/$alia_uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$alia_uid/bus" systemctl --user show-environment > /dev/null
       - name: Ensure Windows installer compiler
         if: runner.os == 'Windows'
         shell: pwsh
@@ -152,6 +165,10 @@ jobs:
             artifacts/installed-native-architecture.json
             artifacts/portable-integrity.json
             artifacts/update-validation.json
+            artifacts/alia-installed.json
             artifacts/posix-build.json
             artifacts/installer-validation.json
             artifacts/installed-demo/desktop-integration.json
+      - name: Restore the runner's prior user-manager choice
+        if: ${{ always() && runner.os == 'Linux' && steps.alia-user-service.outputs.previous_linger == 'no' }}
+        run: sudo loginctl disable-linger "$(id -u)"

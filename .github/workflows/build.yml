@@ -384,6 +384,7 @@ jobs:
           artifacts/install-smoke/update-recovery.log
           artifacts/bundled-demo-log.jsonl
           artifacts/update-validation.json
+          artifacts/alia-installed.json
 
           artifacts/native-architecture.json
           artifacts/installed-native-architecture.json
@@ -440,6 +441,19 @@ jobs:
     - name: Install native build dependencies
       id: dependencies
       run: python -m pip install -r engine/requirements.txt -r engine/requirements-dev.txt
+    - name: Prepare the real Linux current-user service manager
+      if: runner.os == 'Linux'
+      id: alia-user-service
+      shell: bash
+      run: |
+        alia_uid=$(id -u)
+        alia_linger=$(loginctl show-user "$alia_uid" --property=Linger --value 2>/dev/null || true)
+        if [ "$alia_linger" != yes ]; then alia_linger=no; fi
+        echo "previous_linger=$alia_linger" >> "$GITHUB_OUTPUT"
+        sudo loginctl enable-linger "$alia_uid"
+        sudo systemctl start "user@$alia_uid.service"
+        echo "GETITTAXED_ALIA_USER_RUNTIME_DIR=/run/user/$alia_uid" >> "$GITHUB_ENV"
+        XDG_RUNTIME_DIR="/run/user/$alia_uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$alia_uid/bus" systemctl --user show-environment > /dev/null
     - name: Run native engine and recovery regression tests
       shell: bash
       run: |
@@ -507,11 +521,15 @@ jobs:
           artifacts/portable-integrity.json
           artifacts/installer-validation.json
           artifacts/update-validation.json
+          artifacts/alia-installed.json
           artifacts/posix-build.json
           artifacts/installed-demo/desktop-integration.json
           artifacts/installed-demo/desktop-health-failed.txt
           artifacts/installed-demo/**/run-manifest.json
         if-no-files-found: warn
+    - name: Restore the runner's prior user-manager choice
+      if: ${{ always() && runner.os == 'Linux' && steps.alia-user-service.outputs.previous_linger == 'no' }}
+      run: sudo loginctl disable-linger "$(id -u)"
     needs:
     - targets
   cleanup:
@@ -622,12 +640,14 @@ jobs:
             cp "native-evidence/Windows-validation-evidence-$architecture/$evidence.json" "release-files/$evidence-$architecture.json"
           done
           cp "native-evidence/Windows-validation-evidence-$architecture/installed-demo/desktop-integration.json" "release-files/desktop-learning-win-$architecture.json"
+          cp "native-evidence/Windows-validation-evidence-$architecture/alia-installed.json" "release-files/alia-installed-win-$architecture.json"
         done
         for platform in linux-x64 linux-arm64; do
           for evidence in native-credentials managed-runtime-validation runtime-preparation native-architecture installed-native-architecture portable-integrity installer-validation update-validation posix-build; do
             cp "native-evidence/POSIX-validation-evidence-$platform/$evidence.json" "release-files/$evidence-$platform.json"
           done
           cp "native-evidence/POSIX-validation-evidence-$platform/installed-demo/desktop-integration.json" "release-files/desktop-learning-$platform.json"
+          cp "native-evidence/POSIX-validation-evidence-$platform/alia-installed.json" "release-files/alia-installed-$platform.json"
         done
     - name: Stage the tested version as a source-bound draft
       env:

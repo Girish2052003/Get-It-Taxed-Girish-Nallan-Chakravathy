@@ -160,6 +160,10 @@ if (-not $SkipInstaller) {
     if ($desktopDemo.ExitCode -ne 0) { throw 'Installed desktop-to-engine audit failed' }
     python (Join-Path $root 'scripts/verify_demo.py') $desktopData
     if ($LASTEXITCODE -ne 0) { throw 'Installed desktop output verification failed' }
+    $aliaOptions = @()
+    if ($AllowCompatibilityHost) { $aliaOptions += '--allow-wow64' }
+    python (Join-Path $root 'scripts/verify_alia_installation.py') --installed $installDir --workspace (Join-Path $out 'alia-installed-workspace') --evidence (Join-Path $out 'alia-installed.json') --platform $targetPlatform --version $Version @aliaOptions
+    if ($LASTEXITCODE -ne 0) { throw 'Installed ALIA registration and process recovery verification failed.' }
     python (Join-Path $root 'scripts/verify_windows_update.py') $installDir (Join-Path $out 'update-validation.json') @architectureOptions
     if ($LASTEXITCODE -ne 0) { throw 'Native update recovery verification failed' }
 }

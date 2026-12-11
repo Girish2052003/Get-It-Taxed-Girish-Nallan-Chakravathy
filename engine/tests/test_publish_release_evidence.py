@@ -12,6 +12,25 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 publisher = importlib.import_module("publish_release_evidence")
 
 
+def formal_receipt_fixture():
+    """Publication-schema sample, never evidence of actual native execution."""
+    from verify_v06_requirements import EXPECTED_IDS, PLATFORMS
+    native = {}
+    for platform in PLATFORMS:
+        linux = platform.startswith("linux-")
+        mode = "matching_linux_abi" if linux else "wow64_compatibility" if platform == "win-x86" else "native"
+        backend = ("linux_user_systemd" if linux else "windows_current_user_startup_folder" if platform == "win-x64"
+                   else "windows_current_user_run")
+        native[platform] = {"receipt_sha256": "b" * 64, "private_runtime_sha256": "c" * 64,
+                            "startup_command_sha256": "d" * 64, "registration_backend": backend,
+                            "execution_mode": mode, "native_execution": None if linux else mode == "native"}
+    return {"passed": True, "version": "0.6.0", "status": "release_validated", "publication_allowed": True,
+            "requirement_count": 145, "source": {"git_head": "a" * 40}, "native_platforms": sorted(PLATFORMS),
+            "requirements": [{"id": identity, "status": "validated", "release_gates_pending": []} for identity in EXPECTED_IDS],
+            "installed_alia": {"scope": "installed_command_and_process_loss", "platforms": native,
+                               "os_login_event_observed": False, "os_reboot_observed": False, "gui_close_observed": False}}
+
+
 class ReleaseFixture:
     def __init__(self, assets=None):
         self.assets = dict(assets or {})
@@ -111,13 +130,8 @@ class PublishReleaseEvidenceTests(unittest.TestCase):
             self.publish(remote)
 
     def test_only_complete_formal_release_receipt_is_publishable(self):
-        from verify_v06_requirements import EXPECTED_IDS, PLATFORMS
         self.path = self.root / "v06-requirements-release.json"
-        valid = {"passed": True, "version": "0.6.0", "status": "release_validated", "publication_allowed": True,
-                 "requirement_count": 145, "source": {"git_head": "a" * 40},
-                 "native_platforms": sorted(PLATFORMS),
-                 "requirements": [{"id": identity, "status": "validated", "release_gates_pending": []}
-                                  for identity in EXPECTED_IDS]}
+        valid = formal_receipt_fixture()
         self.path.write_text(json.dumps(valid), encoding="utf-8")
         remote = ReleaseFixture()
         self.assertEqual("created", self.publish(remote)["action"])
@@ -134,6 +148,32 @@ class PublishReleaseEvidenceTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "incomplete requirements"):
                 self.publish(untouched)
             self.assertEqual([], untouched.calls)
+
+    def test_formal_receipt_refresh_requires_all_installed_lifecycle_digests_and_claim_limits(self):
+        self.path = self.root / "v06-requirements-release.json"
+        mutations = {
+            "missing summary": lambda r: r.pop("installed_alia"),
+            "different scope": lambda r: r["installed_alia"].update(scope="os_boot"),
+            "missing platform": lambda r: r["installed_alia"]["platforms"].pop("win-arm64"),
+            "extra platform": lambda r: r["installed_alia"]["platforms"].update({"osx-arm64": {}}),
+            "invalid digest": lambda r: r["installed_alia"]["platforms"]["win-x64"].update(receipt_sha256="unbound"),
+            "missing interpreter": lambda r: r["installed_alia"]["platforms"]["win-x86"].pop("private_runtime_sha256"),
+            "numeric command digest": lambda r: r["installed_alia"]["platforms"]["linux-x64"].update(startup_command_sha256=int("1" * 64)),
+            "wrong OS backend": lambda r: r["installed_alia"]["platforms"]["linux-arm64"].update(registration_backend="windows_current_user_run"),
+            "unobserved login": lambda r: r["installed_alia"].update(os_login_event_observed=True),
+            "omitted reboot limit": lambda r: r["installed_alia"].pop("os_reboot_observed"),
+            "unobserved GUI exit": lambda r: r["installed_alia"].update(gui_close_observed=True),
+            "relabeled WOW64": lambda r: r["installed_alia"]["platforms"]["win-x86"].update(native_execution=True),
+            "unproved Linux host": lambda r: r["installed_alia"]["platforms"]["linux-x64"].update(native_execution=True),
+        }
+        for label, mutate in mutations.items():
+            value = formal_receipt_fixture()
+            mutate(value)
+            self.path.write_text(json.dumps(value), encoding="utf-8")
+            remote = ReleaseFixture()
+            with self.subTest(case=label), self.assertRaisesRegex(ValueError, "incomplete installed ALIA"):
+                self.publish(remote)
+            self.assertEqual([], remote.calls)
 
     def test_provisional_engine_evidence_cannot_be_published_as_a_release_receipt(self):
         self.path = self.root / "v06-requirements-engine.json"

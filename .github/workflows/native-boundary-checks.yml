@@ -72,7 +72,7 @@ jobs:
           PYTHONPATH: engine
         shell: pwsh
         run: |
-          python -m unittest -v engine.tests.test_archive_decoder_build engine.tests.test_ml_change_guards engine.tests.test_ml_library_packs engine.tests.test_ml_request_admission engine.tests.test_ml_model_assets engine.tests.test_intelligence_shutdown engine.tests.test_hybrid_import_budget engine.tests.test_alia_ownership_contention engine.tests.test_intelligence_completion_ownership engine.tests.test_ml_model_admission_retry 2>&1 | Tee-Object -FilePath artifacts/native-boundary-tests.log
+          python -m unittest -v engine.tests.test_archive_decoder_build engine.tests.test_ml_change_guards engine.tests.test_ml_library_packs engine.tests.test_ml_request_admission engine.tests.test_ml_model_assets engine.tests.test_intelligence_shutdown engine.tests.test_hybrid_import_budget engine.tests.test_alia_ownership_contention engine.tests.test_intelligence_completion_ownership engine.tests.test_ml_model_admission_retry engine.tests.test_alia_windows_startup 2>&1 | Tee-Object -FilePath artifacts/native-boundary-tests.log
           if ($LASTEXITCODE -ne 0) { throw 'Native boundary regression failed.' }
       - name: Ensure the native installer compiler
         shell: pwsh
@@ -102,12 +102,81 @@ jobs:
             artifacts/installed-demo/desktop-health-failed.txt
             artifacts/installed-demo/**/run-manifest.json
             artifacts/update-validation.json
+            artifacts/alia-installed.json
             artifacts/desktop-coordination.json
             artifacts/installed-native-architecture.json
             artifacts/*-engine.json
             artifacts/*-launcher.json
             artifacts/*-update-recovery.log
           if-no-files-found: warn
+  linux:
+    name: Focused installed Linux lifecycle (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x64
+            architecture: x64
+            runner: ubuntu-24.04
+          - platform: linux-arm64
+            architecture: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: ${{ matrix.architecture }}
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Install native desktop and credential dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth libx11-6 libice6 libsm6 libfontconfig1 libglib2.0-0 libgl1 libicu74 libssl3 zlib1g gnome-keyring dbus-x11 binutils
+          python -m pip install -r engine/requirements.txt -r engine/requirements-dev.txt
+      - name: Prepare the real current-user service manager
+        id: alia-user-service
+        shell: bash
+        run: |
+          alia_uid=$(id -u)
+          alia_linger=$(loginctl show-user "$alia_uid" --property=Linger --value 2>/dev/null || true)
+          if [ "$alia_linger" != yes ]; then alia_linger=no; fi
+          echo "previous_linger=$alia_linger" >> "$GITHUB_OUTPUT"
+          sudo loginctl enable-linger "$alia_uid"
+          sudo systemctl start "user@$alia_uid.service"
+          echo "GETITTAXED_ALIA_USER_RUNTIME_DIR=/run/user/$alia_uid" >> "$GITHUB_ENV"
+          XDG_RUNTIME_DIR="/run/user/$alia_uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$alia_uid/bus" systemctl --user show-environment > /dev/null
+      - name: Exercise installed lifecycle receipt boundaries
+        env:
+          PYTHONPATH: engine
+        run: |
+          mkdir -p artifacts
+          python -m unittest -v engine.tests.test_installed_alia_probe engine.tests.test_acceptance_alia_receipt engine.tests.test_v06_requirements 2>&1 | tee artifacts/installed-lifecycle-tests.log
+      - name: Build and exercise the real installed desktop and runtime
+        run: xvfb-run -a -s '-screen 0 1600x1000x24' python packaging/build-posix.py --platform '${{ matrix.platform }}' --output artifacts
+      - name: Retain installed observations without claiming release acceptance
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Native-boundary-evidence-${{ matrix.platform }}
+          path: |
+            artifacts/installed-lifecycle-tests.log
+            artifacts/alia-installed.json
+            artifacts/posix-build.json
+            artifacts/native-architecture.json
+            artifacts/installed-native-architecture.json
+            artifacts/installer-validation.json
+            artifacts/update-validation.json
+            artifacts/installed-demo/desktop-integration.json
+            artifacts/installed-demo/desktop-health-failed.txt
+            artifacts/installed-demo/**/run-manifest.json
+          if-no-files-found: warn
+      - name: Restore the runner's prior user-manager choice
+        if: ${{ always() && steps.alia-user-service.outputs.previous_linger == 'no' }}
+        run: sudo loginctl disable-linger "$(id -u)"
   windows-compatibility:
     name: Focused universal x64 on ARM64 installation
     needs: windows

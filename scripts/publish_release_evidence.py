@@ -36,13 +36,14 @@ def validate_receipt(path, version):
     if receipt.get(field) != target:
         raise ValueError("Fresh evidence belongs to a different target release")
     if path.name == "v06-requirements-release.json":
-        from verify_v06_requirements import EXPECTED_IDS, PLATFORMS
+        from verify_v06_requirements import EXPECTED_IDS, PLATFORMS, validate_installed_alia_summary
         if (version != "0.6.0" or receipt.get("status") != "release_validated" or receipt.get("publication_allowed") is not True
                 or receipt.get("requirement_count") != 145 or [row.get("id") for row in receipt.get("requirements", [])] != EXPECTED_IDS
                 or any(row.get("status") != "validated" or row.get("release_gates_pending") for row in receipt["requirements"])
                 or set(receipt.get("native_platforms", [])) != PLATFORMS
                 or not re.fullmatch(r"[0-9a-f]{40}", str(receipt.get("source", {}).get("git_head")))):
             raise ValueError("Formal release evidence has incomplete requirements, native gates or source identity")
+        validate_installed_alia_summary(receipt.get("installed_alia"))
     if path.name in native and (receipt.get("platform") != native[path.name]
                                or receipt.get("client_version") != version or receipt.get("version_after") != version):
         raise ValueError("Fresh native evidence has a different actual client identity")

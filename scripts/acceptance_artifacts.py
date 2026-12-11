@@ -11,6 +11,7 @@ import zipfile
 from combine_update_feeds import portable_asset
 from release_trust import acceptance_version
 from stamp_acceptance_version import VERSION_FILES, transform
+from verify_alia_installation import validate_result as validate_installed_alia
 
 
 def sha256(path):
@@ -43,6 +44,7 @@ def verify_engine_population(portable, repository, source_commit, production):
     tracked = subprocess.check_output(["git", "ls-tree", "-r", "--name-only", source_commit, "engine/getittaxed"],
                                       cwd=repository, text=True).splitlines()
     selected = [name for name in tracked if name.endswith(".py") or name == "engine/getittaxed/release-public-key.txt"]
+    verified = {}
     with zipfile.ZipFile(portable) as archive:
         expected_names = {"app/" + name for name in selected}
         actual_names = {name for name in archive.namelist() if name.startswith("app/engine/getittaxed/")
@@ -55,14 +57,32 @@ def verify_engine_population(portable, repository, source_commit, production):
                 expected = transform(name, expected, production, target)
             if archive.read("app/" + name).replace(b"\r\n", b"\n") != expected.replace(b"\r\n", b"\n"):
                 raise ValueError("Acceptance native application includes non-version source changes: " + name)
+            verified[name] = hashlib.sha256(expected.decode("utf-8").replace("\r\n", "\n")
+                                            .replace("\r", "\n").encode("utf-8")).hexdigest()
+    return verified
 
 
-def native_receipts(directory, platform, version):
+def installed_alia_source(repository, source_commit, verified_engine):
+    """Use candidate Git bytes and the independently checked version-only payload.
+
+    The publishing checkout remains at the production version. Reading its
+    working tree here would either reject the legitimate acceptance stamp or
+    accidentally authorize an unrelated installed engine.
+    """
+    probe = source_bytes(repository, source_commit, "scripts/verify_alia_installation.py")
+    return {"source_commit": source_commit, "source_hash_format": "utf8-lf",
+            "engine_sha256": verified_engine,
+            "acceptance_script_sha256": hashlib.sha256(probe.decode("utf-8").replace("\r\n", "\n")
+                                                       .replace("\r", "\n").encode("utf-8")).hexdigest()}
+
+
+def native_receipts(directory, platform, version, *, expected_alia_source):
     names = ["native-architecture.json", "installed-native-architecture.json", "portable-integrity.json",
-             "update-validation.json", "installed-demo/desktop-integration.json"]
+             "update-validation.json", "installed-demo/desktop-integration.json", "alia-installed.json"]
     if platform.startswith("linux-"):
         names += ["posix-build.json", "installer-validation.json"]
     values = {name: json.loads((directory / name).read_text(encoding="utf-8-sig")) for name in names}
+    validate_installed_alia(values["alia-installed.json"], platform, version, expected_source=expected_alia_source)
     desktop = values["installed-demo/desktop-integration.json"]
     if (desktop.get("desktop_version") != version or desktop.get("private_engine_handshake") is not True
             or desktop.get("engine_hello", {}).get("version") != version
@@ -96,8 +116,9 @@ def finalize(directory, repository, stamp_path, platform):
     if changed != set(VERSION_FILES) or any(sha256(repository / item["path"]) != item["after_sha256"] for item in changes):
         raise ValueError("Acceptance build source differs from its isolated version-only stamp.")
     portable = directory / portable_asset(version, platform)
-    verify_engine_population(portable, repository, source, production)
-    names = native_receipts(directory, platform, version)
+    engine = verify_engine_population(portable, repository, source, production)
+    names = native_receipts(directory, platform, version,
+                            expected_alia_source=installed_alia_source(repository, source, engine))
     names += [portable.name, "acceptance-version-stamp.json"]
     (directory / "acceptance-version-stamp.json").write_text(json.dumps(stamp, indent=2) + "\n")
     result = {"schema": 1, "platform": platform, "source_commit": source, "production_version": production,
@@ -116,12 +137,14 @@ def verify(directory, repository, source, production, platform):
             or result.get("acceptance_only") is not True or result.get("production_publication_allowed") is not False
             or result.get("native_packaging_complete") is not True or result.get("version_only_engine_source_verified") is not True):
         raise ValueError("Acceptance build receipt does not identify the exact tested candidate and purpose.")
-    names = native_receipts(directory, platform, acceptance_version(production))
+    verify_stamp(json.loads((directory / "acceptance-version-stamp.json").read_text()), repository, source, production)
+    engine = verify_engine_population(directory / portable_asset(acceptance_version(production), platform),
+                                      repository, source, production)
+    names = native_receipts(directory, platform, acceptance_version(production),
+                            expected_alia_source=installed_alia_source(repository, source, engine))
     names += [portable_asset(acceptance_version(production), platform), "acceptance-version-stamp.json"]
     if result.get("files") != {name: sha256(directory / name) for name in names}:
         raise ValueError("Acceptance-only artifact bytes differ from their complete native build receipt.")
-    verify_stamp(json.loads((directory / "acceptance-version-stamp.json").read_text()), repository, source, production)
-    verify_engine_population(directory / portable_asset(acceptance_version(production), platform), repository, source, production)
     return result
 
 

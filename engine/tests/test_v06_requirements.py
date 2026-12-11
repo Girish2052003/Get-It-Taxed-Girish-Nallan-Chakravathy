@@ -2,14 +2,16 @@
 import copy
 import json
 import sys
+import tempfile
 import unittest
 from decimal import Decimal
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
-from verify_v06_requirements import (EXPECTED_IDS, MODE_CHECKS, LONGITUDINAL_CHECKS, verify_register, verify_suite,
-                                    verify_benchmark, verify_scale_receipts, release_acceptance)
+from verify_v06_requirements import (EXPECTED_IDS, MODE_CHECKS, LONGITUDINAL_CHECKS, PLATFORMS, verify_register, verify_suite,
+                                    verify_benchmark, verify_scale_receipts, verify_installed_alia_release, release_acceptance)
 from source_identity import capture, sha256
 
 
@@ -125,6 +127,100 @@ class FormalReleaseGateTests(unittest.TestCase):
                    "publisher_migrations": [{"platform": platform} for platform in ("win-x64", "win-arm64", "linux-x64", "linux-arm64")]}
         with self.assertRaisesRegex(ValueError, "five actual"):
             release_acceptance(engine, claimed, {}, {}, source_commit=identity["git_head"])
+
+    def test_installed_alia_needs_exact_native_receipt_population_and_candidate_bytes(self):
+        from verify_alia_installation import source_identity
+        source = source_identity()
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            # Deliberately incomplete observations: these fixtures test the
+            # outer population/source boundary, never native execution.
+            for platform in PLATFORMS:
+                (directory / f"alia-installed-{platform}.json").write_text(json.dumps({
+                    "passed": True, "platform": platform, "source_identity": source}))
+            first = directory / f"alia-installed-{sorted(PLATFORMS)[0]}.json"
+            original = first.read_bytes()
+            first.unlink()
+            with self.assertRaisesRegex(ValueError, "exactly all five"):
+                verify_installed_alia_release(directory, source["source_commit"])
+            first.write_bytes(original)
+            extra = directory / "alia-installed-osx-arm64.json"
+            extra.write_text("{}")
+            with self.assertRaisesRegex(ValueError, "exactly all five"):
+                verify_installed_alia_release(directory, source["source_commit"])
+            extra.unlink()
+            for label, mutation in (("commit", lambda value: value.update(source_commit="0" * 40)),
+                                    ("engine population", lambda value: value.update(engine_sha256={})),
+                                    ("probe", lambda value: value.update(acceptance_script_sha256="0" * 64))):
+                receipt = json.loads(original)
+                mutation(receipt["source_identity"])
+                first.write_text(json.dumps(receipt))
+                with self.subTest(source=label), self.assertRaisesRegex(ValueError, "different candidate source"):
+                    verify_installed_alia_release(directory, source["source_commit"])
+
+    def test_installed_alia_success_flags_cannot_replace_observed_native_lifecycle(self):
+        from verify_alia_installation import source_identity
+        source = source_identity()
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            for platform in PLATFORMS:
+                (directory / f"alia-installed-{platform}.json").write_text(json.dumps({
+                    "schema_version": 1, "kind": "installed_alia_lifecycle", "passed": True,
+                    "application_version": "0.6.0", "platform": platform, "source_identity": source,
+                    "scope": "installed_command_and_process_loss", "synthetic_workload": True,
+                    "os_login_event_observed": False, "os_reboot_observed": False, "gui_close_observed": False,
+                    "registered": True, "persistent": True, "recovered": True, "cleaned_up": True}))
+            with self.assertRaises(ValueError):
+                verify_installed_alia_release(directory, source["source_commit"])
+
+    def test_installed_alia_accepts_complete_bound_observations_and_preserves_their_limits(self):
+        from verify_alia_installation import source_identity
+        from engine.tests.test_installed_alia_probe import receipt_fixture
+        # A publisher metadata commit can follow the built candidate. Native
+        # receipts still bind that candidate and the unchanged actual engine
+        # and probe bytes, rather than relabelling a new implementation.
+        source = {**source_identity(), "source_commit": "e" * 40}
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            for platform in PLATFORMS:
+                receipt = receipt_fixture(platform, source)
+                if platform == "win-x86":
+                    receipt["runtime_architecture"].update(native_platform="win-x64", emulated=True)
+                    receipt.update(execution_mode="wow64_compatibility", native_execution=False)
+                (directory / f"alia-installed-{platform}.json").write_text(json.dumps(receipt))
+            result = verify_installed_alia_release(directory, source["source_commit"])
+            self.assertEqual("installed_command_and_process_loss", result["scope"])
+            self.assertEqual(PLATFORMS, set(result["platforms"]))
+            for platform, item in result["platforms"].items():
+                self.assertEqual(sha256(directory / f"alia-installed-{platform}.json"), item["receipt_sha256"])
+                self.assertIn("registration_backend", item)
+            self.assertIsNone(result["platforms"]["linux-arm64"]["native_execution"])
+            self.assertFalse(result["platforms"]["win-x86"]["native_execution"])
+            for field in ("os_login_event_observed", "os_reboot_observed", "gui_close_observed"):
+                self.assertIs(result[field], False)
+            wrong = receipt_fixture("win-x64", source)
+            (directory / "alia-installed-win-arm64.json").write_text(json.dumps(wrong))
+            with self.assertRaisesRegex(ValueError, "platform/version"):
+                verify_installed_alia_release(directory, source["source_commit"])
+
+    def test_release_still_blocks_when_other_gates_pass_but_installed_alia_has_not(self):
+        from release_trust import upgrade_matrix
+        identity = capture()
+        engine = {"status": "engine_validated_release_pending", "passed": True, "requirement_count": 145,
+                  "requirements": [{"id": name} for name in EXPECTED_IDS], "source": identity}
+        historical = upgrade_matrix("0.6.0")["include"]
+        upgrades = {"schema": 2, "passed": True, "to_version": "0.6.0", "legacy_trust_chain_preserved": True,
+                    "publisher_migrations": [{"platform": platform} for platform in PLATFORMS],
+                    "expected_client_count": len(historical), "upgrades": [{"case": row["case"]} for row in historical]}
+        # Isolate the final wiring from already independently tested migration,
+        # scale and model gates. This is not a successful release fixture.
+        with patch("verify_publisher_migration.validate_migration_result"), \
+             patch("verify_v06_requirements.verify_scale_receipts"), \
+             patch("verify_v06_requirements.verify_optional_model_release"), \
+             patch("verify_v06_requirements.verify_installed_alia_release", side_effect=ValueError("Installed ALIA still unverified")) as installed:
+            with self.assertRaisesRegex(ValueError, "Installed ALIA still unverified"):
+                release_acceptance(engine, upgrades, {}, {}, source_commit=identity["git_head"], directory=ROOT)
+            installed.assert_called_once_with(ROOT, identity["git_head"])
 
 
 if __name__ == "__main__":

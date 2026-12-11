@@ -20,6 +20,8 @@ Shutdown releases owned model resources without reopening a removed database. Wi
 
 Read-only status checks cannot falsely reject a new foreground operation; genuine competing writers remain excluded. An audit stays visibly busy until its actual resource reservation is released. Cleanup attempts every owned handle, and uncertain release keeps further mutations blocked with a recovery message. Focused native checks include the universal x64 installer on ARM64 as well as native Windows installations.
 
+Windows login startup keeps short commands in the current user's Run entry and saves longer commands as a native Unicode Startup shortcut. Registration is read back before being reported as active, and permission withdrawal removes either representation. This supports long data-directory arguments while retaining Windows' executable-path and total process-command limits.
+
 Windows shows actionable guidance for consent, provider setup, learning settings and correction choices. Expected user-input messages retain credential redaction; unexpected internal errors keep their generic notice. Installed desktop checks require an unchecked model-install click to leave its job and permission unchanged.
 
 ## Installation and evidence
@@ -27,6 +29,8 @@ Windows shows actionable guidance for consent, provider setup, learning settings
 The current five release targets remain Windows x86/x64/ARM64 and Linux x64/ARM64. Because the old private signing key is unavailable, existing 0.5 users make a one-time explicit 0.6 installer handoff. The new key is never silently trusted by the old updater. Actual installer, retained-data, signed-update and rollback gates cover every target. The original signed 0.5 feed stays intact. The separate 0.6.1 build used to exercise a newer signed update is acceptance-only and is never published as a production release.
 
 The complete 145-requirement register must pass source-bound engine, real desktop-control, longitudinal, three-mode, financial-scale, source-scale and native release gates. Final receipts distinguish synthetic financial/protocol coverage from real language-model quality and professional audit acceptance. Windows x86 is exercised under WOW64 on an x64 host.
+
+Each target also needs an installed ALIA receipt. It records actual current-user startup registration and invocation, installed engine-owner exit, daemon recovery, a fresh registered start after losing both runtime processes, retained synthetic learning state and pending work, and permission withdrawal. These component checks use actual OS processes and registration facilities. They do not claim a physical login, reboot, GUI-window-close experiment or training completion after owner exit; existing detached-learning tests provide their separately stated evidence.
 
 Read [first start](FIRST-START.md), [learning](LEARNING.md), [formal acceptance](V06-ACCEPTANCE.md) and [publisher migration](PUBLISHER-TRUST-MIGRATION.md).
 
