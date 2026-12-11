@@ -662,7 +662,9 @@
         "engine/getittaxed/intelligence/registry.py",
         "engine/getittaxed/intelligence/store.py",
         "engine/getittaxed/intelligence/service.py",
-        "desktop/GetItTaxed.Desktop/MainWindow.Intelligence.Shared.cs"
+        "desktop/GetItTaxed.Desktop/MainWindow.Intelligence.Shared.cs",
+        "engine/getittaxed/intelligence/runtime.py",
+        "engine/getittaxed/intelligence/orchestrator.py"
       ],
       "acceptance": [
         {
@@ -694,6 +696,11 @@
           "kind": "engine",
           "path": "engine/tests/test_alia_ownership_contention.py",
           "scenario": "Foreground intent and work acquisition share one deadline, background work remains excluded, and a real competing writer is rejected immediately."
+        },
+        {
+          "kind": "engine",
+          "path": "engine/tests/test_intelligence_deadlines.py",
+          "scenario": "Controlled clocks preserve one ordinary-request deadline through worker ownership, full library admission, resource observation, startup, IPC and output acceptance. Saved startup policy remains separate with an effective caller cap; late results and cancelled replies are withheld without removing integrity checks."
         }
       ],
       "evidence": [],
@@ -3568,7 +3575,8 @@
       "implementation": [
         "engine/getittaxed/intelligence/orchestrator.py",
         "engine/getittaxed/intelligence/strategies.py",
-        "engine/getittaxed/intelligence/resources.py"
+        "engine/getittaxed/intelligence/resources.py",
+        "engine/getittaxed/intelligence/runtime.py"
       ],
       "acceptance": [
         {
@@ -3585,6 +3593,11 @@
           "kind": "engine",
           "path": "engine/tests/test_continual_source_strategy.py",
           "scenario": "Select available compatible adapters and strategies under measured resource ceilings; real sequences and ensembles execute with recorded parameters."
+        },
+        {
+          "kind": "engine",
+          "path": "engine/tests/test_intelligence_deadlines.py",
+          "scenario": "Selection, parameter preparation, admission and execution share one deadline; expired ensemble/sequence outputs return no prediction or decision identity. Slow persistence can retain truthful on-time execution history without delivering a prediction or emitting the executed-decision notification."
         }
       ],
       "evidence": [],

@@ -222,7 +222,7 @@ class LibraryPacks:
                         fingerprint[relative + "/"] = signature(observed)
                         pending.append((entry.path, relative + "/"))
                     elif stat.S_ISREG(observed.st_mode):
-                        population[relative] = Path(entry.path)
+                        population[relative] = entry.path
                         fingerprint[relative] = signature(observed)
                         if len(population) > MAX_FILES:
                             raise ValueError("An admitted library exceeds its file budget")
@@ -288,6 +288,7 @@ class LibraryPacks:
         if self._cache.get(directory.name) != fingerprint:
             glibc = ()
             for name, path in population.items():
+                path = Path(path)
                 commitment = manifest["files"][name]
                 if path.stat().st_size != commitment["bytes"] or file_digest(path) != commitment["sha256"]:
                     raise ValueError("An admitted ML library file changed: " + name)

@@ -16,6 +16,10 @@ ALIA adds a persistent per-user runtime, scoped relationship graphs, source prep
 
 Optional library and model-data provisioning uses exact source/asset hashes, platform and dependency checks, licence information, download/storage budgets and explicit authorization. Offline import remains available. The day-one structural prior has disclosed synthetic provenance; an installed model is not automatically a financially qualified model.
 
+Ordinary ML requests share one deadline across selection, current library admission, worker ownership, startup and execution. The saved startup policy remains intact, with its effective allowance capped by the request's remaining time. Late results are withheld and existing audit checks remain in force. If timely computation is followed by slow receipt persistence, its truthful execution history can remain, while the caller receives no prediction, decision identity or executed-decision notification. Full integrity checks and saved resource limits remain required; native gates measure actual request wall time.
+
+Repeated ML library checks create fewer temporary file-path objects while retaining the complete filesystem scan and integrity checks.
+
 Shutdown releases owned model resources without reopening a removed database. Windows library and model change notifications discard prior admission evidence and permit only one complete fresh check; actual integrity failures remain errors. Model paths retain their original ownership during cleanup, including when a rejected replacement path points elsewhere. Native archive builds use the discovered compiler executable and verify the exact version, processor banner and real decompression results.
 
 Background source scans read fresh filesystem metadata without following links. Entry types and reparse checks use the same fresh record, so cached Windows directory listings cannot supply stale change hints. All existing metadata fields, entry limits, cancellation and visible filesystem errors remain in force; every admitted audit still hashes its actual source bytes.

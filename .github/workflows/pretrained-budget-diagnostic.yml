@@ -5,6 +5,9 @@ on:
     paths:
       - '.github/workflows/pretrained-budget-diagnostic.yml'
       - 'scripts/diagnose_pretrained_budget.py'
+      - 'engine/getittaxed/intelligence/runtime.py'
+      - 'engine/getittaxed/intelligence/orchestrator.py'
+      - 'engine/getittaxed/intelligence/library_packs.py'
 permissions:
   contents: read
   actions: read
@@ -16,8 +19,13 @@ jobs:
     name: One unchanged provisioning probe (native Windows x64)
     runs-on: windows-2022
     timeout-minutes: 30
+    env:
+      # Explicit compatibility run of the reviewed corrected consumer.
+      PRETRAINED_CONSUMER_UPGRADE: 'true'
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12.10'
@@ -88,7 +96,10 @@ jobs:
           if ($catalogues.Count -ne 1) { throw 'Expected exactly one original Windows x64 catalogue.' }
           Copy-Item $catalogues[0].FullName artifacts/pretrained-budget/native-catalogue.json
           Copy-Item diagnostic-inputs/models/optional-ml-catalogue-model-assets.json artifacts/pretrained-budget/model-catalogue.json
-          python scripts/diagnose_pretrained_budget.py --native-catalogue $catalogues[0].FullName --model-catalogue diagnostic-inputs/models/optional-ml-catalogue-model-assets.json --provenance artifacts/pretrained-budget/source-artifacts.json --output artifacts/pretrained-budget/diagnostic.json 2>&1 | Tee-Object -FilePath artifacts/pretrained-budget/probe.log
+          $options = @()
+          if ($env:PRETRAINED_CONSUMER_UPGRADE -eq 'true') { $options += '--consumer-upgrade' }
+          elseif ($env:PRETRAINED_CONSUMER_UPGRADE -ne 'false') { throw 'The explicit consumer-upgrade switch must be true or false.' }
+          python scripts/diagnose_pretrained_budget.py --native-catalogue $catalogues[0].FullName --model-catalogue diagnostic-inputs/models/optional-ml-catalogue-model-assets.json --provenance artifacts/pretrained-budget/source-artifacts.json --output artifacts/pretrained-budget/diagnostic.json @options 2>&1 | Tee-Object -FilePath artifacts/pretrained-budget/probe.log
           if ($LASTEXITCODE -ne 0) { throw 'The unchanged original probe failed; bounded phase observations are retained.' }
       - name: Retain diagnostic observations and the unchanged original outcome
         if: always()
@@ -96,5 +107,74 @@ jobs:
         with:
           name: Pretrained-budget-diagnostic-win-x64
           path: artifacts/pretrained-budget/
+          if-no-files-found: warn
+          retention-days: 30
+  request-boundaries:
+    name: Ordinary request admission (${{ matrix.architecture }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: x64
+            runner: windows-2022
+          - architecture: arm64
+            runner: windows-11-arm
+          - architecture: x86
+            runner: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.10'
+          architecture: ${{ matrix.architecture }}
+      - name: Record actual execution identity for the focused check
+        env:
+          REQUEST_ARCHITECTURE: ${{ matrix.architecture }}
+        shell: pwsh
+        run: |
+          @'
+          import hashlib, json, os, subprocess, sys
+          from pathlib import Path
+          sys.path.insert(0, 'scripts')
+          from windows_runtime import native_process, require_execution
+          observed = native_process()
+          architecture = os.environ['REQUEST_ARCHITECTURE']
+          mode = require_execution(observed, architecture, allow_emulation=architecture == 'x86')
+          assert observed['python_version'] == '3.12.10' and sys.implementation.name == 'cpython'
+          source = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
+          assert source == os.environ['GITHUB_SHA']
+          directory = Path('artifacts/request-boundaries')
+          directory.mkdir(parents=True, exist_ok=True)
+          receipt = {'schema_version': 1, 'kind': 'request_boundary_execution_identity', 'diagnostic_only': True,
+              'package_or_deployment_tested': False, 'source_commit': source, 'run_id': int(os.environ['GITHUB_RUN_ID']),
+              'native_process': observed, 'execution_mode': mode, 'test_selector': 'engine.tests.test_ml_request_admission',
+              'test_source_sha256': hashlib.sha256(Path('engine/tests/test_ml_request_admission.py').read_text(encoding='utf-8').encode('utf-8')).hexdigest()}
+          (directory / 'execution-identity.json').write_text(json.dumps(receipt, indent=2) + '\n', encoding='utf-8')
+          print(json.dumps(receipt))
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw 'The focused check requires its measured Windows process ABI.' }
+      - name: Install matching parent application dependencies
+        shell: pwsh
+        run: |
+          python scripts/windows_runtime.py requirements --architecture '${{ matrix.architecture }}' --requirements engine/requirements.txt --output artifacts/request-boundaries/parent-requirements.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Windows dependency selection failed.' }
+          python -m pip install -r artifacts/request-boundaries/parent-requirements.txt -r engine/requirements-dev.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Parent dependency installation failed.' }
+      - name: Run only the seven existing request-admission checks
+        timeout-minutes: 4
+        env:
+          PYTHONPATH: engine
+        shell: pwsh
+        run: |
+          python -m unittest -v engine.tests.test_ml_request_admission 2>&1 | Tee-Object -FilePath artifacts/request-boundaries/tests.log
+          if ($LASTEXITCODE -ne 0) { throw 'The existing ordinary request-admission checks failed.' }
+      - name: Preserve the exact focused log and execution identity
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Request-boundaries-diagnostic-${{ matrix.architecture }}
+          path: artifacts/request-boundaries/
           if-no-files-found: warn
           retention-days: 30

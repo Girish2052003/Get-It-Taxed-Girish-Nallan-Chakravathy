@@ -61,6 +61,43 @@ only while metadata and all inode/size/time/mode fingerprints are unchanged;
 one non-following stat per entry avoids repeated path traversal. A changed
 manifest, replacement file, extra entry, link or executable permission
 invalidates admission before worker execution.
+The scan retains each observed path string and constructs a `Path` object only
+when an invalidated fingerprint requires full hashing. This reduces temporary
+allocations while preserving every metadata read and integrity check.
+
+An ordinary orchestrator request uses one absolute monotonic deadline from
+selection through parameter preparation, worker ownership, current library
+admission, resource checks and execution. Admission and startup spend the
+caller's remaining allowance; neither phase grants the algorithm a fresh
+request budget. The deadline is trusted Python call-site state, outside
+adapter configuration and learned model parameters. Complete population,
+fingerprint, hash and notification checks remain required.
+
+The saved `worker_startup_timeout_ms` policy remains separate. When an ordinary
+request supplies an earlier deadline, startup uses the smaller effective
+allowance and records both the configured `budget_ms` and the
+`effective_budget_ms`. Direct training or qualification calls without an outer
+request deadline retain their existing separate startup cap and execution
+limits. Post-install qualification retains its independently bounded allowance
+described above; saved ordinary request, training and memory limits do not grow.
+
+Readiness, request transmission, reply polling, memory observation,
+deserialization and output validation must finish while the applicable
+deadline remains valid. A ready pipe cannot make a late reply eligible. Expiry
+withdraws every prediction from the request, including an earlier ensemble or
+sequence result when later work consumes the remainder. The caller receives
+`fallback`, empty prediction/model fields and no `decision_id`; the service
+does not emit an `intelligence.decision` notification for that request.
+
+If computation and validation finished on time but receipt persistence finishes
+late, the already recorded content-addressed execution history remains
+truthful. It establishes computation, without establishing delivery or use.
+The returned prediction and decision identity are still withheld. Results
+already late before acceptance do not receive an accepted execution receipt.
+Synchronous filesystem work, database persistence and process cleanup may
+finish after the deadline; the guard controls result eligibility and records
+observed durations. Native acceptance separately measures actual request wall
+time under the unchanged saved limits.
 
 The existing idle supervisor can prepare one admitted encoder under its
 ordinary enabled/background/proactive permissions, memory/CPU/power checks and
@@ -202,7 +239,10 @@ It also exercises the actual ordinary orchestrator request under the unchanged
 audit budget, closes the worker, checks explicit cold deferral without a new
 worker, revokes proactive permission to verify the local gate, then warms the
 model offline with automatic downloads disabled and repeats the ordinary
-request. The receipt distinguishes the orchestrator's bounded execution time
-from total request wall time, so admission/selection overhead remains visible.
+request. The receipt distinguishes the orchestrator's request duration,
+including selection and admission, from the complete service-call wall time.
+`engine/tests/test_intelligence_deadlines.py` separately exercises the deadline
+boundaries with controlled clocks; these fixtures do not establish native
+throughput or a measured speed improvement.
 
 The headless desktop probe supports `--provisioning-only`. It raises real production button handlers against the actual private engine, checks the model's hash/licence display, explicit consent, offline rejection, and the exact once-authorized catalogue permission round trip. It deliberately downloads no weights and claims no native GUI or model-quality acceptance. Both desktop platforms also include these checks in their complete ALIA integration path.

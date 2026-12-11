@@ -10,9 +10,11 @@ from __future__ import annotations
 import argparse
 from contextlib import ExitStack
 import hashlib
+import io
 import json
 from pathlib import Path
 import struct
+import subprocess
 import sys
 import threading
 import time
@@ -31,6 +33,11 @@ ARTIFACTS = {
 MAX_EVENTS = 512
 MAX_JSON = 2 * 1024 * 1024
 LIMITS = ("max_runtime_ms", "training_timeout_ms", "max_memory_mb")
+CONSUMER_CHANGES = {
+    "engine/getittaxed/intelligence/runtime.py",
+    "engine/getittaxed/intelligence/orchestrator.py",
+    "engine/getittaxed/intelligence/library_packs.py",
+}
 
 
 def demand(value, reason):
@@ -50,6 +57,41 @@ def read_json(path):
         data = incoming.read(MAX_JSON + 1)
     demand(len(data) <= MAX_JSON, "Diagnostic metadata exceeds two MiB.")
     return strict_json(data), hashlib.sha256(data).hexdigest()
+
+
+def git_source_hashes(commit, paths):
+    """Use committed text, including historical producer text, without imports."""
+    names = sorted(paths)
+    blobs = io.BytesIO(subprocess.check_output(["git", "cat-file", "--batch"], cwd=ROOT, timeout=30,
+        input="".join(commit + ":" + name + "\n" for name in names).encode("utf-8")))
+    digests = {}
+    for name in names:
+        header = blobs.readline().split()
+        demand(len(header) == 3 and header[1] == b"blob", "A committed source blob is missing: " + name)
+        size = int(header[2])
+        demand(0 <= size <= MAX_JSON, "A committed source blob exceeds its diagnostic size limit.")
+        raw = blobs.read(size)
+        demand(len(raw) == size and blobs.read(1) == b"\n", "The committed Git source batch is malformed.")
+        text = raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+        digests[name] = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    demand(blobs.read() == b"", "The committed Git source batch has unexpected trailing data.")
+    return digests
+
+
+def validate_source_maps(source, catalogues, producer_hashes, consumer_hashes, *, consumer_upgrade):
+    demand(not source["source_dirty"] and len(source["source_sha256"]) == 33
+           and source["source_hash_format"] == "utf8-lf", "A clean consumer with all 33 source commitments is required.")
+    demand(source["source_sha256"] == consumer_hashes and set(producer_hashes) == set(consumer_hashes),
+           "Current source bytes or the complete producer/consumer path population differ from Git.")
+    for catalogue in catalogues:
+        demand(catalogue.get("source_commit") == SOURCE_COMMIT and catalogue.get("source_sha256") == producer_hashes
+               and all(catalogue.get(key) == source[key] for key in ("application_version", "source_hash_format")),
+               "An original catalogue differs from its producer Git blobs or source contract.")
+    changed = sorted(name for name in producer_hashes if producer_hashes[name] != consumer_hashes[name])
+    demand(set(changed) <= (CONSUMER_CHANGES if consumer_upgrade else set()),
+           "Consumer source changes exceed the explicitly permitted diagnostic compatibility scope.")
+    demand(not consumer_upgrade or bool(changed), "Consumer-upgrade mode requires an actual implementation change.")
+    return changed
 
 
 class ProbeTimings:
@@ -208,12 +250,16 @@ def main():
     parser.add_argument("--model-catalogue", type=Path, required=True)
     parser.add_argument("--provenance", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--consumer-upgrade", action="store_true",
+                        help="Diagnose only the explicitly allowed consumer changes using authenticated original archives.")
     args = parser.parse_args()
     timings = ProbeTimings()
     receipt = {"schema_version": 1, "kind": "pretrained_budget_diagnostic", "diagnostic_only": True,
                "release_acceptance": False, "probe_invocations": 0, "retries": 0,
                "original_assertions_and_budgets_unchanged": True, "artifact_run_id": SOURCE_RUN,
-               "artifact_source_commit": SOURCE_COMMIT, "original_probe_outcome": None}
+               "artifact_source_commit": SOURCE_COMMIT, "original_probe_outcome": None,
+               "mode": "consumer_upgrade" if args.consumer_upgrade else "same_source",
+               "entry_point": "verify_pretrained_provisioning." + ("verify_provisioning" if args.consumer_upgrade else "main")}
     original_failed = False
     try:
         native = native_process()
@@ -237,24 +283,48 @@ def main():
             demand(item.get("id") == identity and item.get("size_in_bytes") == size and item.get("digest") == "sha256:" + digest,
                    "An authenticated source artifact commitment differs.")
         receipt.update(artifact_provenance=provenance, provenance_sha256=provenance_hash)
-        receipt["inputs"] = {}
+        receipt["inputs"], catalogues, selected_packs = {}, {}, {}
         for label, path in (("native", args.native_catalogue), ("model", args.model_catalogue)):
             catalogue, digest = read_json(path)
-            demand(catalogue.get("source_commit") == SOURCE_COMMIT and all(catalogue.get(key) == source[key]
-                   for key in ("application_version", "source_hash_format", "source_sha256")),
-                   "Reused artifacts differ from the unchanged application implementation.")
             packs = [item for item in catalogue["packs"] if item.get("algorithms") == ["sentence_transformer"]]
             demand(len(packs) == 1, "Exactly one pinned sentence encoder archive is required per source catalogue.")
+            catalogues[label], selected_packs[label] = catalogue, packs[0]
             receipt["inputs"][label] = {"catalogue_sha256": digest, "archive": selected(packs[0], (
                 "id", "kind", "filename", "sha256", "bytes", "platform", "python", "content_sha256", "file_count", "extracted_bytes"))}
+        ancestry = subprocess.run(["git", "merge-base", "--is-ancestor", SOURCE_COMMIT, source["source_commit"]],
+                                  cwd=ROOT, capture_output=True, timeout=30)
+        demand(ancestry.returncode == 0, "The original producer must be an available ancestor of the consumer.")
+        producer_hashes = git_source_hashes(SOURCE_COMMIT, source["source_sha256"])
+        consumer_hashes = git_source_hashes(source["source_commit"], source["source_sha256"])
+        changed = validate_source_maps(source, list(catalogues.values()), producer_hashes, consumer_hashes,
+                                       consumer_upgrade=args.consumer_upgrade)
+        receipt["artifact_producer_source_identity"] = {key: catalogues["native"][key] for key in (
+            "application_version", "source_commit", "source_hash_format", "source_sha256")}
+        receipt["consumer_source_identity"] = source
+        receipt["source_relation"] = {"producer_is_ancestor": True, "producer_map_matches_git": True,
+                                      "consumer_map_matches_git": True, "changed_paths": changed}
         original_output = args.output.with_name("original-provisioning.json")
         with ExitStack() as stack:
             timings.install(stack)
-            stack.enter_context(patch.object(sys, "argv", [str(ROOT / "scripts/verify_pretrained_provisioning.py"),
-                "--native-catalogue", str(args.native_catalogue), "--model-catalogue", str(args.model_catalogue),
-                "--output", str(original_output)]))
-            receipt["probe_invocations"] = 1
-            probe.main()
+            if args.consumer_upgrade:
+                # The producer's catalogue/receipts are kept intact. Existing
+                # validators still check every selected archive byte, ABI,
+                # manifest, policy and the producer's qualification evidence.
+                from optional_ml_models import read_model_catalogue
+                _, models = read_model_catalogue(args.model_catalogue, expected_source=catalogues["native"])
+                builder.validate_pack_record(selected_packs["native"], catalogues["native"], args.native_catalogue.parent)
+                receipt["probe_invocations"] = 1
+                result = probe.verify_provisioning(selected_packs["native"], args.native_catalogue.parent,
+                    models["sentence_transformer"]["source"], args.model_catalogue.parent)
+                builder.write_json(original_output, {**result, "diagnostic_only": True, "release_acceptance": False,
+                    "entry_point": receipt["entry_point"], "artifact_producer_source_identity": receipt["artifact_producer_source_identity"],
+                    "consumer_source_identity": source, "source_relation": receipt["source_relation"]})
+            else:
+                stack.enter_context(patch.object(sys, "argv", [str(ROOT / "scripts/verify_pretrained_provisioning.py"),
+                    "--native-catalogue", str(args.native_catalogue), "--model-catalogue", str(args.model_catalogue),
+                    "--output", str(original_output)]))
+                receipt["probe_invocations"] = 1
+                probe.main()
         receipt["original_probe_outcome"] = {"passed": True, "exit_code": 0}
     except BaseException as error:
         original_failed = True
