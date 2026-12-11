@@ -14,8 +14,10 @@ from getittaxed.service import Application
 
 if __package__:
     from . import test_service_release as fixtures
+    from .test_audit_memory import wait_for_memory_audit
 else:
     import test_service_release as fixtures
+    from test_audit_memory import wait_for_memory_audit
 
 
 class AutomaticResources(unittest.TestCase):
@@ -74,39 +76,45 @@ class AutomaticResources(unittest.TestCase):
             require_same_limits(DEFAULTS, {**DEFAULTS, "worker_selection": "automatic"})
 
     def test_live_model_switch_preserves_measured_workers_and_charged_attempt(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            app = Application(root / "application")
-            self.addCleanup(app.shutdown)
-            paths = create_demo(root / "example")
-            plan = json.loads(Path(paths.pop("plan_path")).read_text())
-            with fixtures.planner_server(plan) as (port, server):
-                settings = fixtures.model_settings(port)
-                settings.update(worker_selection="automatic", max_workers=9)
-                app.store.save(settings)
-                server["blocked"] = True
-                with patch("getittaxed.hardware.recommend_workers", return_value={"recommended_workers": 2, "warnings": []}):
-                    run = app.start(paths)["run_id"]
-                self.assertTrue(server["entered"].wait(15))
-                updated = copy.deepcopy(settings)
-                updated["profiles"][0]["model"] = "replacement-model"
-                with patch("getittaxed.hardware.recommend_workers", side_effect=AssertionError("An active model switch must not remeasure workers")):
-                    result = app.dispatch("audit.reconfigure", {"run_id": run, "settings": updated})
-                server["blocked"] = False
-                server["release"].set()
-                record = fixtures.wait_for(app, run)
-            self.assertTrue(result["resumed"])
-            self.assertEqual("verified", record["status"], record["issues"])
-            self.assertEqual(2, record["settings"]["max_workers"])
-            self.assertEqual(2, record["initial_execution_settings"]["max_workers"])
-            self.assertEqual(2, record["resource_selection"]["selected_workers"])
-            self.assertEqual(1, len(record["configuration_revisions"]))
-            self.assertEqual(2, validate_history(record)["max_workers"])
-            from getittaxed.shared_budget import SharedBudget
-            budget = SharedBudget(app._run_path(run) / "model-budget.sqlite").snapshot()
-            self.assertGreaterEqual(budget["calls"], 6)
-            checkpoints = json.loads((app._run_path(run) / "planning-checkpoints.json").read_text())
-            self.assertEqual(1, checkpoints["inventory:page:1"]["attempts"])
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        app = Application(root / "application")
+        # LIFO cleanup releases actual foreground ownership before deleting its
+        # files, including when a bounded observation or assertion fails.
+        self.addCleanup(app.shutdown)
+        paths = create_demo(root / "example")
+        plan = json.loads(Path(paths.pop("plan_path")).read_text())
+        with fixtures.planner_server(plan) as (port, server):
+            settings = fixtures.model_settings(port)
+            settings.update(worker_selection="automatic", max_workers=9)
+            app.store.save(settings)
+            server["blocked"] = True
+            with patch("getittaxed.hardware.recommend_workers", return_value={"recommended_workers": 2, "warnings": []}):
+                run = app.start(paths)["run_id"]
+            self.assertTrue(server["entered"].wait(15))
+            updated = copy.deepcopy(settings)
+            updated["profiles"][0]["model"] = "replacement-model"
+            with patch("getittaxed.hardware.recommend_workers", side_effect=AssertionError("An active model switch must not remeasure workers")):
+                result = app.dispatch("audit.reconfigure", {"run_id": run, "settings": updated})
+            server["blocked"] = False
+            server["release"].set()
+            # This includes planning, both publications and historical learning.
+            # Observe real progress with the existing bounded memory-audit
+            # helper; do not change the application's captured limits.
+            record = wait_for_memory_audit(app, run)
+        self.assertTrue(result["resumed"])
+        self.assertEqual("verified", record["status"], record["issues"])
+        self.assertEqual(2, record["settings"]["max_workers"])
+        self.assertEqual(2, record["initial_execution_settings"]["max_workers"])
+        self.assertEqual(2, record["resource_selection"]["selected_workers"])
+        self.assertEqual(1, len(record["configuration_revisions"]))
+        self.assertEqual(2, validate_history(record)["max_workers"])
+        from getittaxed.shared_budget import SharedBudget
+        budget = SharedBudget(app._run_path(run) / "model-budget.sqlite").snapshot()
+        self.assertGreaterEqual(budget["calls"], 6)
+        checkpoints = json.loads((app._run_path(run) / "planning-checkpoints.json").read_text())
+        self.assertEqual(1, checkpoints["inventory:page:1"]["attempts"])
 
 
 if __name__ == "__main__":
