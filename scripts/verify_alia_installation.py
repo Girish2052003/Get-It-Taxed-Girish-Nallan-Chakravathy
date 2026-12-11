@@ -407,10 +407,20 @@ class NativeProcess:
                 handle = self.handle
                 if not self.kernel.TerminateProcess(handle, 91):
                     error = self.ctypes.get_last_error()
-                    # Windows can deny termination after this exact process
-                    # exits; only its signaled retained handle proves that race.
-                    if error != 5 or handle is None or self.kernel.WaitForSingleObject(handle, 0) != 0:
-                        raise self.ctypes.WinError(error)
+                    observation = {"termination_error": error, "wait_bound_ms": 0}
+                    if error == 5 and handle is not None:
+                        # Shutdown may still be completing. Only this retained
+                        # handle's signal within the existing 10s allowance proves exit.
+                        status = self.kernel.WaitForSingleObject(handle, 10_000)
+                        wait_error = self.ctypes.get_last_error() if status == 0xFFFFFFFF else None
+                        if status == 0:
+                            return
+                        observation.update(wait_status=status, wait_bound_ms=10_000)
+                        if wait_error is not None:
+                            observation["wait_error"] = wait_error
+                    failure = self.ctypes.WinError(error)
+                    failure.native_termination = observation
+                    raise failure
             else:
                 self.pidfd.send_signal(self.handle, signal.SIGKILL)
             wait_until(lambda: not self.alive(), timeout=10, description="owned process termination")
@@ -929,6 +939,8 @@ def bundled_probe(installed, workspace, expected_platform, expected_version, exp
                     process.kill()
             except Exception as error:
                 cleanup_errors.append("process:" + type(error).__name__)
+                if getattr(error, "native_termination", None):
+                    result["cleanup"].setdefault("process_termination_failures", []).append(error.native_termination)
         try:
             registration.remove()
             result["cleanup"]["registration_removed"] = not registration.startup.status()["registered"]

@@ -16,6 +16,7 @@ import subprocess
 import signal
 import sys
 import tempfile
+import threading
 from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, patch
@@ -332,11 +333,13 @@ class WindowsTerminationRace(unittest.TestCase):
 
         def wait(handle, timeout):
             self.assertEqual(0x123456, handle)
-            self.assertEqual(0, timeout)
+            observation = next(remaining)
+            expected_timeout, status = observation if isinstance(observation, tuple) else (0, observation)
+            self.assertEqual(expected_timeout, timeout)
             # A later OS call can replace the termination error. The caller
             # must capture that error before observing the retained handle.
             last_error["value"] = 87
-            return next(remaining)
+            return status
 
         def terminate(handle, exit_code):
             self.assertEqual(0x123456, handle)
@@ -357,26 +360,28 @@ class WindowsTerminationRace(unittest.TestCase):
                                       WinError=MagicMock(side_effect=winerror))
         return held
 
-    def test_access_denied_is_accepted_only_after_the_same_handle_is_signaled(self):
-        held = self.held_process([258, 0, 0])
+    def test_access_denied_waits_for_the_same_handle_to_signal_within_existing_allowance(self):
+        held = self.held_process([258, (10_000, 0)])
         with patch.object(probe, "os", SimpleNamespace(name="nt")), \
                 patch.object(probe, "wait_until", wraps=probe.wait_until) as final_wait:
             held.kill()
         held.kernel.TerminateProcess.assert_called_once_with(0x123456, 91)
-        self.assertEqual(3, held.kernel.WaitForSingleObject.call_count)
+        self.assertEqual(2, held.kernel.WaitForSingleObject.call_count)
         held.ctypes.get_last_error.assert_called_once_with()
         held.ctypes.WinError.assert_not_called()
-        final_wait.assert_called_once()
+        final_wait.assert_not_called()
         held.kernel.OpenProcess.assert_not_called()
         held.kernel.CloseHandle.assert_not_called()
         self.assertEqual(0x123456, held.handle)
 
-    def test_access_denied_for_a_still_live_process_remains_a_failure(self):
-        held = self.held_process([258, 258])
+    def test_access_denied_for_a_still_live_process_times_out_as_original_failure(self):
+        held = self.held_process([258, (10_000, 258)])
         with patch.object(probe, "os", SimpleNamespace(name="nt")), \
                 patch.object(probe, "wait_until") as final_wait, self.assertRaises(OSError) as raised:
             held.kill()
         self.assertEqual(5, raised.exception.winerror)
+        self.assertEqual({"termination_error": 5, "wait_status": 258, "wait_bound_ms": 10_000},
+                         raised.exception.native_termination)
         self.assertEqual(2, held.kernel.WaitForSingleObject.call_count)
         final_wait.assert_not_called()
         held.kernel.OpenProcess.assert_not_called()
@@ -385,11 +390,16 @@ class WindowsTerminationRace(unittest.TestCase):
     def test_unknown_exit_observation_cannot_hide_access_denied(self):
         for status in (0xFFFFFFFF, 0x80):
             with self.subTest(wait_status=status):
-                held = self.held_process([258, status])
+                held = self.held_process([258, (10_000, status)])
                 with patch.object(probe, "os", SimpleNamespace(name="nt")), \
                         patch.object(probe, "wait_until") as final_wait, self.assertRaises(OSError) as raised:
                     held.kill()
                 self.assertEqual(5, raised.exception.winerror, "Preserve the error captured before the status query")
+                expected = {"termination_error": 5, "wait_status": status, "wait_bound_ms": 10_000}
+                if status == 0xFFFFFFFF:
+                    expected["wait_error"] = 87
+                self.assertEqual(expected, raised.exception.native_termination)
+                self.assertEqual(2 if status == 0xFFFFFFFF else 1, held.ctypes.get_last_error.call_count)
                 self.assertEqual(2, held.kernel.WaitForSingleObject.call_count)
                 final_wait.assert_not_called()
                 held.kernel.OpenProcess.assert_not_called()
@@ -402,6 +412,7 @@ class WindowsTerminationRace(unittest.TestCase):
                         patch.object(probe, "wait_until") as final_wait, self.assertRaises(OSError) as raised:
                     held.kill()
                 self.assertEqual(error, raised.exception.winerror)
+                self.assertEqual({"termination_error": error, "wait_bound_ms": 0}, raised.exception.native_termination)
                 self.assertEqual(1, held.kernel.WaitForSingleObject.call_count)
                 final_wait.assert_not_called()
                 held.kernel.OpenProcess.assert_not_called()
@@ -452,6 +463,70 @@ class WindowsTerminationRace(unittest.TestCase):
             if process.poll() is None:
                 process.kill()
                 process.wait(timeout=10)
+            process.stdin.close()
+
+    @unittest.skipUnless(os.name == "nt", "Requires an actual retained Windows process handle")
+    def test_injected_access_denied_waits_for_real_held_child_to_exit(self):
+        process = subprocess.Popen([sys.executable, "-B", "-c", "import sys; sys.stdin.buffer.read(1)"],
+                                   stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        held, operation = None, None
+        waiting, finished = threading.Event(), threading.Event()
+        failures, observations = [], []
+        try:
+            held = probe.NativeProcess(process.pid, [Path(sys.executable)])
+            original_handle, original_wait = held.handle, held.kernel.WaitForSingleObject
+
+            def injected_denial(handle, exit_code):
+                self.assertEqual(original_handle, handle)
+                self.assertEqual(91, exit_code)
+                self.assertEqual(258, original_wait(handle, 0))
+                # This error is injected; the retained-handle wait and delayed
+                # natural process exit below are actual Windows observations.
+                held.ctypes.set_last_error(5)
+                return 0
+
+            def observed_wait(handle, timeout):
+                self.assertEqual(original_handle, handle)
+                if timeout:
+                    self.assertEqual(10_000, timeout)
+                    self.assertEqual(258, original_wait(handle, 0))
+                    waiting.set()
+                status = original_wait(handle, timeout)
+                observations.append((timeout, status))
+                return status
+
+            def terminate():
+                try:
+                    held.kill()
+                except BaseException as error:
+                    failures.append(error)
+                finally:
+                    finished.set()
+
+            with patch.object(held.kernel, "TerminateProcess", new=injected_denial), \
+                    patch.object(held.kernel, "WaitForSingleObject", new=observed_wait):
+                operation = threading.Thread(target=terminate, daemon=True)
+                operation.start()
+                self.assertTrue(waiting.wait(5), "The exact retained handle must enter its bounded native wait.")
+                self.assertEqual(258, original_wait(original_handle, 0))
+                self.assertFalse(finished.wait(.05), "Access denied alone cannot establish that the held child exited.")
+                process.stdin.write(b"x")
+                process.stdin.flush()
+                operation.join(10)
+                self.assertFalse(operation.is_alive(), "The bounded native wait must finish after the actual child exits.")
+                self.assertEqual([], failures)
+            self.assertEqual(0, process.wait(timeout=10))
+            self.assertEqual([(0, 258), (10_000, 0)], observations)
+            self.assertFalse(held.alive())
+            self.assertEqual(original_handle, held.handle)
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=10)
+            if operation is not None:
+                operation.join(12)
+            if held is not None:
+                held.close()
             process.stdin.close()
 
 
