@@ -1,0 +1,83 @@
+name: Check installed ALIA process cleanup
+on:
+  push:
+    branches: ['diagnostics/automatic-resources-v060']
+    paths:
+      - '.github/workflows/alia-cleanup-diagnostic.yml'
+      - 'scripts/verify_alia_installation.py'
+      - 'engine/tests/test_installed_alia_probe.py'
+permissions:
+  contents: read
+concurrency:
+  group: alia-cleanup-diagnostic-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  windows:
+    name: Installed ALIA cleanup (${{ matrix.architecture }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: x64
+            runner: windows-2022
+          - architecture: arm64
+            runner: windows-11-arm
+          - architecture: x86
+            runner: windows-2022
+    steps:
+      - name: Retain the committed source bytes on Windows
+        shell: pwsh
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.10'
+          architecture: ${{ matrix.architecture }}
+      - name: Install only the matching test dependencies
+        shell: pwsh
+        run: |
+          python scripts/windows_runtime.py requirements --architecture '${{ matrix.architecture }}' --requirements engine/requirements.txt --output artifacts/alia-cleanup/requirements.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Windows dependency selection failed.' }
+          python -m pip install -r artifacts/alia-cleanup/requirements.txt -r engine/requirements-dev.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Test dependency installation failed.' }
+      - name: Record the exact source and native process identity
+        env:
+          EXPECTED_ARCHITECTURE: ${{ matrix.architecture }}
+          PYTHONPATH: engine
+        shell: pwsh
+        run: |
+          @'
+          import json, os, struct, subprocess, sys
+          from pathlib import Path
+          sys.path.insert(0, 'scripts')
+          from windows_runtime import native_process, require_execution
+          source = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
+          assert source == os.environ['GITHUB_SHA'], 'Diagnostic checkout differs from the triggering source.'
+          identity = native_process()
+          architecture = os.environ['EXPECTED_ARCHITECTURE']
+          mode = require_execution(identity, architecture, allow_emulation=architecture == 'x86')
+          result = {'source_commit': source, 'python_version': sys.version,
+                    'pointer_bits': struct.calcsize('P') * 8,
+                    'runtime_architecture': identity, 'execution_mode': mode,
+                    'diagnostic_only': True, 'release_acceptance': False}
+          Path('artifacts/alia-cleanup/identity.json').write_text(json.dumps(result, indent=2) + '\n')
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw 'Diagnostic source or process identity verification failed.' }
+      - name: Check only process exit races and retained-handle identity
+        timeout-minutes: 5
+        env:
+          PYTHONPATH: engine
+        shell: pwsh
+        run: |
+          python -m unittest -v engine.tests.test_installed_alia_probe.WindowsTerminationRace engine.tests.test_installed_alia_probe.ProbePrimitives.test_held_process_kill_targets_only_the_verified_private_child 2>&1 | Tee-Object -FilePath artifacts/alia-cleanup/tests.log
+          if ($LASTEXITCODE -ne 0) { throw 'Focused installed ALIA cleanup checks failed.' }
+      - name: Retain native identity and all focused test output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ALIA-cleanup-diagnostic-${{ matrix.architecture }}
+          path: artifacts/alia-cleanup/
+          if-no-files-found: warn
+          retention-days: 30

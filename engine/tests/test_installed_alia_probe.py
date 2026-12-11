@@ -322,6 +322,139 @@ class ProbePrimitives(unittest.TestCase):
             self.assertEqual(registration.unit_path.read_text(), "existing unrelated content")
 
 
+class WindowsTerminationRace(unittest.TestCase):
+    def held_process(self, statuses, *, termination_succeeds=False, error=5):
+        """Drive only OS boundary replies; use the actual kill/alive methods."""
+        held = object.__new__(probe.NativeProcess)
+        held.pid, held.handle = 12345, 0x123456
+        remaining = iter(statuses)
+        last_error = {"value": 0}
+
+        def wait(handle, timeout):
+            self.assertEqual(0x123456, handle)
+            self.assertEqual(0, timeout)
+            # A later OS call can replace the termination error. The caller
+            # must capture that error before observing the retained handle.
+            last_error["value"] = 87
+            return next(remaining)
+
+        def terminate(handle, exit_code):
+            self.assertEqual(0x123456, handle)
+            self.assertEqual(91, exit_code)
+            last_error["value"] = error
+            return int(termination_succeeds)
+
+        def winerror(code):
+            failure = OSError(code, "Synthetic native termination error")
+            failure.winerror = code
+            return failure
+
+        held.kernel = SimpleNamespace(WaitForSingleObject=MagicMock(side_effect=wait),
+            TerminateProcess=MagicMock(side_effect=terminate),
+            OpenProcess=MagicMock(side_effect=AssertionError("Never reopen a possibly recycled PID")),
+            CloseHandle=MagicMock())
+        held.ctypes = SimpleNamespace(get_last_error=MagicMock(side_effect=lambda: last_error["value"]),
+                                      WinError=MagicMock(side_effect=winerror))
+        return held
+
+    def test_access_denied_is_accepted_only_after_the_same_handle_is_signaled(self):
+        held = self.held_process([258, 0, 0])
+        with patch.object(probe, "os", SimpleNamespace(name="nt")), \
+                patch.object(probe, "wait_until", wraps=probe.wait_until) as final_wait:
+            held.kill()
+        held.kernel.TerminateProcess.assert_called_once_with(0x123456, 91)
+        self.assertEqual(3, held.kernel.WaitForSingleObject.call_count)
+        held.ctypes.get_last_error.assert_called_once_with()
+        held.ctypes.WinError.assert_not_called()
+        final_wait.assert_called_once()
+        held.kernel.OpenProcess.assert_not_called()
+        held.kernel.CloseHandle.assert_not_called()
+        self.assertEqual(0x123456, held.handle)
+
+    def test_access_denied_for_a_still_live_process_remains_a_failure(self):
+        held = self.held_process([258, 258])
+        with patch.object(probe, "os", SimpleNamespace(name="nt")), \
+                patch.object(probe, "wait_until") as final_wait, self.assertRaises(OSError) as raised:
+            held.kill()
+        self.assertEqual(5, raised.exception.winerror)
+        self.assertEqual(2, held.kernel.WaitForSingleObject.call_count)
+        final_wait.assert_not_called()
+        held.kernel.OpenProcess.assert_not_called()
+        held.kernel.CloseHandle.assert_not_called()
+
+    def test_unknown_exit_observation_cannot_hide_access_denied(self):
+        for status in (0xFFFFFFFF, 0x80):
+            with self.subTest(wait_status=status):
+                held = self.held_process([258, status])
+                with patch.object(probe, "os", SimpleNamespace(name="nt")), \
+                        patch.object(probe, "wait_until") as final_wait, self.assertRaises(OSError) as raised:
+                    held.kill()
+                self.assertEqual(5, raised.exception.winerror, "Preserve the error captured before the status query")
+                self.assertEqual(2, held.kernel.WaitForSingleObject.call_count)
+                final_wait.assert_not_called()
+                held.kernel.OpenProcess.assert_not_called()
+
+    def test_other_termination_errors_are_not_reclassified_as_success(self):
+        for error in (6, 87):
+            with self.subTest(native_error=error):
+                held = self.held_process([258, 0], error=error)
+                with patch.object(probe, "os", SimpleNamespace(name="nt")), \
+                        patch.object(probe, "wait_until") as final_wait, self.assertRaises(OSError) as raised:
+                    held.kill()
+                self.assertEqual(error, raised.exception.winerror)
+                self.assertEqual(1, held.kernel.WaitForSingleObject.call_count)
+                final_wait.assert_not_called()
+                held.kernel.OpenProcess.assert_not_called()
+
+    def test_successful_termination_still_requires_observed_exit(self):
+        held = self.held_process([258, 258, 0], termination_succeeds=True)
+        with patch.object(probe, "os", SimpleNamespace(name="nt")), \
+                patch.object(probe, "wait_until", wraps=probe.wait_until) as final_wait:
+            held.kill()
+        self.assertEqual(3, held.kernel.WaitForSingleObject.call_count)
+        held.ctypes.get_last_error.assert_not_called()
+        final_wait.assert_called_once()
+        held.kernel.OpenProcess.assert_not_called()
+
+    @unittest.skipUnless(os.name == "nt", "Requires an actual retained Windows process handle")
+    def test_real_child_exit_between_observation_and_termination_uses_held_handle(self):
+        process = subprocess.Popen([sys.executable, "-B", "-c", "import sys; sys.stdin.buffer.read(1)"],
+                                   stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        held = None
+        try:
+            held = probe.NativeProcess(process.pid, [Path(sys.executable)])
+            original_handle = held.handle
+            original_terminate = held.kernel.TerminateProcess
+            observed = []
+
+            def finish_before_termination(handle, exit_code):
+                self.assertEqual(original_handle, handle)
+                process.stdin.write(b"x")
+                process.stdin.flush()
+                self.assertEqual(0, process.wait(timeout=10))
+                # Exercise the real documented ERROR_ACCESS_DENIED outcome,
+                # on the already-held handle after this exact child exits.
+                outcome = original_terminate(handle, exit_code)
+                error = held.ctypes.get_last_error()
+                observed.append((bool(outcome), error))
+                held.ctypes.set_last_error(error)
+                return outcome
+
+            with patch.object(held.kernel, "TerminateProcess", new=finish_before_termination):
+                held.kill()
+                self.assertFalse(held.alive())
+                held.kill()  # An already-exited held process is not reopened.
+            self.assertEqual([(False, 5)], observed)
+            self.assertEqual(original_handle, held.handle)
+        finally:
+            if held is not None:
+                held.close()
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=10)
+            process.stdin.close()
+
+
 @unittest.skipUnless(sys.platform.startswith("linux"), "Linux pidfd compatibility is specific to Linux")
 class LinuxPidfdCompatibility(unittest.TestCase):
     def test_actual_owned_children_use_libc_and_verified_syscall_without_python_bindings(self):

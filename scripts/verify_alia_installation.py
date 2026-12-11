@@ -404,8 +404,13 @@ class NativeProcess:
     def kill(self):
         if self.alive():
             if os.name == "nt":
-                if not self.kernel.TerminateProcess(self.handle, 91):
-                    raise self.ctypes.WinError(self.ctypes.get_last_error())
+                handle = self.handle
+                if not self.kernel.TerminateProcess(handle, 91):
+                    error = self.ctypes.get_last_error()
+                    # Windows can deny termination after this exact process
+                    # exits; only its signaled retained handle proves that race.
+                    if error != 5 or handle is None or self.kernel.WaitForSingleObject(handle, 0) != 0:
+                        raise self.ctypes.WinError(error)
             else:
                 self.pidfd.send_signal(self.handle, signal.SIGKILL)
             wait_until(lambda: not self.alive(), timeout=10, description="owned process termination")
