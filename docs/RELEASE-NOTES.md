@@ -28,6 +28,8 @@ Windows shows actionable guidance for consent, provider setup, learning settings
 
 ## Installation and evidence
 
+Optional Windows ARM64 runtime installation recognizes the separately reviewed Ollama v0.40.22 archive and its exact unused foreign DLL, retaining the original v0.40.21 handling and strict native/import checks. Official runtime jobs retain public release and archive identity even when download or admission fails; credentials and release response bodies are excluded.
+
 The current five release targets remain Windows x86/x64/ARM64 and Linux x64/ARM64. Because the old private signing key is unavailable, existing 0.5 users make a one-time explicit 0.6 installer handoff. The new key is never silently trusted by the old updater. Actual installer, retained-data, signed-update and rollback gates cover every target. The original signed 0.5 feed stays intact. The separate 0.6.1 build used to exercise a newer signed update is acceptance-only and is never published as a production release.
 
 The complete 145-requirement register must pass source-bound engine, real desktop-control, longitudinal, three-mode, financial-scale, source-scale and native release gates. Final receipts distinguish synthetic financial/protocol coverage from real language-model quality and professional audit acceptance. Windows x86 is exercised under WOW64 on an x64 host.

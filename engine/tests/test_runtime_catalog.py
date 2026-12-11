@@ -195,6 +195,106 @@ class RuntimeCatalogTests(unittest.TestCase):
         self.addCleanup(manager.close)
         return manager
 
+    def test_selected_archive_is_durable_before_failed_admission_without_response_secrets(self):
+        manager = self.authenticated_manager()
+        secret = "synthetic-ci-token-never-persist"
+        archive_url = "https://github.com/ollama/ollama/releases/download/v9.9.9/ollama-windows-arm64.zip"
+        release = {"id": 71, "tag_name": "v9.9.9", "body": secret, "headers": {"Authorization": secret},
+                   "assets": [{"id": 72, "name": "ollama-windows-arm64.zip", "digest": "sha256:" + "a" * 64,
+                               "browser_download_url": archive_url, "label": secret, "uploader": {"token": secret}}]}
+        expected = {"release_tag": "v9.9.9", "release_id": 71, "asset_id": 72,
+                    "archive_url": archive_url, "archive_sha256": "a" * 64,
+                    "architecture": "arm64", "platform": "win-arm64"}
+        self.responses([httpx.Response(200, json=release)])
+        before_download, events = [], []
+        manager.emit = events.append
+
+        def reject(_):
+            before_download.append(json.loads(manager.path.read_text(encoding="utf-8")))
+            manager._progress("Synthetic native-file admission", checked_files=1)
+            raise LocalModelError("Synthetic incompatible runtime component")
+
+        with patch("getittaxed.local_models.architecture_info", return_value={"system": "Windows", "native_arch": "arm64"}), \
+                patch.object(manager, "_download_runtime", side_effect=reject):
+            manager.dispatch("models.local.runtime.install", {})
+            manager.thread.join(timeout=3)
+        self.assertFalse(manager.thread.is_alive())
+        self.assertEqual(len(before_download), 1)
+        self.assertEqual(before_download[0]["job"]["runtime_selection"], expected)
+        self.assertIsNone(before_download[0]["runtime"])
+        state = manager.status(probe=False)
+        self.assertEqual(state["job"]["state"], "failed")
+        self.assertEqual(state["job"]["error_type"], "LocalModelError")
+        self.assertEqual(state["job"]["runtime_selection"], expected)
+        self.assertEqual(state["job"]["progress"]["message"], "Synthetic native-file admission")
+        self.assertIsNone(state["runtime"])
+        reopened = LocalModelManager(manager.directory.parent, lambda: self.settings)
+        self.addCleanup(reopened.close)
+        self.assertEqual(reopened.status(probe=False)["job"]["runtime_selection"], expected)
+        self.assertEqual(self.requests[0].headers["Authorization"], "Bearer " + secret)
+        for value in (json.dumps(state), json.dumps(events), manager.path.read_text(encoding="utf-8")):
+            self.assertNotIn(secret, value)
+            self.assertNotIn("uploader", value)
+            self.assertNotIn("Authorization", value)
+
+    def test_new_official_job_does_not_inherit_the_previous_selected_archive(self):
+        archive_url = "https://github.com/ollama/ollama/releases/download/v9.9.9/ollama-windows-arm64.zip"
+        release = {"tag_name": "v9.9.9", "assets": [{"name": "ollama-windows-arm64.zip",
+                   "digest": "sha256:" + "a" * 64, "browser_download_url": archive_url}]}
+        self.responses([httpx.Response(200, json=release), httpx.Response(200, json=self.release)])
+        with patch("getittaxed.local_models.architecture_info", return_value={"system": "Windows", "native_arch": "arm64"}), \
+                patch.object(self.manager, "_download_runtime", side_effect=LocalModelError("Synthetic admission rejection")) as download:
+            first = self.manager.dispatch("models.local.runtime.install", {})
+            self.manager.thread.join(timeout=3)
+            self.assertFalse(self.manager.thread.is_alive())
+            self.assertEqual(self.manager.state["job"]["runtime_selection"]["archive_url"], archive_url)
+            second = self.manager.dispatch("models.local.runtime.install", {})
+            self.manager.thread.join(timeout=3)
+        self.assertFalse(self.manager.thread.is_alive())
+        self.assertNotEqual(first["job_id"], second["job_id"])
+        self.assertEqual(download.call_count, 1)
+        self.assertEqual(self.manager.state["job"]["state"], "failed")
+        self.assertNotIn("runtime_selection", self.manager.state["job"])
+        self.assertNotIn("runtime_selection", json.loads(self.manager.path.read_text(encoding="utf-8"))["job"])
+
+    def test_native_probe_failure_receipts_keep_selection_without_claiming_installation(self):
+        from scripts import verify_managed_runtime, verify_managed_runtime_posix
+        for module, system, architecture, filename in (
+            (verify_managed_runtime, "Windows", "arm64", "ollama-windows-arm64.zip"),
+            (verify_managed_runtime_posix, "Linux", "x64", "ollama-linux-amd64.tar.zst"),
+        ):
+            platform = ("win-" if system == "Windows" else "linux-") + architecture
+            observed = {"system": system, "native_arch": architecture, "process_arch": architecture,
+                        "emulated": False, "native_platform": platform, "process_platform": platform}
+            if system == "Linux":
+                observed.update(emulated=None, source="Controlled failure fixture; running process ELF")
+            archive_url = "https://github.com/ollama/ollama/releases/download/v9.9.9/" + filename
+            release = {"id": 71, "tag_name": "v9.9.9", "assets": [{"id": 72, "name": filename,
+                       "digest": "sha256:" + "a" * 64, "browser_download_url": archive_url}]}
+            self.responses([httpx.Response(200, json=release)])
+            with self.subTest(platform=platform), tempfile.TemporaryDirectory() as temporary, \
+                    patch.object(module, "architecture_info", return_value=observed), \
+                    patch("getittaxed.local_models.architecture_info", return_value=observed), \
+                    patch.object(LocalModelManager, "_download_runtime", side_effect=LocalModelError("Synthetic admission rejection")), \
+                    redirect_stdout(io.StringIO()) as output:
+                directory = Path(temporary)
+                result = module.verify(directory / "data", directory / "receipt.json", 120,
+                                       release_metadata_token="synthetic-ci-token-never-persist")
+                self.assertFalse(result["passed"])
+                self.assertFalse(result["inference_tested"])
+                self.assertEqual(result["inference_requests"], 0)
+                selected = result["failed_job"]["runtime_selection"]
+                self.assertEqual(selected["archive_url"], archive_url)
+                self.assertEqual(selected["archive_sha256"], "a" * 64)
+                self.assertEqual(selected["platform"], platform)
+                self.assertEqual(selected["release_id"], 71)
+                self.assertEqual(selected["asset_id"], 72)
+                receipt = json.loads((directory / "receipt.json").read_text(encoding="utf-8"))
+                self.assertEqual(receipt["failed_job"]["runtime_selection"], selected)
+                self.assertNotIn("runtime", receipt)
+                self.assertNotIn("synthetic-ci-token", json.dumps(receipt) + output.getvalue())
+                self.assertFalse((directory / "data").exists())
+
     def test_explicit_metadata_token_never_reaches_archives_redirects_or_local_server(self):
         payload = b"synthetic publisher-bound archive bytes"
         self.responses([httpx.Response(200, json=self.release),

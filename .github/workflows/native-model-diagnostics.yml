@@ -2,14 +2,17 @@ name: Diagnose native Windows model lifecycle
 on:
   workflow_dispatch:
   push:
-    branches: [diagnostics/managed-model]
+    branches: [diagnostics/managed-model, diagnostics/managed-model-arm64]
     paths:
       - '.github/workflows/native-model-diagnostics.yml'
       - 'scripts/verify_managed_runtime.py'
       - 'scripts/windows_process_probe.py'
       - 'scripts/verify_windows_os_signature.ps1'
       - 'engine/getittaxed/architecture.py'
+      - 'engine/getittaxed/local_models.py'
       - 'engine/tests/test_managed_runtime_windows_gate.py'
+      - 'engine/tests/test_managed_runtime_architecture.py'
+      - 'engine/tests/test_runtime_catalog.py'
 permissions:
   contents: read
 concurrency:
@@ -18,16 +21,14 @@ concurrency:
 jobs:
   model:
     name: Actual native model (${{ matrix.architecture }})
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ matrix.architecture == 'arm64' && 'windows-11-arm' || 'windows-2022' }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - architecture: x64
-            runner: windows-2022
-          - architecture: arm64
-            runner: windows-11-arm
+        # The ARM64-only branch checks an ARM64 package correction without
+        # repeating a previously passed x64 runtime. Manual/general runs retain both.
+        architecture: ${{ fromJSON(github.event_name == 'push' && github.ref == 'refs/heads/diagnostics/managed-model-arm64' && '["arm64"]' || '["x64","arm64"]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -36,8 +37,8 @@ jobs:
           architecture: ${{ matrix.architecture }}
       - name: Install exact engine dependencies
         run: python -m pip install -r engine/requirements.txt
-      - name: Check actual Windows process measurement
-        run: python -m unittest engine.tests.test_managed_runtime_windows_gate engine.tests.test_architecture -v
+      - name: Check runtime admission and Windows process measurement
+        run: python -m unittest engine.tests.test_managed_runtime_windows_gate engine.tests.test_architecture engine.tests.test_managed_runtime_architecture engine.tests.test_runtime_catalog -v
         env:
           PYTHONPATH: engine
       - name: Exercise official native model and retained process evidence

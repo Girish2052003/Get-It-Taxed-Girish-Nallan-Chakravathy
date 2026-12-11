@@ -203,6 +203,13 @@ _REVIEWED_WINDOWS_RUNTIME_EXTRAS = {
         "path": "lib/ollama/cuda_v13/vcruntime140_1.dll",
         "sha256": "f54b66a5729a9e74e3f4a79dabcd399418d341774d0e0c7c2e07b0f07901ca29",
         "foreign_architecture": "x64",
+    },
+    "5365065ba4c90299453726ad209fbe018afca1f135e120ba0b2a3461e11797b7": {
+        "architecture": "arm64",
+        "source": "https://github.com/ollama/ollama/releases/download/v0.40.22/ollama-windows-arm64.zip",
+        "path": "lib/ollama/cuda_v13/vcruntime140_1.dll",
+        "sha256": "a57c64b0dcd481155ea8ad7f45a369295a7a3bda121e417169ee05ba26df303d",
+        "foreign_architecture": "x64",
     }
 }
 
@@ -250,7 +257,7 @@ def _prepare_windows_runtime(directory, records, archive_sha256, info=None, chec
     records.remove(matches[0])
     result["removed_unused_foreign_files"].append({
         **reviewed, "archive_sha256": archive_sha256, "native_import_tables_checked": checked,
-        "reason": "Exact reviewed upstream x64 extra; no bundled executable or library references it through direct or delayed imports."
+        "reason": "Exact reviewed upstream extra with x64 PE header; no bundled executable or library references it through direct or delayed imports."
     })
     return result
 
@@ -731,6 +738,22 @@ class LocalModelManager:
                 raise LocalModelError("The current official macOS Ollama runtime requires macOS 14 or newer. Import a verified compatible standalone version or configure another local endpoint.")
         release, lookup = self._official_catalog()
         asset = _official_runtime_asset(release, host)
+        # Selection is public provenance, not proof of installation. Preserve
+        # only these fields before admission so a rejected archive is traceable
+        # without retaining response bodies, headers or the metadata token.
+        selection = {"release_tag": str(release.get("tag_name", ""))[:200],
+                     "archive_url": asset["url"], "archive_sha256": asset["sha256"],
+                     "architecture": asset["architecture"], "platform": asset["platform"]}
+        selected = next(item for item in release["assets"] if isinstance(item, dict)
+                        and item.get("name") == asset["url"].rsplit("/", 1)[-1])
+        for key, value in (("release_id", release.get("id")), ("asset_id", selected.get("id"))):
+            if type(value) is int and value > 0:
+                selection[key] = value
+        with self.lock:
+            job = self.state.get("job")
+            if job and job.get("state") == "running":
+                job["runtime_selection"] = selection
+                self._save()
         result = self._download_runtime(asset)
         with self.lock:
             self.state["runtime"].update(origin="official Ollama release", archive_url=asset["url"],

@@ -252,7 +252,7 @@ def verify(data_dir, evidence, timeout_seconds=1800, model_file=None, *, release
                     receipt.setdefault("startup_attempts", []).append({key: state.get(key) for key in
                         ("state", "progress", "started_at", "finished_at")})
                 if state["state"] != "completed":
-                    receipt["failed_job"] = {key: state.get(key) for key in ("action", "state", "error", "error_type", "progress", "started_at", "finished_at")}
+                    receipt["failed_job"] = {key: state.get(key) for key in ("action", "state", "error", "error_type", "progress", "runtime_selection", "started_at", "finished_at")}
                     raise RuntimeError("Managed " + action + " failed: " + state.get("error", state["state"]))
                 return state.get("result", {})
             threading.Event().wait(.2)
