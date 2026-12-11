@@ -18,6 +18,8 @@ Optional library and model-data provisioning uses exact source/asset hashes, pla
 
 Shutdown releases owned model resources without reopening a removed database. Windows library changes invalidate prior admission evidence and permit only one complete fresh check. Model paths retain their original ownership during cleanup, including when a rejected replacement path points elsewhere. Native archive builds use the discovered compiler executable and verify the exact version, processor banner and real decompression results.
 
+Read-only status checks cannot falsely reject a new foreground operation; genuine competing writers remain excluded. An audit stays visibly busy until its actual resource reservation is released. Cleanup attempts every owned handle, and uncertain release keeps further mutations blocked with a recovery message. Focused native checks include the universal x64 installer on ARM64 as well as native Windows installations.
+
 Windows shows actionable guidance for consent, provider setup, learning settings and correction choices. Expected user-input messages retain credential redaction; unexpected internal errors keep their generic notice. Installed desktop checks require an unchecked model-install click to leave its job and permission unchanged.
 
 ## Installation and evidence

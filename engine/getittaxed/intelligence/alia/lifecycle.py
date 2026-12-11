@@ -62,17 +62,24 @@ class FileLock:
     """Kernel-released ownership; a stale PID/file never establishes liveness."""
     def __init__(self, path, *, timeout=0):
         self.path, self.timeout, self.descriptor = Path(path), timeout, None
+        self._release_uncertain = False
+
+    @property
+    def released(self):
+        return self.descriptor is None and not self._release_uncertain
 
     def acquire(self):
+        if self._release_uncertain:
+            raise RuntimeError("Intelligence ownership release is uncertain; restart before acquiring it again.")
         if self.descriptor is not None:
             return self
         if not isinstance(self.timeout, (float, int)) or not 0 <= self.timeout <= 30:
             raise ValueError("Intelligence ownership waits must be bounded by 30 seconds.")
         path = _ordinary(self.path)
         descriptor = os.open(path, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
-        os.set_inheritable(descriptor, False)
         deadline = time.monotonic() + self.timeout
         try:
+            os.set_inheritable(descriptor, False)
             if os.fstat(descriptor).st_size == 0:
                 os.write(descriptor, b"0")
             while True:
@@ -93,23 +100,40 @@ class FileLock:
                     if time.monotonic() >= deadline:
                         raise OwnershipBusy("Another application operation owns the intelligence resource.") from None
                     time.sleep(min(.05, max(0, deadline - time.monotonic())))
-        except BaseException:
-            os.close(descriptor)
+        except BaseException as error:
+            self._release_uncertain = True
+            try:
+                os.close(descriptor)
+            except BaseException as cleanup_error:
+                error.add_note("Ownership descriptor cleanup also failed: " + type(cleanup_error).__name__)
+            else:
+                self._release_uncertain = False
             raise
 
     def close(self):
         if self.descriptor is not None:
             descriptor, self.descriptor = self.descriptor, None
+            self._release_uncertain = True
+            error = None
             # Explicit unlock plus close is necessary for Windows byte locks.
-            if os.name == "nt":
-                import msvcrt
-                os.lseek(descriptor, 0, os.SEEK_SET)
-                try:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    os.lseek(descriptor, 0, os.SEEK_SET)
                     msvcrt.locking(descriptor, msvcrt.LK_UNLCK, 1)
-                finally:
-                    os.close(descriptor)
-            else:
+            except BaseException as exc:
+                error = exc
+            try:
                 os.close(descriptor)
+            except BaseException as exc:
+                if error is None:
+                    error = exc
+                else:
+                    error.add_note("Ownership descriptor close also failed: " + type(exc).__name__)
+            else:
+                self._release_uncertain = False
+            if error is not None:
+                raise error
 
     def __enter__(self):
         return self.acquire()
@@ -130,26 +154,54 @@ class ForegroundLease:
     def __init__(self, coordinator, kind, timeout):
         if kind not in {"audit", "maintenance", "update"}:
             raise ValueError("Unknown foreground intelligence reservation.")
+        if not isinstance(timeout, (float, int)) or not 0 <= timeout <= 30:
+            raise ValueError("Intelligence ownership waits must be bounded by 30 seconds.")
+        deadline = time.monotonic() + timeout
         self.kind, self.coordinator = kind, coordinator
+        # Observers briefly acquire foreground.lock to inspect kernel ownership.
+        # A separate writer-only gate preserves immediate rejection of another
+        # real operation while an admitted writer waits for an observer to leave.
+        self.owner = FileLock(coordinator.root / "foreground-owner.lock")
         self.intent = FileLock(coordinator.root / "foreground.lock")
-        self.work = FileLock(coordinator.root / "work.lock", timeout=timeout)
+        self.work = FileLock(coordinator.root / "work.lock")
         self.closed = False
-        self.intent.acquire()
+        self.owner.acquire()
         try:
+            self.intent.timeout = max(0, deadline - time.monotonic())
+            self.intent.acquire()
             # Publishing intent makes optional training cancel before waiting
             # for exclusive access; the audit begins only after acknowledgement.
             coordinator.wake()
+            self.work.timeout = max(0, deadline - time.monotonic())
             self.work.acquire()
-        except BaseException:
-            self.intent.close()
+        except BaseException as error:
+            try:
+                self.close()
+            except BaseException as cleanup_error:
+                error.add_note("Foreground ownership cleanup also failed: " + type(cleanup_error).__name__)
             raise
+
+    @property
+    def released(self):
+        return all(lock.released for lock in (self.work, self.intent, self.owner))
 
     def close(self):
         if not self.closed:
             self.closed = True
-            self.work.close()
-            self.intent.close()
-            self.coordinator.wake()
+            error = None
+            for lock in (self.work, self.intent, self.owner):
+                try:
+                    lock.close()
+                except BaseException as exc:
+                    if error is None:
+                        error = exc
+            try:
+                self.coordinator.wake()
+            except BaseException as exc:
+                if error is None:
+                    error = exc
+            if error is not None:
+                raise error
 
     def __enter__(self):
         return self

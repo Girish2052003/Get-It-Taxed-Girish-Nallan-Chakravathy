@@ -65,6 +65,16 @@
           "kind": "engine",
           "path": "engine/tests/test_alia_runtime.py",
           "scenario": "One per-user process, authenticated local control channel, durable ownership and audit-priority coordination."
+        },
+        {
+          "kind": "engine",
+          "path": "engine/tests/test_alia_ownership_contention.py",
+          "scenario": "Read-only ownership observations cannot reject a real foreground operation; real writers remain mutually exclusive and waits share one bounded deadline."
+        },
+        {
+          "kind": "engine",
+          "path": "engine/tests/test_intelligence_completion_ownership.py",
+          "scenario": "Audit status remains occupied until its actual foreground lease is released; status reads stay responsive and another registered owner is preserved."
         }
       ],
       "evidence": [],
@@ -639,6 +649,11 @@
           "kind": "engine",
           "path": "engine/tests/test_neural_acceleration.py",
           "scenario": "A compatible local neural runtime selects a measured device within RAM, VRAM, load and battery limits; adapters consume the device, resource policy survives strategy/model parameters, deterministic runs pin CPU, and device-only failures retry CPU within the original worker boundary. Fixture device checks do not claim native GPU acceptance."
+        },
+        {
+          "kind": "engine",
+          "path": "engine/tests/test_alia_ownership_contention.py",
+          "scenario": "Foreground intent and work acquisition share one deadline, background work remains excluded, and a real competing writer is rejected immediately."
         }
       ],
       "evidence": [],
@@ -682,6 +697,16 @@
           "kind": "engine",
           "path": "engine/tests/test_ml_asset_cache_cleanup.py",
           "scenario": "Rejected root or ancestor replacements release the originally owned cache and change handle without resolving the rejected link or closing another model owner."
+        },
+        {
+          "kind": "engine",
+          "path": "engine/tests/test_alia_ownership_contention.py",
+          "scenario": "Every owned lock is attempted during cleanup; uncertain OS close is never reported released or retried against a possibly reused descriptor."
+        },
+        {
+          "kind": "engine",
+          "path": "engine/tests/test_intelligence_completion_ownership.py",
+          "scenario": "Checkpoint and resource cleanup failures retain safe recovery state; uncertain release blocks new mutation until process restart."
         }
       ],
       "evidence": [],
@@ -788,6 +813,11 @@
         {
           "kind": "native_release",
           "scenario": "Financial publication still requires exact source commitments, independent reconstruction and verified saved workbook cells in every mode."
+        },
+        {
+          "kind": "engine",
+          "path": "engine/tests/test_intelligence_completion_ownership.py",
+          "scenario": "A terminal audit record does not grant idle-only mutations while its invocation still owns the foreground reservation."
         }
       ],
       "evidence": [],

@@ -1003,7 +1003,7 @@ class Application:
                 raise
 
     def _supervise(self, run_id, cancel):
-        """A failed final checkpoint must never strand a dead invocation owner."""
+        """Keep the invocation occupied through checkpoint and resource cleanup."""
         current = threading.current_thread()
         try:
             self._supervise_invocation(run_id, cancel)
@@ -1020,12 +1020,32 @@ class Application:
         finally:
             with self.lock:
                 owner = self.active.get(run_id)
-                if owner is not None and owner[1] is current:
-                    self.active.pop(run_id, None)
-                self.supervisors.discard(current)
-                lease = self.foreground_leases.pop(run_id, None)
+                lease = (self.foreground_leases.get(run_id)
+                         if owner is not None and owner[1] is current else None)
+            # Closing the OS reservation can wake optional workers. Do not
+            # hold the application lock while that finishes, but retain the
+            # active owner so status and idle-only mutations stay truthful.
+            released, cleanup_failed = lease is None, False
             if lease is not None:
-                lease.close()
+                try:
+                    lease.close()
+                except Exception:
+                    cleanup_failed = True
+                released = getattr(lease, "released", False) is True
+                cleanup_failed = cleanup_failed or not released
+            with self.lock:
+                if owner is not None and owner[1] is current and self.active.get(run_id) is owner:
+                    if cleanup_failed:
+                        self.supervisor_failures.setdefault(run_id,
+                            "Get It Taxed could not complete audit resource cleanup. Restart the application "
+                            "before resuming this audit. Saved evidence and attempt limits remain retained.")
+                    if released:
+                        self.active.pop(run_id, None)
+                        if self.foreground_leases.get(run_id) is lease:
+                            self.foreground_leases.pop(run_id, None)
+                    # Uncertain OS ownership remains fail-closed until process
+                    # exit; a dead thread must not advertise reusable resources.
+                self.supervisors.discard(current)
 
     def _supervise_invocation(self, run_id, cancel):
         record = self._hold_previous_reports(run_id)

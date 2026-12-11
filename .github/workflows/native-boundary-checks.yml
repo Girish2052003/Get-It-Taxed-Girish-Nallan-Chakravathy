@@ -72,7 +72,7 @@ jobs:
           PYTHONPATH: engine
         shell: pwsh
         run: |
-          python -m unittest -v engine.tests.test_archive_decoder_build engine.tests.test_ml_change_guards engine.tests.test_ml_library_packs engine.tests.test_ml_request_admission engine.tests.test_ml_model_assets engine.tests.test_intelligence_shutdown engine.tests.test_hybrid_import_budget 2>&1 | Tee-Object -FilePath artifacts/native-boundary-tests.log
+          python -m unittest -v engine.tests.test_archive_decoder_build engine.tests.test_ml_change_guards engine.tests.test_ml_library_packs engine.tests.test_ml_request_admission engine.tests.test_ml_model_assets engine.tests.test_intelligence_shutdown engine.tests.test_hybrid_import_budget engine.tests.test_alia_ownership_contention engine.tests.test_intelligence_completion_ownership 2>&1 | Tee-Object -FilePath artifacts/native-boundary-tests.log
           if ($LASTEXITCODE -ne 0) { throw 'Native boundary regression failed.' }
       - name: Ensure the native installer compiler
         shell: pwsh
@@ -84,6 +84,12 @@ jobs:
           $options = @{}
           if ('${{ matrix.architecture }}' -eq 'x86') { $options.AllowCompatibilityHost = $true }
           ./packaging/build.ps1 -Architecture '${{ matrix.architecture }}' @options
+      - name: Retain the tested portable for the compatibility check
+        uses: actions/upload-artifact@v4
+        with:
+          name: Native-boundary-package-${{ matrix.architecture }}
+          path: artifacts/GetItTaxed-*-Windows-${{ matrix.architecture }}.zip
+          if-no-files-found: error
       - name: Retain the focused result without claiming release acceptance
         if: always()
         uses: actions/upload-artifact@v4
@@ -101,4 +107,53 @@ jobs:
             artifacts/*-engine.json
             artifacts/*-launcher.json
             artifacts/*-update-recovery.log
+          if-no-files-found: warn
+  windows-compatibility:
+    name: Focused universal x64 on ARM64 installation
+    needs: windows
+    runs-on: windows-11-arm
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: 3.12.10
+          architecture: arm64
+      - run: python -m pip install -r engine/requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: Native-boundary-package-x64
+          path: tested/x64
+      - uses: actions/download-artifact@v4
+        with:
+          name: Native-boundary-package-arm64
+          path: tested/arm64
+      - uses: actions/download-artifact@v4
+        with:
+          name: Native-boundary-package-x86
+          path: tested/x86
+      - name: Assemble the same universal installer path
+        shell: pwsh
+        run: |
+          if (-not (Test-Path 'C:/Program Files (x86)/Inno Setup 6/ISCC.exe')) { choco install innosetup -y --no-progress }
+          $version = (Get-Content engine/getittaxed/__init__.py -Raw | Select-String '"(\d+\.\d+\.\d+)"').Matches[0].Groups[1].Value
+          ./packaging/build-universal.ps1 -Version $version -X64Portable "tested/x64/GetItTaxed-$version-Windows-x64.zip" -Arm64Portable "tested/arm64/GetItTaxed-$version-Windows-arm64.zip" -X86Portable "tested/x86/GetItTaxed-$version-Windows-x86.zip" -OutputDirectory artifacts -EnableX64OnArm64
+      - name: Install x64 on ARM64 and exercise the actual desktop
+        shell: pwsh
+        run: |
+          $setup = (Get-ChildItem artifacts/GetItTaxed-*-Setup.exe).FullName
+          python scripts/verify_installer_architecture.py $setup installed-universal tested/universal-arm64-compatible-x64.json --architecture x64 --expected-platform win-x64 --x86-included
+          if ($LASTEXITCODE -ne 0) { throw 'Focused universal compatibility acceptance failed.' }
+      - name: Retain the exact compatibility outcome
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Native-boundary-universal-arm64-compatible-x64
+          path: |
+            artifacts/universal-build.json
+            tested/universal-arm64-compatible-x64.json
+            tested/universal-arm64-compatible-x64-logs/**
+            tested/universal-arm64-compatible-x64-desktop-demo/desktop-integration.json
+            tested/universal-arm64-compatible-x64-desktop-demo/desktop-health-failed.txt
+            tested/universal-arm64-compatible-x64-desktop-demo/**/run-manifest.json
           if-no-files-found: warn
