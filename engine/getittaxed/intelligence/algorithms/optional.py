@@ -18,6 +18,7 @@ from pathlib import Path
 
 from ..contracts import Algorithm, AlgorithmSpec
 from ..file_changes import current_change_guard, guard_unchanged
+from ..library_packs import linked
 from .common import abstain, bound, features, items, matrix, number, params, query_groups, result, sequence_groups, training
 from .reliability import stream
 from .supervised import CLASSIFY, RANK, classify_output
@@ -110,17 +111,24 @@ def _local_asset(config, *, check_cancel=None):
     if not isinstance(path, str) or not path or not Path(path).is_absolute():
         raise ValueError("An explicitly configured absolute local model directory is required")
     root = Path(path)
-    if not root.is_dir() or root.is_symlink():
+    if not root.is_dir():
         raise ValueError("The local model directory is missing or linked")
+    # Inspect the supplied spelling before resolve() chooses a cache identity.
+    # Windows junctions/reparse points are not necessarily is_symlink(), and
+    # an ancestor link must not disappear during path normalization.
+    if any(linked(candidate) for candidate in (*reversed(root.parents), root)):
+        raise ValueError("Local model paths must not contain links, junctions or reparse points")
     files = []
     for candidate in root.rglob("*"):
         if check_cancel:
             check_cancel()
+        if linked(candidate):
+            raise ValueError("Local model assets must not contain links, junctions or reparse points")
         if candidate.is_file():
             files.append(candidate)
     if len(files) > bound(config, "max_asset_files", 10000):
         raise ValueError("The local model asset exceeds its file budget")
-    if any(p.is_symlink() for p in root.rglob("*")):
+    if any(linked(p) for p in root.rglob("*")):
         raise ValueError("Local model assets must not contain links")
     pin = asset.get("files") if isinstance(asset, dict) else None
     expected = asset.get("sha256") if isinstance(asset, dict) else None
@@ -167,7 +175,8 @@ def _local_asset(config, *, check_cancel=None):
         current_files = sorted(p for p in root.rglob("*") if p.is_file())
         current_fingerprint = tuple((p.relative_to(root).as_posix(), s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns, s.st_mode)
                                     for p in current_files for s in [p.stat()])
-        if (current_fingerprint != fingerprint or any(p.is_symlink() for p in root.rglob("*"))
+        if (current_fingerprint != fingerprint or any(linked(p) for p in root.rglob("*"))
+                or any(linked(p) for p in (*reversed(root.parents), root))
                 or not guard_unchanged(guard)):
             with _ASSET_LOCK:
                 _ASSET_CACHE.pop(key, None)

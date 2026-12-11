@@ -557,9 +557,19 @@ class IntelligenceService:
         raise ValueError("Unknown learning action.")
 
     def close(self):
-        self.background.close()
-        self.executor.close()
-        self.library_packs.close()
         from .algorithms.optional import discard_local_asset_cache
-        discard_local_asset_cache([asset.get("path") for asset in self.config()["local_assets"].values() if isinstance(asset, dict)],
-                                  under=self.store.data_dir / "intelligence" / "model-assets")
+        try:
+            self.background.close()
+        finally:
+            try:
+                self.executor.close()
+            finally:
+                try:
+                    self.library_packs.close()
+                finally:
+                    # Previously observed roots are sufficient to release our
+                    # handles, even if the data store is no longer available.
+                    # Cleanup errors still propagate after the other resources
+                    # have been released; persistence errors are never hidden.
+                    discard_local_asset_cache(self.store.observed_asset_paths(),
+                        under=self.store.data_dir / "intelligence" / "model-assets")

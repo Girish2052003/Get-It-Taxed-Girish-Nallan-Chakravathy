@@ -9,8 +9,8 @@ from openpyxl.utils.cell import coordinate_to_tuple, get_column_letter
 from .contracts import PlanError, address, fingerprint, query_output_offsets
 from .percentages import percentage_literal, percentage_occurrences
 
-METRICS = {"count", "sum", "min", "max", "average", "table", "lookup", "expression", "observation", "output"}
 AGGREGATES = {"count", "count_nonblank", "count_distinct", "sum", "min", "max", "average"}
+METRICS = AGGREGATES | {"table", "lookup", "expression", "observation", "output"}
 
 
 def instruction_id(note):
@@ -64,7 +64,7 @@ def grounded_refs(refs, evidence):
 _EXPLICIT_DESTINATION = re.compile(
     r"(?:^|(?<=[.!?\n]))\s*(?:write|enter|report|record|display|show|put)\s+(?:the\s+)?"
     r"(?P<metric>count|number|sum|total|average|mean|minimum|maximum)\s+of\b"
-    r"[^.!?\n]{1,260}?\s+(?:in|into|at)\s+(?:cell\s+)?(\$?[A-Z]{1,3}\$?[1-9][0-9]{0,6})(?=\s*(?:[.!?]\s*|$))",
+    r"(?P<subject>[^.!?\n]{1,260}?)\s+(?:in|into|at)\s+(?:cell\s+)?(?P<target>\$?[A-Z]{1,3}\$?[1-9][0-9]{0,6})(?=\s*(?:[.!?]\s*|$))",
     re.IGNORECASE,
 )
 _EXPLICIT_METRICS = {"count": "count", "number": "count", "sum": "sum", "total": "sum",
@@ -76,9 +76,20 @@ def _explicit_requirements(sheet, ref):
     if not isinstance(text, str):
         return
     for match in _EXPLICIT_DESTINATION.finditer(text):
-        target = match.group(2).replace("$", "").upper()
+        target = match.group("target").replace("$", "").upper()
         if address(target):
             metric = _EXPLICIT_METRICS[match.group("metric").casefold()]
+            if metric == "count":
+                # Row count, nonblank field count and distinct field count are
+                # separate financial meanings. This independent backstop must
+                # not invent a conflicting row-count requirement for a field.
+                subject = re.split(r"\s+(?:where|having|from|group by|sort by|order by)\s+|;",
+                                   match.group("subject").strip(), maxsplit=1, flags=re.I)[0].strip()
+                if re.match(r"(?:distinct|unique)\s+", subject, re.I):
+                    metric = "count_distinct"
+                elif not re.fullmatch(r"(?:(?:all|selected|qualifying|eligible|matching|source|physical)\s+)*"
+                                      r"(?:rows|records|transactions|entries|items|instances|occurrences|\*)", subject, re.I):
+                    metric = "count_nonblank"
             yield {"sheet": sheet, "target": target, "metric": metric,
                    "description": f"Compute the {metric} of the population in the cited instruction.",
                    "refs": [ref]}

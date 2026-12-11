@@ -67,14 +67,14 @@ def _column(roles):
 # and requires at least one of each. No model-specific conditional keywords.
 OUTPUT_COLUMNS = {"oneOf": [
     {"type": "array", "minItems": 1, "items": _column(["value"])},
-    {"type": "array", "minItems": 2, "items": _column(["group", "count", "sum", "min", "max", "average"])},
+    {"type": "array", "minItems": 2, "items": _column(["group", "count", "count_nonblank", "count_distinct", "sum", "min", "max", "average"])},
 ]}
 
 # Each branch is complete for grammar-constrained endpoints. A scalar cannot
 # acquire table-layout fields; a table supplies exactly one layout outcome.
 REQUIREMENT = {"type": "object", "oneOf": [
     {"type": "object", "properties": {**REQUIREMENT_FIELDS,
-        "metric": {"type": "string", "enum": ["count", "sum", "min", "max", "average", "lookup", "expression", "observation", "output"]}},
+        "metric": {"type": "string", "enum": ["count", "count_nonblank", "count_distinct", "sum", "min", "max", "average", "lookup", "expression", "observation", "output"]}},
      "required": REQUIRED_FIELDS, "additionalProperties": False},
     {"type": "object", "properties": {**REQUIREMENT_FIELDS,
         "metric": {"type": "string", "enum": ["table"]}, "output_columns": OUTPUT_COLUMNS},

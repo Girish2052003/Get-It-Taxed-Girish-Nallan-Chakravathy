@@ -34,7 +34,9 @@ class ChangeGuardTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name)
+        # Windows temporary roots can use a short/case-varied spelling. Cache
+        # ownership intentionally uses resolved identity, not display spelling.
+        self.root = Path(temporary.name).resolve()
         self.packs = LibraryPacks(self.root / "app")
         self.addCleanup(self.packs.close)
         self.addCleanup(optional.discard_local_asset_cache, under=self.root)
@@ -101,6 +103,82 @@ class ChangeGuardTests(unittest.TestCase):
         self.assertFalse(self.packs._cache)
         self.assertFalse(self.packs._change_guards)
 
+    def test_one_notification_restarts_complete_admission_without_reusing_hashes(self):
+        # A Windows notification describes metadata as well as payload changes.
+        # A signalled pass is unusable, but a fresh complete proof can succeed.
+        original_digest = library_packs.file_digest
+        hashed, invalidated = [], []
+
+        def metadata_notification(path):
+            value = original_digest(path)
+            hashed.append(path)
+            if len(hashed) == 1:
+                guard = self.packs._change_guards[path.parent.parent.name]
+                invalidated.append(guard)
+                guard.changed = True
+            return value
+
+        with patch.object(library_packs, "os", self.windows), \
+                patch.object(file_changes, "WindowsDirectoryChanges", ObservedChanges), \
+                patch.object(library_packs, "file_digest", side_effect=metadata_notification):
+            receipt = self.packs.import_pack(self.archive)
+        self.assertEqual("ready", receipt["state"])
+        # Two complete staging passes, then independent post-rename admission.
+        self.assertEqual(3, len(hashed))
+        self.assertEqual(hashed[0], hashed[1])
+        self.assertTrue(invalidated[0].closed)
+        self.assertIsNot(invalidated[0], self.packs._change_guards[receipt["id"]])
+
+    def test_repeated_notification_is_bounded_and_never_admitted(self):
+        original_digest = library_packs.file_digest
+        hashed = []
+
+        def repeated_notification(path):
+            value = original_digest(path)
+            hashed.append(path)
+            self.packs._change_guards[path.parent.parent.name].changed = True
+            return value
+
+        with patch.object(library_packs, "os", self.windows), \
+                patch.object(file_changes, "WindowsDirectoryChanges", ObservedChanges), \
+                patch.object(library_packs, "file_digest", side_effect=repeated_notification):
+            with self.assertRaisesRegex(ValueError, "changed during"):
+                self.packs.import_pack(self.archive)
+        self.assertEqual(2, len(hashed))
+        self.assertFalse(self.packs._cache)
+        self.assertFalse(self.packs._metadata_cache)
+        self.assertFalse(self.packs._change_guards)
+
+    def test_notification_retry_rechecks_changed_bytes_instead_of_accepting_old_hash(self):
+        original_digest, original_signature = library_packs.file_digest, library_packs.signature
+        hashed = []
+
+        def creation_time_signature(observed):
+            value = list(original_signature(observed))
+            value[4] = 0
+            return tuple(value)
+
+        def mutation_after_hash(path):
+            value = original_digest(path)
+            hashed.append(path)
+            if len(hashed) == 1:
+                observed = path.stat()
+                path.write_bytes(b"VALUE=2\n")
+                os.utime(path, ns=(observed.st_atime_ns, observed.st_mtime_ns))
+                self.packs._change_guards[path.parent.parent.name].changed = True
+            return value
+
+        with patch.object(library_packs, "os", self.windows), \
+                patch.object(library_packs, "signature", side_effect=creation_time_signature), \
+                patch.object(file_changes, "WindowsDirectoryChanges", ObservedChanges), \
+                patch.object(library_packs, "file_digest", side_effect=mutation_after_hash):
+            with self.assertRaisesRegex(ValueError, "file changed"):
+                self.packs.import_pack(self.archive)
+        self.assertEqual(2, len(hashed))
+        self.assertFalse(self.packs._cache)
+        self.assertFalse(self.packs._metadata_cache)
+        self.assertFalse(self.packs._change_guards)
+
     def test_windows_model_guard_rejects_content_when_timestamp_fingerprint_is_identical(self):
         path, config = self.model()
         original_stat = Path.stat
@@ -121,6 +199,55 @@ class ChangeGuardTests(unittest.TestCase):
             self.assertTrue(guard.closed)
             self.assertNotIn(key, optional._ASSET_CACHE)
             self.assertNotIn(key, optional._ASSET_GUARDS)
+
+    def test_model_cache_and_release_use_canonical_identity_for_alternate_spelling(self):
+        path, config = self.model()
+        alternative = path.parent / ".." / path.parent.name
+        config["local_asset"]["path"] = str(alternative)
+        with patch.object(optional, "os", self.windows), \
+                patch.object(file_changes, "WindowsDirectoryChanges", ObservedChanges):
+            optional.local_asset(config)
+            key = next(key for key in optional._ASSET_GUARDS if key[0] == str(path.parent.resolve()))
+            guard = optional._ASSET_GUARDS[key]
+            optional.discard_local_asset_cache([str(alternative)])
+        self.assertTrue(guard.closed)
+        self.assertNotIn(key, optional._ASSET_GUARDS)
+        self.assertNotIn(key, optional._ASSET_CACHE)
+
+    def test_model_root_ancestor_and_payload_reparse_points_fail_before_hash_reuse(self):
+        path, config = self.model()
+        original_lstat = Path.lstat
+        with patch.object(optional, "os", self.windows), \
+                patch.object(file_changes, "WindowsDirectoryChanges", ObservedChanges):
+            for candidate in (path.parent, path.parent.parent, path):
+                with self.subTest(reparse_candidate=str(candidate)):
+                    optional.local_asset(config)
+                    guards = list(optional._ASSET_GUARDS.values())
+
+                    def reparse_lstat(value, *args, **kwargs):
+                        observed = original_lstat(value, *args, **kwargs)
+                        if value == candidate:
+                            return SimpleNamespace(**{key: getattr(observed, key)
+                                for key in dir(observed) if key.startswith("st_") and key != "st_file_attributes"},
+                                st_file_attributes=getattr(observed, "st_file_attributes", 0) | 0x400)
+                        return observed
+
+                    with patch.object(Path, "lstat", reparse_lstat):
+                        with self.assertRaisesRegex(ValueError, "link|reparse|junction"):
+                            optional.local_asset(config)
+                    self.assertTrue(all(guard.closed for guard in guards))
+                    self.assertFalse(any(key[0] == str(path.parent.resolve()) for key in optional._ASSET_CACHE))
+
+    def test_real_model_ancestor_link_is_not_erased_by_resolving_cache_identity(self):
+        path, config = self.model()
+        alias = self.root / "alias"
+        try:
+            alias.symlink_to(path.parent, target_is_directory=True)
+        except OSError:
+            self.skipTest("This OS user cannot create directory links")
+        config["local_asset"]["path"] = str(alias / ".." / path.parent.name)
+        with self.assertRaisesRegex(ValueError, "link|reparse|junction"):
+            optional.local_asset(config)
 
     def test_native_handle_is_nonblocking_and_closed_on_failure_or_shutdown(self):
         kernel = SimpleNamespace(FindFirstChangeNotificationW=Mock(return_value=42),

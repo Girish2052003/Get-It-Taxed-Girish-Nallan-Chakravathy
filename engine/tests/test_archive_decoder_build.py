@@ -106,6 +106,36 @@ class ArchiveDecoderBuildTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 builder.require_host("win-arm64", allow_compatibility_host=True)
 
+    def test_windows_build_launches_the_compiler_resolved_in_its_selected_environment(self):
+        # A real child writes the build result. Only the external toolchain is
+        # substituted: its short executable name is absent from the parent PATH.
+        # This catches the Windows CreateProcess search boundary, where env's
+        # PATH does not control resolution of a bare executable name.
+        environment = dict(os.environ, PATH=str(self.root / "selected tools"))
+        command = ["getittaxed-fixture-compiler.exe", "-c",
+                   "from pathlib import Path; Path('unrar.exe').write_bytes(b'compiled-fixture')"]
+        def find_compiler(name, *, path=None):
+            if name == "cl.exe" and path == environment["PATH"]:
+                return str(Path(sys.executable).absolute())
+            return None
+        with patch.object(builder, "windows_environment", return_value=environment), \
+                patch.object(builder, "windows_command", return_value=command), \
+                patch.object(builder.shutil, "which", side_effect=find_compiler):
+            try:
+                output = builder.compile_source(self.root, "win-x64", 2, {"native_arch": "x64"})
+            except OSError as error:
+                self.fail(f"The selected compiler was not launched by its resolved path: {error}")
+        self.assertEqual(self.root / "unrar.exe", output)
+        self.assertEqual(b"compiled-fixture", output.read_bytes())
+
+    def test_windows_build_rejects_a_compiler_that_disappeared_before_launch(self):
+        with patch.object(builder, "windows_environment", return_value={"PATH": str(self.root)}), \
+                patch.object(builder, "windows_command", return_value=[sys.executable, "-c", "pass"]), \
+                patch.object(builder.shutil, "which", return_value=None):
+            with self.assertRaisesRegex(ValueError, "compiler is unavailable"):
+                builder.compile_source(self.root, "win-arm64", 2, {"native_arch": "arm64"})
+        self.assertFalse((self.root / "obj").exists())
+
     def test_windows_setup_keeps_cmd_quoting_and_failure_output_private(self):
         installation = self.root / "Synthetic C++ Tools"
         setup = installation / "VC/Auxiliary/Build/vcvarsall.bat"

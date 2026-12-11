@@ -1,0 +1,61 @@
+name: Check changed native boundaries
+on:
+  push:
+    branches: ['diagnostics/native-boundaries/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: native-boundaries-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows:
+    name: Focused Windows boundaries (${{ matrix.architecture }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: x64
+            runner: windows-2022
+          - architecture: arm64
+            runner: windows-11-arm
+          - architecture: x86
+            runner: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: 3.12.10
+          architecture: ${{ matrix.architecture }}
+      - name: Install the matching test dependencies
+        shell: pwsh
+        run: |
+          python scripts/windows_runtime.py requirements --architecture '${{ matrix.architecture }}' --requirements engine/requirements.txt --output artifacts/native-boundary-requirements.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Windows dependency selection failed.' }
+          python -m pip install -r artifacts/native-boundary-requirements.txt -r engine/requirements-dev.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Windows dependency installation failed.' }
+      - name: Exercise corrected admission and lifecycle boundaries
+        env:
+          PYTHONPATH: engine
+        shell: pwsh
+        run: |
+          python -m unittest -v engine.tests.test_archive_decoder_build engine.tests.test_ml_change_guards engine.tests.test_ml_library_packs engine.tests.test_ml_request_admission engine.tests.test_ml_model_assets engine.tests.test_intelligence_shutdown engine.tests.test_hybrid_import_budget 2>&1 | Tee-Object -FilePath artifacts/native-boundary-tests.log
+          if ($LASTEXITCODE -ne 0) { throw 'Native boundary regression failed.' }
+      - name: Compile and execute the pinned native RAR decoder
+        shell: pwsh
+        run: |
+          $options = @()
+          if ('${{ matrix.architecture }}' -eq 'x86') { $options += '--allow-compatibility-host' }
+          python scripts/build_archive_decoder.py --engine-dir artifacts/native-boundary-engine --platform 'win-${{ matrix.architecture }}' --evidence artifacts/native-boundary-decoder.json @options
+          if ($LASTEXITCODE -ne 0) { throw 'Native decoder compilation or decompression failed.' }
+      - name: Retain the focused result without claiming release acceptance
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Native-boundary-evidence-${{ matrix.architecture }}
+          path: |
+            artifacts/native-boundary-tests.log
+            artifacts/native-boundary-decoder.json
+          if-no-files-found: warn

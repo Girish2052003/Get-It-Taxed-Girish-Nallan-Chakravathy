@@ -19,6 +19,19 @@ class InventoryCoordinateTests(unittest.TestCase):
                 "description": "Compute the requested count", "refs": [{"sheet": "Future schedule Ω", "cell": "A2"}]}],
                 "scope": {}, "issues": []}
 
+    def test_field_count_meanings_are_available_to_scalar_and_grouped_provider_inventory(self):
+        for metric in ("count_nonblank", "count_distinct"):
+            scalar = self.proposal()
+            scalar["requirements"][0]["metric"] = metric
+            grouped = self.proposal()
+            grouped["requirements"][0].update(metric="table", output_columns=[
+                {"heading": "Region", "role": "group", "refs": [{"sheet": "Future schedule Ω", "cell": "A2"}]},
+                {"heading": "Identifiers", "role": metric, "refs": [{"sheet": "Future schedule Ω", "cell": "A2"}]}])
+            for value in (scalar, grouped):
+                with self.subTest(metric=metric, table=value is grouped):
+                    _validate_shape(value, INVENTORY_SCHEMA)
+                    _validate_shape(value, _portable_schema(INVENTORY_SCHEMA))
+
     def test_wire_coordinate_pattern_matches_existing_local_bounds_and_location_syntax(self):
         target_schema = CELL_COORDINATE
         for variant in INVENTORY_SCHEMA["properties"]["requirements"]["items"]["oneOf"]:

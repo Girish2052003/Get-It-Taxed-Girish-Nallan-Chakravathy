@@ -34,6 +34,10 @@ SHA256 = re.compile(r"^[0-9a-f]{64}$")
 RESERVED = {"sitecustomize", "sitecustomize.py", "usercustomize", "usercustomize.py", "getittaxed", "getittaxed.py"}
 
 
+class AdmissionChanged(ValueError):
+    """The notification invalidated this pass, even if its hashes matched."""
+
+
 def runtime_identity():
     from getittaxed.architecture import architecture_info
     info = architecture_info()
@@ -227,11 +231,22 @@ class LibraryPacks:
         return population, fingerprint
 
     def _check(self, directory):
-        try:
-            return self._checked(directory)
-        except Exception:
-            self._discard_cache(directory.name)
-            raise
+        for attempt in range(2):
+            try:
+                return self._checked(directory)
+            except AdmissionChanged:
+                # Windows can notify for delayed metadata updates as well as
+                # changed bytes. The entire pass loses its authority. Retry
+                # once with a new guard and no metadata/hash cache; never clear
+                # a signalled handle and reuse its previous proof. A second
+                # signal fails closed, while an actual hash/population/native
+                # violation is never retried.
+                self._discard_cache(directory.name)
+                if attempt:
+                    raise
+            except Exception:
+                self._discard_cache(directory.name)
+                raise
 
     def _checked(self, directory):
         receipt_path, manifest_path = directory / "receipt.json", directory / "manifest.json"
@@ -292,7 +307,9 @@ class LibraryPacks:
             if after != fingerprint:
                 raise ValueError("An admitted library changed while its hashes were checked")
         if not guard_unchanged(guard):
-            raise ValueError("An admitted library changed during its admission checks")
+            result = getattr(guard, "last_wait_result", None)
+            detail = "" if result is None else " (notification wait result " + str(result) + ")"
+            raise AdmissionChanged("An admitted library changed during its admission checks" + detail)
         if os.name != "nt" or guard is not None:
             self._cache[directory.name] = fingerprint
             self._metadata_cache[directory.name] = (metadata_fingerprint, manifest, receipt)

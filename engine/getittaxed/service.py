@@ -1537,9 +1537,14 @@ class Application:
                         raise PlanError("The independent authored requirements changed.")
                     manifest = json.loads(requirement_file.read_text(encoding="utf-8"))
                 elif execution_mode != "agentic":
+                    gateway = None
+                    if execution_mode == "hybrid":
+                        budget_path = directory / "model-budget.json"
+                        budget = SharedBudget(directory / "model-budget.sqlite", settings["max_tool_calls"], settings["max_tokens_per_run"])
+                        gateway = ProviderGateway({**settings, **privacy}, self.store.credentials, budget=budget,
+                            on_request=lambda value: atomic_json(budget_path, value))
                     planner = planner_for(execution_mode, directory, lambda data: self._progress(run_id, data), cancel,
-                        memory_store=self.memory, settings=settings,
-                        gateway=ProviderGateway({**settings, **privacy}, self.store.credentials) if execution_mode == "hybrid" else None)
+                        memory_store=self.memory, settings=settings, gateway=gateway)
                     manifest, reviewed_scope, inventory_issues = planner.inventory_requirements(template)
                     plan["scope"] = reviewed_scope
                     plan["issues"].extend(i for i in inventory_issues if i not in plan["issues"])

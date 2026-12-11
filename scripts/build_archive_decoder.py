@@ -211,9 +211,16 @@ def windows_command(source, architecture, jobs):
 def compile_source(source, target, jobs, host):
     if target.startswith("win-"):
         environment = windows_environment(target, host)
+        compiler = shutil.which("cl.exe", path=environment.get("PATH", environment.get("Path", "")))
+        if not compiler:
+            raise ValueError("The selected Microsoft C++ compiler is unavailable.")
+        command = windows_command(source, target.split("-")[1], jobs)
+        # Windows CreateProcess resolves a bare name before applying the child
+        # environment. Use the compiler found in the selected developer PATH,
+        # not a parent-shell compiler or an executable in the source directory.
+        command[0] = str(Path(compiler).absolute())
         (source / "obj").mkdir()
-        subprocess.run(windows_command(source, target.split("-")[1], jobs), cwd=source,
-                       env=environment, check=True, timeout=900)
+        subprocess.run(command, cwd=source, env=environment, check=True, timeout=900)
         return source / "unrar.exe"
     compiler = shutil.which("c++")
     make = shutil.which("make")

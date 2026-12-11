@@ -101,6 +101,25 @@ class DeterministicPlannerTests(unittest.TestCase):
         self.assertEqual("3", self.verify(plan, template, inv)[self.sheet.title + "!C5"]["value"])
         self.assertEqual({"Amount": "Amount"}, plan["tasks"][0]["operation"]["relation"]["fields"])
 
+    def test_scalar_field_counts_preserve_blanks_duplicates_and_text_identity(self):
+        self.source_rows([{"Code": "001"}, {"Code": "001"}, {"Code": "1"},
+                          {"Code": ""}, {"Code": None}])
+        for wording, metric, expected in (
+                ("Count Code", "count_nonblank", "3"),
+                ("Write count of Code", "count_nonblank", "3"),
+                ("Distinct count Code", "count_distinct", "2"),
+                ("Write count of distinct Code", "count_distinct", "2"),
+                ("Write count of rows", "count", "5")):
+            with self.subTest(wording=wording):
+                self.sheet["A1"] = wording + " in C5"
+                plan, template, inv, _ = self.compile()
+                self.assertEqual({metric}, {item["metric"] for item in plan["requirement_manifest"]["requirements"]})
+                self.assertEqual(expected, self.verify(plan, template, inv)[self.sheet.title + "!C5"]["value"])
+                wrong = copy.deepcopy(plan["tasks"][0])
+                wrong["operation"]["aggregate"] = "count" if metric != "count" else "count_nonblank"
+                from getittaxed.requirements import task_satisfies_requirement
+                self.assertFalse(task_satisfies_requirement(wrong, plan["requirement_manifest"]["requirements"][0]))
+
     def test_current_formula_dependencies_and_static_constants(self):
         self.source_rows([{"Amount": "7"}, {"Amount": "3"}])
         self.sheet["A1"] = "Write sum of Amount in C4"

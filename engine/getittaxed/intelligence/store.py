@@ -8,6 +8,7 @@ import math
 import os
 import re
 import sqlite3
+import threading
 import time
 import unicodedata
 import uuid
@@ -140,6 +141,11 @@ def validate_config(updates, current=None):
 
 class LearningStore:
     def __init__(self, data_dir):
+        # Resource cleanup must not reopen the database after its directory has
+        # been removed or made unavailable. This is only a handle inventory;
+        # live configuration and privacy decisions still read the database.
+        self._observed_asset_paths = set()
+        self._asset_paths_lock = threading.Lock()
         self.data_dir = Path(data_dir).resolve()
         self.root = self.data_dir / "intelligence"
         self.root.mkdir(parents=True, exist_ok=True)
@@ -218,7 +224,9 @@ class LearningStore:
     def config(self):
         with self.db() as db:
             raw = json.loads(db.execute("SELECT value FROM meta WHERE key='config'").fetchone()[0])
-        return validate_config(raw)
+        configured = validate_config(raw)
+        self._remember_asset_paths(configured)
+        return configured
 
     def configure(self, updates):
         with self.db() as db:
@@ -226,7 +234,17 @@ class LearningStore:
             current = json.loads(db.execute("SELECT value FROM meta WHERE key='config'").fetchone()[0])
             configured = validate_config(updates, current)
             db.execute("UPDATE meta SET value=? WHERE key='config'", (canonical(configured),))
+        self._remember_asset_paths(configured)
         return configured
+
+    def _remember_asset_paths(self, config):
+        with self._asset_paths_lock:
+            self._observed_asset_paths.update(asset["path"] for asset in config["local_assets"].values())
+
+    def observed_asset_paths(self):
+        """Return cleanup identities, never a cached authorization/config value."""
+        with self._asset_paths_lock:
+            return tuple(self._observed_asset_paths)
 
     def scope(self, company="", config=None, *, branch=""):
         config = config or self.config()

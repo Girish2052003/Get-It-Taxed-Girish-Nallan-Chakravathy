@@ -39,13 +39,16 @@ class WindowsDirectoryChanges:
         absolute = str(Path(path).absolute())
         if not absolute.startswith("\\\\?\\"):
             absolute = "\\\\?\\" + absolute
-        # Names, directories, attributes, size, last-write and security. Access
-        # time is excluded so reading/hashing cannot invalidate its own proof.
+        # Names, directories, attributes, size, last-write and security. The
+        # explicit last-access flag is excluded, but a filesystem may report
+        # delayed metadata updates through attributes. Such a signal always
+        # invalidates the current admission; it is never reset for cache reuse.
         handle = first(absolute, True, 0x11F)
         if handle in (None, ctypes.c_void_p(-1).value):
             raise ctypes.WinError(ctypes.get_last_error())
         self.identity = identity
         self._handle = handle
+        self.last_wait_result = None
         self._lock = threading.RLock()
         self._finalizer = weakref.finalize(self, _close_notification, self._lock, close, handle)
 
@@ -54,13 +57,14 @@ class WindowsDirectoryChanges:
             if not self._finalizer.alive:
                 return False
             result = self._wait(self._handle, 0)
+            self.last_wait_result = result
             if not self._finalizer.alive:
                 return False
             if result == 258:  # WAIT_TIMEOUT: no observed change, never block.
                 return True
             if result == 0:  # WAIT_OBJECT_0: keep it signalled until discarded.
                 return False
-            raise OSError("The optional-library change notification failed")
+            raise OSError("The optional-library change notification failed (wait result " + str(result) + ")")
 
     def close(self):
         with self._lock:
