@@ -73,8 +73,14 @@ def investigate(service, run_dir, template, inventory, scope, request, *, phase=
         if envelope.get("sha256") != fingerprint(value) or envelope.get("identity") != identity:
             raise PlanError("The retained investigation receipt failed its integrity check.")
         return envelope["result"]
-    company = scope.get("company", "")
-    snapshot = service.pin(directory.name, company=company)
+    company = scope.get("company") or ""
+    options = {}
+    record_path = directory / "run.json"
+    if record_path.is_file():
+        record = json.loads(record_path.read_text(encoding="utf-8"))
+        if record.get("execution_mode_contract") == 1 and scope.get("branch"):
+            options["branch"] = scope["branch"]
+    snapshot = service.pin(directory.name, company=company, **options)
     config = snapshot["config"]
     if not config.get("enabled", True):
         return {"status": "disabled", "summary": "Optional learning is disabled for this audit."}
@@ -188,7 +194,7 @@ def rank_memory(service, candidates, template, inventory, scope, run_id=None, *,
     original = list(candidates)
     if service is None or not original:
         return original, None
-    company = scope.get("company", "") if isinstance(scope, dict) else ""
+    company = (scope.get("company") or "") if isinstance(scope, dict) else ""
     items = [{"id": hint["id"], "features": memory_features(hint, template=template, inventory=inventory,
               relevance=hint.get("relevance"))} for _, hint in original]
     if snapshot is None and run_id:
@@ -219,6 +225,7 @@ def approved_memory_feedback(service, entries):
             continue
         requests.append(("memory_ranking", memory_features(entry), 1,
             {"company": entry.get("company") or "", "evidence_ids": [entry["id"]], "source": "approved_preference",
+             "branch": entry.get("provenance", {}).get("branch") or "",
              "run_id": "approval:" + entry["id"] + ":" + str(entry["version"]),
              "feedback_id": "memory-approval:" + entry["id"] + ":" + str(entry["version"]),
              "metadata": {"label_meaning": "user_approved_historical_hint", "financial_correctness_claim": False}}))
@@ -227,11 +234,11 @@ def approved_memory_feedback(service, entries):
 
 def _feedback_batch(service, requests, *, defer_training=False):
     """Record every label, considering training once per capability/company."""
-    last = {(capability, options.get("company", "")): index
+    last = {(capability, options.get("company", ""), options.get("branch", "")): index
             for index, (capability, features, label, options) in enumerate(requests)}
     return [_optional(service.record_feedback, capability, features, label, **options,
                       **({"defer_training": True} if defer_training else {}),
-                      auto_train=index == last[(capability, options.get("company", ""))])
+                      auto_train=index == last[(capability, options.get("company", ""), options.get("branch", ""))])
             for index, (capability, features, label, options) in enumerate(requests)]
 
 
@@ -460,11 +467,14 @@ def retained_audit_intelligence(service, run_dir, template, inventory, scope, se
     # Old audits have accepted prompts under the old contract. An upgrade is
     # not permission to inject fresh context into those retained approvals.
     record_path = directory / "run.json"
+    branch_options = {}
     if record_path.exists():
         record = json.loads(record_path.read_text(encoding="utf-8"))
         if not record.get("intelligence_contract"):
             return None
-    snapshot = _optional(service.pin, directory.name, company=scope.get("company", ""))
+        if record.get("execution_mode_contract") and scope.get("branch"):
+            branch_options["branch"] = scope["branch"]
+    snapshot = _optional(service.pin, directory.name, company=scope.get("company") or "", **branch_options)
     config = snapshot.get("config")
     if (snapshot.get("status") == "fallback" or not isinstance(config, dict)
             or not config.get("enabled", True)):
@@ -479,7 +489,7 @@ def retained_audit_intelligence(service, run_dir, template, inventory, scope, se
         store=getattr(service, "store", None), scope=snapshot.get("scope", {}).get("key"), config=config)
     query = _query(template, text_limit)
     actions = []
-    company = scope.get("company", "")
+    company = scope.get("company") or ""
     base_evidence = [str(x) for x in (template.get("sha256"), inventory.get("sha256")) if x]
     def ask(capability, payload, context=None):
         request_id = fingerprint([directory.name, snapshot.get("scope"), identity, capability, context, payload])
@@ -577,6 +587,21 @@ def retained_audit_intelligence(service, run_dir, template, inventory, scope, se
     advice = {"schema": 1, "enabled": True, "policy": POLICY, "actions": actions, "sampling": evidence["sampling"],
               "task_ordering": ordering, "snapshot": snapshot, "source_sha256": inventory.get("sha256"),
               "template_sha256": template.get("sha256"), "phase": phase}
+    if settings.get("execution_mode_contract") == 1:
+        try:
+            cognitive = service.cognitive
+            captured = cognitive.capture(company=company, branch=scope.get("branch") or "",
+                inventory=inventory, template=template, execution_mode=settings["execution_mode"],
+                expected_scope=snapshot["scope"]["key"])
+            advice["alia"] = {"capture": captured, "snapshot": cognitive.snapshot({"company": company,
+                "branch": scope.get("branch") or "", "execution_mode": settings["execution_mode"],
+                "expected_scope": snapshot["scope"]["key"]}), "financial_authority": False}
+            from .alia.operational_runtime import OperationalRuntime
+            advice["alia"]["source_preparation"] = OperationalRuntime(service).register_selected_source(
+                run_id=directory.name, company=company, branch=scope.get("branch") or "",
+                expected_scope=snapshot["scope"]["key"])
+        except Exception as exc:
+            advice["alia"] = {"status": "unavailable", "reason": str(exc)[:500], "financial_authority": False}
     envelope = {"identity": identity, "advice": advice}
     atomic_json(path, {**envelope, "sha256": fingerprint(envelope)})
     return advice
@@ -606,6 +631,16 @@ def prompt_advice(advice, maximum=4096):
         if len(canonical(candidate).encode("utf-8")) > maximum:
             continue
         result = candidate
+    alia = advice.get("alia", {})
+    capture = alia.get("capture", {})
+    discovery = capture.get("discovery", {})
+    if discovery.get("status") == "available":
+        compact = {"financial_authority": False, "snapshot": alia.get("snapshot"),
+                   "discovery": {key: discovery[key][:2] for key in ("source_candidates", "requirement_candidates")
+                                 if isinstance(discovery.get(key), list)}}
+        candidate = {**result, "alia": compact}
+        if len(canonical(candidate).encode("utf-8")) <= maximum:
+            result = candidate
     return result
 
 
@@ -760,8 +795,11 @@ def record_verified_audit_feedback(service, validated, entries):
         if entry.get("trust") == "engine_verified" and entry.get("state") == "active":
             by_company[entry.get("company") or ""].append(entry)
     for scope, tasks, repairs, report, digest in branches:
-        company = scope.get("company", "")
-        owned = by_company.get(company, [])
+        company = scope.get("company") or ""
+        request_start = len(requests)
+        from .store import normalized
+        owned = [entry for entry in by_company.get(company, []) if not entry.get("provenance", {}).get("branch")
+                 or normalized(entry["provenance"]["branch"]) == normalized(scope.get("branch") or "")]
         evidence_ids = [entry["id"] for entry in owned] + ["run:" + directory.name]
         for entry in owned:
             if entry.get("layer") not in {"procedural", "semantic", "corrective"}:
@@ -792,6 +830,8 @@ def record_verified_audit_feedback(service, validated, entries):
                      "feedback_id": f"verified-source:{directory.name}:{fingerprint(scope)}:{task['id']}:{key}",
                      "metadata": {**metadata, "query_id": task["id"]}}))
         attribution_config = record.get("intelligence_config") or service.config()
+        if record.get("execution_mode_contract") and scope.get("branch"):
+            attribution_config = {**attribution_config, "_scope_branch": scope["branch"]}
         attributions.extend(_attribute_verified_sources(service, directory, company, tasks, inventory, evidence_ids, attribution_config))
         elapsed = record.get("elapsed_seconds")
         if manifest.get("finished_at") and record.get("invocation_started_at"):
@@ -808,6 +848,10 @@ def record_verified_audit_feedback(service, validated, entries):
                 {"company": company, "run_id": directory.name, "evidence_ids": evidence_ids, "source": "observed_operation",
                  "feedback_id": "verified-duration:" + directory.name + ":" + fingerprint(scope),
                  "metadata": {"label_meaning": "whole_run_observed_seconds", "not_per_task_or_branch_time": True}}))
+        if record.get("execution_mode_contract") and scope.get("branch"):
+            for _, _, _, options in requests[request_start:]:
+                options["branch"] = scope["branch"]
+                options["feedback_id"] += ":branch:" + fingerprint(scope["branch"])
     results = _feedback_batch(service, requests, defer_training=True)
     recorded = sum(result.get("status") == "recorded" for result in results)
     return {"recorded": recorded, "observations": len(results), "reason": "validated_local_outcomes_only",

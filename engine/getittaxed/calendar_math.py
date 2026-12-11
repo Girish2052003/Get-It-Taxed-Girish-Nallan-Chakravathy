@@ -160,11 +160,17 @@ def add_months(iso, months, end_of_month=False):
 def resolve_date_bound(value, scope, *, independent=False):
     if isinstance(value, str):
         return iso_day(value).isoformat()
-    if not isinstance(value, dict) or set(value) - {"base", "months", "end_of_month"}:
+    if not isinstance(value, dict) or set(value) - {"base", "months", "days", "end_of_month"}:
         raise ValueError("Invalid calendar bound")
     base = value.get("base")
     if base not in ("period_start", "period_end") or not isinstance(scope, dict):
         raise ValueError("Calendar bound needs a resolved scope period_start or period_end")
+    if "days" in value:
+        days = value["days"]
+        if "months" in value or "end_of_month" in value or type(days) is not int or abs(days) > 3650000:
+            raise ValueError("A day offset requires a bounded integer and cannot also select months or month end")
+        start = iso_day(scope.get(base))
+        return (date.fromordinal(start.toordinal() + days) if independent else start + timedelta(days=days)).isoformat()
     return _offset(scope.get(base), value.get("months", 0), value.get("end_of_month", False), independent)
 
 

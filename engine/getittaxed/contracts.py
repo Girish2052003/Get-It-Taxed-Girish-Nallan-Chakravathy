@@ -126,6 +126,14 @@ def valid_result(result):
 
 def _validate_operation(op, kind, deps, ident):
     from .percentages import checked_unit
+    from .ordering import validate_order
+    from .predicate_tree import filter_leaves
+
+    if "where" in op:
+        require(kind in {"aggregate", "table", "lookup"}, "Boolean selection requires a source query")
+        list(filter_leaves(op["where"]))
+    if "order_by" in op:
+        validate_order(op)
 
     checked_unit(op.get("unit"))
     if "column_offsets" in op:
@@ -168,7 +176,7 @@ def _validate_operation(op, kind, deps, ident):
         require(isinstance(grouping, list) and all(named(v) for v in grouping) and len(grouping) == len(set(grouping))
                 and (not grouping or kind == "aggregate"), f"Invalid group_by for {ident}")
         if kind == "aggregate" and "measures" not in op:
-            require(op.get("aggregate") in ("sum", "count", "min", "max", "average"), f"Unknown aggregate for {ident}")
+            require(op.get("aggregate") in ("sum", "count", "count_nonblank", "count_distinct", "min", "max", "average"), f"Unknown aggregate for {ident}")
         if kind == "lookup" or (kind == "aggregate" and "measures" not in op and op["aggregate"] != "count"):
             require(named(op.get("field")), f"Missing source field for {ident}")
         if kind == "table":
@@ -237,9 +245,8 @@ def validate_plan(plan):
         if "max_tool_calls" in task:
             require(type(task["max_tool_calls"]) is int and task["max_tool_calls"] >= 0, f"Invalid tool budget for {ident}")
         filters = operation.get("filters", [])
-        require(isinstance(filters, list) and all(isinstance(f, dict) and named(f.get("field"))
-                and f.get("op") in ("eq", "ne", "gt", "ge", "lt", "le", "in", "contains") and "value" in f
-                for f in filters), f"Invalid filters for {ident}")
+        from .predicate_tree import valid_filter_leaf
+        require(isinstance(filters, list) and all(valid_filter_leaf(f) for f in filters), f"Invalid filters for {ident}")
         require(type(operation.get("deduplicate", False)) is bool, f"Invalid deduplication flag for {ident}")
     locations = set()
     for cell in plan["cells"]:

@@ -404,6 +404,8 @@ def intent_from_requirement(requirement, scope):
 def compile_requirement(requirement, template, inventory, scope, *, intent=None, guidance=None, advice=None, cancel=None):
     """Return one accountable ordinary task, including explicit unsupported cases."""
     try:
+        from .source_binding import scoped_guidance
+        guidance = scoped_guidance(guidance, scope)
         intent = copy.deepcopy(intent) if intent is not None else intent_from_requirement(requirement, scope)
         if intent.get("error"):
             raise RuleError(intent["error"]["category"], intent["error"]["reason"], clause=intent["error"].get("clause"))

@@ -10,7 +10,7 @@ from .contracts import PlanError, address, fingerprint, query_output_offsets
 from .percentages import percentage_literal, percentage_occurrences
 
 METRICS = {"count", "sum", "min", "max", "average", "table", "lookup", "expression", "observation", "output"}
-AGGREGATES = {"count", "sum", "min", "max", "average"}
+AGGREGATES = {"count", "count_nonblank", "count_distinct", "sum", "min", "max", "average"}
 
 
 def instruction_id(note):
@@ -147,9 +147,10 @@ def checked_predicates(raw, refs):
         ]
         for ref in refs:
             text = ref["text"].casefold()
+            from .numeric_literals import numeric_occurrences
             positions = ([start for start, _, value in percentage_occurrences(text) if value == number]
                          if mode == "percentage" else
-                         [m.start() for m in _NUMBER.finditer(text) if Decimal(m.group().replace(",", "")) == number])
+                         [start for start, _, value in numeric_occurrences(text) if value == number])
             if any(any(re.search(pattern, text[:start]) for pattern in tokens) for start in positions):
                 break
         else:
@@ -531,7 +532,11 @@ def task_satisfies_requirement(task, req):
     if kind == "unresolved":
         return bool(task.get("operation", {}).get("reason") and task["operation"].get("category"))
     for expected in req.get("predicates", []):
-        if not any(_matches_predicate(clause, expected) for clause in task["operation"].get("filters", [])):
+        from .predicate_tree import entails
+        mandatory = any(_matches_predicate(clause, expected) for clause in task["operation"].get("filters", []))
+        if not mandatory and "where" in task["operation"]:
+            mandatory = entails(task["operation"]["where"], lambda clause: _matches_predicate(clause, expected))
+        if not mandatory:
             return False
     columns = operation_output_columns(kind, task["operation"])
     if metric == "table":

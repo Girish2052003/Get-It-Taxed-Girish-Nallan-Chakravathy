@@ -17,7 +17,7 @@ from .orchestrator import Orchestrator, request_features
 from .registry import AlgorithmRegistry
 from .runtime import LocalExecutor
 from .library_packs import LibraryPacks
-from .store import LearningStore, FEATURE_VERSION, clean, digest, now
+from .store import LearningStore, FEATURE_VERSION, clean, digest, now, normalized
 
 
 class IntelligenceService:
@@ -34,6 +34,15 @@ class IntelligenceService:
         from .background import BackgroundLearning
         self.background = BackgroundLearning(self)
         self.behavior = BehavioralLearning(self)
+        self._cognitive = None
+
+    @property
+    def cognitive(self):
+        with self.lock:
+            if self._cognitive is None:
+                from .alia.cognitive import CognitiveIntelligence
+                self._cognitive = CognitiveIntelligence(self)
+            return self._cognitive
 
     def config(self):
         return self.store.config()
@@ -65,10 +74,17 @@ class IntelligenceService:
                         return False
                     if "memory_intelligence_revocations" in tables and db.execute("SELECT 1 FROM memory_intelligence_revocations WHERE evidence_id=?", (identity,)).fetchone():
                         return False
-                    row = db.execute("SELECT state,trust FROM memory_entries WHERE id=?", (identity,)).fetchone()
+                    row = db.execute("SELECT state,trust,scope,company,provenance FROM memory_entries WHERE id=?", (identity,)).fetchone()
                     if not row or row[0] != "active" or row[1] not in {"user_approved", "engine_verified"}:
                         return False
-        except sqlite3.Error:
+                    if row[2] == "company" and normalized(row[3]) != scope["company"]:
+                        return False
+                    provenance = json.loads(row[4])
+                    if not isinstance(provenance, dict):
+                        return False
+                    if provenance.get("branch") and normalized(provenance["branch"]) != scope.get("branch", ""):
+                        return False
+        except (sqlite3.Error, ValueError, TypeError):
             return False
         return True
 
@@ -101,9 +117,19 @@ class IntelligenceService:
         self.background.notify_activity(idle_ms)
 
     def record_behavior(self, params):
-        return self.behavior.record(params)
+        result = self.behavior.record(params)
+        self._observe_workflow(params)
+        return result
 
-    def pin(self, run_id, company=""):
+    def _observe_workflow(self, params):
+        try:
+            self.cognitive.observe_behavior(params)
+        except Exception:
+            # Recording an admitted interaction must survive a temporarily
+            # unavailable optional model. The supervisor can catch up later.
+            pass
+
+    def pin(self, run_id, company="", *, branch=""):
         config = self.config()
         if run_id and re.fullmatch(r"[a-f0-9]{32}", str(run_id)):
             path = self.store.data_dir / "runs" / run_id / "run.json"
@@ -113,6 +139,8 @@ class IntelligenceService:
                     config = record.get("intelligence_config", config)
                 else:
                     config = {**config, "enabled": False}
+        if branch:
+            config = {**config, "_scope_branch": branch}
         scope = self.store.scope(company, config)
         ids = {}
         for model in self.store.champions(scope["key"]):
@@ -122,17 +150,22 @@ class IntelligenceService:
                     "config": config, "model_ids": ids, "captured_at": now()}
         return self.store.pin(scope["key"], run_id, snapshot)
 
-    def request(self, capability, payload, *, company="", run_id="", evidence_ids=(), request_id=None, snapshot=None):
+    def request(self, capability, payload, *, company="", run_id="", evidence_ids=(), request_id=None, snapshot=None, branch=""):
         try:
             if not self.config()["enabled"]:
                 return {"status": "disabled", "decision_id": None, "algorithms": [], "results": [],
                         "scores": [], "ranking": [], "model_versions": {}, "duration_ms": 0.,
                         "summary": "Learning is paused by the current privacy setting."}
+            if branch:
+                if snapshot is None:
+                    snapshot = self.pin(run_id, company, branch=branch)
+                elif self.store.scope(company, snapshot["config"], branch=branch)["key"] != snapshot.get("scope", {}).get("key"):
+                    raise ValueError("The learning snapshot belongs to another branch.")
             result = self.orchestrator.request(capability, payload, company=company, run_id=run_id,
                 evidence_ids=evidence_ids, request_id=request_id, snapshot=snapshot)
             if result.get("status") == "executed":
                 self.event({"event": "intelligence.decision", "run_id": run_id,
-                            "data": {k: result[k] for k in ("decision_id", "status", "algorithms", "summary", "duration_ms")}})
+                            "data": {"capability": capability, **{k: result[k] for k in ("decision_id", "status", "algorithms", "summary", "duration_ms")}}})
             return result
         except Exception as exc:
             return {"status": "fallback", "decision_id": None, "algorithms": [], "results": [],
@@ -142,7 +175,7 @@ class IntelligenceService:
 
     def record_feedback(self, capability, features, label, *, company="", run_id="", evidence_ids=(),
                         source="verified_outcome", decision_id="", feedback_id=None, metadata=None, auto_train=True,
-                        defer_training=False):
+                        defer_training=False, branch=""):
         if capability not in CAPABILITIES:
             raise ValueError("Unknown learning feedback capability.")
         config = self.config()
@@ -163,8 +196,11 @@ class IntelligenceService:
             return {"status": "disabled", "learned": False}
         if source not in {"verified_outcome", "approved_preference", "implicit_preference", "observed_operation"}:
             raise ValueError("Only verified outcomes, approved preferences and observed operations can teach a model.")
-        if source == "implicit_preference" and (capability != "personalization" or not current_privacy["behavior_enabled"]):
+        if source == "implicit_preference" and (capability not in {"personalization", "workflow_prediction"} or not current_privacy["behavior_enabled"]):
             raise ValueError("App interaction learning requires permission and can teach preferences only.")
+        if branch:
+            config = {**config, "_scope_branch": branch}
+            metadata = {**(metadata or {}), "branch": branch}
         scope_value = self.store.scope(company, config)
         if not self._memory_evidence_valid(evidence_ids, scope_value):
             return {"status": "rejected", "learned": False, "reason": "The underlying memory evidence is no longer active and approved."}
@@ -232,8 +268,11 @@ class IntelligenceService:
 
     def invalidate_evidence(self, evidence_ids, company=""):
         current = self.store.scope(company)
-        scopes = [current] if company else self.store.namespace_scopes(current)
+        scopes = [scope for scope in self.store.namespace_scopes(current)
+                  if not company or scope.get("company") == current["company"]]
         results = [self.store.invalidate(scope["key"], evidence_ids) for scope in scopes]
+        for scope in scopes:
+            self.cognitive.invalidate(scope["key"], evidence_ids)
         return {"status": "invalidated", "feedback": sum(item["feedback"] for item in results),
                 "models": [identity for item in results for identity in item["models"]],
                 "strategy_observations": sum(item["strategy_observations"] for item in results),
@@ -243,7 +282,7 @@ class IntelligenceService:
         with self.lock:
             return self._recommendations(company, actions, context)
 
-    def _recommendations(self, company, actions, context=None, *, behavioral=False):
+    def _recommendations(self, company, actions, context=None, *, behavioral=False, branch="", expected_scope=None):
         if not isinstance(actions, list) or not 1 <= len(actions) <= 32:
             raise ValueError("Provide between one and 32 available desktop actions.")
         context = clean(context or {}, limit=8192)
@@ -257,7 +296,16 @@ class IntelligenceService:
             features = {"arm": action["id"], "ui_action_" + action["id"]: 1,
                         "preference_kind": "desktop_action", **{"context_" + key: value for key, value in context.items()}}
             items.append({"id": action["id"], "text": str(action.get("label", action["id"]))[:256], "features": features})
-        result = self.request("personalization", {"items": items}, company=company)
+        snapshot = self.pin("", company, branch=branch) if behavioral else None
+        if behavioral and expected_scope is not None and snapshot["scope"]["key"] != expected_scope:
+            return {"status": "cancelled", "decision_id": None, "ranking": [item["id"] for item in items],
+                    "learned": False, "actions_performed": 0, "presentation": "original_order",
+                    "summary": "The learning workspace changed before the request."}
+        result = self.request("personalization", {"items": items}, company=company, branch=branch, snapshot=snapshot)
+        if behavioral and not self.behavior._permitted_now(snapshot["scope"]):
+            return {"status": "cancelled", "decision_id": None, "ranking": [item["id"] for item in items],
+                    "learned": False, "actions_performed": 0, "presentation": "original_order",
+                    "summary": "The learning workspace or permission changed during the request."}
         if result.get("status") != "executed":
             result["ranking"] = [item["id"] for item in items]
             result["presentation"] = "original_order"
@@ -265,7 +313,7 @@ class IntelligenceService:
         else:
             result["presentation"] = "algorithm_ranking"
         if result.get("decision_id"):
-            scope = self.store.scope(company)["key"]
+            scope = snapshot["scope"]["key"] if behavioral else self.store.scope(company, branch=branch)["key"]
             if behavioral:
                 self.mark_behavioral_decision(scope, result["decision_id"])
             self.store.add_event(scope, "recommendation", "personalization",
@@ -410,10 +458,14 @@ class IntelligenceService:
         company = params.get("company", "")
         if not isinstance(company, str):
             raise ValueError("Choose a company name for this learning scope.")
+        if method.startswith("intelligence.alia."):
+            return self.cognitive.dispatch(method, params)
         if method in {"intelligence.behavior", "intelligence.behavior.record"}:
-            return self.behavior.record(params)
+            return self.record_behavior(params)
         if method == "intelligence.behavior.record_batch":
-            return self.behavior.record_batch(params)
+            result = self.behavior.record_batch(params)
+            self._observe_workflow(params)
+            return result
         if method == "intelligence.behavior.recommendations":
             return self.behavior.recommendations(params)
         if method == "intelligence.behavior.preferences":
@@ -422,7 +474,12 @@ class IntelligenceService:
             self.notify_activity(params.get("idle_ms"))
             return {"status": "observed", "stored": False}
         if method == "intelligence.behavior.forget":
-            return self.behavior.forget(company, params.get("expected_scope"))
+            with self.lock:
+                scope = self.behavior.scope(company, params.get("expected_scope"), branch=params.get("branch", ""))
+                # Revoke while receipts still identify derived graph and
+                # experiment evidence; then remove the requested branch's data.
+                self.cognitive.revoke_behavior(scope["key"])
+                return self.behavior.forget(company, params.get("expected_scope"), branch=params.get("branch", ""))
         if method == "intelligence.background.status":
             return self.background.status(company)
         if method == "intelligence.background.cancel":
@@ -475,7 +532,16 @@ class IntelligenceService:
         if method == "intelligence.forget":
             if params.get("evidence_id"):
                 return self.invalidate_evidence([params["evidence_id"]], company)
-            return self.store.forget(self.store.scope(company)["key"])
+            scope = self.store.scope(company)
+            scopes = [item for item in self.store.namespace_scopes(scope) if item["company"] == scope["company"]]
+            results = []
+            for item in scopes:
+                self.cognitive.forget(item["key"])
+                from .alia.operational_runtime import OperationalRuntime
+                OperationalRuntime(self).forget(item["key"])
+                results.append(self.store.forget(item["key"]))
+            return {"status": "forgotten", "scopes": len(scopes), "results": results,
+                    "summary": "The selected company's learned features, models and decisions were removed across its branches. Audit evidence is retained."}
         if method == "intelligence.export":
             return self.export(company, params["path"])
         if method == "intelligence.import":

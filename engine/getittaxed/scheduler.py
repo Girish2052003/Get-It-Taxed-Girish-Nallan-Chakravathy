@@ -139,8 +139,10 @@ def _worker(task, context, execute_task, verify_task, destination, deadline, ret
             os._exit(3)
         threading.Thread(target=watch_parent, daemon=True).start()
     try:
-        payload = canonical(_attempt(task, context, execute_task, verify_task) if retained is None
-                            else _readmit(task, retained, context, verify_task))
+        from .modes import execution_boundary
+        with execution_boundary(context.get("settings", {})):
+            payload = canonical(_attempt(task, context, execute_task, verify_task) if retained is None
+                                else _readmit(task, retained, context, verify_task))
     except Exception as exc:
         payload = canonical(_failure("processing_failure", f"{type(exc).__name__}: {exc}"))
     if time.monotonic() >= deadline:

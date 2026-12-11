@@ -54,6 +54,10 @@ def _rounding(rule):
 
 
 def _selection_spec(node):
+    from .predicate_tree import filter_leaves, valid_filter_leaf
+
+    if "where" in node:
+        list(filter_leaves(node["where"]))
     unique = node.get("deduplicate_by", [])
     require(
         type(node.get("deduplicate", False)) is bool
@@ -63,15 +67,7 @@ def _selection_spec(node):
     )
     filters = node.get("filters", [])
     require(
-        isinstance(filters, list) and all(
-            isinstance(clause, dict)
-            and set(clause) <= {"field", "op", "value", "value_type"}
-            and named(clause.get("field"))
-            and clause.get("op") in {"eq", "ne", "gt", "ge", "lt", "le", "in", "contains"}
-            and "value" in clause
-            and clause.get("value_type", "exact") in {"exact", "text", "decimal", "number", "date", "percentage"}
-            for clause in filters
-        ),
+        isinstance(filters, list) and all(valid_filter_leaf(clause) for clause in filters),
         "Invalid relation stage filter",
     )
 
@@ -81,7 +77,7 @@ def _check_node(node):
     kind = node.get("type")
     if kind in ("source", "family"):
         key = "table_id" if kind == "source" else "family_id"
-        allowed = {"type", key, "fields", "scope_fields", "scope_evidence", "date_format", "detail_key", "context_fields", "header"}
+        allowed = {"type", key, "fields", "scope_fields", "scope_evidence", "date_format", "date_basis", "detail_key", "context_fields", "header"}
         if kind == "family":
             allowed.add("member_label")
             if "member_label" in node:
@@ -148,6 +144,15 @@ def _check_node(node):
             validate_scope_evidence(node["scope_evidence"])
         if "date_format" in node:
             require(named(node["date_format"]), "Invalid source date format")
+        if "date_basis" in node:
+            basis = node["date_basis"]
+            require(isinstance(basis, dict) and {"mode", "requirement"} <= set(basis)
+                    and set(basis) <= {"mode", "requirement", "source"}
+                    and basis.get("mode") in {"snapshot_start", "snapshot_end"}
+                    and ("source" not in basis or named(basis["source"])), "Invalid source snapshot date basis")
+            ref = basis["requirement"]
+            require(isinstance(ref, dict) and named(ref.get("sheet")) and named(ref.get("text"))
+                    and valid_citation_location(ref), "A snapshot date basis requires a cited original instruction")
     elif kind == "union":
         require(
             set(node) <= {"type", "inputs", "types"}
@@ -186,7 +191,7 @@ def _check_node(node):
         _check_node(node["right"])
     elif kind == "group":
         require(
-            set(node) <= {"type", "input", "group_by", "measures", "filters", "deduplicate", "deduplicate_by", "rounding"},
+            set(node) <= {"type", "input", "group_by", "measures", "filters", "where", "deduplicate", "deduplicate_by", "rounding"},
             "Unknown member in a group relation",
         )
         groups, measures = node.get("group_by"), node.get("measures")
@@ -200,7 +205,7 @@ def _check_node(node):
             require(
                 isinstance(measure, dict) and set(measure) <= {"heading", "aggregate", "field", "value_type"}
                 and named(measure.get("heading"))
-                and measure.get("aggregate") in {"sum", "count", "min", "max", "average", "single"}
+                and measure.get("aggregate") in {"sum", "count", "count_nonblank", "count_distinct", "min", "max", "average", "single"}
                 and ((measure["aggregate"] == "count" and "field" not in measure)
                      or (measure["aggregate"] != "count" and named(measure.get("field"))))
                 and ("value_type" not in measure or (
@@ -215,7 +220,7 @@ def _check_node(node):
         _rounding(node.get("rounding"))
         _check_node(node.get("input"))
     elif kind == "project":
-        require(set(node) <= {"type", "input", "columns", "rounding"}, "Unknown member in a project relation")
+        require(set(node) <= {"type", "input", "columns", "rounding", "filters", "where", "deduplicate", "deduplicate_by"}, "Unknown member in a project relation")
         columns = node.get("columns")
         require(
             isinstance(columns, list) and bool(columns) and all(
@@ -239,6 +244,7 @@ def _check_node(node):
             require(not column.get("unit") or column.get("value_type", "decimal") in {"decimal", "exact"},
                     "Percentage units apply only to numeric projection values")
         _rounding(node.get("rounding"))
+        _selection_spec(node)
         _check_node(node.get("input"))
     else:
         raise PlanError("Unknown relation type")
@@ -270,7 +276,7 @@ def validate_relation_spec(op):
                 isinstance(m, dict)
                 and set(m) <= {"heading", "aggregate", "field"}
                 and named(m.get("heading"))
-                and m.get("aggregate") in ("sum", "count", "min", "max", "average")
+                and m.get("aggregate") in ("sum", "count", "count_nonblank", "count_distinct", "min", "max", "average")
                 and (m["aggregate"] == "count" or named(m.get("field")))
                 for m in measures
             ),
@@ -452,11 +458,20 @@ def _build(spec, tables, scope_fields):
             "Scope dimension has two competing bindings",
         )
         demand(set(bindings.values()) <= set(columns), "missing", "Source scope field is unavailable")
+        demand(not spec.get("date_basis") or "date" in bindings or "date" in spec.get("scope_evidence", {}),
+               "missing", "A snapshot source requires a current row date or original source metadata date")
         return Node(kind, spec, columns, table=table, mapping=mapping, scope_fields=bindings)
     if kind == "union":
         return _unite(spec, [_build(child, tables, scope_fields) for child in spec["inputs"]])
     if kind in ("group", "project"):
+        from .predicate_tree import filter_leaves
+
         child = _build(spec["input"], tables, scope_fields)
+        selection_fields = {f["field"] for f in spec.get("filters", [])}
+        if "where" in spec:
+            selection_fields.update(f["field"] for f in filter_leaves(spec["where"]))
+        selection_fields.update(spec.get("deduplicate_by", []))
+        demand(selection_fields <= set(child.columns), "missing", "A relation stage selects an unavailable input field")
         if kind == "group":
             used = set(spec["group_by"]) | {m["field"] for m in spec["measures"] if "field" in m}
             used.update(f["field"] for f in spec.get("filters", []))
@@ -486,6 +501,9 @@ def _build(spec, tables, scope_fields):
 def _used_fields(op):
     used = set(op.get("group_by", [])) | set(op.get("deduplicate_by", []))
     used.update(f["field"] for f in op.get("filters", []))
+    if "where" in op:
+        from .predicate_tree import filter_leaves
+        used.update(f["field"] for f in filter_leaves(op["where"]))
     used.update(m["field"] for m in op.get("measures", []) if m.get("field"))
     if op.get("field"):
         used.add(op["field"])
@@ -589,12 +607,22 @@ def _leaf_usage(node, used, constants):
     elif node.kind == "group":
         inputs = set(node.spec["group_by"]) | {m["field"] for m in node.spec["measures"] if "field" in m}
         inputs.update(f["field"] for f in node.spec.get("filters", []))
+        if "where" in node.spec:
+            from .predicate_tree import filter_leaves
+            inputs.update(f["field"] for f in filter_leaves(node.spec["where"]))
         inputs.update(node.spec.get("deduplicate_by", []))
         if node.spec.get("deduplicate"):
             inputs.update(node.children[0].columns)
         yield from _leaf_usage(node.children[0], inputs, constants)
     elif node.kind == "project":
         inputs = {c["field"] for c in node.spec["columns"] if "field" in c}
+        inputs.update(f["field"] for f in node.spec.get("filters", []))
+        if "where" in node.spec:
+            from .predicate_tree import filter_leaves
+            inputs.update(f["field"] for f in filter_leaves(node.spec["where"]))
+        inputs.update(node.spec.get("deduplicate_by", []))
+        if node.spec.get("deduplicate"):
+            inputs.update(node.children[0].columns)
         for col in node.spec["columns"]:
             if "expression" in col:
                 inputs.update(set(inspect_expression(col["expression"])["variables"]) - constants)

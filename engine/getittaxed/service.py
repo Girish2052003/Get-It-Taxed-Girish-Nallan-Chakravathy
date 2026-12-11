@@ -730,6 +730,7 @@ class Application:
     def __init__(self, data_dir, emit=None, *, recover=True):
         self.data_dir = Path(data_dir).resolve()
         self.data_dir.mkdir(parents=True, exist_ok=True)
+        self.fresh_install = not (self.data_dir / "settings.json").exists() and not (self.data_dir / "intelligence").exists()
         self.store = SettingsStore(self.data_dir)
         self.emit = emit or (lambda value: None)
         self.active = {}
@@ -741,12 +742,14 @@ class Application:
         self.ledger = Ledger(self.data_dir / "audit.db")
         from .local_models import LocalModelManager
         self.local_models = LocalModelManager(self.data_dir, self.store.get, emit=self.emit,
-                                               settings_saver=self.store.save)
+                                               settings_saver=self.store.save, ownership_factory=lambda: self._foreground("maintenance"))
         from .model_catalog import ModelCatalog
         self.model_catalog = ModelCatalog(self.data_dir, lambda: ProviderGateway(self.store.get(), self.store.credentials))
         self.intelligence_busy = False
         self.report_reviews = None
         self.ml_provisioner = None
+        self.alia = None
+        self.foreground_leases = {}
         self.intelligence_error = None
         try:
             from .intelligence import IntelligenceService
@@ -778,6 +781,37 @@ class Application:
                     record.update(status="waiting", configuration_update_pending=True,
                                   progress={"message": "A model switch was interrupted. Reapply the desired model settings before resuming; completed work and budgets are retained."})
                     atomic_json(path, record)
+
+    def _alia_controller(self):
+        with self.lock:
+            if self.intelligence is None:
+                raise ValueError("Persistent learning is unavailable; the audit core remains available.")
+            if self.alia is None:
+                from .intelligence.alia.lifecycle import RuntimeController
+                self.alia = RuntimeController(self.data_dir, self.intelligence, self.store.get,
+                    active_audit=lambda: bool(self.active or self.reconfiguring or self.intelligence_busy
+                        or self.local_models.is_busy or (self.ml_provisioner is not None and self.ml_provisioner.busy)),
+                    fresh_install=self.fresh_install)
+            return self.alia
+
+    def _foreground(self, kind="maintenance"):
+        if self.intelligence is not None:
+            return self._alia_controller().foreground(kind)
+        # A damaged optional learning database must not disable audits. The
+        # process-level resource barrier is independent of that database.
+        from .intelligence.alia.lifecycle import Coordination
+        return Coordination(self.data_dir).foreground(kind)
+
+    def _update_controller(self):
+        if self.intelligence is not None:
+            return self._alia_controller()
+        # Update coordination must remain available when the optional learning
+        # database is damaged. Its process locks and authenticated IPC are independent.
+        with self.lock:
+            if self.alia is None:
+                from .intelligence.alia.lifecycle import RuntimeController
+                self.alia = RuntimeController(self.data_dir, None, self.store.get)
+            return self.alia
 
     def _run_path(self, run_id):
         if not re.fullmatch(r"[a-f0-9]{32}", run_id or ""):
@@ -834,11 +868,13 @@ class Application:
         if output == source or source in output.parents or output == template:
             raise ValueError("Choose an output folder outside SOURCE so generated reports cannot become input evidence.")
         settings = self.store.get()
+        from .modes.controller import capture_mode
+        execution_mode, settings = capture_mode(params, settings)
         from .hardware import select_execution_workers
         settings, resource_selection = select_execution_workers(settings)
         # A plan file is a developer/import feature, never a hidden automatic fallback.
         plan_file = Path(os.path.abspath(params["plan_path"])) if params.get("plan_path") else None
-        if not plan_file:
+        if not plan_file and execution_mode == "agentic":
             gateway = ProviderGateway(settings, self.store.credentials)
             for role in ("planner", "verifier", "repair"):
                 gateway.role_profile(role)
@@ -854,6 +890,7 @@ class Application:
                   "configuration_revisions": [], "resource_selection": resource_selection,
                   "reports": [], "issues": [], "summary": {}, "progress": {"message": "Queued"},
                   "demonstration": bool(params.get("demonstration", False)), "model_acceptance":bool(model_acceptance), "engine_version": __version__,
+                  "execution_mode": execution_mode, "execution_mode_contract": 1,
                   "intelligence_contract": 1,
                   "agent_intelligence_contract": 1,
                   "intelligence_config": intelligence_config,
@@ -882,7 +919,9 @@ class Application:
             ctx = mp.get_context("spawn")
             cancel = ctx.Event()
             thread = threading.Thread(target=self._supervise, args=(run_id, cancel), daemon=True, name="audit-supervisor")
+            foreground = self._foreground("audit")
             self.active[run_id] = (cancel, thread)
+            self.foreground_leases[run_id] = foreground
             self.supervisors.add(thread)
             try:
                 thread.start()
@@ -894,6 +933,7 @@ class Application:
                     if owner is not None and owner[1] is thread:
                         self.active.pop(run_id, None)
                     self.supervisors.discard(thread)
+                    self.foreground_leases.pop(run_id, foreground).close()
                 raise
 
     def _supervise(self, run_id, cancel):
@@ -917,6 +957,9 @@ class Application:
                 if owner is not None and owner[1] is current:
                     self.active.pop(run_id, None)
                 self.supervisors.discard(current)
+                lease = self.foreground_leases.pop(run_id, None)
+            if lease is not None:
+                lease.close()
 
     def _supervise_invocation(self, run_id, cancel):
         record = self._hold_previous_reports(run_id)
@@ -1178,9 +1221,11 @@ class Application:
             # profiles must not disturb correctly running financial work.
             candidate = self.store.save(requested, validate_only=True)
             require_same_limits(record["settings"], candidate)
-            gateway = ProviderGateway(candidate, self.store.credentials)
-            for role in ("planner", "verifier", "repair"):
-                gateway.role_profile(role)
+            from .modes import mode_of
+            if mode_of(record) == "agentic":
+                gateway = ProviderGateway(candidate, self.store.credentials)
+                for role in ("planner", "verifier", "repair"):
+                    gateway.role_profile(role)
             # A paused run may predate separately saved preferences for future
             # audits. Applying its models must not copy its old resource limits
             # back over those preferences. Keep one credential/settings write;
@@ -1245,10 +1290,17 @@ class Application:
                 self.reconfiguring = None
 
     def _run(self, run_id, cancel):
+        from .modes import execution_boundary
+        with execution_boundary(self.record(run_id)):
+            return self._run_mode(run_id, cancel)
+
+    def _run_mode(self, run_id, cancel):
         directory, record = self._run_path(run_id), self._hold_previous_reports(run_id)
         settings, output = record["settings"], Path(record["output_dir"])
         privacy = _network_policy(settings, self.store.get())
         try:
+            from .modes.controller import planner_for, validate_run_mode
+            execution_mode = validate_run_mode(record)
             from .runtime_configuration import validate_history
             execution_identity = validate_history(record)
             commitment_path = directory / "input-commitment.json"
@@ -1320,6 +1372,9 @@ class Application:
                 record = self._update(run_id, source_capture={"path": str(source_directory),
                     "inventory_file_sha256": inventory_digest})
             current_commitment = {"template_sha256": template["sha256"], "inventory_file_sha256": inventory_digest}
+            if record.get("execution_mode_contract") is not None:
+                current_commitment.update(execution_mode=execution_mode,
+                                          execution_mode_contract=record["execution_mode_contract"])
             if record.get("agent_intelligence_contract") is not None:
                 current_commitment["agent_intelligence_contract"] = record["agent_intelligence_contract"]
             if record.get("review_context") is not None:
@@ -1359,7 +1414,7 @@ class Application:
             # Choose the initial evidence layout before any planning identity
             # exists. Model changes and resume reuse the committed choice; they
             # never reset a phase, attempt counter or consumed model budget.
-            if (commitment.get("planning_selection_sha256") or
+            if execution_mode == "agentic" and (commitment.get("planning_selection_sha256") or
                 settings.get("planning_page_selection", "manual") == "automatic"
                 and record.get("requirements_origin") != "independently_authored"
                 and all(settings.get("roles", {}).get(role) for role in ("planner", "verifier"))):
@@ -1405,6 +1460,13 @@ class Application:
                     if sha256_file(requirement_file) != record["requirement_manifest_sha256"]:
                         raise PlanError("The independent authored requirements changed.")
                     manifest = json.loads(requirement_file.read_text(encoding="utf-8"))
+                elif execution_mode != "agentic":
+                    planner = planner_for(execution_mode, directory, lambda data: self._progress(run_id, data), cancel,
+                        memory_store=self.memory, settings=settings,
+                        gateway=ProviderGateway({**settings, **privacy}, self.store.credentials) if execution_mode == "hybrid" else None)
+                    manifest, reviewed_scope, inventory_issues = planner.inventory_requirements(template)
+                    plan["scope"] = reviewed_scope
+                    plan["issues"].extend(i for i in inventory_issues if i not in plan["issues"])
                 elif settings.get("roles", {}).get("planner") and settings.get("roles", {}).get("verifier"):
                     budget = SharedBudget(directory / "model-budget.sqlite", settings["max_tool_calls"], settings["max_tokens_per_run"])
                     gateway = ProviderGateway({**settings, **privacy}, self.store.credentials, budget=budget)
@@ -1425,13 +1487,17 @@ class Application:
                 self._update(run_id, status="planning")
                 budget_path = directory / "model-budget.json"
                 budget = SharedBudget(directory / "model-budget.sqlite", settings["max_tool_calls"], settings["max_tokens_per_run"])
-                gateway = ProviderGateway({**settings, **privacy}, self.store.credentials, budget=budget, on_request=lambda value: atomic_json(budget_path, value))
-                planner = TemplatePlanner(gateway, directory, lambda data: self._progress(run_id, data), cancel, memory_store=self.memory)
+                gateway = (ProviderGateway({**settings, **privacy}, self.store.credentials, budget=budget,
+                           on_request=lambda value: atomic_json(budget_path, value)) if execution_mode != "deterministic" else None)
+                planner = planner_for(execution_mode, directory, lambda data: self._progress(run_id, data), cancel,
+                                      gateway=gateway, memory_store=self.memory, settings=settings)
                 try:
                     plan = planner.build(template, inventory)
                 except (ProviderUnavailable, PlanningPaused):
                     raise
                 except PlanError as exc:
+                    if execution_mode != "agentic":
+                        raise
                     if not (directory / "requirement-manifest.json").exists():
                         raise RequirementInventoryIncomplete([
                             {"checkpoint": "inventory", "reason": str(exc)}]) from exc
@@ -1584,6 +1650,8 @@ class Application:
             status = "cancelled" if cancel.is_set() else "waiting" if waiting else "partial" if all_issues or summary["unresolved_cells"] else "verified"
             historical = [item for item in record.get("historical_reports", []) if item["path"] not in reports]
             manifest = {"run_id": run_id, "status": status, "engine_version": __version__, "template_sha256": template["sha256"],
+                        "execution_mode": execution_mode,
+                        "execution_mode_contract": record.get("execution_mode_contract", 0),
                         "source_sha256": inventory["sha256"], "summary": summary, "reports": sorted(reports), "branches": branch_summaries,
                         "historical_reports": historical,
                         "issues": all_issues, "model_configuration": redact(settings), "finished_at": now(), "demonstration": record["demonstration"],
@@ -1784,6 +1852,13 @@ class Application:
                 writer.writerow({k: ("'"+str(v) if str(v).startswith(("=", "+", "-", "@")) else v) for k, v in issue.items()})
 
     def dispatch(self, method, params):
+        if method in {"intelligence.alia.policy", "intelligence.alia.runtime.status", "intelligence.alia.runtime.start",
+                      "intelligence.alia.runtime.stop", "intelligence.alia.onboard", "intelligence.alia.configure"} or method.startswith(
+                          ("intelligence.alia.source.", "intelligence.alia.operations.")):
+            return self._alia_controller().dispatch(method, params)
+        if method == "intelligence.behavior.activity" and self.intelligence is not None:
+            self._alia_controller().notify_activity(params.get("idle_ms"))
+            return {"status": "observed", "stored": False}
         if method.startswith("intelligence.provisioning."):
             if self.intelligence is None:
                 raise ValueError("Optional learning is unavailable. The audit core remains available.")
@@ -1791,6 +1866,7 @@ class Application:
                 if self.ml_provisioner is None:
                     from .intelligence.provisioning import MLProvisioner
                     self.ml_provisioner = MLProvisioner(self.intelligence, self.store.get,
+                        ownership_factory=lambda: self._foreground("maintenance"),
                         active_audit=lambda: bool(self.active or self.reconfiguring or self.local_models.is_busy or self.intelligence_busy))
                 if method not in {"intelligence.provisioning.status", "intelligence.provisioning.recommendations", "intelligence.provisioning.cancel"}:
                     if self.active or self.reconfiguring or self.local_models.is_busy or self.intelligence_busy:
@@ -1812,7 +1888,10 @@ class Application:
                 if not read_only:
                     self.intelligence_busy = True
             try:
-                return self.report_reviews.dispatch(method, params)
+                if read_only:
+                    return self.report_reviews.dispatch(method, params)
+                with self._foreground("maintenance"):
+                    return self.report_reviews.dispatch(method, params)
             finally:
                 if not read_only:
                     with self.lock:
@@ -1823,6 +1902,8 @@ class Application:
             reads = {"intelligence.status", "intelligence.algorithms", "intelligence.events", "intelligence.models", "intelligence.runtime.status", "intelligence.recommendations", "intelligence.label_candidates",
                      "intelligence.behavior.record", "intelligence.behavior.record_batch", "intelligence.behavior.activity", "intelligence.behavior.forget",
                      "intelligence.behavior", "intelligence.behavior.recommendations", "intelligence.behavior.preferences", "intelligence.background.status", "intelligence.background.cancel"}
+            reads.update("intelligence.alia." + name for name in {"status", "knowledge", "experiments", "recommendations",
+                "resources", "cache", "source_plan", "active_learning", "snapshot"})
             if method == "intelligence.configure" and isinstance(params.get("config"), dict) and set(params["config"]) <= {
                     "enabled", "auto_learn", "behavior_enabled", "behavior_personalization", "background_learning"}:
                 return self.intelligence.dispatch(method, params)
@@ -1833,7 +1914,8 @@ class Application:
                     raise ValueError("Finish or cancel the current audit or model operation before changing learning.")
                 self.intelligence_busy = True
             try:
-                return self.intelligence.dispatch(method, params)
+                with self._foreground("maintenance"):
+                    return self.intelligence.dispatch(method, params)
             finally:
                 with self.lock:
                     self.intelligence_busy = False
@@ -1845,7 +1927,10 @@ class Application:
             with self.lock:
                 if (self.active or self.reconfiguring or self.intelligence_busy) and method not in {"memory.status", "memory.list", "memory.get", "memory.export", "memory.backup"}:
                     raise ValueError("Finish or cancel the current audit before changing its learning knowledge.")
-                return self.memory.dispatch(method, params)
+                if method in {"memory.status", "memory.list", "memory.get", "memory.export", "memory.backup"}:
+                    return self.memory.dispatch(method, params)
+                with self._foreground("maintenance"):
+                    return self.memory.dispatch(method, params)
         if method.startswith("models.local."):
             with self.lock:
                 if (self.active or self.reconfiguring or self.intelligence_busy or (self.ml_provisioner is not None and self.ml_provisioner.busy)) and method not in {"models.local.status", "models.local.cancel", "models.local.recommendations"}:
@@ -1896,6 +1981,9 @@ class Application:
             return discover_hardware(self.data_dir)
         if method == "audit.start":
             return self.start(params)
+        if method == "audit.modes":
+            from .modes.controller import catalog
+            return catalog()
         if method == "audit.cancel":
             return self.cancel(params["run_id"])
         if method == "audit.resume":
@@ -1961,9 +2049,29 @@ class Application:
             if method == "updates.inspect":
                 return updater.inspect(params["package_path"])
             if method == "updates.install":
-                return updater.install(params["package_path"])
+                if self.active or self.reconfiguring:
+                    raise ValueError("Finish or cancel the current audit before replacing the application.")
+                controller = self._update_controller()
+                try:
+                    if controller is not None:
+                        controller.quiesce_for_update()
+                    return updater.install(params["package_path"])
+                except Exception:
+                    if controller is not None:
+                        controller.resume_after_update_failure()
+                    raise
             if method == "updates.rollback":
-                return updater.rollback()
+                if self.active or self.reconfiguring:
+                    raise ValueError("Finish or cancel the current audit before replacing the application.")
+                controller = self._update_controller()
+                try:
+                    if controller is not None:
+                        controller.quiesce_for_update()
+                    return updater.rollback()
+                except Exception:
+                    if controller is not None:
+                        controller.resume_after_update_failure()
+                    raise
         raise ValueError("Unknown application operation.")
 
     def shutdown(self):
@@ -1977,6 +2085,8 @@ class Application:
         self.local_models.close()
         if self.ml_provisioner is not None:
             self.ml_provisioner.close()
+        if self.alia is not None:
+            self.alia.close()
         if self.intelligence is not None:
             self.intelligence.close()
 
@@ -1998,8 +2108,12 @@ def _serve_transport(data_dir, protocol_input):
             print(json.dumps(message, default=str, ensure_ascii=False, allow_nan=False), flush=True)
     application = Application(data_dir, emit)
     if application.intelligence is not None:
-        application.intelligence.start_background(active_audit=lambda: bool(application.active or application.reconfiguring
-            or application.local_models.is_busy or application.intelligence_busy or (application.ml_provisioner is not None and application.ml_provisioner.busy)))
+        try:
+            application._alia_controller().start()
+        except Exception as exc:
+            # Optional persistent learning reports its failure without taking
+            # the already installed audit core or retained user data offline.
+            emit({"event": "intelligence.runtime.unavailable", "data": {"message": str(exc)}})
     slow_requests = ThreadPoolExecutor(max_workers=2, thread_name_prefix="application-io")
     def respond(request):
         try:
@@ -2016,7 +2130,7 @@ def _serve_transport(data_dir, protocol_input):
                 request = json.loads(line)
                 if not isinstance(request, dict) or not isinstance(request.get("id"), str):
                     raise ValueError("Invalid application request.")
-                if request["method"].startswith(("corrections.", "intelligence.behavior.", "intelligence.provisioning.")) or request["method"] == "intelligence.label_candidates" or request["method"] in {"models.list", "models.test", "models.catalog", "models.capabilities", "models.local.recommendations", "hardware.discover", "credentials.unlock", "updates.check", "updates.download", "updates.inspect", "acceptance.compare", "audit.reconfigure", "memory.import_history", "memory.export", "memory.backup", "memory.import", "memory.approve", "memory.delete", "memory.feedback", "intelligence.train", "intelligence.evaluate", "intelligence.promote", "intelligence.rollback", "intelligence.export", "intelligence.import", "intelligence.forget", "intelligence.feedback", "intelligence.demo", "intelligence.runtime.import", "intelligence.runtime.status", "intelligence.recommendations", "intelligence.preference", "intelligence.status", "intelligence.algorithms"}:
+                if request["method"].startswith(("corrections.", "intelligence.alia.", "intelligence.behavior.", "intelligence.provisioning.")) or request["method"] == "intelligence.label_candidates" or request["method"] in {"models.list", "models.test", "models.catalog", "models.capabilities", "models.local.recommendations", "hardware.discover", "credentials.unlock", "updates.check", "updates.download", "updates.inspect", "acceptance.compare", "audit.reconfigure", "memory.import_history", "memory.export", "memory.backup", "memory.import", "memory.approve", "memory.delete", "memory.feedback", "intelligence.train", "intelligence.evaluate", "intelligence.promote", "intelligence.rollback", "intelligence.export", "intelligence.import", "intelligence.forget", "intelligence.feedback", "intelligence.demo", "intelligence.runtime.import", "intelligence.runtime.status", "intelligence.recommendations", "intelligence.preference", "intelligence.status", "intelligence.algorithms"}:
                     slow_requests.submit(respond, request)
                 else:
                     respond(request)

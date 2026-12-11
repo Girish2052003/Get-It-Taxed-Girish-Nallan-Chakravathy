@@ -169,27 +169,32 @@ def _project_record(original, values, columns):
             "outer_nulls": nulls, "evidence": {"unavailable_fields": {}}}
 
 
-def _project_receipt(spec, rows, output):
-    return {"type": "project", "columns": spec["columns"], "rounding": spec.get("rounding"),
+def _project_receipt(spec, rows, output, selected=None, excluded=None):
+    receipt = {"type": "project", "columns": spec["columns"], "rounding": spec.get("rounding"),
             "input_count": len(rows), "input_rows": [row["refs"] for row in rows],
             "output_count": len(output), "output_rows": [row["refs"] for row in output],
             "values": [row["values"] for row in output], "units": [row.get("units", {}) for row in output]}
+    if any(key in spec for key in ("filters", "where", "deduplicate", "deduplicate_by")):
+        receipt.update(selected_positions=[position for position, _ in selected], excluded_rows=excluded)
+    return receipt
 
 
-def project_rows(rows, spec, constants, limit):
+def project_rows(rows, spec, constants, limit, *, scope=None):
     demand(len(rows) <= limit, "resource_limit", "Projected result exceeds the configured row limit")
     output = []
-    for row in _records(rows):
+    selected, excluded = _group_selection(rows, spec, scope or {}, False)
+    for _, row in selected:
         values = {col["heading"]: _project_value(row, col, constants, spec.get("rounding"), False)
                   for col in spec["columns"]}
         output.append(_project_record(row, values, spec["columns"]))
-    return output, _project_receipt(spec, rows, output)
+    return output, _project_receipt(spec, rows, output, selected, excluded)
 
 
-def reconstruct_projection(rows, spec, constants, limit):
+def reconstruct_projection(rows, spec, constants, limit, *, scope=None):
     """Rebuild each output column using the independent arithmetic evaluator."""
     demand(len(rows) <= limit, "resource_limit", "Verified projection exceeds the configured row limit")
-    records = _records(rows)
+    selected, excluded = _group_selection(rows, spec, scope or {}, True)
+    records = [row for _, row in selected]
     columns = {}
     for col in spec["columns"]:
         columns[col["heading"]] = [_project_value(row, col, constants, spec.get("rounding"), True)
@@ -198,4 +203,4 @@ def reconstruct_projection(rows, spec, constants, limit):
     for position, row in enumerate(records):
         values = {heading: column[position] for heading, column in columns.items()}
         output.append(_project_record(row, values, spec["columns"]))
-    return output, _project_receipt(spec, rows, output)
+    return output, _project_receipt(spec, rows, output, selected, excluded)

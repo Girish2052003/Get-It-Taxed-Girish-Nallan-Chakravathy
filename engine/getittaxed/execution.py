@@ -79,14 +79,26 @@ def require_value(row, field):
     need(
         val is not None and val != "",
         "missing",
-        f"Missing {field!r} in source row {row['row']}",
+        f"Missing {field!r} in source row {row.get('row', row.get('refs'))}",
     )
     need(
         isinstance(val, (str, int, bool, Decimal)),
         "unsupported",
-        f"Non-scalar field {field!r} in source row {row['row']}",
+        f"Non-scalar field {field!r} in source row {row.get('row', row.get('refs'))}",
     )
     return val
+
+
+def observed_nullable(row, field):
+    """An observed blank is different from an unavailable formula or operand."""
+    if row.get("evidence", {}).get("unavailable_fields", {}).get(field):
+        require_value(row, field)
+    need(field in row["values"], "missing", f"Source field {field!r} is unavailable")
+    need(field not in row.get("outer_nulls", []), "missing", "An unmatched join operand is not an observed blank")
+    value = row["values"][field]
+    if value is not None and value != "":
+        require_value(row, field)
+    return value
 
 
 def table_for(op, context):
@@ -105,6 +117,9 @@ def table_for(op, context):
         + [f["field"] for f in op.get("filters", [])]
         + list(op.get("group_by", []))
     )
+    if "where" in op:
+        from .predicate_tree import filter_leaves
+        fields.extend(f["field"] for f in filter_leaves(op["where"]))
     if op.get("field"):
         fields.append(op["field"])
     for spec in op.get("columns", []):
@@ -167,6 +182,10 @@ def predicates(op, scope, *, independent=False, bound_scope=None):
             )
     for i, f in enumerate(op.get("filters", [])):
         opn = f["op"]
+        if opn in {"is_blank", "is_not_blank"}:
+            need(set(f) == {"field", "op"}, "unsupported", "A blank predicate has no literal or coercion")
+            clauses.append((f"filter_{i}", f["field"], opn, None, None))
+            continue
         expected = f["value"]
         mode = f.get(
             "value_type", "decimal" if opn in {"gt", "ge", "lt", "le"} else "exact"
@@ -190,7 +209,70 @@ def predicates(op, scope, *, independent=False, bound_scope=None):
                 expected = resolve_date_bound(expected, scope if bound_scope is None else bound_scope, independent=independent)
             exp = percentages.percentage_literal(expected) if mode == "percentage" else coerce(expected, mode)
         clauses.append((f"filter_{i}", f["field"], opn, exp, mode))
+    if "where" in op:
+        from .predicate_tree import filter_leaves
+        list(filter_leaves(op["where"]))
+        def compile_node(node):
+            for gate in ("all", "any", "not"):
+                if gate in node:
+                    children = [node[gate]] if gate == "not" else node[gate]
+                    return {gate: [compile_node(child) for child in children]}
+            leaf = predicates({"filters": [node]}, {}, independent=independent,
+                              bound_scope=scope if bound_scope is None else bound_scope)[0]
+            return {"leaf": leaf}
+        clauses.append(("where", None, "tree", compile_node(op["where"]), None))
     return clauses
+
+
+def _predicate_tree_matches(tree, row, op, *, independent=False):
+    def leaf_value(clause):
+        label, field, comparison, expected, mode = clause
+        if comparison in {"is_blank", "is_not_blank"}:
+            value = observed_nullable(row, field)
+            blank = value is None or value == ""
+            return blank if comparison == "is_blank" else not blank
+        try:
+            actual = (percentages.percentage_operand(require_value(row, field), row.get("units", {}).get(field))
+                      if mode == "percentage" else coerce(require_value(row, field), mode, op.get("date_format")))
+        except EvidenceError as exc:
+            exc.source_location = {"row": row["row"], "field": field, "predicate": "where"}
+            raise
+        if not independent:
+            return OPS[comparison](actual, expected)
+        if comparison == "in":
+            return any(expected_item == actual for expected_item in expected)
+        if comparison == "contains":
+            return actual.find(expected) != -1
+        if comparison == "eq":
+            return expected == actual
+        if comparison == "ne":
+            return not expected == actual
+        return {"gt": lambda: expected < actual, "ge": lambda: expected <= actual,
+                "lt": lambda: expected > actual, "le": lambda: expected >= actual}[comparison]()
+    if independent:
+        # Postorder truth reconstruction is separate from row-wise recursive
+        # evaluation. Evaluate every declared operand, including under OR.
+        stack, truth = [(tree, False)], {}
+        while stack:
+            node, visited = stack.pop()
+            if "leaf" in node:
+                truth[id(node)] = leaf_value(node["leaf"])
+                continue
+            gate, children = next(iter(node.items()))
+            if not visited:
+                stack.append((node, True))
+                stack.extend((child, False) for child in reversed(children))
+            else:
+                count = sum(int(truth[id(child)]) for child in children)
+                truth[id(node)] = count == len(children) if gate == "all" else count > 0 if gate == "any" else count == 0
+        return truth[id(tree)]
+    def evaluate_node(node):
+        if "leaf" in node:
+            return leaf_value(node["leaf"])
+        gate, children = next(iter(node.items()))
+        values = [evaluate_node(child) for child in children]
+        return all(values) if gate == "all" else any(values) if gate == "any" else not values[0]
+    return evaluate_node(tree)
 
 
 def coerce(val, mode, fmt=None):
@@ -419,24 +501,33 @@ def validate_task_grounding(task, context=None, *, template_cells=None, cell_pol
         need(set(op.get("constants", {})) <= used, "ungrounded_requirement", "Every projection constant must be used")
     # Exact/text identity filters may contain numeric-looking identifiers. Only
     # predicates explicitly interpreted numerically are financial literals here.
-    offsets, fixed_dates = [], []
+    offsets, day_offsets, fixed_dates = [], [], []
     selections = [(op, clause) for clause in [*op.get("filters", []), *op.get("having", [])]]
-    selections.extend(({}, clause) for stage in stages if stage.get("type") == "group"
+    if "where" in op:
+        from .predicate_tree import filter_leaves
+        selections.extend((op, clause) for clause in filter_leaves(op["where"]))
+    selections.extend(({}, clause) for stage in stages if stage.get("type") in {"group", "project"}
                       for clause in stage.get("filters", []))
+    from .predicate_tree import filter_leaves
+    selections.extend(({}, clause) for stage in stages if "where" in stage
+                      for clause in filter_leaves(stage["where"]))
     for owner, clause in selections:
+        if clause["op"] in {"is_blank", "is_not_blank"}:
+            continue
         numeric_default = clause["op"] in {"gt", "ge", "lt", "le"} or clause.get("field") in {"$aggregate", *(m["heading"] for m in owner.get("measures", []))}
         mode = clause.get("value_type", "decimal" if numeric_default else "exact")
         if mode == "date":
             bounds = clause["value"] if clause["op"] == "in" else [clause["value"]]
             fixed_dates.extend(v for v in bounds if isinstance(v, str))
             offsets.extend(v["months"] for v in bounds if isinstance(v, dict) and v.get("months", 0) != 0)
+            day_offsets.extend(v["days"] for v in bounds if isinstance(v, dict) and v.get("days", 0) != 0)
         if mode in {"decimal", "number"}:
             value = clause["value"]
             literal_values.extend(value if clause["op"] == "in" else [value])
         if mode == "percentage":
             values = clause["value"] if clause["op"] == "in" else [clause["value"]]
             percentage_values.extend(percentages.percentage_literal(value) for value in values)
-    if not literal_values and not offsets and not fixed_dates and not traced_strings and not percentage_values and not percentage_function and not op.get("constants") and not op.get("constant_refs"):
+    if not literal_values and not offsets and not day_offsets and not fixed_dates and not traced_strings and not percentage_values and not percentage_function and not op.get("constants") and not op.get("constant_refs"):
         return
     cells = _template_cells(context, template_cells)
     constants = _validated_constants(op, cells, policy)
@@ -451,7 +542,8 @@ def validate_task_grounding(task, context=None, *, template_cells=None, cell_pol
             actual = ref["text"]
         need(actual is not None and str(actual) == ref.get("text"), "ungrounded_requirement", "A numeric requirement citation differs from the actual template")
         cited_text.append(str(actual))
-        cited_numbers = [number(m.group(1).replace(",", "")) for m in _CITED_NUMBER.finditer(str(actual))]
+        from .numeric_literals import numeric_occurrences
+        cited_numbers = [value for _, _, value in numeric_occurrences(str(actual))]
         if cited_numbers and not annotation and _numeric_template_reference(source):
             need(static_input_allowed(ref.get("sheet"), str(ref.get("cell", "")).upper(), policy),
                  "dependency_blocked", "A required, unresolved, or potentially written cell cannot supply a fixed numeric literal; bind its verified task result instead")
@@ -481,6 +573,15 @@ def validate_task_grounding(task, context=None, *, template_cells=None, cell_pol
                 durations.add(abs(int(token)) if token not in words else words.index(token))
         need(all(type(offset) is int and abs(offset) in durations for offset in offsets),
              "ungrounded_requirement", "Calendar month offset has no matching duration in cited template instructions")
+    if day_offsets:
+        words = "zero one two three four five six seven eight nine ten eleven twelve".split()
+        durations = set()
+        for text in cited_text:
+            for match in re.finditer(r"(?<![\w.])([+-]?\d+|" + "|".join(words) + r")[\s-]+days?\b", text, re.I):
+                token = match.group(1).lower()
+                durations.add(abs(int(token)) if token not in words else words.index(token))
+        need(all(type(offset) is int and abs(offset) in durations for offset in day_offsets),
+             "ungrounded_requirement", "Calendar day offset has no matching duration in cited template instructions")
     for literal in literal_values:
         need(number(literal) in permitted, "ungrounded_requirement", f"Numeric literal {literal!r} has no matching value in cited template instructions or constant references")
 
@@ -489,6 +590,20 @@ def choose(rows, clauses, op):
     selected, excluded, seen = [], defaultdict(list), set()
     for row in rows:
         for label, field, comparison, expected, mode in clauses:
+            if comparison == "tree":
+                if not _predicate_tree_matches(expected, row, op):
+                    excluded[label].append(row["row"])
+                    break
+                continue
+            if comparison in {"is_blank", "is_not_blank"}:
+                val = observed_nullable(row, field)
+                accepted = (val is None or val == "")
+                if comparison == "is_not_blank":
+                    accepted = not accepted
+                if not accepted:
+                    excluded[label].append(row["row"])
+                    break
+                continue
             try:
                 val = (percentages.percentage_operand(require_value(row, field), row.get("units", {}).get(field))
                        if mode == "percentage" else coerce(require_value(row, field), mode, op.get("date_format")))
@@ -525,7 +640,23 @@ def reconstruct_selection(rows, clauses, op):
     for label, field, comparison, expected, mode in clauses:
         remaining = []
         removed = []
+        if comparison == "tree":
+            for record in candidates:
+                if _predicate_tree_matches(expected, record, op, independent=True):
+                    remaining.append(record)
+                else:
+                    removed.append(record["row"])
+            if removed:
+                excluded[label] = removed
+            candidates = remaining
+            continue
         for record in candidates:
+            if comparison in {"is_blank", "is_not_blank"}:
+                value = observed_nullable(record, field)
+                nonblank = value is not None and value != ""
+                accepted = nonblank if comparison == "is_not_blank" else not nonblank
+                (remaining if accepted else removed).append(record if accepted else record["row"])
+                continue
             actual = (percentages.percentage_operand(require_value(record, field), record.get("units", {}).get(field))
                       if mode == "percentage" else coerce(require_value(record, field), mode, op.get("date_format")))
             if comparison == "in":
@@ -626,6 +757,10 @@ def aggregate(rows, op):
     which = op["aggregate"]
     if which == "count":
         return str(len(rows))
+    if which in {"count_nonblank", "count_distinct"}:
+        values = [(observed_nullable(row, op["field"]), row.get("units", {}).get(op["field"])) for row in rows]
+        present = [canonical([value, unit]) for value, unit in values if value is not None and value != ""]
+        return str(len(set(present)) if which == "count_distinct" else len(present))
     need(rows, "missing", "No matching source records")
     vals = [Fraction(number(require_value(r, op["field"]))) for r in rows]
     if which == "sum":
@@ -642,7 +777,7 @@ def aggregate(rows, op):
 
 
 def require_observed_scope(table, excluded, clauses):
-    active = {label for label, *_ in clauses if not label.startswith("filter_")}
+    active = {label for label, *_ in clauses if label in {"company", "branch", "period_start", "period_end"}}
     if active and table["row_count"] == sum(
         len(excluded.get(label, [])) for label in active
     ):
@@ -656,6 +791,18 @@ def independently_total(rows, op):
     which = op["aggregate"]
     if which == "count":
         return str(len(rows))
+    if which in {"count_nonblank", "count_distinct"}:
+        count, tokens = 0, []
+        for record in reversed(rows):
+            value = observed_nullable(record, op["field"])
+            if value is None or value == "":
+                continue
+            count += 1
+            tokens.append(canonical([value, record.get("units", {}).get(op["field"])]))
+        if which == "count_distinct":
+            ordered = sorted(tokens)
+            count = sum(index == 0 or token != ordered[index - 1] for index, token in enumerate(ordered))
+        return str(count)
     need(rows, "missing", "No records available for arithmetic reconstruction")
     vals = [number(require_value(r, op["field"])) for r in rows]
     # Align source coefficients using integer decimal scales, avoiding production Fraction reduction.
@@ -1046,6 +1193,8 @@ def table_output(task, op, rows, evaluator):
         matrix.append(vals)
         types.append(kinds)
         units.append(quantities)
+    from .ordering import sorted_matrices
+    matrix, types, units = sorted_matrices(matrix, types, units, op)
     return grid(task, matrix, types, units, operation=op)
 
 
@@ -1103,6 +1252,8 @@ def query_output(task, op, rows, total, evaluator, *, group_evidence=None, scope
             mat.append([*[cell[0] for cell in key_cells], *totals.values()])
             types.append([cell[1] for cell in key_cells] + ["decimal"] * len(totals))
             units.append([cell[2] for cell in key_cells] + list(quantity_units.values()))
+        from .ordering import sorted_matrices
+        mat, types, units = sorted_matrices(mat, types, units, op)
         return grid(task, mat, types, units, operation=op)
     need(rows, "missing", "No matching source records")
     if which == "aggregate":
@@ -1197,6 +1348,8 @@ def rebuild_query_writes(task, op, selected, *, group_evidence=None, scope=None)
             typed_rows.append(record)
     else:
         raise EvidenceError("unsupported", f"Unexpected verification operation {kind}")
+    from .ordering import sorted_typed_rows
+    typed_rows = sorted_typed_rows(typed_rows, op, independent=True)
     r, c = coordinates(task["target"].upper())
     offsets = query_output_offsets(op)
     writes = []

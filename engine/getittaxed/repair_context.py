@@ -134,7 +134,7 @@ READ_PROPS = {
 }
 
 
-def paged_request(gateway, role, system, prompt, schema, documents, cursor, save, name, *, intelligence=None):
+def paged_request(gateway, role, system, prompt, schema, documents, cursor, save, name, *, intelligence=None, deterministic=None):
     contract = {
         "type": "object",
         "properties": {**schema["properties"], **READ_PROPS},
@@ -146,6 +146,10 @@ def paged_request(gateway, role, system, prompt, schema, documents, cursor, save
         from .intelligence.integration import INVESTIGATION_SCHEMA
         contract["properties"].update(INVESTIGATION_SCHEMA["properties"])
         contract["anyOf"].append(INVESTIGATION_SCHEMA)
+    if deterministic is not None:
+        from .modes.tools import DETERMINISTIC_TOOL_SCHEMA
+        contract["properties"].update(DETERMINISTIC_TOOL_SCHEMA["properties"])
+        contract["anyOf"].append(DETERMINISTIC_TOOL_SCHEMA)
     required = cursor.setdefault("required_next", {doc: 1 for doc in documents.required})
     while True:
         reads = cursor.get("reads")
@@ -164,6 +168,12 @@ def paged_request(gateway, role, system, prompt, schema, documents, cursor, save
         if required:
             body["required_pages_pending"] = required.copy()
         instruction = system + "\n" + READ
+        if deterministic is not None:
+            from .modes.tools import DETERMINISTIC_TOOL_LANGUAGE
+            instruction += DETERMINISTIC_TOOL_LANGUAGE
+            if cursor.get("deterministic_result"):
+                body["requested_deterministic"] = cursor["deterministic_result"]
+                body["working_notes"] = cursor.get("notes", "")
         if intelligence is not None:
             from .intelligence.integration import INVESTIGATION_LANGUAGE
             instruction += INVESTIGATION_LANGUAGE
@@ -186,6 +196,19 @@ def paged_request(gateway, role, system, prompt, schema, documents, cursor, save
                 seen = cursor.setdefault("upstream_inputs", {})
                 if ident not in seen:
                     seen[ident] = value_digest(documents.upstream[ident])
+        if "deterministic" in response and deterministic is not None:
+            from .modes.tools import DETERMINISTIC_TOOL_SCHEMA
+            _validate_shape(response, DETERMINISTIC_TOOL_SCHEMA)
+            notes = response.get("notes", "")
+            if wire_size(notes) > documents.limit // 2:
+                raise PlanError("Deterministic tool notes exceed the context budget.")
+            query_key = fingerprint(response["deterministic"])
+            if cursor.get("deterministic_query") == query_key and notes == cursor.get("notes", ""):
+                raise PlanError("Repeated deterministic tool request without a decision.")
+            cursor.update(deterministic_query=query_key, deterministic_result=deterministic(response["deterministic"]), notes=notes)
+            cursor.pop("reads", None)
+            save()
+            continue
         if "intelligence" in response and intelligence is not None:
             from .intelligence.integration import INVESTIGATION_SCHEMA
             _validate_shape(response, INVESTIGATION_SCHEMA)

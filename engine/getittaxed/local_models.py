@@ -26,6 +26,7 @@ import time
 import uuid
 import zipfile
 from datetime import datetime, timezone
+from contextlib import nullcontext
 from email.utils import parsedate_to_datetime
 from pathlib import Path, PurePosixPath
 from urllib.parse import urljoin, urlparse
@@ -352,7 +353,7 @@ class LocalModelManager:
     Reopening marks an interrupted job as interrupted; it never invents success.
     A process is stopped only when its Popen handle belongs to this manager.
     """
-    def __init__(self, data_dir, settings_getter, emit=None, settings_saver=None, *, release_metadata_token=None):
+    def __init__(self, data_dir, settings_getter, emit=None, settings_saver=None, *, release_metadata_token=None, ownership_factory=None):
         # Optional ephemeral credential for CI's shared-IP public API quota.
         # Never read from app settings/environment or attach it to any archive,
         # model, loopback request, redirect, registry or progress receipt.
@@ -363,7 +364,10 @@ class LocalModelManager:
         self.directory = Path(data_dir).resolve() / "local-models"
         self.directory.mkdir(parents=True, exist_ok=True)
         self.path = self.directory / "registry.json"
+        self.job_lock_path = self.directory / "operation.lock"
+        self.cancel_path = self.directory / "cancel.json"
         self.settings_getter, self.settings_saver = settings_getter, settings_saver
+        self.ownership_factory, self._ownership, self._job_lock = ownership_factory, None, None
         self.emit = emit or (lambda value: None)
         self.lock = threading.RLock()
         self.cancelled = threading.Event()
@@ -383,9 +387,7 @@ class LocalModelManager:
             self.state.update(previous)
         self._validate_endpoint(self.state["endpoint"])
         _startup_timeout(self.state["startup_timeout_seconds"])
-        if (self.state.get("job") or {}).get("state") == "running":
-            self.state["job"].update(state="interrupted", error="The application stopped before this operation completed.", finished_at=_now())
-            self._save()
+        self._recover_interrupted_job()
 
     @property
     def is_busy(self):
@@ -394,6 +396,42 @@ class LocalModelManager:
 
     def _save(self):
         atomic_json(self.path, self.state)
+
+    def _operation_lock(self):
+        from .intelligence.alia.lifecycle import FileLock, OwnershipBusy
+        try:
+            return FileLock(self.job_lock_path).acquire()
+        except OwnershipBusy:
+            raise LocalModelError("Another application process owns the local-model operation.") from None
+
+    def _recover_interrupted_job(self):
+        # A persisted 'running' flag is not proof of a live worker. Conversely,
+        # reopening the desktop must not interrupt an independent live owner.
+        if self.is_busy or self._job_lock is not None or (self.state.get("job") or {}).get("state") != "running":
+            return
+        try:
+            owner = self._operation_lock()
+        except LocalModelError:
+            return
+        with owner:
+            if self.path.exists():
+                previous = json.loads(self.path.read_text(encoding="utf-8"))
+                if previous.get("version") != 1:
+                    raise LocalModelError("This local-model registry belongs to an unsupported version.")
+                self.state.update(previous)
+            if (self.state.get("job") or {}).get("state") == "running":
+                self.state["job"].update(state="interrupted", error="The application stopped before this operation completed. Retry the selected operation.", finished_at=_now())
+                self._save()
+
+    def _reload(self):
+        if not self.is_busy and self.path.exists():
+            previous = json.loads(self.path.read_text(encoding="utf-8"))
+            if previous.get("version") != 1:
+                raise LocalModelError("This local-model registry belongs to an unsupported version.")
+            self._validate_endpoint(previous["endpoint"])
+            _startup_timeout(previous.get("startup_timeout_seconds", DEFAULT_STARTUP_TIMEOUT_SECONDS))
+            self.state.update(previous)
+            self._recover_interrupted_job()
 
     @staticmethod
     def _validate_endpoint(endpoint):
@@ -439,6 +477,13 @@ class LocalModelManager:
     def _check_cancel(self):
         if self.cancelled.is_set() or self.closed or (self._audit_cancel is not None and self._audit_cancel.is_set()):
             raise ProvisioningCancelled("Local-model operation cancelled.")
+        if self._job_lock is not None and self.cancel_path.exists():
+            try:
+                request = json.loads(self.cancel_path.read_text(encoding="utf-8")) if self.cancel_path.stat().st_size <= 4096 else {}
+            except (OSError, ValueError):
+                request = {}
+            if request.get("job_id") == (self.state.get("job") or {}).get("id"):
+                raise ProvisioningCancelled("Local-model operation cancelled.")
         if self._startup_deadline is not None and time.monotonic() >= self._startup_deadline:
             raise LocalModelError("Local inference startup exceeded its time budget.")
 
@@ -516,6 +561,7 @@ class LocalModelManager:
 
     def status(self, *, probe=True):
         with self.lock:
+            self._reload()
             result = copy.deepcopy(self.state)
             result["managed_running"] = bool(self.process and self.process.poll() is None)
         host = architecture_info()
@@ -1071,6 +1117,12 @@ class LocalModelManager:
                 self._save()
         finally:
             self._startup_deadline = None
+            if self._job_lock is not None:
+                self._job_lock.close()
+                self._job_lock = None
+            if self._ownership is not None:
+                self._ownership.close()
+                self._ownership = None
 
     def dispatch(self, method, params):
         if not method.startswith("models.local."):
@@ -1080,24 +1132,26 @@ class LocalModelManager:
             return self.status()
         if action == "recommendations":
             return self.recommendations()
-        if action == "configure":
-            with self.lock:
+        if action in {"configure", "use", "stop"}:
+            lease = self.ownership_factory() if self.ownership_factory is not None else nullcontext()
+            with lease, self.lock, self._operation_lock():
                 if self.closed or self.is_busy:
-                    raise LocalModelError("Finish local model provisioning before changing runtime options.")
-                return self._configure_runtime(params)
+                    raise LocalModelError("Finish local model provisioning before changing runtime options or roles.")
+                self._reload()
+                if action == "configure":
+                    return self._configure_runtime(params)
+                if action == "use":
+                    return self._use(params)
+                self.cancelled.set()
+                return self.stop()
         if action == "cancel":
             with self.lock:
-                pending = bool(self.thread and self.thread.is_alive())
+                self._reload()
+                pending = (self.state.get("job") or {}).get("state") == "running"
                 if pending:
+                    atomic_json(self.cancel_path, {"job_id": self.state["job"]["id"]})
                     self.cancelled.set()
             return {"cancel_requested": pending}
-        if action == "stop":
-            self.cancelled.set()
-            return self.stop()
-        if action == "use":
-            if self.is_busy:
-                raise LocalModelError("Finish local model provisioning before assigning audit roles.")
-            return self._use(params)
         if action not in {"runtime.import", "runtime.download", "runtime.install", "start", "import", "pull", "delete"}:
             raise LocalModelError("Unknown local-model operation.")
         with self.lock:
@@ -1105,12 +1159,25 @@ class LocalModelManager:
                 raise LocalModelError("Local model manager is closed.")
             if self.is_busy:
                 raise LocalModelError("Wait for the current local-model operation or cancel it first.")
-            self.cancelled.clear()
-            job_id = uuid.uuid4().hex
-            self.state["job"] = {"id": job_id, "action": action, "state": "running", "started_at": _now(), "progress": {"message": "Starting"}}
-            self._save()
-            self.thread = threading.Thread(target=self._run_job, args=(action, copy.deepcopy(params)), daemon=True, name="local-model-provisioning")
-            self.thread.start()
+            self._ownership = self.ownership_factory() if self.ownership_factory is not None else None
+            try:
+                self._job_lock = self._operation_lock()
+                self._reload()
+                self.cancelled.clear()
+                self.cancel_path.unlink(missing_ok=True)
+                job_id = uuid.uuid4().hex
+                self.state["job"] = {"id": job_id, "action": action, "state": "running", "started_at": _now(), "progress": {"message": "Starting"}}
+                self._save()
+                self.thread = threading.Thread(target=self._run_job, args=(action, copy.deepcopy(params)), daemon=True, name="local-model-provisioning")
+                self.thread.start()
+            except BaseException:
+                if self._job_lock is not None:
+                    self._job_lock.close()
+                    self._job_lock = None
+                if self._ownership is not None:
+                    self._ownership.close()
+                    self._ownership = None
+                raise
         return {"job_id": job_id, "state": "running"}
 
     def close(self):

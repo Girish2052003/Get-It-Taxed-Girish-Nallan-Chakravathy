@@ -69,4 +69,6 @@ CAPABILITIES = {
     "repair_ranking": "continual",
     "provider_ranking": "optimization",
     "task_ordering": "optimization",
+    "workflow_prediction": "personalization",
+    "strategy_selection": "optimization",
 }

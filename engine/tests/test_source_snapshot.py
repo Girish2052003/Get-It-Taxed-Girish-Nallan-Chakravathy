@@ -2,6 +2,7 @@
 from collections import OrderedDict
 import hashlib
 import os
+import stat
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -100,6 +101,40 @@ class SourceSnapshotTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "changed during snapshot"):
                 sources._snapshot(self.path, self.cache)
         self.assertEqual([], list(self.cache.iterdir()))
+
+    def test_windows_reparse_directory_is_not_traversed_and_file_is_not_read(self):
+        selected = self.root / "selected"
+        selected.mkdir()
+        redirected = selected / "junction"
+        redirected.mkdir()
+        (redirected / "outside.csv").write_bytes(self.path.read_bytes())
+        placeholder = selected / "placeholder.csv"
+        placeholder.write_bytes(self.path.read_bytes())
+        original_stat, original_open = Path.stat, Path.open
+        reads = []
+
+        def reparse_status(path, *args, **kwargs):
+            value = original_stat(path, *args, **kwargs)
+            if path in {redirected, placeholder} and kwargs.get("follow_symlinks") is False:
+                return SimpleNamespace(st_mode=value.st_mode, st_file_attributes=0x400)
+            return value
+
+        def tracked_open(path, *args, **kwargs):
+            reads.append(path)
+            return original_open(path, *args, **kwargs)
+
+        with patch.object(Path, "stat", new=reparse_status), patch.object(Path, "open", new=tracked_open):
+            inventory = sources.index_sources(selected, self.cache)
+        self.assertEqual([], inventory["tables"])
+        self.assertEqual(["placeholder.csv"], [entry["path"] for entry in inventory["files"]])
+        self.assertTrue(any(error["path"] == "junction" and error["category"] == "unsupported"
+                            for error in inventory["errors"]))
+        self.assertFalse(any(path == placeholder or redirected in path.parents for path in reads))
+
+    def test_reparse_attribute_is_distinct_from_regular_file_or_symbolic_link(self):
+        self.assertTrue(sources._redirected_source(SimpleNamespace(st_mode=stat.S_IFDIR, st_file_attributes=0x400)))
+        self.assertTrue(sources._redirected_source(SimpleNamespace(st_mode=stat.S_IFLNK)))
+        self.assertFalse(sources._redirected_source(SimpleNamespace(st_mode=stat.S_IFREG, st_file_attributes=0x20)))
 
 
 if __name__ == "__main__":

@@ -39,6 +39,8 @@ _QUERY = {
     "relation",
     "population_exclusions",
     "filters",
+    "where",
+    "order_by",
     "scope_fields",
     "date_format",
     "include_headers",
@@ -70,7 +72,13 @@ _KEYS = {
 
 
 def _config(context):
-    return context.get("settings", {})
+    settings = context.get("settings", {})
+    from .modes import mode_of
+    if mode_of(settings) == "deterministic":
+        # Saved provider preferences remain available outside this audit, but
+        # never select an agent repair path inside a deterministic run.
+        return {**settings, "roles": {}}
+    return settings
 
 
 def _require(condition, reason):
@@ -232,6 +240,8 @@ def _check_effective(original, operation, context, template):
 def _receipt(original, effective, context, template, mode):
     attempt = context["attempt_number"]
     roles = _config(context).get("roles", {})
+    if mode == "deterministic_recompiled":
+        roles = {}
     upstream = {**context.get("available_upstream", {}), **context.get("upstream", {})}
     return {
         "attempt": attempt,
@@ -344,6 +354,21 @@ def execute_task(task, context):
     if attempt not in _PHASE:
         return _fail("Attempt is outside the configured repair range.")
     roles = _config(context).get("roles", {})
+    from .modes import mode_of
+    if context.get("settings", {}).get("execution_mode_contract") == 1 and mode_of(context["settings"]) in {"deterministic", "hybrid"}:
+        try:
+            from .deterministic.recovery import recover_operation
+            template = inspect_template(context["template_path"])
+            operation = recover_operation(task, context, template)
+            if operation is not None:
+                effective = _check_effective(task, operation, context, template)
+                result = execution.execute_task(effective, context)
+                result.update(effective_task=effective,
+                              repair_receipt=_receipt(task, effective, context, template, "deterministic_recompiled"))
+                if result.get("status") == "computed" or not roles.get("repair"):
+                    return result
+        except (ValueError, KeyError, TypeError, OSError, RuntimeError) as exc:
+            return _fail(f"Deterministic recovery: {exc}", category="repair_failed")
     if not roles.get("repair"):
         result = execution.execute_task(task, context)
         result["effective_task"] = task
@@ -393,6 +418,7 @@ def execute_task(task, context):
         )
         from .intelligence.integration import agent_contract_enabled, investigate
         intelligence_query = None
+        deterministic_query = None
         if agent_contract_enabled(context["run_dir"]):
             def intelligence_query(request):
                 from .intelligence import IntelligenceService
@@ -402,6 +428,16 @@ def execute_task(task, context):
                         context["scope"], request, phase="repair_investigation", task_id=task["id"])
                 finally:
                     learner.close()
+        if context.get("settings", {}).get("execution_mode_contract") == 1 and context.get("publication_policy"):
+            from .publication import checked_json
+            from .modes.tools import compiler_tool
+            committed = checked_json(context["publication_policy"])["plan"]
+            manifest = committed.get("requirement_manifest")
+            if manifest:
+                allowed_ids = [item["id"] for item in manifest["requirements"]
+                               if (item["sheet"], item["target"]) == (task["sheet"], task["target"])]
+                deterministic_query = compiler_tool(template, context["inventory"], context["scope"], manifest,
+                    allowed_ids=allowed_ids, guidance=context.get("historical_learning"))
         proposal = state.get("proposal")
         if proposal is None:
             proposal = paged_request(
@@ -413,7 +449,7 @@ def execute_task(task, context):
                 documents,
                 state.setdefault("repair", {}),
                 save,
-                "repair_operation", intelligence=intelligence_query,
+                "repair_operation", intelligence=intelligence_query, deterministic=deterministic_query,
             )
         _require(
             isinstance(proposal, dict) and set(proposal) == {"operation"}, "Repair must contain only an operation."
@@ -449,7 +485,7 @@ def execute_task(task, context):
                 documents,
                 state.setdefault("verifier", {}),
                 save,
-                "review_repair", intelligence=intelligence_query,
+                "review_repair", intelligence=intelligence_query, deterministic=deterministic_query,
             )
             _require(
                 review.get("accepted") is True and review.get("issues") == [],
@@ -508,7 +544,20 @@ def verify_task(task, result, context):
         _require(attempt in _PHASE, "Attempt outside the repair range.")
         effective = result["effective_task"]
         receipt = result["repair_receipt"]
-        if _config(context).get("roles", {}).get("repair"):
+        if receipt.get("mode") == "deterministic_recompiled":
+            from .modes import mode_of
+            _require(context.get("settings", {}).get("execution_mode_contract") == 1
+                     and mode_of(context["settings"]) in {"deterministic", "hybrid"},
+                     "This retained run does not authorize deterministic recompilation.")
+            from .deterministic.recovery import recover_operation
+            template = inspect_template(context["template_path"])
+            operation = recover_operation(task, context, template)
+            _require(operation is not None, "No matching reproducible requirement compilation.")
+            rebuilt = _check_effective(task, operation, context, template)
+            _require(effective == rebuilt and receipt == _receipt(task, rebuilt, context, template, "deterministic_recompiled"),
+                     "Deterministic recovery differs from the original requirement or captured inputs.")
+            check = "current_requirement_recompiled_and_verified"
+        elif _config(context).get("roles", {}).get("repair"):
             template = inspect_template(context["template_path"])
             rebuilt = _check_effective(task, effective["operation"], context, template)
             _require(effective == rebuilt, "Immutable task fields changed during repair.")

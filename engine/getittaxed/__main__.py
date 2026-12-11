@@ -27,6 +27,7 @@ def main(argv=None):
     parser.add_argument("--source")
     parser.add_argument("--output")
     parser.add_argument("--plan")
+    parser.add_argument("--mode", choices=["deterministic", "hybrid", "agentic"], default="agentic")
     args = parser.parse_args(argv)
     if args.command == "host":
         from .service import serve
@@ -62,7 +63,8 @@ def main(argv=None):
         else:
             if not all((args.template, args.source, args.output)):
                 parser.error("run requires --template, --source and --output")
-            result = app.start({"template_path": args.template, "source_path": args.source, "output_dir": args.output, "plan_path": args.plan})
+            result = app.start({"template_path": args.template, "source_path": args.source, "output_dir": args.output,
+                                "plan_path": args.plan, "execution_mode": args.mode})
         while result["run_id"] in app.active:
             time.sleep(0.1)
         record = app.record(result["run_id"])

@@ -18,6 +18,15 @@ SCOPE_HEADINGS = {
 GENERIC_SOURCE = {"source", "sources", "current source", "current sources", "records", "current records", "all records", "all source records", "all source files", "source records"}
 
 
+def scoped_guidance(guidance, scope):
+    if not isinstance(guidance, dict):
+        return guidance
+    from ..intelligence.store import normalized
+    branch = scope.get("branch") or ((scope.get("branches") or [None])[0] if len(scope.get("branches") or []) == 1 else None)
+    return {**guidance, "hints": [hint for hint in guidance.get("hints", []) if not hint.get("branch")
+                                 or branch and normalized(hint["branch"]) == normalized(branch)]}
+
+
 def approved_labels(guidance):
     out = []
     if not isinstance(guidance, dict) or not guidance.get("enabled"):
@@ -34,7 +43,7 @@ def approved_labels(guidance):
 class SourceBinder:
     def __init__(self, inventory, scope, *, guidance=None, advice=None, cancel=None):
         self.inventory, self.scope = inventory, scope
-        self.labels = approved_labels(guidance)
+        self.labels = approved_labels(scoped_guidance(guidance, scope))
         self.advice = advice or {}
         self.cancel = cancel
         self.receipts = []

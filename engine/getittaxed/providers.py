@@ -275,6 +275,8 @@ class ProviderGateway:
         self.on_request = on_request
 
     def role_profile(self, role: str):
+        from .modes import require_agents
+        require_agents(self.settings)
         identity = self.settings.get("roles", {}).get(role)
         for profile in self.settings.get("profiles", []):
             if profile["id"] == identity:
@@ -285,6 +287,8 @@ class ProviderGateway:
         raise ProviderUnavailable(f"Configure a model for the {role} role in Settings.")
 
     def _http(self, method, url, profile, body=None, *, ai=True):
+        from .modes import require_agents
+        require_agents(self.settings)
         check_endpoint(url, self.settings, ai=ai)
         headers = {"Content-Type": "application/json", "Accept": "application/json"}
         secret = profile.get("api_key", "")
@@ -349,6 +353,8 @@ class ProviderGateway:
                 body["think"] = {"true": True, "false": False}.get(effort, effort)
 
     def prepare_json_request(self, role, system, user, schema, *, name="audit_contract", profile=None):
+        from .modes import require_agents
+        require_agents(self.settings)
         """One request representation for generation and endpoint token counting.
 
         This method does no I/O and spends no budget. The returned profile may

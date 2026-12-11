@@ -665,6 +665,37 @@ class RuntimeFixture {
         self.addCleanup(reopened.close)
         self.assertEqual(reopened.status()["job"]["state"], "interrupted")
 
+    def test_second_manager_observes_and_cancels_the_live_operation(self):
+        started = threading.Event()
+        def working(_params):
+            started.set()
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                self.manager._check_cancel()
+                time.sleep(.01)
+            self.fail("Cross-process cancellation did not reach the owner")
+        with patch.object(self.manager, "_pull", side_effect=working):
+            reply = self.manager.dispatch("models.local.pull", {"model": "synthetic"})
+            self.assertTrue(started.wait(2))
+            attached = LocalModelManager(self.root / "app", self.store.get)
+            self.addCleanup(attached.close)
+            self.assertEqual("running", attached.status(probe=False)["job"]["state"])
+            with self.assertRaisesRegex(LocalModelError, "Another application process"):
+                attached.dispatch("models.local.pull", {"model": "synthetic"})
+            self.assertTrue(attached.dispatch("models.local.cancel", {})["cancel_requested"])
+            self.manager.thread.join(3)
+            self.assertFalse(self.manager.thread.is_alive())
+            final = attached.status(probe=False)["job"]
+            self.assertEqual((reply["job_id"], "cancelled"), (final["id"], final["state"]))
+
+    def test_coordinated_manager_recovers_a_crashed_job_without_claiming_success(self):
+        from contextlib import nullcontext
+        self.manager.state["job"] = {"id": "crashed-owner", "state": "running"}
+        self.manager._save()
+        attached = LocalModelManager(self.root / "app", self.store.get, ownership_factory=nullcontext)
+        self.addCleanup(attached.close)
+        self.assertEqual("interrupted", attached.status(probe=False)["job"]["state"])
+
     def test_download_checks_redirect_and_digest_with_real_http_stream(self):
         archive = self.archive()
         raw = archive.read_bytes()

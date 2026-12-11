@@ -3,6 +3,7 @@
 import hashlib
 import itertools
 import json
+import re
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from dataclasses import dataclass
@@ -263,6 +264,27 @@ def _check_detail_rules(root, context, requirement_refs):
     for leaf in leaves(root):
         if "header" in leaf.spec:
             check_header_grounding(leaf.spec["header"], context, requirement_refs)
+        if "date_basis" in leaf.spec:
+            basis = leaf.spec["date_basis"]
+            ref = basis["requirement"]
+            loc = ref.get("instruction_id") or ref["cell"].upper()
+            cell = ev._template_cells(context).get((ref["sheet"], loc), {})
+            policy = ev.load_cell_input_policy(context)
+            demand(ref in requirement_refs and (ref["text"] in cell.get("instruction_texts", []) or
+                   str(cell.get("value")) == ref["text"] and not cell.get("formula")
+                   and ev.static_input_allowed(ref["sheet"], loc, policy)), "ungrounded_requirement",
+                   "Snapshot date basis differs from the original cited requirement")
+            source = basis.get("source")
+            named_source = r"\s+for\s+" + re.escape(source) if source else ""
+            mode = r"snapshot\s+start" if basis["mode"] == "snapshot_start" else r"snapshot(?:\s+end)?(?!\s+start\b)"
+            directive = r"(?:^|[;\n])\s*(?:date basis" + named_source + r"\s*:?\s*" + mode + r"\b)"
+            natural = r"(?:^|[;\n])\s*as (?:of|at) (?:the )?(?:sample|period|audit) " + ("start" if basis["mode"] == "snapshot_start" else "end") + r"\b"
+            demand(bool(re.search(directive, ref["text"], re.I) or not source and re.search(natural, ref["text"], re.I)),
+                   "ungrounded_requirement", "The original instruction does not establish this exact snapshot boundary")
+            if source:
+                demand(any(normalized(value) == normalized(source) for kind in ("sheet", "native_name", "header", "preamble")
+                           for value in source_labels(leaf.table, kind)), "ungrounded_requirement",
+                       "The snapshot date basis names a different current source population")
     rules = [n.spec["detail_key"] for n in leaves(root) if "detail_key" in n.spec]
     if not rules:
         return
@@ -434,7 +456,21 @@ def _source(node, op, context, verify, trace, files, checked):
         "date_format": node.spec.get("date_format", op.get("date_format")),
     }
     dims, metadata = metadata_scope(table, node.spec.get("scope_evidence", {}))
-    active, rejected = remaining_scope(context.get("scope", {}), dims)
+    source_scope = dict(context.get("scope", {}))
+    basis = node.spec.get("date_basis")
+    snapshot = None
+    if basis:
+        anchor = "period_start" if basis["mode"] == "snapshot_start" else "period_end"
+        boundary = source_scope.get(anchor)
+        demand(boundary, "missing", "The requested snapshot boundary is absent from the current reporting period")
+        # Snapshot scope is applied before the observed-population decision. A
+        # missing closing snapshot can therefore never become an empty sum=0.
+        source_scope["period_start"] = source_scope["period_end"] = boundary
+        snapshot = {"mode": basis["mode"], "anchor": anchor, "boundary": boundary, "requirement": basis["requirement"]}
+        if "date" in dims:
+            demand(dims["date"]["start"] == dims["date"]["end"], "ambiguous",
+                   "A source interval cannot establish one exact snapshot date")
+    active, rejected = remaining_scope(source_scope, dims)
     scoped = ev.predicates(source_operation, active, independent=verify)
     section_context = None
     structural = []
@@ -480,12 +516,13 @@ def _source(node, op, context, verify, trace, files, checked):
             "detail_key_exclusions": structural,
             **({"header_decisions": heading} if heading else {}),
             **({"context_evidence": section_context.receipt()} if section_context else {}),
+            **({"snapshot_basis": snapshot} if snapshot else {}),
         }
     )
-    observed = not rejected and (bool(kept) or not scoped)
+    observed = not rejected and (bool(kept) or not scoped and not basis)
     interval = dims.get("date")
     periods = None
-    if interval and interval["mode"] == "interval":
+    if interval and interval["mode"] == "interval" and not basis:
         periods = [(interval["start"], interval["end"])] if observed else []
     return Population(kept, observed, periods)
 
@@ -611,7 +648,7 @@ def select_relation(op, context, *, verify=False, requirement_refs=()):
                 rows, receipt = reduce(child.rows, node.spec, context.get("scope", {}), limit)
             else:
                 project = relation_stages.reconstruct_projection if verify else relation_stages.project_rows
-                rows, receipt = project(child.rows, node.spec, op.get("constants", {}), limit)
+                rows, receipt = project(child.rows, node.spec, op.get("constants", {}), limit, scope=context.get("scope", {}))
             trace.setdefault("stages", []).append(receipt)
             return Population(rows, child.observed, child.periods)
         combined = []

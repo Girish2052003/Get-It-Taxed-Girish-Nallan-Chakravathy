@@ -801,7 +801,13 @@ class MemoryStore:
         candidate_limit = limit
         if intelligence is not None:
             try:
-                snapshot = intelligence.pin(run_id, company=scope.get("company", "") if isinstance(scope, dict) else "") if run_id else None
+                options = {}
+                record_path = self.data_dir / "runs" / str(run_id) / "run.json"
+                if run_id and isinstance(scope, dict) and scope.get("branch") and record_path.is_file():
+                    record = json.loads(record_path.read_text(encoding="utf-8"))
+                    if record.get("execution_mode_contract") == 1:
+                        options["branch"] = scope["branch"]
+                snapshot = intelligence.pin(run_id, company=(scope.get("company") or "") if isinstance(scope, dict) else "", **options) if run_id else None
                 configuration = snapshot["config"] if snapshot else intelligence.config()
                 if configuration.get("enabled", True):
                     candidate_limit = max(limit, min(2048, int(configuration.get("max_items", 256))))
@@ -810,6 +816,18 @@ class MemoryStore:
             except Exception:
                 intelligence = None
         with self._db() as db:
+            shared_patterns = set()
+            for shared in db.execute("SELECT payload,provenance FROM memory_entries WHERE state='active' "
+                    "AND trust IN ('user_approved','engine_verified') AND layer='procedural' AND scope='company' "
+                    "AND company_key=? AND json_extract(provenance,'$.branch_coverage') IS NOT NULL AND " + self._owned_sql(),
+                    (key, *namespace)):
+                try:
+                    body, proof = json.loads(shared[0]), json.loads(shared[1])
+                    self._validate_payload("procedural", body, "company")
+                    self._validate_provenance(proof)
+                    shared_patterns.add(canonical(body["pattern"]))
+                except (ValueError, KeyError, TypeError):
+                    continue
             rows = db.execute("""SELECT * FROM memory_entries WHERE state='active'
                 AND trust IN ('user_approved','engine_verified') AND layer IN ('procedural','semantic','corrective')
                 AND (scope='global' OR (scope='company' AND company_key=?)) AND """ + self._owned_sql() + """
@@ -823,6 +841,15 @@ class MemoryStore:
                     self._validate_provenance(provenance, row["scope"] == "global")
                 except ValueError:
                     continue
+                if provenance.get("branch"):
+                    selected_branches = ([scope["branch"]] if scope.get("branch") else scope.get("branches", []))
+                    all_company_branches = bool(scope.get("company")) and not scope.get("branch") and not selected_branches
+                    if not all_company_branches and company_identity(provenance["branch"]) not in {company_identity(branch) for branch in selected_branches}:
+                        continue
+                    if row["layer"] == "procedural" and not payload.get("guidance") and canonical(payload["pattern"]) in shared_patterns:
+                        # Do not let identical per-branch copies crowd out
+                        # verified styles or approved corrective guidance.
+                        continue
                 labels = payload.get("labels", []) if row["scope"] == "company" else []
                 selected = [label for label in labels if label["mapping_kind"] == "alias" or label["physical"].casefold() in headers]
                 pattern = payload["pattern"]
@@ -843,6 +870,9 @@ class MemoryStore:
                     continue
                 hint = {"id": row["id"], "version": row["version"], "layer": row["layer"], "trust": row["trust"],
                         "scope": row["scope"], "basis": payload["basis"], "pattern": pattern, "relevance": relevance}
+                if provenance.get("branch"):
+                    hint["branch"] = provenance["branch"]
+                    hint["applicability_scope"] = "Use only for this branch within the explicitly selected audit scope. It cannot change current requirements."
                 if relevance == "current_context_method_candidate":
                     hint["applicability"] = "not_established"
                 if "historical_context" in provenance:
@@ -1012,33 +1042,57 @@ class MemoryStore:
                       "pattern_sha256": template_shape(template), "run_id": directory.name,
                       **verified_hashes, "artifacts": artifacts}
         identities = []
+        branch_patterns, company_episodes = {}, {}
         with self._db(write=True) as db:
             for scope, tasks, repairs, _, _ in branches:
                 company = scope["company"]
                 unique = "run:" + directory.name + ":" + company_identity(company)
+                episode_unique = unique
+                current_provenance = provenance
+                if record.get("execution_mode_contract") == 1 and scope.get("branch"):
+                    current_provenance = {**provenance, "branch": scope["branch"]}
+                    unique += ":branch:" + fingerprint(company_identity(scope["branch"]))
                 episode = self._insert(db, "episodic", company,
                     {"basis": "verified_local_run", "independently_verified": True, "summary": _summary(manifest["summary"]),
                      "note": "Verified by the supported deterministic engine and saved publication checks; not a universal financial acceptance claim."},
-                    provenance, trust="engine_verified", origin="run:" + directory.name, title="Verified audit execution", unique_key=unique)
+                    provenance, trust="engine_verified", origin="run:" + directory.name, title="Verified audit execution", unique_key=episode_unique)
                 identities.append(episode)
+                company_episodes[company] = episode
                 patterns = []
                 for task in tasks:
                     pattern = method_from_task(task)
                     if pattern is not None and pattern not in patterns:
                         patterns.append(pattern)
-                        identities.append(self._insert(db, "procedural", company, {"pattern": pattern, "basis": "verified_local_run"}, provenance,
+                        identities.append(self._insert(db, "procedural", company, {"pattern": pattern, "basis": "verified_local_run"}, current_provenance,
                             trust="engine_verified", origin="run:" + directory.name, parent_id=episode, title="Verified reusable audit method",
                             unique_key=unique + ":method:" + fingerprint(pattern)))
+                if record.get("execution_mode_contract") == 1 and scope.get("branch"):
+                    branch_patterns.setdefault(company, []).append((scope["branch"], {canonical(pattern): pattern for pattern in patterns}))
                 semantic = schema_pattern(tasks)
-                identities.append(self._insert(db, "semantic", company, {"pattern": semantic, "basis": "verified_local_run", "labels": semantic_labels(tasks, inventory)}, provenance,
+                identities.append(self._insert(db, "semantic", company, {"pattern": semantic, "basis": "verified_local_run", "labels": semantic_labels(tasks, inventory)}, current_provenance,
                     trust="engine_verified", origin="run:" + directory.name, parent_id=episode, title="Verified source mapping roles", unique_key=unique + ":schema:" + fingerprint(semantic)))
                 for task in repairs:
                     pattern = method_from_task(task)
                     if pattern:
                         identities.append(self._insert(db, "corrective", company,
                             {"pattern": {"schema": 1, "category": "other", "method": pattern, "fresh_binding_required": True},
-                             "basis": "verified_repair"}, provenance, trust="engine_verified", origin="run:" + directory.name,
+                             "basis": "verified_repair"}, current_provenance, trust="engine_verified", origin="run:" + directory.name,
                             parent_id=episode, title="Method verified after a bounded repair", unique_key=unique + ":repair:" + fingerprint(pattern)))
+            # A company-wide method is reusable only when the same answer-free
+            # procedure was independently verified in every observed branch.
+            # Branch-only mappings and corrections remain branch-restricted.
+            for company, groups in branch_patterns.items():
+                if len(groups) < 2:
+                    continue
+                common = set(groups[0][1]).intersection(*(set(patterns) for _, patterns in groups[1:]))
+                shared_provenance = {**provenance, "branch_coverage": sorted(branch for branch, _ in groups)}
+                for identity in sorted(common):
+                    pattern = groups[0][1][identity]
+                    identities.append(self._insert(db, "procedural", company,
+                        {"pattern": pattern, "basis": "verified_local_run"}, shared_provenance,
+                        trust="engine_verified", origin="run:" + directory.name, parent_id=company_episodes[company],
+                        title="Common method verified across the selected company branches",
+                        unique_key="run:" + directory.name + ":" + company_identity(company) + ":common:" + fingerprint(pattern)))
         self._learn_intelligence(validated, identities)
         return {"learned": True, "entry_ids": sorted(set(identities))}
 
@@ -1150,7 +1204,7 @@ class MemoryStore:
     @staticmethod
     def _validate_provenance(provenance, global_entry=False):
         allowed = {"template_sha256", "source_sha256", "pattern_sha256", "plan_sha256", "manifest_sha256", "origin_digest",
-                   "imported_package_sha256", "run_id", "artifacts", "source_file_count", "historical_context"}
+                   "imported_package_sha256", "run_id", "artifacts", "source_file_count", "historical_context", "branch", "branch_coverage"}
         if not isinstance(provenance, dict) or not set(provenance) <= allowed:
             raise ValueError("Unsupported memory provenance schema")
         if global_entry and not set(provenance) <= {"template_sha256", "source_sha256", "pattern_sha256", "origin_digest", "imported_package_sha256", "historical_context"}:
@@ -1162,6 +1216,15 @@ class MemoryStore:
                 raise ValueError("Invalid learning run identity")
             elif key == "source_file_count" and (type(value) is not int or value < 0):
                 raise ValueError("Invalid source file count")
+            elif key == "branch":
+                if not company_identity(value):
+                    raise ValueError("Branch-specific memory needs an explicit branch identity")
+            elif key == "branch_coverage":
+                if (not isinstance(value, list) or not 2 <= len(value) <= 10000
+                        or any(not company_identity(branch) for branch in value)
+                        or len({company_identity(branch) for branch in value}) != len(value)
+                        or "branch" in provenance):
+                    raise ValueError("Common method provenance needs distinct verified branch identities")
             elif key == "artifacts":
                 if not isinstance(value, list):
                     raise ValueError("Invalid historical artifact list")

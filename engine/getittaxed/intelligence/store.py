@@ -228,12 +228,18 @@ class LearningStore:
             db.execute("UPDATE meta SET value=? WHERE key='config'", (canonical(configured),))
         return configured
 
-    def scope(self, company="", config=None):
+    def scope(self, company="", config=None, *, branch=""):
         config = config or self.config()
         with self.db() as db:
             installation = db.execute("SELECT value FROM meta WHERE key='installation'").fetchone()[0]
         identity = {"installation": installation, "organization_id": normalized(config["organization_id"]),
                     "user_id": normalized(config["user_id"]), "company": normalized(company)}
+        # Empty branches preserve every retained v0.5.0 scope identity. A run
+        # may carry a transient branch in its pinned config; it is never a saved
+        # global preference and cannot merge branch-specific learned evidence.
+        branch = normalized(branch or config.get("_scope_branch", ""))
+        if branch:
+            identity["branch"] = branch
         value = {**identity, "key": digest(identity)}
         with self.db() as db:
             db.execute("INSERT OR IGNORE INTO scopes VALUES(?,?)", (value["key"], canonical(value)))
@@ -293,7 +299,7 @@ class LearningStore:
                      identity=None, metadata=None, valid=True, _db=None):
         if source not in {"verified_outcome", "approved_preference", "implicit_preference", "observed_operation", "imported_pending"}:
             raise ValueError("Unsupported learning feedback authority.")
-        if source == "implicit_preference" and capability != "personalization":
+        if source == "implicit_preference" and capability not in {"personalization", "workflow_prediction"}:
             raise ValueError("Ordinary app behavior can teach preferences only, never financial correctness.")
         if not group or not isinstance(group, str):
             raise ValueError("Training feedback needs its original audit or feedback group.")
@@ -397,7 +403,11 @@ class LearningStore:
                        "DO UPDATE SET last_seq=max(last_seq,excluded.last_seq)", (scope, capability, latest))
 
     def enqueue_training(self, company, capability, *, config=None):
-        config = validate_config(config or self.config())
+        pending = dict(config or self.config())
+        branch = pending.pop("_scope_branch", "")
+        config = validate_config(pending)
+        if branch:
+            config["_scope_branch"] = branch
         scope_value = self.scope(company, config)
         scope = scope_value["key"]
         latest = self.claim_training(scope, capability, minimum=config["min_training_samples"],

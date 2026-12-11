@@ -643,6 +643,13 @@ def _stat_identity(value):
     return value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns, value.st_ctime_ns
 
 
+def _redirected_source(value):
+    # Windows junctions and other reparse points are not necessarily reported
+    # as symbolic links. A selected tree must not silently traverse them into
+    # another folder, device or cloud placeholder. Inspect without following.
+    return stat.S_ISLNK(value.st_mode) or bool(getattr(value, "st_file_attributes", 0) & 0x400)
+
+
 def _check_snapshot_source(path, source, handle_before, path_before):
     if (handle_before != _stat_identity(os.fstat(source.fileno()))
             or path_before != _stat_identity(path.stat(follow_symlinks=False))):
@@ -655,6 +662,7 @@ def _snapshot(path, cache, verified=None):
     with path.open("rb") as source:
         opened, located = os.fstat(source.fileno()), path.stat(follow_symlinks=False)
         if (not stat.S_ISREG(opened.st_mode) or not stat.S_ISREG(located.st_mode)
+                or _redirected_source(located)
                 or not os.path.samestat(opened, located)):
             raise ValueError("Source file changed during snapshot")
         handle_before, path_before = _stat_identity(opened), _stat_identity(located)
@@ -755,13 +763,19 @@ def _index_sources(root, cache_dir, storage, emit=None):
     for sub, dirs, names in os.walk(folder, onerror=traversal_error):
         for d in list(dirs):
             loc = Path(sub) / d
-            if loc.is_symlink():
+            try:
+                redirected = _redirected_source(loc.stat(follow_symlinks=False))
+            except OSError as exc:
+                dirs.remove(d)
+                traversal_error(exc)
+                continue
+            if redirected:
                 dirs.remove(d)
                 errors.append(
                     {
                         "path": loc.relative_to(folder).as_posix(),
                         "category": "unsupported",
-                        "message": "Directory symlink excluded",
+                        "message": "Directory symlink or reparse point excluded",
                     }
                 )
             elif loc.resolve() == cache:
@@ -780,7 +794,8 @@ def _index_sources(root, cache_dir, storage, emit=None):
             }
             files.append(entry)
             try:
-                if path.is_symlink() or not path.is_file():
+                located = path.stat(follow_symlinks=False)
+                if _redirected_source(located) or not stat.S_ISREG(located.st_mode):
                     raise ValueError("Source is not a regular local file")
                 sha, snapshot = _snapshot(path, cache, verified_snapshots)
                 entry.update(sha256=sha, snapshot_path=str(snapshot))

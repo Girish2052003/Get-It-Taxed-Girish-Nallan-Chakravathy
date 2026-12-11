@@ -365,6 +365,8 @@ def _reported_issue(issue):
 
 class TemplatePlanner:
     def __init__(self, gateway, run_dir, emit=None, cancel=None, *, memory_store=None):
+        from .modes import require_agents
+        require_agents(getattr(gateway, "settings", {}))
         self.gateway, self.run_dir = gateway, Path(run_dir)
         self.emit = emit or (lambda value: None)
         self.cancel = cancel
@@ -383,6 +385,11 @@ class TemplatePlanner:
                        "anyOf": [schema, {**READ_SCHEMA, "required": ["read"], "additionalProperties": False}],
                        "additionalProperties": False}
         intelligence_query = getattr(self, "intelligence_query", None) if schema != INVENTORY_SCHEMA else None
+        deterministic_query = getattr(self, "deterministic_query", None) if schema != INVENTORY_SCHEMA else None
+        if deterministic_query is not None:
+            from .modes.tools import DETERMINISTIC_TOOL_SCHEMA
+            wire_schema["properties"].update(DETERMINISTIC_TOOL_SCHEMA["properties"])
+            wire_schema["anyOf"].append(DETERMINISTIC_TOOL_SCHEMA)
         if intelligence_query is not None:
             from .intelligence.integration import INVESTIGATION_SCHEMA
             wire_schema["properties"].update(INVESTIGATION_SCHEMA["properties"])
@@ -417,6 +424,12 @@ class TemplatePlanner:
             if pending:
                 body["required_pages_remaining"] = len(pending)
             prompt = SECURITY + system + READ_LANGUAGE
+            if deterministic_query is not None:
+                from .modes.tools import DETERMINISTIC_TOOL_LANGUAGE
+                prompt += DETERMINISTIC_TOOL_LANGUAGE
+                if cursor.get("deterministic_result"):
+                    body["requested_deterministic"] = cursor["deterministic_result"]
+                    body["working_notes"] = cursor.get("notes", "")
             if intelligence_query is not None:
                 from .intelligence.integration import INVESTIGATION_LANGUAGE
                 prompt += INVESTIGATION_LANGUAGE
@@ -432,6 +445,19 @@ class TemplatePlanner:
             if current:
                 delivered.add((current["document"],current["page"]))
                 cursor["delivered"] = sorted(delivered)
+            if "deterministic" in result and deterministic_query is not None:
+                from .modes.tools import DETERMINISTIC_TOOL_SCHEMA
+                _validate_shape(result, DETERMINISTIC_TOOL_SCHEMA)
+                notes = result.get("notes", "")
+                if wire_size(notes) > self.documents.limit // 2:
+                    raise PlanError("Deterministic tool notes exceed the context budget.")
+                query_key = fingerprint(result["deterministic"])
+                if cursor.get("deterministic_query") == query_key and notes == cursor.get("notes", ""):
+                    raise PlanError("Repeated deterministic tool request without a decision.")
+                cursor.update(deterministic_query=query_key, deterministic_result=deterministic_query(result["deterministic"]), notes=notes)
+                cursor.pop("read", None)
+                atomic_json(self.state_path, self.state)
+                continue
             if "intelligence" in result and intelligence_query is not None:
                 from .intelligence.integration import INVESTIGATION_SCHEMA
                 _validate_shape(result, INVESTIGATION_SCHEMA)
@@ -472,6 +498,9 @@ class TemplatePlanner:
         if schema != INVENTORY_SCHEMA and getattr(self, "intelligence_query", None) is not None:
             from .intelligence.integration import INVESTIGATION_SCHEMA, INVESTIGATION_LANGUAGE
             contract = [contract, INVESTIGATION_SCHEMA, INVESTIGATION_LANGUAGE]
+        if schema != INVENTORY_SCHEMA and getattr(self, "deterministic_query", None) is not None:
+            from .modes.tools import DETERMINISTIC_TOOL_SCHEMA, DETERMINISTIC_TOOL_LANGUAGE
+            contract = [contract, DETERMINISTIC_TOOL_SCHEMA, DETERMINISTIC_TOOL_LANGUAGE]
         return fingerprint([self.input_identity, system, data, contract])
 
     def _checked_request(self, identity, system, data, schema, checker=None, *, max_attempts=4,
@@ -722,6 +751,9 @@ class TemplatePlanner:
             self.intelligence_query = lambda request: investigate(intelligence_service, self.run_dir,
                 template, inventory, scope, request, phase="planning_investigation")
         self.reviewed_scope = copy.deepcopy(scope)
+        if getattr(self.gateway, "settings", {}).get("execution_mode_contract") == 1:
+            from .modes.tools import compiler_tool
+            self.deterministic_query = compiler_tool(template, inventory, scope, manifest, guidance=learning)
         self.reviewed_fragments = []
         original = all_cells(template)
         plan = {"version": 1, "template_sha256": template["sha256"], "scope": scope, "cells": [], "tasks": [],
