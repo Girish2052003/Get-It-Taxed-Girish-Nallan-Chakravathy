@@ -1,0 +1,52 @@
+name: Diagnose x86 service-release deadline
+on:
+  push:
+    branches: ['diagnostics/service-release/v060']
+    paths:
+      - '.github/workflows/service-release-diagnostic.yml'
+      - 'scripts/diagnose_service_release.py'
+      - 'scripts/windows_runtime.py'
+      - 'engine/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: service-release-diagnostic-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  windows-x86:
+    name: Unchanged service scenario (x86; WOW64 on x64)
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.10'
+          architecture: x86
+      - name: Install matching focused-test dependencies
+        shell: pwsh
+        run: |
+          python scripts/windows_runtime.py requirements --architecture x86 --requirements engine/requirements.txt --output artifacts/service-release-requirements.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Windows dependency selection failed.' }
+          python -m pip install -r artifacts/service-release-requirements.txt -r engine/requirements-dev.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Windows dependency installation failed.' }
+      - name: Observe five fresh trials with the original 30-second deadline
+        timeout-minutes: 4
+        env:
+          PYTHONPATH: engine
+        shell: pwsh
+        run: |
+          python scripts/diagnose_service_release.py --trials 5 --output artifacts/service-release-diagnostic 2>&1 | Tee-Object -FilePath artifacts/service-release-diagnostic.log
+          if ($LASTEXITCODE -ne 0) { throw 'The unchanged service-release scenario failed; bounded observations are retained.' }
+      - name: Retain diagnostic observations without release acceptance
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Service-release-diagnostic-x86
+          path: |
+            artifacts/service-release-diagnostic/*.json
+            artifacts/service-release-diagnostic.log
+            artifacts/service-release-requirements.txt
+          if-no-files-found: warn
+          retention-days: 30
