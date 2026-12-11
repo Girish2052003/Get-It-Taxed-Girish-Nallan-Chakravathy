@@ -308,7 +308,7 @@ import json, os, subprocess, sys
 from pathlib import Path
 child = subprocess.Popen([sys.executable, '-c', sys.argv[2], sys.argv[3]],
                          stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+                         creationflags=getattr(subprocess, 'DETACHED_PROCESS', 0))
 try:
     ready = Path(sys.argv[1])
     partial = ready.with_suffix('.tmp')
@@ -339,7 +339,7 @@ finally:
     def start_fixture(self, code, *arguments):
         process = subprocess.Popen([sys.executable, "-c", code, *map(str, arguments)],
                                    stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                                   creationflags=getattr(subprocess, "DETACHED_PROCESS", 0))
         self.addCleanup(self.close_fixture, process)
         return process
 
@@ -377,7 +377,20 @@ finally:
             with ObservedProcess(owner.pid) as parent:
                 children = observe_descendant_processes(parent)
                 try:
-                    self.assertEqual({row["pid"] for row in children}, {child_pid})
+                    actual_pids = {row["pid"] for row in children}
+                    inventory_failure = None
+                    if actual_pids != {child_pid}:
+                        identities = []
+                        for row in children[:16]:
+                            identity = {"pid": row["pid"], "parent_pid": row["parent_pid"]}
+                            try:
+                                identity["image_basename"] = row["process"].image_path().name[:96]
+                            except Exception as error:
+                                identity["image_error"] = type(error).__name__
+                            identities.append(identity)
+                        inventory_failure = json.dumps({"observed_count": len(children),
+                                                        "retained_processes": identities}, sort_keys=True)
+                    self.assertEqual(actual_pids, {child_pid}, inventory_failure)
                     self.assertNotIn(sibling.pid, {row["pid"] for row in children})
                     self.assertIsNone(sibling.poll())
                     child = next(row for row in children if row["pid"] == child_pid)

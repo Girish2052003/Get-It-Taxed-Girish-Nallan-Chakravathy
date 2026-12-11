@@ -1,4 +1,4 @@
-"""Qualify only the Windows process-observation fixture and its strict guards."""
+"""Repeat only the failed native Windows process-observation fixture."""
 from __future__ import annotations
 
 import argparse
@@ -33,10 +33,10 @@ def main():
     if before["git_head"] != os.environ["GITHUB_SHA"]:
         raise ValueError("Diagnostic source differs from the dispatched commit")
     started = time.monotonic()
-    suite = unittest.defaultTestLoader.loadTestsFromName(SELECTOR)
+    suite = unittest.defaultTestLoader.loadTestsFromName(NATIVE_CASE)
     result = unittest.TextTestRunner(verbosity=2, resultclass=RecordedResult).run(suite)
     stable = before == capture()
-    complete = (result.testsRun > 0 and len(result.records) == result.testsRun
+    complete = (result.testsRun == 1 and len(result.records) == result.testsRun
                 and len({item["id"] for item in result.records}) == result.testsRun)
     native_passed = any(item["id"] == NATIVE_CASE and item["status"] == "passed"
                         for item in result.records)
@@ -46,6 +46,8 @@ def main():
         "schema_version": 1,
         "kind": "windows_process_fixture_diagnostic",
         "diagnostic_only": True,
+        "scope": "one_native_fixture_case",
+        "boundary_module_repeated": False,
         "package_or_deployment_tested": False,
         "original_denied_process_identified": False,
         "run_id": int(os.environ["GITHUB_RUN_ID"]),
@@ -55,7 +57,7 @@ def main():
         "source_unchanged": stable,
         "native_process": observed,
         "execution_mode": execution,
-        "selector": SELECTOR,
+        "selector": NATIVE_CASE,
         "native_fixture_case_passed": native_passed,
         "all_cases_passed": all_passed,
         "records_complete": complete,

@@ -43,7 +43,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Windows dependency selection failed.' }
           python -m pip install -r artifacts/windows-process-fixture/requirements.txt -r engine/requirements-dev.txt
           if ($LASTEXITCODE -ne 0) { throw 'Test dependency installation failed.' }
-      - name: Exercise the isolated process fixture and strict identity guards
+      - name: Repeat only the failed native process fixture
         timeout-minutes: 4
         env:
           PYTHONPATH: engine
