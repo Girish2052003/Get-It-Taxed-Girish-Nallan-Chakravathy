@@ -8,6 +8,7 @@ No resource observations, runtime commands or OS registration APIs are replaced.
 from __future__ import annotations
 
 import argparse
+import errno
 import hashlib
 import json
 import math
@@ -114,6 +115,7 @@ def validate_result(result, expected_platform, expected_version, *, expected_sou
            "Installed component acceptance must not claim an unobserved OS event or GUI exit.")
     workload = result.get("workload", {})
     demand(workload.get("background_idle_seconds") == 86400
+           and workload.get("background_max_attempts") == 4
            and workload.get("initial_job_state") == "running" and workload.get("initial_job_attempts") == 1
            and workload.get("post_owner_training_completion_claimed") is False,
            "The synthetic claimed-work fixture and its actual idle policy must be disclosed.")
@@ -169,9 +171,10 @@ def validate_result(result, expected_platform, expected_version, *, expected_sou
     for row in observations[:-1]:
         state = row.get("retained_state", {})
         job = state.get("job", {})
-        identity = {key: state.get(key) for key in ("scope_key", "feedback_sha256", "model_ids", "models_sha256")}
+        identity = {key: state.get(key) for key in ("scope_key", "feedback_sha256", "model_ids", "models_sha256", "background_max_attempts")}
         identity["job"] = {key: job.get(key) for key in ("id", "scope", "capability", "target_seq")}
         demand(sha256(state.get("scope_key")) and sha256(state.get("feedback_sha256"))
+               and state.get("background_max_attempts") == workload["background_max_attempts"]
                and sha256(state.get("models_sha256")) and state.get("model_ids")
                and all(sha256(value) for value in state["model_ids"])
                and sha256(job.get("id")) and job.get("scope") == state["scope_key"]
@@ -268,6 +271,88 @@ def clean_environment():
     return environment
 
 
+def linux_pidfd_syscalls():
+    """Use UAPI numbers only for the two observed supported 64-bit ELF ABIs.
+
+    Linux arch/x86/entry/syscalls/syscall_64.tbl and include/uapi/asm-generic/
+    unistd.h assign pidfd_send_signal=424 and pidfd_open=434. Do not select an
+    ABI from the host CPU name: the actual running interpreter decides it.
+    """
+    import ctypes
+    demand(sys.platform.startswith("linux") and ctypes.sizeof(ctypes.c_void_p) == 8,
+           "Raw pidfd syscalls require a supported observed Linux 64-bit process ABI.")
+    with Path("/proc/self/exe").open("rb") as handle:
+        header = handle.read(20)
+    demand(len(header) == 20 and header[:7] == b"\x7fELF\x02\x01\x01"
+           and int.from_bytes(header[18:20], "little") in {62, 183},
+           "Raw pidfd syscalls support only the actual Linux x64 and ARM64 interpreter ABIs.")
+    return {"open": 434, "send_signal": 424}
+
+
+class LinuxPidfd:
+    """Stable kernel process handles even when bundled CPython omits wrappers."""
+    def __init__(self):
+        import ctypes
+        demand(sys.platform.startswith("linux"), "Pidfd acceptance requires an actual Linux process.")
+        self.ctypes, self.libc, self.syscalls = ctypes, None, None
+        self.python_open = getattr(os, "pidfd_open", None)
+        self.python_send = getattr(signal, "pidfd_send_signal", None)
+        self.native_open = self._native("pidfd_open", [ctypes.c_int, ctypes.c_uint]) if not callable(self.python_open) else None
+        self.native_send = self._native("pidfd_send_signal", [ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint]) if not callable(self.python_send) else None
+
+    def _native(self, name, arguments):
+        if self.libc is None:
+            self.libc = self.ctypes.CDLL(None, use_errno=True)
+        function = getattr(self.libc, name, None)
+        if function is not None:
+            function.argtypes, function.restype = arguments, self.ctypes.c_int
+            return function
+        # Older glibc versions may omit the public symbols as well. A missing
+        # symbol permits the verified-ABI syscall route; an actual syscall
+        # error below never permits a bare-PID or weaker termination fallback.
+        if self.syscalls is None:
+            self.syscalls = linux_pidfd_syscalls()
+            syscall = getattr(self.libc, "syscall", None)
+            demand(syscall is not None, "The installed Linux runtime exposes no native pidfd syscall interface.")
+            syscall.argtypes, syscall.restype = [self.ctypes.c_long], self.ctypes.c_long
+        return None
+
+    def _checked(self, result, operation):
+        if result < 0:
+            code = self.ctypes.get_errno() or errno.EIO
+            raise OSError(code, "Native " + operation + " failed: " + os.strerror(code))
+        return result
+
+    def open(self, pid):
+        demand(type(pid) is int and 0 < pid <= 0x7fffffff,
+               "The native pidfd PID must fit its exact signed pid_t without truncation.")
+        if callable(self.python_open):
+            descriptor = self.python_open(pid, 0)
+        elif self.native_open is not None:
+            descriptor = self._checked(self.native_open(pid, 0), "pidfd_open")
+        else:
+            descriptor = self._checked(self.libc.syscall(self.syscalls["open"], self.ctypes.c_int(pid),
+                                                        self.ctypes.c_uint(0)), "pidfd_open")
+        try:
+            os.set_inheritable(descriptor, False)
+        except BaseException:
+            os.close(descriptor)
+            raise
+        return descriptor
+
+    def send_signal(self, descriptor, signum):
+        demand(type(descriptor) is int and 0 <= descriptor <= 0x7fffffff
+               and isinstance(signum, int) and not isinstance(signum, bool) and 0 <= signum < signal.NSIG,
+               "The native pidfd descriptor and signal must retain their exact integer identities.")
+        if callable(self.python_send):
+            self.python_send(descriptor, signum, None, 0)
+        elif self.native_send is not None:
+            self._checked(self.native_send(descriptor, signum, None, 0), "pidfd_send_signal")
+        else:
+            self._checked(self.libc.syscall(self.syscalls["send_signal"], self.ctypes.c_int(descriptor),
+                          self.ctypes.c_int(signum), self.ctypes.c_void_p(), self.ctypes.c_uint(0)), "pidfd_send_signal")
+
+
 class NativeProcess:
     """Hold an OS process identity before terminating exactly this fixture child."""
     def __init__(self, pid, allowed_executables):
@@ -296,9 +381,8 @@ class NativeProcess:
                     raise ctypes.WinError(ctypes.get_last_error())
                 executable = Path(buffer.value)
             else:
-                demand(hasattr(os, "pidfd_open") and hasattr(signal, "pidfd_send_signal"),
-                       "Installed Linux crash acceptance needs native stable process handles.")
-                self.handle = os.pidfd_open(pid, 0)
+                self.pidfd = LinuxPidfd()
+                self.handle = self.pidfd.open(pid)
                 executable = Path("/proc") / str(pid) / "exe"
             demand(any(executable.samefile(path) for path in allowed_executables if Path(path).is_file()),
                    "The observed child is not an installed private interpreter.")
@@ -323,7 +407,7 @@ class NativeProcess:
                 if not self.kernel.TerminateProcess(self.handle, 91):
                     raise self.ctypes.WinError(self.ctypes.get_last_error())
             else:
-                signal.pidfd_send_signal(self.handle, signal.SIGKILL)
+                self.pidfd.send_signal(self.handle, signal.SIGKILL)
             wait_until(lambda: not self.alive(), timeout=10, description="owned process termination")
 
     def close(self):
@@ -479,6 +563,7 @@ def seed_work(data_dir):
     try:
         service.configure({"behavior_enabled": True, "min_training_samples": 8,
                            "background_idle_seconds": 86400, "background_poll_seconds": 1,
+                           "background_max_attempts": 4,
                            "max_algorithms": 1, "disabled_algorithms": [row["id"] for row in
                            service.algorithms()["algorithms"] if row["id"] != "markov_workflow"]})
         scope = service.store.scope(COMPANY)["key"]
@@ -498,8 +583,9 @@ def seed_work(data_dir):
         demand(job and job["id"] == queued["job_id"] and job["state"] == "running" and job["attempts"] == 1,
                "The installed store did not durably claim the synthetic work.")
         return {"scope_key": scope, "job_id": job["id"], "background_idle_seconds": 86400,
+                "background_max_attempts": service.config()["background_max_attempts"],
                 "initial_job_state": "running", "initial_job_attempts": 1,
-                "description": "Actual small fitted workflow model and synthetic claimed training job; configured one-day idle threshold preserves pending work during lifecycle observation.",
+                "description": "Actual small fitted workflow model and synthetic claimed training job; configured one-day idle threshold preserves pending work. A fixture-only four-attempt budget permits the three observed interrupted claims without overriding production exhaustion behavior.",
                 "post_owner_training_completion_claimed": False}
     finally:
         service.close()
@@ -517,6 +603,7 @@ def retained_state(data_dir, fixture):
     jobs = [job for job in store.training_jobs(scope) if job["id"] == fixture["job_id"]]
     demand(len(jobs) == 1, "The durable synthetic training job disappeared after process loss.")
     return {"scope_key": scope, "feedback_sha256": digest(feedback),
+            "background_max_attempts": store.config()["background_max_attempts"],
             "model_ids": sorted(model["id"] for model in models),
             "models_sha256": digest(sorted((model["id"], model["state_sha256"], model["training_ids"],
                                              model["holdout_ids"]) for model in models)),
@@ -742,11 +829,11 @@ def bundled_probe(installed, workspace, expected_platform, expected_version, exp
     def observe(stage, supervisor_pid, **details):
         actual = wait_until(live, timeout=30, description=stage + " authenticated scheduler")
         state = retained_state(data_dir, fixture)
-        demand(state["job"]["state"] == "queued", "The recovered claimed job was not returned to its genuine pending queue.")
         observation = {"stage": stage, "elapsed_seconds": time.monotonic() - started,
                        "startup_command_sha256": digest(registration.argv), "runtime": actual,
                        "supervisor_pid": supervisor_pid, "retained_state": state, **details}
         result["observations"].append(observation)
+        demand(state["job"]["state"] == "queued", "The recovered claimed job was not returned to its genuine pending queue.")
         return observation
     try:
         fixture = seed_work(data_dir)

@@ -6,10 +6,14 @@ manager, login event, or reboot. Native packaging must execute the actual probe.
 from __future__ import annotations
 
 import copy
+import ctypes
+import errno
+import io
 import ntpath
 import os
 from pathlib import Path
 import subprocess
+import signal
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -52,13 +56,13 @@ def receipt_fixture(platform="win-x64", source=None):
               "running_executable_verified": True, "scope": "installed_command_and_process_loss",
               "synthetic_workload": True, "resource_observations_overridden": False,
               "os_login_event_observed": False, "os_reboot_observed": False, "gui_close_observed": False,
-              "workload": {"background_idle_seconds": 86400, "initial_job_state": "running",
+              "workload": {"background_idle_seconds": 86400, "background_max_attempts": 4, "initial_job_state": "running",
                            "initial_job_attempts": 1, "post_owner_training_completion_claimed": False},
               "registration": registration, "observations": [],
               "cleanup": {key: True for key in ("policy_revoked", "registration_removed", "owned_processes_exited",
                            "locks_released", "ipc_unavailable", "authentication_material_removed")}}
     for index, name in enumerate(probe.STAGES[:-1]):
-        state = {"scope_key": "6" * 64, "feedback_sha256": "7" * 64,
+        state = {"scope_key": "6" * 64, "feedback_sha256": "7" * 64, "background_max_attempts": 4,
                  "model_ids": ["8" * 64], "models_sha256": "9" * 64,
                  "job": {"id": "a" * 64, "scope": "6" * 64, "capability": "workflow_prediction", "target_seq": 16,
                          "state": "running" if name == "all_processes_lost" else "queued",
@@ -200,6 +204,12 @@ class InstalledReceiptContract(unittest.TestCase):
             value["observations"][index]["retained_state"]["job"][key] = changed
             with self.subTest(index=index, key=key), self.assertRaises(ValueError):
                 self.validate(value)
+        for field in ("workload", "retained_state"):
+            value = receipt_fixture()
+            target = value["workload"] if field == "workload" else value["observations"][5]["retained_state"]
+            target["background_max_attempts"] = 3
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                self.validate(value)
 
     def test_missing_reordered_stage_or_partial_cleanup_is_never_passed(self):
         value = receipt_fixture()
@@ -241,7 +251,7 @@ class ProbePrimitives(unittest.TestCase):
             (root / "additional.py").write_text("x=1\n")
             self.assertNotEqual(original, probe.engine_sources(root))
 
-    @unittest.skipUnless(os.name == "nt" or hasattr(os, "pidfd_open"), "Requires native stable process handles")
+    @unittest.skipUnless(os.name == "nt" or sys.platform.startswith("linux"), "Requires supported native process handles")
     def test_held_process_kill_targets_only_the_verified_private_child(self):
         process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"],
                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -279,6 +289,24 @@ class ProbePrimitives(unittest.TestCase):
             probe.claim_work(temporary, fixture, 2)
             self.assertEqual(probe.retained_state(temporary, fixture)["job"]["attempts"], 2)
 
+    def test_three_interrupted_claims_need_the_disclosed_fixture_budget_and_exhaustion_stays_strict(self):
+        from getittaxed.intelligence.store import LearningStore
+        for budget in (3, 4):
+            with self.subTest(budget=budget), tempfile.TemporaryDirectory() as temporary:
+                store = LearningStore(temporary)
+                self.assertEqual(store.config()["background_max_attempts"], 3, "The production default must remain unchanged")
+                fixture = probe.seed_work(Path(temporary))
+                self.assertEqual(fixture["background_max_attempts"], 4)
+                store.configure({"background_max_attempts": budget})
+                for attempt in range(1, budget + 1):
+                    self.assertEqual(store.recover_training_jobs(), 1)
+                    state = probe.retained_state(temporary, fixture)
+                    self.assertEqual(state["job"]["attempts"], attempt)
+                    self.assertEqual(state["job"]["state"], "failed" if attempt == budget else "queued")
+                    if attempt < budget:
+                        probe.claim_work(temporary, fixture, attempt + 1)
+                self.assertIsNone(store.claim_training_job([fixture["scope_key"]]))
+
     @unittest.skipIf(os.name == "nt", "The production Windows helper has its own native tests")
     def test_existing_registration_is_never_owned_or_removed_by_failed_probe(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -292,6 +320,103 @@ class ProbePrimitives(unittest.TestCase):
                 registration.remove()
             configure.assert_not_called()
             self.assertEqual(registration.unit_path.read_text(), "existing unrelated content")
+
+
+@unittest.skipUnless(sys.platform.startswith("linux"), "Linux pidfd compatibility is specific to Linux")
+class LinuxPidfdCompatibility(unittest.TestCase):
+    def test_actual_owned_children_use_libc_and_verified_syscall_without_python_bindings(self):
+        native = ctypes.CDLL(None, use_errno=True)
+        for mode in ("libc", "syscall"):
+            with self.subTest(mode=mode):
+                target = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+                other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+                held = None
+                library = native if mode == "libc" else SimpleNamespace(syscall=native.syscall)
+                try:
+                    with patch.object(os, "pidfd_open", None, create=True), \
+                            patch.object(signal, "pidfd_send_signal", None, create=True), \
+                            patch("ctypes.CDLL", return_value=library):
+                        held = probe.NativeProcess(target.pid, [Path(sys.executable)])
+                        self.assertFalse(os.get_inheritable(held.handle))
+                        self.assertTrue(held.alive())
+                        if mode == "libc" and hasattr(native, "pidfd_open"):
+                            self.assertIsNotNone(held.pidfd.native_open)
+                        if mode == "syscall":
+                            self.assertIsNone(held.pidfd.native_open)
+                            self.assertEqual(held.pidfd.syscalls, {"open": 434, "send_signal": 424})
+                        held.kill()
+                        self.assertFalse(held.alive())
+                        self.assertIsNone(other.poll(), "A different real child must remain alive")
+                        held.kill()
+                    target.wait(timeout=5)
+                finally:
+                    if held:
+                        held.close()
+                    for process in (target, other):
+                        if process.poll() is None:
+                            process.kill()
+                        process.wait(timeout=5)
+
+    def test_native_errno_never_falls_back_to_bare_pid_signalling(self):
+        def fail(code):
+            def operation(*args):
+                ctypes.set_errno(code)
+                return -1
+            return MagicMock(side_effect=operation)
+        for code in (errno.ENOSYS, errno.EPERM, errno.ESRCH):
+            library = SimpleNamespace(pidfd_open=fail(code), pidfd_send_signal=fail(code), syscall=MagicMock())
+            with self.subTest(errno=code), patch.object(os, "pidfd_open", None, create=True), \
+                    patch.object(signal, "pidfd_send_signal", None, create=True), \
+                    patch("ctypes.CDLL", return_value=library), patch("os.kill") as bare_pid:
+                api = probe.LinuxPidfd()
+                with self.assertRaises(OSError) as caught:
+                    api.open(123456)
+                self.assertEqual(caught.exception.errno, code)
+                with self.assertRaises(OSError) as caught:
+                    api.send_signal(42, signal.SIGKILL)
+                self.assertEqual(caught.exception.errno, code)
+                library.syscall.assert_not_called()
+                bare_pid.assert_not_called()
+
+    def test_raw_syscall_errno_and_unsupported_abi_fail_closed(self):
+        def rejected(*args):
+            ctypes.set_errno(errno.ENOSYS)
+            return -1
+        library = SimpleNamespace(syscall=MagicMock(side_effect=rejected))
+        with patch.object(os, "pidfd_open", None, create=True), \
+                patch.object(signal, "pidfd_send_signal", None, create=True), \
+                patch("ctypes.CDLL", return_value=library), patch("os.kill") as bare_pid:
+            api = probe.LinuxPidfd()
+            with self.assertRaises(OSError) as caught:
+                api.open(123456)
+            self.assertEqual(caught.exception.errno, errno.ENOSYS)
+            with self.assertRaises(OSError) as caught:
+                api.send_signal(42, signal.SIGKILL)
+            self.assertEqual(caught.exception.errno, errno.ENOSYS)
+            bare_pid.assert_not_called()
+        invalid = b"\x7fELF\x01\x01\x01" + b"\0" * 13  # ELF32 is not an admitted raw-syscall ABI
+        with patch.object(Path, "open", return_value=io.BytesIO(invalid)), self.assertRaises(ValueError):
+            probe.linux_pidfd_syscalls()
+
+    def test_pid_cannot_truncate_and_new_descriptor_closes_if_noninheritability_fails(self):
+        target = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        try:
+            api = probe.LinuxPidfd()
+            with self.assertRaises(ValueError):
+                api.open((1 << 32) + target.pid)
+            real_close = os.close
+            with patch("os.set_inheritable", side_effect=OSError(errno.EIO, "synthetic descriptor policy failure")), \
+                    patch("os.close", wraps=real_close) as close:
+                with self.assertRaises(OSError):
+                    api.open(target.pid)
+                close.assert_called_once()
+                with self.assertRaises(OSError) as caught:
+                    os.fstat(close.call_args.args[0])
+                self.assertEqual(caught.exception.errno, errno.EBADF)
+            self.assertIsNone(target.poll())
+        finally:
+            target.kill()
+            target.wait(timeout=5)
 
 
 if __name__ == "__main__":
