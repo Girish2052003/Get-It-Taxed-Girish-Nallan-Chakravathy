@@ -1264,6 +1264,7 @@ class Application:
     def reconfigure(self, run_id, requested):
         """Preserve a running or paused run while revising routing and resuming."""
         from .runtime_configuration import ROUTING_FIELDS, make_revision, require_same_limits, validate_history
+        from .modes.controller import validate_run_mode
         with self.lock:
             if run_id in self.supervisor_failures:
                 raise ValueError(self.supervisor_failures[run_id])
@@ -1277,7 +1278,17 @@ class Application:
             if self.active and run_id not in self.active:
                 raise ValueError("Finish the other active audit before changing this retained audit's models.")
             validate_history(record)
+            execution_mode = validate_run_mode(record)
             requested = copy.deepcopy(requested)
+            # Mode belongs to the captured audit, not global provider settings.
+            # Ordinary routing drafts omit it; an explicit change must still
+            # fail before credentials are saved or the running worker pauses.
+            for field in ("execution_mode", "execution_mode_contract"):
+                if field in record["settings"]:
+                    captured = record["settings"][field]
+                    if field in requested and (type(requested[field]) is not type(captured) or requested[field] != captured):
+                        raise ValueError("An active audit keeps its original execution mode and mode contract.")
+                    requested[field] = copy.deepcopy(captured)
             if (record["settings"].get("worker_selection", "manual") == "automatic"
                     and requested.get("worker_selection", "manual") == "automatic"):
                 # Automatic measurement is for NEW audits only. A routing
@@ -1287,8 +1298,7 @@ class Application:
             # profiles must not disturb correctly running financial work.
             candidate = self.store.save(requested, validate_only=True)
             require_same_limits(record["settings"], candidate)
-            from .modes import mode_of
-            if mode_of(record) == "agentic":
+            if execution_mode == "agentic":
                 gateway = ProviderGateway(candidate, self.store.credentials)
                 for role in ("planner", "verifier", "repair"):
                     gateway.role_profile(role)

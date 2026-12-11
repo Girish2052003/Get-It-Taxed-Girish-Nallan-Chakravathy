@@ -137,6 +137,62 @@ class RuntimeSwitch(unittest.TestCase):
             server["release"].set()
             self.assertEqual(fixtures.wait_for(self.app, run)["status"], "verified")
 
+    def test_routing_draft_retains_captured_modes_without_saving_them_globally(self):
+        from getittaxed.modes.controller import validate_run_mode
+        paths = create_demo(self.root / "mode-routing")
+        with patch.object(self.app, "_launch"):
+            for mode in ("deterministic", "hybrid", "agentic", "legacy"):
+                with self.subTest(mode=mode):
+                    self.app.store.save(fixtures.model_settings(12345))
+                    run = self.app.start({**paths, "execution_mode": "agentic" if mode == "legacy" else mode})["run_id"]
+                    if mode == "legacy":
+                        legacy = self.app.record(run)
+                        for item in (legacy, legacy["settings"], legacy["initial_execution_settings"]):
+                            item.pop("execution_mode", None)
+                            item.pop("execution_mode_contract", None)
+                        service.atomic_json(self.app._run_path(run) / "run.json", legacy)
+                    before = self.app._update(run, status="waiting")
+                    updated = self.app.store.get()
+                    self.assertNotIn("execution_mode", updated)
+                    self.assertNotIn("execution_mode_contract", updated)
+                    updated["profiles"][0]["model"] = "replacement-model"
+                    self.assertTrue(self.app.reconfigure(run, updated)["resumed"])
+                    after = self.app.record(run)
+                    self.assertEqual("agentic" if mode == "legacy" else mode, validate_run_mode(after))
+                    self.assertEqual(before["initial_execution_settings"], validate_history(after))
+                    for field in ("execution_mode", "execution_mode_contract"):
+                        self.assertEqual(before.get(field), after.get(field))
+                        self.assertEqual(before["settings"].get(field), after["settings"].get(field))
+                        self.assertNotIn(field, self.app.store.get())
+                    self.assertEqual("replacement-model", after["settings"]["profiles"][0]["model"])
+                    self.assertEqual(1, len(after["configuration_revisions"]))
+
+    def test_explicit_mode_changes_reject_before_pausing_or_saving(self):
+        paths = create_demo(self.root / "mode-rejection")
+        self.app.store.save(fixtures.model_settings(12345))
+        with patch.object(self.app, "_launch") as launch:
+            run = self.app.start({**paths, "execution_mode": "deterministic"})["run_id"]
+            original = self.app._update(run, status="waiting")
+            settings_bytes = self.app.store.path.read_bytes()
+            cancellation = threading.Event()
+            self.app.active[run] = (cancellation, None)
+            try:
+                for field, value in (("execution_mode", "agentic"), ("execution_mode", "hybrid"),
+                                     ("execution_mode", None), ("execution_mode_contract", 2),
+                                     ("execution_mode_contract", None), ("execution_mode_contract", True),
+                                     ("execution_mode_contract", 1.0)):
+                    updated = self.app.store.get()
+                    updated["profiles"][0]["model"] = "replacement-model"
+                    updated[field] = value
+                    with self.subTest(field=field, value=value), self.assertRaisesRegex(ValueError, "original execution mode"):
+                        self.app.reconfigure(run, updated)
+                    self.assertFalse(cancellation.is_set())
+                    self.assertEqual(original, self.app.record(run))
+                    self.assertEqual(settings_bytes, self.app.store.path.read_bytes())
+                self.assertEqual(1, launch.call_count)
+            finally:
+                self.app.active.clear()
+
     def test_waiting_model_failure_can_switch_and_resume_the_same_retained_run(self):
         from getittaxed.shared_budget import SharedBudget
         paths = create_demo(self.root / "waiting-switch")

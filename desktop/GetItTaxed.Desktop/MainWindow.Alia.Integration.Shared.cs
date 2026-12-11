@@ -75,6 +75,9 @@ public partial class MainWindow
             // just like ordinary user folders; permission tests use a sibling.
             string fixture = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(dataDirectory))!, Path.GetFileName(dataDirectory) + "-alia-mode-fixture");
             CreateAliaProbeFixture(fixture);
+            // Earlier full-workspace checks can leave another page displayed.
+            // Exercise the same attached radio group that a user can select.
+            await NavigateBehaviorPageAsync("Audit");
             var runs = new JsonArray();
             foreach (string mode in new[] { "deterministic", "hybrid" })
             {
@@ -112,6 +115,8 @@ public partial class MainWindow
                 runs.Add(new JsonObject { ["mode"] = mode, ["run_id"] = run.Text("run_id"), ["status"] = run.Text("status"), ["provider_profiles"] = 0 });
             }
             SetAliaProbeInputs(Path.Combine(fixture, "master.xlsx"), Path.Combine(fixture, "source"), Path.Combine(fixture, "agentic"), "agentic");
+            LearningRequire(SelectedAuditMode == "agentic" && !ModeHasProviders(),
+                "The displayed agentic controls did not retain the explicit no-provider fixture.");
             string previousRun = activeRun.Text("run_id"); await ClickAliaProbeAsync("Start audit");
             LearningRequire(activeRun.Text("run_id") == previousRun && AliaProbeNotice.Contains("needs saved", StringComparison.Ordinal), "Agentic audit controls did not explain required provider setup.");
             evidence["agentic_provider_requirement"] = true;

@@ -1,6 +1,7 @@
 """Offline library admission: real import, exact population and adversarial ZIPs."""
 from __future__ import annotations
 
+from contextlib import contextmanager
 import hashlib
 import importlib.util
 import json
@@ -10,6 +11,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 import warnings
 import zipfile
@@ -17,6 +19,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from getittaxed.intelligence.library_packs import KIND, LibraryPacks, runtime_identity
+from getittaxed.intelligence import library_packs
 from getittaxed.intelligence.algorithms.optional import dependencies, local_asset
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -114,6 +117,41 @@ class LibraryPackTests(unittest.TestCase):
         except OSError:
             self.skipTest("This OS user cannot create directory links")
         self.assertEqual(self.packs.paths(), [])
+
+    def test_windows_enumeration_metadata_cannot_replace_current_file_identity(self):
+        path = self.root / "windows-metadata.gitml"
+        archive(path, {"package/probe.py": b"VALUE=1\n"})
+        native_scandir, observed_pass = os.scandir, 0
+
+        @contextmanager
+        def stale_enumeration(directory):
+            # Windows directory listings omit file identity and can retain
+            # stale NTFS metadata. The filesystem itself is unchanged here.
+            nonlocal observed_pass
+            observed_pass += 1
+            with native_scandir(directory) as entries:
+                values = []
+                for entry in entries:
+                    current = entry.stat(follow_symlinks=False)
+                    cached = SimpleNamespace(st_dev=0, st_ino=0, st_size=current.st_size,
+                        st_mtime_ns=current.st_mtime_ns - observed_pass, st_ctime_ns=0,
+                        st_mode=current.st_mode, st_file_attributes=getattr(current, "st_file_attributes", 0))
+                    values.append(SimpleNamespace(name=entry.name, path=entry.path,
+                        stat=lambda *, follow_symlinks=False, value=cached: value))
+                yield values
+
+        windows = SimpleNamespace(**vars(os))
+        windows.name, windows.scandir = "nt", stale_enumeration
+        with patch.object(library_packs, "os", windows):
+            receipt = self.packs.import_pack(path)
+            payload = Path(receipt["site_packages"])
+            _, before = self.packs._population(payload)
+            _, after = self.packs._population(payload)
+            self.assertEqual(before, after)
+            self.assertEqual(before["package/probe.py"], library_packs.signature((payload / "package/probe.py").lstat()))
+            self.assertEqual(self.packs.paths(), [str(payload)])
+            (payload / "package/probe.py").write_bytes(b"VALUE=2\n")
+            self.assertEqual(self.packs.paths(), [])
 
     def test_extra_files_and_changed_manifest_are_rejected(self):
         path = self.root / "test.gitml"

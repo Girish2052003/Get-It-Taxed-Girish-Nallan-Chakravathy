@@ -189,10 +189,12 @@ class LibraryPacks:
             directory, prefix = pending.pop()
             with os.scandir(directory) as entries:
                 for entry in entries:
-                    # A single non-following stat checks every entry, including
-                    # Windows reparse points. Manifest admission validates path
-                    # spelling; the caller checks exact population equality.
-                    observed = entry.stat(follow_symlinks=False)
+                    # Windows DirEntry.stat uses cached enumeration metadata
+                    # with zero file identity. Read current non-following stat
+                    # there; POSIX DirEntry.stat already makes that system call.
+                    # Manifest admission validates spelling and exact population.
+                    observed = (os.stat(entry.path, follow_symlinks=False) if os.name == "nt"
+                                else entry.stat(follow_symlinks=False))
                     if (stat.S_ISLNK(observed.st_mode)
                             or bool(getattr(observed, "st_file_attributes", 0) & 0x400)):
                         raise ValueError("An admitted library contains a link or special file")

@@ -68,9 +68,33 @@ class CalendarTests(unittest.TestCase):
             bound = {"base": "period_end", "months": 3}
             self.assertNotEqual(dates.resolve_date_bound(bound, scope), dates.resolve_date_bound(bound, scope, independent=True))
         for v in ({"base": "period_end", "months": True}, {"base": "custom"}, {"base": "period_start"},
-                  {"base": "period_end", "end_of_month": "false"}, {"base": "period_end", "days": 90}):
-            with self.assertRaises(ValueError):
-                dates.resolve_date_bound(v, scope)
+                  {"base": "period_end", "end_of_month": "false"}):
+            for independent in (False, True):
+                with self.subTest(bound=v, independent=independent), self.assertRaises(ValueError):
+                    dates.resolve_date_bound(v, scope, independent=independent)
+
+    def test_exact_day_offsets_keep_distinct_calendar_and_type_contracts(self):
+        # Day bounds are supported separately from month arithmetic. Ninety
+        # days after November 30 is not the same bound as three calendar months.
+        for start, offset, expected in (
+            ("2023-11-30", 90, "2024-02-28"),
+            ("2024-02-28", 1, "2024-02-29"),
+            ("2024-03-01", -1, "2024-02-29"),
+            ("2100-02-28", 1, "2100-03-01"),
+            ("2024-02-29", 0, "2024-02-29"),
+        ):
+            for independent in (False, True):
+                with self.subTest(start=start, offset=offset, independent=independent):
+                    self.assertEqual(expected, dates.resolve_date_bound(
+                        {"base": "period_end", "days": offset}, {"period_end": start},
+                        independent=independent))
+        for invalid in ({"days": True}, {"days": "90"}, {"days": 1.5},
+                        {"days": 3650001}, {"days": -3650001},
+                        {"days": 90, "months": 0}, {"days": 90, "end_of_month": False}):
+            for independent in (False, True):
+                with self.subTest(bound=invalid, independent=independent), self.assertRaises(ValueError):
+                    dates.resolve_date_bound({"base": "period_end", **invalid},
+                                             {"period_end": "2023-11-30"}, independent=independent)
 
 
 class FormulaTests(unittest.TestCase):
