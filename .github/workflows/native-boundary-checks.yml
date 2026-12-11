@@ -72,7 +72,7 @@ jobs:
           PYTHONPATH: engine
         shell: pwsh
         run: |
-          python -m unittest -v engine.tests.test_archive_decoder_build engine.tests.test_ml_change_guards engine.tests.test_ml_library_packs engine.tests.test_ml_request_admission engine.tests.test_ml_model_assets engine.tests.test_intelligence_shutdown engine.tests.test_hybrid_import_budget engine.tests.test_alia_ownership_contention engine.tests.test_intelligence_completion_ownership 2>&1 | Tee-Object -FilePath artifacts/native-boundary-tests.log
+          python -m unittest -v engine.tests.test_archive_decoder_build engine.tests.test_ml_change_guards engine.tests.test_ml_library_packs engine.tests.test_ml_request_admission engine.tests.test_ml_model_assets engine.tests.test_intelligence_shutdown engine.tests.test_hybrid_import_budget engine.tests.test_alia_ownership_contention engine.tests.test_intelligence_completion_ownership engine.tests.test_ml_model_admission_retry 2>&1 | Tee-Object -FilePath artifacts/native-boundary-tests.log
           if ($LASTEXITCODE -ne 0) { throw 'Native boundary regression failed.' }
       - name: Ensure the native installer compiler
         shell: pwsh

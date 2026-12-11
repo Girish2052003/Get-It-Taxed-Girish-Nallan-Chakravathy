@@ -148,7 +148,7 @@ class ModelArchiveProvisioning(unittest.TestCase):
         self.assertEqual(result["reason"], "catalogue_not_authorized")
         self.authorize()
         with self.network():
-            self.assertEqual(self.automatic.tick(resources=AVAILABLE)["state"], "completed")
+            self.assertEqual(self.automatic.tick(resources=AVAILABLE)["state"], "completed", self.manager.status())
 
     def test_current_network_memory_and_disabled_algorithm_gates_prevent_downloads(self):
         self.authorize()

@@ -177,6 +177,11 @@
         {
           "kind": "native_release",
           "scenario": "Each offered native pretrained model pack must complete the actual once-authorized model-then-library provisioning workflow and all authored functional probes with saved limits preserved."
+        },
+        {
+          "kind": "engine",
+          "path": "engine/tests/test_ml_model_admission_retry.py",
+          "scenario": "A model notification invalidates all prior proof and permits one complete fresh admission; repeated notifications, actual integrity changes and cancellation cannot produce an admitted model or another download."
         }
       ],
       "evidence": [],
@@ -818,6 +823,11 @@
           "kind": "engine",
           "path": "engine/tests/test_intelligence_completion_ownership.py",
           "scenario": "A terminal audit record does not grant idle-only mutations while its invocation still owns the foreground reservation."
+        },
+        {
+          "kind": "engine",
+          "path": "engine/tests/test_ml_model_admission_retry.py",
+          "scenario": "Model hash, population, fingerprint and link violations fail immediately; a fresh notification-only admission cannot reuse cached hashes or the old native guard."
         }
       ],
       "evidence": [],

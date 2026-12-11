@@ -121,17 +121,26 @@ def dependencies(names, config=None):
     return missing
 
 
+class AssetAdmissionChanged(ValueError):
+    """The observed guard changed or signalled after a complete hash proof."""
+
+
 def local_asset(config, *, check_cancel=None):
-    try:
-        return _local_asset(config, check_cancel=check_cancel)
-    except Exception:
-        asset = params(config).get("local_asset")
-        path = asset.get("path") if isinstance(asset, dict) else asset
-        if isinstance(path, str) and path and Path(path).is_absolute():
-            # A rejected root/ancestor may now redirect to an unrelated model.
-            # Remove its original cache and guard without following that link.
-            discard_local_asset_cache([path], resolve_paths=False)
-        raise
+    for attempt in range(2):
+        try:
+            return _local_asset(config, check_cancel=check_cancel)
+        except Exception as error:
+            asset = params(config).get("local_asset")
+            path = asset.get("path") if isinstance(asset, dict) else asset
+            if isinstance(path, str) and path and Path(path).is_absolute():
+                # A rejected root/ancestor may now redirect to an unrelated
+                # model. Discard its original proof without following the link.
+                discard_local_asset_cache([path], resolve_paths=False)
+            if not isinstance(error, AssetAdmissionChanged) or attempt:
+                raise
+            # A delayed Windows metadata notification cannot authorize cache
+            # reuse. One new guard and complete population/hash pass may prove
+            # the same pinned bytes; repeated signals still fail closed.
 
 
 def _local_asset(config, *, check_cancel=None):
@@ -204,16 +213,23 @@ def _local_asset(config, *, check_cancel=None):
         current_files = sorted(p for p in root.rglob("*") if p.is_file())
         current_fingerprint = tuple((p.relative_to(root).as_posix(), s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns, s.st_mode)
                                     for p in current_files for s in [p.stat()])
-        if (current_fingerprint != fingerprint or any(linked(p) for p in root.rglob("*"))
-                or any(linked(p) for p in (*reversed(root.parents), root))
-                or not guard_unchanged(guard)):
-            with _ASSET_LOCK:
+        changed = (current_fingerprint != fingerprint or any(linked(p) for p in root.rglob("*"))
+                   or any(linked(p) for p in (*reversed(root.parents), root)))
+        with _ASSET_LOCK:
+            # The completed hashes belong to this exact guard. A concurrent
+            # admission must not pair them with a replacement guard that did
+            # not observe the same interval. Validate and publish atomically.
+            notified = not changed and (_ASSET_GUARDS.get(key) is not guard or not guard_unchanged(guard))
+            if changed or notified:
                 _ASSET_CACHE.pop(key, None)
                 discarded = _ASSET_GUARDS.pop(key, None)
                 if discarded is not None:
                     discarded.close()
-            raise ValueError("The local model directory changed while its hashes were checked")
-        with _ASSET_LOCK:
+                if notified:
+                    wait = getattr(guard, "last_wait_result", None)
+                    detail = " (notification wait result " + str(wait) + ")" if wait is not None else ""
+                    raise AssetAdmissionChanged("The local model directory changed while its hashes were checked" + detail)
+                raise ValueError("The local model directory changed while its hashes were checked")
             if len(_ASSET_CACHE) >= 32:
                 _ASSET_CACHE.clear()
                 for discarded in _ASSET_GUARDS.values():
