@@ -71,7 +71,8 @@ The probe raises actual production button click events and uses the private
 engine. It verifies both no-provider local modes against a planless synthetic
 workbook, explicit onboarding persistence and upgrade opt-outs, branch scope,
 honest bootstrap provenance, actual ML event rendering, mode advice without
-switching, retained history/configuration, quick pause and an agentic
+switching, reviewed source authorization/revocation, retained
+history/configuration, quick pause and an agentic
 transport-failure/resume path. The local HTTP probe always returns 503; it is
 not model inference or a quality claim.
 

@@ -69,7 +69,10 @@ public partial class MainWindow
             noProviders["model_discovery"] = new JsonObject { ["auto_refresh"] = false, ["auto_capabilities"] = false, ["refresh_minutes"] = 60 };
             noProviders["planning_page_selection"] = "manual";
             await client.RequestAsync("settings.save", new JsonObject { ["settings"] = noProviders }); LoadSettings(noProviders);
-            string fixture = Path.Combine(dataDirectory, "alia-mode-fixture"); CreateAliaProbeFixture(fixture);
+            // Selected sources must be outside the private application store,
+            // just like ordinary user folders; permission tests use a sibling.
+            string fixture = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(dataDirectory))!, Path.GetFileName(dataDirectory) + "-alia-mode-fixture");
+            CreateAliaProbeFixture(fixture);
             var runs = new JsonArray();
             foreach (string mode in new[] { "deterministic", "hybrid" })
             {
@@ -87,6 +90,23 @@ public partial class MainWindow
                 await AssertAliaProbeHistoryAsync(run.Text("run_id"), mode);
                 LearningRequire(aliaAuditProgress.Text?.Contains("Machine learning", StringComparison.Ordinal) is true,
                     "The actual local audit did not render its real machine-learning decision event.");
+                if (mode == "deterministic")
+                {
+                    aliaCompany.Text = "Cedar"; aliaBranch.Text = "North";
+                    await ClickAliaProbeAsync("Refresh source permissions and jobs");
+                    await ClickAliaProbeAsync("Use current audit source");
+                    LearningRequire(aliaSourceReview.Text?.Contains(Path.Combine(fixture, "source"), StringComparison.Ordinal) is true,
+                        "Retained source authorization did not show the actual private folder for review.");
+                    aliaSourceConsent.IsChecked = true;
+                    await ClickAliaProbeAsync("Authorize reviewed source preparation");
+                    var source = aliaSourceFolders.ItemsSource!.Cast<AliaSourceRow>().SingleOrDefault(row => row.Value.Text("state") == "authorized");
+                    LearningRequire(source is not null, "The reviewed source authorization click failed: " + AliaProbeNotice);
+                    aliaSourceFolders.SelectedItem = source;
+                    await ClickAliaProbeAsync("Revoke selected source permission");
+                    LearningRequire(aliaSourceFolders.ItemsSource!.Cast<AliaSourceRow>().Single(row => row.Id == source!.Id).Value.Text("state") == "revoked",
+                        "The actual source permission revoke click did not persist.");
+                    evidence["reviewed_source_authorize_revoke_round_trip"] = true;
+                }
                 runs.Add(new JsonObject { ["mode"] = mode, ["run_id"] = run.Text("run_id"), ["status"] = run.Text("status"), ["provider_profiles"] = 0 });
             }
             SetAliaProbeInputs(Path.Combine(fixture, "master.xlsx"), Path.Combine(fixture, "source"), Path.Combine(fixture, "agentic"), "agentic");
