@@ -16,7 +16,7 @@ requirements or inventory issues. They do not become verified completion.
 
 ## Implemented and focused verification
 
-Thirty-six synthetic end-to-end tests currently pass through the shared
+The initial compiler checkpoint had thirty-six synthetic end-to-end tests through the shared
 executor and independent verification. They cover dynamic inclusive and strict
 thresholds, current scope, transaction duplicates, split and renamed sources,
 exact named measures, arithmetic projections, percentages, grouped measures,
@@ -56,14 +56,15 @@ receipt cannot certify all 673 effective symbols.
 
 Every Boolean leaf is checked for current percentage-unit evidence. Retained
 alias implementations are recorded with their captured declaration AST hashes.
-The shared snapshot hunks in `relation_schema.py` and `relations.py` are left for
-the root integration commit; the compiler commit contains only owned files.
+Shared source snapshot date bases use the same execution and independent
+reconstruction contracts as transaction dates.
 
-`legacy-engine-inventory-migration-v1.md` documents the supported contract and
-the remaining portable grammar and field-level partial-table gaps. Full legacy
-behavioral parity remains unproven; unknown material requirements remain
-explicit. The machine-readable migration record distinguishes inventory-only
-declarations from original AST characterization.
+`legacy-engine-inventory-migration-v1.md` documents the supported finite contract
+and its evidence prerequisites. The final closure section below supersedes the
+earlier portable-gap checkpoint. Universal legacy behavioral parity remains
+unproven; unknown material requirements remain explicit. The machine-readable
+migration record distinguishes inventory-only declarations from original AST
+selection, traced original function entries and current functional acceptance.
 
 Focused validation command:
 
@@ -133,3 +134,115 @@ acceptance cases. This receipt does not establish full legacy recipe coverage.
 Requirements MODE014, MODE018 and MODE020 remain partial while the finite
 stock, expiry, cost/margin, credit/history/payment and lookup-consensus families
 receive effective-AST characterization and generic replacement acceptance.
+
+## Portable relation composition and explicit field availability
+
+The compiler now lowers explicit partitioned minimum/maximum/sum/count/distinct
+measures to grouped relations joined back to the complete detail population.
+Current duplicate policy is applied before partition totals. Composite typed
+joins, source-specific predicates, five explicit source date formats, typed text
+and decimal expressions, numeric input-cell thresholds, multiline all/any lists,
+and compound numeric predicates share the existing relation evaluator. Number
+word conjunctions remain part of a complete numeric literal.
+
+Every discovered grouped report now uses a final table projection. Under the
+explicit partial contracts, a missing or contradictory grouped measure retains
+complete group identities, known sibling measures, other groups and the original
+reason. An unavailable group key, selection operand, join key, duplicate key,
+order key or input to another aggregate still blocks the task. Pure intermediate
+field projections preserve source unavailability and genuine observed blanks;
+they do not execute calculations on missing values or reinterpret an unavailable
+formula as an observed blank. Independent reconstruction rebuilds these states
+and rejects reason, value, membership or lineage changes.
+
+`Single` reductions default to exact agreement. The current instruction can
+explicitly authorize case and whitespace normalization for one text measure.
+The result retains the first observed literal and every corroborating source
+reference; conflicting groups retain other known values with a contradictory
+unknown for that one measure.
+
+Calendar-age predicates shift the observed source date forward. A month offset
+records `month_end: clamp` or `month_end: preserve`; the latter requires exact
+current wording such as `preserving month ends`. Both paths independently apply
+the policy, including leap years and February-end to March-end transitions.
+Current duration, reporting anchor and comparator are independently grounded.
+Days and weeks use a bounded day offset. No inverse-month approximation is used.
+
+Focused validation on 2026-12-11: **112 affected tests passed** in 3.048 seconds
+with one optional private-source regeneration skip, followed by the additional
+source-formula pass-through test and **47 focused stock/relation/partial tests**
+after source availability propagation was added. These include compiler-driven
+stock, credit/payment and identity cases; the full finite-family migration record
+is updated separately only after their original-body receipts are complete.
+
+## Finite family closure and final affected gate
+
+The seven required portable families now have explicit migration decisions,
+original effective-body characterization and current functional acceptance.
+The refreshed central JSON links every family to its exact receipt and actual
+test methods, and recomputes its canonical SHA-256. It retains all 673 effective
+declarations and 19 alias-retained earlier declarations. Five receipts select
+115 unique effective AST declarations; three explicit call traces establish
+99 unique named function entries. The four later family receipts contain
+164 synthetic scenarios. Those counts do not claim branch coverage or execution
+of every selected helper/class.
+
+The final margin cases exercise hidden grouped control measures, paid-plus-free
+weighted cost, complete duplicate removal before separate quantity controls,
+gross versus signed net sales, missing-return preservation, exact transaction
+bridges and ownership in both directions. Numeric grouped expression operands
+use exact row arithmetic with aggregate rounding once. Current explicit row
+`ROUND` remains a separate choice. Missing raw costs preserve known groups only
+when they do not determine the requested row membership. The actual saved
+partial workbook retains six known values and an explicit unresolved net cell.
+
+Independent review found and closed three material issues: negated text
+normalization could authorize a positive fragment, group rounding could be
+applied per row, and a positive calendar-age fragment could ignore a contrary
+month-end instruction. Each has an adversarial executable test. Source-specific
+duplicate policies, partitioned ownership before final grouping and a BETWEEN
+range alongside other conjunctions are exercised by the exact bridge cases.
+
+The contract additions are documented in `docs/specs/interfaces.md`, including
+`partial_measure_contract`, `field_availability_contract`, exclusive numeric
+group expression operands, positively authorized `single` comparison and
+forward `field_offset` policy. A canonical UTC timestamp fixture also checks
+before-bill waiver timing without discarding the time of day. Business
+attestation and authority remain current evidence inputs, not inferred facts.
+
+Final focused command on 2026-12-11:
+
+```bash
+GETITTAXED_REVIEWED_LEGACY_SOURCE=/authorized/private/reference.py \
+  PYTHONPATH=engine .venv/bin/python -m unittest \
+  engine.tests.test_deterministic_planner \
+  engine.tests.test_deterministic_partial_projection \
+  engine.tests.test_deterministic_predicates \
+  engine.tests.test_deterministic_portable_operations \
+  engine.tests.test_query_extensions engine.tests.test_relations \
+  engine.tests.test_partial_table_publication \
+  engine.tests.test_legacy_margin_cost_recipes \
+  engine.tests.test_legacy_margin_cost_characterization \
+  engine.tests.test_legacy_credit_payment_recipes \
+  engine.tests.test_legacy_stock_expiry_recipes \
+  engine.tests.test_identity_consensus \
+  engine.tests.test_deterministic_legacy_characterization
+```
+
+Result: **162 tests passed in 8.695 seconds, with no skips**. This includes
+authorized original-source receipt regeneration and current saved-report checks.
+It is a focused affected-engine gate, not a native installer or release receipt.
+
+MODE014, MODE018 and MODE020 can now be recorded as implemented pending the
+root-owned whole-release acceptance gates for this finite contract. The
+universal `complete_legacy_behavioral_parity` flag remains false. The precise
+exceptions are external business authority/completeness, historical layouts and
+uncertified function/branch equivalence, implicit financial defaults deliberately
+excluded by the binding specification, and unrecognized future wording or
+unsupported dependency/normalization forms that remain explicitly unresolved.
+
+Final fixture-strength check: the current weighted-cost case uses unequal
+delivered populations (two units at 7 and eight units at 17), so cost rate 15
+cannot be reproduced by the incorrect unweighted mean 12. The duplicate-control
+counterexample also uses the corresponding repeated-line paid/free totals.
+All eight margin recipe tests passed after this synthetic-only correction.

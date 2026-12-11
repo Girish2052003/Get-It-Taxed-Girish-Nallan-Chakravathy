@@ -1,0 +1,375 @@
+{
+  "schema_version": 1,
+  "family": "exact_identity_and_lookup_consensus",
+  "passed": true,
+  "source_sha256": "8ee4bc57dab6d7a536c9892997c8df67de72203081a7b4b73731c985d7925130",
+  "inventory_sha256": "04a05db397a6712c0d9bdbb2dc9720b7ed1e62d72a24c6ed52033b6645e57b88",
+  "method": "Executed seven final effective hash-pinned AST declarations with synthetic report/index/annotation adapters in an isolated five-second subprocess.",
+  "boundary": "Legacy fixed report-title/header aliases are characterized, not imported as universal rules. Replacement bindings must come from the current template or approved compatible memory. No original top-level bootstrap, private population, provider or installed application was executed.",
+  "anchors": [
+    {
+      "symbol_sha256": "691f87c785d060943863e5e16b324ab939df1b11a78b8506c182388054a73866",
+      "ast_sha256": "e3cc3adb0975b3fb91a440ee6c834eb1dd1a5ec03583d03d269bd532afec1a02",
+      "line": 25564
+    },
+    {
+      "symbol_sha256": "38c5848bd8aa093df82100e610910cde3819e2382b71c9bf425d6b73877667d2",
+      "ast_sha256": "4b223ecfd36c6d0fd3359e8e998c903fe31d4e31fafba386ed6b964101e5a01f",
+      "line": 25518
+    },
+    {
+      "symbol_sha256": "4dd6afc92699c9edfbdd0301914ea16a8773b8442935f46c91149391578fd094",
+      "ast_sha256": "74193a309a859fbf496fca68ba23ff25601c8d571a790e5aaa98e19669f24347",
+      "line": 25534
+    },
+    {
+      "symbol_sha256": "e53b3bd05d60cea9986aea98c8234424d860c822e56b1f6c54c2f08e6106b95e",
+      "ast_sha256": "ceaeeec7451e2df0e9ebfe25235f12029c4a3e2727189ce3a4f10ecd83d22b85",
+      "line": 25513
+    },
+    {
+      "symbol_sha256": "25a10077fba8d519caa744bb331929fd431f5d2cb98591b37f60dcbd05ae9a37",
+      "ast_sha256": "e242c5df16a437479d832178473159dd73ec83c9abc323f18e3c8b26b9d41589",
+      "line": 25539
+    },
+    {
+      "symbol_sha256": "8d8bbf93f0d295f5291df9e2be8c3dc7b662ef9fd1f6cc7d4e21dea2b71f2db8",
+      "ast_sha256": "8a2d664265ba9b49dacb6e4c3c4b37cdd5fa813bfb88cc423e867d881ac82535",
+      "line": 10509
+    },
+    {
+      "symbol_sha256": "ae7d1cb4302d110186cad1d314c4861bc697c051503d5d49f88c80ba290c2c28",
+      "ast_sha256": "024cf0b62f272fe4ee896096c09fb6e48f9e6bf20495e304b527ce7fe0bcab54",
+      "line": 10217
+    }
+  ],
+  "case_count": 18,
+  "cases": {
+    "ambiguous_manufacturer_headers_do_not_choose_a_column": {
+      "expected": {
+        "error": "missing",
+        "issues": 1,
+        "value": null
+      },
+      "observed": {
+        "error": "missing",
+        "issues": 1,
+        "notes": 0,
+        "references": [],
+        "used": [],
+        "value": null
+      },
+      "passed": true
+    },
+    "case_and_whitespace_only_identity_normalization": {
+      "expected": {
+        "error": null,
+        "value": "Exact supplied trunc."
+      },
+      "observed": {
+        "error": null,
+        "issues": 0,
+        "notes": 0,
+        "references": [
+          "synthetic-reference-1::Facts!D2"
+        ],
+        "used": [
+          "synthetic-reference-1"
+        ],
+        "value": "Exact supplied trunc."
+      },
+      "passed": true
+    },
+    "decimal_text_identity_not_reinterpreted": {
+      "expected": {
+        "error": "missing",
+        "value": null
+      },
+      "observed": {
+        "error": "missing",
+        "issues": 0,
+        "notes": 0,
+        "references": [],
+        "used": [],
+        "value": null
+      },
+      "passed": true
+    },
+    "disagreement_does_not_choose_first_source": {
+      "expected": {
+        "error": "conflicting",
+        "used": [],
+        "value": null
+      },
+      "observed": {
+        "error": "conflicting",
+        "issues": 0,
+        "notes": 0,
+        "references": [],
+        "used": [],
+        "value": null
+      },
+      "passed": true
+    },
+    "future_period_end_excluded": {
+      "expected": {
+        "error": "missing",
+        "notes": 1,
+        "used": [],
+        "value": null
+      },
+      "observed": {
+        "error": "missing",
+        "issues": 0,
+        "notes": 1,
+        "references": [],
+        "used": [],
+        "value": null
+      },
+      "passed": true
+    },
+    "future_snapshot_excluded": {
+      "expected": {
+        "error": "missing",
+        "notes": 1,
+        "used": [],
+        "value": null
+      },
+      "observed": {
+        "error": "missing",
+        "issues": 0,
+        "notes": 1,
+        "references": [],
+        "used": [],
+        "value": null
+      },
+      "passed": true
+    },
+    "historical_reference_is_qualified_once_per_source": {
+      "expected": {
+        "error": null,
+        "notes": 1,
+        "value": "Historical"
+      },
+      "observed": {
+        "error": null,
+        "issues": 0,
+        "notes": 1,
+        "references": [
+          "synthetic-reference-1::Facts!D2"
+        ],
+        "used": [
+          "synthetic-reference-1"
+        ],
+        "value": "Historical"
+      },
+      "passed": true
+    },
+    "invalid_identity_values_abstain": {
+      "expected": {
+        "values": [
+          "",
+          "",
+          "",
+          "",
+          "",
+          ""
+        ]
+      },
+      "observed": {
+        "values": [
+          "",
+          "",
+          "",
+          "",
+          "",
+          ""
+        ]
+      },
+      "passed": true
+    },
+    "issuer_and_branch_rechecked_after_index_filter": {
+      "expected": {
+        "error": null,
+        "used": [
+          "synthetic-reference-3"
+        ],
+        "value": "Right"
+      },
+      "observed": {
+        "error": null,
+        "issues": 0,
+        "notes": 0,
+        "references": [
+          "synthetic-reference-3::Facts!D2"
+        ],
+        "used": [
+          "synthetic-reference-3"
+        ],
+        "value": "Right"
+      },
+      "passed": true
+    },
+    "leading_zero_text_identity_preserved": {
+      "expected": {
+        "error": "missing",
+        "value": null
+      },
+      "observed": {
+        "error": "missing",
+        "issues": 0,
+        "notes": 0,
+        "references": [],
+        "used": [],
+        "value": null
+      },
+      "passed": true
+    },
+    "missing_identity_does_not_match": {
+      "expected": {
+        "error": "missing",
+        "value": null
+      },
+      "observed": {
+        "error": "missing",
+        "issues": 0,
+        "notes": 0,
+        "references": [],
+        "used": [],
+        "value": null
+      },
+      "passed": true
+    },
+    "missing_manufacturer_not_replaced_by_zero": {
+      "expected": {
+        "error": "missing",
+        "value": null
+      },
+      "observed": {
+        "error": "missing",
+        "issues": 0,
+        "notes": 0,
+        "references": [],
+        "used": [],
+        "value": null
+      },
+      "passed": true
+    },
+    "native_numeric_identity_matches_integer_spelling": {
+      "expected": {
+        "error": null,
+        "value": "Right"
+      },
+      "observed": {
+        "error": null,
+        "issues": 0,
+        "notes": 0,
+        "references": [
+          "synthetic-reference-1::Facts!D2"
+        ],
+        "used": [
+          "synthetic-reference-1"
+        ],
+        "value": "Right"
+      },
+      "passed": true
+    },
+    "pack_identity_not_guessed": {
+      "expected": {
+        "error": "missing",
+        "value": null
+      },
+      "observed": {
+        "error": "missing",
+        "issues": 0,
+        "notes": 0,
+        "references": [],
+        "used": [],
+        "value": null
+      },
+      "passed": true
+    },
+    "same_identity_agreement_retains_both_sources": {
+      "expected": {
+        "error": null,
+        "notes": 0,
+        "references": [
+          "synthetic-reference-1::Facts!D2",
+          "synthetic-reference-2::Facts!D2"
+        ],
+        "used": [
+          "synthetic-reference-1",
+          "synthetic-reference-2"
+        ],
+        "value": "Example Works"
+      },
+      "observed": {
+        "error": null,
+        "issues": 0,
+        "notes": 0,
+        "references": [
+          "synthetic-reference-1::Facts!D2",
+          "synthetic-reference-2::Facts!D2"
+        ],
+        "used": [
+          "synthetic-reference-1",
+          "synthetic-reference-2"
+        ],
+        "value": "Example Works"
+      },
+      "passed": true
+    },
+    "supplier_is_not_manufacturer": {
+      "expected": {
+        "error": "missing",
+        "used": [],
+        "value": null
+      },
+      "observed": {
+        "error": "missing",
+        "issues": 0,
+        "notes": 0,
+        "references": [],
+        "used": [],
+        "value": null
+      },
+      "passed": true
+    },
+    "undated_reference_is_qualified": {
+      "expected": {
+        "error": null,
+        "notes": 1,
+        "value": "Undated"
+      },
+      "observed": {
+        "error": null,
+        "issues": 0,
+        "notes": 1,
+        "references": [
+          "synthetic-reference-1::Facts!D2"
+        ],
+        "used": [
+          "synthetic-reference-1"
+        ],
+        "value": "Undated"
+      },
+      "passed": true
+    },
+    "unrecognized_reference_layout_does_not_guess": {
+      "expected": {
+        "error": "missing",
+        "value": null
+      },
+      "observed": {
+        "error": "missing",
+        "issues": 0,
+        "notes": 0,
+        "references": [],
+        "used": [],
+        "value": null
+      },
+      "passed": true
+    }
+  },
+  "sha256": "db114604bbef6e9bf05d9de3653cf4bb547a6d8303cb58b51dbb50ba39e2f103"
+}

@@ -86,6 +86,13 @@ def selected_files(roots, requested):
             if path.suffix.casefold() == ".pth":
                 omitted.append({"distribution": key, "file": name, "reason": "automatic_startup_path_or_code_is_not_admitted"})
                 continue
+            if key == "setuptools" and re.fullmatch(r"setuptools/(?:cli|gui)(?:-32|-64|-arm64)?\.exe", name):
+                # Setuptools bundles launcher templates for every Windows
+                # architecture even in its universal wheel. They generate
+                # console scripts during installation; the isolated inference
+                # worker neither installs packages nor creates these scripts.
+                omitted.append({"distribution": key, "file": name, "reason": "nonruntime_setuptools_script_launcher"})
+                continue
             canonical_name(name)
             if linked(path) or not path.is_file():
                 raise ValueError("A selected library file is linked or missing: " + name)

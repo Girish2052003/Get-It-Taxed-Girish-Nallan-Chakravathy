@@ -1,5 +1,6 @@
 """Deterministic, scoped evidence operations and independently reconstructed receipts."""
 
+import calendar
 import datetime as dt
 import json
 import operator
@@ -72,10 +73,13 @@ def date_value(value, fmt=None):
 def require_value(row, field):
     issue = row.get("evidence", {}).get("unavailable_fields", {}).get(field)
     if issue:
-        raise EvidenceError(
+        error = EvidenceError(
             issue["category"],
             f"Source {field!r} in {issue['cell']} is unavailable ({issue['detail']})",
         )
+        if issue.get("partial_measure_contract"):
+            error.inherited_partial_measure = True
+        raise error
     val = row["values"].get(field)
     need(
         val is not None and val != "",
@@ -214,6 +218,10 @@ def predicates(op, scope, *, independent=False, bound_scope=None):
             if mode == "date":
                 expected = resolve_date_bound(expected, scope if bound_scope is None else bound_scope, independent=independent)
             exp = percentages.percentage_literal(expected) if mode == "percentage" else coerce(expected, mode)
+        if "field_offset" in f:
+            from .predicate_tree import valid_filter_leaf
+            need(valid_filter_leaf(f), "unsupported", "Invalid bounded calendar field offset")
+            exp = {"field_offset": f["field_offset"], "value": exp}
         clauses.append((f"filter_{i}", f["field"], opn, exp, mode))
     if "where" in op:
         from .predicate_tree import filter_leaves
@@ -243,6 +251,7 @@ def _predicate_tree_matches(tree, row, op, *, independent=False):
         except EvidenceError as exc:
             exc.source_location = {"row": row["row"], "field": field, "predicate": "where"}
             raise
+        actual = _predicate_actual(actual, expected, independent=independent)
         expected = _predicate_expected(row, field, expected, mode, op)
         if not independent:
             return OPS[comparison](actual, expected)
@@ -283,6 +292,8 @@ def _predicate_tree_matches(tree, row, op, *, independent=False):
 
 
 def _predicate_expected(row, left_field, expected, mode, operation):
+    if isinstance(expected, dict) and set(expected) == {"value", "field_offset"}:
+        return expected["value"]
     if not isinstance(expected, dict) or set(expected) != {"value_field"}:
         return expected
     field = expected["value_field"]
@@ -295,6 +306,26 @@ def _predicate_expected(row, left_field, expected, mode, operation):
     except EvidenceError as exc:
         exc.source_location = {"row": row["row"], "field": field, "predicate": "comparison_operand"}
         raise
+
+
+def _predicate_actual(actual, expected, *, independent=False):
+    if not isinstance(expected, dict) or set(expected) != {"value", "field_offset"}:
+        return actual
+    try:
+        offset = dict(expected["field_offset"])
+        if offset.pop("month_end", None) == "preserve":
+            if independent:
+                # The verifier checks the next observed calendar day rather
+                # than reusing the execution path's month-length calculation.
+                last = actual == dt.date.max or dt.date.fromordinal(actual.toordinal() + 1).month != actual.month
+            else:
+                last = actual.day == calendar.monthrange(actual.year, actual.month)[1]
+            offset["end_of_month"] = last
+        result = resolve_date_bound({"base": "period_start", **offset},
+                                    {"period_start": actual.isoformat()}, independent=independent)
+        return date_value(result)
+    except (ValueError, TypeError, OverflowError) as error:
+        raise EvidenceError("ambiguous", "The current calendar field cannot be shifted by its declared duration: " + str(error)) from error
 
 
 def coerce(val, mode, fmt=None):
@@ -466,6 +497,26 @@ def _validated_constants(op, cells, policy=None):
     return constants
 
 
+def _authorized_text_consensus(measure, cited):
+    clauses = [part.strip() for text in cited for part in re.split(r"[;\n.]", text) if part.strip()]
+    names = {measure["field"].casefold(), measure["heading"].casefold()}
+    positive = False
+    for clause in clauses:
+        if (re.search(r"\b(?:not|never|without|don't|mustn't)\b", clause)
+                and re.search(r"\b(?:case|whitespace|normalization|normalize|ignore)\b", clause)):
+            return False
+        for name in names:
+            field = r"\[?" + re.escape(name) + r"\]?"
+            if re.search(r"(?<!\w)" + field + r"\s+(?:references?\s+)?(?:must\s+)?agree\s+exactly\b", clause):
+                return False
+            directive = r"(?:normalize|ignore) case and whitespace for " + field
+            agreement = field + r"\s+(?:references?\s+)?(?:must\s+)?agree after case and whitespace normalization"
+            destination = r"(?:\s+(?:starting|beginning) at\s+\$?[a-z]{1,3}\$?[1-9][0-9]{0,6})?"
+            if re.fullmatch(r"(?:" + directive + "|" + agreement + ")" + destination, clause):
+                positive = True
+    return positive
+
+
 def validate_task_grounding(task, context=None, *, template_cells=None, cell_policy=None):
     """Reject generated amounts/thresholds lacking actual template provenance.
 
@@ -492,7 +543,9 @@ def validate_task_grounding(task, context=None, *, template_cells=None, cell_pol
     intentional_unknowns = [column for column in op.get("columns", [])
         if op.get("partial_output_contract") == 1 and column.get("expression")
         and "NA" in expressions.inspect_expression(column["expression"])["functions"]]
-    if unavailable_columns or intentional_unknowns:
+    normalized_consensus = [measure for stage in stages for measure in stage.get("measures", [])
+                            if measure.get("comparison") == "case_whitespace"]
+    if unavailable_columns or intentional_unknowns or normalized_consensus:
         cells = _template_cells(context, template_cells)
         cited = []
         for ref in task.get("requirement_refs", []):
@@ -512,6 +565,9 @@ def validate_task_grounding(task, context=None, *, template_cells=None, cell_pol
             requested = " ".join(column["expression"].casefold().split())
             need(any(requested in text for text in cited), "ungrounded_requirement",
                  "A final NA() availability rule must retain the exact expression from the original template")
+        for measure in normalized_consensus:
+            need(_authorized_text_consensus(measure, cited),
+                 "ungrounded_requirement", "Text consensus normalization needs the current field and an explicit case/whitespace comparison instruction")
     if kind == "expression":
         info = expressions.inspect_expression(op["expression"])
         percentage_function = "PERCENT_POINTS" in info["functions"]
@@ -533,7 +589,9 @@ def validate_task_grounding(task, context=None, *, template_cells=None, cell_pol
     elif kind in ("table", "aggregate", "lookup"):
         projected = [*(op.get("columns", []) if kind == "table" else []),
                      *(column for stage in stages if stage.get("type") == "project"
-                       for column in stage.get("columns", []))]
+                       for column in stage.get("columns", [])),
+                     *(measure for stage in stages if stage.get("type") == "group"
+                       for measure in stage.get("measures", []) if "expression" in measure)]
         for column in projected:
             if column.get("expression"):
                 info = expressions.inspect_expression(column["expression"])
@@ -547,7 +605,7 @@ def validate_task_grounding(task, context=None, *, template_cells=None, cell_pol
         need(set(op.get("constants", {})) <= used, "ungrounded_requirement", "Every projection constant must be used")
     # Exact/text identity filters may contain numeric-looking identifiers. Only
     # predicates explicitly interpreted numerically are financial literals here.
-    offsets, day_offsets, fixed_dates, field_comparisons = [], [], [], []
+    offsets, day_offsets, fixed_dates, field_comparisons, calendar_fields = [], [], [], [], []
     selections = [(op, clause) for clause in [*op.get("filters", []), *op.get("having", [])]]
     if "where" in op:
         from .predicate_tree import filter_leaves
@@ -563,6 +621,10 @@ def validate_task_grounding(task, context=None, *, template_cells=None, cell_pol
         if "value_field" in clause:
             field_comparisons.append(clause)
             continue
+        if "field_offset" in clause:
+            calendar_fields.append(clause)
+            offsets.extend([clause["field_offset"]["months"]] if "months" in clause["field_offset"] else [])
+            day_offsets.extend([clause["field_offset"]["days"]] if "days" in clause["field_offset"] else [])
         numeric_default = clause["op"] in {"gt", "ge", "lt", "le"} or clause.get("field") in {"$aggregate", *(m["heading"] for m in owner.get("measures", []))}
         mode = clause.get("value_type", "decimal" if numeric_default else "exact")
         if mode == "date":
@@ -582,6 +644,7 @@ def validate_task_grounding(task, context=None, *, template_cells=None, cell_pol
     constants = _validated_constants(op, cells, policy)
     permitted = {number(value) for value in constants.values()}
     cited_text = []
+    from .numeric_literals import numeric_occurrences
     for ref in task.get("requirement_refs", []):
         location = ref.get("instruction_id") or str(ref.get("cell", "")).upper()
         source = cells.get((ref.get("sheet"), location), {})
@@ -591,7 +654,6 @@ def validate_task_grounding(task, context=None, *, template_cells=None, cell_pol
             actual = ref["text"]
         need(actual is not None and str(actual) == ref.get("text"), "ungrounded_requirement", "A numeric requirement citation differs from the actual template")
         cited_text.append(str(actual))
-        from .numeric_literals import numeric_occurrences
         cited_numbers = [value for _, _, value in numeric_occurrences(str(actual))]
         if cited_numbers and not annotation and _numeric_template_reference(source):
             need(static_input_allowed(ref.get("sheet"), str(ref.get("cell", "")).upper(), policy),
@@ -601,6 +663,13 @@ def validate_task_grounding(task, context=None, *, template_cells=None, cell_pol
         from .requirements import checked_predicates
         try:
             checked_predicates(field_comparisons, task.get("requirement_refs", []))
+        except PlanError as exc:
+            raise EvidenceError("ungrounded_requirement", str(exc)) from exc
+    if calendar_fields:
+        from .requirements import check_calendar_field_predicate
+        try:
+            for predicate in calendar_fields:
+                check_calendar_field_predicate(predicate, task.get("requirement_refs", []))
         except PlanError as exc:
             raise EvidenceError("ungrounded_requirement", str(exc)) from exc
     if percentage_function:
@@ -620,21 +689,21 @@ def validate_task_grounding(task, context=None, *, template_cells=None, cell_pol
         need(any(text in citation for citation in cited_text), "ungrounded_requirement",
              "A generated function text literal has no matching text in the cited template")
     if offsets:
-        words = "zero one two three four five six seven eight nine ten eleven twelve".split()
         durations = set()
         for text in cited_text:
-            for match in re.finditer(r"(?<![\w.])([+-]?\d+|" + "|".join(words) + r")[\s-]+months?\b", text, re.I):
-                token = match.group(1).lower()
-                durations.add(abs(int(token)) if token not in words else words.index(token))
+            for _, end, value in numeric_occurrences(text):
+                match = re.match(r"[\s-]+(months?|years?)\b", text[end:], re.I)
+                if match and value == value.to_integral_value():
+                    durations.add(abs(int(value)) * (12 if match[1].casefold().startswith("year") else 1))
         need(all(type(offset) is int and abs(offset) in durations for offset in offsets),
              "ungrounded_requirement", "Calendar month offset has no matching duration in cited template instructions")
     if day_offsets:
-        words = "zero one two three four five six seven eight nine ten eleven twelve".split()
         durations = set()
         for text in cited_text:
-            for match in re.finditer(r"(?<![\w.])([+-]?\d+|" + "|".join(words) + r")[\s-]+days?\b", text, re.I):
-                token = match.group(1).lower()
-                durations.add(abs(int(token)) if token not in words else words.index(token))
+            for _, end, value in numeric_occurrences(text):
+                match = re.match(r"[\s-]+(days?|weeks?)\b", text[end:], re.I)
+                if match and value == value.to_integral_value():
+                    durations.add(abs(int(value)) * (7 if match[1].casefold().startswith("week") else 1))
         need(all(type(offset) is int and abs(offset) in durations for offset in day_offsets),
              "ungrounded_requirement", "Calendar day offset has no matching duration in cited template instructions")
     for literal in literal_values:
@@ -666,6 +735,7 @@ def choose(rows, clauses, op):
                 exc.source_location = {"row": row["row"], "field": field, "predicate": label}
                 raise
             compare_value = _predicate_expected(row, field, expected, mode, op)
+            val = _predicate_actual(val, expected)
             if not OPS[comparison](val, compare_value):
                 excluded[label].append(row["row"])
                 break
@@ -716,6 +786,7 @@ def reconstruct_selection(rows, clauses, op):
             actual = (percentages.percentage_operand(require_value(record, field), record.get("units", {}).get(field))
                       if mode == "percentage" else coerce(require_value(record, field), mode, op.get("date_format")))
             compare_value = _predicate_expected(record, field, expected, mode, op)
+            actual = _predicate_actual(actual, expected, independent=True)
             if comparison == "in":
                 accepted = any(actual == item for item in compare_value)
             elif comparison == "contains":

@@ -9,7 +9,7 @@ public partial class MainWindow
 {
     // Used by the headless control runner and both installed native probes.
     // Clicks traverse the displayed production buttons and private JSON-RPC.
-    internal async Task<JsonObject> ExerciseAliaBindingsAsync(EngineClient client, JsonObject demonstration, string dataDirectory)
+    internal async Task<JsonObject> ExerciseAliaBindingsAsync(EngineClient client, JsonObject demonstration, string dataDirectory, bool provisioningOnly = false)
     {
         if (!IntelligenceProbe || !demonstration.Flag("demonstration") || RunIsBusy(demonstration))
             throw new InvalidOperationException("ALIA form checks need an explicit synthetic probe window.");
@@ -58,6 +58,8 @@ public partial class MainWindow
             await ClickAliaProbeAsync("Suggest a next step");
             LearningRequire(aliaInlineStatus.Text?.Contains("General workflow", StringComparison.Ordinal) is true, "The inline advice did not distinguish an authored workflow prior from learned preferences.");
             evidence["bootstrap_provenance_rendered"] = true; evidence["inline_advice_without_learning_page"] = true;
+            evidence["model_catalogue_controls"] = await ExerciseModelCatalogueBindingsAsync(client, originalSettings);
+            if (provisioningOnly) { evidence["scope"] = "onboarding_and_model_provisioning_controls"; return evidence; }
             aliaCompany.Text = "Cedar"; aliaBranch.Text = "North"; await ClickAliaProbeAsync("Inspect retained model scope");
             string northScope = aliaLastResult.Text("scope");
             aliaBranch.Text = "South";
@@ -158,6 +160,61 @@ public partial class MainWindow
             await client.RequestAsync("intelligence.configure", new JsonObject { ["config"] = originalIntelligence });
             await client.RequestAsync("settings.save", new JsonObject { ["settings"] = originalSettings }); LoadSettings(originalSettings);
             engine = oldClient; ready = oldReady; SetAliaProbeRun(oldRun ?? new JsonObject());
+        }
+    }
+    private async Task<JsonObject> ExerciseModelCatalogueBindingsAsync(EngineClient client, JsonObject settings)
+    {
+        var originalSources = (await client.RequestAsync("intelligence.provisioning.status"))["sources"]?.DeepClone() ?? new JsonArray();
+        var offline = (JsonObject)settings.DeepClone(); offline["network_mode"] = "offline";
+        try
+        {
+            await client.RequestAsync("settings.save", new JsonObject { ["settings"] = offline }); LoadSettings(offline);
+            await RefreshMlProvisioningAsync();
+            var source = new JsonObject { ["kind"] = "model_asset", ["id"] = "alia-synthetic-model-metadata",
+                ["title"] = "Synthetic metadata only; never downloaded", ["platform"] = "any", ["algorithms"] = new JsonArray("sentence_transformer"),
+                ["url"] = "https://example.invalid/synthetic-never-fetched.zip", ["sha256"] = new string('a', 64), ["bytes"] = 2048,
+                ["extracted_bytes"] = 1024, ["file_count"] = 2, ["content_sha256"] = new string('b', 64),
+                ["provenance"] = new JsonObject { ["source"] = "https://example.invalid/synthetic-model", ["licence"] = "Synthetic UI metadata" } };
+            var catalogue = new JsonObject { ["schema"] = 1, ["kind"] = "get-it-taxed-optional-ml-catalogue",
+                ["application_version"] = (await client.RequestAsync("hello")).Text("version"), ["packs"] = new JsonArray(source) };
+            var choices = SelectMlCatalogueSources(catalogue, (JsonObject)mlProvisioningSnapshot["runtime"]!, catalogue.Text("application_version"));
+            LearningRequire(choices.Count == 1 && choices[0].Text("kind") == "model_asset"
+                && choices[0]?["provenance"].Text("licence") == "Synthetic UI metadata", "Catalogue import lost the portable model-data contract or declared provenance.");
+            mlPackConsent.IsChecked = true;
+            await RunMlProvisioningAsync("intelligence.provisioning.configure", new JsonObject { ["sources"] = choices });
+            mlPackGroups.SelectedItem = mlPackGroups.ItemsSource!.Cast<MlPackGroup>().Single(group => group.Value["algorithms"].Entries().Any(item => item.Text("id") == "sentence_transformer"));
+            ShowMlPackGroup();
+            LearningRequire(mlPackSources.SelectedItem is MlPackSource selected && selected.Value.Text("kind") == "model_asset"
+                && mlPackSourceDetails.Text?.Contains("Synthetic UI metadata", StringComparison.Ordinal) is true
+                && (mlPackSourceDetails.Text ?? "").Contains(new string('a', 64), StringComparison.Ordinal), "The selected model did not display its exact archive hash and licence for review.");
+            var before = (await client.RequestAsync("intelligence.provisioning.status"))["job"]?.DeepClone();
+            mlPackConsent.IsChecked = false;
+            await ClickAliaProbeAsync("Install selected library or model");
+            LearningRequire(AliaProbeNotice.Contains("authorize", StringComparison.OrdinalIgnoreCase), "The model install click bypassed its explicit consent control.");
+            mlPackConsent.IsChecked = true;
+            await ClickAliaProbeAsync("Install selected library or model");
+            LearningRequire(AliaProbeNotice.Contains("Online mode", StringComparison.OrdinalIgnoreCase)
+                && JsonNode.DeepEquals(before, (await client.RequestAsync("intelligence.provisioning.status"))["job"]),
+                "The actual model-install RPC bypassed saved offline permission or started a download.");
+            await PollAliaAsync(true);
+            aliaChoices["autonomous_provisioning"].IsChecked = true;
+            await ClickAliaProbeAsync("Accept and save choices");
+            var authorized = await client.RequestAsync("intelligence.alia.runtime.status");
+            LearningRequire(authorized["policy"].Flag("autonomous_provisioning")
+                && authorized["policy"].Text("catalogue_sha256") == mlProvisioningSnapshot.Text("catalogue_sha256")
+                && !authorized["policy"].Flag("persistent_runtime"), "The reviewed model catalogue did not acquire its exact explicit permission commitment.");
+            aliaChoices["autonomous_provisioning"].IsChecked = false;
+            await ClickAliaProbeAsync("Accept and save choices");
+            return new JsonObject { ["portable_model_metadata_retained"] = true, ["source_hash_and_licence_rendered"] = true,
+                ["actual_install_button_requires_consent"] = true, ["actual_install_rpc_obeys_offline_permission"] = true,
+                ["explicit_catalogue_permission_round_trip"] = true, ["weights_downloaded"] = false, ["model_quality_tested"] = false };
+        }
+        finally
+        {
+            await client.RequestAsync("intelligence.alia.configure", new JsonObject { ["choices"] = new JsonObject { ["autonomous_provisioning"] = false } });
+            await client.RequestAsync("intelligence.provisioning.configure", new JsonObject { ["sources"] = originalSources });
+            await client.RequestAsync("settings.save", new JsonObject { ["settings"] = settings.DeepClone() }); LoadSettings(settings);
+            await RefreshMlProvisioningAsync(); ApplyAliaRuntime(await client.RequestAsync("intelligence.alia.runtime.status"), true);
         }
     }
     private static async Task<JsonObject> WaitAliaProbeRunAsync(EngineClient client, string id)

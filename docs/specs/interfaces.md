@@ -116,8 +116,74 @@ task = {id:str,sheet:str,target:str,kind:str,depends_on:[id],operation:{...},req
 operation types: aggregate, table, lookup, expression, observation, unresolved.
 query fields: table_id; filters:[{field,op:eq|ne|gt|ge|lt|le|in|contains,value}]; scope_fields:{company?:column,branch?:column,date?:column}; aggregate:sum|count|min|max|average; field; columns:[{heading,field?,expression?}]; group_by:[field]; deduplicate:false|true (only explicit); rounding:{places:2,mode:half_even|half_up|down} optional.
 Tabular operations may use `column_offsets:[0,1,3]` for physical columns relative to their target; omitted offsets retain contiguous placement. Offsets begin at zero and strictly increase, with one offset per projected/grouped output. Independent `output_columns[].column_offset` values require exact current heading citations; complete unique aligned heading rows can supply them automatically. `contracts.query_output_offsets(op)` returns the actual selected offsets, while `query_output_width(op)` returns their physical span. Ownership, static-input exclusion, repair invariants and formula dependencies use selected offsets so spacers remain separate.
-Instead of `table_id`, a query may supply a finite `relation` tree. Source/family, union and typed joins can contain `group:{type,input,group_by,measures,filters?,deduplicate?,deduplicate_by?,rounding?}` and `project:{type,input,columns,rounding?}` nodes. Group measures are `sum,count,min,max,average,single`; `single` requires all observed values to agree. Project expressions use the preceding node's fields and checked operation constants. Nested filters and expressions retain current-template grounding, source coverage, exact arithmetic and independent reconstruction. See [relational-api.md](relational-api.md) for the closed contracts and provenance records.
+Instead of `table_id`, a query may supply a finite `relation` tree. Source/family, union and typed joins can contain `group:{type,input,group_by,measures,filters?,where?,deduplicate?,deduplicate_by?,rounding?,date_format?,partial_measure_contract?}` and `project:{type,input,columns,rounding?,filters?,where?,deduplicate?,deduplicate_by?,date_format?,field_availability_contract?}` nodes. Group measures are `sum,count,count_nonblank,count_distinct,min,max,average,single`; `single` requires all observed values to agree. Project expressions use the preceding node's fields and checked operation constants. Nested filters and expressions retain current-template grounding, source coverage, exact arithmetic and independent reconstruction. See [relational-api.md](relational-api.md) for the base relation/provenance contracts; the additive v0.6 availability and calendar contracts below are validated by the same relation schema.
 expression: safe decimal expression string; named variables map from verified upstream results; references like `Annexure A!B4` resolved by planner into task IDs/variables. Existing Excel formulas preserve text; only supported evaluator forms accepted. observation: text with named result substitutions (never raw unverified AI figures). unresolved: reason + category.
+
+### Typed selection and forward calendar fields
+
+`where` is a bounded tree of `{all:[...]}`, `{any:[...]}` or `{not:...}` with typed
+filter leaves. It admits at most 512 nodes, depth 32, and 128 children per
+all/any gate. Every branch is independently reconstructed. A required predicate
+under OR is entailed only when every admitted branch enforces it. Existing
+`filters` remain a mandatory conjunction; group/project stages use the same
+selection contracts before their own transform.
+
+A leaf may use `{field,op,value_field,value_type}` for `eq/ne/gt/ge/lt/le` with
+`value_type: exact|text|decimal|date`. `value_field` is exclusive with a literal
+`value`. Both physical operands, comparator and type require original current
+wording and source lineage. Numeric units must agree. Text identifiers retain
+leading zeros. `{field,op:is_blank|is_not_blank}` contains no value member;
+unavailable formulas or unmatched joins are not observed blanks.
+
+A date leaf may instead include `field_offset`:
+
+```json
+{"field":"Held date","op":"le","value_type":"date",
+ "value":{"base":"period_end","months":0},
+ "field_offset":{"months":1,"month_end":"preserve"}}
+```
+
+The field is shifted **forward**, then compared with the reporting bound.
+`field_offset` is exactly `{months:N,month_end:clamp|preserve}` or `{days:N}`;
+N is a nonnegative integer bounded at 120000 months or 3650000 days. It is
+exclusive with `value_field`, admits only the six comparison operators and
+requires date type. `clamp` preserves the day when possible; `preserve` also
+preserves an observed month-end (February end to March end). Execution and the
+verifier implement the calendar arithmetic independently. Overflow is unresolved.
+
+Current wording such as `age of [Held date] as of period end at least one month
+preserving month ends` grounds the duration, reversed date comparator, bound and
+policy. The compiler also excludes starts after that reporting bound. Plain
+calendar-month wording records `clamp`; preserve requires explicit positive
+authority. Attached negation or contrary policies cannot authorize a fragment
+of a proposed rule. An independent required predicate retains the exact offset
+and policy when checking population entailment. The existing relative-bound
+`{base,months,end_of_month?}` and exclusive `{base,days}` forms remain distinct
+from this offset of an observed source field.
+
+### Grouped expression and consensus operands
+
+A group measure is normally `{heading,aggregate,field}` (row `count` has no
+field). A numeric `sum/min/max/average` may use an exclusive `expression` operand
+instead of `field`. Variables must be fields of the immediate input relation.
+Expressions admit numeric operands and the existing arithmetic grammar with
+`ABS, ROUND, ROUNDUP, ROUNDDOWN, TRUNC, INT, CEILING, FLOOR, SUM, MIN, MAX`.
+String functions, source-code execution and implicit constants are not admitted.
+All literal numbers retain exact current-template grounding and source operands
+participate in complete-population coverage and lineage.
+
+Each row expression is evaluated exactly through the existing independent
+arithmetic paths. Aggregate rounding is applied once after reduction. Row
+rounding requires an explicit current `ROUND` call. Unsupported/nonterminating
+row arithmetic without such a rule remains a whole-task failure.
+
+`single` may specify `value_type`; its default agreement is exact. Only a text
+single measure may add `comparison:case_whitespace`. Positive current clauses
+must name the field or output: `normalize case and whitespace for Manufacturer`,
+or `Manufacturer references must agree after case and whitespace normalization`.
+Negation or an exact-agreement contradiction rejects that normalization. The
+reduction returns the first observed literal and retains every corroborating
+source row; it does not choose a majority, supplier substitute or fuzzy match.
 
 ## Execution
 `execution.execute_task(task:dict, context:dict) -> dict` with {status:computed|partial|unresolved,value,writes:[{sheet,cell,value,kind}],evidence:dict,reason?,category?}.
@@ -137,8 +203,10 @@ authority. Bound columns retain their existing field/expression definitions.
 
 Partial projection requires a completely admitted source inventory and a fully
 proved row population, relation, selection and ordering. Missing scope, filters,
-join/cardinality dependencies, group measures, or ordered keys withhold the
-whole table. Only unavailable final operands, a zero denominator in a final
+join/cardinality dependencies, group identities, or ordered keys withhold the
+whole table. Ordinary group measures remain atomic; only the explicit grouped
+availability extension below can carry an unknown measure to the final table.
+Unavailable final operands, a zero denominator in a final
 expression, or an explicitly cited final `NA()` availability rule can become
 cell-level unknowns. The latter requires the exact expression in a checked
 original template citation and accepts only the evaluator's canonical explicit
@@ -148,6 +216,34 @@ retaining known liability. No statutory deadline or payment rule is inferred.
 General grammar, arithmetic limits,
 rounding and nonterminating decimal failures remain whole-task failures. Both
 arithmetic paths reconstruct these decisions independently.
+
+#### Availability through relation stages
+
+A `group` below an explicit partial final table may set
+`partial_measure_contract:1`. All input rows, selection and group keys must be
+proved. Missing/ambiguous/unsupported raw numeric operands can withhold one
+measure for that group, and conflicting `single` values can withhold its
+consensus. Known sibling measures and other groups remain available. Numeric
+expression operands receive the same raw-input preflight; arithmetic/rounding
+errors after preflight remain atomic. An unknown prior grouped measure cannot
+feed another aggregate. Unknowns used in filters, order keys, duplicate keys or
+join/group identity still withhold the entire task.
+
+A `project` below an explicit partial final table may set
+`field_availability_contract:1`. Pure field pass-through preserves genuine
+observed blanks and source-unavailable provenance without calculating a value.
+Missing/formula-unavailable/unmatched-join fields stay unavailable when consumed
+later. Expressions remain strict intermediate calculations; this flag cannot
+turn their failure into a partial calculation. The compiler emits these flags
+only inside a top-level `table` with `partial_output_contract:1`; schema validation
+rejects them outside that boundary.
+
+Group receipts include the complete partition positions, known measure values
+and `unavailable_measures` category/reason/required-field records. Project receipts
+preserve the mapped unavailable records alongside the same physical provenance.
+Independent reconstruction checks both, including reason and lineage tampering.
+No stage availability marker is a zero, known blank, complete result or verified
+upstream value. Only final publication may withhold the affected output cells.
 
 A partial result carries `status:"partial"`, `partial_output_contract:1`, known
 `writes` only, and the complete rectangular `value` matrix. Every unknown matrix

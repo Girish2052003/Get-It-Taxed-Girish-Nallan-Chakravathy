@@ -6,6 +6,7 @@ knowledge, financial answers, source authority or experiment safety.
 """
 from __future__ import annotations
 
+import copy
 import json
 import math
 import re
@@ -14,6 +15,7 @@ from ..algorithms.optimization import ActiveLearning
 from ..behavioral import ACTIONS, PAGES
 from ..contracts import CAPABILITIES
 from ..resources import resources
+from ..runtime import LearningInterrupted
 from ..store import canonical, clean, digest, normalized, now
 from .automl import AutoML
 from .bootstrap import BootstrapManager, row_features, workflow_prior
@@ -380,6 +382,20 @@ class CognitiveIntelligence:
             config = self.service.config()
             return resource_proposal(config, resources(config), operations=self.operations.measured_operations(scope["key"]))
         if suffix == "asset.evaluate":
-            return self.bootstrap_manager.evaluate_local_asset(scope, params.get("algorithm_id"),
+            result = self.bootstrap_manager.evaluate_local_asset(scope, params.get("algorithm_id"),
                 cancelled=lambda: not self._current(scope, epoch) or not self.service.config()["enabled"])
+            # Application routes this explicit mutation through its existing
+            # maintenance lease. Re-evaluation can qualify previously admitted
+            # data without fetching the same archive again.
+            if result.get("status") == "evaluated":
+                with self.service.lock:
+                    config = self.service.config()
+                    if not self._current(scope, epoch) or not config["enabled"]:
+                        raise LearningInterrupted("The asset evaluation scope or permission changed before admission.")
+                    assets = copy.deepcopy(config["local_assets"])
+                    asset = assets.get(params.get("algorithm_id"), {})
+                    if asset.get("archive_sha256") and asset.get("sha256") == result["asset_sha256"]:
+                        asset["functional_evaluation"] = copy.deepcopy(result)
+                        self.store.configure({"local_assets": assets})
+            return result
         raise ValueError("Unknown ALIA cognitive request.")

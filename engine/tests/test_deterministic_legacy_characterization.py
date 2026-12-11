@@ -101,6 +101,40 @@ class LegacyCharacterization(unittest.TestCase):
         self.assertEqual(record["declarations"][0]["ast_sha256"], record["rebindings"][0]["captured_ast_sha256"])
         self.assertEqual(1, record["counts"]["overridden_declarations_retained_by_alias"])
 
+    def test_finite_family_disposition_binds_original_receipts_and_real_current_tests(self):
+        migration = json.loads((ROOT / "docs/specs/legacy-engine-inventory-migration-v1.json").read_text())
+        self.assertEqual(fingerprint({k: v for k, v in migration.items() if k != "sha256"}), migration["sha256"])
+        self.assertFalse(migration["complete_legacy_behavioral_parity"])
+        self.assertEqual("implemented_and_verified", migration["finite_portable_capability_contract"]["status"])
+        self.assertEqual([], migration["remaining_portable_gaps"])
+        self.assertEqual([], migration["finite_portable_capability_contract"]["remaining_required_capabilities"])
+        anchored, entered, receipt_ids = set(), set(), set()
+        for entry in migration["characterization_receipts"]:
+            receipt = json.loads((ROOT / entry["path"]).read_text())
+            self.assertEqual(entry["sha256"], fingerprint({k: v for k, v in receipt.items() if k != "sha256"}))
+            self.assertEqual(migration["source_sha256"], receipt["source_sha256"])
+            self.assertEqual(migration["inventory_sha256"], receipt["inventory_sha256"])
+            self.assertEqual(entry["anchored_declarations"], len(receipt["anchors"]))
+            anchored.update((item["symbol_sha256"], item["line"], item["ast_sha256"]) for item in receipt["anchors"])
+            entered.update(receipt.get("executed_declarations", []))
+            receipt_ids.add(entry["id"])
+        self.assertEqual((115, 99), (len(anchored), len(entered)))
+        self.assertEqual(len(anchored), migration["counts"]["original_ast_selected_unique_declarations"])
+        self.assertEqual(len(entered), migration["counts"]["original_named_function_entries_traced"])
+        recorded = {(item["symbol_sha256"], item["line"], item["ast_sha256"])
+                    for item in migration["declarations"] if item.get("characterization_receipts")}
+        self.assertEqual(anchored, recorded)
+        self.assertEqual(7, len(migration["portable_families"]))
+        self.assertEqual(7, len({family["id"] for family in migration["portable_families"]}))
+        for family in migration["portable_families"]:
+            self.assertEqual("implemented_and_verified", family["status"])
+            self.assertEqual([], family["remaining_required_capabilities"])
+            self.assertTrue(set(family["original_receipts"]) <= receipt_ids)
+            self.assertTrue(family["shared_primitives"] and family["external_evidence_prerequisites"])
+            for name in family["acceptance_tests"]:
+                module, owner, method = name.rsplit(".", 2)
+                self.assertTrue(callable(getattr(getattr(__import__(module, fromlist=[owner]), owner), method)), name)
+
     def test_pure_legacy_receipt_has_current_reviewed_ast_anchors_and_observations(self):
         receipt = json.loads((ROOT / "docs/specs/legacy-engine-inventory-characterization-v1.json").read_text())
         inventory = json.loads((ROOT / "docs/specs/legacy-engine-inventory-v1.json").read_text())

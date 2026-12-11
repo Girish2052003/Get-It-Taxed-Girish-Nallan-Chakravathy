@@ -1,0 +1,80 @@
+{
+  "schema": 1,
+  "kind": "get-it-taxed-model-asset-policy",
+  "models": [
+    {
+      "id": "paraphrase-minilm-l3-v2",
+      "title": "MiniLM L3 sentence encoder (Apache-2.0)",
+      "algorithm_id": "sentence_transformer",
+      "repository": "sentence-transformers/paraphrase-MiniLM-L3-v2",
+      "revision": "4ca70771034acceecb2e72475f72050fcdde4ddc",
+      "provenance": {
+        "source": "https://huggingface.co/sentence-transformers/paraphrase-MiniLM-L3-v2/tree/4ca70771034acceecb2e72475f72050fcdde4ddc",
+        "licence": "Apache-2.0"
+      },
+      "files": {
+        "1_Pooling/config.json": {
+          "sha256": "4be450dde3b0273bb9787637cfbd28fe04a7ba6ab9d36ac48e92b11e350ffc23",
+          "bytes": 190,
+          "url": "https://huggingface.co/sentence-transformers/paraphrase-MiniLM-L3-v2/resolve/4ca70771034acceecb2e72475f72050fcdde4ddc/1_Pooling/config.json"
+        },
+        "README.md": {
+          "sha256": "367a3b024bae0609cd4c9c355d4ef968a974c03d9bde297550508472e5dc0db9",
+          "bytes": 3828,
+          "url": "https://huggingface.co/sentence-transformers/paraphrase-MiniLM-L3-v2/resolve/4ca70771034acceecb2e72475f72050fcdde4ddc/README.md"
+        },
+        "config.json": {
+          "sha256": "fc00f0ca1c3380f17937a4050908dd2cf743c36bebe437cf448b8aa4e7ddfe4d",
+          "bytes": 629,
+          "url": "https://huggingface.co/sentence-transformers/paraphrase-MiniLM-L3-v2/resolve/4ca70771034acceecb2e72475f72050fcdde4ddc/config.json"
+        },
+        "config_sentence_transformers.json": {
+          "sha256": "b8c64b5cece00d8424b4896ea75b512b6008576088497609dfeb6bd63e6d36b8",
+          "bytes": 122,
+          "url": "https://huggingface.co/sentence-transformers/paraphrase-MiniLM-L3-v2/resolve/4ca70771034acceecb2e72475f72050fcdde4ddc/config_sentence_transformers.json"
+        },
+        "model.safetensors": {
+          "sha256": "cf1e4e2d420c664973037c3c73125d7a8fc69952495093ef8f50596f8943a433",
+          "bytes": 69569488,
+          "url": "https://huggingface.co/sentence-transformers/paraphrase-MiniLM-L3-v2/resolve/4ca70771034acceecb2e72475f72050fcdde4ddc/model.safetensors"
+        },
+        "modules.json": {
+          "sha256": "8f4b264b80206c830bebbdcae377e137925650a433b689343a63bdc9b3145460",
+          "bytes": 229,
+          "url": "https://huggingface.co/sentence-transformers/paraphrase-MiniLM-L3-v2/resolve/4ca70771034acceecb2e72475f72050fcdde4ddc/modules.json"
+        },
+        "sentence_bert_config.json": {
+          "sha256": "70f4448f31320443fe3557cacea5abf2dcc4915dda8c80646bec9f3bb0aa5a1f",
+          "bytes": 53,
+          "url": "https://huggingface.co/sentence-transformers/paraphrase-MiniLM-L3-v2/resolve/4ca70771034acceecb2e72475f72050fcdde4ddc/sentence_bert_config.json"
+        },
+        "special_tokens_map.json": {
+          "sha256": "303df45a03609e4ead04bc3dc1536d0ab19b5358db685b6f3da123d05ec200e3",
+          "bytes": 112,
+          "url": "https://huggingface.co/sentence-transformers/paraphrase-MiniLM-L3-v2/resolve/4ca70771034acceecb2e72475f72050fcdde4ddc/special_tokens_map.json"
+        },
+        "tokenizer.json": {
+          "sha256": "a9576e4dadfe7f78f071a1c00ba6902cc83ec6ed7e9b590ee974950bd4d54393",
+          "bytes": 466248,
+          "url": "https://huggingface.co/sentence-transformers/paraphrase-MiniLM-L3-v2/resolve/4ca70771034acceecb2e72475f72050fcdde4ddc/tokenizer.json"
+        },
+        "tokenizer_config.json": {
+          "sha256": "bebb08142e831e77fd87b6fac54626c2ca527ad27203e9de5e787f1e8063608b",
+          "bytes": 314,
+          "url": "https://huggingface.co/sentence-transformers/paraphrase-MiniLM-L3-v2/resolve/4ca70771034acceecb2e72475f72050fcdde4ddc/tokenizer_config.json"
+        },
+        "vocab.txt": {
+          "sha256": "07eced375cec144d27c900241f3e339478dec958f92fddbc551f295c992038a3",
+          "bytes": 231508,
+          "url": "https://huggingface.co/sentence-transformers/paraphrase-MiniLM-L3-v2/resolve/4ca70771034acceecb2e72475f72050fcdde4ddc/vocab.txt"
+        },
+        "LICENSE": {
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "bytes": 11358,
+          "url": "https://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      }
+    }
+  ],
+  "policy": "Download only the complete exact SHA-256 and byte population below during an explicit release build. Publisher immutable revision and LFS/Git blob commitments were independently checked. The admitted data archive includes the upstream model card and Apache-2.0 licence. Model-data integrity and a native authored functional check do not establish financial, multilingual or client-specific semantic correctness."
+}

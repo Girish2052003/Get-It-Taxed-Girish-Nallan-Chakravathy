@@ -27,7 +27,7 @@ recorded reason; no simulated progress percentage is added.
 The first-use ALIA review is on the audit page. A new installation displays
 recommended choices; upgrades preserve existing false privacy choices. Only
 the explicit **Accept and save choices** button sends consent. Automatic
-library downloads are never preselected and require a reviewed catalogue
+library and model-data downloads are never preselected and require a reviewed catalogue
 fingerprint. Source preparation has a separate disclosed permission. Refreshes
 preserve unsaved drafts. Pause and workflow navigation suggestions are available
 from every page, without visiting Learning.
@@ -41,6 +41,13 @@ cancelled. Source paths are shown only in this private, intentional permission
 view.
 
 Optional local model import accepts declared HTTPS source and licence metadata.
+The same optional-capability selector also accepts `model_asset` catalogue
+entries. It displays the selected archive hash, source, licence and expansion
+budget before installation. Manual installation sends the reviewed catalogue
+fingerprint; a stale selection is rejected. Once-authorized background installs
+use the same catalogue commitment and durable download budgets. Model admission
+is followed by a supported encoder's bounded functional check when its libraries
+are available. An unavailable or failed check stays explicitly unqualified.
 Missing provenance remains explicit. The separate asset evaluation is a bounded
 local functional check of supported encoders. The bundled prior is labelled as
 project-authored synthetic structural training and evaluation. Neither an asset

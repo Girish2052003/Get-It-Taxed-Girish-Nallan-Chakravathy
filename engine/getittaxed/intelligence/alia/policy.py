@@ -45,7 +45,7 @@ def validate_policy(value):
         if type(result[key]) is not int or not low <= result[key] <= high:
             raise ValueError("The intelligence resource policy has an invalid bounded setting.")
     if result["max_pack_bytes"] > result["daily_download_bytes"]:
-        raise ValueError("The individual pack budget exceeds the daily download budget.")
+        raise ValueError("The individual library/model archive budget exceeds the daily download budget.")
     commitment = result["catalogue_sha256"]
     if commitment is not None:
         import re
@@ -88,6 +88,7 @@ class PolicyStore:
                 "disclosure": "Optional local intelligence uses approved audit experience and app interaction categories. "
                               "Login startup and work after closing the window require your permission. "
                               "Selected-source preparation reads folders you select in new audits after this permission and keeps private local snapshots; each folder can be revoked. "
+                              "Automatic library and safe model-data downloads require a separately reviewed catalogue fingerprint and bounded download/storage budgets. "
                               "Interaction learning records app categories, without observing other applications or collecting typed text or credentials.",
                 "existing_choices_preserved": True}
 

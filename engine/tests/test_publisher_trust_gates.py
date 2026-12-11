@@ -159,6 +159,72 @@ class PublisherTrustGateTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "clean candidate"):
                 stamping.stamp(root, commit, "0.6.0", "0.6.1", root / "receipt2.json")
 
+    def test_automatic_acceptance_still_requires_exact_successful_main_candidate(self):
+        from prepare_trust_migration import require_acceptance_run
+        source = "a" * 40
+        run = {"status": "completed", "conclusion": "success", "head_sha": source, "head_branch": "main",
+               "path": ".github/workflows/trust-migration-acceptance.yml", "event": "workflow_run"}
+        require_acceptance_run(run, source)
+        require_acceptance_run({**run, "event": "workflow_dispatch"}, source)
+        for edit in ({"conclusion": "failure"}, {"head_sha": "b" * 40}, {"head_branch": "feature/unreviewed"},
+                     {"event": "pull_request"}, {"path": ".github/workflows/build.yml"}):
+            with self.subTest(edit=edit), self.assertRaisesRegex(ValueError, "successful exact-source"):
+                require_acceptance_run({**run, **edit}, source)
+
+    def test_acceptance_run_head_may_advance_only_over_fetched_publisher_metadata(self):
+        from prepare_trust_migration import require_acceptance_run
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            origin, checkout = root / "origin", root / "checkout"
+            subprocess.run(["git", "init", "-q", "-b", "main", str(origin)], check=True)
+            subprocess.run(["git", "init", "-q", str(checkout)], check=True)
+            subprocess.run(["git", "remote", "add", "origin", str(origin)], cwd=checkout, check=True)
+
+            def commit(changes):
+                for name, body in changes.items():
+                    path = origin / name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(body, encoding="utf-8")
+                subprocess.run(["git", "add", "."], cwd=origin, check=True)
+                subprocess.run(["git", "-c", "user.name=Acceptance test", "-c", "user.email=test@example.invalid",
+                                "commit", "-qm", "Synthetic source identity"], cwd=origin, check=True)
+                return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=origin, text=True).strip()
+
+            engine = "engine/getittaxed/__init__.py"
+            workflow = ".github/workflows/trust-migration-acceptance.yml"
+            source = commit({engine: '__version__ = "0.6.0"\n', workflow: "name: Checked acceptance\n",
+                             "publisher/current.json": '{}\n', "updates/stable-v2.json": '{}\n'})
+            metadata = commit({"publisher/current.json": '{"version":"0.6.0"}\n',
+                               "updates/stable-v2.json": '{"synthetic_metadata":true}\n'})
+            run = {"status": "completed", "conclusion": "success", "head_sha": metadata, "head_branch": "main",
+                   "path": workflow, "event": "workflow_run"}
+            for event in ("workflow_run", "workflow_dispatch"):
+                require_acceptance_run({**run, "event": event}, source, repository=checkout)
+            self.assertEqual(source, subprocess.check_output(["git", "rev-parse", source], cwd=checkout, text=True).strip())
+            self.assertEqual(metadata, subprocess.check_output(["git", "rev-parse", metadata], cwd=checkout, text=True).strip())
+
+            changed_engine = commit({engine: '__version__ = "0.6.1"\n'})
+            changed_workflow = commit({engine: '__version__ = "0.6.0"\n', workflow: "name: Different acceptance\n"})
+            for run_head in (changed_engine, changed_workflow, "f" * 40):
+                with self.subTest(head=run_head), self.assertRaisesRegex(ValueError, "fetched run head"):
+                    require_acceptance_run({**run, "head_sha": run_head}, source, repository=checkout)
+
+    def test_acceptance_run_rejects_malformed_or_untrusted_identity_before_git(self):
+        import prepare_trust_migration
+        source = "a" * 40
+        run = {"status": "completed", "conclusion": "success", "head_sha": "b" * 40, "head_branch": "main",
+               "path": ".github/workflows/trust-migration-acceptance.yml", "event": "workflow_run"}
+        with patch.object(prepare_trust_migration.subprocess, "run") as git:
+            for value in (None, True, 123, "a" * 39, "a" * 41, "--upload-pack=untrusted", "a" * 40 + "\n"):
+                for candidate, head in ((value, run["head_sha"]), (source, value)):
+                    with self.subTest(source=candidate, head=head), self.assertRaisesRegex(ValueError, "successful exact-source"):
+                        prepare_trust_migration.require_acceptance_run({**run, "head_sha": head}, candidate, repository=Path.cwd())
+            for edit in ({"status": "in_progress"}, {"conclusion": "failure"}, {"head_branch": "feature/unreviewed"},
+                         {"event": "pull_request"}, {"path": ".github/workflows/build.yml"}):
+                with self.subTest(edit=edit), self.assertRaisesRegex(ValueError, "successful exact-source"):
+                    prepare_trust_migration.require_acceptance_run({**run, **edit}, source, repository=Path.cwd())
+            git.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

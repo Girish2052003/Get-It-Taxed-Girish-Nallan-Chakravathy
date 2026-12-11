@@ -24,6 +24,33 @@ from .unsupervised import rows_from
 
 _ASSET_CACHE = {}
 _ASSET_LOCK = threading.RLock()
+_NEURAL_MODEL_CACHE = {}
+_NEURAL_MODEL_LOCK = threading.RLock()
+
+
+def retained_neural_model(mode, root, trust, config, loader):
+    """Retain one immutable model, never caller text, embeddings or decisions.
+
+    Full asset validation happens before this helper on every request. The
+    process boundary releases all cached weights when admission changes,
+    resource limits interrupt work, or the worker closes.
+    """
+    asset = (config or {}).get("local_asset") or {}
+    pinned = (isinstance(asset, dict) and asset.get("sha256") and asset.get("files")
+              and trust == "content_hashes_verified")
+    key = (mode, str(root.resolve()), asset["sha256"]) if pinned else None
+    with _NEURAL_MODEL_LOCK:
+        if key is not None and _NEURAL_MODEL_CACHE.get("key") == key:
+            return _NEURAL_MODEL_CACHE["model"], True
+        _NEURAL_MODEL_CACHE.clear()
+        # These optional CPU probes share one bounded local worker. Avoid
+        # unconstrained native thread pools competing with foreground work.
+        import torch
+        torch.set_num_threads(1)
+        model = loader()
+        if key is not None:
+            _NEURAL_MODEL_CACHE.update(key=key, model=model)
+        return model, bool(key is not None)
 
 
 def dependencies(names, config=None):
@@ -385,6 +412,13 @@ class NeuralText(OptionalAlgorithm):
         available = super().availability(config)
         if available["available"]:
             root, _ = local_asset(config)
+            asset = (config or {}).get("local_asset") or {}
+            if isinstance(asset, dict) and asset.get("archive_sha256") and asset.get("catalogue_source_id"):
+                qualification = asset.get("functional_evaluation", {})
+                qualified = (qualification.get("passed") is True and qualification.get("asset_sha256") == asset.get("sha256"))
+                if not qualified and (config or {}).get("_asset_qualification") != asset.get("sha256"):
+                    return {"available": False, "reason": "The reviewed model data awaits a passing bounded local functional check",
+                            "functional_evaluation_status": qualification.get("status", "not_evaluated")}
             if not any(root.rglob("*.safetensors")):
                 return {"available": False, "reason": "Neural assets require local safetensors weights; unsafe pickle weights are not admitted"}
             if any(p.suffix.lower() in {".bin", ".pt", ".pth", ".pickle", ".pkl", ".joblib"} for p in root.rglob("*") if p.is_file()):
@@ -446,35 +480,43 @@ class NeuralText(OptionalAlgorithm):
         if sum(map(len, texts)) + (len(query) if pairs is None else 0) > bound(config, "max_text_characters", 100000, high=1000000):
             raise ValueError("The local neural text budget was exceeded")
         if self.mode == "sentence_transformer":
-            from sentence_transformers import SentenceTransformer
-            model = SentenceTransformer(str(root), device="cpu", local_files_only=True, trust_remote_code=False,
-                                        model_kwargs={"use_safetensors": True, "local_files_only": True})
+            def load_sentence():
+                from sentence_transformers import SentenceTransformer
+                return SentenceTransformer(str(root), device="cpu", local_files_only=True, trust_remote_code=False,
+                                           model_kwargs={"use_safetensors": True, "local_files_only": True})
+            model, retained = retained_neural_model(self.mode, root, trust, config, load_sentence)
             encoded_texts = texts if pairs is not None else [query, *texts]
             if not self.within_token_budget(model, encoded_texts, config):
                 return abstain("The local neural input exceeds its explicit token budget; no text was silently truncated")
             if pairs is not None:
                 vectors = model.encode(texts, prompt="", normalize_embeddings=True, show_progress_bar=False)
                 return result([float((vectors[2 * i] * vectors[2 * i + 1]).sum()) for i in range(len(pairs))],
-                              "shared_encoder_pair_cosine", details={"asset_trust": trust, "architecture": "shared_weight_siamese_encoder", "semantic_quality_verified": False})
+                              "shared_encoder_pair_cosine", details={"asset_trust": trust, "architecture": "shared_weight_siamese_encoder", "semantic_quality_verified": False,
+                                                                    "model_cache_retained": retained})
             vectors = model.encode(encoded_texts, prompt="", normalize_embeddings=True, show_progress_bar=False)
             scores = [float((v * vectors[0]).sum()) for v in vectors[1:]]
-            return result(scores, "neural_embedding_cosine", details={"asset_trust": trust, "model_path": str(root)})
+            return result(scores, "neural_embedding_cosine", details={"asset_trust": trust, "model_path": str(root), "model_cache_retained": retained})
         if self.mode == "cross_encoder":
-            from sentence_transformers import CrossEncoder
-            model = CrossEncoder(str(root), device="cpu", local_files_only=True, trust_remote_code=False,
-                                 model_kwargs={"use_safetensors": True, "local_files_only": True})
+            def load_cross_encoder():
+                from sentence_transformers import CrossEncoder
+                return CrossEncoder(str(root), device="cpu", local_files_only=True, trust_remote_code=False,
+                                    model_kwargs={"use_safetensors": True, "local_files_only": True})
+            model, retained = retained_neural_model(self.mode, root, trust, config, load_cross_encoder)
             pair_inputs = pairs if pairs is not None else [[query, text] for text in texts]
             if not self.within_token_budget(model, texts, config, pairs=pair_inputs):
                 return abstain("The local neural input exceeds its explicit token budget; no text was silently truncated")
             predictions = model.predict(pair_inputs, show_progress_bar=False)
             if len(predictions.shape) != 1:
                 return abstain("This cross-encoder needs an explicitly supported scalar relevance head")
-            return result([float(x) for x in predictions], "cross_encoder_model_score", details={"asset_trust": trust})
+            return result([float(x) for x in predictions], "cross_encoder_model_score", details={"asset_trust": trust, "model_cache_retained": retained})
         from transformers import AutoModelForSequenceClassification, AutoModelForTokenClassification, AutoTokenizer
         import torch
-        tokenizer = AutoTokenizer.from_pretrained(str(root), local_files_only=True, trust_remote_code=False)
-        kind = AutoModelForTokenClassification if self.mode == "named_entity_recognition" else AutoModelForSequenceClassification
-        model = kind.from_pretrained(str(root), local_files_only=True, trust_remote_code=False, use_safetensors=True)
+        def load_classifier():
+            tokenizer = AutoTokenizer.from_pretrained(str(root), local_files_only=True, trust_remote_code=False)
+            kind = AutoModelForTokenClassification if self.mode == "named_entity_recognition" else AutoModelForSequenceClassification
+            model = kind.from_pretrained(str(root), local_files_only=True, trust_remote_code=False, use_safetensors=True)
+            return tokenizer, model
+        (tokenizer, model), retained = retained_neural_model(self.mode, root, trust, config, load_classifier)
         model.eval()
         maximum = bound(config, "max_tokens", 512, high=4096)
         for observed in (getattr(model.config, "max_position_embeddings", None), getattr(tokenizer, "model_max_length", None)):
@@ -487,7 +529,8 @@ class NeuralText(OptionalAlgorithm):
             probabilities = torch.softmax(model(**encoded).logits, dim=-1)
         if self.mode == "sequence_classifier":
             confidence, classes = probabilities.max(dim=-1)
-            return result(confidence.tolist(), "neural_class_probability_uncalibrated", labels=[model.config.id2label[int(k)] for k in classes], details={"asset_trust": trust})
+            return result(confidence.tolist(), "neural_class_probability_uncalibrated", labels=[model.config.id2label[int(k)] for k in classes],
+                          details={"asset_trust": trust, "model_cache_retained": retained})
         labels, scores, entities = [], [], []
         for i in range(len(texts)):
             row_labels, row_entities, row_scores = [], [], []
@@ -503,4 +546,5 @@ class NeuralText(OptionalAlgorithm):
             labels.append(row_labels)
             scores.append(sum(row_scores) / len(row_scores) if row_scores else 0.)
             entities.append(row_entities)
-        return result(scores, "token_label_confidence_uncalibrated", labels=labels, details={"entities": entities, "asset_trust": trust})
+        return result(scores, "token_label_confidence_uncalibrated", labels=labels,
+                      details={"entities": entities, "asset_trust": trust, "model_cache_retained": retained})

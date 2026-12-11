@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import atexit
+import math
 import multiprocessing as mp
 import os
+from pathlib import Path
 import sys
 import threading
 import time
@@ -12,6 +14,10 @@ from .resources import resources, process_rss
 
 class LearningInterrupted(RuntimeError):
     """Optional work stopped before its outcome could be accepted."""
+
+
+class ColdAssetUnavailable(RuntimeError):
+    """A measured cold model cannot fit this unchanged foreground budget."""
 
 
 def _worker(connection, dependency_paths):
@@ -61,10 +67,37 @@ class LocalExecutor:
         self.process = None
         self.connection = None
         self.runtime_roots = None
+        self.resident_asset = None
         self.last_startup = {"status": "not_started"}
         self.dependency_paths = dependency_paths or (lambda: [])
         self.lock = threading.RLock()
         atexit.register(self.close)
+
+    @staticmethod
+    def _asset_key(adapter, config):
+        asset = (config or {}).get("local_asset")
+        if (not getattr(adapter, "needs_asset", False) or not isinstance(asset, dict)
+                or not asset.get("sha256") or not asset.get("files") or not isinstance(asset.get("path"), str)):
+            return None
+        return adapter.spec.id, str(Path(asset["path"]).resolve()), asset["sha256"]
+
+    def asset_readiness(self, adapter, config, *, timeout_ms=None):
+        key = self._asset_key(adapter, config)
+        if key is None:
+            return {"state": "not_established", "warm": False, "observed_cold_ms": None}
+        warm = (self.process is not None and self.process.is_alive() and self.resident_asset == key
+                and self.runtime_roots == tuple((config or {}).get("_dependency_paths", [])))
+        qualification = config["local_asset"].get("functional_evaluation", {})
+        observations = qualification.get("request_elapsed_ms", [])
+        observed = qualification.get("cold_start_ms", observations[0] if isinstance(observations, list) and observations else None)
+        if type(observed) not in (int, float) or not math.isfinite(observed) or observed <= 0:
+            observed = None
+        budget = timeout_ms if timeout_ms is not None else config.get("max_runtime_ms", 1200)
+        unavailable = not warm and observed is not None and observed > budget
+        return {"state": "warm" if warm else "cold_budget_unavailable" if unavailable else "cold",
+                "warm": warm, "observed_cold_ms": observed, "request_budget_ms": budget,
+                "ordinary_request_eligible": warm or not unavailable,
+                "preparation": "authorized_idle_qualification" if unavailable else None}
 
     def _start(self, dependency_paths=(), cancelled=None, timeout_ms=15000):
         if self.process is not None and self.process.is_alive() and self.runtime_roots == tuple(dependency_paths):
@@ -125,11 +158,19 @@ class LocalExecutor:
             if not isinstance(roots, list) or any(not isinstance(root, str) or root not in allowed for root in roots):
                 self.close()
                 raise ValueError("A requested optional ML library is no longer admitted.")
+            asset_key = self._asset_key(adapter, config)
+            readiness = self.asset_readiness(adapter, config or {}, timeout_ms=timeout_ms) if asset_key else None
+            if (readiness and readiness["state"] == "cold_budget_unavailable"
+                    and (config or {}).get("_asset_qualification") != asset_key[2]):
+                raise ColdAssetUnavailable(f"The qualified encoder is cold in this worker; its measured {readiness['observed_cold_ms']:.0f} ms "
+                    f"initialization exceeds the unchanged {timeout_ms:.0f} ms request budget. Authorized idle qualification can warm it; this request uses a local fallback.")
             budget = resources(config or {})["worker_memory_budget_bytes"]
             if budget <= 0:
                 raise MemoryError("The measured free memory is below the configured reserve.")
             self._start(roots, cancelled, (config or {}).get("worker_startup_timeout_ms", 15000))
             try:
+                if asset_key and asset_key != self.resident_asset:
+                    self.resident_asset = None
                 self.connection.send((adapter, action, payload, state, config or {}))
                 deadline = time.monotonic() + max(.001, timeout_ms / 1000)
                 while True:
@@ -155,6 +196,8 @@ class LocalExecutor:
                 raise RuntimeError("The local learning worker stopped; the audit core is unchanged.") from None
             if not reply.get("ok"):
                 raise ValueError(reply.get("error", "Local learning failed."))
+            if asset_key and reply["result"].get("details", {}).get("model_cache_retained") is True:
+                self.resident_asset = asset_key
             return reply["result"]
 
     def close(self):
@@ -162,6 +205,7 @@ class LocalExecutor:
             connection, process = self.connection, self.process
             self.connection = self.process = None
             self.runtime_roots = None
+            self.resident_asset = None
             if connection is not None:
                 try:
                     connection.close()

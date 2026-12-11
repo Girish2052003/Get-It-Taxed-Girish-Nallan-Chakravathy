@@ -430,13 +430,13 @@ jobs:
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: python scripts/collect_upgrade_evidence.py tested "$VERSION" tested/previous-upgrade-validation.json
-      - name: Require all145 source-bound requirement and native release acceptance checks
+      - name: Require all 145 source-bound requirement and native release acceptance checks
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          for evidence in v06-requirements-engine.json engine-tests.json alia-longitudinal.json three-mode-benchmark.json headless-bindings.json financial-execution-1000.json financial-execution-10000.json source-scale-100000.json source-scale-1000000.json; do
+          for evidence in v06-requirements-engine.json engine-tests.json alia-longitudinal.json three-mode-benchmark.json headless-bindings.json financial-execution-1000.json financial-execution-10000.json source-scale-100000.json source-scale-1000000.json ML-Catalogue.json 'pretrained-provisioning-*.json'; do
             gh release download "v$VERSION" --pattern "$evidence" --dir tested
           done
           source_commit=$(python -c 'from pathlib import Path; print(next(x.removeprefix("Source commit: ") for x in Path("tested/BUILD-RECEIPT.txt").read_text().splitlines() if x.startswith("Source commit: ")))')

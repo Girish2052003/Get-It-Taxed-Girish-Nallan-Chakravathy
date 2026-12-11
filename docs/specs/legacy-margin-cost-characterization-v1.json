@@ -1,0 +1,702 @@
+{
+  "adapters": [
+    "Synthetic report-role discovery and admitted summary/invoice scope; no original filesystem discovery",
+    "Synthetic current margin criterion; original comparator executes",
+    "Synthetic source references; original layout/row parsing, controls, deduplication and transaction bridge guards execute"
+  ],
+  "anchors": [
+    {
+      "ast_sha256": "13d0c697295bc3ba6b165e529903e1c14c56f33a38d8c89cff1e8c4dbe393210",
+      "line": 1555,
+      "symbol_sha256": "abf50cc230124e2055c252432e09c26f10ba10f781f4b4d2bdee8fe83bf9ba24"
+    },
+    {
+      "ast_sha256": "36ee163b4395153a1321db55fc9199db16b5b14becaadaacdacdbd8fff6643e7",
+      "line": 9619,
+      "symbol_sha256": "828d8d295aeae25ef333dedd3b8cce7d51ff114d5729ed71ead4d89799dec3b7"
+    },
+    {
+      "ast_sha256": "dca6d7e2d7b0a4a91f1230f7be871e135f389bab8166f0986d5ba1e633dd492d",
+      "line": 12199,
+      "symbol_sha256": "d28364fae014e0665c2e6a5828e8a1f1a22a3b02a8d4c5da564b6dff73172851"
+    },
+    {
+      "ast_sha256": "ebc92797e32420679c533e9364697b16b4eee390f509a9f226b9afa680153280",
+      "line": 12295,
+      "symbol_sha256": "dc1adbf14f600c96f36f2b4d94d598d0bd718e0a880b28b8248493e8706c0b32"
+    },
+    {
+      "ast_sha256": "b5e094568d0ad58888cf50bb90aed933e70defae6f9a698fb004a3a204a6b242",
+      "line": 12191,
+      "symbol_sha256": "50d12475d80bc3f7aadce9155be0faab9d6bd64c8dc9e513a1b2c056357fcacc"
+    },
+    {
+      "ast_sha256": "dd8c2fc7743e20bdf778c9673cc31531ba623d2270baf276d761c118de5d98be",
+      "line": 12187,
+      "symbol_sha256": "4507627bcc150556b5b5c4b02de23c06f120f53b20c1b44c07fd442b20dd2dca"
+    },
+    {
+      "ast_sha256": "21137774b2e1f1883dab1ae1bc4cb98f8ac6c4eb94b0733522259c89f1ddd8b1",
+      "line": 25951,
+      "symbol_sha256": "c7393af2c0c1af4654854c7744dbf77fe5a72bde73d309f3a4d8829229c9ded3"
+    },
+    {
+      "ast_sha256": "3486181c990ffc28233a5761608342e11b34a9e1e48f976087ec3c94bd2cec44",
+      "line": 12203,
+      "symbol_sha256": "de1be0a33d72de9a7628fef09dc0bff7ca3220fe15b630562df33b263a4b2a8d"
+    },
+    {
+      "ast_sha256": "b096930da4523263686d0cd85a35af403e63664c6c3ee24dd9f394a3c61be906",
+      "line": 12207,
+      "symbol_sha256": "3c7fbdb61cb8dc004e32053a9e4d695bd685e5215cc1739fb3eff1622be26b57"
+    },
+    {
+      "ast_sha256": "2709361fb2c89216992b3d80350cee192d60fc197ee56d637307d4eda00ae61e",
+      "line": 12211,
+      "symbol_sha256": "978204a0cf59c2414866eca56a493fe547345670cdd253a717646b78a336a49f"
+    },
+    {
+      "ast_sha256": "ff066e7b41c7104a691a1692c07f3a1698121ab345b5780789ebda8a8352e36d",
+      "line": 6720,
+      "symbol_sha256": "a618f08fae810cbd1206e04267c3430bcd95c27f901570a3d6f53f1f9864afb1"
+    },
+    {
+      "ast_sha256": "e9f9366c5de738ed568d215ff191a2bd91d2a79a080d6c0c438d87608d551f66",
+      "line": 5854,
+      "symbol_sha256": "d7e71b39b4f4b7fe986f37250476afed6d2082f3b315b2c4043f51931f19f133"
+    },
+    {
+      "ast_sha256": "fea291048d7bc54d05a477984af19ee51480a986ce9cecd796c44b45a2dc40c5",
+      "line": 5840,
+      "symbol_sha256": "d1a5ff934e75b244d4b2934132281767fa90a23a654fc15f4150d7b5619dee68"
+    },
+    {
+      "ast_sha256": "4c6a526e40c3cc9986b4afa4a533ae051421bc879ded01073f27daf102bf14e9",
+      "line": 25792,
+      "symbol_sha256": "60bfd1286e43538aa4695df3fd2b8a1097c7bbad49c84a2809b7e91fbd06b6b5"
+    },
+    {
+      "ast_sha256": "87a812df5381e024f3be9c4476238b0d7fa4e755b3bc85cf4a16ca2fa66f2629",
+      "line": 25866,
+      "symbol_sha256": "4e69fadfb223db1f384053e190c19f19c4d09fc03a2580d3336a7fed6b3c7259"
+    },
+    {
+      "ast_sha256": "83e9385d677e2c5e819010244da7fd4d6d0f1dd6b58daa553b9132c128fa98df",
+      "line": 1541,
+      "symbol_sha256": "1cae3e55f862bf71f5ea4a3c72d874ff926cde55c420f2f24765b1f32ee56be3"
+    },
+    {
+      "ast_sha256": "01c67b687767fc1365fbb9e95eea805327d6ff7c38fa0004cbbbd13bf380c04d",
+      "line": 1295,
+      "symbol_sha256": "440c7339ad4ccbbed7b56c2644bc14a80a7628e1fdedf495e581ce988d508188"
+    },
+    {
+      "ast_sha256": "91f3f8da46cb7fc7b9e81b3841894a6d9cb54ed7ec04ac098961167bc490d422",
+      "line": 25890,
+      "symbol_sha256": "d4b1eb8f701f006562e033dce2fc9384ad52cb6e5ea36940a01c3e151784f362"
+    },
+    {
+      "ast_sha256": "161fd820d3050c33221ff59875802b43c79012482cf288f81ab671ebf54914f1",
+      "line": 19465,
+      "symbol_sha256": "6d758ad7a0513ec79c989181ef9ba1bdacae3e8b8adf8e68befd5c4c8e1620d8"
+    },
+    {
+      "ast_sha256": "1c146c231fd372c60a17fe6276c8d9f89bb3433269be876dcf20578c19d87e80",
+      "line": 19476,
+      "symbol_sha256": "316e5f4ef709f6d460950d2a69e52ffb8b72783de0d608beab944e06197f0be0"
+    },
+    {
+      "ast_sha256": "d37f213de59e9022045d660ec4b8eac1c2b326050a39f961daa763e88ba63818",
+      "line": 19484,
+      "symbol_sha256": "35b3cebacac3b43974d67d72366a86024adb13a1e8484e57a4175a118fee2e85"
+    }
+  ],
+  "executed_declarations": [
+    "1cae3e55f862bf71f5ea4a3c72d874ff926cde55c420f2f24765b1f32ee56be3",
+    "316e5f4ef709f6d460950d2a69e52ffb8b72783de0d608beab944e06197f0be0",
+    "35b3cebacac3b43974d67d72366a86024adb13a1e8484e57a4175a118fee2e85",
+    "3c7fbdb61cb8dc004e32053a9e4d695bd685e5215cc1739fb3eff1622be26b57",
+    "440c7339ad4ccbbed7b56c2644bc14a80a7628e1fdedf495e581ce988d508188",
+    "4507627bcc150556b5b5c4b02de23c06f120f53b20c1b44c07fd442b20dd2dca",
+    "4e69fadfb223db1f384053e190c19f19c4d09fc03a2580d3336a7fed6b3c7259",
+    "50d12475d80bc3f7aadce9155be0faab9d6bd64c8dc9e513a1b2c056357fcacc",
+    "60bfd1286e43538aa4695df3fd2b8a1097c7bbad49c84a2809b7e91fbd06b6b5",
+    "6d758ad7a0513ec79c989181ef9ba1bdacae3e8b8adf8e68befd5c4c8e1620d8",
+    "828d8d295aeae25ef333dedd3b8cce7d51ff114d5729ed71ead4d89799dec3b7",
+    "978204a0cf59c2414866eca56a493fe547345670cdd253a717646b78a336a49f",
+    "a618f08fae810cbd1206e04267c3430bcd95c27f901570a3d6f53f1f9864afb1",
+    "c7393af2c0c1af4654854c7744dbf77fe5a72bde73d309f3a4d8829229c9ded3",
+    "d1a5ff934e75b244d4b2934132281767fa90a23a654fc15f4150d7b5619dee68",
+    "d28364fae014e0665c2e6a5828e8a1f1a22a3b02a8d4c5da564b6dff73172851",
+    "d4b1eb8f701f006562e033dce2fc9384ad52cb6e5ea36940a01c3e151784f362",
+    "d7e71b39b4f4b7fe986f37250476afed6d2082f3b315b2c4043f51931f19f133",
+    "dc1adbf14f600c96f36f2b4d94d598d0bd718e0a880b28b8248493e8706c0b32",
+    "de1be0a33d72de9a7628fef09dc0bff7ca3220fe15b630562df33b263a4b2a8d"
+  ],
+  "inventory_sha256": "04a05db397a6712c0d9bdbb2dc9720b7ed1e62d72a24c6ed52033b6645e57b88",
+  "limitations": [
+    "The original index, report discovery, source authentication and period completeness admission are not executed.",
+    "Call entry coverage is not branch coverage or complete legacy parity.",
+    "Legacy name/quantity population inference and numeric-pack compatibility are observed, not approved as new implicit financial authority.",
+    "Legacy blank optional quantities are characterized separately; current inputs must state their zero/unknown meaning.",
+    "All financial values and identities are synthetic; no client report or actual transaction is evaluated."
+  ],
+  "method": "Executed pinned final effective margin/cost AST bodies and portable dependencies with explicit synthetic adapters in an isolated five-second subprocess.",
+  "observations": {
+    "bridge_accepted_cost_tolerance": {
+      "admitted_transaction_records": 1,
+      "cost_populations": 1,
+      "information_notes": 2,
+      "issue_notes": 0,
+      "linked_summary_codes": [
+        "001"
+      ],
+      "rows": [
+        {
+          "code": "001",
+          "gross_margin": "0.4",
+          "gross_unit_revenue": "10",
+          "item": "Item A",
+          "net_sales": "100",
+          "pack": "Large carton",
+          "unit_cost": "6"
+        }
+      ]
+    },
+    "bridge_bad_cost_amount": {
+      "admitted_transaction_records": 0,
+      "cost_populations": 1,
+      "information_notes": 1,
+      "issue_notes": 1,
+      "linked_summary_codes": [],
+      "rows": []
+    },
+    "bridge_complete": {
+      "admitted_transaction_records": 1,
+      "cost_populations": 1,
+      "information_notes": 2,
+      "issue_notes": 0,
+      "linked_summary_codes": [
+        "001"
+      ],
+      "rows": [
+        {
+          "code": "001",
+          "gross_margin": "0.4",
+          "gross_unit_revenue": "10",
+          "item": "Item A",
+          "net_sales": "100",
+          "pack": "Large carton",
+          "unit_cost": "6"
+        }
+      ]
+    },
+    "bridge_conflicting_claim_code": {
+      "admitted_transaction_records": 2,
+      "cost_populations": 1,
+      "information_notes": 1,
+      "issue_notes": 1,
+      "linked_summary_codes": [
+        "001",
+        "002"
+      ],
+      "rows": []
+    },
+    "bridge_identical_claim_repeat": {
+      "admitted_transaction_records": 1,
+      "cost_populations": 1,
+      "information_notes": 2,
+      "issue_notes": 0,
+      "linked_summary_codes": [
+        "001"
+      ],
+      "rows": [
+        {
+          "code": "001",
+          "gross_margin": "0.4",
+          "gross_unit_revenue": "10",
+          "item": "Item A",
+          "net_sales": "100",
+          "pack": "Large carton",
+          "unit_cost": "6"
+        }
+      ]
+    },
+    "bridge_leading_zero_code_mismatch": {
+      "admitted_transaction_records": 1,
+      "cost_populations": 1,
+      "information_notes": 1,
+      "issue_notes": 1,
+      "linked_summary_codes": [
+        "1"
+      ],
+      "rows": []
+    },
+    "bridge_nonunique_reverse_bridge": {
+      "admitted_transaction_records": 1,
+      "cost_populations": 2,
+      "information_notes": 1,
+      "issue_notes": 1,
+      "linked_summary_codes": [
+        "001"
+      ],
+      "rows": []
+    },
+    "bridge_outside_export_period": {
+      "admitted_transaction_records": 0,
+      "cost_populations": 1,
+      "information_notes": 1,
+      "issue_notes": 1,
+      "linked_summary_codes": [],
+      "rows": []
+    },
+    "bridge_wrong_batch": {
+      "admitted_transaction_records": 1,
+      "cost_populations": 1,
+      "information_notes": 1,
+      "issue_notes": 1,
+      "linked_summary_codes": [],
+      "rows": []
+    },
+    "bridge_wrong_branch": {
+      "admitted_transaction_records": 0,
+      "cost_populations": 1,
+      "information_notes": 1,
+      "issue_notes": 1,
+      "linked_summary_codes": [],
+      "rows": []
+    },
+    "bridge_wrong_company": {
+      "admitted_transaction_records": 0,
+      "cost_populations": 1,
+      "information_notes": 1,
+      "issue_notes": 1,
+      "linked_summary_codes": [],
+      "rows": []
+    },
+    "bridge_wrong_customer": {
+      "admitted_transaction_records": 1,
+      "cost_populations": 1,
+      "information_notes": 1,
+      "issue_notes": 1,
+      "linked_summary_codes": [],
+      "rows": []
+    },
+    "bridge_wrong_date": {
+      "admitted_transaction_records": 1,
+      "cost_populations": 1,
+      "information_notes": 1,
+      "issue_notes": 1,
+      "linked_summary_codes": [],
+      "rows": []
+    },
+    "bridge_wrong_invoice": {
+      "admitted_transaction_records": 1,
+      "cost_populations": 1,
+      "information_notes": 1,
+      "issue_notes": 1,
+      "linked_summary_codes": [],
+      "rows": []
+    },
+    "bridge_wrong_pack": {
+      "admitted_transaction_records": 1,
+      "cost_populations": 1,
+      "information_notes": 1,
+      "issue_notes": 1,
+      "linked_summary_codes": [],
+      "rows": []
+    },
+    "bridge_wrong_paid_free": {
+      "admitted_transaction_records": 1,
+      "cost_populations": 1,
+      "information_notes": 1,
+      "issue_notes": 1,
+      "linked_summary_codes": [],
+      "rows": []
+    },
+    "bridge_wrong_unit_cost": {
+      "admitted_transaction_records": 1,
+      "cost_populations": 1,
+      "information_notes": 1,
+      "issue_notes": 1,
+      "linked_summary_codes": [],
+      "rows": []
+    },
+    "margin_ambiguous_bill_population": {
+      "information_notes": 1,
+      "issue_notes": 1,
+      "rows": []
+    },
+    "margin_blank_free_quantity": {
+      "information_notes": 1,
+      "issue_notes": 0,
+      "rows": [
+        {
+          "code": "001",
+          "gross_margin": "0.4",
+          "gross_unit_revenue": "10",
+          "item": "Item A",
+          "net_sales": "80",
+          "pack": "10 tab",
+          "unit_cost": "6"
+        }
+      ]
+    },
+    "margin_explicit_batch_basis": {
+      "information_notes": 1,
+      "issue_notes": 0,
+      "rows": [
+        {
+          "code": "001",
+          "gross_margin": "0.4",
+          "gross_unit_revenue": "10",
+          "item": "Item A",
+          "net_sales": "90",
+          "pack": "10 tab",
+          "unit_cost": "6"
+        }
+      ]
+    },
+    "margin_identical_bill_repeat": {
+      "information_notes": 2,
+      "issue_notes": 0,
+      "rows": [
+        {
+          "code": "001",
+          "gross_margin": "0.4",
+          "gross_unit_revenue": "10",
+          "item": "Item A",
+          "net_sales": "90",
+          "pack": "10 tab",
+          "unit_cost": "6"
+        }
+      ]
+    },
+    "margin_inclusive_threshold": {
+      "information_notes": 1,
+      "issue_notes": 0,
+      "rows": [
+        {
+          "code": "001",
+          "gross_margin": "0.4",
+          "gross_unit_revenue": "10",
+          "item": "Item A",
+          "net_sales": "90",
+          "pack": "10 tab",
+          "unit_cost": "6"
+        }
+      ]
+    },
+    "margin_invoice_weighted": {
+      "information_notes": 1,
+      "issue_notes": 0,
+      "rows": [
+        {
+          "code": "001",
+          "gross_margin": "0.4",
+          "gross_unit_revenue": "10",
+          "item": "Item A",
+          "net_sales": "90",
+          "pack": "10 tab",
+          "unit_cost": "6"
+        }
+      ]
+    },
+    "margin_missing_bill_cost": {
+      "information_notes": 1,
+      "issue_notes": 1,
+      "rows": []
+    },
+    "margin_missing_returns": {
+      "information_notes": 1,
+      "issue_notes": 1,
+      "rows": [
+        {
+          "code": "001",
+          "gross_margin": "0.4",
+          "gross_unit_revenue": "10",
+          "item": "Item A",
+          "net_sales": null,
+          "pack": "10 tab",
+          "unit_cost": "6"
+        }
+      ]
+    },
+    "margin_missing_revenue": {
+      "information_notes": 2,
+      "issue_notes": 1,
+      "rows": []
+    },
+    "margin_negative_unit_cost": {
+      "information_notes": 1,
+      "issue_notes": 0,
+      "rows": [
+        {
+          "code": "001",
+          "gross_margin": "1.1",
+          "gross_unit_revenue": "10",
+          "item": "Item A",
+          "net_sales": "90",
+          "pack": "10 tab",
+          "unit_cost": "-1"
+        }
+      ]
+    },
+    "margin_net_negative": {
+      "information_notes": 2,
+      "issue_notes": 0,
+      "rows": [
+        {
+          "code": "001",
+          "gross_margin": "0.4",
+          "gross_unit_revenue": "10",
+          "item": "Item A",
+          "net_sales": "-20",
+          "pack": "10 tab",
+          "unit_cost": "6"
+        }
+      ]
+    },
+    "margin_net_zero": {
+      "information_notes": 2,
+      "issue_notes": 0,
+      "rows": [
+        {
+          "code": "001",
+          "gross_margin": "0.4",
+          "gross_unit_revenue": "10",
+          "item": "Item A",
+          "net_sales": "0",
+          "pack": "10 tab",
+          "unit_cost": "6"
+        }
+      ]
+    },
+    "margin_separate_paid_free_mismatch": {
+      "information_notes": 1,
+      "issue_notes": 1,
+      "rows": []
+    },
+    "margin_shared_bill_owner": {
+      "information_notes": 1,
+      "issue_notes": 1,
+      "rows": []
+    },
+    "margin_strict_threshold": {
+      "information_notes": 1,
+      "issue_notes": 0,
+      "rows": []
+    },
+    "margin_summary_cost_without_bill": {
+      "information_notes": 1,
+      "issue_notes": 2,
+      "rows": []
+    },
+    "margin_summary_requires_duplicate_restore": {
+      "information_notes": 2,
+      "issue_notes": 1,
+      "rows": []
+    },
+    "margin_zero_revenue": {
+      "information_notes": 2,
+      "issue_notes": 0,
+      "rows": []
+    },
+    "margin_zero_units": {
+      "information_notes": 2,
+      "issue_notes": 0,
+      "rows": []
+    },
+    "pack_different_count": {
+      "left": [
+        "count",
+        "1E+1",
+        "tab"
+      ],
+      "matches": false,
+      "right": [
+        "count",
+        "2E+1",
+        "tab"
+      ]
+    },
+    "pack_different_unit": {
+      "left": [
+        "count",
+        "1E+1",
+        "g"
+      ],
+      "matches": false,
+      "right": [
+        "count",
+        "1E+1",
+        "ml"
+      ]
+    },
+    "pack_empty_is_unknown": {
+      "left": [
+        "literal",
+        ""
+      ],
+      "matches": false,
+      "right": [
+        "count",
+        "1E+1",
+        "tab"
+      ]
+    },
+    "pack_legacy_generic_unit": {
+      "left": [
+        "count",
+        "1E+1",
+        "s"
+      ],
+      "matches": true,
+      "right": [
+        "count",
+        "1E+1",
+        "mg"
+      ]
+    },
+    "pack_literal_equal": {
+      "left": [
+        "literal",
+        "largecarton"
+      ],
+      "matches": true,
+      "right": [
+        "literal",
+        "largecarton"
+      ]
+    },
+    "pack_no_mass_conversion": {
+      "left": [
+        "count",
+        "1E+3",
+        "mg"
+      ],
+      "matches": false,
+      "right": [
+        "count",
+        "1",
+        "g"
+      ]
+    },
+    "pack_numeric_only": {
+      "left": [
+        "count",
+        "1E+1",
+        ""
+      ],
+      "matches": true,
+      "right": [
+        "count",
+        "1E+1",
+        "tab"
+      ]
+    },
+    "pack_unit_alias": {
+      "left": [
+        "count",
+        "1E+1",
+        "tab"
+      ],
+      "matches": true,
+      "right": [
+        "count",
+        "1E+1",
+        "tab"
+      ]
+    },
+    "summary_bad_footer": {
+      "groups": [
+        {
+          "amount": "100",
+          "amount_valid": true,
+          "code": "001",
+          "free": "2",
+          "paid": "8",
+          "sales_batch_cost_basis": false
+        }
+      ],
+      "information_notes": 0,
+      "issue_notes": 1
+    },
+    "summary_identical_summary_repeat": {
+      "groups": [
+        {
+          "amount": "100",
+          "amount_valid": true,
+          "code": "001",
+          "free": "2",
+          "paid": "8",
+          "sales_batch_cost_basis": false
+        }
+      ],
+      "information_notes": 0,
+      "issue_notes": 0
+    },
+    "summary_missing_revenue": {
+      "groups": [
+        {
+          "amount": "0",
+          "amount_valid": false,
+          "code": "001",
+          "free": "2",
+          "paid": "8",
+          "sales_batch_cost_basis": false
+        }
+      ],
+      "information_notes": 0,
+      "issue_notes": 1
+    },
+    "summary_negative_return_convention": {
+      "groups": [
+        {
+          "amount": "-100",
+          "amount_valid": true,
+          "code": "001",
+          "free": "2",
+          "paid": "8",
+          "sales_batch_cost_basis": null
+        },
+        {
+          "amount": "10",
+          "amount_valid": true,
+          "code": "002",
+          "free": "0",
+          "paid": "1",
+          "sales_batch_cost_basis": null
+        }
+      ],
+      "information_notes": 0,
+      "issue_notes": 0
+    },
+    "summary_positive_return_convention": {
+      "groups": [
+        {
+          "amount": "-100",
+          "amount_valid": true,
+          "code": "001",
+          "free": "2",
+          "paid": "8",
+          "sales_batch_cost_basis": null
+        },
+        {
+          "amount": "10",
+          "amount_valid": true,
+          "code": "002",
+          "free": "0",
+          "paid": "1",
+          "sales_batch_cost_basis": null
+        }
+      ],
+      "information_notes": 0,
+      "issue_notes": 0
+    }
+  },
+  "probe_sha256": "567a3c6388c22d64294343d5b345aa525ba39998ee820c910c613f6338da36ce",
+  "sha256": "e7bf1fb2e98c929555cece42a11aec0c9831b36d88fdd0f7a109fefc7a66cfc8",
+  "source_sha256": "8ee4bc57dab6d7a536c9892997c8df67de72203081a7b4b73731c985d7925130",
+  "version": 1
+}

@@ -88,6 +88,12 @@ artifacts; neither the production release upload nor either public feed receives
 the acceptance-only version. CI consumes public signatures and metadata only.
 The private signing key is never part of a workflow, repository or package.
 
+A successful main-branch production build automatically starts this isolated
+acceptance build. The trigger accepts only the completed production workflow
+from this repository's `main` branch and checks out its exact commit. Manual
+dispatch remains available for the same explicit source and version identities.
+Neither trigger grants release-writing permission to the acceptance workflow.
+
 Unit tests of settings, journals and synthetic receipt rejection do not establish
 native release acceptance. Publication remains blocked until the actual native
 workflow receipts pass. Live online verification follows feed activation and

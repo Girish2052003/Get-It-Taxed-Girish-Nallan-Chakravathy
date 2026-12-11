@@ -138,7 +138,9 @@ public partial class MainWindow
     }
     private async Task ClickAliaProbeAsync(string label)
     {
-        RefreshAvailability(); Button button = label == "Start audit" ? StartAuditButton : aliaButtons[label].Button;
+        RefreshAvailability(); RefreshMlProvisioningAvailability();
+        Button button = label == "Start audit" ? StartAuditButton : aliaButtons.TryGetValue(label, out var item) ? item.Button
+            : mlProvisioningButtons.Single(row => row.Button.Content?.ToString() == label).Button;
         if (!button.IsEnabled) throw new InvalidOperationException("The ALIA probe control is disabled: " + label);
         aliaProbeAction = null; button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         if (aliaProbeAction is null) throw new InvalidOperationException("The actual control did not dispatch its click handler: " + label);

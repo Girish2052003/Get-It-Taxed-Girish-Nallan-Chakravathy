@@ -86,6 +86,21 @@ def split_outside(text, separator=r";|\n"):
         index += 1
     if quote or bracket or depth:
         raise RuleError("unsupported", "Unclosed quoted value, field or parentheses.", clause=text)
+    if r"\band\b" in separator:
+        # A conjunction inside one strictly parsed number is not a Boolean or
+        # join delimiter (for example, two hundred and forty seven).
+        from ..numeric_literals import numeric_occurrences
+        for start, end, _ in numeric_occurrences(text):
+            for match in re.finditer(r"\band\b", text[start:end], re.I):
+                masked[start + match.start():start + match.end()] = "\0" * len(match[0])
+        # BETWEEN owns just its first unquoted conjunction, not every AND in
+        # the surrounding Boolean expression.
+        scan = "".join(masked)
+        for between in re.finditer(r"\bbetween\b", scan, re.I):
+            conjunction = re.search(r"\band\b", scan[between.end():], re.I)
+            if conjunction:
+                start = between.end() + conjunction.start()
+                masked[start:start + len(conjunction[0])] = "\0" * len(conjunction[0])
     positions = list(re.finditer(separator, "".join(masked), re.I))
     result, start = [], 0
     for match in positions:
@@ -126,7 +141,7 @@ COMPARISONS = {
     ">=": "ge", "<=": "le", "!=": "ne", "<>": "ne", "≥": "ge", "≤": "le", "≠": "ne", ">": "gt", "<": "lt", "=": "eq",
 }
 COMPARISON_PATTERN = "|".join(re.escape(token) for token in sorted(COMPARISONS, key=len, reverse=True))
-AGGREGATES = {"sum": "sum", "total": "sum", "count": "count", "number": "count", "average": "average", "mean": "average", "avg": "average",
+AGGREGATES = {"sum": "sum", "total": "sum", "single": "single", "count": "count", "number": "count", "average": "average", "mean": "average", "avg": "average",
               "minimum": "min", "min": "min", "maximum": "max", "max": "max", "distinct count": "count_distinct", "count distinct": "count_distinct",
               "count_distinct": "count_distinct", "number of distinct": "count_distinct", "count of distinct": "count_distinct",
               "number of unique": "count_distinct", "count of unique": "count_distinct"}
@@ -141,12 +156,15 @@ def date_bound(text, scope):
         if not scope.get(aliases[raw]):
             raise RuleError("missing", "A relative date needs a cited current reporting period.", clause=text)
         return {"base": aliases[raw], "months": 0}
-    shift = re.fullmatch(r"(\d+)\s+(months?|years?|days?|weeks?)\s+(before|after)\s+(.+)", raw)
+    shift = re.fullmatch(r"(.+?)\s+(months?|years?|days?|weeks?)\s+(before|after)\s+(.+)", raw)
     if shift:
+        value = number_literal(shift[1])
+        if value is None or Decimal(value) != Decimal(value).to_integral_value() or abs(Decimal(value)) > 120000:
+            raise RuleError("unsupported", "A relative calendar shift needs a bounded whole duration.", clause=text)
         base = date_bound(shift[4], scope)
         if not isinstance(base, dict) or base.get("months") != 0:
             raise RuleError("unsupported", "A relative calendar shift needs one current period anchor.", clause=text)
-        amount = int(shift[1]) * (-1 if shift[3] == "before" else 1)
+        amount = int(value) * (-1 if shift[3] == "before" else 1)
         unit = shift[2].rstrip("s")
         return {"base": base["base"], **({"months": amount * (12 if unit == "year" else 1)} if unit in {"month", "year"}
                                        else {"days": amount * (7 if unit == "week" else 1)})}
@@ -193,9 +211,39 @@ def literal(text, field, scope):
 
 def condition(text, scope):
     raw = text.strip().rstrip(".").strip()
+    month_policy = None
+    if policy := re.search(r"\s+(preserving month ends|using clamped calendar months)$", raw, re.I):
+        month_policy = "preserve" if normalized(policy[1]) == "preserving month ends" else "clamp"
+        raw = raw[:policy.start()]
+    age = re.fullmatch(r"age of\s+(.+?)\s+as of\s+((?:the\s+)?(?:sample|period|audit)\s+(?:start|end)|\d{4}-\d{2}-\d{2})\s+(" + COMPARISON_PATTERN + r")\s+(.+?)\s+(months?|years?|days?|weeks?)", raw, re.I)
+    if not age:
+        alternate = re.fullmatch(r"age of\s+(.+?)\s+(" + COMPARISON_PATTERN + r")\s+(.+?)\s+(months?|years?|days?|weeks?)\s+as of\s+((?:the\s+)?(?:sample|period|audit)\s+(?:start|end)|\d{4}-\d{2}-\d{2})", raw, re.I)
+        if alternate:
+            suffix = " preserving month ends" if month_policy == "preserve" else " using clamped calendar months" if month_policy == "clamp" else ""
+            return condition("age of " + alternate[1] + " as of " + alternate[5] + " " + alternate[2] + " " + alternate[3] + " " + alternate[4] + suffix, scope)
+    if age:
+        field, value, unit = clean_field(age[1]), number_literal(age[4]), normalized(age[5]).rstrip("s")
+        if value is None or Decimal(value) != Decimal(value).to_integral_value() or not 0 <= Decimal(value) <= 120000:
+            raise RuleError("unsupported", "Calendar age needs a bounded nonnegative whole duration.", clause=raw)
+        if month_policy is not None and unit not in {"month", "year"}:
+            raise RuleError("unsupported", "A month-end policy applies only to calendar months or years.", clause=text)
+        offset = {"months" if unit in {"month", "year"} else "days": int(value) * (12 if unit == "year" else 7 if unit == "week" else 1)}
+        if "months" in offset:
+            if offset["months"] > 120000:
+                raise RuleError("unsupported", "Calendar month duration exceeds the bounded contract.", clause=text)
+            offset["month_end"] = month_policy or "clamp"
+        bound = date_bound(age[2], scope)
+        operator = {"gt": "lt", "ge": "le", "lt": "gt", "le": "ge", "eq": "eq", "ne": "ne"}[COMPARISONS[normalized(age[3])]]
+        return [{"field": field, "op": "le", "value": bound, "value_type": "date"},
+                {"field": field, "op": operator, "value": bound, "value_type": "date", "field_offset": offset}]
+    if month_policy is not None:
+        raise RuleError("unsupported", "A month-end policy must modify an explicit date-field age comparison.", clause=text)
     blank = re.fullmatch(r"(.+?)\s+is\s+(not\s+)?(?:blank|empty|null)", raw, re.I)
     if blank:
         return [{"field": clean_field(blank[1]), "op": "is_not_blank" if blank[2] else "is_blank"}]
+    parts = split_outside(raw, r"\band\b")
+    if len(parts) > 1:
+        return [clause for part in parts for clause in condition(part, scope)]
     # BETWEEN owns its internal conjunction; all other conjunctions split only
     # outside bracketed field names and quoted identities.
     between = re.fullmatch(r"(.+?)\s+(?:is\s+)?between\s+(.+?)\s+and\s+(.+)", raw, re.I)
@@ -211,9 +259,6 @@ def condition(text, scope):
             raise RuleError("contradictory", "The lower range bound exceeds the upper bound.", clause=raw)
         return [{"field": field, "op": "ge", "value": low, "value_type": low_type},
                 {"field": field, "op": "le", "value": high, "value_type": high_type}]
-    parts = split_outside(raw, r"\band\b")
-    if len(parts) > 1:
-        return [clause for part in parts for clause in condition(part, scope)]
     if len(split_outside(raw, r"\bor\b(?!\s+(?:more|less|fewer|above|below|equal to|before|after)\b)")) > 1:
         raise RuleError("unsupported", "OR predicates require a shared disjunctive selection contract.", clause=raw)
     membership = re.fullmatch(r"(.+?)\s+(?:is\s+)?(?:one of|in)\s*\((.+)\)", raw, re.I)
@@ -232,7 +277,19 @@ def condition(text, scope):
         return [{"field": field, "op": "contains", "value": value, "value_type": "text"}]
     match = re.fullmatch(r"(.+?)\s*(?:is\s+|having\s+)?(" + COMPARISON_PATTERN + r")\s*(.+)", raw, re.I)
     if match:
-        field = clean_field(re.sub(r"\s+(?:is|having)$", "", match[1], flags=re.I))
+        raw_field = re.sub(r"\s+(?:is|having)$", "", match[1], flags=re.I).strip()
+        try:
+            field = clean_field(raw_field)
+        except RuleError:
+            # The compiler must lower this complete bounded arithmetic operand
+            # before emitting a shared field-based predicate.
+            expression(raw_field, [])
+            field = raw_field
+        cell = re.fullmatch(r"(?:cell|value in cell|value at)\s+((?:'(?:[^']|'')+'|[A-Za-z_][\w .-]*)!)?(\$?[A-Za-z]{1,3}\$?[1-9][0-9]{0,6})", match[3].strip(), re.I)
+        if cell:
+            return [{"field": field, "op": COMPARISONS[normalized(match[2])],
+                     "value_cell": {"sheet": cell[1][:-1].strip("'").replace("''", "'") if cell[1] else None,
+                                    "cell": cell[2].replace("$", "").upper()}}]
         operand = re.fullmatch(r"\[([^\[\]\r\n]+)\](?:\s+as\s+(exact|text|decimal|date))?", match[3].strip(), re.I)
         if operand:
             operator = COMPARISONS[normalized(match[2])]
@@ -265,11 +322,10 @@ def boolean_condition(text, scope):
         return {"any": [boolean_condition(part, scope) for part in parts]}
     if re.match(r"not\s+", raw, re.I):
         return {"not": boolean_condition(raw[4:], scope)}
-    # BETWEEN owns its internal conjunction.
-    if not re.search(r"\bbetween\b", raw, re.I):
-        parts = split_outside(raw, r"\band\b")
-        if len(parts) > 1:
-            return {"all": [boolean_condition(part, scope) for part in parts]}
+    # split_outside protects the conjunction internal to each BETWEEN range.
+    parts = split_outside(raw, r"\band\b")
+    if len(parts) > 1:
+        return {"all": [boolean_condition(part, scope) for part in parts]}
     leaves = condition(raw, scope)
     return leaves[0] if len(leaves) == 1 else {"all": leaves}
 
@@ -346,13 +402,33 @@ def expression(text, fields):
 def parse_instruction(text, *, scope=None):
     """Compile complete clauses without consulting source values or a model."""
     scope = scope or {}
-    clauses = [part.strip().rstrip(".").strip() for part in split_outside(text) if part.strip()]
+    raw_clauses = [part.strip().rstrip(".").strip() for part in split_outside(text) if part.strip()]
+    clauses, index = [], 0
+    while index < len(raw_clauses):
+        original = raw_clauses[index]
+        block = re.fullmatch(r"(where|having)\s+(all|any)(?:\s+of)?(?:\s+(?:the\s+)?following)?\s*:", original, re.I)
+        if not block:
+            clauses.append((original, original)); index += 1
+            continue
+        members, consumed = [], [original]
+        index += 1
+        while index < len(raw_clauses):
+            part = raw_clauses[index]
+            if re.match(r"(?:calculate|compute|define|sort|order|source|from|group|join|inner join|left join|full join|semi join|anti join|where|having|round|deduplicate|date (?:basis|format)|alias|field alias)\b", part, re.I):
+                break
+            member = re.sub(r"^\s*(?:[-•]\s+|\d+[.)]\s+)", "", part).strip()
+            boolean_condition(member, scope)
+            members.append("(" + member + ")"); consumed.append(part); index += 1
+        if not members:
+            raise RuleError("unsupported", "An all/any condition list requires complete following comparisons.", clause=original)
+        clauses.append(("\n".join(consumed), block[1] + " " + (" and " if normalized(block[2]) == "all" else " or ").join(members)))
     if not clauses:
         raise RuleError("unsupported", "The output has no current instruction.")
     result = {"version": VERSION, "filters": [], "having": [], "group_by": [], "order_by": [],
-              "definitions": {}, "aliases": {}, "scope_fields": {}, "scope_fields_by_source": {}, "date_basis_by_source": {}, "date_basis_declarations": [], "units": {}, "joins": [], "coverage": []}
-    for original in clauses:
-        clause = re.sub(r"^\s*(?:[-•]\s+|\d+[.)]\s+)", "", original).strip()
+              "definitions": {}, "definition_types": {}, "window_groups": {}, "single_comparisons": {}, "aliases": {}, "scope_fields": {}, "scope_fields_by_source": {},
+              "source_selections": {}, "date_format_by_source": {}, "date_basis_by_source": {}, "date_basis_declarations": [], "units": {}, "joins": [], "coverage": []}
+    for original, compiled_clause in clauses:
+        clause = re.sub(r"^\s*(?:[-•]\s+|\d+[.)]\s+)", "", compiled_clause).strip()
         cover = {"text": original, "status": "parsed"}
         source = re.fullmatch(r"(?:source|from|source type)\s*:\s*(.+)", clause, re.I)
         if source:
@@ -360,10 +436,15 @@ def parse_instruction(text, *, scope=None):
                 raise RuleError("ambiguous", "Conflicting source populations need an explicit join or union.", clause=clause)
             result["source"] = source[1].strip(' []"')
             cover["kind"] = "source"
-        elif match := re.fullmatch(r"(?:(inner|left|full|semi|anti)\s+)?join\s+(.+?)\s+on\s+(.+?)\s*=\s*(.+?)\s+(?:as|using)\s+(exact|text|decimal|date)(?:\s+keys?)?\s+(?:cardinality\s+)?(one to one|one to many|many to one|many to many)", clause, re.I):
+        elif match := re.fullmatch(r"(?:(inner|left|full|semi|anti)\s+)?join\s+(.+?)\s+on\s+(.+?)\s+(?:as|using)\s+(exact|text|decimal|date)(?:\s+keys?)?\s+(?:cardinality\s+)?(one to one|one to many|many to one|many to many)", clause, re.I):
+            keys = []
+            for equality in split_outside(match[3], r"\band\b|,"):
+                pair = split_outside(equality, r"=")
+                if len(pair) != 2:
+                    raise RuleError("unsupported", "Each composite join key needs one explicit equality.", clause=equality)
+                keys.append({"left": clean_field(pair[0]), "right": clean_field(pair[1]), "type": normalized(match[4])})
             result["joins"].append({"source": match[2].strip(' []"'), "how": normalized(match[1] or "inner"),
-                                    "on": [{"left": clean_field(match[3]), "right": clean_field(match[4]), "type": normalized(match[5])}],
-                                    "cardinality": normalized(match[6]).replace(" ", "_")})
+                                    "on": keys, "cardinality": normalized(match[5]).replace(" ", "_")})
             cover["kind"] = "join"
         elif match := re.fullmatch(r"(?:unit of\s+)?(.+?)\s+(?:unit\s*:?|is(?: stored as)?(?: a)?|:)\s+(fraction|percent(?:age)?[ _-]points?)", clause, re.I):
             result["units"][clean_field(match[1])] = "fraction" if normalized(match[2]) == "fraction" else "percent_points"
@@ -375,11 +456,39 @@ def parse_instruction(text, *, scope=None):
                 order = re.fullmatch(r"(.+?)(?:\s+(ascending|descending|asc|desc))?", part, re.I)
                 result["order_by"].append({"field": clean_field(order[1]), "direction": "desc" if normalized(order[2] or "").startswith("desc") else "asc"})
             cover["kind"] = "sort"
-        elif match := re.fullmatch(r"(?:calculate|compute|define)\s+(.+?)\s*(?:=|\s+as\s+)\s*(.+)", clause, re.I):
+        elif match := re.fullmatch(r"(?:calculate|compute|define)\s+(.+?)(?:\s+as\s+(decimal|text|exact))?\s*=\s*(.+)", clause, re.I):
+            name = clean_field(match[1])
+            if name in result["definitions"]:
+                raise RuleError("contradictory", "A calculated output is defined twice.", clause=clause)
+            raw = match[3]
+            window = split_outside(raw, r"\s+per\s+")
+            if len(window) == 2 and aggregate(window[0]):
+                raw = window[0]
+                result["window_groups"][name] = fields_list(window[1])
+            elif len(window) > 1:
+                raise RuleError("unsupported", "A partitioned measure requires one aggregate and exact grouping fields.", clause=raw)
+            result["definitions"][name] = raw
+            if match[2]:
+                result["definition_types"][name] = normalized(match[2])
+            cover["kind"] = "calculation"
+        elif match := re.fullmatch(r"(?:calculate|compute|define)\s+(.+?)\s+as\s+(.+)", clause, re.I):
             name = clean_field(match[1])
             if name in result["definitions"]:
                 raise RuleError("contradictory", "A calculated output is defined twice.", clause=clause)
             result["definitions"][name] = match[2]; cover["kind"] = "calculation"
+        elif match := re.fullmatch(r"(?:where|filter)\s+for\s+(.+?)\s*:\s*(.+)", clause, re.I):
+            population = match[1].strip(' []"')
+            selection = result["source_selections"].setdefault(population, {"filters": []})
+            append_condition(selection, "filters", match[2], scope); cover["kind"] = "source_filter"
+        elif match := re.fullmatch(r"(?:normalize|ignore)\s+case\s+and\s+whitespace\s+for\s+(.+)", clause, re.I):
+            result["single_comparisons"][clean_field(match[1])] = "case_whitespace"; cover["kind"] = "consensus_comparison"
+        elif match := re.fullmatch(r"date format(?: for\s+(.+?))?\s*:\s*(YYYY-MM-DD|DD/MM/YYYY|MM/DD/YYYY|DD-MM-YYYY|MM-DD-YYYY)", clause, re.I):
+            formats = {"yyyy-mm-dd": "%Y-%m-%d", "dd/mm/yyyy": "%d/%m/%Y", "mm/dd/yyyy": "%m/%d/%Y",
+                       "dd-mm-yyyy": "%d-%m-%Y", "mm-dd-yyyy": "%m-%d-%Y"}
+            owner, key = (result["date_format_by_source"], match[1].strip(' []"')) if match[1] else (result, "date_format")
+            if key in owner and owner[key] != formats[normalized(match[2])]:
+                raise RuleError("contradictory", "Conflicting explicit date formats for one current source.", clause=clause)
+            owner[key] = formats[normalized(match[2])]; cover["kind"] = "date_format"
         elif match := re.fullmatch(r"(?:field alias|alias|map field)\s+(.+?)\s+(?:means|to|=)\s+(.+)", clause, re.I):
             result["aliases"][clean_field(match[1])] = clean_field(match[2]); cover["kind"] = "alias"
         elif match := re.fullmatch(r"date basis(?: for\s+(.+?))?(?:\s*:\s*|\s+)(transaction|snapshot(?: start| end)?)", clause, re.I):
@@ -412,6 +521,12 @@ def parse_instruction(text, *, scope=None):
             if match[2] is None:
                 raise RuleError("ambiguous", "The rounding mode must be explicit (half even, half up or down).", clause=clause)
             result["rounding"] = {"places": int(match[1]), "mode": normalized(match[2]).replace(" ", "_")}; cover["kind"] = "rounding"
+        elif match := re.fullmatch(r"(?:deduplicate|remove duplicates) for\s+(.+?)\s+by\s+(.+)", clause, re.I):
+            population = match[1].strip(' []"')
+            selection = result["source_selections"].setdefault(population, {"filters": []})
+            if selection.get("deduplicate_by"):
+                raise RuleError("contradictory", "The same source has more than one current duplicate policy.", clause=clause)
+            selection["deduplicate_by"] = fields_list(match[2]); cover["kind"] = "source_deduplication"
         elif match := re.fullmatch(r"(?:deduplicate|remove duplicates)(?: by)\s+(.+)", clause, re.I):
             result["deduplicate_by"] = fields_list(match[1]); cover["kind"] = "deduplication"
         elif match := re.fullmatch(r"(?:where|with|filter(?: by)?|include(?: rows| records)? where|having)\s+(.+)", clause, re.I):
@@ -438,7 +553,7 @@ def parse_instruction(text, *, scope=None):
                     raise RuleError("ambiguous", "The instruction names conflicting source populations.", clause=clause)
                 result["source"] = source_match[2].strip(' []"')
             primary = re.sub(r"^the\s+", "", primary, flags=re.I)
-            metric = aggregate(primary)
+            metric = None if re.match(r"(?:list|select|table of|details of|all|each)\s+", primary, re.I) else aggregate(primary)
             if metric:
                 if "kind" in result:
                     raise RuleError("ambiguous", "One output instruction contains multiple primary operations.", clause=clause)
@@ -473,4 +588,7 @@ def parse_instruction(text, *, scope=None):
             result.update(kind="expression", expression=next(iter(result["definitions"].values())))
         else:
             raise RuleError("unsupported", "No primary output operation is stated in the current instruction.", clause=text)
+    if result["kind"] == "aggregate" and result.get("aggregate") == "single" and not result["group_by"]:
+        result["kind"] = "lookup"
+        result.pop("aggregate")
     return result

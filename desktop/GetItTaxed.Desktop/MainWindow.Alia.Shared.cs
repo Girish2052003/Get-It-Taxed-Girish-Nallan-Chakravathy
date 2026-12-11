@@ -24,7 +24,7 @@ public partial class MainWindow
         ("prepare_selected_sources", "Prepare source folders I select in new audits after this permission; each folder can be revoked"),
         ("persistent_runtime", "Keep approved intelligence work available after closing the window"),
         ("login_startup", "Start the approved intelligence runtime when I sign in"),
-        ("autonomous_provisioning", "Allow suitable library downloads from my reviewed pack catalogue")
+        ("autonomous_provisioning", "Allow suitable library and model-data downloads from my reviewed catalogue")
     ];
     private static readonly string[] AliaCapabilities = ["document_classification", "spreadsheet_structure", "semantic_similarity",
         "retrieval_ranking", "memory_ranking", "entity_resolution", "anomaly_detection", "pattern_discovery", "temporal_change",
@@ -152,7 +152,7 @@ public partial class MainWindow
         bool enabled = status["current_privacy_choices"].Flag("enabled");
         string state = status["runtime"].Text("state", "desktop_only");
         aliaQuickStatus.Text = $"ALIA · {(enabled ? "enabled" : "paused")} · {JsonFields.Label(state)}" + (onboarding ? " · review first-use choices" : "");
-        aliaDisclosure.Text = status.Text("disclosure") + " Library download permission is separate from local model files; no model weights are downloaded automatically.";
+        aliaDisclosure.Text = status.Text("disclosure") + " Model downloads use only the exact reviewed catalogue, size budgets and declared provenance. Local folder import remains available offline.";
         aliaOnboarding.Header = onboarding ? "Set up optional ALIA intelligence — review and accept" : "ALIA privacy, startup and background choices";
         if (onboarding && !aliaDraftLoaded) aliaOnboarding.IsExpanded = true;
         aliaPolicyStatus.Text = onboarding ? "No first-use consent has been saved. Your audit can run with your current choices."
@@ -196,7 +196,7 @@ public partial class MainWindow
         {
             string hash = aliaRuntime["catalogue"].Text("sha256");
             if (hash.Length != 64 || aliaRuntime["catalogue"].Number("sources") < 1)
-                throw new InvalidOperationException("Import and review a trusted library catalogue before authorizing automatic library downloads.");
+                throw new InvalidOperationException("Import and review a trusted library and model-data catalogue before authorizing automatic downloads.");
             parameters["catalogue_sha256"] = hash;
         }
         aliaBusy = true; RefreshAliaAvailability(); var connected = engine;

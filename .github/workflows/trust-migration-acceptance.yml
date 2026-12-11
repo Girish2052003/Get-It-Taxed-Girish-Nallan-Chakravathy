@@ -1,5 +1,9 @@
 name: Build acceptance-only publisher trust transition
 on:
+  workflow_run:
+    workflows: [Test and build native deployments]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       source_commit:
@@ -17,13 +21,51 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: trust-acceptance-${{ inputs.source_commit }}
+  group: trust-acceptance-${{ inputs.source_commit || github.event.workflow_run.head_sha }}
   cancel-in-progress: false
 jobs:
+  candidate:
+    name: Bind acceptance to the successful production candidate
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-latest
+    outputs:
+      source_commit: ${{ steps.identity.outputs.source_commit }}
+      production_version: ${{ steps.identity.outputs.production_version }}
+      acceptance_version: ${{ steps.identity.outputs.acceptance_version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_commit || github.event.workflow_run.head_sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Resolve only the declared isolated acceptance version
+        id: identity
+        env:
+          EXPECTED_COMMIT: ${{ inputs.source_commit || github.event.workflow_run.head_sha }}
+          REQUESTED_PRODUCTION: ${{ inputs.production_version }}
+          REQUESTED_ACCEPTANCE: ${{ inputs.acceptance_version }}
+        run: |
+          python - <<'PY'
+          import os, re, subprocess, sys
+          from pathlib import Path
+          sys.path[:0] = ['engine', 'scripts']
+          from getittaxed import __version__
+          from release_trust import acceptance_version, rotated
+          candidate = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
+          assert re.fullmatch(r'[0-9a-f]{40}', candidate) and candidate == os.environ['EXPECTED_COMMIT']
+          assert rotated(__version__), 'This workflow is only for a declared publisher trust transition'
+          following = acceptance_version(__version__)
+          assert os.environ.get('REQUESTED_PRODUCTION', '') in ('', __version__)
+          assert os.environ.get('REQUESTED_ACCEPTANCE', '') in ('', following)
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write(f'source_commit={candidate}\nproduction_version={__version__}\nacceptance_version={following}\n')
+          PY
   native:
     name: Acceptance-only native build (${{ matrix.platform }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
+    needs: candidate
     strategy:
       fail-fast: false
       matrix:
@@ -46,7 +88,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.source_commit }}
+          ref: ${{ needs.candidate.outputs.source_commit }}
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.architecture == 'x86' && '3.12.10' || '3.12' }}
@@ -54,9 +96,9 @@ jobs:
       - name: Stamp only the isolated acceptance identity
         shell: bash
         env:
-          CANDIDATE_COMMIT: ${{ inputs.source_commit }}
-          PRODUCTION_VERSION: ${{ inputs.production_version }}
-          ACCEPTANCE_VERSION: ${{ inputs.acceptance_version }}
+          CANDIDATE_COMMIT: ${{ needs.candidate.outputs.source_commit }}
+          PRODUCTION_VERSION: ${{ needs.candidate.outputs.production_version }}
+          ACCEPTANCE_VERSION: ${{ needs.candidate.outputs.acceptance_version }}
         run: python scripts/stamp_acceptance_version.py --candidate "$CANDIDATE_COMMIT" --production-version "$PRODUCTION_VERSION" --acceptance-version "$ACCEPTANCE_VERSION" --output artifacts/acceptance-version-stamp.json
       - uses: actions/setup-dotnet@v4
         with:

@@ -10,6 +10,12 @@ from .predicate_tree import filter_fields
 TYPES = {"decimal", "text", "date", "exact"}
 MODES = {"inner", "left", "full", "semi", "anti"}
 COUNTS = {"one_to_one", "one_to_many", "many_to_one", "many_to_many"}
+NUMERIC_MEASURE_FUNCTIONS = {"ABS", "ROUND", "ROUNDUP", "ROUNDDOWN", "TRUNC", "INT", "CEILING", "FLOOR", "SUM", "MIN", "MAX"}
+
+
+def measure_fields(measure):
+    return ({measure["field"]} if "field" in measure else
+            set(inspect_expression(measure["expression"])["variables"]) if "expression" in measure else set())
 
 
 class RelationError(PlanError):
@@ -56,6 +62,10 @@ def _rounding(rule):
 
 def _selection_spec(node):
     from .predicate_tree import filter_leaves, valid_filter_leaf
+
+    if "date_format" in node:
+        require(node["date_format"] in {"%Y-%m-%d", "%d/%m/%Y", "%m/%d/%Y", "%d-%m-%Y", "%m-%d-%Y"},
+                "A relation selection needs an explicit supported date order")
 
     if "where" in node:
         list(filter_leaves(node["where"]))
@@ -192,7 +202,7 @@ def _check_node(node):
         _check_node(node["right"])
     elif kind == "group":
         require(
-            set(node) <= {"type", "input", "group_by", "measures", "filters", "where", "deduplicate", "deduplicate_by", "rounding"},
+            set(node) <= {"type", "input", "group_by", "measures", "filters", "where", "deduplicate", "deduplicate_by", "rounding", "date_format", "partial_measure_contract"},
             "Unknown member in a group relation",
         )
         groups, measures = node.get("group_by"), node.get("measures")
@@ -204,16 +214,27 @@ def _check_node(node):
         require(isinstance(measures, list) and bool(measures), "A group relation needs named measures")
         for measure in measures:
             require(
-                isinstance(measure, dict) and set(measure) <= {"heading", "aggregate", "field", "value_type"}
+                isinstance(measure, dict) and set(measure) <= {"heading", "aggregate", "field", "expression", "value_type", "comparison"}
                 and named(measure.get("heading"))
                 and measure.get("aggregate") in {"sum", "count", "count_nonblank", "count_distinct", "min", "max", "average", "single"}
-                and ((measure["aggregate"] == "count" and "field" not in measure)
-                     or (measure["aggregate"] != "count" and named(measure.get("field"))))
+                and ((measure["aggregate"] == "count" and "field" not in measure and "expression" not in measure)
+                     or (measure["aggregate"] != "count" and named(measure.get("field")) and "expression" not in measure)
+                     or (measure["aggregate"] in {"sum", "min", "max", "average"}
+                         and named(measure.get("expression")) and "field" not in measure))
                 and ("value_type" not in measure or (
                     measure["aggregate"] == "single" and measure["value_type"] in TYPES
                 )),
                 "Invalid grouped relation measure",
             )
+            require("comparison" not in measure or (measure["aggregate"] == "single"
+                    and measure.get("value_type") == "text" and measure["comparison"] == "case_whitespace"),
+                    "Normalized consensus is limited to an explicitly typed single text value")
+            if "expression" in measure:
+                info = inspect_expression(measure["expression"])
+                require(not info["strings"] and set(info["functions"]) <= NUMERIC_MEASURE_FUNCTIONS,
+                        "A grouped expression requires numeric source operands and bounded arithmetic functions")
+        require("partial_measure_contract" not in node or type(node["partial_measure_contract"]) is int and node["partial_measure_contract"] == 1,
+                "Unknown grouped measure availability contract")
         headings = [m["heading"] for m in measures]
         require(len(headings) == len(set(headings)) and not (set(headings) & set(groups)),
                 "Group measure headings overlap each other or a key")
@@ -221,7 +242,9 @@ def _check_node(node):
         _rounding(node.get("rounding"))
         _check_node(node.get("input"))
     elif kind == "project":
-        require(set(node) <= {"type", "input", "columns", "rounding", "filters", "where", "deduplicate", "deduplicate_by"}, "Unknown member in a project relation")
+        require(set(node) <= {"type", "input", "columns", "rounding", "filters", "where", "deduplicate", "deduplicate_by", "date_format", "field_availability_contract"}, "Unknown member in a project relation")
+        require("field_availability_contract" not in node or type(node["field_availability_contract"]) is int and node["field_availability_contract"] == 1,
+                "Unknown pass-through field availability contract")
         columns = node.get("columns")
         require(
             isinstance(columns, list) and bool(columns) and all(
@@ -257,6 +280,12 @@ def validate_relation_spec(op):
     require(("relation" in op) != ("table_id" in op), "Specify exactly one table_id or relation")
     if "relation" in op:
         _check_node(op["relation"])
+        require(not any(node.get("partial_measure_contract") for node in relation_specs(op["relation"]))
+                or op.get("type") == "table" and op.get("partial_output_contract") == 1,
+                "Unavailable grouped measures require an explicitly partial final table")
+        require(not any(node.get("field_availability_contract") for node in relation_specs(op["relation"]))
+                or op.get("type") == "table" and op.get("partial_output_contract") == 1,
+                "Unavailable pass-through fields require an explicitly partial final table")
     else:
         require(named(op["table_id"]), "Missing source table identity")
     unique = op.get("deduplicate_by", [])
@@ -473,7 +502,7 @@ def _build(spec, tables, scope_fields):
         selection_fields.update(spec.get("deduplicate_by", []))
         demand(selection_fields <= set(child.columns), "missing", "A relation stage selects an unavailable input field")
         if kind == "group":
-            used = set(spec["group_by"]) | {m["field"] for m in spec["measures"] if "field" in m}
+            used = set(spec["group_by"]) | set().union(*(measure_fields(m) for m in spec["measures"]))
             used.update(name for f in spec.get("filters", []) for name in filter_fields(f))
             used.update(spec.get("deduplicate_by", []))
             demand(used <= set(child.columns), "missing", "A group relation uses an unavailable input field")
@@ -605,7 +634,7 @@ def _leaf_usage(node, used, constants):
     if node.kind == "source":
         yield node, used.intersection(node.columns)
     elif node.kind == "group":
-        inputs = set(node.spec["group_by"]) | {m["field"] for m in node.spec["measures"] if "field" in m}
+        inputs = set(node.spec["group_by"]) | set().union(*(measure_fields(m) for m in node.spec["measures"]))
         inputs.update(name for f in node.spec.get("filters", []) for name in filter_fields(f))
         if "where" in node.spec:
             from .predicate_tree import filter_leaves

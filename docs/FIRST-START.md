@@ -61,9 +61,10 @@ The expected successful result has two branches, no unresolved cells and no repa
 
 This confirms that the installed desktop can communicate with its private engine and that the basic execution, reporting and history path works. It does not test a model's ability to interpret your own instructions.
 
-## See the new learning system work
+## Optional: inspect the learning system
 
-Open **Learning**, choose your audit company or the general workspace, and use
+Everyday learning follows your saved permissions while you use the ordinary
+pages. For an explicit diagnostic, open **Learning**, choose your audit company or the general workspace, and use
 **Check learning**. It runs all 51 bundled methods and checks actual fitting,
 evaluation, promotion, rejection, rollback and restart in a temporary synthetic
 workspace. This check does not train your company from invented examples.
@@ -89,8 +90,6 @@ If you are upgrading from 0.5.0, run the 0.6.0 installer once to establish the r
 ## Configure optional agent assistance
 
 Full deterministic execution does not need the following model setup. Hybrid can start without it and reports requirements that still need assistance. Full agentic model-led interpretation requires saved planner, verifier and repair roles.
-
-
 
 Open **Settings / Providers** and add a model profile. Choose the protocol supported by your provider, its API base endpoint and model identifier. Enter an API key only when that service needs one. The key field is masked. Saved keys use Windows DPAPI, macOS Keychain or the Linux desktop Secret Service, according to the operating system.
 

@@ -16,7 +16,7 @@ public partial class MainWindow
     private sealed record MlPackSource(JsonObject Value)
     {
         public string Id => Value.Text("id");
-        public override string ToString() => Value.Text("title", Id) + " · " + Value.Text("platform")
+        public override string ToString() => Value.Text("title", Id) + " · " + (Value.Text("kind") == "model_asset" ? "model data" : "library pack") + " · " + Value.Text("platform")
             + (Value.Number("bytes") > 0 ? " · " + (Value.Number("bytes") / 1048576d).ToString("0.#") + " MiB" : " · size not supplied");
     }
     private sealed record MlAssetAlgorithm(string Id, string Label) { public override string ToString() => Label; }
@@ -59,7 +59,22 @@ public partial class MainWindow
         mlPackSources.ItemsSource = group.Value["matching_sources"].Entries().OfType<JsonObject>()
             .Select(value => new MlPackSource((JsonObject)value.DeepClone())).ToArray();
         if (mlPackSources.ItemsSource is IEnumerable<MlPackSource> sources) mlPackSources.SelectedItem = sources.FirstOrDefault();
+        ShowMlPackSource();
         RefreshMlProvisioningAvailability();
+    }
+
+    private void ShowMlPackSource()
+    {
+        if (mlPackSources.SelectedItem is not MlPackSource source) { mlPackSourceDetails.Text = "No reviewed catalogue entry is selected."; return; }
+        var value = source.Value;
+        string text = (value.Text("kind") == "model_asset" ? "Safe model data" : "Executable library pack") + " · "
+            + string.Join(", ", value["algorithms"].Entries().Select(item => item.TextValue()))
+            + "\nArchive SHA-256: " + value.Text("sha256") + "\nDownload: " + value.Text("url");
+        if (value.Text("kind") == "model_asset")
+            text += "\nExtracted size: " + (value.Number("extracted_bytes") / 1048576d).ToString("0.###") + " MiB · " + value.NumberText("file_count") + " files"
+                + "\nDeclared source: " + value["provenance"].Text("source") + "\nDeclared licence: " + value["provenance"].Text("licence")
+                + "\nThe downloaded bytes must match this entry. Supported encoders receive a bounded local functional check; task meaning and financial accuracy remain unqualified.";
+        mlPackSourceDetails.Text = text;
     }
 
     private void ApplyMlProvisioningStatus(JsonObject status)
@@ -69,6 +84,10 @@ public partial class MainWindow
         mlProvisioningProgress.Text = state.Length > 0
             ? JsonFields.Label(state) + " · " + status["job"].Text("summary", status["job"].Text("message"))
             : "No optional library operation is running.";
+        if (status["job"]?["result"]?["functional_evaluation"] is JsonObject evaluation)
+            mlProvisioningProgress.Text += "\nModel functional check: " + JsonFields.Label(evaluation.Text("status"))
+                + (evaluation.ContainsKey("passed") ? " · passed: " + evaluation.Flag("passed").ToString().ToLowerInvariant() : "")
+                + ". This does not certify task semantics or financial results.";
         var packs = status["packs"].Entries().Select(item => new MlInstalledPack(item.Text("id", item.Text("pack_id")),
             item.Text("title", item.Text("id", item.Text("pack_id"))))).Where(item => item.Id.Length > 0).ToArray();
         string previous = (mlInstalledPacks.SelectedItem as MlInstalledPack)?.Id ?? "";
@@ -119,7 +138,8 @@ public partial class MainWindow
     {
         if (mlPackSources.SelectedItem is not MlPackSource source)
             throw new InvalidOperationException("No trusted download source is selected. Import a local library pack or a trusted catalogue first.");
-        return RunMlProvisioningAsync("intelligence.provisioning.install", new JsonObject { ["source_id"] = source.Id });
+        return RunMlProvisioningAsync("intelligence.provisioning.install", new JsonObject { ["source_id"] = source.Id,
+            ["catalogue_sha256"] = mlProvisioningSnapshot.Text("catalogue_sha256") });
     }
     private Task DownloadMlPackAsync()
     {
@@ -168,14 +188,17 @@ public partial class MainWindow
         foreach (var value in entries)
         {
             if (value is not JsonObject source)
-                throw new InvalidOperationException("Every catalogue entry must describe one optional library pack.");
-            if (source.Text("platform") != runtime.Text("platform")) continue;
-            if ((published || source.ContainsKey("python")) && !JsonNode.DeepEquals(source["python"], runtime["python"])) continue;
+                throw new InvalidOperationException("Every catalogue entry must describe one optional library pack or safe model archive.");
+            bool model = source.Text("kind", "library_pack") == "model_asset";
+            if (source.Text("platform") != runtime.Text("platform") && !(model && source.Text("platform") == "any")) continue;
+            if (!model && (published || source.ContainsKey("python")) && !JsonNode.DeepEquals(source["python"], runtime["python"])) continue;
             // Published receipts include provenance, verification and archive
             // detail. Only the executable-source contract enters configure;
             // its own validation still checks every retained field.
             var admitted = new JsonObject();
-            foreach (string key in new[] { "id", "title", "url", "sha256", "platform", "algorithms", "bytes", "python", "distributions" })
+            string[] fields = ["id", "title", "kind", "url", "sha256", "platform", "algorithms", "bytes", "python", "distributions"];
+            if (model) fields = [.. fields, "extracted_bytes", "file_count", "content_sha256", "provenance"];
+            foreach (string key in fields)
                 if (source.TryGetPropertyValue(key, out JsonNode? field)) admitted[key] = field?.DeepClone();
             selected.Add(admitted);
         }

@@ -6,6 +6,7 @@ complete file population and inode/size/time/mode fingerprint remain unchanged.
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import os
@@ -174,28 +175,38 @@ class LibraryPacks:
         if linked(base / "intelligence") or linked(self.root):
             raise ValueError("The ML library store cannot be a filesystem link")
         self._cache = {}
+        self._metadata_cache = {}
         self._lock = threading.RLock()
 
     def _population(self, root):
-        if linked(root):
+        root_stat = root.lstat()
+        if (stat.S_ISLNK(root_stat.st_mode) or bool(getattr(root_stat, "st_file_attributes", 0) & 0x400)
+                or not stat.S_ISDIR(root_stat.st_mode)):
             raise ValueError("The admitted library directory became a link")
-        population, fingerprint = {}, {".": signature(root.stat())}
-        for directory, subdirs, filenames in os.walk(root, followlinks=False):
-            parent = Path(directory)
-            for name in subdirs:
-                path = parent / name
-                if linked(path) or not path.is_dir():
-                    raise ValueError("An admitted library directory is linked or invalid")
-                fingerprint[path.relative_to(root).as_posix() + "/"] = signature(path.stat())
-            for name in filenames:
-                path = parent / name
-                if linked(path) or not stat.S_ISREG(path.stat().st_mode):
-                    raise ValueError("An admitted library contains a link or special file")
-                relative = canonical_name(path.relative_to(root).as_posix())
-                population[relative] = path
-                fingerprint[relative] = signature(path.stat())
-                if len(population) > MAX_FILES:
-                    raise ValueError("An admitted library exceeds its file budget")
+        population, fingerprint = {}, {".": signature(root_stat)}
+        pending = [(str(root), "")]
+        while pending:
+            directory, prefix = pending.pop()
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    # A single non-following stat checks every entry, including
+                    # Windows reparse points. Manifest admission validates path
+                    # spelling; the caller checks exact population equality.
+                    observed = entry.stat(follow_symlinks=False)
+                    if (stat.S_ISLNK(observed.st_mode)
+                            or bool(getattr(observed, "st_file_attributes", 0) & 0x400)):
+                        raise ValueError("An admitted library contains a link or special file")
+                    relative = prefix + entry.name
+                    if stat.S_ISDIR(observed.st_mode):
+                        fingerprint[relative + "/"] = signature(observed)
+                        pending.append((entry.path, relative + "/"))
+                    elif stat.S_ISREG(observed.st_mode):
+                        population[relative] = Path(entry.path)
+                        fingerprint[relative] = signature(observed)
+                        if len(population) > MAX_FILES:
+                            raise ValueError("An admitted library exceeds its file budget")
+                    else:
+                        raise ValueError("An admitted library contains a link or special file")
         return population, fingerprint
 
     def _check(self, directory):
@@ -204,16 +215,23 @@ class LibraryPacks:
             raise ValueError("The admitted library metadata is linked")
         if manifest_path.stat().st_size > MAX_MANIFEST_BYTES or receipt_path.stat().st_size > MAX_MANIFEST_BYTES:
             raise ValueError("Oversized admitted library metadata")
-        receipt = strict_json(receipt_path.read_text(encoding="utf-8"))
-        if not isinstance(receipt, dict) or type(receipt.get("schema")) is not int or receipt.get("schema") != 1:
-            raise ValueError("The admitted library receipt is invalid")
-        manifest_bytes = manifest_path.read_bytes()
-        if receipt.get("id") != directory.name or not SHA256.fullmatch(directory.name) or receipt.get("archive_sha256") != directory.name:
-            raise ValueError("An admitted library has an invalid identity")
-        if hashlib.sha256(manifest_bytes).hexdigest() != receipt.get("manifest_sha256"):
-            raise ValueError("An admitted library manifest changed")
-        manifest = strict_json(manifest_bytes)
-        validate_manifest(manifest)
+        metadata_fingerprint = (signature(manifest_path.stat()), signature(receipt_path.stat()))
+        cached = self._metadata_cache.get(directory.name)
+        if cached is not None and cached[0] == metadata_fingerprint:
+            _, manifest, receipt = cached
+        else:
+            receipt = strict_json(receipt_path.read_text(encoding="utf-8"))
+            if not isinstance(receipt, dict) or type(receipt.get("schema")) is not int or receipt.get("schema") != 1:
+                raise ValueError("The admitted library receipt is invalid")
+            manifest_bytes = manifest_path.read_bytes()
+            if receipt.get("id") != directory.name or not SHA256.fullmatch(directory.name) or receipt.get("archive_sha256") != directory.name:
+                raise ValueError("An admitted library has an invalid identity")
+            if hashlib.sha256(manifest_bytes).hexdigest() != receipt.get("manifest_sha256"):
+                raise ValueError("An admitted library manifest changed")
+            manifest = strict_json(manifest_bytes)
+            validate_manifest(manifest)
+            if (signature(manifest_path.stat()), signature(receipt_path.stat())) != metadata_fingerprint:
+                raise ValueError("The admitted library metadata changed while it was checked")
         payload = directory / "site-packages"
         population, fingerprint = self._population(payload)
         fingerprint["@manifest"] = signature(manifest_path.stat())
@@ -242,8 +260,10 @@ class LibraryPacks:
             if after != fingerprint:
                 raise ValueError("An admitted library changed while its hashes were checked")
             self._cache[directory.name] = fingerprint
-        receipt = dict(receipt)
-        receipt.update({"state": "ready", "site_packages": str(payload), "platform": manifest["platform"], "python": manifest["python"], "distributions": manifest.get("distributions", [])})
+        self._metadata_cache[directory.name] = (metadata_fingerprint, manifest, receipt)
+        receipt = copy.deepcopy(receipt)
+        receipt.update({"state": "ready", "site_packages": str(payload), "platform": manifest["platform"],
+                        "python": copy.deepcopy(manifest["python"]), "distributions": copy.deepcopy(manifest.get("distributions", []))})
         return receipt
 
     def status(self):
@@ -256,6 +276,7 @@ class LibraryPacks:
                     packs.append(self._check(path))
                 except (OSError, ValueError, TypeError, KeyError) as exc:
                     self._cache.pop(path.name, None)
+                    self._metadata_cache.pop(path.name, None)
                     packs.append({"id": path.name, "state": "invalid", "reason": str(exc)})
             return {"packs": packs, "network_used": False, "boundary": "local_executable_code_selected_by_the_OS_user"}
 

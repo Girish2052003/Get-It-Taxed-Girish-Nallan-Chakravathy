@@ -37,6 +37,7 @@ public sealed class ContractApp : Application
         bool learningOnly = desktop.Args?.Contains("--learning-only", StringComparer.Ordinal) is true;
         bool adaptiveOnly = desktop.Args?.Contains("--adaptive-only", StringComparer.Ordinal) is true;
         bool aliaOnly = desktop.Args?.Contains("--alia-only", StringComparer.Ordinal) is true;
+        bool provisioningOnly = desktop.Args?.Contains("--provisioning-only", StringComparer.Ordinal) is true;
         int code = 1;
         var evidence = new JsonObject { ["headless_controls"] = true, ["native_window_acceptance"] = false, ["real_engine"] = true,
             ["model_inference_tested"] = false, ["credentials_persistence_tested"] = false };
@@ -57,8 +58,8 @@ public sealed class ContractApp : Application
                 if (run.Text("status") != "verified" || run["summary"].Number("branches") != 2 || run["summary"].Number("repairs") != 0)
                     throw new InvalidOperationException("The real engine did not produce the expected verified demonstration.");
                 var observations = new JsonObject();
-                if (aliaOnly)
-                    evidence["alia_bindings"] = await window.ExerciseAliaBindingsAsync(engine, run, data);
+                if (aliaOnly || provisioningOnly)
+                    evidence["alia_bindings"] = await window.ExerciseAliaBindingsAsync(engine, run, data, provisioningOnly);
                 else if (adaptiveOnly)
                     evidence["adaptive_workspace_bindings"] = await window.ExerciseAdaptiveWorkspaceBindingsAsync(engine, run);
                 else if (learningOnly)

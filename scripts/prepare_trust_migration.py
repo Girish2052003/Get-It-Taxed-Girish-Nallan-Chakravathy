@@ -19,6 +19,34 @@ from rebuild_update import rebuild
 from release_trust import LEGACY_FINAL_VERSION, acceptance_version, require_legacy_feed_preserved
 
 
+def require_acceptance_run(run, source_commit, *, repository=None):
+    run_head = run.get("head_sha")
+    if (not isinstance(source_commit, str) or not re.fullmatch(r"[0-9a-f]{40}", source_commit)
+            or not isinstance(run_head, str) or not re.fullmatch(r"[0-9a-f]{40}", run_head)
+            or run.get("status") != "completed" or run.get("conclusion") != "success"
+            or run.get("path") != ".github/workflows/trust-migration-acceptance.yml"
+            or run.get("event") not in {"workflow_dispatch", "workflow_run"}
+            or run.get("head_branch") != "main"):
+        raise ValueError("The declared acceptance build is not a successful exact-source native workflow.")
+    if run_head == source_commit:
+        return
+    # workflow_run uses the default branch's event revision, while checkout
+    # deliberately builds the triggering candidate. A later manual dispatch
+    # likewise may run after publisher-only metadata has advanced main.
+    # Admit that distinction only after comparing the actual fetched trees;
+    # the artifact stamp below still binds the exact original candidate.
+    if repository is None:
+        raise ValueError("The declared acceptance build is not a successful exact-source native workflow: its run head needs a checked source tree.")
+    try:
+        subprocess.run(["git", "fetch", "--depth=1", "origin", source_commit, run_head],
+                       cwd=repository, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        subprocess.run(["git", "diff", "--quiet", "--exit-code", source_commit, run_head,
+                        "--", ".", ":!publisher", ":!updates"], cwd=repository, check=True,
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    except subprocess.CalledProcessError as exc:
+        raise ValueError("The declared acceptance build is not a successful exact-source native workflow: its fetched run head changes release inputs.") from exc
+
+
 def prepare(root, directory, version, repository):
     root, directory = Path(root).resolve(), Path(directory).resolve()
     if not isinstance(repository, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository):
@@ -33,10 +61,7 @@ def prepare(root, directory, version, repository):
             or not re.fullmatch(r"[0-9a-f]{40}", str(value.get("source_commit")))):
         raise ValueError("Publisher migration metadata requires an exact acceptance-only native build identity.")
     run = json.loads(subprocess.check_output(["gh", "api", f"repos/{repository}/actions/runs/{value['workflow_run_id']}"], text=True))
-    if (run.get("status") != "completed" or run.get("conclusion") != "success"
-            or run.get("path") != ".github/workflows/trust-migration-acceptance.yml"
-            or run.get("head_sha") != value["source_commit"] or run.get("event") != "workflow_dispatch"):
-        raise ValueError("The declared acceptance build is not a successful exact-source native workflow.")
+    require_acceptance_run(run, value["source_commit"], repository=root)
     subprocess.run(["git", "fetch", "--depth=1", "origin", value["source_commit"]], cwd=root, check=True)
     subprocess.run(["git", "diff", "--exit-code", value["source_commit"], "HEAD", "--", ".", ":!publisher", ":!updates"], cwd=root, check=True)
     candidate_receipt = (directory / "BUILD-RECEIPT.txt").read_text().splitlines()

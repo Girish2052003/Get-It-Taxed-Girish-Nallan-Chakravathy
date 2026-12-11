@@ -127,7 +127,12 @@
       "implementation": [
         "engine/getittaxed/intelligence/alia/provisioning.py",
         "engine/getittaxed/intelligence/provisioning.py",
-        "engine/getittaxed/intelligence/model_assets.py"
+        "engine/getittaxed/intelligence/model_assets.py",
+        "scripts/build_ml_model_asset.py",
+        "scripts/optional_ml_models.py",
+        "scripts/build_optional_ml_catalogue.py",
+        "scripts/verify_pretrained_provisioning.py",
+        "scripts/verify_pretrained_release.py"
       ],
       "acceptance": [
         {
@@ -148,6 +153,20 @@
         {
           "kind": "desktop",
           "scenario": "Discover compatible libraries and model assets, then install only through a reviewed source, hash, budget, licence and saved authorization."
+        },
+        {
+          "kind": "engine",
+          "path": "engine/tests/test_optional_ml_models.py",
+          "scenario": "Pinned licensed complete model/tokenizer bytes, safe asset admission and matching binary-only native CPU library qualification; unavailable or failed inference never becomes supported."
+        },
+        {
+          "kind": "engine",
+          "path": "engine/tests/test_pretrained_release_gate.py",
+          "scenario": "Reject unavailable, failed, stale, incomplete or in-process neural provisioning claims; the final release requires actual native archive-stream and isolated inference receipts."
+        },
+        {
+          "kind": "native_release",
+          "scenario": "Each offered native pretrained model pack must complete the actual once-authorized model-then-library provisioning workflow and all authored functional probes with saved limits preserved."
         }
       ],
       "evidence": [],
@@ -191,7 +210,12 @@
       "implementation": [
         "engine/getittaxed/intelligence/alia/bootstrap.py",
         "engine/getittaxed/intelligence/alia/cognitive.py",
-        "engine/getittaxed/intelligence/model_assets.py"
+        "engine/getittaxed/intelligence/model_assets.py",
+        "scripts/build_ml_model_asset.py",
+        "scripts/optional_ml_models.py",
+        "scripts/build_optional_ml_catalogue.py",
+        "scripts/verify_pretrained_provisioning.py",
+        "scripts/verify_pretrained_release.py"
       ],
       "acceptance": [
         {
@@ -211,6 +235,20 @@
         {
           "kind": "desktop",
           "scenario": "Bundled evaluated structural priors work without personal history; optional pretrained assets have explicit availability and provenance."
+        },
+        {
+          "kind": "engine",
+          "path": "engine/tests/test_optional_ml_models.py",
+          "scenario": "Pinned licensed complete model/tokenizer bytes, safe asset admission and matching binary-only native CPU library qualification; unavailable or failed inference never becomes supported."
+        },
+        {
+          "kind": "engine",
+          "path": "engine/tests/test_pretrained_release_gate.py",
+          "scenario": "Reject unavailable, failed, stale, incomplete or in-process neural provisioning claims; the final release requires actual native archive-stream and isolated inference receipts."
+        },
+        {
+          "kind": "native_release",
+          "scenario": "Each offered native pretrained model pack must complete the actual once-authorized model-then-library provisioning workflow and all authored functional probes with saved limits preserved."
         }
       ],
       "evidence": [],
@@ -1129,7 +1167,11 @@
       "status": "implemented_pending_acceptance",
       "implementation": [
         "docs/specs/legacy-engine-inventory-characterization-v1.json",
-        "docs/specs/legacy-engine-inventory-migration-v1.json"
+        "docs/specs/legacy-engine-inventory-migration-v1.json",
+        "scripts/characterize_legacy_credit_payments.py",
+        "scripts/characterize_legacy_stock_expiry.py",
+        "scripts/characterize_legacy_margin_cost.py",
+        "scripts/characterize_legacy_identity.py"
       ],
       "acceptance": [
         {
@@ -1141,6 +1183,26 @@
           "kind": "engine",
           "path": "engine/tests/test_deterministic_planner.py",
           "scenario": "Pre-migration synthetic vectors and separately identified hash-pinned original AST characterizations preserve exact supported behavior and their evidence limits."
+        },
+        {
+          "kind": "engine",
+          "path": "engine/tests/test_legacy_credit_payment_recipes.py",
+          "scenario": "Retain pinned original credit/payment characterizations before current-evidence migration."
+        },
+        {
+          "kind": "engine",
+          "path": "engine/tests/test_legacy_stock_expiry_recipes.py",
+          "scenario": "Retain pinned original stock/expiry/batch characterizations before current-evidence migration."
+        },
+        {
+          "kind": "engine",
+          "path": "engine/tests/test_legacy_margin_cost_characterization.py",
+          "scenario": "Retain effective original margin/cost/pack/bridge characterizations with selected AST and call-entry boundaries."
+        },
+        {
+          "kind": "engine",
+          "path": "engine/tests/test_identity_consensus.py",
+          "scenario": "Verify exact current scoped identity and evidence consensus against the reviewed original lookup behavior."
         }
       ],
       "evidence": [],
@@ -1150,13 +1212,20 @@
       "id": "MODE-014",
       "requirement": "Divide the script into reusable, independently testable modules.",
       "source": "docs/specs/v06-three-modes-architecture.md",
-      "status": "partial",
+      "status": "implemented_pending_acceptance",
       "implementation": [
         "engine/getittaxed/deterministic/template_semantics.py",
         "engine/getittaxed/deterministic/language.py",
         "engine/getittaxed/deterministic/source_binding.py",
         "engine/getittaxed/deterministic/compiler.py",
-        "engine/getittaxed/deterministic/recovery.py"
+        "engine/getittaxed/deterministic/recovery.py",
+        "engine/getittaxed/source_archives.py",
+        "engine/getittaxed/relation_stages.py",
+        "engine/getittaxed/execution.py",
+        "engine/getittaxed/publication.py",
+        "engine/getittaxed/relation_schema.py",
+        "engine/getittaxed/requirements.py",
+        "docs/specs/legacy-engine-inventory-migration-v1.json"
       ],
       "acceptance": [
         {
@@ -1173,11 +1242,40 @@
           "kind": "engine",
           "path": "engine/tests/test_partial_table_publication.py",
           "scenario": "Separate template discovery, finite language, source binding, rule compilation and recovery; lower supported portable behavior to the existing shared execution contracts."
+        },
+        {
+          "kind": "engine",
+          "path": "engine/tests/test_legacy_credit_payment_recipes.py",
+          "scenario": "Execute renamed current credit, before-bill decision, return and contribution recipes; retain independently reconstructed partial saved workbook cells without accepting missing historical authority."
+        },
+        {
+          "kind": "engine",
+          "path": "engine/tests/test_identity_consensus.py",
+          "scenario": "Reconstruct current exact identity and corroborating manufacturer groups; reject cross-scope/future references and retain known cells when a value conflicts."
+        },
+        {
+          "kind": "engine",
+          "path": "engine/tests/test_source_archives.py",
+          "scenario": "Read bounded nested source archives and independently verify complete member populations and original hashes."
+        },
+        {
+          "kind": "engine",
+          "path": "engine/tests/test_legacy_stock_expiry_recipes.py",
+          "scenario": "Run current renamed stock, dated snapshot, batch window, adjustment and expiry-allocation rules with complete document populations; preserve verified partial saved cells and reject unknown selection authority."
+        },
+        {
+          "kind": "engine",
+          "path": "engine/tests/test_deterministic_portable_operations.py",
+          "scenario": "Compile generic partitioned measures, explicit source filters, composite keys, text consensus, current numeric/date declarations and exact forward month age with bounded unknown propagation."
+        },
+        {
+          "kind": "engine",
+          "path": "engine/tests/test_legacy_margin_cost_recipes.py",
+          "scenario": "Reconcile weighted costs, paid/free populations, signed returns and exact bidirectional transaction identity from current renamed sources; preserve independently known saved workbook outputs and reject wrong scope, ambiguous ownership, contradictory policy and premature rounding."
         }
       ],
       "evidence": [],
-      "behavior": "Separate template discovery, finite language, source binding, rule compilation and recovery; lower supported portable behavior to the existing shared execution contracts.",
-      "remaining": "Complete finite legacy portable-capability characterization and generic current-evidence replacement acceptance; AST coverage alone is insufficient."
+      "behavior": "Reusable discovery, source binding, finite rule compilation, exact shared operations and independently reconstructed evidence implement the seven enumerated portable families. Current cited scope, identity, dates, units and business authority remain mandatory; unsupported language stays unresolved."
     },
     {
       "id": "MODE-015",
@@ -1288,13 +1386,20 @@
       "id": "MODE-018",
       "requirement": "Convert legacy annexure-specific logic into extensible rule and operation definitions.",
       "source": "docs/specs/v06-three-modes-architecture.md",
-      "status": "partial",
+      "status": "implemented_pending_acceptance",
       "implementation": [
         "engine/getittaxed/deterministic/template_semantics.py",
         "engine/getittaxed/deterministic/language.py",
         "engine/getittaxed/deterministic/source_binding.py",
         "engine/getittaxed/deterministic/compiler.py",
-        "engine/getittaxed/deterministic/recovery.py"
+        "engine/getittaxed/deterministic/recovery.py",
+        "engine/getittaxed/source_archives.py",
+        "engine/getittaxed/relation_stages.py",
+        "engine/getittaxed/execution.py",
+        "engine/getittaxed/publication.py",
+        "engine/getittaxed/relation_schema.py",
+        "engine/getittaxed/requirements.py",
+        "docs/specs/legacy-engine-inventory-migration-v1.json"
       ],
       "acceptance": [
         {
@@ -1311,11 +1416,40 @@
           "kind": "engine",
           "path": "engine/tests/test_partial_table_publication.py",
           "scenario": "Separate template discovery, finite language, source binding, rule compilation and recovery; lower supported portable behavior to the existing shared execution contracts."
+        },
+        {
+          "kind": "engine",
+          "path": "engine/tests/test_legacy_credit_payment_recipes.py",
+          "scenario": "Execute renamed current credit, before-bill decision, return and contribution recipes; retain independently reconstructed partial saved workbook cells without accepting missing historical authority."
+        },
+        {
+          "kind": "engine",
+          "path": "engine/tests/test_identity_consensus.py",
+          "scenario": "Reconstruct current exact identity and corroborating manufacturer groups; reject cross-scope/future references and retain known cells when a value conflicts."
+        },
+        {
+          "kind": "engine",
+          "path": "engine/tests/test_source_archives.py",
+          "scenario": "Read bounded nested source archives and independently verify complete member populations and original hashes."
+        },
+        {
+          "kind": "engine",
+          "path": "engine/tests/test_legacy_stock_expiry_recipes.py",
+          "scenario": "Run current renamed stock, dated snapshot, batch window, adjustment and expiry-allocation rules with complete document populations; preserve verified partial saved cells and reject unknown selection authority."
+        },
+        {
+          "kind": "engine",
+          "path": "engine/tests/test_deterministic_portable_operations.py",
+          "scenario": "Compile generic partitioned measures, explicit source filters, composite keys, text consensus, current numeric/date declarations and exact forward month age with bounded unknown propagation."
+        },
+        {
+          "kind": "engine",
+          "path": "engine/tests/test_legacy_margin_cost_recipes.py",
+          "scenario": "Reconcile weighted costs, paid/free populations, signed returns and exact bidirectional transaction identity from current renamed sources; preserve independently known saved workbook outputs and reject wrong scope, ambiguous ownership, contradictory policy and premature rounding."
         }
       ],
       "evidence": [],
-      "behavior": "Separate template discovery, finite language, source binding, rule compilation and recovery; lower supported portable behavior to the existing shared execution contracts.",
-      "remaining": "Complete finite legacy portable-capability characterization and generic current-evidence replacement acceptance; AST coverage alone is insufficient."
+      "behavior": "Reusable discovery, source binding, finite rule compilation, exact shared operations and independently reconstructed evidence implement the seven enumerated portable families. Current cited scope, identity, dates, units and business authority remain mandatory; unsupported language stays unresolved."
     },
     {
       "id": "MODE-019",
@@ -1351,13 +1485,20 @@
       "id": "MODE-020",
       "requirement": "Translate legacy results and rule proposals into the existing Get It Taxed execution and evidence contracts.",
       "source": "docs/specs/v06-three-modes-architecture.md",
-      "status": "partial",
+      "status": "implemented_pending_acceptance",
       "implementation": [
         "engine/getittaxed/deterministic/template_semantics.py",
         "engine/getittaxed/deterministic/language.py",
         "engine/getittaxed/deterministic/source_binding.py",
         "engine/getittaxed/deterministic/compiler.py",
-        "engine/getittaxed/deterministic/recovery.py"
+        "engine/getittaxed/deterministic/recovery.py",
+        "engine/getittaxed/source_archives.py",
+        "engine/getittaxed/relation_stages.py",
+        "engine/getittaxed/execution.py",
+        "engine/getittaxed/publication.py",
+        "engine/getittaxed/relation_schema.py",
+        "engine/getittaxed/requirements.py",
+        "docs/specs/legacy-engine-inventory-migration-v1.json"
       ],
       "acceptance": [
         {
@@ -1374,11 +1515,40 @@
           "kind": "engine",
           "path": "engine/tests/test_partial_table_publication.py",
           "scenario": "Separate template discovery, finite language, source binding, rule compilation and recovery; lower supported portable behavior to the existing shared execution contracts."
+        },
+        {
+          "kind": "engine",
+          "path": "engine/tests/test_legacy_credit_payment_recipes.py",
+          "scenario": "Execute renamed current credit, before-bill decision, return and contribution recipes; retain independently reconstructed partial saved workbook cells without accepting missing historical authority."
+        },
+        {
+          "kind": "engine",
+          "path": "engine/tests/test_identity_consensus.py",
+          "scenario": "Reconstruct current exact identity and corroborating manufacturer groups; reject cross-scope/future references and retain known cells when a value conflicts."
+        },
+        {
+          "kind": "engine",
+          "path": "engine/tests/test_source_archives.py",
+          "scenario": "Read bounded nested source archives and independently verify complete member populations and original hashes."
+        },
+        {
+          "kind": "engine",
+          "path": "engine/tests/test_legacy_stock_expiry_recipes.py",
+          "scenario": "Run current renamed stock, dated snapshot, batch window, adjustment and expiry-allocation rules with complete document populations; preserve verified partial saved cells and reject unknown selection authority."
+        },
+        {
+          "kind": "engine",
+          "path": "engine/tests/test_deterministic_portable_operations.py",
+          "scenario": "Compile generic partitioned measures, explicit source filters, composite keys, text consensus, current numeric/date declarations and exact forward month age with bounded unknown propagation."
+        },
+        {
+          "kind": "engine",
+          "path": "engine/tests/test_legacy_margin_cost_recipes.py",
+          "scenario": "Reconcile weighted costs, paid/free populations, signed returns and exact bidirectional transaction identity from current renamed sources; preserve independently known saved workbook outputs and reject wrong scope, ambiguous ownership, contradictory policy and premature rounding."
         }
       ],
       "evidence": [],
-      "behavior": "Separate template discovery, finite language, source binding, rule compilation and recovery; lower supported portable behavior to the existing shared execution contracts.",
-      "remaining": "Complete finite legacy portable-capability characterization and generic current-evidence replacement acceptance; AST coverage alone is insufficient."
+      "behavior": "Reusable discovery, source binding, finite rule compilation, exact shared operations and independently reconstructed evidence implement the seven enumerated portable families. Current cited scope, identity, dates, units and business authority remain mandatory; unsupported language stays unresolved."
     },
     {
       "id": "MODE-021",
@@ -3763,7 +3933,12 @@
       "implementation": [
         "engine/getittaxed/intelligence/provisioning.py",
         "engine/getittaxed/intelligence/model_assets.py",
-        "engine/getittaxed/intelligence/alia/provisioning.py"
+        "engine/getittaxed/intelligence/alia/provisioning.py",
+        "scripts/build_ml_model_asset.py",
+        "scripts/optional_ml_models.py",
+        "scripts/build_optional_ml_catalogue.py",
+        "scripts/verify_pretrained_provisioning.py",
+        "scripts/verify_pretrained_release.py"
       ],
       "acceptance": [
         {
@@ -3784,6 +3959,20 @@
         {
           "kind": "desktop",
           "scenario": "Discover compatible optional packs and pretrained assets; reviewed hashes, licences, size budgets and explicit authorization govern install/import/remove and offline use."
+        },
+        {
+          "kind": "engine",
+          "path": "engine/tests/test_optional_ml_models.py",
+          "scenario": "Pinned licensed complete model/tokenizer bytes, safe asset admission and matching binary-only native CPU library qualification; unavailable or failed inference never becomes supported."
+        },
+        {
+          "kind": "engine",
+          "path": "engine/tests/test_pretrained_release_gate.py",
+          "scenario": "Reject unavailable, failed, stale, incomplete or in-process neural provisioning claims; the final release requires actual native archive-stream and isolated inference receipts."
+        },
+        {
+          "kind": "native_release",
+          "scenario": "Each offered native pretrained model pack must complete the actual once-authorized model-then-library provisioning workflow and all authored functional probes with saved limits preserved."
         }
       ],
       "evidence": [],
@@ -4955,7 +5144,7 @@
     "Client-specific hardcoded companies, annexures, thresholds, fuzzy substitutions and independent legacy bootstrap/UI are replaced by current-evidence contracts, managed runtime and shared application controls.",
     "The bundled structural prior is evaluated on project-authored synthetic layouts. It is not a universally pretrained financial model; optional neural assets have separately declared provenance and qualification.",
     "Loopback provider fixtures establish gateway/protocol and shared verification behavior, not the quality of an external language model.",
-    "Windows x86 executes under WOW64 on a native x64 runner; this does not establish a native32-bit OS or32-bit local-inference runtime.",
+    "Windows x86 executes under WOW64 on a native x64 runner; this does not establish a native 32-bit OS or 32-bit local-inference runtime.",
     "Public online delivery is independently verified after feed activation. Engine acceptance alone never authorizes publication."
   ]
 }

@@ -118,11 +118,62 @@ _COMPARATORS = {
 _NUMBER = re.compile(r"(?<![\w.])[+-]?\d+(?:,\d{3})*(?:\.\d+)?(?!\w|\.\d)")
 
 
+def check_calendar_field_predicate(predicate, refs):
+    """Independently ground a forward duration comparison on a current date."""
+    from .numeric_literals import parse_number_literal
+    from .predicate_tree import valid_filter_leaf
+    if not valid_filter_leaf(predicate) or "field_offset" not in predicate:
+        raise PlanError("Invalid forward calendar field predicate.")
+    cited = [" ".join(ref["text"].casefold().split()) for ref in refs]
+    for text in cited:
+        # A quoted positive fragment does not override an attached prohibition
+        # or a contrary policy. Boolean NOT (...) remains a separate validated
+        # selection gate; these are natural-language directions about the rule.
+        control = text.replace("not equal to", "equal to")
+        if (re.search(r"\b(?:do not|must not|never|don't|mustn't)\b[^;.]*(?:age of|preserv|clamp|month ends?)", control)
+                or re.search(r"\bnot\s+(?:preserve|preserving|clamp|clamped|apply|use)\b", control)):
+            raise PlanError("A negated calendar instruction cannot authorize this forward duration rule.")
+        if (re.search(r"\bpreserv(?:e|ing)\s+month ends?\b", control)
+                and re.search(r"\b(?:use\s+clamp|using clamped calendar months)\b", control)):
+            raise PlanError("The current calendar instruction contains conflicting month-end policies.")
+    field = r"\[?" + re.escape(predicate["field"].casefold()) + r"\]?"
+    anchors = r"(?:the\s+)?(?:(?:sample|period|audit)\s+(?:start|end)|\d{4}-\d{2}-\d{2})"
+    tokens = sorted({token for values in _COMPARATORS.values() for token in values}, key=len, reverse=True)
+    operator = "|".join(re.escape(token) for token in tokens)
+    policy = r"(?:\s+(?P<policy>preserving month ends|using clamped calendar months))?(?!\s+(?:preserving|using clamped)\b)"
+    patterns = [r"age of\s+" + field + r"\s+as of\s+(?P<anchor>" + anchors + r")\s+(?P<operator>" + operator + r")\s+(?P<number>[^;\n]+?)\s+(?P<unit>months?|years?|days?|weeks?)\b" + policy,
+                r"age of\s+" + field + r"\s+(?P<operator>" + operator + r")\s+(?P<number>[^;\n]+?)\s+(?P<unit>months?|years?|days?|weeks?)\s+as of\s+(?P<anchor>" + anchors + r")\b" + policy]
+    for text in cited:
+        for pattern in patterns:
+            for match in re.finditer(pattern, text):
+                value = parse_number_literal(match["number"])
+                if value is None or Decimal(value) != Decimal(value).to_integral_value():
+                    continue
+                unit = match["unit"].rstrip("s")
+                offset = {"months" if unit in {"month", "year"} else "days": int(value) * (12 if unit == "year" else 7 if unit == "week" else 1)}
+                if "months" in offset:
+                    offset["month_end"] = "preserve" if match["policy"] == "preserving month ends" else "clamp"
+                elif match["policy"]:
+                    continue
+                original_op = next(key for key, aliases in _COMPARATORS.items() if match["operator"] in aliases)
+                reverse = {"gt": "lt", "ge": "le", "lt": "gt", "le": "ge", "eq": "eq", "ne": "ne"}[original_op]
+                anchor = match["anchor"].removeprefix("the ")
+                bound = anchor if re.fullmatch(r"\d{4}-\d{2}-\d{2}", anchor) else {"base": "period_" + anchor.rsplit(" ", 1)[1], "months": 0}
+                if predicate["field_offset"] == offset and predicate["op"] == reverse and predicate.get("value") == bound:
+                    return
+    raise PlanError("The original current wording does not ground this forward calendar duration, comparator and reporting anchor.")
+
+
 def checked_predicates(raw, refs):
     if not isinstance(raw, list):
         raise PlanError("Requirement predicates must be a list.")
     checked = []
     for predicate in raw:
+        if isinstance(predicate, dict) and "field_offset" in predicate:
+            check_calendar_field_predicate(predicate, refs)
+            checked.append({**predicate, "field_offset": dict(predicate["field_offset"]),
+                            "value": dict(predicate["value"]) if isinstance(predicate["value"], dict) else predicate["value"]})
+            continue
         if isinstance(predicate, dict) and "value_field" in predicate:
             from .predicate_tree import valid_filter_leaf
             if not valid_filter_leaf(predicate):
@@ -190,6 +241,9 @@ def _population_signature(predicates):
     """Compare grounded numeric predicates independently of spelling and order."""
     clauses = set()
     for clause in predicates:
+        if "field_offset" in clause:
+            clauses.add((clause["field"].casefold(), clause["op"], "date", fingerprint(clause["field_offset"]), fingerprint(clause["value"])))
+            continue
         if "value_field" in clause:
             clauses.add((clause["field"].casefold(), clause["op"], clause["value_type"], "field", clause["value_field"].casefold()))
             continue
@@ -539,6 +593,10 @@ def _matches_predicate(clause, expected):
         return False
     if "field" in expected and str(clause.get("field", "")).casefold() != expected["field"].casefold():
         return False
+    if "field_offset" in clause or "field_offset" in expected:
+        return ("field_offset" in clause and "field_offset" in expected
+                and clause["field_offset"] == expected["field_offset"] and clause.get("value_type") == "date"
+                and clause.get("value") == expected["value"])
     if "value_field" in clause or "value_field" in expected:
         return ("value_field" in clause and "value_field" in expected and "value" not in clause
                 and clause["value_field"].casefold() == expected["value_field"].casefold()

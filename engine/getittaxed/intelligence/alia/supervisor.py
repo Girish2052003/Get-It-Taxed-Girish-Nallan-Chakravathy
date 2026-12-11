@@ -144,7 +144,9 @@ class ProactiveSupervisor:
                     if cognitive is not None and time.monotonic() >= self._experiment_at and not self.cancelled():
                         self._experiment_at = time.monotonic() + policy["experiment_interval_seconds"]
                         self._experiment(cognitive)
-                    if policy["autonomous_provisioning"] and not self.cancelled():
+                    # Local model preparation uses existing background-work
+                    # consent even while future network downloads are off.
+                    if not self.cancelled():
                         if self.provisioning is None:
                             from .provisioning import AutonomousProvisioning
                             self.provisioning = AutonomousProvisioning(self.service, self.settings_getter,

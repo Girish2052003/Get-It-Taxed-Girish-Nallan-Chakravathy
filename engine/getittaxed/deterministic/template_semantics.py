@@ -11,7 +11,7 @@ from openpyxl.utils.cell import coordinate_to_tuple, get_column_letter, range_bo
 from ..calendar_math import parse_period
 from ..contracts import PlanError, address
 from ..requirements import instruction_id, make_manifest
-from .language import AGG_PATTERN, RuleError, aggregate, field_key, heading_definition, normalized, parse_instruction
+from .language import AGG_PATTERN, RuleError, aggregate, field_key, fields_list, heading_definition, normalized, parse_instruction, split_outside
 
 
 @dataclass
@@ -32,7 +32,7 @@ SCOPE_LABELS = {
     "period end": "period_end", "sample end": "period_end", "audit end": "period_end",
 }
 OUTPUT_MARKERS = {"?", "tbd", "[output]", "<output>", "output", "result", "to be calculated"}
-MATERIAL = re.compile(r"\b(?:write|enter|report|record|display|show|put|list|select|lookup|calculate|compute|where|include|exclude|must|should|having|threshold|group by|sort by|deduplicate|closing stock basis|source header|detail records|apply|use approved|review|reassess|reconcile|identify|assess|investigate|verify|ensure|check|prepare|populate|provide|obtain|derive)\b", re.I)
+MATERIAL = re.compile(r"\b(?:write|enter|report|record|display|show|put|list|select|lookup|calculate|compute|where|include|exclude|must|should|having|threshold|group by|sort by|deduplicate|closing stock basis|source header|detail records|apply|use approved|review|reassess|reconcile|identify|assess|investigate|verify|ensure|check|prepare|populate|provide|obtain|derive|normalize)\b", re.I)
 DESTINATION = re.compile(r"\s+(?:(?:starting|beginning)\s+)?(?:in|into|at)\s+(?:cell\s+)?(?:(?:'(?P<quoted>(?:[^']|'')+)'|(?P<plain>[A-Za-z_][\w .-]*))!)?(?P<cell>\$?[A-Za-z]{1,3}\$?[1-9][0-9]{0,6})\s*\.?$", re.I)
 
 
@@ -64,8 +64,28 @@ def _pair_value(ref, original):
 
 def _scope(template, original, entries):
     values, consumed, issues = defaultdict(list), set(), []
+    requested_headings = set()
+    for caption, _ in entries:
+        destination = DESTINATION.search(caption["text"])
+        if not destination:
+            continue
+        first = split_outside(caption["text"][:destination.start()])[0]
+        table = re.match(r"(?:list|select|table of|details of)\s+(.+)", first, re.I)
+        if not table:
+            continue
+        labels = re.split(r"\s+(?:where|having|from|group by|sort by)\s+", table[1], maxsplit=1, flags=re.I)[0]
+        try:
+            names = {field_key(name) for name in fields_list(labels)}
+        except RuleError:
+            continue
+        sheet = (destination["quoted"] or destination["plain"] or caption["sheet"]).replace("''", "'")
+        row, start = coordinate_to_tuple(destination["cell"].replace("$", "").upper())
+        for (owner, address), cell in original.items():
+            r, c = coordinate_to_tuple(address)
+            if owner == sheet and r == row - 1 and c >= start and field_key(cell.get("value", "")) in names:
+                requested_headings.add((owner, address))
     for ref, cell in entries:
-        if cell.get("formula"):
+        if cell.get("formula") or (ref["sheet"], ref.get("cell")) in requested_headings:
             continue
         text = ref["text"].strip()
         pair = re.fullmatch(r"([^:\n]{1,60})\s*:\s*(.+)", text, re.S)
@@ -165,7 +185,8 @@ def _table_columns(ref, sheet, original, intent, target=None):
     requested = intent.get("requested_fields", [])
     for row in sorted(rows):
         found = sorted(rows[row], key=lambda item: item[0])
-        if len(found) < 2 or len({normalized(cell["value"]) for _, cell in found}) != len(found):
+        minimum = 1 if target and len(requested) == 1 else 2
+        if len(found) < minimum or len({normalized(cell["value"]) for _, cell in found}) != len(found):
             continue
         if requested:
             requested_keys = {field_key(value) for value in requested}
@@ -192,13 +213,13 @@ def _table_columns(ref, sheet, original, intent, target=None):
             measure = aggregate(intent.get("definitions", {}).get(label, inline or label)) if group_keys and field_key(label) not in group_keys else None
             role = "group" if field_key(label) in group_keys else measure["aggregate"] if measure else "value"
             columns.append({"heading": heading, "role": role, "refs": [_reference(ref["sheet"], cell)], "column_offset": col-origin})
-        if group_keys and (any(column["role"] == "value" for column in columns) or inline_definitions or intent.get("having_where")):
+        if group_keys:
             columns = [{**column, "role": "value"} for column in columns]
         return start, columns
     return target, []
 
 
-MODIFIER = re.compile(r"^(?:where|having|with|filter|include|exclude|group by|sort by|order by|source\s*:|from\s*:|(?:company|branch|date) field|date basis|as of|as at|source header|header row|detail records|calculate .+?=|compute .+?=|define .+?=|alias|field alias|map field|round|deduplicate|remove duplicates|(?:inner|left|full|semi|anti) join|join|unit of|.+? is (?:a )?fraction|.+? is percentage points)(?=\s|$)", re.I)
+MODIFIER = re.compile(r"^(?:where|having|with|filter|include|exclude|group by|sort by|order by|source\s*:|from\s*:|(?:company|branch|date) field|date basis|date format|as of|as at|source header|header row|detail records|calculate .+?=|compute .+?=|define .+?=|alias|field alias|map field|round|deduplicate|remove duplicates|(?:inner|left|full|semi|anti) join|join|normalize case|ignore case|unit of|.+? is (?:a )?fraction|.+? is percentage points)(?=\s|$)", re.I)
 
 
 def _following_modifiers(ref, sheet, original):

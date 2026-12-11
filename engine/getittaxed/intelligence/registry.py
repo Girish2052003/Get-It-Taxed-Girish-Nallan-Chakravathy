@@ -41,6 +41,9 @@ class AlgorithmRegistry:
                        if key != "parameter_candidates"})
         params["local_asset"] = copy.deepcopy(config.get("local_assets", {}).get(identity))
         params["_dependency_paths"] = list(self.dependency_paths() if dependency_paths is None else dependency_paths)
+        # Only the trusted bounded asset-evaluation path can set this flag
+        # after constructing ordinary registry parameters.
+        params.pop("_asset_qualification", None)
         return params
 
     def execution_parameters(self, identity, config, model_parameters=None):
@@ -50,6 +53,7 @@ class AlgorithmRegistry:
         for key in ("resource_adaptation", "max_memory_mb", "memory_reserve_mb", "max_items", "worker_startup_timeout_ms"):
             if key in config:
                 params[key] = config[key]
+        params.pop("_asset_qualification", None)
         return params
 
     def catalogue(self, config, capability=None):

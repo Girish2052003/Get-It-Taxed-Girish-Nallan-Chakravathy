@@ -8,6 +8,7 @@ import time
 from .contracts import CAPABILITIES
 from .store import clean, digest
 from .resources import resources
+from .runtime import ColdAssetUnavailable
 from .strategies import StrategyLearning
 
 
@@ -242,6 +243,8 @@ class Orchestrator:
                     keep = max(2, min(len(order), int(config.get("algorithm_parameters", {}).get(algorithm_id, {}).get("rerank_items", 32))))
                     sequence_payload = _sequence_population(current, order[:keep])
                     sequence_payload["upstream"] = {"algorithm_id": algorithm_id, "scores": [scores[i] for i in order[:keep]]}
+            except ColdAssetUnavailable as exc:
+                errors.append({"algorithm_id": algorithm_id, "reason": str(exc)[:500], "state": "cold_budget_unavailable"})
             except Exception as exc:
                 elapsed = (time.monotonic() - before) * 1000
                 self.store.observe_performance(scope["key"], capability, algorithm_id, duration_ms=max(.001, elapsed), failed=True)

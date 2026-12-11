@@ -1,0 +1,1161 @@
+{
+  "adapters": [
+    "Synthetic report discovery, admitted scope, headings and physical count observation metadata",
+    "Synthetic current caption text and source report recording",
+    "Absent manufacturer lookup reported explicitly; independent identity family covers actual consensus lookup"
+  ],
+  "anchors": [
+    {
+      "ast_sha256": "13d0c697295bc3ba6b165e529903e1c14c56f33a38d8c89cff1e8c4dbe393210",
+      "line": 1555,
+      "symbol_sha256": "abf50cc230124e2055c252432e09c26f10ba10f781f4b4d2bdee8fe83bf9ba24"
+    },
+    {
+      "ast_sha256": "8f89683ba67c320d00bd3838d524d045954076bae26baaa2ed853d64a8478e46",
+      "line": 3378,
+      "symbol_sha256": "dd2e0de226555594e9697c44496d8196cc0533d467fccf18365c216bb5c0a1cb"
+    },
+    {
+      "ast_sha256": "a7ba9e6333ce3f7b9f2a124a359a34b7e6a4d3ce1da4fab81675dfab6e0afbe6",
+      "line": 3184,
+      "symbol_sha256": "54da1ab76de3e203e00e802740e961fb6a0dc5d6a45b356fea6b98e2399256c7"
+    },
+    {
+      "ast_sha256": "78d4ed38dc947ed75779769c989d95ed2de6cd3ad6e1544eb23a4e4fee875e46",
+      "line": 18380,
+      "symbol_sha256": "3ca95e7e5e5bd453eef5cadf084248f61545c626bf9acccb7a15506a4f454fed"
+    },
+    {
+      "ast_sha256": "31494c52b5a7186ec54cbde5c2c6625692b60ba9c699c097d4324f097cc8548b",
+      "line": 10513,
+      "symbol_sha256": "d9670016d889ddd59425005f73450689fa12e5332a6da32ae6ab5b213a689187"
+    },
+    {
+      "ast_sha256": "cc2d2db77e3d7a515daa888d4ffa91beb68e2faf7a09d3031239836154d56e70",
+      "line": 10528,
+      "symbol_sha256": "5ba283a34e0007b1ac777926d06c1a9095e3a63afb1c896233ad94c877fe988a"
+    },
+    {
+      "ast_sha256": "2fb0a51c954fb56857b32a52ab5a5cb1a6e20116bc74127adea3f4f0932e8af1",
+      "line": 10532,
+      "symbol_sha256": "939662ccf9b1c8351b110a08399058e980e6a254150c59dcf3090b8ebfa8cf93"
+    },
+    {
+      "ast_sha256": "7a5b2e378a41659138a7b2b7a8f8f45bcad9661e82ec7ea0dd88fc748fc2e0a9",
+      "line": 10536,
+      "symbol_sha256": "3381a622d4a3a5c42f3293c66012802747aafeb6ddeeef2952919b095ea63ce5"
+    },
+    {
+      "ast_sha256": "1bc188ff9ba7bceede9feb9dd4019f8eb05243fb6a6cb3af83944bb6f6278be3",
+      "line": 18117,
+      "symbol_sha256": "10c3714da102ee2697503f2ddcd71728c1c6ce67252078b0b61a4887b683388d"
+    },
+    {
+      "ast_sha256": "8a2d664265ba9b49dacb6e4c3c4b37cdd5fa813bfb88cc423e867d881ac82535",
+      "line": 10509,
+      "symbol_sha256": "8d8bbf93f0d295f5291df9e2be8c3dc7b662ef9fd1f6cc7d4e21dea2b71f2db8"
+    },
+    {
+      "ast_sha256": "9a7b99eb59aa77e5e3b5c20da92f69ad84b8e4610213f1fcc2f4535261bae10e",
+      "line": 18053,
+      "symbol_sha256": "7b7365d6bed80e5440f065a5452e5e5521117f7e805a84843faf673cd8e26218"
+    },
+    {
+      "ast_sha256": "f7b8c124de3b76cb31b48096f3320313124215484e895078440d582a2194a177",
+      "line": 10540,
+      "symbol_sha256": "7f8c847cef3f60897b66c77236f70fca1003d5b6df3738201edb5c40287c900f"
+    },
+    {
+      "ast_sha256": "9e382baf79900513c8a6db1fbee9fd68d88513e5007987771e77e4afca270873",
+      "line": 26123,
+      "symbol_sha256": "8f069716599316fb1ab5473c84ed8812c878988a1a8d1d900aad15276d045c81"
+    },
+    {
+      "ast_sha256": "2bbe1df367833cbe7e0624ed36a86b4f905e6add1f212c3011b3399f767b0bbb",
+      "line": 11312,
+      "symbol_sha256": "a91762a51cd8c780e486736c878867cbbd0b74a86f54fb0962a11d9206d9bfcc"
+    },
+    {
+      "ast_sha256": "3225ea9bf1c33b27e6eeb0f0887ff9a00d7600c713a7fdb8f92904fdeca0907a",
+      "line": 11617,
+      "symbol_sha256": "6aa79de635c687652947d976ef491d08a22d9f959e74f2886af2e358f8cae800"
+    },
+    {
+      "ast_sha256": "d8c43b5e54944c0731177f7d7fbebdfc3eff5b5bfeec5bd2b62e8422b3e2ba0e",
+      "line": 4209,
+      "symbol_sha256": "ed53f018a1a3a6cebc5bfbe9ec586a8dfcdab8b287e8768f92896026a8b5ca0d"
+    },
+    {
+      "ast_sha256": "ff5946993bd7b1456cc85b4eb39c3b4eebbe2eef6535fb40e1c6e5b8d103b728",
+      "line": 4103,
+      "symbol_sha256": "2511c6be17158294a929ce997fe31f067e028ad14514dcb813dac753d174a706"
+    },
+    {
+      "ast_sha256": "410f739a2edd90623d8c32ed5ef0cc56f6aa7c9fd16689db20651aba5954e022",
+      "line": 4073,
+      "symbol_sha256": "c0c0e47017999cc04674fdcb17d7206874860cf6c35a110f44ebe4da28aa865f"
+    },
+    {
+      "ast_sha256": "474363380fe591bf08a25884d8c9fbcf6a88ea0d6e6fbb5104a3a4378753b387",
+      "line": 4113,
+      "symbol_sha256": "08f2fa485c8f10fe634ce4dcca029effa3b126decf66a4507e652a0dae9741b8"
+    },
+    {
+      "ast_sha256": "2e49d0b2a21b54048f4e9b6cddc9d0d57c1986d95d9624533c309a444cb8e8a0",
+      "line": 26234,
+      "symbol_sha256": "b22024b38d0a5654acfcdc0f5dee37eb6f2991666c5f6592901825d12f54e708"
+    },
+    {
+      "ast_sha256": "024cf0b62f272fe4ee896096c09fb6e48f9e6bf20495e304b527ce7fe0bcab54",
+      "line": 10217,
+      "symbol_sha256": "ae7d1cb4302d110186cad1d314c4861bc697c051503d5d49f88c80ba290c2c28"
+    },
+    {
+      "ast_sha256": "7a91679b416f4a6390404a55e394f743aea8da03c4f7b2d00e1e5f129a411b7a",
+      "line": 25626,
+      "symbol_sha256": "288e9c4c4d9a6433820ad24646249842268b309167c9694142525bdd18f5dd62"
+    },
+    {
+      "ast_sha256": "d74d12cd2185993bc1756fd44d1f21b4fe305e09c650d0c1a7c3645b7cc73c51",
+      "line": 10221,
+      "symbol_sha256": "2df0372709b30675f5e20ceced7a786c5274e53a0ec9fbd1e43c8c0e8da735a6"
+    },
+    {
+      "ast_sha256": "0c72894550af583280b249e0b6c23bc1c7e295dc5f62219f56b897e85413c30c",
+      "line": 3372,
+      "symbol_sha256": "2af78646e813947b9233d11aa2e9b49717c516216fd5913f6b001275e86b8f1b"
+    },
+    {
+      "ast_sha256": "da61ff80f986325c4f62b4b1ff3424f3c273c1d89135416df201726720c4bc69",
+      "line": 3368,
+      "symbol_sha256": "a86ce910ea44ee2eac11f154284f5e56d745bda557bf2ab5c6a0b2c9eefba88b"
+    },
+    {
+      "ast_sha256": "8fe70d76984e301da9f88965cf08be3634bae8bd88b8550fcf5b51b5d9ee2cc0",
+      "line": 905,
+      "symbol_sha256": "3d9501806a291132b804d0777ca7ccdaf08ad133f91cde9cc0f0a819027563e6"
+    },
+    {
+      "ast_sha256": "45c37b39a1abd30c4ff97c2dacd05f95c05d060b85a588bdc32b75088bea3cfb",
+      "line": 802,
+      "symbol_sha256": "649652fcd20714f1d970d9c8b73ea10906768b75a3d3b37c3902286a218876e8"
+    },
+    {
+      "ast_sha256": "53906ffb24c2011ac34e082a08d67418ae60aae6a1c7091202090b691e6c2c14",
+      "line": 892,
+      "symbol_sha256": "98d87fe180d06715355bdb044a74b03f793b91bc0b3ec68d99126fd36d942c7e"
+    },
+    {
+      "ast_sha256": "4f51b17f169d317c8256b7dd637ad4b82f1a48eb961817e94fdccfebdb9fb372",
+      "line": 901,
+      "symbol_sha256": "eb2a75510bc1361af7c6c90eb3439f0efd4f1aab830f18e6dec9df3ec728e3a4"
+    },
+    {
+      "ast_sha256": "e74f9d6392a3b166bcf29aeb3f3692cb59e53dacf2769842043a4b9c19f4a252",
+      "line": 858,
+      "symbol_sha256": "5b107e3d27828bbca520cb52d27e19681768590ecb94088250398bf78917918e"
+    },
+    {
+      "ast_sha256": "ebf968a97c542d8eb4ba73b57abeee22d486745a4f368dbdc69c8280f340139d",
+      "line": 845,
+      "symbol_sha256": "ff4de466957020d5d0b1ac944f7b1051af5af5094e77c3841a810e167ddf9a66"
+    },
+    {
+      "ast_sha256": "86d020ae057620f052e4bed32c00b3af39cf58d9172e1bb567a8d86c92d52d46",
+      "line": 861,
+      "symbol_sha256": "edb3b9e33c0a281e272efcac257c1bb0c289cb7a2c547de1790196d8b6b10640"
+    },
+    {
+      "ast_sha256": "d3b0f5f4de3a399f1175f223b0a16da8aa78db2eac7f7502a833305ccfe00904",
+      "line": 1594,
+      "symbol_sha256": "3873fcfa5fce35cf6dbf8af7cb9ebf3e356f277695d4dc37ee888a0df3bef4e8"
+    },
+    {
+      "ast_sha256": "83e9385d677e2c5e819010244da7fd4d6d0f1dd6b58daa553b9132c128fa98df",
+      "line": 1541,
+      "symbol_sha256": "1cae3e55f862bf71f5ea4a3c72d874ff926cde55c420f2f24765b1f32ee56be3"
+    },
+    {
+      "ast_sha256": "7e1501eb598299369510eecb41210c4ecbe2145e7bcb7f7201e029a16da3f9a4",
+      "line": 2997,
+      "symbol_sha256": "0429968fd13d6df35ea55c0daf47a9ab2ed14e0ae764f3efdebe89483f57c040"
+    },
+    {
+      "ast_sha256": "9f7cf1f1d30455707882e0e8552f659399028bdd4b9d9885631d7c3402ee14c9",
+      "line": 2953,
+      "symbol_sha256": "ade255d5d8719035493e29fe5f4017995a467a8e0a416184b83633568e259a00"
+    },
+    {
+      "ast_sha256": "b3d92c72743373baef7d53ce25c64b758c4e4171c5a6428412d12b1a259a80c0",
+      "line": 2981,
+      "symbol_sha256": "b5b53083903f8058faff4bfd3f513da163d4323f18383139d49bfe686ed4d6e6"
+    },
+    {
+      "ast_sha256": "ba1addef39a5cc7b76381d19f78e8127ec74ad9f1df2900ae72dfb9bfe48cea9",
+      "line": 2921,
+      "symbol_sha256": "8465c9e711428ee19938d2bb68534ef58edceaa62ef95165a18deb9d9ebba56b"
+    },
+    {
+      "ast_sha256": "bca18d520043d4882c718eeda8a912ab6cc22e9c4bb70c9e011f000de346b771",
+      "line": 3091,
+      "symbol_sha256": "784f057b64456efe9c0d67d8404afc18c18df54045130fbb5c859ad872e3beb9"
+    },
+    {
+      "ast_sha256": "a0dff7f1a1ed608ece60805de33f50267f1258c18b66e767d25fb091b171a9c9",
+      "line": 3317,
+      "symbol_sha256": "2177d265a95412fd5a05288eb20bb82ec0ef9f46200583332bf320db522986d0"
+    },
+    {
+      "ast_sha256": "5e2f46028821f3c7c567fe3e1be4db0cb15932e3eba69b8499b80c7b120a1439",
+      "line": 2987,
+      "symbol_sha256": "3545112ea97293422660fda181c7ca188adf6bef9548ce849e3a0d48f1a642fb"
+    },
+    {
+      "ast_sha256": "c6a58481b35be1b845978b121226e62285676713b23028085c93f7c39d631e0e",
+      "line": 2959,
+      "symbol_sha256": "03daebab6ac59ed5377e7dc9e871d72e0a87b9c069ab052a19b6737cac863c64"
+    },
+    {
+      "ast_sha256": "fe44292ee19e704f5f781fc87e1819c655f89805b55dfe2f37afd91f30953db4",
+      "line": 3079,
+      "symbol_sha256": "156e3e65493dcba5d0b5dea97b4a19139780f2913a731147001702cb17461855"
+    },
+    {
+      "ast_sha256": "622ddfed12fcde105a1b568a85db404a5b5bd123b84a3ff7b8d3ec70e3039ff6",
+      "line": 3085,
+      "symbol_sha256": "e58a5cf99e51aad7f89032971faee080ba72bb3b5686bb5c2eef25d9f11ebeb6"
+    },
+    {
+      "ast_sha256": "1528262270caac664869a2dcb2c144747a80a638b292f036c198b00d4899e57f",
+      "line": 2950,
+      "symbol_sha256": "9f6ff1a22202959b8101253f93bc6bdccb43a63edd790ae314a6ec5d526fa1e2"
+    },
+    {
+      "ast_sha256": "12a8bf4024b8c8bedca38155c095e1135c59bdd0a6412cb883de31c2deb98f09",
+      "line": 3072,
+      "symbol_sha256": "48aaeea7dd008766888e063b4665a61c7cc16f870ac38013dfa26a184fa18f36"
+    },
+    {
+      "ast_sha256": "50450945fdec51b8787d04082fe2c0a747c28c697a887e75acf7bb124d433627",
+      "line": 18326,
+      "symbol_sha256": "753a47ed6a8ab4991a15ad5a56d3383fdc229d4641e89a0ceee03fb99626d70e"
+    },
+    {
+      "ast_sha256": "7d1377b1ed3c69e0da78822a7b6912359a6a2654538f8624b8c55710620dfdfb",
+      "line": 18331,
+      "symbol_sha256": "5d81e68f2cc6e0e536d48a777a5b967c0e246f2133645647f059ecd6458e3f60"
+    },
+    {
+      "ast_sha256": "d9f894311dd4a93e5a783a2ec8945e66fe818d32b2b2789d5960438091a58cfa",
+      "line": 18339,
+      "symbol_sha256": "53a4bf293c2233c8311ba51a298674e64b14ac75c3f8fe7af69488a999aad384"
+    },
+    {
+      "ast_sha256": "0d848ff6d6a7463a96bee2e9eadeeb9511f9782934446afd08dedd512764aa0f",
+      "line": 18323,
+      "symbol_sha256": "1407eb6bca917f34871ccfa8805b991cfcda6b0ea5743cd9f61c49bdbb23a0b8"
+    },
+    {
+      "ast_sha256": "33a0e6206caa363f3304a13cf9bede417e2a7b5fe0233fdfa60dd87289bfe846",
+      "line": 18353,
+      "symbol_sha256": "c48adea836bad45db72c96f772c11304a7410bb2c2f59e92185367c550e4b226"
+    },
+    {
+      "ast_sha256": "e622582d42b84c09a992df63f73e165b51ebad15c91a6b57203f9dd8930eb8c7",
+      "line": 18042,
+      "symbol_sha256": "36a8b292624bc393209aedde8f159c9e144500ec6bb9f0e24fb85c160ccd2066"
+    }
+  ],
+  "constant_anchors": [
+    {
+      "ast_sha256": "e21ad8ab63347398b50b4d53cae9681e023b9d54201a035a2b4f417550445b2f",
+      "line": 798,
+      "symbol_sha256": "109bcff4b1814b823b0e6e5054c65e90cbe8e91dee5652e3215af435a8fb78e5"
+    },
+    {
+      "ast_sha256": "a12eade29228c696642c02c53890b2d748e521b7c17cfc5b5aebbc3d48686ea7",
+      "line": 2935,
+      "symbol_sha256": "c8cbff35f287254eee98c16526a34d84db2d27f78f1410440aa4499f3b1400b4"
+    },
+    {
+      "ast_sha256": "b38fb0de7dbea55024f4be4726cc01ad0a9974e5a1083fe09e12d363e05eb5e8",
+      "line": 2942,
+      "symbol_sha256": "9b4a87034ca29c756f953a46afc0cce505bbeb00da6eac97b573e11a04002c6f"
+    }
+  ],
+  "executed_declarations": [
+    "03daebab6ac59ed5377e7dc9e871d72e0a87b9c069ab052a19b6737cac863c64",
+    "0429968fd13d6df35ea55c0daf47a9ab2ed14e0ae764f3efdebe89483f57c040",
+    "08f2fa485c8f10fe634ce4dcca029effa3b126decf66a4507e652a0dae9741b8",
+    "10c3714da102ee2697503f2ddcd71728c1c6ce67252078b0b61a4887b683388d",
+    "1407eb6bca917f34871ccfa8805b991cfcda6b0ea5743cd9f61c49bdbb23a0b8",
+    "156e3e65493dcba5d0b5dea97b4a19139780f2913a731147001702cb17461855",
+    "1cae3e55f862bf71f5ea4a3c72d874ff926cde55c420f2f24765b1f32ee56be3",
+    "2177d265a95412fd5a05288eb20bb82ec0ef9f46200583332bf320db522986d0",
+    "2511c6be17158294a929ce997fe31f067e028ad14514dcb813dac753d174a706",
+    "288e9c4c4d9a6433820ad24646249842268b309167c9694142525bdd18f5dd62",
+    "2af78646e813947b9233d11aa2e9b49717c516216fd5913f6b001275e86b8f1b",
+    "2df0372709b30675f5e20ceced7a786c5274e53a0ec9fbd1e43c8c0e8da735a6",
+    "3381a622d4a3a5c42f3293c66012802747aafeb6ddeeef2952919b095ea63ce5",
+    "3545112ea97293422660fda181c7ca188adf6bef9548ce849e3a0d48f1a642fb",
+    "36a8b292624bc393209aedde8f159c9e144500ec6bb9f0e24fb85c160ccd2066",
+    "3873fcfa5fce35cf6dbf8af7cb9ebf3e356f277695d4dc37ee888a0df3bef4e8",
+    "3ca95e7e5e5bd453eef5cadf084248f61545c626bf9acccb7a15506a4f454fed",
+    "3d9501806a291132b804d0777ca7ccdaf08ad133f91cde9cc0f0a819027563e6",
+    "48aaeea7dd008766888e063b4665a61c7cc16f870ac38013dfa26a184fa18f36",
+    "53a4bf293c2233c8311ba51a298674e64b14ac75c3f8fe7af69488a999aad384",
+    "54da1ab76de3e203e00e802740e961fb6a0dc5d6a45b356fea6b98e2399256c7",
+    "5b107e3d27828bbca520cb52d27e19681768590ecb94088250398bf78917918e",
+    "5ba283a34e0007b1ac777926d06c1a9095e3a63afb1c896233ad94c877fe988a",
+    "5d81e68f2cc6e0e536d48a777a5b967c0e246f2133645647f059ecd6458e3f60",
+    "649652fcd20714f1d970d9c8b73ea10906768b75a3d3b37c3902286a218876e8",
+    "6aa79de635c687652947d976ef491d08a22d9f959e74f2886af2e358f8cae800",
+    "753a47ed6a8ab4991a15ad5a56d3383fdc229d4641e89a0ceee03fb99626d70e",
+    "784f057b64456efe9c0d67d8404afc18c18df54045130fbb5c859ad872e3beb9",
+    "7b7365d6bed80e5440f065a5452e5e5521117f7e805a84843faf673cd8e26218",
+    "7f8c847cef3f60897b66c77236f70fca1003d5b6df3738201edb5c40287c900f",
+    "8465c9e711428ee19938d2bb68534ef58edceaa62ef95165a18deb9d9ebba56b",
+    "8d8bbf93f0d295f5291df9e2be8c3dc7b662ef9fd1f6cc7d4e21dea2b71f2db8",
+    "8f069716599316fb1ab5473c84ed8812c878988a1a8d1d900aad15276d045c81",
+    "939662ccf9b1c8351b110a08399058e980e6a254150c59dcf3090b8ebfa8cf93",
+    "98d87fe180d06715355bdb044a74b03f793b91bc0b3ec68d99126fd36d942c7e",
+    "9f6ff1a22202959b8101253f93bc6bdccb43a63edd790ae314a6ec5d526fa1e2",
+    "a86ce910ea44ee2eac11f154284f5e56d745bda557bf2ab5c6a0b2c9eefba88b",
+    "a91762a51cd8c780e486736c878867cbbd0b74a86f54fb0962a11d9206d9bfcc",
+    "ade255d5d8719035493e29fe5f4017995a467a8e0a416184b83633568e259a00",
+    "ae7d1cb4302d110186cad1d314c4861bc697c051503d5d49f88c80ba290c2c28",
+    "b22024b38d0a5654acfcdc0f5dee37eb6f2991666c5f6592901825d12f54e708",
+    "b5b53083903f8058faff4bfd3f513da163d4323f18383139d49bfe686ed4d6e6",
+    "c0c0e47017999cc04674fdcb17d7206874860cf6c35a110f44ebe4da28aa865f",
+    "c48adea836bad45db72c96f772c11304a7410bb2c2f59e92185367c550e4b226",
+    "d9670016d889ddd59425005f73450689fa12e5332a6da32ae6ab5b213a689187",
+    "e58a5cf99e51aad7f89032971faee080ba72bb3b5686bb5c2eef25d9f11ebeb6",
+    "eb2a75510bc1361af7c6c90eb3439f0efd4f1aab830f18e6dec9df3ec728e3a4",
+    "ed53f018a1a3a6cebc5bfbe9ec586a8dfcdab8b287e8768f92896026a8b5ca0d",
+    "edb3b9e33c0a281e272efcac257c1bb0c289cb7a2c547de1790196d8b6b10640",
+    "ff4de466957020d5d0b1ac944f7b1051af5af5094e77c3841a810e167ddf9a66"
+  ],
+  "inventory_sha256": "04a05db397a6712c0d9bdbb2dc9720b7ed1e62d72a24c6ed52033b6645e57b88",
+  "limitations": [
+    "Original filesystem discovery, native readers, company authentication and source coverage admission are not executed.",
+    "Call entry coverage is not branch coverage or complete legacy parity.",
+    "Prefiltered source lists cannot prove a broader requested population.",
+    "Supplier credit balances do not independently establish physical return quantities.",
+    "All dates, quantities, names and rates are synthetic; no client report is evaluated."
+  ],
+  "method": "Executed pinned final effective stock/expiry AST bodies with explicit synthetic adapters in an isolated five-second subprocess.",
+  "observations": {
+    "adjustment_bad_control": {
+      "groups": [
+        {
+          "branch": "North",
+          "code": "001",
+          "count": 1,
+          "short_count": 0,
+          "short_quantity": "-2",
+          "short_value": "-6"
+        }
+      ],
+      "issues": 1,
+      "repeats": 0,
+      "totals": {
+        "ERP adjustment-rate": [
+          "-6",
+          "0"
+        ]
+      }
+    },
+    "adjustment_complete": {
+      "groups": [
+        {
+          "branch": "North",
+          "code": "001",
+          "count": 1,
+          "short_count": 0,
+          "short_quantity": "-2",
+          "short_value": "-6"
+        }
+      ],
+      "issues": 0,
+      "repeats": 0,
+      "totals": {
+        "ERP adjustment-rate": [
+          "-6",
+          "0"
+        ]
+      }
+    },
+    "adjustment_conflicting_layout": {
+      "groups": [],
+      "issues": 1,
+      "repeats": 0,
+      "totals": {}
+    },
+    "adjustment_count_each": {
+      "groups": [
+        {
+          "branch": "North",
+          "code": "001",
+          "count": 2,
+          "short_count": 0,
+          "short_quantity": "-4",
+          "short_value": "-12"
+        }
+      ],
+      "issues": 0,
+      "repeats": 0,
+      "totals": {
+        "ERP adjustment-rate": [
+          "-12",
+          "0"
+        ]
+      }
+    },
+    "adjustment_coverage_gap": {
+      "groups": [
+        {
+          "branch": "North",
+          "code": "001",
+          "count": 1,
+          "short_count": 0,
+          "short_quantity": "-2",
+          "short_value": "-6"
+        }
+      ],
+      "issues": 1,
+      "repeats": 0,
+      "totals": {
+        "ERP adjustment-rate": [
+          "-6",
+          "0"
+        ]
+      }
+    },
+    "adjustment_distinct_codes": {
+      "groups": [
+        {
+          "branch": "North",
+          "code": "001",
+          "count": 1,
+          "short_count": 0,
+          "short_quantity": "-2",
+          "short_value": "-6"
+        },
+        {
+          "branch": "North",
+          "code": "1",
+          "count": 1,
+          "short_count": 0,
+          "short_quantity": "-2",
+          "short_value": "-6"
+        }
+      ],
+      "issues": 0,
+      "repeats": 0,
+      "totals": {
+        "ERP adjustment-rate": [
+          "-12",
+          "0"
+        ]
+      }
+    },
+    "adjustment_missing_value": {
+      "groups": [],
+      "issues": 1,
+      "repeats": 0,
+      "totals": {
+        "ERP adjustment-rate": [
+          "0",
+          "0"
+        ]
+      }
+    },
+    "adjustment_remove_repeat": {
+      "groups": [
+        {
+          "branch": "North",
+          "code": "001",
+          "count": 1,
+          "short_count": 0,
+          "short_quantity": "-2",
+          "short_value": "-6"
+        }
+      ],
+      "issues": 0,
+      "repeats": 1,
+      "totals": {
+        "ERP adjustment-rate": [
+          "-6",
+          "0"
+        ]
+      }
+    },
+    "adjustment_review_repeat": {
+      "groups": [
+        {
+          "branch": "North",
+          "code": "001",
+          "count": 1,
+          "short_count": 0,
+          "short_quantity": "-2",
+          "short_value": "-6"
+        }
+      ],
+      "issues": 1,
+      "repeats": 1,
+      "totals": {
+        "ERP adjustment-rate": [
+          "-6",
+          "0"
+        ]
+      }
+    },
+    "batch_complete": {
+      "issues": 0,
+      "notes": 1,
+      "rows": [
+        {
+          "batch": "B1",
+          "company": "Synthetic company",
+          "item": "Item A",
+          "pack": "Box",
+          "quantity": 2,
+          "rate": 80,
+          "variation": null
+        },
+        {
+          "batch": "B1",
+          "company": "Synthetic company",
+          "item": "Item A",
+          "pack": "Box",
+          "quantity": 3,
+          "rate": 100,
+          "variation": "-0.2"
+        },
+        {
+          "batch": "B1",
+          "company": "Synthetic company",
+          "item": "Item A",
+          "pack": "Box",
+          "quantity": 4,
+          "rate": 100,
+          "variation": "-0.2"
+        }
+      ]
+    },
+    "batch_missing_identity": {
+      "issues": 1,
+      "notes": 1,
+      "rows": []
+    },
+    "batch_missing_rate": {
+      "issues": 1,
+      "notes": 1,
+      "rows": []
+    },
+    "batch_zero_denominator": {
+      "issues": 1,
+      "notes": 1,
+      "rows": [
+        {
+          "batch": "B1",
+          "company": "Synthetic company",
+          "item": "Item A",
+          "pack": "Box",
+          "quantity": 2,
+          "rate": -10,
+          "variation": null
+        },
+        {
+          "batch": "B1",
+          "company": "Synthetic company",
+          "item": "Item A",
+          "pack": "Box",
+          "quantity": 3,
+          "rate": 0,
+          "variation": null
+        },
+        {
+          "batch": "B1",
+          "company": "Synthetic company",
+          "item": "Item A",
+          "pack": "Box",
+          "quantity": 4,
+          "rate": 0,
+          "variation": null
+        }
+      ]
+    },
+    "calendar_forward_edges": {
+      "february_end": "2026-03-31",
+      "january_non_end": "2026-02-28",
+      "leap_end": "2024-03-31"
+    },
+    "closing_complete": {
+      "balances": [
+        {
+          "code": "001",
+          "name": "ITEM A",
+          "pack": "BOX",
+          "quantity": "6"
+        },
+        {
+          "code": "002",
+          "name": "ITEM B",
+          "pack": "BOX",
+          "quantity": "4"
+        }
+      ],
+      "issues": 0,
+      "notes": 1
+    },
+    "closing_conflicting_snapshot": {
+      "balances": [],
+      "issues": 1,
+      "notes": 0
+    },
+    "closing_distinct_code": {
+      "balances": [
+        {
+          "code": "001",
+          "name": "ITEM A",
+          "pack": "BOX",
+          "quantity": "8"
+        },
+        {
+          "code": "002",
+          "name": "ITEM B",
+          "pack": "BOX",
+          "quantity": "4"
+        },
+        {
+          "code": "1",
+          "name": "ITEM A",
+          "pack": "BOX",
+          "quantity": "-2"
+        }
+      ],
+      "issues": 0,
+      "notes": 1
+    },
+    "closing_identical_repeat": {
+      "balances": [
+        {
+          "code": "001",
+          "name": "ITEM A",
+          "pack": "BOX",
+          "quantity": "6"
+        },
+        {
+          "code": "002",
+          "name": "ITEM B",
+          "pack": "BOX",
+          "quantity": "4"
+        }
+      ],
+      "issues": 0,
+      "notes": 2
+    },
+    "closing_missing_identity": {
+      "balances": [],
+      "issues": 1,
+      "notes": 0
+    },
+    "closing_missing_quantity": {
+      "balances": [
+        {
+          "code": "002",
+          "name": "ITEM B",
+          "pack": "BOX",
+          "quantity": "4"
+        }
+      ],
+      "issues": 1,
+      "notes": 1
+    },
+    "closing_same_snapshot": {
+      "balances": [
+        {
+          "code": "001",
+          "name": "ITEM A",
+          "pack": "BOX",
+          "quantity": "6"
+        },
+        {
+          "code": "002",
+          "name": "ITEM B",
+          "pack": "BOX",
+          "quantity": "4"
+        }
+      ],
+      "issues": 0,
+      "notes": 2
+    },
+    "closing_wrong_date": {
+      "balances": [],
+      "issues": 1,
+      "notes": 0
+    },
+    "expiry_claims_without_declared_basis": {
+      "issues": 1,
+      "notes": 2,
+      "rows": [
+        {
+          "code": "001",
+          "company": "Synthetic company",
+          "expiry": "2025-12",
+          "quantity": "10",
+          "rate": "10",
+          "value": "100"
+        }
+      ]
+    },
+    "expiry_complete_line_allocation": {
+      "issues": 1,
+      "notes": 3,
+      "rows": [
+        {
+          "code": "001",
+          "company": "Synthetic company",
+          "expiry": "2025-12",
+          "quantity": null,
+          "rate": "10",
+          "value": "15"
+        }
+      ]
+    },
+    "expiry_conflicting_pending": {
+      "issues": 1,
+      "notes": 3,
+      "rows": [
+        {
+          "code": "001",
+          "company": "Synthetic company",
+          "expiry": "2025-12",
+          "quantity": null,
+          "rate": "10",
+          "value": null
+        }
+      ]
+    },
+    "expiry_fully_pending": {
+      "issues": 0,
+      "notes": 3,
+      "rows": [
+        {
+          "code": "001",
+          "company": "Synthetic company",
+          "expiry": "2025-12",
+          "quantity": "10",
+          "rate": "10",
+          "value": "100"
+        }
+      ]
+    },
+    "expiry_incomplete_line_allocation": {
+      "issues": 1,
+      "notes": 3,
+      "rows": [
+        {
+          "code": "001",
+          "company": "Synthetic company",
+          "expiry": "2025-12",
+          "quantity": null,
+          "rate": "10",
+          "value": null
+        }
+      ]
+    },
+    "expiry_missing_company": {
+      "issues": 1,
+      "notes": 2,
+      "rows": [
+        {
+          "code": "001",
+          "company": null,
+          "expiry": "2025-12",
+          "quantity": "5",
+          "rate": "10",
+          "value": "50"
+        }
+      ]
+    },
+    "expiry_multi_item_unallocated": {
+      "issues": 1,
+      "notes": 3,
+      "rows": [
+        {
+          "code": "001",
+          "company": "Synthetic company",
+          "expiry": "2025-12",
+          "quantity": null,
+          "rate": "10",
+          "value": null
+        }
+      ]
+    },
+    "expiry_near_month_edge": {
+      "issues": 0,
+      "notes": 2,
+      "rows": [
+        {
+          "code": "001",
+          "company": "Synthetic company",
+          "expiry": "2026-06",
+          "quantity": "5",
+          "rate": "10",
+          "value": "50"
+        }
+      ]
+    },
+    "expiry_near_outside": {
+      "issues": 0,
+      "notes": 2,
+      "rows": []
+    },
+    "expiry_partly_settled": {
+      "issues": 1,
+      "notes": 3,
+      "rows": [
+        {
+          "code": "001",
+          "company": "Synthetic company",
+          "expiry": "2025-12",
+          "quantity": null,
+          "rate": "10",
+          "value": "40"
+        }
+      ]
+    },
+    "expiry_physical": {
+      "issues": 0,
+      "notes": 2,
+      "rows": [
+        {
+          "code": "001",
+          "company": "Synthetic company",
+          "expiry": "2025-12",
+          "quantity": "5",
+          "rate": "10",
+          "value": "50"
+        }
+      ]
+    },
+    "hold_distinct_rows_same_batch": {
+      "issues": 0,
+      "notes": 1,
+      "rows": [
+        {
+          "age_days": 32,
+          "batch": "B2",
+          "code": "002",
+          "quantity": "4",
+          "start": "2026-02-27"
+        },
+        {
+          "age_days": 32,
+          "batch": "B2",
+          "code": "002",
+          "quantity": "7",
+          "start": "2026-02-27"
+        }
+      ]
+    },
+    "hold_future_start": {
+      "issues": 0,
+      "notes": 1,
+      "rows": [
+        {
+          "age_days": 32,
+          "batch": "B2",
+          "code": "002",
+          "quantity": "4",
+          "start": "2026-02-27"
+        }
+      ]
+    },
+    "hold_inclusive_month": {
+      "issues": 0,
+      "notes": 1,
+      "rows": [
+        {
+          "age_days": 32,
+          "batch": "B2",
+          "code": "002",
+          "quantity": "4",
+          "start": "2026-02-27"
+        },
+        {
+          "age_days": 31,
+          "batch": "B1",
+          "code": "001",
+          "quantity": "3",
+          "start": "2026-02-28"
+        }
+      ]
+    },
+    "hold_strict_month": {
+      "issues": 0,
+      "notes": 1,
+      "rows": [
+        {
+          "age_days": 32,
+          "batch": "B2",
+          "code": "002",
+          "quantity": "4",
+          "start": "2026-02-27"
+        }
+      ]
+    },
+    "nonmoving_complete": {
+      "issues": 0,
+      "notes": 1,
+      "rows": [
+        {
+          "age": 49,
+          "code": "001",
+          "purchase": "2026-02-10",
+          "quantity": "8",
+          "value": "80"
+        },
+        {
+          "age": 30,
+          "code": "002",
+          "purchase": "2026-03-01",
+          "quantity": "4",
+          "value": "40"
+        }
+      ]
+    },
+    "nonmoving_future_purchase": {
+      "issues": 1,
+      "notes": 1,
+      "rows": [
+        {
+          "age": 30,
+          "code": "002",
+          "purchase": "2026-03-01",
+          "quantity": "4",
+          "value": "40"
+        }
+      ]
+    },
+    "nonmoving_identical_repeat": {
+      "issues": 0,
+      "notes": 1,
+      "rows": [
+        {
+          "age": 49,
+          "code": "001",
+          "purchase": "2026-02-10",
+          "quantity": "8",
+          "value": "80"
+        },
+        {
+          "age": 30,
+          "code": "002",
+          "purchase": "2026-03-01",
+          "quantity": "4",
+          "value": "40"
+        }
+      ]
+    },
+    "nonmoving_missing_purchase": {
+      "issues": 1,
+      "notes": 1,
+      "rows": [
+        {
+          "age": 30,
+          "code": "002",
+          "purchase": "2026-03-01",
+          "quantity": "4",
+          "value": "40"
+        },
+        {
+          "age": null,
+          "code": "001",
+          "purchase": null,
+          "quantity": "8",
+          "value": "80"
+        }
+      ]
+    },
+    "nonmoving_missing_quantity": {
+      "issues": 1,
+      "notes": 1,
+      "rows": [
+        {
+          "age": 30,
+          "code": "002",
+          "purchase": "2026-03-01",
+          "quantity": "4",
+          "value": "40"
+        }
+      ]
+    },
+    "nonmoving_signed_quantity": {
+      "issues": 0,
+      "notes": 1,
+      "rows": [
+        {
+          "age": 49,
+          "code": "001",
+          "purchase": "2026-02-10",
+          "quantity": "-2",
+          "value": "-20"
+        },
+        {
+          "age": 30,
+          "code": "002",
+          "purchase": "2026-03-01",
+          "quantity": "4",
+          "value": "40"
+        }
+      ]
+    },
+    "nonmoving_strict_age": {
+      "issues": 0,
+      "notes": 1,
+      "rows": [
+        {
+          "age": 49,
+          "code": "001",
+          "purchase": "2026-02-10",
+          "quantity": "8",
+          "value": "80"
+        }
+      ]
+    },
+    "physical_aligned": {
+      "issues": 0,
+      "notes": 0,
+      "rows": [
+        {
+          "code": "001",
+          "physical": "8",
+          "system": "6",
+          "variance": "2"
+        }
+      ]
+    },
+    "physical_ambiguous_system": {
+      "issues": 1,
+      "notes": 0,
+      "rows": [
+        {
+          "code": "001",
+          "physical": "8",
+          "system": null,
+          "variance": null
+        }
+      ]
+    },
+    "physical_date_mismatch": {
+      "issues": 1,
+      "notes": 0,
+      "rows": [
+        {
+          "code": "001",
+          "physical": "8",
+          "system": "6",
+          "variance": null
+        }
+      ]
+    },
+    "physical_different_racks": {
+      "issues": 0,
+      "notes": 0,
+      "rows": [
+        {
+          "code": "001",
+          "physical": "8",
+          "system": "6",
+          "variance": "2"
+        }
+      ]
+    },
+    "physical_missing_count": {
+      "issues": 1,
+      "notes": 0,
+      "rows": [
+        {
+          "code": "001",
+          "physical": null,
+          "system": "6",
+          "variance": null
+        }
+      ]
+    },
+    "physical_missing_count_date": {
+      "issues": 1,
+      "notes": 0,
+      "rows": [
+        {
+          "code": "001",
+          "physical": null,
+          "system": "6",
+          "variance": null
+        }
+      ]
+    },
+    "slow_broader_than_export": {
+      "issues": 1,
+      "notes": 1,
+      "rows": [
+        {
+          "batch": "B1",
+          "item": "Item A",
+          "percent_points": "5",
+          "quantity": "10",
+          "sales": "1",
+          "value": "100"
+        },
+        {
+          "batch": "B2",
+          "item": "Item B",
+          "percent_points": "10",
+          "quantity": "10",
+          "sales": "1",
+          "value": "100"
+        }
+      ]
+    },
+    "slow_complete": {
+      "issues": 0,
+      "notes": 1,
+      "rows": [
+        {
+          "batch": "B1",
+          "item": "Item A",
+          "percent_points": "5",
+          "quantity": "10",
+          "sales": "1",
+          "value": "100"
+        }
+      ]
+    },
+    "slow_missing_eligibility": {
+      "issues": 1,
+      "notes": 1,
+      "rows": []
+    },
+    "slow_missing_outputs": {
+      "issues": 2,
+      "notes": 1,
+      "rows": [
+        {
+          "batch": null,
+          "item": "Item A",
+          "percent_points": "5",
+          "quantity": "10",
+          "sales": null,
+          "value": "100"
+        }
+      ]
+    }
+  },
+  "probe_sha256": "faacf2916e4c75601307a250449771df9c79f7a3344b3e4e6763cc753f7ba049",
+  "sha256": "67d2c55889e69d6abd30daea5d519a16787a8e6b4ea3b7a82c02b40873d2a4ef",
+  "source_sha256": "8ee4bc57dab6d7a536c9892997c8df67de72203081a7b4b73731c985d7925130",
+  "version": 1
+}

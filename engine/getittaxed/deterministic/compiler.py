@@ -9,7 +9,7 @@ from openpyxl.utils.cell import coordinate_to_tuple, get_column_letter
 from ..contracts import fingerprint
 from ..expressions import inspect_expression
 from ..number_formats import SnapshotNumberFormats, analyze_number_format
-from ..relation_schema import validate_query_schema
+from ..relation_schema import validate_query_schema, measure_fields, NUMERIC_MEASURE_FUNCTIONS
 from .language import RuleError, aggregate, expression, field_key, heading_definition, normalized, parse_instruction
 from .source_binding import SourceBinder
 
@@ -96,6 +96,21 @@ def _prepare_definitions(intent, schema):
     for label, text in raw.items():
         spec = aggregate(text)
         definitions[label] = {"aggregate": spec} if spec else {"expression": expression(text, schema | names)}
+        comparison = intent.get("single_comparisons", {}).get(label)
+        kind = intent.get("definition_types", {}).get(label, "text" if comparison else "exact" if spec and spec["aggregate"] == "single" else "decimal")
+        definitions[label]["value_type"] = kind
+        if spec and spec["aggregate"] == "single":
+            spec["value_type"] = kind
+        if comparison:
+            if not spec or spec["aggregate"] != "single" or kind != "text":
+                raise RuleError("unsupported", "Case/whitespace consensus requires a named single text measure.", clause=label)
+            spec["comparison"] = comparison
+        if label in intent.get("window_groups", {}):
+            if not spec or label in schema:
+                raise RuleError("ambiguous", "A partitioned measure needs an aggregate and a new unambiguous logical heading.", clause=label)
+            definitions[label]["partition_by"] = intent["window_groups"][label]
+    if set(intent.get("single_comparisons", {})) - set(definitions):
+        raise RuleError("missing", "A consensus normalization clause names no current single-value calculation.")
     return definitions
 
 
@@ -128,11 +143,11 @@ def _definition_dependencies(label, definitions, schema, trail=()):
     if "aggregate" in definition:
         raw = definition["aggregate"].get("field")
         if not raw:
-            return set()
+            return set(definition.get("partition_by", []))
         if _plain_operand(raw, schema):
             # A measure named Sales = sum of Sales binds the original physical
             # Sales input; its own output is not a recursive aggregate operand.
-            return {raw.strip("[] ")}
+            return {raw.strip("[] "), *definition.get("partition_by", [])}
         fields = _required_expression_fields(expression(raw, schema | set(definitions)))
     else:
         fields = _required_expression_fields(definition["expression"])
@@ -157,11 +172,102 @@ def _inline_final_expression(text, definitions, eligible, trail=()):
     return result
 
 
-def _project_stage(relation, available, additions, *, units=None):
+def _project_stage(relation, available, additions, *, units=None, types=None):
     columns = [{"heading": field, "field": field} for field in available if field not in additions]
     for label, expr in additions.items():
-        columns.append({"heading": label, "expression": expr, "value_type": "decimal", **({"unit": units[label]} if (units or {}).get(label) else {})})
+        columns.append({"heading": label, "expression": expr, "value_type": (types or {}).get(label, "decimal"), **({"unit": units[label]} if (units or {}).get(label) else {})})
     return {"type": "project", "input": relation, "columns": columns}, [column["heading"] for column in columns]
+
+
+def _named_group_measure(label, spec, definitions, schema, required):
+    spec = copy.deepcopy(spec)
+    if spec.get("field"):
+        raw = spec["field"]
+        if _plain_operand(raw, schema):
+            required.add(raw)
+        else:
+            computed = expression(raw, schema | set(definitions))
+            info = inspect_expression(computed)
+            if spec["aggregate"] in {"sum", "min", "max", "average"} and not info["strings"] and set(info["functions"]) <= NUMERIC_MEASURE_FUNCTIONS:
+                # Numeric row arithmetic belongs inside the aggregate's source
+                # availability check; a missing cost cannot erase other groups.
+                spec.pop("field")
+                spec["expression"] = computed
+                required.update(info["variables"])
+            else:
+                intermediate = "calculation_" + fingerprint(computed)[:12]
+                definitions[intermediate] = {"expression": computed}
+                spec["field"] = intermediate
+    return {"heading": label, **spec}
+
+
+def _selection_leaves(intent):
+    def leaves(node):
+        if not node:
+            return
+        if "field" in node:
+            yield node
+        for gate in ("all", "any"):
+            for child in node.get(gate, []):
+                yield from leaves(child)
+        yield from leaves(node.get("not"))
+    yield from intent.get("filters", [])
+    yield from intent.get("having", [])
+    yield from leaves(intent.get("where"))
+    yield from leaves(intent.get("having_where"))
+
+
+def _bound_filter_cells(intent, requirement, template):
+    cells = {(sheet["name"], cell["address"]): cell for sheet in template["sheets"] for cell in sheet["cells"]}
+    refs = copy.deepcopy(requirement["refs"])
+    for selection in [intent, *intent.get("source_selections", {}).values()]:
+        for clause in _selection_leaves(selection):
+            if "value_cell" not in clause:
+                continue
+            ref = clause.pop("value_cell")
+            sheet, address = ref.get("sheet") or requirement["sheet"], ref["cell"]
+            cell = cells.get((sheet, address), {})
+            if cell.get("formula") or cell.get("data_type") != "n" or cell.get("value") is None:
+                raise RuleError("dependency_blocked", "A filter bound needs a current numeric input cell; formulas and output dependencies require their verified results.", clause=sheet + "!" + address)
+            from ..numeric_literals import parse_number_literal
+            value = parse_number_literal(str(cell["value"]))
+            if value is None:
+                raise RuleError("ambiguous", "The referenced threshold is not a finite exact numeric input.")
+            current_sheet = next(item for item in template["sheets"] if item["name"] == sheet)
+            formats = SnapshotNumberFormats(current_sheet, template.get("metadata", {}).get("number_formats", {}))
+            format_fields = formats.fields(address)
+            if format_fields.get("number_format_status") != "resolved":
+                raise RuleError("unsupported", "The referenced threshold's current number format is unresolved.")
+            semantics = analyze_number_format(format_fields.get("number_format"), value)
+            if semantics.get("status") != "resolved":
+                raise RuleError("unsupported", "The referenced threshold's current numeric display semantics are unresolved.")
+            if semantics.get("percentage_scaling") and intent.get("units", {}).get(clause["field"]) != "fraction":
+                raise RuleError("ambiguous", "A percentage-formatted threshold cell requires a current fraction unit declaration for its compared field.")
+            original = {"sheet": sheet, "cell": address, "text": str(cell["value"])}
+            if original not in refs:
+                refs.append(original)
+            clause.update(value=value, value_type="decimal")
+    return {**requirement, "refs": refs}
+
+
+def _rename_relation(relation, mapping):
+    from ..relation_schema import relation_specs
+    for node in relation_specs(relation):
+        if node["type"] == "source":
+            node["fields"] = {mapping.get(name, name): physical for name, physical in node["fields"].items()}
+            node["scope_fields"] = {dimension: mapping.get(name, name) for dimension, name in node.get("scope_fields", {}).items()}
+            if node.get("detail_key"):
+                node["detail_key"]["fields"] = [mapping.get(name, name) for name in node["detail_key"]["fields"]]
+        if node.get("deduplicate_by"):
+            node["deduplicate_by"] = [mapping.get(name, name) for name in node["deduplicate_by"]]
+        for column in node.get("columns", []):
+            column["heading"] = mapping.get(column["heading"], column["heading"])
+            if "field" in column:
+                column["field"] = mapping.get(column["field"], column["field"])
+        for leaf in _selection_leaves(node):
+            for key in ("field", "value_field"):
+                if key in leaf:
+                    leaf[key] = mapping.get(leaf[key], leaf[key])
 
 
 def _bind_population(required, intent, binder, refs):
@@ -205,11 +311,7 @@ def _bind_population(required, intent, binder, refs):
         right, additional = binder.bind(sorted(assignments[index]), {**intent, "source": titles[index]}, refs)
         right_leaves = [node for node in relation_specs(right) if node.get("type") == "source"]
         renames = {name: "join" + str(index) + "." + name for name in right_leaves[0]["fields"] if name in available}
-        for node in right_leaves:
-            node["fields"] = {renames.get(name, name): physical for name, physical in node["fields"].items()}
-            node["scope_fields"] = {dimension: renames.get(name, name) for dimension, name in node["scope_fields"].items()}
-            if node.get("detail_key"):
-                node["detail_key"]["fields"] = [renames.get(name, name) for name in node["detail_key"]["fields"]]
+        _rename_relation(right, renames)
         keys = [{**key, "right": renames.get(key["right"], key["right"])} for key in join["on"]]
         if not all(key["left"] in available for key in keys):
             raise RuleError("ambiguous", "A chained join key does not identify a previous projected input.")
@@ -239,6 +341,18 @@ def _queries(requirement, intent, template, inventory, scope, guidance, advice, 
     intent = {**intent, "definitions": definitions}
     schema = _schema_fields(inventory, intent, guidance)
     definitions = _prepare_definitions(intent, schema)
+    for leaf in _selection_leaves(intent):
+        field = leaf["field"]
+        if field in definitions or field_key(field) in {field_key(name) for name in schema} or _plain_operand(field, schema):
+            continue
+        if "value_field" in leaf:
+            raise RuleError("unsupported", "A compound field-to-field comparison needs separately named current calculation definitions.", clause=field)
+        computed = expression(field, schema | set(definitions))
+        label = "selection_" + fingerprint(computed)[:12]
+        definitions[label] = {"expression": computed, "value_type": "decimal"}
+        leaf["field"] = label
+    windows = {label: item for label, item in definitions.items() if item.get("partition_by")}
+    definition_types = {label: item.get("value_type", "decimal") for label, item in definitions.items()}
     declared_units = intent.get("units", {})
     kind = intent["kind"]
     grouped = bool(intent.get("group_by"))
@@ -254,6 +368,8 @@ def _queries(requirement, intent, template, inventory, scope, guidance, advice, 
             label = output_labels[heading]
             definition = definitions.get(label)
             if grouped:
+                if definition and definition.get("partition_by") and label not in group_by:
+                    raise RuleError("unsupported", "A partitioned detail measure needs an explicit final grouped reduction.", clause=heading)
                 if field_key(label) in {field_key(key) for key in group_by}:
                     required.add(label)
                     if grouped_projection:
@@ -261,26 +377,17 @@ def _queries(requirement, intent, template, inventory, scope, guidance, advice, 
                     continue
                 spec = copy.deepcopy(definition.get("aggregate")) if definition and "aggregate" in definition else aggregate(label) if not definition else None
                 if spec:
-                    if spec.get("field"):
-                        raw = spec["field"]
-                        if not _plain_operand(raw, schema):
-                            computed = expression(raw, schema | set(definitions))
-                            intermediate = "calculation_" + fingerprint(computed)[:12]
-                            definitions[intermediate] = {"expression": computed}
-                            spec["field"] = intermediate
-                        else:
-                            required.add(raw)
-                    measures.append({"heading": label, **spec})
+                    measures.append(_named_group_measure(label, spec, definitions, schema, required))
                 elif not definition or "expression" not in definition:
                     raise RuleError("unsupported", "A grouped output needs a stated aggregate or a complete derived expression.", clause=heading)
                 if grouped_projection:
-                    columns.append({"heading": heading, "field": label, "value_type": "decimal"})
+                    columns.append({"heading": heading, "field": label, "value_type": definition_types.get(label, "decimal")})
             else:
                 expr = definition.get("expression") if definition else None
-                if definition and not expr:
+                if definition and not expr and label not in windows:
                     raise RuleError("unsupported", "A row projection cannot silently apply an aggregate.", clause=heading)
-                if expr:
-                    columns.append({"heading": heading, "field": label, "value_type": "decimal"})
+                if expr or label in windows:
+                    columns.append({"heading": heading, "field": label, "value_type": definition_types[label]})
                 else:
                     required.add(label)
                     columns.append({"heading": heading, "field": label})
@@ -296,6 +403,13 @@ def _queries(requirement, intent, template, inventory, scope, guidance, advice, 
                 intent = {**intent, "field": derived}
     elif kind == "lookup":
         required.add(intent["field"])
+    if grouped:
+        # Named control measures can feed requested calculations and HAVING
+        # without occupying an invented output column in the current template.
+        for label, definition in list(definitions.items()):
+            if "aggregate" not in definition or definition.get("partition_by") or label in {measure["heading"] for measure in measures}:
+                continue
+            measures.append(_named_group_measure(label, definition["aggregate"], definitions, schema, required))
     for clause in [*intent.get("filters", []), *intent.get("having", [])]:
         required.update(_predicate_fields(clause) - {measure["heading"] for measure in measures})
     required.update(_predicate_fields(intent.get("where")))
@@ -304,15 +418,21 @@ def _queries(requirement, intent, template, inventory, scope, guidance, advice, 
     for label, definition in definitions.items():
         if "expression" in definition:
             required.update(_required_expression_fields(definition["expression"]))
+        if label in windows:
+            required.update(definition["partition_by"])
+            if definition["aggregate"].get("field"):
+                required.add(definition["aggregate"]["field"])
     required.difference_update(definitions)
-    required.update(measure["field"] for measure in measures if measure.get("field") and measure["field"] not in {key for key, value in definitions.items() if "expression" in value})
+    required.update(measure["field"] for measure in measures if measure.get("field")
+                    and measure["field"] not in {key for key, value in definitions.items() if "expression" in value or value.get("partition_by")})
     binder = SourceBinder(inventory, scope, guidance=guidance, advice=advice, cancel=cancel)
     relation, exclusions = _bind_population(required, intent, binder, requirement["refs"])
     # All source dimensions are already applied at their own source leaves.
     from ..relation_schema import relation_specs
     leaves = [node for node in relation_specs(relation) if node.get("type") == "source"]
     selected_tables = [table for table in inventory.get("tables", []) if table["id"] in {leaf["table_id"] for leaf in leaves}]
-    for population in {*intent.get("scope_fields_by_source", {}), *intent.get("date_basis_by_source", {})}:
+    for population in {*intent.get("scope_fields_by_source", {}), *intent.get("date_basis_by_source", {}),
+                       *intent.get("source_selections", {}), *intent.get("date_format_by_source", {})}:
         if not any(binder._label(table, population) for table in selected_tables):
             raise RuleError("missing", "A current source-specific declaration names an unselected or unavailable population: " + population)
     available = list(dict.fromkeys(field for node in leaves for field in node["fields"]))
@@ -329,7 +449,11 @@ def _queries(requirement, intent, template, inventory, scope, guidance, advice, 
         selection = set().union(*(_predicate_fields(clause) for clause in [*intent.get("filters", []), *intent.get("having", [])]))
         selection.update(_predicate_fields(intent.get("where")) | _predicate_fields(intent.get("having_where")))
         selection.update(group_by); selection.update(intent.get("deduplicate_by", []))
-        selection.update(measure["field"] for measure in measures if measure.get("field"))
+        selection.update(set().union(*(measure_fields(measure) for measure in measures)))
+        for item in windows.values():
+            selection.update(item["partition_by"])
+            if item["aggregate"].get("field"):
+                selection.add(item["aggregate"]["field"])
         # A definition that is neither requested nor a helper of a requested
         # calculation remains material; it cannot quietly disappear.
         referenced = set().union(*(_required_expression_fields(value) for value in pending.values()))
@@ -380,11 +504,48 @@ def _queries(requirement, intent, template, inventory, scope, guidance, advice, 
             ready = {label: expr for label, expr in expressions.items() if _required_expression_fields(expr) <= set(fields)}
             if not ready:
                 raise RuleError("dependency_blocked", "Calculated fields contain a cycle or an unbound current operand.", candidates=list(expressions))
-            current, fields = _project_stage(current, fields, ready, units=units)
+            current, fields = _project_stage(current, fields, ready, units=units, types=definition_types)
             for label in ready:
                 del expressions[label]
         return current, fields
+    window_dependents = set(windows)
+    while True:
+        following = {label for label, expr in pending.items() if _required_expression_fields(expr) & window_dependents}
+        if following <= window_dependents:
+            break
+        window_dependents.update(following)
+    after_window = {label: expr for label, expr in pending.items() if label in window_dependents}
+    pending = {label: expr for label, expr in pending.items() if label not in window_dependents}
     relation, available = apply_pending(relation, available, pending)
+    if windows:
+        for item in windows.values():
+            operands = {*item["partition_by"], *([item["aggregate"]["field"]] if item["aggregate"].get("field") else [])}
+            if not operands <= set(available):
+                raise RuleError("dependency_blocked", "A partitioned measure requires complete independent current grouping and value inputs.")
+        basis = relation
+        if intent.get("deduplicate_by"):
+            basis = {"type": "project", "input": basis, "columns": [{"heading": name, "field": name} for name in available],
+                     "deduplicate_by": list(intent["deduplicate_by"])}
+            relation = basis
+        partitions = {}
+        for label, item in windows.items():
+            partitions.setdefault(tuple(item["partition_by"]), []).append({"heading": label, **item["aggregate"]})
+        for index, (keys, window_measures) in enumerate(partitions.items()):
+            aliases = {key: "window_" + str(index) + "_" + str(i) for i, key in enumerate(keys)}
+            if set(aliases.values()) & set(available):
+                raise RuleError("ambiguous", "A generated partition key conflicts with a current logical field.")
+            group = {"type": "group", "input": copy.deepcopy(basis), "group_by": list(keys), "measures": window_measures,
+                     "partial_measure_contract": 1}
+            if intent.get("rounding"):
+                group["rounding"] = copy.deepcopy(intent["rounding"])
+            right = {"type": "project", "input": group, "columns": [
+                *({"heading": aliases[key], "field": key} for key in keys),
+                *({"heading": measure["heading"], "field": measure["heading"]} for measure in window_measures)]}
+            relation = {"type": "join", "left": relation, "right": right, "how": "inner", "cardinality": "many_to_one",
+                        "on": [{"left": key, "right": aliases[key], "type": "exact"} for key in keys]}
+            available.extend(measure["heading"] for measure in window_measures)
+            relation = {"type": "project", "input": relation, "columns": [{"heading": name, "field": name} for name in available]}
+    relation, available = apply_pending(relation, available, after_window)
     def apply_units(current, fields):
         physical_units = {field: unit for field, unit in units.items() if field in fields and field not in definitions}
         if physical_units:
@@ -395,17 +556,33 @@ def _queries(requirement, intent, template, inventory, scope, guidance, advice, 
     relation = apply_units(relation, available)
     if grouped_projection:
         stage = {"type": "group", "input": relation, "group_by": group_by, "measures": measures,
-                 "filters": copy.deepcopy(intent.get("filters", []))}
+                 "filters": copy.deepcopy(intent.get("filters", [])), "partial_measure_contract": 1}
         for key in ("rounding", "deduplicate_by", "where"):
             if intent.get(key):
                 stage[key] = copy.deepcopy(intent[key])
         relation, available = stage, [*group_by, *(measure["heading"] for measure in measures)]
+        early = [copy.deepcopy(leaf) for leaf in intent.get("having", []) if _predicate_fields(leaf) <= set(available)]
+        early_tree = (copy.deepcopy(intent["having_where"]) if intent.get("having_where")
+                      and _predicate_fields(intent["having_where"]) <= set(available) else None)
+        if post_pending and (early or early_tree):
+            # A proved grouped condition can exclude an undefined denominator
+            # before its derived arithmetic is evaluated. Keep the final
+            # predicates too, so the declared output contract remains explicit.
+            relation = {"type": "project", "input": relation,
+                        "columns": [{"heading": field, "field": field} for field in available], "filters": early}
+            if early_tree:
+                relation["where"] = early_tree
         relation, available = apply_pending(relation, available, post_pending)
     elif post_pending:
         raise RuleError("unsupported", "A derived grouped result needs a fully inventoried final projection.")
     # The source projection already binds physical-field units before selection.
     operation = {"type": "table" if grouped_projection else "aggregate" if grouped else kind, "relation": relation,
                  "filters": copy.deepcopy(intent.get("having", []) if grouped_projection else intent.get("filters", []))}
+    formats = {node.get("date_format") for node in leaves if node.get("date_format")}
+    if len(formats) == 1:
+        operation["date_format"] = next(iter(formats))
+    elif formats and any(leaf.get("value_type") == "date" for leaf in _selection_leaves(intent)):
+        raise RuleError("ambiguous", "A final date comparison across differently formatted sources requires explicit current normalization.")
     if exclusions:
         operation["population_exclusions"] = exclusions
     selection_tree = intent.get("having_where") if grouped_projection else intent.get("where")
@@ -438,9 +615,13 @@ def _queries(requirement, intent, template, inventory, scope, guidance, advice, 
         operation["field"] = intent["field"]
     if operation["type"] == "table":
         # Exact final-column unavailability has its own independently checked
-        # partial receipt. Population, selection and grouped reductions remain
-        # atomic and are never relaxed by this flag.
+        # partial receipt. Population, selection, join and grouping keys remain
+        # atomic; explicit grouped-measure availability is carried to this final
+        # projection and can never become a verified upstream numeric result.
         operation["partial_output_contract"] = 1
+        for stage in relation_specs(operation["relation"]):
+            if stage["type"] == "project":
+                stage["field_availability_contract"] = 1
     if intent.get("order_by"):
         headings = {column["heading"] for column in outputs}
         numeric = {column["heading"] for column in columns if column.get("value_type") == "decimal"} | {measure["heading"] for measure in measures}
@@ -564,6 +745,7 @@ def compile_requirement(requirement, template, inventory, scope, *, intent=None,
         intent = copy.deepcopy(intent) if intent is not None else intent_from_requirement(requirement, scope)
         if intent.get("error"):
             raise RuleError(intent["error"]["category"], intent["error"]["reason"], clause=intent["error"].get("clause"))
+        requirement = _bound_filter_cells(intent, requirement, template)
         reused_method = None
         if intent["kind"] == "approved_method":
             candidates = [hint for hint in (guidance or {}).get("hints", []) if hint.get("id") == intent["method_id"]

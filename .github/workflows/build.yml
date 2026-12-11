@@ -169,6 +169,26 @@ jobs:
       run: |
         version=$(PYTHONPATH=engine python -c 'from getittaxed import __version__; print(__version__)')
         python scripts/build_optional_ml_catalogue.py --output artifacts/optional-ml --release-base-url "https://github.com/${{ github.repository }}/releases/download/v$version" --model-catalogue portable-model-assets/optional-ml-catalogue-model-assets.json
+    - name: Exercise authorized model then library provisioning with actual archive bytes
+      shell: bash
+      env:
+        NATIVE_PLATFORM: ${{ matrix.platform }}
+      run: |
+        python - <<'PY'
+        import json, os, subprocess, sys
+        from pathlib import Path
+        directory = Path('artifacts/optional-ml')
+        paths = list(directory.glob('optional-ml-catalogue-' + os.environ['NATIVE_PLATFORM'] + '-*.json'))
+        assert len(paths) == 1, 'Expected one exact native catalogue'
+        native = json.loads(paths[0].read_text())
+        output = directory / ('pretrained-provisioning-' + os.environ['NATIVE_PLATFORM'] + '.json')
+        if any(pack.get('algorithms') == ['sentence_transformer'] for pack in native['packs']):
+            subprocess.run([sys.executable, 'scripts/verify_pretrained_provisioning.py', '--native-catalogue', str(paths[0]),
+                            '--model-catalogue', 'portable-model-assets/optional-ml-catalogue-model-assets.json', '--output', str(output)], check=True)
+        else:
+            output.write_text(json.dumps({'status': 'unavailable', 'passed': None, 'runtime': os.environ['NATIVE_PLATFORM'],
+                'reason': 'No sentence encoder CPU pack was qualified for this exact native process runtime.'}, indent=2) + '\n')
+        PY
     - name: Preserve optional library packages and availability evidence
       if: always()
       uses: actions/upload-artifact@v4
@@ -529,6 +549,7 @@ jobs:
       run: |
         python -m pip install -r engine/requirements.txt -r engine/requirements-dev.txt
         python scripts/build_optional_ml_catalogue.py --merge optional-ml-evidence/optional-ml-catalogue-*.json --require-model-assets --output release-files/ML-Catalogue.json
+        python scripts/verify_pretrained_release.py --catalogue release-files/ML-Catalogue.json --directory optional-ml-evidence
         python - <<'PYCODE'
         import json, os, shutil
         from pathlib import Path
@@ -540,6 +561,8 @@ jobs:
         for pack in catalogue['packs']:
             shutil.copyfile(Path('optional-ml-evidence') / pack['filename'], Path('release-files') / pack['filename'])
         for path in Path('optional-ml-evidence').glob('optional-ml-catalogue-*.json'):
+            shutil.copyfile(path, Path('release-files') / path.name)
+        for path in Path('optional-ml-evidence').glob('pretrained-provisioning-*.json'):
             shutil.copyfile(path, Path('release-files') / path.name)
         PYCODE
     - uses: actions/download-artifact@v4
@@ -616,7 +639,7 @@ jobs:
         python - <<'PY'
         import hashlib
         from pathlib import Path
-        files = sorted(path for path in Path('.').glob('GetItTaxed-*') if path.is_file() and (path.suffix in {'.exe', '.zip', '.deb', '.pkg', '.dmg', '.gitml'} or path.name.endswith('.tar.gz')))
+        files = sorted(path for path in Path('.').glob('GetItTaxed-*') if path.is_file() and (path.suffix in {'.exe', '.zip', '.deb', '.pkg', '.dmg', '.gitml', '.gitmodel'} or path.name.endswith('.tar.gz')))
         with Path('SHA256SUMS.txt').open('w') as output:
             for path in files:
                 with path.open('rb') as source:

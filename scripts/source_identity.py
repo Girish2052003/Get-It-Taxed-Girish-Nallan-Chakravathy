@@ -18,7 +18,10 @@ def sha256(path):
 
 def capture(root=ROOT):
     root = Path(root)
-    listing = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+    # Ask Git only for release inputs. A large synthetic corpus or private
+    # benchmark workspace elsewhere in the checkout must not be enumerated.
+    listing = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard",
+                              "--", *PREFIXES, *sorted(FILES)],
                              cwd=root, check=True, stdout=subprocess.PIPE).stdout
     paths = sorted({item.decode("utf-8") for item in listing.split(b"\0") if item})
     files = {}

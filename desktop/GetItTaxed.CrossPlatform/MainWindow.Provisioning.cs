@@ -8,6 +8,7 @@ public sealed partial class MainWindow
     private readonly TextBox mlPackUrl = Input(), mlPackHash = Input(), mlAssetPath = Input(), mlAssetHash = Input(), mlAssetSource = Input(), mlAssetLicence = Input();
     private readonly TextBox mlProvisioningDetails = Readout(150);
     private readonly TextBlock mlProvisioningSummary = Hint("Check optional ML packs to see available choices for this computer."), mlProvisioningProgress = Hint("");
+    private readonly TextBlock mlPackSourceDetails = Hint("");
     private readonly CheckBox mlPackConsent = Check("I trust this source and authorize the selected catalogue lookup, library or model change.");
     private bool MlProvisioningIdle => Idle && !localJobRunning && !savingSettings && !maintenanceBusy && !memoryBusy;
 
@@ -18,14 +19,16 @@ public sealed partial class MainWindow
         panel.Children.Add(mlProvisioningSummary); Field(panel, "Optional library group", mlPackGroups);
         mlPackGroups.SelectionChanged += (_, _) => ShowMlPackGroup();
         panel.Children.Add(new Expander { Header = "Benefits, availability and resource guidance", Content = mlProvisioningDetails });
-        Field(panel, "Trusted pack download offered for this group", mlPackSources);
+        Field(panel, "Reviewed library or model download offered for this group", mlPackSources);
+        mlPackSources.SelectionChanged += (_, _) => ShowMlPackSource();
+        panel.Children.Add(mlPackSourceDetails);
         panel.Children.Add(mlPackConsent);
         panel.Children.Add(Hint("Libraries run with your account's permissions. No library, model or cloud service is installed or selected silently."));
         var primary = Row(panel);
         MlProvisioningAction(primary, "Find published ML packs", FindPublishedMlPacksAsync);
-        MlProvisioningAction(primary, "Install selected suggested pack", InstallSuggestedMlPackAsync, () => mlPackSources.SelectedItem is MlPackSource);
+        MlProvisioningAction(primary, "Install selected library or model", InstallSuggestedMlPackAsync, () => mlPackSources.SelectedItem is MlPackSource);
         MlProvisioningAction(primary, "Import local ML pack…", ImportGuidedMlPackAsync);
-        MlProvisioningAction(primary, "Import trusted pack catalogue…", ImportMlCatalogueAsync);
+        MlProvisioningAction(primary, "Import trusted library and model catalogue…", ImportMlCatalogueAsync);
         var custom = new StackPanel { Spacing = 6 };
         Field(custom, "Pack download URL", mlPackUrl); Field(custom, "Trusted SHA-256 (required for downloads, optional for local imports)", mlPackHash);
         MlProvisioningAction(Row(custom), "Download this ML pack", DownloadMlPackAsync);

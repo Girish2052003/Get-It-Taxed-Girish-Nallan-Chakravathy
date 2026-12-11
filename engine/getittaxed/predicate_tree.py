@@ -4,10 +4,22 @@ from .contracts import require, named
 
 
 def valid_filter_leaf(node):
-    if not isinstance(node, dict) or set(node) - {"field", "op", "value", "value_field", "value_type"} or not named(node.get("field")):
+    if not isinstance(node, dict) or set(node) - {"field", "op", "value", "value_field", "value_type", "field_offset"} or not named(node.get("field")):
         return False
     if node.get("op") in {"is_blank", "is_not_blank"}:
         return set(node) == {"field", "op"}
+    if "field_offset" in node:
+        offset = node["field_offset"]
+        if (node.get("value_type") != "date" or "value_field" in node
+                or node.get("op") not in {"eq", "ne", "gt", "ge", "lt", "le"}
+                or not isinstance(offset, dict) or set(offset) not in ({"months", "month_end"}, {"days"})):
+            return False
+        key = "months" if "months" in offset else "days"
+        value = offset[key]
+        if type(value) is not int or not 0 <= value <= (120000 if key == "months" else 3650000):
+            return False
+        if key == "months" and offset["month_end"] not in {"clamp", "preserve"}:
+            return False
     if "value_field" in node:
         return ("value" not in node and named(node["value_field"])
                 and node.get("op") in {"eq", "ne", "gt", "ge", "lt", "le"}

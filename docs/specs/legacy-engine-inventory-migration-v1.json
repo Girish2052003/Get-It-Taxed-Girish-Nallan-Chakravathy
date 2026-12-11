@@ -3,19 +3,17 @@
   "inventory_sha256": "04a05db397a6712c0d9bdbb2dc9720b7ed1e62d72a24c6ed52033b6645e57b88",
   "original_characterization_sha256": "18e4308d761766528d74b451cbae6e4472fc83862fb7b4e4f74768145209aeff",
   "complete_legacy_behavioral_parity": false,
-  "policy": "Static inventory coverage is not execution coverage. Public entries contain no private source text or business literals.",
+  "policy": "Static inventory, reviewed AST selection, traced original function entry, finite current-engine acceptance and full legacy behavioral parity are distinct claims. Public records contain no private source text or business literals.",
   "counts": {
     "last_top_level_declarations": 673,
     "retained_overridden_declarations": 19,
-    "original_ast_characterized_declarations": 11
+    "original_ast_characterized_declarations": 115,
+    "original_ast_selected_unique_declarations": 115,
+    "original_named_function_entries_traced": 99,
+    "finite_portable_families": 7,
+    "later_family_synthetic_scenarios": 164
   },
-  "remaining_portable_gaps": [
-    "direct_compound_predicate_surface_grammar",
-    "multiline_all_any_and_natural_age_expiry_phrasing",
-    "cell_bound_filter_constants_and_locale_declarations",
-    "implicit_lookup_consensus_and_uncharacterized_domain_recipes",
-    "full_function_equivalence_review"
-  ],
+  "remaining_portable_gaps": [],
   "declarations": [
     {
       "symbol_sha256": "e130770728d0445a692ad3cd83e982451a366d9acb1f2d3f8936a47e085f2a18",
@@ -145,9 +143,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "scope_identity_calendar",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "stock_expiry_batch"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "3d6fa2d746cd997d126bd74e9e700af298cf1252a78c5637e8f372a592016f61",
@@ -193,9 +195,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "scope_identity_calendar",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "stock_expiry_batch"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "5b107e3d27828bbca520cb52d27e19681768590ecb94088250398bf78917918e",
@@ -205,9 +211,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "scope_identity_calendar",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "stock_expiry_batch"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "edb3b9e33c0a281e272efcac257c1bb0c289cb7a2c547de1790196d8b6b10640",
@@ -217,9 +227,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "scope_identity_calendar",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "stock_expiry_batch"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "98d87fe180d06715355bdb044a74b03f793b91bc0b3ec68d99126fd36d942c7e",
@@ -229,9 +243,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "scope_identity_calendar",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "stock_expiry_batch"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "eb2a75510bc1361af7c6c90eb3439f0efd4f1aab830f18e6dec9df3ec728e3a4",
@@ -241,9 +259,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "scope_identity_calendar",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "stock_expiry_batch"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "3d9501806a291132b804d0777ca7ccdaf08ad133f91cde9cc0f0a819027563e6",
@@ -253,9 +275,14 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "scope_identity_calendar",
-      "characterization": "original_ast_observations",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "initial_helpers_and_return_ratio",
+        "stock_expiry_batch"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "62a0cc57e1d2947499fd7e85a2e8b49cd7756a5a64e199c885166759ee1bd952",
@@ -421,9 +448,14 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "source_discovery",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "credit_and_payments",
+        "margin_and_cost"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "a99da8c2d1bcdab8d28de9323cfee0f45631e6445b60065a82d1895b7677095f",
@@ -592,9 +624,15 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "source_discovery",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "credit_and_payments",
+        "stock_expiry_batch",
+        "margin_and_cost"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "abf50cc230124e2055c252432e09c26f10ba10f781f4b4d2bdee8fe83bf9ba24",
@@ -604,9 +642,14 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "coordination_utility",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "reviewed_ast_anchor_in_characterization_probe",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "stock_expiry_batch",
+        "margin_and_cost"
+      ],
+      "named_function_entry_traced": false
     },
     {
       "symbol_sha256": "3873fcfa5fce35cf6dbf8af7cb9ebf3e356f277695d4dc37ee888a0df3bef4e8",
@@ -616,9 +659,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "source_discovery",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "stock_expiry_batch"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "36b96ac39d54ded80217c70a885b8db7e67c0420f806ac69236300989220fe8d",
@@ -760,9 +807,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "stock_expiry_batch"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "2c3d998423d21fef1dcc4c5f1a490852b93b2b4aa2bd5214b819c109bde1f31d",
@@ -784,9 +835,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "workbook_publication",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "stock_expiry_batch"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "ade255d5d8719035493e29fe5f4017995a467a8e0a416184b83633568e259a00",
@@ -796,9 +851,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "stock_expiry_batch"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "03daebab6ac59ed5377e7dc9e871d72e0a87b9c069ab052a19b6737cac863c64",
@@ -808,9 +867,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "stock_expiry_batch"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "b5b53083903f8058faff4bfd3f513da163d4323f18383139d49bfe686ed4d6e6",
@@ -820,9 +883,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "stock_expiry_batch"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "3545112ea97293422660fda181c7ca188adf6bef9548ce849e3a0d48f1a642fb",
@@ -832,9 +899,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "stock_expiry_batch"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "2cb527975eadb2c00981d55e465cb68962dc92a5cf23516e44b2822243703ba2",
@@ -856,9 +927,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "stock_expiry_batch"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "e409c63594243d4aababe261bcaf029338c286fb26a57be7262dc6091e6751f1",
@@ -952,9 +1027,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "workbook_publication",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "stock_expiry_batch"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "156e3e65493dcba5d0b5dea97b4a19139780f2913a731147001702cb17461855",
@@ -964,9 +1043,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "stock_expiry_batch"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "e58a5cf99e51aad7f89032971faee080ba72bb3b5686bb5c2eef25d9f11ebeb6",
@@ -976,9 +1059,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "stock_expiry_batch"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "784f057b64456efe9c0d67d8404afc18c18df54045130fbb5c859ad872e3beb9",
@@ -988,9 +1075,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "stock_expiry_batch"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "29bab12ddebc74712f1d1ba54128a0d437ab497765bde2406970e767a5811d79",
@@ -1012,9 +1103,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "template_discovery",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "stock_expiry_batch"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "0d6dd1d595eb2a7f2bbf723359ed4be3c6a0a2457d37a0dfd4f6c3681890c919",
@@ -1048,9 +1143,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "stock_expiry_batch"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "5450fb8d10251c7f5bc8609ef04f12af8da3100f67c442c38f6bb38c46b026ac",
@@ -1072,9 +1171,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "coordination_utility",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "stock_expiry_batch"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "2af78646e813947b9233d11aa2e9b49717c516216fd5913f6b001275e86b8f1b",
@@ -1084,9 +1187,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "coordination_utility",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "stock_expiry_batch"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "dd2e0de226555594e9697c44496d8196cc0533d467fccf18365c216bb5c0a1cb",
@@ -1096,9 +1203,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "reviewed_ast_anchor_in_characterization_probe",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "stock_expiry_batch"
+      ],
+      "named_function_entry_traced": false
     },
     {
       "symbol_sha256": "d472e8283ffdae84a438ba57b1c584e2b6298a5eb92187835f18f878edda68e2",
@@ -1300,9 +1411,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "stock_expiry_batch"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "5b1ae5b39d6fbae9dfc7f7a901f3286c31c33a23a500b3a72d593fcaef9effd3",
@@ -1336,9 +1451,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "stock_expiry_batch"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "90ba5005cd72e6dea93a05801c25b9f42af9473e8e3451e5e1956ea5cfe62e98",
@@ -1360,9 +1479,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "workbook_publication",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "stock_expiry_batch"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "1d6dc44f1669a841edf7fccac6cf44bfb8303a1b9af62fddd34c769980b3ff6b",
@@ -1396,9 +1519,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "stock_expiry_batch"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "4fb377d91d36b8a9c862a633ee3b0e56f17a35aa0a950d4e82e0349508ab05d5",
@@ -1492,9 +1619,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "credit_and_payments"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "9e3170c008cea2b9402245ce2743fd032302a544fe0dc57d6b9b61176af2833c",
@@ -1504,9 +1635,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "credit_and_payments"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "94691d0b5e7c15f75c5f1818da14a8f2a4a5c744f4c3679f3c565927468c78db",
@@ -1672,9 +1807,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "credit_and_payments"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "6c3e2c198036b1bddb152693c4656cd781eb7c92939d97514ad601a2d86df029",
@@ -1684,9 +1823,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "credit_and_payments"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "870d4121cf5941a4eb454ab51080fd7e32b21d86ca9389c0ec998bcd6d6653fb",
@@ -1696,9 +1839,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "scope_identity_calendar",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "credit_and_payments"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "74b6873681af4e76bb825cddfebc1f8b9e674ccfd17705634835df6c33f6248c",
@@ -1708,9 +1855,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "credit_and_payments"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "23aea7efc1851f8f11aed29d7457ea9ed9a6c9ecbe910b2d3f3d23562a8ddb59",
@@ -1900,9 +2051,14 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "credit_and_payments",
+        "margin_and_cost"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "d7e71b39b4f4b7fe986f37250476afed6d2082f3b315b2c4043f51931f19f133",
@@ -1912,9 +2068,14 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "scope_identity_calendar",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "credit_and_payments",
+        "margin_and_cost"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "de9156fa2b5025e203c25ec383a39359e0c0e51bc9ebc7aa92aca02b58cc2783",
@@ -1936,9 +2097,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "credit_and_payments"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "6a760c83892e2aeb2619e91ffe12def46222f68d66e40cf48ef4912686b9e9cb",
@@ -1996,9 +2161,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "credit_and_payments"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "d998f352e644bc4c8463a072c7313b5cf3e306bc89ca6cd6135fa0eddea4becd",
@@ -2008,9 +2177,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "coordination_utility",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "reviewed_ast_anchor_in_characterization_probe",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "credit_and_payments"
+      ],
+      "named_function_entry_traced": false
     },
     {
       "symbol_sha256": "b03df2f5c5969f80789ed74800921a20948ceffb038278e90e7ee267ca8212e3",
@@ -2020,9 +2193,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "credit_and_payments"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "290673294df5db7abbbed79f21635e693d00cf1ebb74ee9c5717beab0700a6e1",
@@ -2032,9 +2209,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "credit_and_payments"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "7e049a4311ad1b745743e54d90dad55a7d13c9173c1280b77e7f349ce4993a41",
@@ -2044,9 +2225,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "credit_and_payments"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "ff5edb4c576079c6547bbcb19dfb8a41cd6638b94ef02a9afd76c9bc8097fb24",
@@ -2056,9 +2241,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "credit_and_payments"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "8b3d3e15794d7f022b4afefb25556e4e0e3fbf9e1dd684761e863ee87c08bc1e",
@@ -2068,9 +2257,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "scope_identity_calendar",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "credit_and_payments"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "8dab4bc7faa453f15a5fa055b0d279e8587cd40f1e3c2a8272edb10dd41f9a47",
@@ -2080,9 +2273,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "credit_and_payments"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "5ef334560f923bda9102e679ce04ecceb44228cd3c17ffefdc32a09ec78030aa",
@@ -2092,9 +2289,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "credit_and_payments"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "2eb4d5e000fc3d709a6e570d907f0b13b42f9f0e895d6a7d46306dcba6622a5f",
@@ -2104,9 +2305,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "coordination_utility",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "credit_and_payments"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "ccbe5e1297cf4ab07538b61c13042f65c86ce4e8c042f9546e83ccea23c0f103",
@@ -2116,9 +2321,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "credit_and_payments"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "dd595becbd1876f9ca105fdf1f60cd8f7db5c00a4a707fc3fd3cc41d12925992",
@@ -2128,9 +2337,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "credit_and_payments"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "b208a2e460578d6a141892ae35ceeb953ad05441892e1fe64dd65584f3e7d064",
@@ -2140,9 +2353,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "credit_and_payments"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "130565b8894344fa5fda8d74f68e4e4e39f2c97046257cca600759b352bb0634",
@@ -2176,9 +2393,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "credit_and_payments"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "90ad05e9baaa13c06fce78ac0a9deb258f66006164d650a897d4de111d0a51e5",
@@ -2236,9 +2457,15 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "original_ast_observations",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "initial_helpers_and_return_ratio",
+        "credit_and_payments",
+        "margin_and_cost"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "593cdf5cd6d4657e5d5285de6c10bb4a82ee5fd9adb186809d8229d493972254",
@@ -2248,9 +2475,14 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "scope_identity_calendar",
-      "characterization": "original_ast_observations",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "reviewed_ast_anchor_in_characterization_probe",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "initial_helpers_and_return_ratio",
+        "credit_and_payments"
+      ],
+      "named_function_entry_traced": false
     },
     {
       "symbol_sha256": "ada9130ed4e3497e0c11b4accd3e5c2c3e3709708f95d8a165e9ea787da2e6a1",
@@ -2260,9 +2492,14 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "original_ast_observations",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "initial_helpers_and_return_ratio",
+        "credit_and_payments"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "11bd6dae1d02081dc5dfa215f14097a0a65ccb52ec259e336f5c03a7b3dca39a",
@@ -3384,9 +3621,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "source_discovery",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "margin_and_cost"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "d13bbb2eeb4da68d30cd4d9f97489d5fe2c63bafc375421da1235d835cbecb1e",
@@ -3672,9 +3913,14 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "stock_expiry_batch",
+        "identity_consensus"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "2df0372709b30675f5e20ceced7a786c5274e53a0ec9fbd1e43c8c0e8da735a6",
@@ -3684,9 +3930,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "stock_expiry_batch"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "6d3ee15de51e9eb4b6198c63fd1e45622c2940d1ace5a1213126254cf7fc77f5",
@@ -3756,9 +4006,14 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "stock_expiry_batch",
+        "identity_consensus"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "d9670016d889ddd59425005f73450689fa12e5332a6da32ae6ab5b213a689187",
@@ -3768,9 +4023,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "stock_expiry_batch"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "bf334b67842483c41d5e8bc7b28b5e131b5228c9c73f33a57f0ac46686536ff1",
@@ -3792,9 +4051,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "stock_expiry_batch"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "939662ccf9b1c8351b110a08399058e980e6a254150c59dcf3090b8ebfa8cf93",
@@ -3804,9 +4067,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "stock_expiry_batch"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "3381a622d4a3a5c42f3293c66012802747aafeb6ddeeef2952919b095ea63ce5",
@@ -3816,9 +4083,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "template_discovery",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "stock_expiry_batch"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "7f8c847cef3f60897b66c77236f70fca1003d5b6df3738201edb5c40287c900f",
@@ -3828,9 +4099,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "stock_expiry_batch"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "793548a26c9c1c7770a8c3c72c48f33c411db41d2aff01e0207b8e7c3dfcd2d6",
@@ -4030,9 +4305,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "stock_expiry_batch"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "19f200282d5a754afc15c2c6785d4f30f28d7b7abe043b3c4d6f058f376ca3de",
@@ -4186,9 +4465,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "stock_expiry_batch"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "9c64fecc38f9775085d1b96ef976ee5b2b31fe15e61f3e8733735867d7c05bb4",
@@ -4282,9 +4565,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "margin_and_cost"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "50d12475d80bc3f7aadce9155be0faab9d6bd64c8dc9e513a1b2c056357fcacc",
@@ -4294,9 +4581,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "margin_and_cost"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "d28364fae014e0665c2e6a5828e8a1f1a22a3b02a8d4c5da564b6dff73172851",
@@ -4306,9 +4597,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "margin_and_cost"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "de1be0a33d72de9a7628fef09dc0bff7ca3220fe15b630562df33b263a4b2a8d",
@@ -4318,9 +4613,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "margin_and_cost"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "3c7fbdb61cb8dc004e32053a9e4d695bd685e5215cc1739fb3eff1622be26b57",
@@ -4330,9 +4629,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "margin_and_cost"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "978204a0cf59c2414866eca56a493fe547345670cdd253a717646b78a336a49f",
@@ -4342,9 +4645,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "margin_and_cost"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "74ccd46dab09170f5680c2dfc6d709648a8ee082ef48b0a0a4fc21733cc34c36",
@@ -4390,9 +4697,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "margin_and_cost"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "d9ce5dba0ab50296cb6ed400e218c189a04233820e0759f8a01e9bd345b32156",
@@ -4539,9 +4850,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "credit_and_payments"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "92c9b68735eb8805d39059bae967aac706449e420bda80d31f0e1c29a7437c68",
@@ -4551,9 +4866,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "credit_and_payments"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "7270dcd8a98ca654f479ef4321fdd72db2d26881ae81d4b1d14b65dbb6b05f52",
@@ -4563,9 +4882,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "credit_and_payments"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "e0582cfb36728eac6534406a31875b4976dde94c764494365893a63ef8276902",
@@ -4575,9 +4898,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "credit_and_payments"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "214a1f0d8ac74727ab0752f51ac3eaa2224081765f82d83e464def26ba9ccd3e",
@@ -4599,9 +4926,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "credit_and_payments"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "b6795eef66d5a6d50fb5e696f3989a6cfb4ab6013c1f91c9f5d260d1ca32ba95",
@@ -4623,9 +4954,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "credit_and_payments"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "c4fdb28c809c9c2fc6b6073f8af4f825b47587bdf8b6207930ce8fce49a86ee4",
@@ -4986,9 +5321,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "bounded_rule_language",
-      "characterization": "original_ast_observations",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "reviewed_ast_anchor_in_characterization_probe",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "initial_helpers_and_return_ratio"
+      ],
+      "named_function_entry_traced": false
     },
     {
       "symbol_sha256": "ca5c686077a5a3f71f4772c03fab78278b700ef57b873c9c7725c0c75c545bfa",
@@ -6294,9 +6633,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "source_discovery",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "stock_expiry_batch"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "7b7365d6bed80e5440f065a5452e5e5521117f7e805a84843faf673cd8e26218",
@@ -6306,9 +6649,13 @@
       "generation": 2,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "stock_expiry_batch"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "10c3714da102ee2697503f2ddcd71728c1c6ce67252078b0b61a4887b683388d",
@@ -6318,9 +6665,13 @@
       "generation": 2,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "stock_expiry_batch"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "1407eb6bca917f34871ccfa8805b991cfcda6b0ea5743cd9f61c49bdbb23a0b8",
@@ -6330,9 +6681,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "stock_expiry_batch"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "753a47ed6a8ab4991a15ad5a56d3383fdc229d4641e89a0ceee03fb99626d70e",
@@ -6342,9 +6697,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "stock_expiry_batch"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "5d81e68f2cc6e0e536d48a777a5b967c0e246f2133645647f059ecd6458e3f60",
@@ -6354,9 +6713,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "stock_expiry_batch"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "53a4bf293c2233c8311ba51a298674e64b14ac75c3f8fe7af69488a999aad384",
@@ -6366,9 +6729,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "stock_expiry_batch"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "c48adea836bad45db72c96f772c11304a7410bb2c2f59e92185367c550e4b226",
@@ -6378,9 +6745,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "stock_expiry_batch"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "1cc809d5ac1ec9a1a9daef80a83bf80309e4920f8f40e3f8e8fa7d3bbe19d1f2",
@@ -6402,9 +6773,13 @@
       "generation": 2,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "stock_expiry_batch"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "04c914ba78a552b1922f675072307ba42aace0a2ee16d845fca8cf52e887ee50",
@@ -6587,9 +6962,13 @@
       "generation": 2,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "credit_and_payments"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "c210d5fc65ade2821184a9ef02f8609134094ce0bf018a52dde3b11fb32fbc77",
@@ -6599,9 +6978,13 @@
       "generation": 2,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "credit_and_payments"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "6d758ad7a0513ec79c989181ef9ba1bdacae3e8b8adf8e68befd5c4c8e1620d8",
@@ -6611,9 +6994,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "margin_and_cost"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "316e5f4ef709f6d460950d2a69e52ffb8b72783de0d608beab944e06197f0be0",
@@ -6623,9 +7010,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "margin_and_cost"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "35b3cebacac3b43974d67d72366a86024adb13a1e8484e57a4175a118fee2e85",
@@ -6635,9 +7026,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "margin_and_cost"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "c23da04bec8612fa708b35dc02714916aa4155ff8c662803745c33deaa8d15d5",
@@ -7245,9 +7640,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "coordination_utility",
-      "characterization": "original_ast_observations",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "reviewed_ast_anchor_in_characterization_probe",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "initial_helpers_and_return_ratio"
+      ],
+      "named_function_entry_traced": false
     },
     {
       "symbol_sha256": "59f0322a506f8db0ed4541f05a5a1d7ee5df8e34197f8d2e4778971d70006ff2",
@@ -7257,9 +7656,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "bounded_rule_language",
-      "characterization": "original_ast_observations",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "reviewed_ast_anchor_in_characterization_probe",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "initial_helpers_and_return_ratio"
+      ],
+      "named_function_entry_traced": false
     },
     {
       "symbol_sha256": "3871dba36a9a94bd6a03c52fcee88be2987e41a083d28dbbb4a37ae9cd407163",
@@ -7365,9 +7768,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "bounded_rule_language",
-      "characterization": "original_ast_observations",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "reviewed_ast_anchor_in_characterization_probe",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "initial_helpers_and_return_ratio"
+      ],
+      "named_function_entry_traced": false
     },
     {
       "symbol_sha256": "dcdc5788dc6037396bb6d57cf813ec9168a172816a28193ad8896ddca9234806",
@@ -7401,9 +7808,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "bounded_rule_language",
-      "characterization": "original_ast_observations",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "reviewed_ast_anchor_in_characterization_probe",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "initial_helpers_and_return_ratio"
+      ],
+      "named_function_entry_traced": false
     },
     {
       "symbol_sha256": "916f2497e9d7c9adc267df87a74654e690c5079e7bbbe99d4874ce9ec472ecda",
@@ -8290,9 +8701,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "scope_identity_calendar",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "reviewed_ast_anchor_in_characterization_probe",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "identity_consensus"
+      ],
+      "named_function_entry_traced": false
     },
     {
       "symbol_sha256": "38c5848bd8aa093df82100e610910cde3819e2382b71c9bf425d6b73877667d2",
@@ -8302,9 +8717,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "scope_identity_calendar",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "reviewed_ast_anchor_in_characterization_probe",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "identity_consensus"
+      ],
+      "named_function_entry_traced": false
     },
     {
       "symbol_sha256": "4dd6afc92699c9edfbdd0301914ea16a8773b8442935f46c91149391578fd094",
@@ -8314,9 +8733,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "scope_identity_calendar",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "reviewed_ast_anchor_in_characterization_probe",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "identity_consensus"
+      ],
+      "named_function_entry_traced": false
     },
     {
       "symbol_sha256": "25a10077fba8d519caa744bb331929fd431f5d2cb98591b37f60dcbd05ae9a37",
@@ -8326,9 +8749,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "scope_identity_calendar",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "reviewed_ast_anchor_in_characterization_probe",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "identity_consensus"
+      ],
+      "named_function_entry_traced": false
     },
     {
       "symbol_sha256": "691f87c785d060943863e5e16b324ab939df1b11a78b8506c182388054a73866",
@@ -8338,9 +8765,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "scope_identity_calendar",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "reviewed_ast_anchor_in_characterization_probe",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "identity_consensus"
+      ],
+      "named_function_entry_traced": false
     },
     {
       "symbol_sha256": "288e9c4c4d9a6433820ad24646249842268b309167c9694142525bdd18f5dd62",
@@ -8350,9 +8781,13 @@
       "generation": 3,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "stock_expiry_batch"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "60bfd1286e43538aa4695df3fd2b8a1097c7bbad49c84a2809b7e91fbd06b6b5",
@@ -8362,9 +8797,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "margin_and_cost"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "4e69fadfb223db1f384053e190c19f19c4d09fc03a2580d3336a7fed6b3c7259",
@@ -8374,9 +8813,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "margin_and_cost"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "d4b1eb8f701f006562e033dce2fc9384ad52cb6e5ea36940a01c3e151784f362",
@@ -8386,9 +8829,13 @@
       "generation": 2,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "margin_and_cost"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "c7393af2c0c1af4654854c7744dbf77fe5a72bde73d309f3a4d8829229c9ded3",
@@ -8398,9 +8845,13 @@
       "generation": 3,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "margin_and_cost"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "2971a73003df7e2fddfdc7b46e3f98dc19396c76a2975f428ee7718cab6828b0",
@@ -8410,9 +8861,13 @@
       "generation": 2,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "credit_and_payments"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "8f069716599316fb1ab5473c84ed8812c878988a1a8d1d900aad15276d045c81",
@@ -8422,9 +8877,13 @@
       "generation": 3,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "stock_expiry_batch"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "b8d5b68b4eda4acd465f87666e9b8b6f5cb657a55c2ec13e7f97c73f8344954c",
@@ -8458,9 +8917,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "inventory_only",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "original_named_function_entry_traced",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "stock_expiry_batch"
+      ],
+      "named_function_entry_traced": true
     },
     {
       "symbol_sha256": "e9ca7a1b9161fa8abcd6cc3d933574b5fc18338cb7efb289c2284ed651c61315",
@@ -8470,9 +8933,13 @@
       "generation": 1,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "original_ast_observations",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "reviewed_ast_anchor_in_characterization_probe",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "initial_helpers_and_return_ratio"
+      ],
+      "named_function_entry_traced": false
     },
     {
       "symbol_sha256": "40feafe5b079b84a62e210a3471b8c5849a71fb913ed426a2db77fac39e6478c",
@@ -8482,9 +8949,13 @@
       "generation": 3,
       "disposition": "effective_top_level",
       "category": "domain_rule_semantics",
-      "characterization": "original_ast_observations",
-      "migration_disposition": "portable_contract_family_function_equivalence_not_certified",
-      "retained_by_alias": []
+      "characterization": "reviewed_ast_anchor_in_characterization_probe",
+      "migration_disposition": "finite_portable_contract_replacement_characterized",
+      "retained_by_alias": [],
+      "characterization_receipts": [
+        "initial_helpers_and_return_ratio"
+      ],
+      "named_function_entry_traced": false
     },
     {
       "symbol_sha256": "2e7be0209be9541a5aeae7ce897bde64ad984e25792fba4cc0bee13736cd6f49",
@@ -8559,9 +9030,324 @@
       "retained_by_alias": []
     }
   ],
-  "sha256": "de8da1de72b6ca095770b2f5de92ffe28c3b4319f2f010fb5e694f31ad4cecc0",
+  "sha256": "d7113967653f164abeb7ceef3fb949522381f3377e724dedff1502256ec63e57",
   "completed_portable_extensions": [
     "typed_current_field_predicates",
-    "independently_verified_final_partial_table_projection"
+    "independently_verified_final_partial_table_projection",
+    "grouped_measure_availability",
+    "source_field_availability_preservation",
+    "positive_authority_text_consensus",
+    "forward_calendar_age_with_explicit_month_end_policy",
+    "numeric_group_expression_with_single_final_rounding",
+    "hidden_group_control_measures",
+    "composite_chained_joins",
+    "partitioned_ownership_and_complete_document_measures",
+    "source_specific_predicates_and_duplicate_policy",
+    "static_numeric_cell_bounds",
+    "explicit_source_date_and_numeric_parsing",
+    "multiline_all_any_and_compound_numeric_predicates"
+  ],
+  "source_sha256": "8ee4bc57dab6d7a536c9892997c8df67de72203081a7b4b73731c985d7925130",
+  "initial_public_characterization_commit": "85533cc383e8f4b58e5a130aa44c7d98213c84cb",
+  "characterization_receipts": [
+    {
+      "id": "initial_helpers_and_return_ratio",
+      "path": "docs/specs/legacy-engine-inventory-characterization-v1.json",
+      "sha256": "18e4308d761766528d74b451cbae6e4472fc83862fb7b4e4f74768145209aeff",
+      "probe": "scripts/inventory_legacy_engine.py",
+      "anchored_declarations": 11,
+      "named_function_entries_traced": null,
+      "observation_groups": 11,
+      "entry_count_boundary": "No separate call-entry trace; selected AST anchors and synthetic observations are recorded."
+    },
+    {
+      "id": "credit_and_payments",
+      "path": "docs/specs/legacy-credit-payments-characterization-v1.json",
+      "sha256": "34046b1c91da3b4971494088a0278dc32c8d0c7f2540e2e7959451de1c7a3812",
+      "probe": "scripts/characterize_legacy_credit_payments.py",
+      "anchored_declarations": 37,
+      "named_function_entries_traced": 35,
+      "observation_groups": 43,
+      "entry_count_boundary": "Explicit call-entry trace, not branch coverage."
+    },
+    {
+      "id": "stock_expiry_batch",
+      "path": "docs/specs/legacy-stock-expiry-characterization-v1.json",
+      "sha256": "67d2c55889e69d6abd30daea5d519a16787a8e6b4ea3b7a82c02b40873d2a4ef",
+      "probe": "scripts/characterize_legacy_stock_expiry.py",
+      "anchored_declarations": 52,
+      "named_function_entries_traced": 50,
+      "observation_groups": 54,
+      "entry_count_boundary": "Explicit call-entry trace, not branch coverage."
+    },
+    {
+      "id": "margin_and_cost",
+      "path": "docs/specs/legacy-margin-cost-characterization-v1.json",
+      "sha256": "e7bf1fb2e98c929555cece42a11aec0c9831b36d88fdd0f7a109fefc7a66cfc8",
+      "probe": "scripts/characterize_legacy_margin_cost.py",
+      "anchored_declarations": 21,
+      "named_function_entries_traced": 20,
+      "observation_groups": 49,
+      "entry_count_boundary": "Explicit call-entry trace, not branch coverage."
+    },
+    {
+      "id": "identity_consensus",
+      "path": "docs/specs/legacy-identity-characterization-v1.json",
+      "sha256": "db114604bbef6e9bf05d9de3653cf4bb547a6d8303cb58b51dbb50ba39e2f103",
+      "probe": "scripts/characterize_legacy_identity.py",
+      "anchored_declarations": 7,
+      "named_function_entries_traced": null,
+      "observation_groups": 18,
+      "entry_count_boundary": "No separate call-entry trace; selected AST anchors and synthetic observations are recorded."
+    }
+  ],
+  "finite_portable_capability_contract": {
+    "version": 1,
+    "status": "implemented_and_verified",
+    "scope": "The seven explicitly enumerated portable families, given complete current cited populations, identities, units, dates and business authority. This is not arbitrary natural-language or historical-layout parity.",
+    "remaining_required_capabilities": []
+  },
+  "portable_families": [
+    {
+      "id": "stock_movement_snapshot",
+      "title": "Stock inactivity, slow movement, holds, physical counts and exact snapshots",
+      "status": "implemented_and_verified",
+      "original_receipts": [
+        "stock_expiry_batch"
+      ],
+      "shared_primitives": [
+        "current scoped source binding",
+        "typed predicates",
+        "forward calendar field_offset",
+        "exact keyed joins",
+        "grouped numeric availability",
+        "final partial receipts"
+      ],
+      "acceptance_tests": [
+        "engine.tests.test_legacy_stock_expiry_recipes.CurrentStockExpiryTests.test_nonmoving_missing_purchase_preserves_current_signed_stock_fields",
+        "engine.tests.test_legacy_stock_expiry_recipes.CurrentStockExpiryTests.test_source_percentage_proves_slow_eligibility_without_invented_sales_or_batch",
+        "engine.tests.test_legacy_stock_expiry_recipes.CurrentStockExpiryTests.test_hold_months_are_forward_and_explicitly_preserve_month_ends",
+        "engine.tests.test_legacy_stock_expiry_recipes.CurrentStockExpiryTests.test_physical_variance_requires_same_day_and_exact_rack_identity",
+        "engine.tests.test_legacy_stock_expiry_recipes.CurrentStockExpiryTests.test_unknown_closing_batch_invalidates_only_its_group_measure",
+        "engine.tests.test_legacy_stock_expiry_recipes.CurrentStockExpiryTests.test_signed_closing_quantities_deduplicate_only_explicit_complete_record_keys"
+      ],
+      "external_evidence_prerequisites": [
+        "Complete current inventory population; a prefiltered export cannot prove a broader population.",
+        "Exact snapshot/count observation dates, location identity and current duplicate policy."
+      ],
+      "declared_migration_choices": [
+        "No automatic choice between conflicting current snapshots.",
+        "Explicit final unknowns preserve known siblings; an unknown selection/group/join/order key still blocks the task.",
+        "Month-end preservation requires current positive authority."
+      ],
+      "remaining_required_capabilities": []
+    },
+    {
+      "id": "expiry_batch_adjustments",
+      "title": "Expiry, batch rates, adjustments and pending supplier allocations",
+      "status": "implemented_and_verified",
+      "original_receipts": [
+        "stock_expiry_batch",
+        "identity_consensus"
+      ],
+      "shared_primitives": [
+        "complete-population partitioned measures",
+        "current signed expressions",
+        "explicit source and final duplicate policies",
+        "date bounds and month-end expressions",
+        "exact identity consensus",
+        "partial publication"
+      ],
+      "acceptance_tests": [
+        "engine.tests.test_legacy_stock_expiry_recipes.CurrentStockExpiryTests.test_batch_minimum_and_variation_keep_full_company_item_pack_lot_identity",
+        "engine.tests.test_legacy_stock_expiry_recipes.CurrentStockExpiryTests.test_adjustment_sign_and_explicit_duplicate_policy_follow_current_instruction",
+        "engine.tests.test_legacy_stock_expiry_recipes.CurrentStockExpiryTests.test_month_only_expiry_is_explicit_month_end_with_current_horizon",
+        "engine.tests.test_legacy_stock_expiry_recipes.CurrentStockExpiryTests.test_pending_credit_allocation_includes_nonselected_document_lines",
+        "engine.tests.test_legacy_stock_expiry_recipes.CurrentStockExpiryTests.test_physical_pending_quantity_is_not_inferred_from_credit_money",
+        "engine.tests.test_legacy_stock_expiry_recipes.CurrentStockExpiryTests.test_actual_saved_expiry_report_keeps_known_allocation_and_unknown_quantity"
+      ],
+      "external_evidence_prerequisites": [
+        "Complete document lines and independently admitted pending balance/control evidence.",
+        "Current expiry basis, physical stock or credit-claim basis and explicit supplier/manufacturer identity."
+      ],
+      "declared_migration_choices": [
+        "A partly settled monetary claim does not invent a remaining item quantity.",
+        "No automatic legacy footer tolerance, shortage sign or claim-to-physical-stock conversion."
+      ],
+      "remaining_required_capabilities": []
+    },
+    {
+      "id": "credit_age_limits_receipts",
+      "title": "Invoice aging, dated terms, closing credit limits and receipts",
+      "status": "implemented_and_verified",
+      "original_receipts": [
+        "credit_and_payments"
+      ],
+      "shared_primitives": [
+        "positive-invoice selection",
+        "current date expressions",
+        "typed field comparisons",
+        "exact one-to-one left joins",
+        "final partial projection"
+      ],
+      "acceptance_tests": [
+        "engine.tests.test_legacy_credit_payment_recipes.CurrentCreditPaymentRecipes.test_dated_invoice_age_uses_positive_invoice_population_and_strict_boundary",
+        "engine.tests.test_legacy_credit_payment_recipes.CurrentCreditPaymentRecipes.test_missing_dated_term_preserves_invoice_amount_without_guessing_zero_days",
+        "engine.tests.test_legacy_credit_payment_recipes.CurrentCreditPaymentRecipes.test_credit_limit_uses_closing_balance_without_sales_and_current_threshold",
+        "engine.tests.test_legacy_credit_payment_recipes.CurrentCreditPaymentRecipes.test_charge_receipt_exact_identity_and_current_date_cutoff"
+      ],
+      "external_evidence_prerequisites": [
+        "Current dated credit terms, closing balances, receipt identity and reporting cutoff."
+      ],
+      "declared_migration_choices": [
+        "No current-sales prerequisite for a proved closing-limit exception.",
+        "Missing terms and zero-denominator eligibility are never zero defaults."
+      ],
+      "remaining_required_capabilities": []
+    },
+    {
+      "id": "margin_cost",
+      "title": "Weighted margin, sales below cost and multibook cost identity",
+      "status": "implemented_and_verified",
+      "original_receipts": [
+        "margin_and_cost"
+      ],
+      "shared_primitives": [
+        "hidden named control measures",
+        "numeric grouped expression operands",
+        "complete-row explicit duplicate keys",
+        "separate paid/free reconciliation",
+        "current gross denominator and signed returns",
+        "exact composite transaction joins",
+        "partitioned ownership controls",
+        "final partial publication"
+      ],
+      "acceptance_tests": [
+        "engine.tests.test_legacy_margin_cost_recipes.CurrentMarginCostRecipes.test_paid_plus_free_weighted_cost_and_signed_returns_use_gross_denominator",
+        "engine.tests.test_legacy_margin_cost_recipes.CurrentMarginCostRecipes.test_duplicates_cannot_be_restored_to_force_separate_quantity_reconciliation",
+        "engine.tests.test_legacy_margin_cost_recipes.CurrentMarginCostRecipes.test_current_margin_boundary_and_missing_returns_preserve_proved_gross_margin",
+        "engine.tests.test_legacy_margin_cost_recipes.CurrentMarginCostRecipes.test_explicit_positive_revenue_guard_does_not_invent_nonnegative_cost_policy",
+        "engine.tests.test_legacy_margin_cost_recipes.CurrentMarginCostRecipes.test_numeric_measure_expression_keeps_good_groups_but_unknown_membership_blocks",
+        "engine.tests.test_legacy_margin_cost_recipes.CurrentMarginCostRecipes.test_group_rounding_is_applied_once_unless_row_expression_explicitly_rounds",
+        "engine.tests.test_legacy_margin_cost_recipes.CurrentMarginCostRecipes.test_explicit_transaction_bridge_checks_complete_identity_controls_and_unique_ownership",
+        "engine.tests.test_legacy_margin_cost_recipes.CurrentMarginCostRecipes.test_saved_margin_report_retains_six_known_outputs_and_explicit_missing_net"
+      ],
+      "external_evidence_prerequisites": [
+        "Complete dated quantity/cost population, explicit current unit/pack identity or exact crosswalk, and current monetary tolerances.",
+        "Complete returns coverage when net sales are requested."
+      ],
+      "declared_migration_choices": [
+        "Legacy numeric-only pack and wildcard unit matching are not automatic conversion authority.",
+        "Item-summary COST or a list/base rate never substitutes for the requested transaction-weighted cost.",
+        "Aggregate rounding applies once; row rounding requires an explicit current ROUND."
+      ],
+      "remaining_required_capabilities": []
+    },
+    {
+      "id": "historical_credit_policy",
+      "title": "Historical before-bill credit-policy decisions and waivers",
+      "status": "implemented_and_verified",
+      "original_receipts": [
+        "credit_and_payments"
+      ],
+      "shared_primitives": [
+        "exact complete bill/decision identity",
+        "current aging and typed control predicates",
+        "one-to-one left joins",
+        "canonical equal-format UTC timestamp comparison"
+      ],
+      "acceptance_tests": [
+        "engine.tests.test_legacy_credit_payment_recipes.CurrentCreditPaymentRecipes.test_admitted_history_requires_exact_matching_decision_before_aging",
+        "engine.tests.test_deterministic_portable_operations.PortableOperationTests.test_canonical_utc_credit_waiver_controls_keep_before_bill_time_not_just_day"
+      ],
+      "external_evidence_prerequisites": [
+        "Authentic full-period decision coverage, policy authority, before-bill balances and authorized waiver evidence.",
+        "For typed text time comparison, the supplied timestamps must use the same canonical UTC representation."
+      ],
+      "declared_migration_choices": [
+        "The engine does not create an attestation or infer waiver authority.",
+        "This legacy family is not a generic customer-master change-history engine.",
+        "Timestamp comparisons preserve before-bill time; differing timezone representations require current normalization evidence."
+      ],
+      "remaining_required_capabilities": []
+    },
+    {
+      "id": "returned_payments_statutory",
+      "title": "Returned payments, charge collection and statutory period/payment reconciliation",
+      "status": "implemented_and_verified",
+      "original_receipts": [
+        "credit_and_payments"
+      ],
+      "shared_primitives": [
+        "branch/account grouping",
+        "current reason predicates",
+        "composite receipt joins",
+        "required-month one-to-one population",
+        "current component formulas and tolerance",
+        "explicit cutoff NA final expressions",
+        "saved partial report"
+      ],
+      "acceptance_tests": [
+        "engine.tests.test_legacy_credit_payment_recipes.CurrentCreditPaymentRecipes.test_return_groups_keep_branch_identity_and_require_current_reason",
+        "engine.tests.test_legacy_credit_payment_recipes.CurrentCreditPaymentRecipes.test_charge_receipt_exact_identity_and_current_date_cutoff",
+        "engine.tests.test_legacy_credit_payment_recipes.CurrentCreditPaymentRecipes.test_explicit_current_rates_and_cutoff_preserve_liability_but_not_future_payment",
+        "engine.tests.test_legacy_credit_payment_recipes.CurrentCreditPaymentRecipes.test_saved_payment_report_is_partial_with_known_liability_and_cleared_unknown",
+        "engine.tests.test_legacy_credit_payment_recipes.CurrentCreditPaymentRecipes.test_explicit_required_months_expose_absence_and_reject_duplicate_months",
+        "engine.tests.test_legacy_credit_payment_recipes.CurrentCreditPaymentRecipes.test_current_component_reconciliation_failure_cannot_pass_selection",
+        "engine.tests.test_legacy_credit_payment_recipes.CurrentCreditPaymentRecipes.test_pairwise_return_reconciliation_uses_current_fields"
+      ],
+      "external_evidence_prerequisites": [
+        "Current reason classifications, required full-month population, legal rates/deadlines and authentic payment records."
+      ],
+      "declared_migration_choices": [
+        "No embedded historical contribution rate, narration dictionary or jurisdictional exclusion.",
+        "Later or missing payment leaves liability known and payment-dependent cells unresolved."
+      ],
+      "remaining_required_capabilities": []
+    },
+    {
+      "id": "identity_consensus",
+      "title": "Exact scoped identity and corroborating manufacturer lookup",
+      "status": "implemented_and_verified",
+      "original_receipts": [
+        "identity_consensus"
+      ],
+      "shared_primitives": [
+        "exact composite typed identity",
+        "explicit current normalization",
+        "single-value consensus",
+        "source scope and cutoff",
+        "partial grouped measure and independently rebuilt receipts"
+      ],
+      "acceptance_tests": [
+        "engine.tests.test_identity_consensus.IdentityConsensusTests.test_exact_consensus_retains_literal_and_all_corroborating_rows",
+        "engine.tests.test_identity_consensus.IdentityConsensusTests.test_disagreement_withholds_only_disputed_manufacturer_and_keeps_good_identity",
+        "engine.tests.test_identity_consensus.IdentityConsensusTests.test_foreign_issuer_branch_and_future_rows_cannot_vote_in_consensus",
+        "engine.tests.test_identity_consensus.IdentityConsensusTests.test_leading_zero_and_pack_are_identity_not_fuzzy_hints",
+        "engine.tests.test_deterministic_portable_operations.PortableOperationTests.test_normalized_single_consensus_requires_explicit_current_authority",
+        "engine.tests.test_deterministic_portable_operations.PortableOperationTests.test_imported_normalized_consensus_cannot_reverse_a_negated_current_rule"
+      ],
+      "external_evidence_prerequisites": [
+        "Current exact reference identity, source issuer/branch and permitted temporal policy."
+      ],
+      "declared_migration_choices": [
+        "Supplier is not manufacturer.",
+        "Normalized consensus returns the first observed literal with all corroborating proofs only under positive current authority.",
+        "Disagreement is not settled by majority vote or fuzzy score."
+      ],
+      "remaining_required_capabilities": []
+    }
+  ],
+  "uncertified_legacy_equivalence": [
+    "Function-by-function and branch-by-branch equivalence for all effective, conditional, nested and alias-retained declarations.",
+    "Original standalone UI, dependency bootstrap, filesystem discovery variants and client report workflows.",
+    "Arbitrary future natural-language wording, every historical ERP header/layout, and external business authority or legal correctness."
+  ],
+  "current_language_boundaries": [
+    "Direct compound numeric comparisons, multiline all/any, explicit numeric/static cell thresholds, source date formats and numeric parsing expressions are implemented.",
+    "A compound field-to-field comparison may use separately named current Calculate definitions.",
+    "A source-bound query cannot promote an unverified output/formula cell to a fixed threshold; unsupported dependency binding remains explicit.",
+    "No implicit locale/currency/pack conversion or ambiguous date order.",
+    "Unsupported material wording is an unresolved requirement, not a permission to omit a clause."
   ]
 }

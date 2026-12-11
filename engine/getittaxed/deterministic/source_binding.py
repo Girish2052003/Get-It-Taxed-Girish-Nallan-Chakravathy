@@ -190,6 +190,12 @@ class SourceBinder:
                 continue
             try:
                 mapping = {field: self.bind_field(field, table, intent.get("aliases")) for field in fields}
+                from ..predicate_tree import filter_fields, filter_leaves
+                for population, selection in intent.get("source_selections", {}).items():
+                    if self._label(table, population):
+                        clauses = [*selection.get("filters", []), *(filter_leaves(selection["where"]) if "where" in selection else [])]
+                        for field in {field for clause in clauses for field in filter_fields(clause)} | set(selection.get("deduplicate_by", [])):
+                            mapping.setdefault(field, self.bind_field(field, table, intent.get("aliases")))
                 date_basis = intent.get("date_basis", "transaction")
                 date_population = None
                 for population, mode in intent.get("date_basis_by_source", {}).items():
@@ -210,6 +216,14 @@ class SourceBinder:
                 if not mapping:
                     mapping.update({field: field for field in table["columns"]})
                 node = {"type": "source", "table_id": table["id"], "fields": mapping, "scope_fields": scope_fields}
+                date_format = intent.get("date_format")
+                for population, declared_format in intent.get("date_format_by_source", {}).items():
+                    if self._label(table, population):
+                        if date_format and date_format != declared_format:
+                            raise RuleError("contradictory", "The source has conflicting current date formats.")
+                        date_format = declared_format
+                if date_format:
+                    node["date_format"] = date_format
                 if scope_evidence:
                     node["scope_evidence"] = scope_evidence
                 if date_basis in {"snapshot_start", "snapshot_end"}:
@@ -256,7 +270,7 @@ class SourceBinder:
                 priority = {"processing_failure": 0, "unsupported": 1, "contradictory": 2, "ambiguous": 3, "missing": 4}
                 table_id, error = min(failures, key=lambda value: priority.get(value[1].category, 5))
                 raise RuleError(error.category, str(error), candidates=[{"table_id": table_id, "reason": str(error)}])
-            if self.inventory.get("errors") or any(item.get("status") not in {None, "indexed", "ok", "supported"} for item in self.inventory.get("files", [])):
+            if self.inventory.get("errors") or any(item.get("status") not in {"indexed", "text_only", "archive", "ok", "cached", "non_source"} for item in self.inventory.get("files", [])):
                 raise RuleError("processing_failure", "Source retrieval contains unreadable or unsupported files; absence of the requested evidence is not established.")
             raise RuleError("missing", "No current source population contains the complete named fields and required scope.")
         # Do not silently drop a compatible population whose scope or structure
@@ -300,4 +314,16 @@ class SourceBinder:
                             exclusions.append({"table_id": table["id"], "reason": "different_dataset", "requirement": ref,
                                                "selected": selected, "candidate": {"kind": kind, "value": alternatives[0]}})
                             break
+        for population, selection in intent.get("source_selections", {}).items():
+            matches = [bool(self._label(table, population)) for table, _ in candidates]
+            if any(matches):
+                if not all(matches):
+                    raise RuleError("ambiguous", "A source-specific filter addresses only part of a union; name that complete input explicitly.")
+                stage = {"type": "project", "input": relation,
+                         "columns": [{"heading": field, "field": field} for field in candidates[0][1]["fields"]],
+                         **{key: copy.deepcopy(selection[key]) for key in ("filters", "where", "deduplicate_by") if key in selection}}
+                formats = {node.get("date_format") for _, node in candidates}
+                if len(formats) == 1 and next(iter(formats)):
+                    stage["date_format"] = next(iter(formats))
+                relation = stage
         return relation, exclusions

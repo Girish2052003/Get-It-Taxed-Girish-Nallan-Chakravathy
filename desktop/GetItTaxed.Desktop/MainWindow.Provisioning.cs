@@ -11,6 +11,7 @@ public partial class MainWindow
     private readonly TextBox mlProvisioningDetails = LearningTextBox(150, true);
     private readonly TextBlock mlProvisioningSummary = new() { Text = "Check optional ML packs to see available choices for this computer.", TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock mlProvisioningProgress = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock mlPackSourceDetails = new() { TextWrapping = TextWrapping.Wrap };
     private readonly CheckBox mlPackConsent = new() { Content = "I trust this source and authorize the selected catalogue lookup, library or model change." };
     private readonly List<(Button Button, Func<bool> Enabled)> mlProvisioningButtons = [];
     private bool MlProvisioningIdle => CanRunIdleOperation && !memoryBusy && !intelligenceBusy;
@@ -24,14 +25,16 @@ public partial class MainWindow
         panel.Children.Add(mlProvisioningSummary); LearningField(panel, "Optional library group", mlPackGroups);
         mlPackGroups.SelectionChanged += (_, _) => ShowMlPackGroup();
         panel.Children.Add(new Expander { Header = "Benefits, availability and resource guidance", Content = mlProvisioningDetails });
-        LearningField(panel, "Trusted pack download offered for this group", mlPackSources);
+        LearningField(panel, "Reviewed library or model download offered for this group", mlPackSources);
+        mlPackSources.SelectionChanged += (_, _) => ShowMlPackSource();
+        panel.Children.Add(mlPackSourceDetails);
         panel.Children.Add(mlPackConsent);
         panel.Children.Add(new TextBlock { Text = "Libraries run with your account's permissions. No library, model or cloud service is installed or selected silently.", Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap });
         var primary = new WrapPanel(); panel.Children.Add(primary);
         MlProvisioningButton(primary, "Find published ML packs", FindPublishedMlPacksAsync, () => MlProvisioningReady);
-        MlProvisioningButton(primary, "Install selected suggested pack", InstallSuggestedMlPackAsync, () => MlProvisioningReady && mlPackSources.SelectedItem is MlPackSource);
+        MlProvisioningButton(primary, "Install selected library or model", InstallSuggestedMlPackAsync, () => MlProvisioningReady && mlPackSources.SelectedItem is MlPackSource);
         MlProvisioningButton(primary, "Import local ML pack…", ImportGuidedMlPackAsync, () => MlProvisioningReady);
-        MlProvisioningButton(primary, "Import trusted pack catalogue…", ImportMlCatalogueAsync, () => MlProvisioningReady);
+        MlProvisioningButton(primary, "Import trusted library and model catalogue…", ImportMlCatalogueAsync, () => MlProvisioningReady);
         var custom = new StackPanel();
         LearningField(custom, "Pack download URL", mlPackUrl); LearningField(custom, "Trusted SHA-256 (required for downloads, optional for local imports)", mlPackHash);
         MlProvisioningButton(custom, "Download this ML pack", DownloadMlPackAsync, () => MlProvisioningReady);
@@ -63,7 +66,7 @@ public partial class MainWindow
     private void MlProvisioningButton(Panel panel, string label, Func<Task> action, Func<bool> enabled)
     {
         var button = new Button { Content = label, Margin = new Thickness(0, 5, 8, 5) };
-        button.Click += async (_, _) => await ExecuteUiAsync(action, button);
+        button.Click += async (_, _) => { Task operation = ExecuteUiAsync(action, button); if (installationProbe) aliaProbeAction = operation; await operation; };
         mlProvisioningButtons.Add((button, enabled)); panel.Children.Add(button);
     }
     private void RefreshMlProvisioningAvailability()

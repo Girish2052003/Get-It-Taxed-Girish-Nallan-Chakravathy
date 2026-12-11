@@ -73,11 +73,47 @@ class LibraryPackTests(unittest.TestCase):
         path = self.root / "test.gitml"
         archive(path, {"probe.py": b"VALUE=1\n"})
         receipt = self.packs.import_pack(path)
-        with patch("getittaxed.intelligence.library_packs.file_digest", side_effect=AssertionError("unchanged bytes rehashed")):
+        with patch("getittaxed.intelligence.library_packs.file_digest", side_effect=AssertionError("unchanged bytes rehashed")), \
+                patch("getittaxed.intelligence.library_packs.validate_manifest", side_effect=AssertionError("unchanged manifest revalidated")):
             self.assertEqual(len(self.packs.paths()), 1)
+            returned = self.packs.status()["packs"][0]
+            returned["distributions"].append({"name": "untrusted caller mutation", "version": "0"})
+            returned["python"]["minor"] = 0
+            subsequent = self.packs.status()["packs"][0]
+            self.assertEqual(subsequent["distributions"], [])
+            self.assertEqual(subsequent["python"], runtime_identity()["python"])
         (Path(receipt["site_packages"]) / "probe.py").write_text("VALUE=2\n")
         self.assertEqual(self.packs.paths(), [])
         self.assertEqual(self.packs.status()["packs"][0]["state"], "invalid")
+
+    def test_metadata_replacement_cannot_reuse_cache_by_restoring_mtime(self):
+        for filename in ("manifest.json", "receipt.json"):
+            with self.subTest(filename=filename), tempfile.TemporaryDirectory(dir=self.root) as isolated:
+                packs = LibraryPacks(Path(isolated) / "data")
+                archive_path = Path(isolated) / "test.gitml"
+                archive(archive_path, {"probe.py": b"VALUE=1\n"})
+                receipt = packs.import_pack(archive_path)
+                path = Path(receipt["site_packages"]).parent / filename
+                observed = path.stat()
+                text = path.read_text()
+                old_hash = hashlib.sha256(b"VALUE=1\n").hexdigest() if filename == "manifest.json" else receipt["archive_sha256"]
+                replacement = path.with_suffix(".replacement")
+                replacement.write_text(text.replace(old_hash, "0" * 64))
+                os.utime(replacement, ns=(observed.st_atime_ns, observed.st_mtime_ns))
+                replacement.replace(path)
+                self.assertEqual(packs.paths(), [])
+
+    def test_late_directory_link_invalidates_complete_population(self):
+        archive_path = self.root / "test.gitml"
+        archive(archive_path, {"package/probe.py": b"VALUE=1\n"})
+        receipt = self.packs.import_pack(archive_path)
+        payload = Path(receipt["site_packages"])
+        (payload / "package").rename(payload / "moved-package")
+        try:
+            (payload / "package").symlink_to(payload / "moved-package", target_is_directory=True)
+        except OSError:
+            self.skipTest("This OS user cannot create directory links")
+        self.assertEqual(self.packs.paths(), [])
 
     def test_extra_files_and_changed_manifest_are_rejected(self):
         path = self.root / "test.gitml"

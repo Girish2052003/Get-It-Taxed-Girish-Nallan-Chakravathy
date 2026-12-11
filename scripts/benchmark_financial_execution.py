@@ -59,15 +59,16 @@ def _hash(path):
 
 
 def engine_identity():
+    from source_identity import capture
     digest = hashlib.sha256()
-    for path in sorted((ROOT / "engine" / "getittaxed").glob("*.py")):
-        digest.update(path.name.encode() + b"\0" + path.read_bytes() + b"\0")
+    for path in sorted((ROOT / "engine" / "getittaxed").rglob("*.py")):
+        digest.update(str(path.relative_to(ROOT)).encode() + b"\0" + path.read_bytes() + b"\0")
     try:
         head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True,
                               text=True, timeout=5, check=True).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         head = None
-    return {"engine_version": __version__, "git_head": head,
+    return {**capture(), "engine_version": __version__, "git_head": head,
             "engine_python_sources_sha256": digest.hexdigest(), "benchmark_sha256": _hash(__file__)}
 
 

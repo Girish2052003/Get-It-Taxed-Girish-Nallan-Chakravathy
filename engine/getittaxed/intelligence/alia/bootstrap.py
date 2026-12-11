@@ -9,6 +9,7 @@ from __future__ import annotations
 import copy
 import math
 import random
+import time
 from functools import lru_cache
 
 from ..algorithms.advanced import FewShotPrototype
@@ -106,6 +107,11 @@ class BootstrapManager:
     def __init__(self, service):
         self.service = service
 
+    def _readiness(self, adapter, parameters):
+        inspect = getattr(self.service.executor, "asset_readiness", None)
+        return inspect(adapter, parameters) if callable(inspect) else {
+            "state": "not_established", "warm": False, "observed_cold_ms": None}
+
     def status(self, *, config=None):
         config = config or self.service.config()
         _, receipt = _bundled_prior()
@@ -121,7 +127,11 @@ class BootstrapManager:
                            "declared_source": str(source.get("source", ""))[:1024],
                            "declared_licence": str(source.get("licence", ""))[:256],
                            "provenance_complete": bool(source.get("source") and source.get("licence") and asset.get("sha256")),
-                           "evaluation_status": "not_established_for_current_task", "automatically_downloaded": False})
+                           "functional_evaluation": copy.deepcopy(asset.get("functional_evaluation", {"status": "not_established"})),
+                           "runtime_readiness": self._readiness(self.service.registry.get(descriptor["id"]),
+                               self.service.registry.parameters(descriptor["id"], config)),
+                           "evaluation_status": "not_established_for_current_task",
+                           "automatically_downloaded": asset.get("provisioned_by") == "authorized_background"})
         return {"status": "ready" if receipt["accepted"] else "unavailable", "version": BOOTSTRAP_VERSION,
                 "general_priors": [copy.deepcopy(receipt)], "optional_semantic_assets": assets,
                 "personalization": "requires_authorized_user_observations", "provider_calls": 0,
@@ -167,9 +177,12 @@ class BootstrapManager:
                 "population_complete": False, "financial_authority": False,
                 "summary": "Current structure supplies discovery candidates; financial execution still requires the complete inventory and checked bindings."}
 
-    def evaluate_local_asset(self, scope, algorithm_id, *, cancelled=None):
+    def evaluate_local_asset(self, scope, algorithm_id, *, cancelled=None, qualification_budget_ms=None):
         if algorithm_id not in {"sentence_transformer", "cross_encoder"}:
             raise ValueError("The bundled semantic smoke benchmark supports admitted retrieval encoders only.")
+        if qualification_budget_ms is not None and (type(qualification_budget_ms) is not int or not 100 <= qualification_budget_ms <= 30000):
+            raise ValueError("The trusted provisioning qualification budget must be bounded to thirty seconds.")
+        started = time.monotonic()
         config = self.service.config()
         if not config["enabled"]:
             return {"status": "disabled"}
@@ -180,6 +193,8 @@ class BootstrapManager:
                     "summary": "Record the local asset's source, licence and fingerprint before calling it a bootstrap asset."}
         adapter = self.service.registry.get(algorithm_id)
         parameters = self.service.registry.parameters(algorithm_id, config)
+        readiness_before = self._readiness(adapter, parameters)
+        parameters["_asset_qualification"] = asset["sha256"]
         available = adapter.availability(parameters)
         if not available["available"]:
             return {"status": "unavailable", **available}
@@ -188,17 +203,35 @@ class BootstrapManager:
         probes = [("a summary covering fourteen days", "a fortnightly summary", "a computer graphics driver"),
                   ("the structure of a spreadsheet", "a table with named columns", "a recipe for baking bread"),
                   ("recover after an interrupted process", "resume saved work from a checkpoint", "choose a holiday destination")]
-        outcomes = []
+        outcomes, request_budgets, request_elapsed = [], [], []
+        def interrupted():
+            return bool(cancelled is not None and cancelled() or qualification_budget_ms is not None
+                        and (time.monotonic() - started) * 1000 >= qualification_budget_ms)
         for query, matching, unrelated in probes:
+            if qualification_budget_ms is None:
+                budget = config["training_timeout_ms"]
+            else:
+                budget = qualification_budget_ms - int((time.monotonic() - started) * 1000)
+                if budget <= 0:
+                    raise TimeoutError("The model qualification reached its total thirty-second budget.")
+            request_budgets.append(budget)
+            request_started = time.monotonic()
             output = self.service.executor.execute(adapter, "run", {"query": query, "items": [
                 {"id": "matching", "text": matching}, {"id": "unrelated", "text": unrelated}]},
-                config=parameters, timeout_ms=config["training_timeout_ms"], cancelled=cancelled)
+                config=parameters, timeout_ms=budget, cancelled=interrupted)
+            request_elapsed.append(round((time.monotonic() - request_started) * 1000, 3))
             scores = output.get("scores", [])
             outcomes.append(output.get("status") == "ok" and len(scores) == 2 and scores[0] > scores[1])
         receipt = {"algorithm_id": algorithm_id, "asset_sha256": asset["sha256"], "probe_sha256": digest(probes),
                    "correct": sum(outcomes), "probes": len(probes), "passed": all(outcomes),
                    "declared_provenance": provenance, "semantic_quality_established": False,
-                   "benchmark_kind": "authored_local_retrieval_smoke_check", "financial_authority": False}
+                   "benchmark_kind": "authored_local_retrieval_smoke_check", "financial_authority": False,
+                   "qualification_budget_ms": qualification_budget_ms,
+                   "request_budgets_ms": request_budgets, "request_elapsed_ms": request_elapsed,
+                   "started_warm": readiness_before.get("warm", False),
+                   "cold_start_ms": (readiness_before.get("observed_cold_ms") if readiness_before.get("warm")
+                                     else request_elapsed[0]),
+                   "elapsed_ms": round((time.monotonic() - started) * 1000, 3)}
         with self.service.lock:
             present = self.service.config()
             if (cancelled is not None and cancelled() or not present["enabled"]
