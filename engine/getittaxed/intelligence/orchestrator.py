@@ -81,7 +81,9 @@ class Orchestrator:
             raise ValueError("Unknown intelligence capability: " + str(capability))
         if not isinstance(payload, dict):
             raise ValueError("A capability request must be a JSON object.")
+        started = time.monotonic()
         config = copy.deepcopy(snapshot["config"] if snapshot else self.store.config())
+        deadline = started + config["max_runtime_ms"] / 1000
         scope = self.store.scope(company, config)
         if snapshot and snapshot.get("scope", {}).get("key") != scope["key"]:
             raise ValueError("The retained learning snapshot belongs to another scope.")
@@ -201,29 +203,36 @@ class Orchestrator:
             count = min(count, 2 if len(candidates) > 1 else 1)
         # Try another eligible candidate if an adapter abstains. Failed adapters
         # are measured, and cannot cause an otherwise valid audit to fail.
-        started = time.monotonic()
         results, errors, versions = [], [], {}
         sequence_payload = copy.deepcopy(payload)
         for utility, algorithm_id, descriptor in candidates:
             if len(results) >= count:
                 break
-            remaining_ms = config["max_runtime_ms"] - (time.monotonic() - started) * 1000
+            remaining_ms = (deadline - time.monotonic()) * 1000
             if remaining_ms <= 0:
                 break
             current = sequence_payload if mode == "sequence" else payload
             adapter = self.registry.get(algorithm_id)
             model = models.get(algorithm_id)
             before = time.monotonic()
+            performance_recorded = False
             try:
                 runtime_config = copy.deepcopy(config)
                 if algorithm_id in overrides and model is None:
                     runtime_config.setdefault("algorithm_parameters", {})[algorithm_id] = overrides[algorithm_id]
                 parameters = self.registry.execution_parameters(algorithm_id, runtime_config,
                     model.get("parameters") if model else None, dependency_paths=[])
+                # Selection and parameter preparation spend the same request
+                # budget as admission and execution. This absolute deadline is
+                # trusted call-site state, never an adapter/model JSON option.
+                remaining_ms = (deadline - time.monotonic()) * 1000
+                if remaining_ms <= 0:
+                    raise TimeoutError("The intelligence request reached its configured local time budget.")
                 execute = (getattr(self.executor, "execute_current", self.executor.execute)
                            if model is None else self.executor.execute)
                 output = execute(adapter, "run", current,
-                    state=model["state"] if model else None, config=parameters, timeout_ms=remaining_ms)
+                    state=model["state"] if model else None, config=parameters,
+                    timeout_ms=remaining_ms, deadline=deadline)
                 output = clean(output, limit=512 * 1024)
                 if not isinstance(output, dict):
                     raise ValueError("An algorithm returned a non-object result.")
@@ -236,8 +245,13 @@ class Orchestrator:
                         raise ValueError("Algorithm scores must be finite numeric values.")
                     if current_ids and len(scores) != len(current_ids):
                         raise ValueError("Algorithm scores do not match the evidence items.")
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("The intelligence request reached its configured local time budget before output acceptance.")
                 elapsed = (time.monotonic() - before) * 1000
                 self.store.observe_performance(scope["key"], capability, algorithm_id, duration_ms=max(.001, elapsed))
+                performance_recorded = True
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("The intelligence request reached its configured local time budget before output acceptance.")
                 results.append({"algorithm_id": algorithm_id, "model_id": model["id"] if model else None,
                                 "output": output, "item_ids": current_ids, "duration_ms": elapsed,
                                 "selection_utility": utility, "backend": descriptor["backend"],
@@ -254,8 +268,13 @@ class Orchestrator:
                 errors.append({"algorithm_id": algorithm_id, "reason": str(exc)[:500], "state": "cold_budget_unavailable"})
             except Exception as exc:
                 elapsed = (time.monotonic() - before) * 1000
-                self.store.observe_performance(scope["key"], capability, algorithm_id, duration_ms=max(.001, elapsed), failed=True)
+                if not performance_recorded:
+                    self.store.observe_performance(scope["key"], capability, algorithm_id, duration_ms=max(.001, elapsed), failed=True)
                 errors.append({"algorithm_id": algorithm_id, "reason": str(exc)[:500]})
+        if time.monotonic() >= deadline:
+            # Earlier ensemble/sequence outputs cannot outlive this request's
+            # shared deadline when a later candidate exhausts the remainder.
+            results, versions = [], {}
         combined = {identity: 0. for identity in ids}
         rank_results = results[-1:] if mode == "sequence" else results
         for result in rank_results:
@@ -310,11 +329,33 @@ class Orchestrator:
              "candidate_features": {item["id"]: item.get("features", {}) for item in items},
              "algorithm_rankings": {row["algorithm_id"]: self._ranking_receipt(row) for row in results},
              "errors": errors, "excluded": excluded}
+
+        def withdraw_prediction():
+            empty_strategy = {"version": 1, "mode": mode, "steps": []}
+            empty_strategy["id"] = digest(empty_strategy)
+            result.update(status="fallback", decision_id=None, algorithms=[], results=[], scores=[], ranking=[],
+                          model_versions={}, score_kind="unavailable",
+                          strategy={**result["strategy"], **empty_strategy},
+                          duration_ms=(time.monotonic() - started) * 1000,
+                          reason="The intelligence request reached its configured local time budget.",
+                          summary="The intelligence request exceeded its time budget; existing audit checks remain in force.")
+
+        if time.monotonic() >= deadline:
+            withdraw_prediction()
+            receipt.update(summary=result["summary"], algorithm_ids=[], model_versions={}, status="fallback",
+                           duration_ms=result["duration_ms"], output_sha256=digest([]),
+                           strategy=result["strategy"], ranking=[], algorithm_rankings={})
         # A logical request can be retried after a crash. Its actual execution
         # receipt binds all outputs (including stochastic labels/order), so no
         # returned prediction can inherit a prior execution's provenance.
         identity = digest([scope["key"], capability, receipt])
         result["decision_id"] = self.store.add_event(scope["key"], "decision", capability, receipt, identity=identity)
+        if time.monotonic() >= deadline:
+            # Persistence can finish after timely computation. Keep that actual
+            # content-addressed execution history, but expose no prediction or
+            # decision ID for delivery/attribution. An execution receipt alone
+            # does not establish that its prediction was delivered or used.
+            withdraw_prediction()
         return result
 
 

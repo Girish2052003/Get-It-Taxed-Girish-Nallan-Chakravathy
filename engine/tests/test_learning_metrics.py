@@ -91,7 +91,7 @@ class InlineExecutor:
     def __init__(self):
         self.calls = []
 
-    def execute(self, adapter, action, payload, *, state=None, config=None, timeout_ms=None):
+    def execute(self, adapter, action, payload, *, state=None, config=None, timeout_ms=None, deadline=None):
         self.calls.append((adapter.spec.id, action, copy.deepcopy(payload), copy.deepcopy(config)))
         return adapter.fit(payload, config=config, previous=state) if action == "fit" else adapter.run(payload, state=state, config=config)
 

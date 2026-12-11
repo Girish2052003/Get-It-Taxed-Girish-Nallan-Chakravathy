@@ -20,7 +20,7 @@ class InlineExecutor:
     def __init__(self):
         self.hook = None
 
-    def execute(self, adapter, action, payload, *, state=None, config=None, timeout_ms=1000, cancelled=None):
+    def execute(self, adapter, action, payload, *, state=None, config=None, timeout_ms=1000, cancelled=None, deadline=None):
         if cancelled is not None and cancelled():
             raise LearningInterrupted("Cancelled synthetic branch probe.")
         if self.hook is not None:

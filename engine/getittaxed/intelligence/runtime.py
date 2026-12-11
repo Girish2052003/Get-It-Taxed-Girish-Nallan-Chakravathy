@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import atexit
 import copy
+from contextlib import contextmanager
 import math
 import multiprocessing as mp
 import os
@@ -100,63 +101,112 @@ class LocalExecutor:
                 "ordinary_request_eligible": warm or not unavailable,
                 "preparation": "authorized_idle_qualification" if unavailable else None}
 
-    def _start(self, dependency_paths=(), cancelled=None, timeout_ms=15000):
+    def _start(self, dependency_paths=(), cancelled=None, timeout_ms=15000, *, deadline=None):
         if self.process is not None and self.process.is_alive() and self.runtime_roots == tuple(dependency_paths):
             return
         self.close()
         started = time.monotonic()
+        effective_deadline = started + max(.1, timeout_ms / 1000)
+        if deadline is not None:
+            effective_deadline = min(effective_deadline, deadline)
+        effective_budget_ms = max(0., (effective_deadline - started) * 1000)
         context = mp.get_context("spawn")
         received, sent = context.Pipe()
         process = context.Process(target=_worker, args=(sent, dependency_paths), name="GetItTaxed-local-learning", daemon=True)
+        if time.monotonic() >= effective_deadline:
+            received.close()
+            sent.close()
+            process.close()
+            self.last_startup = {"status": "readiness_timeout", "elapsed_ms": (time.monotonic() - started) * 1000,
+                                 "budget_ms": timeout_ms, "effective_budget_ms": effective_budget_ms,
+                                 "alive": False, "exit_code": None}
+            raise TimeoutError("The local learning worker could not start within the caller's time budget.")
         try:
             process.start()
         except Exception as exc:
             received.close()
             sent.close()
             self.last_startup = {"status": "launch_failed", "error_type": type(exc).__name__,
-                                 "elapsed_ms": (time.monotonic() - started) * 1000, "budget_ms": timeout_ms}
+                                 "elapsed_ms": (time.monotonic() - started) * 1000, "budget_ms": timeout_ms,
+                                 "effective_budget_ms": effective_budget_ms}
             raise RuntimeError("The local learning process could not start: " + type(exc).__name__) from exc
         sent.close()
         self.process, self.connection = process, received
         self.runtime_roots = tuple(dependency_paths)
-        deadline = started + max(.1, timeout_ms / 1000)
         def finish(status):
             self.last_startup = {"status": status, "elapsed_ms": round((time.monotonic() - started) * 1000, 3),
-                                 "budget_ms": timeout_ms, "alive": process.is_alive(), "exit_code": process.exitcode}
+                                 "budget_ms": timeout_ms, "effective_budget_ms": effective_budget_ms,
+                                 "alive": process.is_alive(), "exit_code": process.exitcode}
             return self.last_startup
-        while not received.poll(.05):
+
+        def eligible():
             if cancelled is not None and cancelled():
                 finish("cancelled")
                 self.close()
                 raise LearningInterrupted("Optional learning was paused before the worker became ready.")
+            remaining = effective_deadline - time.monotonic()
+            if remaining <= 0:
+                observation = finish("readiness_timeout")
+                self.close()
+                raise TimeoutError(f"The local learning worker exhausted its time budget before readiness within {effective_budget_ms:.3f} ms "
+                                   f"(configured startup cap {timeout_ms} ms; observed {observation['elapsed_ms']} ms; "
+                                   f"alive={observation['alive']}; exit code {observation['exit_code']}).")
+            return remaining
+
+        while True:
+            ready = received.poll(min(.05, eligible()))
+            eligible()
+            if ready:
+                break
             if not process.is_alive():
                 observation = finish("exited_before_ready")
                 self.close()
                 raise RuntimeError(f"The local learning worker exited before readiness (exit code {observation['exit_code']}; {observation['elapsed_ms']} ms).")
-            if time.monotonic() >= deadline:
-                observation = finish("readiness_timeout")
-                self.close()
-                raise TimeoutError(f"The local learning worker did not become ready within {timeout_ms} ms "
-                                   f"(observed {observation['elapsed_ms']} ms; alive={observation['alive']}; exit code {observation['exit_code']}).")
         try:
             receipt = received.recv()
         except (EOFError, BrokenPipeError, OSError):
             observation = finish("readiness_channel_closed")
             self.close()
             raise RuntimeError(f"The local learning worker closed its readiness channel (exit code {observation['exit_code']}; {observation['elapsed_ms']} ms).") from None
+        eligible()
         if receipt != {"ready": True}:
             finish("invalid_readiness_receipt")
             self.close()
             raise RuntimeError("The local learning worker sent an invalid startup receipt.")
         finish("ready")
 
+    @contextmanager
+    def _execution_lock(self, deadline):
+        # An ordinary request cannot wait behind another operation and then
+        # acquire a fresh budget. Direct training retains its existing lock and
+        # separately bounded startup policy when no caller deadline is supplied.
+        if deadline is None:
+            with self.lock:
+                yield
+            return
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or not self.lock.acquire(timeout=remaining):
+            raise TimeoutError("This algorithm reached the configured local time budget before execution.")
+        try:
+            yield
+        finally:
+            self.lock.release()
+
     def execute_current(self, adapter, action, payload, **kwargs):
         """Resolve current libraries for an untrained request, never model pins."""
         return self.execute(adapter, action, payload, resolve_current_dependencies=True, **kwargs)
 
     def execute(self, adapter, action, payload, *, state=None, config=None, timeout_ms=1200, cancelled=None,
-                resolve_current_dependencies=False):
-        with self.lock:
+                resolve_current_dependencies=False, deadline=None):
+        if deadline is not None and (type(deadline) not in (int, float) or not math.isfinite(deadline)):
+            raise ValueError("An execution deadline must be a finite monotonic time.")
+
+        def caller_eligible():
+            if deadline is not None and time.monotonic() >= deadline:
+                raise TimeoutError("This algorithm reached the configured local time budget before execution.")
+
+        with self._execution_lock(deadline):
+            caller_eligible()
             if cancelled is not None and cancelled():
                 raise LearningInterrupted("Optional learning was paused before execution.")
             admitted = list(self.dependency_paths())
@@ -176,6 +226,7 @@ class LocalExecutor:
                 # its old process even if the new request then defers a cold
                 # encoder before worker startup.
                 self.close()
+            caller_eligible()
             asset_key = self._asset_key(adapter, config)
             readiness = self.asset_readiness(adapter, config or {}, timeout_ms=timeout_ms) if asset_key else None
             if (readiness and readiness["state"] == "cold_budget_unavailable"
@@ -185,28 +236,40 @@ class LocalExecutor:
             budget = resources(config or {})["worker_memory_budget_bytes"]
             if budget <= 0:
                 raise MemoryError("The measured free memory is below the configured reserve.")
-            self._start(roots, cancelled, (config or {}).get("worker_startup_timeout_ms", 15000))
+            caller_eligible()
+            startup_options = {"deadline": deadline} if deadline is not None else {}
+            self._start(roots, cancelled, (config or {}).get("worker_startup_timeout_ms", 15000), **startup_options)
+            execution_deadline = time.monotonic() + max(.001, timeout_ms / 1000)
+            if deadline is not None:
+                execution_deadline = min(execution_deadline, deadline)
+
+            def eligible():
+                if cancelled is not None and cancelled():
+                    self.close()
+                    raise LearningInterrupted("Optional learning yielded to the user's work.")
+                remaining = execution_deadline - time.monotonic()
+                if remaining <= 0:
+                    self.close()
+                    raise TimeoutError("This algorithm reached the configured local time budget.")
+                return remaining
+
             try:
                 if asset_key and asset_key != self.resident_asset:
                     self.resident_asset = None
+                eligible()
                 self.connection.send((adapter, action, payload, state, config or {}))
-                deadline = time.monotonic() + max(.001, timeout_ms / 1000)
                 while True:
-                    if cancelled is not None and cancelled():
-                        self.close()
-                        raise LearningInterrupted("Optional learning yielded to the user's work.")
-                    remaining = deadline - time.monotonic()
-                    if remaining <= 0:
-                        self.close()
-                        raise TimeoutError("This algorithm reached the configured local time budget.")
-                    ready = self.connection.poll(min(.05, remaining))
+                    ready = self.connection.poll(min(.05, eligible()))
+                    eligible()
                     rss = process_rss(self.process.pid)
                     if rss is not None and rss > budget:
                         self.close()
                         raise MemoryError("The local learning worker exceeded its configured memory budget.")
+                    eligible()
                     if ready:
                         break
                 reply = self.connection.recv()
+                eligible()
             except TimeoutError:
                 raise
             except (EOFError, BrokenPipeError, OSError):

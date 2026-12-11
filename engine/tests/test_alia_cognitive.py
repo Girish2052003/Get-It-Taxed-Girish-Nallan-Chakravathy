@@ -27,7 +27,7 @@ class InlineExecutor:
         self.calls = []
         self.hook = None
 
-    def execute(self, adapter, action, payload, *, state=None, config=None, timeout_ms=1000, cancelled=None):
+    def execute(self, adapter, action, payload, *, state=None, config=None, timeout_ms=1000, cancelled=None, deadline=None):
         if cancelled is not None and cancelled():
             raise LearningInterrupted("Preempted synthetic experiment.")
         self.calls.append((adapter.spec.id, action, copy.deepcopy(payload)))
