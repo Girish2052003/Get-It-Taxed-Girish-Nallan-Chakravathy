@@ -148,16 +148,35 @@ class LearningContextTests(unittest.TestCase):
         self.assertNotIn(entered["worker_pid"], {child.pid for child in multiprocessing.active_children()})
 
     def test_cancel_during_optional_learning_keeps_completed_financial_receipts(self):
-        run = self.begin("learning-cancel", 15, _slow_optional_learning_worker)
+        # Allow the adjacent deadline test's bounded real financial setup;
+        # cancellation must still stop unfinished optional work within 5s.
+        budget = 60
+        run = self.begin("learning-cancel", budget, _slow_optional_learning_worker)
         marker = self.app._run_path(run) / "learning-entered.json"
-        until = time.monotonic() + 10
-        while not marker.exists() and time.monotonic() < until:
+        until = time.monotonic() + 45
+        while not marker.exists() and run in self.app.active and time.monotonic() < until:
             time.sleep(.025)
-        self.assertTrue(marker.exists())
+        before = self.app.record(run)
+        diagnostic = json.dumps({"run_id": run, "active": run in self.app.active,
+                                 **{key: before.get(key) for key in ("status", "issues", "progress", "reports", "learning")}})
+        self.assertTrue(marker.exists(), "Real financial publication did not reach optional learning: " + diagnostic)
+        entered = json.loads(marker.read_text(encoding="utf-8"))
+        self.assertEqual("verified", entered["status"])
+        self.assert_actual_reports(before)
+        self.assertEqual(before["reports"], entered["reports"])
+        self.assertIn(run, self.app.active, diagnostic)
+        self.assertFalse(before.get("learning"), "Optional learning must remain unfinished before cancellation: " + diagnostic)
+        self.assertIn(entered["worker_pid"], {child.pid for child in multiprocessing.active_children()})
         self.app.cancel(run)
         record = fixtures.wait_for(self.app, run, 5)
         self.assert_actual_reports(record)
+        self.assertEqual(before["reports"], record["reports"])
+        self.assertFalse(record.get("learning"), "Cancellation must stop optional learning before its delayed result is published.")
+        self.assertLess(record["elapsed_seconds"], budget)
+        self.assertNotIn("timeout", {issue.get("category") for issue in record["issues"]})
         self.assertEqual("verified", self.completion(run)["data"]["status"])
+        self.assertNotIn(run, self.app.active)
+        self.assertNotIn(entered["worker_pid"], {child.pid for child in multiprocessing.active_children()})
 
     def test_original_financial_deadline_still_fails_uncompleted_work(self):
         run = self.begin("financial-deadline", 1.5, fixtures.slow_copy_worker)
