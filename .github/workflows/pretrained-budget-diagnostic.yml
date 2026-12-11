@@ -1,0 +1,100 @@
+name: Diagnose unchanged pretrained request budget
+on:
+  push:
+    branches: ['diagnostics/pretrained-budget']
+    paths:
+      - '.github/workflows/pretrained-budget-diagnostic.yml'
+      - 'scripts/diagnose_pretrained_budget.py'
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: pretrained-budget-diagnostic-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  windows-x64:
+    name: One unchanged provisioning probe (native Windows x64)
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.10'
+          architecture: x64
+      - name: Authenticate the existing source artifacts
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const sourceRun = 48824056440;
+            const sourceCommit = '36e1b8e2f9175c13fbadf29d42d54ccf6c65fdb4';
+            const commitments = [
+              {id: 16546007631, name: 'Optional-ML-win-x64', size_in_bytes: 506795246,
+               digest: 'sha256:0920d502afc0786d02157f1a73f4b0cbbb910f9983aa63825178260acaf3b91b'},
+              {id: 16544585190, name: 'Optional-ML-model-assets', size_in_bytes: 63907196,
+               digest: 'sha256:ef70d44d5f88445ad661c5752f8e59337fddf726efe405b5769451a8deead02c'},
+            ];
+            const {data: run} = await github.rest.actions.getWorkflowRun({...context.repo, run_id: sourceRun});
+            if (run.id !== sourceRun || run.head_sha !== sourceCommit || run.head_branch !== 'main' ||
+                run.path !== '.github/workflows/build.yml' || run.event !== 'push') {
+              throw new Error('The original artifact run/source differs.');
+            }
+            const artifacts = [];
+            for (const expected of commitments) {
+              const {data: item} = await github.rest.actions.getArtifact({...context.repo, artifact_id: expected.id});
+              if (item.expired || item.workflow_run.id !== sourceRun || item.workflow_run.head_sha !== sourceCommit ||
+                  Object.keys(expected).some(key => item[key] !== expected[key])) {
+                throw new Error('An existing artifact differs from its authenticated exact commitment.');
+              }
+              artifacts.push({...expected, expired: item.expired, source_run_id: item.workflow_run.id,
+                              source_commit: item.workflow_run.head_sha});
+            }
+            fs.mkdirSync('artifacts/pretrained-budget', {recursive: true});
+            fs.writeFileSync('artifacts/pretrained-budget/source-artifacts.json', JSON.stringify({
+              source_run_id: sourceRun, source_commit: sourceCommit, source_run_status: run.status,
+              source_run_conclusion: run.conclusion, source_workflow: run.path, source_event: run.event,
+              repository: `${context.repo.owner}/${context.repo.repo}`,
+              diagnostic_run_id: context.runId, diagnostic_source_commit: context.sha, artifacts,
+            }, null, 2) + '\n');
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: '16546007631'
+          merge-multiple: true
+          path: diagnostic-inputs/native
+          run-id: 48824056440
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: '16544585190'
+          merge-multiple: true
+          path: diagnostic-inputs/models
+          run-id: 48824056440
+          github-token: ${{ github.token }}
+      - name: Install the matching parent application dependencies
+        shell: pwsh
+        run: |
+          python scripts/windows_runtime.py requirements --architecture x64 --requirements engine/requirements.txt --output artifacts/pretrained-budget/parent-requirements.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Windows dependency selection failed.' }
+          python -m pip install -r artifacts/pretrained-budget/parent-requirements.txt -r engine/requirements-dev.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Parent dependency installation failed.' }
+      - name: Observe the original probe once without changing its budget
+        timeout-minutes: 24
+        env:
+          PYTHONPATH: engine
+        shell: pwsh
+        run: |
+          $catalogues = @(Get-ChildItem diagnostic-inputs/native/optional-ml-catalogue-win-x64-*.json)
+          if ($catalogues.Count -ne 1) { throw 'Expected exactly one original Windows x64 catalogue.' }
+          Copy-Item $catalogues[0].FullName artifacts/pretrained-budget/native-catalogue.json
+          Copy-Item diagnostic-inputs/models/optional-ml-catalogue-model-assets.json artifacts/pretrained-budget/model-catalogue.json
+          python scripts/diagnose_pretrained_budget.py --native-catalogue $catalogues[0].FullName --model-catalogue diagnostic-inputs/models/optional-ml-catalogue-model-assets.json --provenance artifacts/pretrained-budget/source-artifacts.json --output artifacts/pretrained-budget/diagnostic.json 2>&1 | Tee-Object -FilePath artifacts/pretrained-budget/probe.log
+          if ($LASTEXITCODE -ne 0) { throw 'The unchanged original probe failed; bounded phase observations are retained.' }
+      - name: Retain diagnostic observations and the unchanged original outcome
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Pretrained-budget-diagnostic-win-x64
+          path: artifacts/pretrained-budget/
+          if-no-files-found: warn
+          retention-days: 30
