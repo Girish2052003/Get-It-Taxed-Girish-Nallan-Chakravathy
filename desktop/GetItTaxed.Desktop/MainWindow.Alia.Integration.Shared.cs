@@ -1,0 +1,171 @@
+using System.Diagnostics;
+using System.IO;
+using System.IO.Compression;
+using System.Text.Json.Nodes;
+
+namespace GetItTaxed.Desktop;
+
+public partial class MainWindow
+{
+    // Used by the headless control runner and both installed native probes.
+    // Clicks traverse the displayed production buttons and private JSON-RPC.
+    internal async Task<JsonObject> ExerciseAliaBindingsAsync(EngineClient client, JsonObject demonstration, string dataDirectory)
+    {
+        if (!IntelligenceProbe || !demonstration.Flag("demonstration") || RunIsBusy(demonstration))
+            throw new InvalidOperationException("ALIA form checks need an explicit synthetic probe window.");
+        var oldClient = engine; bool oldReady = ready; var oldRun = activeRun;
+        engine = client; ready = true; SetAliaProbeRun((JsonObject)demonstration.DeepClone());
+        var originalSettings = (JsonObject)(await client.RequestAsync("settings.get"))["settings"]!.DeepClone();
+        var originalIntelligence = (JsonObject)(await client.RequestAsync("intelligence.status"))["config"]!.DeepClone();
+        var evidence = new JsonObject { ["actual_button_clicks"] = true, ["real_private_engine"] = true,
+            ["synthetic_only"] = true, ["model_inference_tested"] = false, ["persistent_startup_tested"] = false };
+        Action<EngineEvent> observe = signal => PostAliaProbeEvent(signal);
+        client.EventReceived += observe;
+        try
+        {
+            var modes = await client.RequestAsync("audit.modes");
+            LearningRequire(modes.Number("version") == 1 && modes["modes"].Entries().Select(mode => mode.Text("id")).ToHashSet().SetEquals(AuditModes.Select(mode => mode.Id)), "The three UI choices differ from the engine's versioned catalogue.");
+            evidence["mode_catalog_matches_controls"] = true;
+            var actual = await client.RequestAsync("intelligence.alia.runtime.status");
+            var initialPolicy = actual["policy"]!.DeepClone();
+            var fresh = (JsonObject)actual.DeepClone(); fresh["fresh_install"] = true; fresh["onboarding_required"] = true;
+            ApplyAliaRuntime(fresh, true);
+            LearningRequire(aliaChoices["persistent_runtime"].IsChecked is true && aliaChoices["login_startup"].IsChecked is true
+                && aliaChoices["behavior_enabled"].IsChecked is true && aliaChoices["autonomous_provisioning"].IsChecked is false,
+                "Fresh-install review did not show recommendations with downloads off.");
+            LearningRequire(JsonNode.DeepEquals(initialPolicy, (await client.RequestAsync("intelligence.alia.runtime.status"))["policy"]), "Rendering recommendations silently granted runtime permission.");
+            var upgrade = (JsonObject)actual.DeepClone(); upgrade["fresh_install"] = false; upgrade["onboarding_required"] = true;
+            foreach (var (id, _) in AliaPrivacyChoices) if (upgrade["current_privacy_choices"]?[id] is not null) upgrade["current_privacy_choices"]![id] = false;
+            ApplyAliaRuntime(upgrade, true);
+            LearningRequire(new[] { "enabled", "auto_learn", "auto_promote", "behavior_enabled", "behavior_personalization", "background_learning" }
+                .All(id => aliaChoices[id].IsChecked is false), "Upgrade rendering replaced an existing false privacy choice.");
+            evidence["fresh_recommendations_require_acceptance"] = true; evidence["upgrade_opt_outs_preserved"] = true;
+            ApplyAliaRuntime(actual, true);
+            foreach (var box in aliaChoices.Values) box.IsChecked = false;
+            aliaChoices["enabled"].IsChecked = true;
+            await ClickAliaProbeAsync("Accept and save choices");
+            var saved = await client.RequestAsync("intelligence.alia.runtime.status");
+            LearningRequire(!saved.Flag("onboarding_required") && saved["current_privacy_choices"].Flag("enabled")
+                && !saved["current_privacy_choices"].Flag("auto_learn") && !saved["current_privacy_choices"].Flag("behavior_enabled")
+                && !saved["policy"].Flag("persistent_runtime") && !saved["policy"].Flag("autonomous_provisioning"), "The onboarding button did not persist its actual unchecked choices.");
+            aliaChoices["auto_learn"].IsChecked = true; await PollAliaAsync(true);
+            LearningRequire(aliaChoices["auto_learn"].IsChecked is true && !saved["current_privacy_choices"].Flag("auto_learn"), "Refreshing status erased the unsaved review choices.");
+            await ClickAliaProbeAsync("Reload saved ALIA choices");
+            evidence["onboarding_click_round_trip"] = true; evidence["unsaved_choices_preserved"] = true;
+            await ClickAliaProbeAsync("Bootstrap and provenance");
+            LearningRequire(aliaLastResult?["general_priors"].Entries().Any(prior => prior.Text("kind") == "synthetic_general_prior" && !prior.Flag("real_world_semantic_pretraining")) is true
+                && aliaResultStatus.Text?.Contains("synthetic", StringComparison.OrdinalIgnoreCase) is true, "The bootstrap view did not qualify its measured synthetic provenance.");
+            await ClickAliaProbeAsync("Suggest a next step");
+            LearningRequire(aliaInlineStatus.Text?.Contains("General workflow", StringComparison.Ordinal) is true, "The inline advice did not distinguish an authored workflow prior from learned preferences.");
+            evidence["bootstrap_provenance_rendered"] = true; evidence["inline_advice_without_learning_page"] = true;
+            aliaCompany.Text = "Cedar"; aliaBranch.Text = "North"; await ClickAliaProbeAsync("Inspect retained model scope");
+            string northScope = aliaLastResult.Text("scope");
+            aliaBranch.Text = "South";
+            LearningRequire(string.IsNullOrEmpty(aliaDetails.Text), "A scope edit retained stale knowledge in the view.");
+            await ClickAliaProbeAsync("Inspect retained model scope");
+            LearningRequire(northScope.Length == 64 && aliaLastResult.Text("scope") != northScope, "The desktop branch field did not reach actual isolated engine scopes.");
+            evidence["branch_scope_and_stale_view_isolation"] = true;
+            var noProviders = (JsonObject)originalSettings.DeepClone(); noProviders["profiles"] = new JsonArray(); noProviders["roles"] = new JsonObject();
+            noProviders["model_discovery"] = new JsonObject { ["auto_refresh"] = false, ["auto_capabilities"] = false, ["refresh_minutes"] = 60 };
+            noProviders["planning_page_selection"] = "manual";
+            await client.RequestAsync("settings.save", new JsonObject { ["settings"] = noProviders }); LoadSettings(noProviders);
+            string fixture = Path.Combine(dataDirectory, "alia-mode-fixture"); CreateAliaProbeFixture(fixture);
+            var runs = new JsonArray();
+            foreach (string mode in new[] { "deterministic", "hybrid" })
+            {
+                SetAliaProbeInputs(Path.Combine(fixture, "master.xlsx"), Path.Combine(fixture, "source"), Path.Combine(fixture, mode), mode);
+                LearningRequire(auditModeRecommendation.Text?.Contains("ALIA suggests: GO Full Deterministic", StringComparison.Ordinal) is true && SelectedAuditMode == mode,
+                    "Mode advice did not explain current provider readiness or changed the explicit selection.");
+                string before = activeRun.Text("run_id"); await ClickAliaProbeAsync("Start audit");
+                LearningRequire(activeRun.Text("run_id") != before && aliaLastStartedMode == mode, "The audit start click did not send the selected mode. " + AliaProbeNotice);
+                var run = await WaitAliaProbeRunAsync(client, activeRun.Text("run_id")); SetAliaProbeRun(run);
+                var captured = await client.RequestAsync("audit.configuration", new JsonObject { ["run_id"] = run.Text("run_id") });
+                LearningRequire(run.Text("status") == "verified" && run.Text("execution_mode") == mode && run.Number("execution_mode_contract") == 1
+                    && captured["settings"].Text("execution_mode") == mode && captured["settings"].Number("execution_mode_contract") == 1,
+                    "A local planless UI audit did not retain and verify its selected mode: " + mode + " / " + run.Text("status"));
+                LearningRequire(captured["settings"]?["profiles"].Entries().Any() is false, "A provider was required for local deterministic or hybrid work.");
+                await AssertAliaProbeHistoryAsync(run.Text("run_id"), mode);
+                LearningRequire(aliaAuditProgress.Text?.Contains("Machine learning", StringComparison.Ordinal) is true,
+                    "The actual local audit did not render its real machine-learning decision event.");
+                runs.Add(new JsonObject { ["mode"] = mode, ["run_id"] = run.Text("run_id"), ["status"] = run.Text("status"), ["provider_profiles"] = 0 });
+            }
+            SetAliaProbeInputs(Path.Combine(fixture, "master.xlsx"), Path.Combine(fixture, "source"), Path.Combine(fixture, "agentic"), "agentic");
+            string previousRun = activeRun.Text("run_id"); await ClickAliaProbeAsync("Start audit");
+            LearningRequire(activeRun.Text("run_id") == previousRun && AliaProbeNotice.Contains("needs saved", StringComparison.Ordinal), "Agentic audit controls did not explain required provider setup.");
+            evidence["agentic_provider_requirement"] = true;
+            await using (var unavailable = new UnavailableModelProbe())
+            {
+                var configured = (JsonObject)noProviders.DeepClone(); const string id = "alia-ui-unavailable";
+                configured["profiles"] = new JsonArray(new JsonObject { ["id"] = id, ["label"] = "Synthetic transport failure", ["protocol"] = "openai_chat",
+                    ["base_url"] = unavailable.Endpoint, ["model"] = "synthetic-unavailable", ["timeout_seconds"] = 5, ["max_output_tokens"] = 512,
+                    ["token_limit_parameter"] = "max_tokens", ["extra_body"] = new JsonObject() });
+                configured["roles"] = new JsonObject { ["planner"] = id, ["verifier"] = id, ["repair"] = id };
+                configured["network_mode"] = "offline"; configured["allow_remote_ai"] = false;
+                await client.RequestAsync("settings.save", new JsonObject { ["settings"] = configured }); LoadSettings(configured);
+                LearningRequire(auditModeRecommendation.Text?.Contains("ALIA suggests: GO Partial Agentic", StringComparison.Ordinal) is true && SelectedAuditMode == "agentic",
+                    "The provider-ready mode advice silently switched or ignored the selected agentic mode.");
+                await ClickAliaProbeAsync("Start audit");
+                LearningRequire(activeRun.Text("run_id") != previousRun && aliaLastStartedMode == "agentic", "The agentic start click did not reach the engine after provider setup.");
+                var run = await WaitAliaProbeRunAsync(client, activeRun.Text("run_id")); SetAliaProbeRun(run);
+                LearningRequire(run.Text("execution_mode") == "agentic" && run.Text("status") == "waiting" && unavailable.Calls > 0,
+                    "The actual unavailable provider was not shown as a retained waiting agentic run.");
+                var captured = await client.RequestAsync("audit.configuration", new JsonObject { ["run_id"] = run.Text("run_id") });
+                var routing = AuditModelRouting.ForRetainedRun(captured, configured);
+                LearningRequire(routing.Text("execution_mode") == "agentic" && routing.Number("execution_mode_contract") == 1, "Model reconfiguration discarded immutable mode fields.");
+                await ChangeRunAsync("audit.resume", run.Text("run_id"));
+                run = await WaitAliaProbeRunAsync(client, run.Text("run_id")); SetAliaProbeRun(run);
+                LearningRequire(run.Text("execution_mode") == "agentic" && run.Text("status") == "waiting", "Resume switched the selected execution mode.");
+                await AssertAliaProbeHistoryAsync(run.Text("run_id"), "agentic");
+                runs.Add(new JsonObject { ["mode"] = "agentic", ["run_id"] = run.Text("run_id"), ["status"] = run.Text("status"), ["controlled_503_requests"] = unavailable.Calls });
+            }
+            evidence["mode_runs"] = runs; evidence["retained_mode_on_resume_and_model_routing"] = true; evidence["mode_in_history_and_status"] = true;
+            evidence["configuration_based_mode_advice_without_switching"] = true; evidence["real_ml_progress_rendered"] = true;
+            string selected = SelectedAuditMode; await ClickAliaProbeAsync("Suggest a next step");
+            LearningRequire(SelectedAuditMode == selected, "Workflow guidance changed the user's selected mode.");
+            await ClickAliaProbeAsync("Pause ALIA");
+            LearningRequire(!(await client.RequestAsync("intelligence.alia.runtime.status"))["current_privacy_choices"].Flag("enabled"), "The quick pause click failed to revoke intelligence permission.");
+            evidence["quick_pause_round_trip"] = true; evidence["suggestions_never_switch_modes"] = true;
+            return evidence;
+        }
+        finally
+        {
+            client.EventReceived -= observe;
+            if (RunIsBusy(activeRun))
+            {
+                string id = activeRun.Text("run_id"); await client.RequestAsync("audit.cancel", new JsonObject { ["run_id"] = id });
+                SetAliaProbeRun(await WaitAliaProbeRunAsync(client, id));
+            }
+            await client.RequestAsync("intelligence.configure", new JsonObject { ["config"] = originalIntelligence });
+            await client.RequestAsync("settings.save", new JsonObject { ["settings"] = originalSettings }); LoadSettings(originalSettings);
+            engine = oldClient; ready = oldReady; SetAliaProbeRun(oldRun ?? new JsonObject());
+        }
+    }
+    private static async Task<JsonObject> WaitAliaProbeRunAsync(EngineClient client, string id)
+    {
+        var elapsed = Stopwatch.StartNew();
+        while (true)
+        {
+            if (elapsed.Elapsed > TimeSpan.FromMinutes(2)) throw new TimeoutException("The synthetic UI audit exceeded its bounded acceptance deadline.");
+            var run = await client.RequestAsync("audit.status", new JsonObject { ["run_id"] = id });
+            if (!RunIsBusy(run)) return run;
+            await Task.Delay(150);
+        }
+    }
+    private static void CreateAliaProbeFixture(string directory)
+    {
+        Directory.CreateDirectory(Path.Combine(directory, "source"));
+        File.WriteAllText(Path.Combine(directory, "source", "current.json"), """
+            [{"Company":"Cedar","Branch":"North","Date":"2026-04-15","Amount":"8.25"},{"Company":"Cedar","Branch":"North","Date":"2026-04-20","Amount":"1.75"}]
+            """);
+        using var archive = ZipFile.Open(Path.Combine(directory, "master.xlsx"), ZipArchiveMode.Create);
+        var entries = new Dictionary<string, string>
+        {
+            ["[Content_Types].xml"] = """<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>""",
+            ["_rels/.rels"] = """<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>""",
+            ["xl/workbook.xml"] = """<?xml version="1.0"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Current report" sheetId="1" r:id="rId1"/></sheets></workbook>""",
+            ["xl/_rels/workbook.xml.rels"] = """<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>""",
+            ["xl/worksheets/sheet1.xml"] = """<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dimension ref="A1:C7"/><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Company: Cedar</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>Period: 2026-04-01 to 2026-04-30</t></is></c></row><row r="3"><c r="A3" t="inlineStr"><is><t>Branches: North</t></is></c></row><row r="5"><c r="A5" t="inlineStr"><is><t>Sum of Amount in C7</t></is></c></row></sheetData></worksheet>"""
+        };
+        foreach (var (path, xml) in entries) { using var writer = new StreamWriter(archive.CreateEntry(path).Open()); writer.Write(xml); }
+    }
+}

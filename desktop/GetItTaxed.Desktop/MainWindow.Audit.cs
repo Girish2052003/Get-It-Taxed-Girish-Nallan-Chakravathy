@@ -21,7 +21,7 @@ public partial class MainWindow
     private readonly HashSet<string> changingRuns = new(StringComparer.Ordinal);
 
     private sealed record HistoryRow(string RunId, string TemplateName, string CreatedAt, string StatusLabel,
-                                     string Verified, string Unresolved);
+                                     string Verified, string Unresolved, string ModeLabel);
     private sealed record ReportRow(string Path, string Display);
     private sealed record IssueRow(string Category, string Location, string Reason);
 
@@ -37,7 +37,7 @@ public partial class MainWindow
     private bool AuditOwnsWorkspace => startingRun || changingRuns.Count > 0 || TrackedAuditActive
         || activeRun.Flag("configuration_update_pending") || historyRun.Flag("configuration_update_pending");
     private bool CanRunIdleOperation => ready && !closing && !AuditOwnsWorkspace && !savingSettings && !memoryBusy && !intelligenceBusy
-        && !localModelsBusy && !maintenanceBusy && !runningModelProbe && !mlProvisioningBusy && !mlProvisioningRunning && !correctionBusy;
+        && !localModelsBusy && !maintenanceBusy && !runningModelProbe && !mlProvisioningBusy && !mlProvisioningRunning && !correctionBusy && !aliaBusy;
 
     private void RequireIdleOperation()
     {
@@ -133,8 +133,12 @@ public partial class MainWindow
         return Path.GetFullPath(path);
     }
 
-    private async void StartAudit_Click(object sender, RoutedEventArgs args) =>
-        await ExecuteUiAsync(StartAuditAsync, StartAuditButton);
+    private async void StartAudit_Click(object sender, RoutedEventArgs args)
+    {
+        Task operation = ExecuteUiAsync(StartAuditAsync, StartAuditButton);
+        if (installationProbe) aliaProbeAction = operation;
+        await operation;
+    }
 
     private async void StartDemo_Click(object sender, RoutedEventArgs args) =>
         await ExecuteUiAsync(() => StartRunAsync("demo.start"), StartDemoButton);
@@ -148,10 +152,11 @@ public partial class MainWindow
         string source = SourcePath.Text;
         string output = OutputPath.Text;
         string plan = PlanPath.Text;
-        return StartRunAsync("audit.start", () => Task.Run(() => BuildAuditParameters(template, source, output, plan)));
+        string mode = SelectedAuditMode; ValidateAuditMode(mode, !string.IsNullOrWhiteSpace(plan));
+        return StartRunAsync("audit.start", () => Task.Run(() => BuildAuditParameters(template, source, output, plan, mode)));
     }
 
-    private static JsonObject BuildAuditParameters(string templatePath, string sourcePath, string outputPath, string planPath)
+    private static JsonObject BuildAuditParameters(string templatePath, string sourcePath, string outputPath, string planPath, string mode = "agentic")
     {
         string template = RequireFile(templatePath, "Choose an existing template workbook.");
         string source = sourcePath.Trim();
@@ -166,6 +171,7 @@ public partial class MainWindow
         }
         var parameters = new JsonObject
         {
+            ["execution_mode"] = mode,
             ["template_path"] = template,
             ["source_path"] = Path.GetFullPath(source),
             ["output_dir"] = Path.GetFullPath(output),
@@ -202,6 +208,8 @@ public partial class MainWindow
                 ["demonstration"] = method == "demo.start",
                 ["model_acceptance"] = method == "models.acceptance.start",
             };
+            if (method == "audit.start") { aliaLastStartedMode = parameters.Text("execution_mode"); activeRun["execution_mode"] = aliaLastStartedMode; activeRun["execution_mode_contract"] = 1; }
+            aliaAuditProgress.Text = "";
             RenderActiveRun();
             ShowNotice(method switch
             {
@@ -345,6 +353,8 @@ public partial class MainWindow
         if (activeRunId == runId && activeRun is not null)
         {
             activeEventRevision++;
+            string learned = AliaProgressMessage(signal);
+            if (learned.Length > 0) aliaAuditProgress.Text = learned;
             if (signal.Name == "progress")
             {
                 activeRun["progress"] = signal.Data.DeepClone();
@@ -401,7 +411,7 @@ public partial class MainWindow
         JsonNode? summary = activeRun?["summary"];
         ActiveRunTitle.Text = activeRun.Flag("model_acceptance") ? "Configured-model sample" :
             activeRun.Flag("demonstration") ? "Offline sample audit" : "Current run";
-        ActiveRunStatus.Text = JsonFields.Label(status);
+        ActiveRunStatus.Text = AuditModeLabel(activeRun) + " · " + JsonFields.Label(status);
         if (activeRun.Flag("invocation_active") && !IsActiveStatus(status)) ActiveRunStatus.Text += " · finishing background work";
         string message = progress.Text("message", activeRun.Text("message"));
         if (string.IsNullOrWhiteSpace(message))
@@ -499,7 +509,7 @@ public partial class MainWindow
         }
         return new HistoryRow(run.Text("run_id"), templateName, created,
             JsonFields.Label(run.Text("status")),
-            summary.NumberText("verified_cells", "—"), summary.NumberText("unresolved_cells", "—"));
+            summary.NumberText("verified_cells", "—"), summary.NumberText("unresolved_cells", "—"), AuditModeLabel(run));
     }
 
     private async void HistorySelection_Changed(object sender, SelectionChangedEventArgs args)
@@ -543,6 +553,7 @@ public partial class MainWindow
         {
             record.Flag("model_acceptance") ? "Configured-model acceptance sample using synthetic data." :
                 record.Flag("demonstration") ? "Offline sample audit using synthetic data." : "",
+            AuditModeLabel(record),
             FormatCounts(record["summary"]),
             record["progress"].Text("message", record.Text("message")),
             PlanningSelectionMessage(record).Trim(),

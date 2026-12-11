@@ -152,6 +152,7 @@ public partial class MainWindow
         RebuildProfileChoices(selectedProfile, settings["roles"]);
         RefreshSettingsAvailability();
         QueueModelDiscovery();
+        AuditModeChanged();
     }
 
     private string CurrentNetworkMode

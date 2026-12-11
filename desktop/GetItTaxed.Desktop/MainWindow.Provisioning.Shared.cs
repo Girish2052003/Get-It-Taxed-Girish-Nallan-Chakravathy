@@ -189,7 +189,27 @@ public partial class MainWindow
         if (!System.IO.Directory.Exists(path)) throw new InvalidOperationException("Choose an existing model folder.");
         var parameters = new JsonObject { ["algorithm_id"] = algorithm.Id, ["path"] = System.IO.Path.GetFullPath(path) };
         string hash = (mlAssetHash.Text ?? "").Trim(); if (hash.Length > 0) parameters["sha256"] = hash;
+        string source = (mlAssetSource.Text ?? "").Trim(), licence = (mlAssetLicence.Text ?? "").Trim();
+        if ((source.Length > 0) != (licence.Length > 0)) throw new InvalidOperationException("Provide both a declared HTTPS source and a licence, or leave both blank to retain explicit missing provenance.");
+        if (source.Length > 0) parameters["provenance"] = new JsonObject { ["source"] = source, ["licence"] = licence };
         return RunMlProvisioningAsync("intelligence.provisioning.asset", parameters);
+    }
+    private async Task EvaluateMlAssetAsync()
+    {
+        if (!MlProvisioningIdle || mlProvisioningBusy) throw new InvalidOperationException("Finish the audit or current library operation first.");
+        if (mlAssetAlgorithms.SelectedItem is not MlAssetAlgorithm algorithm)
+            throw new InvalidOperationException("Choose a supported local encoder first. Its admitted source, licence and fingerprint will be checked.");
+        mlProvisioningBusy = true; RefreshMlProvisioningAvailability(); var connected = engine;
+        try
+        {
+            var parameters = AliaScopeParameters(); parameters["algorithm_id"] = algorithm.Id;
+            var result = await RequestAsync("intelligence.alia.asset.evaluate", parameters, TimeSpan.FromMinutes(5));
+            if (closing || !ReferenceEquals(connected, engine)) return;
+            mlProvisioningDetails.Text = result.ToJsonString(JsonFields.Indented);
+            mlProvisioningSummary.Text = "Local asset evaluation · " + JsonFields.Label(result.Text("status")) + " · " + result.Text("reason")
+                + "\nThis bounded local smoke check does not establish real-world task accuracy or financial authority.";
+        }
+        finally { mlProvisioningBusy = false; RefreshMlProvisioningAvailability(); }
     }
     private Task RemoveMlPackAsync()
     {

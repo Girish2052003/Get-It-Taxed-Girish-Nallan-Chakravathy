@@ -5,7 +5,7 @@ namespace GetItTaxed.Desktop;
 public sealed partial class MainWindow
 {
     private readonly ComboBox mlPackGroups = new(), mlPackSources = new(), mlAssetAlgorithms = new(), mlInstalledPacks = new();
-    private readonly TextBox mlPackUrl = Input(), mlPackHash = Input(), mlAssetPath = Input(), mlAssetHash = Input();
+    private readonly TextBox mlPackUrl = Input(), mlPackHash = Input(), mlAssetPath = Input(), mlAssetHash = Input(), mlAssetSource = Input(), mlAssetLicence = Input();
     private readonly TextBox mlProvisioningDetails = Readout(150);
     private readonly TextBlock mlProvisioningSummary = Hint("Check optional ML packs to see available choices for this computer."), mlProvisioningProgress = Hint("");
     private readonly CheckBox mlPackConsent = Check("I trust this source and authorize the selected catalogue lookup, library or model change.");
@@ -34,8 +34,11 @@ public sealed partial class MainWindow
         Field(assets, "Algorithm that needs local model files", mlAssetAlgorithms);
         FileField(assets, "Local model folder", mlAssetPath, true);
         Field(assets, "Trusted model-folder SHA-256 (optional)", mlAssetHash);
+        Field(assets, "Declared model source URL (HTTPS, optional)", mlAssetSource);
+        Field(assets, "Declared licence (required with source)", mlAssetLicence);
         MlProvisioningAction(Row(assets), "Use this local model folder", AdmitMlAssetAsync);
-        assets.Children.Add(Hint("The app checks and fingerprints the chosen files. A hash recorded without a trusted expected hash identifies the files; it does not identify their publisher."));
+        MlProvisioningAction(Row(assets), "Evaluate declared local asset", EvaluateMlAssetAsync);
+        assets.Children.Add(Hint("The app checks and fingerprints the chosen files. A hash recorded without a trusted expected hash identifies the files; it does not identify their publisher. Declared source and licence are user-supplied metadata. Evaluation checks only supported local encoder behavior; it cannot establish financial authority or real-world accuracy. Missing provenance remains explicit."));
         panel.Children.Add(new Expander { Header = "Add local model files for an algorithm", Content = assets });
         Field(panel, "Installed optional library pack", mlInstalledPacks);
         var maintenance = Row(panel);
@@ -48,7 +51,7 @@ public sealed partial class MainWindow
     private void RefreshMlProvisioningAvailability()
     {
         bool editable = MlProvisioningIdle && !mlProvisioningBusy && !mlProvisioningRunning;
-        foreach (var control in new Control[] { mlPackGroups, mlPackSources, mlAssetAlgorithms, mlInstalledPacks, mlPackUrl, mlPackHash, mlAssetPath, mlAssetHash, mlPackConsent }) control.IsEnabled = editable;
+        foreach (var control in new Control[] { mlPackGroups, mlPackSources, mlAssetAlgorithms, mlInstalledPacks, mlPackUrl, mlPackHash, mlAssetPath, mlAssetHash, mlAssetSource, mlAssetLicence, mlPackConsent }) control.IsEnabled = editable;
         mlPackGroups.IsEnabled = ready && !closing && !mlProvisioningReading;
         foreach (var (button, enabled) in actions) button.IsEnabled = !inFlightActions.Contains(button) && enabled();
     }

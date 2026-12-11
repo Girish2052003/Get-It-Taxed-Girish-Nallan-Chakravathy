@@ -26,6 +26,8 @@
     <Compile Include="../GetItTaxed.Desktop/AuditModelRouting.cs" Link="Shared/AuditModelRouting.cs" />
     <Compile Include="../GetItTaxed.Desktop/UnavailableModelProbe.cs" Link="Shared/UnavailableModelProbe.cs" />
     <Compile Include="../GetItTaxed.Desktop/MainWindow.Intelligence.Shared.cs" Link="Shared/MainWindow.Intelligence.Shared.cs" />
+    <Compile Include="../GetItTaxed.Desktop/MainWindow.Alia.Shared.cs" Link="Shared/MainWindow.Alia.Shared.cs" />
+    <Compile Include="../GetItTaxed.Desktop/MainWindow.Alia.Integration.Shared.cs" Link="Shared/MainWindow.Alia.Integration.Shared.cs" />
     <Compile Include="../GetItTaxed.Desktop/MainWindow.Behavior.Shared.cs" Link="Shared/MainWindow.Behavior.Shared.cs" />
     <Compile Include="../GetItTaxed.Desktop/MainWindow.Corrections.Shared.cs" Link="Shared/MainWindow.Corrections.Shared.cs" />
     <Compile Include="../GetItTaxed.Desktop/MainWindow.Provisioning.Shared.cs" Link="Shared/MainWindow.Provisioning.Shared.cs" />

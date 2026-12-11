@@ -28,6 +28,7 @@ public sealed partial class MainWindow
     private void BuildAuditPage()
     {
         var page = Page("Audit", "Start an audit", "The current master defines the work. The private engine snapshots your inputs, verifies deterministic calculations and keeps unresolved requirements visible.");
+        BuildAuditModePanel(page);
         var input = Section(page, "Current audit inputs");
         FileField(input, "Master template", templatePath, false, "*.xlsx", "*.xlsm", "*.xltx");
         FileField(input, "SOURCE folder, including nested folders", sourcePath, true);
@@ -42,6 +43,7 @@ public sealed partial class MainWindow
         input.Children.Add(Hint("The demonstration uses authored synthetic tasks. Test configured models asks your selected models to interpret a synthetic audit; its measured outcome is separate from a live audit of your own files."));
         var progress = Section(page, "Execution and verification");
         progress.Children.Add(auditStatus);
+        progress.Children.Add(aliaAuditProgress);
         var operations = Row(progress);
         Action(operations, "Cancel audit", () => ChangeRunAsync("audit.cancel", activeRun.Text("run_id")), () => ready && IsActiveRun(activeRun.Text("status")));
         Action(operations, "Resume or recheck audit", () => ChangeRunAsync("audit.resume", activeRun.Text("run_id")), () => Idle && CanResume(activeRun.Text("status")));
@@ -64,6 +66,8 @@ public sealed partial class MainWindow
         var input = new JsonObject();
         if (method == "audit.start")
         {
+            string mode = SelectedAuditMode; ValidateAuditMode(mode, Text(planPath).Length > 0);
+            input["execution_mode"] = mode;
             input["template_path"] = RequireFile(templatePath, "master template");
             if (!Directory.Exists(Text(sourcePath))) throw new InvalidOperationException("Choose an existing SOURCE folder.");
             if (Text(outputPath).Length == 0) throw new InvalidOperationException("Choose an output folder.");
@@ -75,6 +79,8 @@ public sealed partial class MainWindow
         string id = result.Text("run_id");
         if (id.Length == 0) throw new InvalidOperationException("The engine did not return an audit identifier.");
         activeRequestRevision++; activeRun = new JsonObject { ["run_id"] = id, ["status"] = "queued" };
+        if (method == "audit.start") { aliaLastStartedMode = input.Text("execution_mode"); activeRun["execution_mode"] = aliaLastStartedMode; activeRun["execution_mode_contract"] = 1; }
+        aliaAuditProgress.Text = "";
         auditActivity.Text = ""; RenderAudit(); await RefreshActiveAsync(); await RefreshHistoryAsync();
         }
         finally { changingRun = false; RefreshActions(); }
@@ -91,7 +97,9 @@ public sealed partial class MainWindow
         {
         await RequestAsync(method, new JsonObject { ["run_id"] = id });
         if (generation != activeGeneration || !ReferenceEquals(engine, client)) return;
-        activeRequestRevision++; activeRun = new JsonObject { ["run_id"] = id, ["status"] = method == "audit.resume" ? "queued" : "cancelling" };
+        activeRequestRevision++;
+        activeRun = activeRun.Text("run_id") == id ? (JsonObject)activeRun.DeepClone() : selectedRun.Text("run_id") == id ? (JsonObject)selectedRun.DeepClone() : new JsonObject { ["run_id"] = id };
+        activeRun["status"] = method == "audit.resume" ? "queued" : "cancelling";
         await RefreshActiveAsync(); await RefreshHistoryAsync();
         }
         catch (Exception) when (method == "audit.resume")
@@ -127,7 +135,9 @@ public sealed partial class MainWindow
         ObserveBehaviorAuditOutcome(signal);
         if (signal.RunId is not null && signal.RunId == activeRun.Text("run_id"))
         {
-            string message = signal.Data.Text("message", signal.Data.Text("reason"));
+            string learned = AliaProgressMessage(signal);
+            if (learned.Length > 0) aliaAuditProgress.Text = learned;
+            string message = learned.Length > 0 ? learned : signal.Data.Text("message", signal.Data.Text("reason"));
             if (message.Length > 0)
             {
                 var lines = ((auditActivity.Text ?? "") + Environment.NewLine + message).Split(Environment.NewLine);
@@ -141,7 +151,7 @@ public sealed partial class MainWindow
     private static string Summary(JsonObject record)
     {
         var summary = record["summary"];
-        return $"{JsonFields.Label(record.Text("status", "unknown"))} · {summary.NumberText("verified_cells", "—")} verified cells · " +
+        return AuditModeLabel(record) + Environment.NewLine + $"{JsonFields.Label(record.Text("status", "unknown"))} · {summary.NumberText("verified_cells", "—")} verified cells · " +
             $"{summary.NumberText("unresolved_cells", "—")} unresolved · {summary.NumberText("branches", "—")} branches · {summary.NumberText("repairs", "—")} repairs" +
             PlanningSelectionMessage(record);
     }
@@ -214,7 +224,7 @@ public sealed partial class MainWindow
             var response = await RequestAsync("history.list");
             var runs = response["runs"].Entries().OfType<JsonObject>().ToArray();
             var rows = runs.Select(run => new HistoryItem(run.Text("run_id"),
-                $"{run.Text("created_at")} · {JsonFields.Label(run.Text("status"))} · " +
+                $"{run.Text("created_at")} · {JsonFields.Label(run.Text("status"))} · {AuditModeLabel(run)} · " +
                 (run.Flag("model_acceptance") ? "Configured-model sample" : run.Flag("demonstration") ? "Offline demonstration" : Path.GetFileName(run.Text("template_path"))))).ToArray();
             historyList.ItemsSource = rows; historyList.SelectedItem = rows.FirstOrDefault(row => row.Id == selected);
             if (activeRun.Text("run_id").Length == 0 && runs.FirstOrDefault(run => IsActiveRun(run.Text("status"))) is JsonObject active)

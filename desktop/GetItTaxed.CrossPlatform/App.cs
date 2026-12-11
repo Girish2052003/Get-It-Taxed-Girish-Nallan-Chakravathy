@@ -80,7 +80,9 @@ public sealed class App : Application
                     if (run.Text("status") != "verified" || run["summary"].Number("repairs") != 0 || run["summary"].Number("branches") != 2)
                         throw new InvalidOperationException("The installed desktop audit did not produce two verified branches without repairs.");
                     evidence["audit"] = run.DeepClone();
-                    evidence["ui_bindings"] = await window.ExerciseControlBindingsAsync(client, run, output);
+                    if (arguments.Contains("--alia-only", StringComparer.Ordinal))
+                        evidence["alia_bindings"] = await window.ExerciseAliaBindingsAsync(client, run, output);
+                    else evidence["ui_bindings"] = await window.ExerciseControlBindingsAsync(client, run, output);
                 }
                 await File.WriteAllTextAsync(Path.Combine(output, "desktop-integration.json"), evidence.ToJsonString(JsonFields.Indented));
             }

@@ -95,7 +95,9 @@ public partial class App : Application
                         throw new InvalidOperationException("The installed desktop audit did not produce two verified branches without repairs.");
                     }
                     evidence["audit"] = run.DeepClone();
-                    evidence["windows_form_bindings"] = await ((MainWindow)MainWindow!).ExerciseControlBindingsAsync(client, run, outputDirectory);
+                    if (arguments.Contains("--alia-only", StringComparer.Ordinal))
+                        evidence["alia_bindings"] = await ((MainWindow)MainWindow!).ExerciseAliaBindingsAsync(client, run, outputDirectory);
+                    else evidence["windows_form_bindings"] = await ((MainWindow)MainWindow!).ExerciseControlBindingsAsync(client, run, outputDirectory);
                 }
                 await File.WriteAllTextAsync(Path.Combine(outputDirectory, "desktop-integration.json"), evidence.ToJsonString(new() { WriteIndented = true }));
             }

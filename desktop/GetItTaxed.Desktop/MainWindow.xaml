@@ -64,6 +64,7 @@
                         <TextBlock Text="Choose the workbook, source folder, and report destination."
                                    Style="{StaticResource Hint}" Margin="0,5,0,20" />
 
+                        <StackPanel x:Name="AuditModeHost" />
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
                                 <TextBlock Text="Workbook and evidence" Style="{StaticResource CardTitle}" />
@@ -110,6 +111,7 @@
                                                FontWeight="SemiBold" Margin="12,3,0,0" />
                                     <TextBlock x:Name="ActiveRunTitle" Text="Current run" Style="{StaticResource CardTitle}" />
                                 </DockPanel>
+                                <StackPanel x:Name="ActiveRunAliaHost" />
                                 <TextBlock x:Name="ActiveRunMessage" Style="{StaticResource Hint}" />
                                 <ProgressBar x:Name="ActiveRunProgress" Height="6" Foreground="{StaticResource Accent}"
                                              Background="{StaticResource Line}" Margin="0,12,0,5" />
@@ -157,6 +159,7 @@
                                     <DataGrid.Columns>
                                         <DataGridTextColumn Header="Template" Binding="{Binding TemplateName}" Width="2*" />
                                         <DataGridTextColumn Header="Started" Binding="{Binding CreatedAt}" Width="*" MinWidth="108" />
+                                        <DataGridTextColumn Header="Mode" Binding="{Binding ModeLabel}" Width="*" MinWidth="130" />
                                         <DataGridTextColumn Header="Status" Binding="{Binding StatusLabel}" Width="*" MinWidth="94" />
                                         <DataGridTextColumn Header="Verified" Binding="{Binding Verified}" Width="Auto" />
                                         <DataGridTextColumn Header="Unresolved" Binding="{Binding Unresolved}" Width="Auto" />

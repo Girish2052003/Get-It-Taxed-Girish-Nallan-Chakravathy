@@ -85,6 +85,7 @@ public sealed partial class MainWindow : Window
                 if (pageName == "Learning") await PollIntelligenceAsync();
                 await PollBehaviorAsync();
                 await PollMlProvisioningAsync();
+                await PollAliaAsync();
                 await MaybeDiscoverAutomaticallyAsync();
                 _ = MaybeCheckUpdatesAsync();
             }
@@ -99,7 +100,7 @@ public sealed partial class MainWindow : Window
     internal static bool RunIsBusy(JsonObject record) => IsActiveRun(record.Text("status")) || record.Flag("invocation_active");
     private static bool CanResume(string state) => state is "interrupted" or "cancelled" or "waiting" or "partial" or "failed" or "verified";
     private bool Idle => ready && !closing && !changingRun && !RunIsBusy(activeRun) && !intelligenceBusy
-        && !mlProvisioningBusy && !mlProvisioningRunning && !correctionBusy;
+        && !mlProvisioningBusy && !mlProvisioningRunning && !correctionBusy && !aliaBusy;
 
     private async Task ConnectAsync()
     {
@@ -121,6 +122,7 @@ public sealed partial class MainWindow : Window
         behaviorLoaded = false; behaviorScope = ""; behaviorPending.Clear(); behaviorRevision++;
         await PollBehaviorAsync();
         ApplyMlProvisioningStatus(await RequestAsync("intelligence.provisioning.status"));
+        aliaDraftLoaded = false; aliaLoaded = false; await PollAliaAsync(true);
         await RefreshHistoryAsync();
         await NavigateAsync(pageName);
         }
@@ -206,7 +208,7 @@ public sealed partial class MainWindow : Window
         var button = new Button { Content = label, Padding = new Thickness(12, 8), Margin = new Thickness(0, 3, 8, 3) };
         actions.Add((button, enabled ?? (() => ready && !closing)));
         actionHandlers.Add(button, handler);
-        button.Click += async (_, _) => await RunUiAsync(handler, button); parent.Children.Add(button); return button;
+        button.Click += async (_, _) => { Task operation = RunUiAsync(handler, button); if (probe) aliaProbeAction = operation; await operation; }; parent.Children.Add(button); return button;
     }
     private void RefreshActions()
     {
@@ -215,6 +217,7 @@ public sealed partial class MainWindow : Window
         RefreshBehaviorAvailability();
         RefreshCorrectionAvailability();
         RefreshMlProvisioningAvailability();
+        RefreshAliaAvailability();
     }
     private static long Integer(TextBox control, string label, long min = 1)
     {

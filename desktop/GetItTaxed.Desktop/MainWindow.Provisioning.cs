@@ -7,7 +7,7 @@ namespace GetItTaxed.Desktop;
 public partial class MainWindow
 {
     private readonly ComboBox mlPackGroups = new(), mlPackSources = new(), mlAssetAlgorithms = new(), mlInstalledPacks = new();
-    private readonly TextBox mlPackUrl = new(), mlPackHash = new(), mlAssetPath = new(), mlAssetHash = new();
+    private readonly TextBox mlPackUrl = new(), mlPackHash = new(), mlAssetPath = new(), mlAssetHash = new(), mlAssetSource = new(), mlAssetLicence = new();
     private readonly TextBox mlProvisioningDetails = LearningTextBox(150, true);
     private readonly TextBlock mlProvisioningSummary = new() { Text = "Check optional ML packs to see available choices for this computer.", TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock mlProvisioningProgress = new() { TextWrapping = TextWrapping.Wrap };
@@ -46,8 +46,11 @@ public partial class MainWindow
             return Task.CompletedTask;
         }, () => MlProvisioningReady);
         LearningField(assets, "Trusted model-folder SHA-256 (optional)", mlAssetHash);
+        LearningField(assets, "Declared model source URL (HTTPS, optional)", mlAssetSource);
+        LearningField(assets, "Declared licence (required with source)", mlAssetLicence);
         MlProvisioningButton(assets, "Use this local model folder", AdmitMlAssetAsync, () => MlProvisioningReady);
-        assets.Children.Add(new TextBlock { Text = "The app checks and fingerprints the chosen files. A hash recorded without a trusted expected hash identifies the files; it does not identify their publisher.", TextWrapping = TextWrapping.Wrap, Style = (Style)FindResource("Hint") });
+        MlProvisioningButton(assets, "Evaluate declared local asset", EvaluateMlAssetAsync, () => MlProvisioningReady);
+        assets.Children.Add(new TextBlock { Text = "The app checks and fingerprints the chosen files. A hash recorded without a trusted expected hash identifies the files; it does not identify their publisher. Declared source and licence are user-supplied metadata. Evaluation checks only supported local encoder behavior; it cannot establish financial authority or real-world accuracy. Missing provenance remains explicit.", TextWrapping = TextWrapping.Wrap, Style = (Style)FindResource("Hint") });
         panel.Children.Add(new Expander { Header = "Add local model files for an algorithm", Content = assets });
         LearningField(panel, "Installed optional library pack", mlInstalledPacks);
         var maintenance = new WrapPanel(); panel.Children.Add(maintenance);
@@ -65,7 +68,7 @@ public partial class MainWindow
     }
     private void RefreshMlProvisioningAvailability()
     {
-        foreach (var control in new Control[] { mlPackGroups, mlPackSources, mlAssetAlgorithms, mlInstalledPacks, mlPackUrl, mlPackHash, mlAssetPath, mlAssetHash, mlPackConsent }) control.IsEnabled = MlProvisioningReady;
+        foreach (var control in new Control[] { mlPackGroups, mlPackSources, mlAssetAlgorithms, mlInstalledPacks, mlPackUrl, mlPackHash, mlAssetPath, mlAssetHash, mlAssetSource, mlAssetLicence, mlPackConsent }) control.IsEnabled = MlProvisioningReady;
         mlPackGroups.IsEnabled = ready && !closing && !mlProvisioningReading;
         foreach (var (button, enabled) in mlProvisioningButtons) button.IsEnabled = enabled();
     }

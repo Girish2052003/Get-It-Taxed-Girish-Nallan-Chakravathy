@@ -47,6 +47,7 @@ public partial class MainWindow : Window
         InitializeBehavior();
         InitializeCorrections();
         InitializeMlProvisioning();
+        InitializeAlia();
         RefreshAvailability();
         if (!smokeTest)
         {
@@ -136,6 +137,7 @@ public partial class MainWindow : Window
             if (currentPage == "Learning") await ExecuteUiAsync(() => RefreshIntelligenceAsync());
             await PollBehaviorAsync();
             ApplyMlProvisioningStatus(await RequestAsync("intelligence.provisioning.status"));
+            aliaDraftLoaded = false; aliaLoaded = false; await PollAliaAsync(true);
             _ = MaybeCheckUpdatesAsync();
         }
         catch (Exception exception) when (IsUiException(exception))
@@ -167,6 +169,7 @@ public partial class MainWindow : Window
             if (currentPage == "Learning") await PollIntelligenceAsync();
             await PollBehaviorAsync();
             await PollMlProvisioningAsync();
+            await PollAliaAsync();
         }
         catch (Exception exception) when (IsUiException(exception)) { if (!closing) ShowNotice(UserMessage(exception), error: true); }
         finally { pollingWorkspace = false; }
@@ -274,6 +277,7 @@ public partial class MainWindow : Window
         RefreshBehaviorAvailability();
         RefreshCorrectionAvailability();
         RefreshMlProvisioningAvailability();
+        RefreshAliaAvailability();
     }
 
     private async void Window_Closing(object? sender, CancelEventArgs args)

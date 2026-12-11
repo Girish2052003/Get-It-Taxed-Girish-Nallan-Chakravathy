@@ -26,6 +26,7 @@ public sealed partial class MainWindow
     {
         behaviorInitialized = true;
         var content = new StackPanel { Spacing = 5 };
+        BuildAliaQuickPanel(content);
         content.Children.Add(behaviorStatus);
         var privacy = new StackPanel { Spacing = 5 };
         privacy.Children.Add(behaviorConsent); privacy.Children.Add(behaviorBackground);

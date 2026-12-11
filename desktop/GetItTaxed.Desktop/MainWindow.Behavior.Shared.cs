@@ -136,6 +136,7 @@ public partial class MainWindow
     private void BehaviorNavigated(string name)
     {
         if (!BehaviorPages.TryGetValue(name, out string? page)) return;
+        RenderAliaInlineSuggestions([]); aliaInlineStatus.Text = "";
         NoteApplicationInput();
         if (page != behaviorPage)
         {

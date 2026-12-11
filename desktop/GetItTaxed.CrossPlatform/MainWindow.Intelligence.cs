@@ -54,6 +54,7 @@ public sealed partial class MainWindow
     {
         intelligenceInitialized = true;
         var page = Page("Learning", "Learning", "See which algorithms helped, learn from checked work, and keep or restore the models that perform best. Current audit instructions, source evidence and financial verification always decide the final report.");
+        BuildAliaDashboard(page);
         var status = Section(page, "Current learning", "Choose a known company, enter the same company name used by an audit, or explicitly select your general learning workspace. The overview includes all companies in this local user and organization workspace.");
         status.Children.Add(intelligenceGeneralScope);
         intelligenceGeneralScope.IsCheckedChanged += (_, _) => IntelligenceCompanyChanged();

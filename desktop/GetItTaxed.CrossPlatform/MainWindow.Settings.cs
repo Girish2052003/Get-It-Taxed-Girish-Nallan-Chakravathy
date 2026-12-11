@@ -147,6 +147,7 @@ public sealed partial class MainWindow
         updateAutoDownload.IsChecked = value["updates"].Flag("auto_download");
         if (value["credential_storage"] is JsonObject storage) RenderCredentialStorage(storage);
         RebuildProfiles(profileDrafts.FirstOrDefault(p => p.Id == selected) ?? profileDrafts.FirstOrDefault(), value["roles"]);
+        AuditModeChanged();
     }
     private void ClearProfileSecrets() { foreach (var draft in profileDrafts) draft.Secret = ""; profileKey.Text = ""; }
     private static string RoleId(ComboBox input) => (input.SelectedItem as RoleItem)?.Id ?? "";

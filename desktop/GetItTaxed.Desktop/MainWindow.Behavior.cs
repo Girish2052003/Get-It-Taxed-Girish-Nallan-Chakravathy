@@ -24,6 +24,7 @@ public partial class MainWindow
     {
         behaviorInitialized = true;
         var content = new StackPanel();
+        BuildAliaQuickPanel(content);
         content.Children.Add(behaviorStatus);
         var privacy = new StackPanel { Margin = new Thickness(0, 8, 0, 4) };
         privacy.Children.Add(behaviorConsent); privacy.Children.Add(behaviorBackground);
