@@ -46,7 +46,8 @@ def resource_proposal(config, telemetry, *, audit_active=False, operations=()):
     return {"status": "available" if workers else "deferred", "reason": "observed_headroom" if workers else "memory_reserve",
             "recommended_workers": workers, "estimated_bytes_per_worker": estimate, "usable_memory_bytes": int(usable),
             "observation_count": len(observations), "memory_basis": "observed_p95_plus_20_percent" if observations else "saved_worker_limit_plus_20_percent",
-            "gpu_routing": "unchanged_requires_verified_acceleration", "configuration_changed": False,
+            "gpu_routing": "worker_native_admission_required" if config.get("neural_acceleration", False) else "cpu_by_policy",
+            "gpu_execution_verified": False, "configuration_changed": False,
             "active_run_changed": False, "assumptions": "Future memory peaks may differ; the existing worker memory guard remains mandatory."}
 
 

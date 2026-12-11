@@ -606,7 +606,13 @@
       "implementation": [
         "engine/getittaxed/intelligence/resources.py",
         "engine/getittaxed/intelligence/alia/optimization.py",
-        "engine/getittaxed/intelligence/alia/operational_runtime.py"
+        "engine/getittaxed/intelligence/alia/operational_runtime.py",
+        "engine/getittaxed/intelligence/acceleration.py",
+        "engine/getittaxed/intelligence/algorithms/optional.py",
+        "engine/getittaxed/intelligence/registry.py",
+        "engine/getittaxed/intelligence/store.py",
+        "engine/getittaxed/intelligence/service.py",
+        "desktop/GetItTaxed.Desktop/MainWindow.Intelligence.Shared.cs"
       ],
       "acceptance": [
         {
@@ -628,6 +634,11 @@
           "kind": "engine",
           "path": "engine/tests/test_alia_runtime_operations.py",
           "scenario": "CPU, memory, accelerator availability, power, disk and time observations bound optional work; unknown hardware never grants an unsafe budget."
+        },
+        {
+          "kind": "engine",
+          "path": "engine/tests/test_neural_acceleration.py",
+          "scenario": "A compatible local neural runtime selects a measured device within RAM, VRAM, load and battery limits; adapters consume the device, resource policy survives strategy/model parameters, deterministic runs pin CPU, and device-only failures retry CPU within the original worker boundary. Fixture device checks do not claim native GPU acceptance."
         }
       ],
       "evidence": [],
@@ -642,7 +653,9 @@
         "engine/getittaxed/intelligence/alia/recovery.py",
         "engine/getittaxed/intelligence/alia/runtime.py",
         "engine/getittaxed/intelligence/alia/operational_runtime.py",
-        "engine/getittaxed/local_models.py"
+        "engine/getittaxed/local_models.py",
+        "engine/getittaxed/intelligence/service.py",
+        "engine/getittaxed/intelligence/store.py"
       ],
       "acceptance": [
         {
@@ -659,6 +672,16 @@
           "kind": "engine",
           "path": "engine/tests/test_local_models.py",
           "scenario": "Recover stale durable jobs, cancel owned processes, rebuild safe indexes and pause repeatedly failing work without modifying application code."
+        },
+        {
+          "kind": "engine",
+          "path": "engine/tests/test_intelligence_shutdown.py",
+          "scenario": "Release observed model handles after learning-store loss without reopening it; retain ordinary database errors and independent cleanup."
+        },
+        {
+          "kind": "engine",
+          "path": "engine/tests/test_ml_asset_cache_cleanup.py",
+          "scenario": "Rejected root or ancestor replacements release the originally owned cache and change handle without resolving the rejected link or closing another model owner."
         }
       ],
       "evidence": [],
@@ -673,7 +696,8 @@
         "engine/getittaxed/intelligence/store.py",
         "engine/getittaxed/intelligence/learning.py",
         "engine/getittaxed/audit_memory.py",
-        "engine/getittaxed/updates.py"
+        "engine/getittaxed/updates.py",
+        "engine/getittaxed/intelligence/service.py"
       ],
       "acceptance": [
         {
@@ -694,6 +718,11 @@
         {
           "kind": "native_release",
           "scenario": "Migrate compatible scopes and retain trained state, memory and privacy choices through install, signed update and rollback."
+        },
+        {
+          "kind": "engine",
+          "path": "engine/tests/test_intelligence_shutdown.py",
+          "scenario": "Preserve normal learning persistence while making repeated shutdown independent of live database availability."
         }
       ],
       "evidence": [],
@@ -2876,7 +2905,9 @@
         "engine/getittaxed/providers.py",
         "engine/getittaxed/model_catalog.py",
         "engine/getittaxed/local_models.py",
-        "engine/getittaxed/config.py"
+        "engine/getittaxed/config.py",
+        "engine/getittaxed/service.py",
+        "engine/getittaxed/shared_budget.py"
       ],
       "acceptance": [
         {
@@ -2903,6 +2934,11 @@
           "kind": "engine",
           "path": "engine/tests/test_local_models.py",
           "scenario": "Retain arbitrary configured cloud/custom/local endpoints, role routing, reasoning settings and global request/concurrency budgets without silent fallback."
+        },
+        {
+          "kind": "engine",
+          "path": "engine/tests/test_hybrid_import_budget.py",
+          "scenario": "Imported hybrid-plan inventory charges every actual request to the durable run budget; exhausted budgets send no request."
         }
       ],
       "evidence": [],
@@ -3215,7 +3251,9 @@
         "engine/getittaxed/providers.py",
         "engine/getittaxed/model_catalog.py",
         "engine/getittaxed/local_models.py",
-        "engine/getittaxed/config.py"
+        "engine/getittaxed/config.py",
+        "engine/getittaxed/service.py",
+        "engine/getittaxed/shared_budget.py"
       ],
       "acceptance": [
         {
@@ -3242,6 +3280,11 @@
           "kind": "engine",
           "path": "engine/tests/test_local_models.py",
           "scenario": "Retain arbitrary configured cloud/custom/local endpoints, role routing, reasoning settings and global request/concurrency budgets without silent fallback."
+        },
+        {
+          "kind": "engine",
+          "path": "engine/tests/test_hybrid_import_budget.py",
+          "scenario": "Imported hybrid planning retains request and token limits across assistance and resume."
         }
       ],
       "evidence": [],
@@ -4613,7 +4656,8 @@
         "engine/getittaxed/service.py",
         "engine/getittaxed/scheduler.py",
         "engine/getittaxed/ledger.py",
-        "engine/getittaxed/deterministic/planner.py"
+        "engine/getittaxed/deterministic/planner.py",
+        "engine/getittaxed/shared_budget.py"
       ],
       "acceptance": [
         {
@@ -4639,6 +4683,11 @@
         {
           "kind": "desktop",
           "scenario": "Cancel and resume persisted planning/execution with original mode, input commitments, verified receipts and budgets."
+        },
+        {
+          "kind": "engine",
+          "path": "engine/tests/test_hybrid_import_budget.py",
+          "scenario": "Resuming an imported hybrid audit preserves spent budgets and completed requests without duplicate AI work."
         }
       ],
       "evidence": [],

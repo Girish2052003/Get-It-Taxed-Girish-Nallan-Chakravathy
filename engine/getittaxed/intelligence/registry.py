@@ -4,6 +4,18 @@ from __future__ import annotations
 import copy
 import re
 from .contracts import Algorithm
+from .acceleration import POLICY_DEFAULTS, RESOURCE_POLICY_KEYS
+
+
+def device_policy(parameters, config):
+    # Current persisted/run policy is authoritative over learned parameters.
+    # Missing legacy fields retain their adapter defaults, never model values.
+    for key in RESOURCE_POLICY_KEYS:
+        if key in config:
+            parameters[key] = config[key]
+        else:
+            parameters.pop(key, None)
+    parameters.update({key: config.get(key, default) for key, default in POLICY_DEFAULTS.items()})
 
 
 class AlgorithmRegistry:
@@ -42,6 +54,8 @@ class AlgorithmRegistry:
                        if key != "parameter_candidates"})
         params["local_asset"] = copy.deepcopy(config.get("local_assets", {}).get(identity))
         params["_dependency_paths"] = list(self.dependency_paths() if dependency_paths is None else dependency_paths)
+        # Device authority is operational policy, never a strategy/model hint.
+        device_policy(params, config)
         # Only the trusted bounded asset-evaluation path can set this flag
         # after constructing ordinary registry parameters.
         params.pop("_asset_qualification", None)
@@ -55,6 +69,7 @@ class AlgorithmRegistry:
         for key in ("resource_adaptation", "max_memory_mb", "memory_reserve_mb", "max_items", "worker_startup_timeout_ms"):
             if key in config:
                 params[key] = config[key]
+        device_policy(params, config)
         params.pop("_asset_qualification", None)
         return params
 

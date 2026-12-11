@@ -17,6 +17,7 @@ import math
 from pathlib import Path
 
 from ..contracts import Algorithm, AlgorithmSpec
+from .. import acceleration
 from ..file_changes import current_change_guard, guard_unchanged
 from ..library_packs import linked
 from .common import abstain, bound, features, items, matrix, number, params, query_groups, result, sequence_groups, training
@@ -31,13 +32,36 @@ _NEURAL_MODEL_CACHE = {}
 _NEURAL_MODEL_LOCK = threading.RLock()
 
 
-def discard_local_asset_cache(paths=(), *, under=None):
+def _asset_cleanup_identities(value, *, resolve_paths):
+    supplied = Path(value)
+    identities = {Path(os.path.abspath(supplied))}
+    if resolve_paths:
+        try:
+            if not any(linked(candidate) for candidate in (*reversed(supplied.parents), supplied)):
+                identities.add(supplied.resolve())
+        except (OSError, ValueError, RuntimeError):
+            # Missing/replaced paths still own their original lexical handles.
+            pass
+    return identities
+
+
+def discard_local_asset_cache(paths=(), *, under=None, resolve_paths=True):
     """Release owned asset handles on configuration removal or shutdown."""
-    roots = {str(Path(path).resolve()) for path in paths if isinstance(path, str) and path}
-    parent = Path(under).resolve() if under is not None else None
+    roots = set()
+    for path in paths:
+        if isinstance(path, str) and path:
+            roots.update(_asset_cleanup_identities(path, resolve_paths=resolve_paths))
+    parents = _asset_cleanup_identities(under, resolve_paths=resolve_paths) if under is not None else set()
     with _ASSET_LOCK:
         for key in list(set(_ASSET_CACHE) | set(_ASSET_GUARDS)):
-            if key[0] in roots or (parent is not None and Path(key[0]).is_relative_to(parent)):
+            identities = {Path(key[0])}
+            guard = _ASSET_GUARDS.get(key)
+            captured = getattr(guard, "identity", None)
+            if isinstance(captured, tuple) and captured and isinstance(captured[0], str):
+                # The native guard retains the admitted spelling, which can
+                # differ from Windows' canonical short-name/case expansion.
+                identities.update(_asset_cleanup_identities(captured[0], resolve_paths=False))
+            if identities & roots or any(path.is_relative_to(parent) for path in identities for parent in parents):
                 guard = _ASSET_GUARDS.pop(key, None)
                 if guard is not None:
                     guard.close()
@@ -50,7 +74,7 @@ def discard_replaced_asset_caches(previous, current):
         if isinstance(asset, dict) and asset.get("path") not in retained])
 
 
-def retained_neural_model(mode, root, trust, config, loader):
+def retained_neural_model(mode, root, trust, config, loader, *, device="cpu"):
     """Retain one immutable model, never caller text, embeddings or decisions.
 
     Full asset validation happens before this helper on every request. The
@@ -60,14 +84,17 @@ def retained_neural_model(mode, root, trust, config, loader):
     asset = (config or {}).get("local_asset") or {}
     pinned = (isinstance(asset, dict) and asset.get("sha256") and asset.get("files")
               and trust == "content_hashes_verified")
-    key = (mode, str(root.resolve()), asset["sha256"]) if pinned else None
+    key = (mode, str(root.resolve()), asset["sha256"], device) if pinned else None
     with _NEURAL_MODEL_LOCK:
         if key is not None and _NEURAL_MODEL_CACHE.get("key") == key:
             return _NEURAL_MODEL_CACHE["model"], True
+        previous_key = _NEURAL_MODEL_CACHE.get("key")
         _NEURAL_MODEL_CACHE.clear()
         # These optional CPU probes share one bounded local worker. Avoid
         # unconstrained native thread pools competing with foreground work.
         import torch
+        if previous_key is not None:
+            acceleration.release_accelerator(torch, {"device": previous_key[-1]})
         torch.set_num_threads(1)
         model = loader()
         if key is not None:
@@ -101,7 +128,9 @@ def local_asset(config, *, check_cancel=None):
         asset = params(config).get("local_asset")
         path = asset.get("path") if isinstance(asset, dict) else asset
         if isinstance(path, str) and path and Path(path).is_absolute():
-            discard_local_asset_cache([path])
+            # A rejected root/ancestor may now redirect to an unrelated model.
+            # Remove its original cache and guard without following that link.
+            discard_local_asset_cache([path], resolve_paths=False)
         raise
 
 
@@ -545,33 +574,66 @@ class NeuralText(OptionalAlgorithm):
         query = str(payload.get("query", ""))
         if sum(map(len, texts)) + (len(query) if pairs is None else 0) > bound(config, "max_text_characters", 100000, high=1000000):
             raise ValueError("The local neural text budget was exceeded")
+        # Optional imports occur only during actual execution in the isolated
+        # worker, after ordinary library and model integrity admission above.
+        import torch
+        weight_bytes = sum(path.stat().st_size for path in root.rglob("*.safetensors"))
+        decision = acceleration.select_accelerator(torch, config or {}, weight_bytes=weight_bytes,
+            item_count=len(texts) + int(pairs is None), max_tokens=bound(config, "max_tokens", 512, high=4096))
+        try:
+            output = self._run_on_device(root, trust, config, texts, pairs, query, decision["device"])
+            if output.get("status") == "ok":
+                decision = acceleration.verify_execution(torch, decision)
+        except Exception as error:
+            if decision["device"] == "cpu" or not acceleration.recoverable_device_error(error):
+                raise
+            # Drop traceback-owned tensors as well as cached weights before
+            # releasing GPU allocator blocks and making one bounded CPU try.
+            error_type = type(error).__name__
+            error.__traceback__ = None
+            with _NEURAL_MODEL_LOCK:
+                _NEURAL_MODEL_CACHE.clear()
+            acceleration.release_accelerator(torch, decision)
+            attempted_device = decision["device"]
+            # A fallback is another load: recheck current model integrity.
+            root, trust = local_asset(config)
+            output = self._run_on_device(root, trust, config, texts, pairs, query, "cpu")
+            decision = acceleration.cpu_decision("device_execution_failed", attempted_device=attempted_device,
+                                                  error_type=error_type)
+        output.setdefault("details", {})["acceleration"] = decision
+        return output
+
+    def _run_on_device(self, root, trust, config, texts, pairs, query, device):
         if self.mode == "sentence_transformer":
             def load_sentence():
                 from sentence_transformers import SentenceTransformer
-                return SentenceTransformer(str(root), device="cpu", local_files_only=True, trust_remote_code=False,
+                return SentenceTransformer(str(root), device=device, local_files_only=True, trust_remote_code=False,
                                            model_kwargs={"use_safetensors": True, "local_files_only": True})
-            model, retained = retained_neural_model(self.mode, root, trust, config, load_sentence)
+            model, retained = retained_neural_model(self.mode, root, trust, config, load_sentence, device=device)
             encoded_texts = texts if pairs is not None else [query, *texts]
             if not self.within_token_budget(model, encoded_texts, config):
                 return abstain("The local neural input exceeds its explicit token budget; no text was silently truncated")
             if pairs is not None:
-                vectors = model.encode(texts, prompt="", normalize_embeddings=True, show_progress_bar=False)
+                vectors = model.encode(texts, prompt="", normalize_embeddings=True, show_progress_bar=False,
+                                       device=device, batch_size=bound(config, "batch_size", 32, high=32))
                 return result([float((vectors[2 * i] * vectors[2 * i + 1]).sum()) for i in range(len(pairs))],
                               "shared_encoder_pair_cosine", details={"asset_trust": trust, "architecture": "shared_weight_siamese_encoder", "semantic_quality_verified": False,
                                                                     "model_cache_retained": retained})
-            vectors = model.encode(encoded_texts, prompt="", normalize_embeddings=True, show_progress_bar=False)
+            vectors = model.encode(encoded_texts, prompt="", normalize_embeddings=True, show_progress_bar=False,
+                                   device=device, batch_size=bound(config, "batch_size", 32, high=32))
             scores = [float((v * vectors[0]).sum()) for v in vectors[1:]]
             return result(scores, "neural_embedding_cosine", details={"asset_trust": trust, "model_path": str(root), "model_cache_retained": retained})
         if self.mode == "cross_encoder":
             def load_cross_encoder():
                 from sentence_transformers import CrossEncoder
-                return CrossEncoder(str(root), device="cpu", local_files_only=True, trust_remote_code=False,
+                return CrossEncoder(str(root), device=device, local_files_only=True, trust_remote_code=False,
                                     model_kwargs={"use_safetensors": True, "local_files_only": True})
-            model, retained = retained_neural_model(self.mode, root, trust, config, load_cross_encoder)
+            model, retained = retained_neural_model(self.mode, root, trust, config, load_cross_encoder, device=device)
             pair_inputs = pairs if pairs is not None else [[query, text] for text in texts]
             if not self.within_token_budget(model, texts, config, pairs=pair_inputs):
                 return abstain("The local neural input exceeds its explicit token budget; no text was silently truncated")
-            predictions = model.predict(pair_inputs, show_progress_bar=False)
+            predictions = model.predict(pair_inputs, show_progress_bar=False,
+                                        batch_size=bound(config, "batch_size", 32, high=32))
             if len(predictions.shape) != 1:
                 return abstain("This cross-encoder needs an explicitly supported scalar relevance head")
             return result([float(x) for x in predictions], "cross_encoder_model_score", details={"asset_trust": trust, "model_cache_retained": retained})
@@ -581,36 +643,50 @@ class NeuralText(OptionalAlgorithm):
             tokenizer = AutoTokenizer.from_pretrained(str(root), local_files_only=True, trust_remote_code=False)
             kind = AutoModelForTokenClassification if self.mode == "named_entity_recognition" else AutoModelForSequenceClassification
             model = kind.from_pretrained(str(root), local_files_only=True, trust_remote_code=False, use_safetensors=True)
+            if device != "cpu":
+                model.to(device)
             return tokenizer, model
-        (tokenizer, model), retained = retained_neural_model(self.mode, root, trust, config, load_classifier)
+        (tokenizer, model), retained = retained_neural_model(self.mode, root, trust, config, load_classifier, device=device)
         model.eval()
         maximum = bound(config, "max_tokens", 512, high=4096)
         for observed in (getattr(model.config, "max_position_embeddings", None), getattr(tokenizer, "model_max_length", None)):
             if isinstance(observed, int) and 0 < observed < 1000000:
                 maximum = min(maximum, observed)
-        encoded = tokenizer(texts, padding=True, truncation=False, return_tensors="pt")
-        if int(encoded["input_ids"].shape[1]) > maximum:
-            return abstain("The local neural input exceeds its explicit token budget; no text was silently truncated")
-        with torch.no_grad():
-            probabilities = torch.softmax(model(**encoded).logits, dim=-1)
-        if self.mode == "sequence_classifier":
-            confidence, classes = probabilities.max(dim=-1)
-            return result(confidence.tolist(), "neural_class_probability_uncalibrated", labels=[model.config.id2label[int(k)] for k in classes],
-                          details={"asset_trust": trust, "model_cache_retained": retained})
         labels, scores, entities = [], [], []
-        for i in range(len(texts)):
-            row_labels, row_entities, row_scores = [], [], []
-            for j, token in enumerate(encoded["input_ids"][i].tolist()):
-                if not int(encoded["attention_mask"][i][j]) or token in tokenizer.all_special_ids:
-                    continue
-                confidence, index = probabilities[i][j].max(dim=-1)
-                label = model.config.id2label[int(index)]
-                row_labels.append(label)
-                row_scores.append(float(confidence))
-                if label != "O":
-                    row_entities.append({"token": tokenizer.convert_ids_to_tokens(token), "label": label, "score": float(confidence)})
-            labels.append(row_labels)
-            scores.append(sum(row_scores) / len(row_scores) if row_scores else 0.)
-            entities.append(row_entities)
+        # GPU admission estimates a maximum batch of 32. Enforce that bound
+        # for classifier tensors too, while retaining the existing CPU path.
+        batch_size = bound(config, "batch_size", 32, high=32) if device != "cpu" else len(texts)
+        for start in range(0, len(texts), batch_size):
+            batch = texts[start:start + batch_size]
+            encoded_cpu = tokenizer(batch, padding=True, truncation=False, return_tensors="pt")
+            if int(encoded_cpu["input_ids"].shape[1]) > maximum:
+                return abstain("The local neural input exceeds its explicit token budget; no text was silently truncated")
+            encoded = ({name: tensor.to(device) for name, tensor in encoded_cpu.items()}
+                       if device != "cpu" else encoded_cpu)
+            with torch.no_grad():
+                probabilities = torch.softmax(model(**encoded).logits, dim=-1).cpu()
+            if self.mode == "sequence_classifier":
+                confidence, classes = probabilities.max(dim=-1)
+                scores.extend(confidence.tolist())
+                labels.extend(model.config.id2label[int(k)] for k in classes)
+            else:
+                for i in range(len(batch)):
+                    row_labels, row_entities, row_scores = [], [], []
+                    for j, token in enumerate(encoded_cpu["input_ids"][i].tolist()):
+                        if not int(encoded_cpu["attention_mask"][i][j]) or token in tokenizer.all_special_ids:
+                            continue
+                        confidence, index = probabilities[i][j].max(dim=-1)
+                        label = model.config.id2label[int(index)]
+                        row_labels.append(label)
+                        row_scores.append(float(confidence))
+                        if label != "O":
+                            row_entities.append({"token": tokenizer.convert_ids_to_tokens(token), "label": label, "score": float(confidence)})
+                    labels.append(row_labels)
+                    scores.append(sum(row_scores) / len(row_scores) if row_scores else 0.)
+                    entities.append(row_entities)
+            del encoded, probabilities
+        if self.mode == "sequence_classifier":
+            return result(scores, "neural_class_probability_uncalibrated", labels=labels,
+                          details={"asset_trust": trust, "model_cache_retained": retained})
         return result(scores, "token_label_confidence_uncalibrated", labels=labels,
                       details={"entities": entities, "asset_trust": trust, "model_cache_retained": retained})

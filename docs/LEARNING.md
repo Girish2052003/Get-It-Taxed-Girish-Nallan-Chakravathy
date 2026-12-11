@@ -138,8 +138,9 @@ separate audit process. It does not wait for a training run. Pending work is sav
 in the private database and resumes on the next launch. Cancelled, failed,
 resource-paused and interrupted jobs have distinct states. They do not become
 successful training or advance its progress. The ordinary-page controls show
-pending work and let you cancel it. Closing the app stops its workers; this is
-not a service that stays running after you close Get It Taxed.
+pending work and let you cancel it. Closing the app stops its own workers.
+The separately authorized ALIA runtime can continue eligible background work
+after the window closes; disabling persistent execution removes that behavior.
 
 ## 6. How algorithms are chosen
 
@@ -191,7 +192,7 @@ Usefulness feedback also changes later algorithm selection. A preference for an
 interface action or a fast method is not permission to change an audit rule,
 switch your AI provider, remove evidence or declare a financial result correct.
 
-## 8. Control CPU, memory and time
+## 8. Control CPU, GPU, memory and time
 
 The baseline prediction budget is 1.2 seconds per capability request. The default
 maximum population is 128 items; results state when sampling occurred. The
@@ -220,6 +221,36 @@ budget stops that worker. Sampling is not an operating-system reservation: it
 can miss short peaks, and unknown hardware observations remain unknown. Optional
 large neural libraries may need more memory than the default. Their absence or
 failure does not remove the bundled methods or the original audit features.
+
+Compatible local neural models can use a GPU when **Use a compatible local GPU
+when its checks and resource limits pass** is enabled in Learning preferences.
+This preference is enabled by default, but it does not install a runtime,
+download weights, grant network access or enable learning that you disabled.
+The existing isolated worker checks available host memory, measured CPU load,
+power state and each GPU's own free memory before attempting acceleration.
+Unknown readings, a small workload, low reserves or an incompatible device keep
+the CPU path. Separate GPUs' memory is never added together.
+
+| Learning preference | Default | Effect |
+|---|---|---|
+| Maximum GPU memory | 1,024 MiB | Caps this worker's PyTorch allocator on its selected device |
+| GPU memory reserved for other work | 256 MiB | Requires that much measured free device memory before and after inference |
+| Minimum text items before trying a GPU | 4 | Avoids accelerator setup for smaller requests |
+
+GPU batches contain at most 32 items. Admission requires a successful native
+matrix operation, and each completed inference synchronizes the device and
+checks its measured peak allocation and remaining reserve. The decision records
+the selected device, checks and fallback reason. The allocator cap does not
+reserve memory against other applications or cover every vendor allocation;
+existing worker time and sampled host-memory limits still apply. A recognized
+device execution failure permits one CPU attempt within the same request
+deadline. Invalid model bytes or untrusted code never become an automatic retry.
+
+Full deterministic audits pin neural inference to CPU so changing GPU headroom
+cannot change their inference backend. Older retained runs without accelerator
+policy also retain CPU execution. Hybrid and full agentic workflows can use
+the compatible accelerator route; their financial calculations and independent
+verification remain the same exact execution contracts.
 
 ## 9. Add optional local libraries
 
@@ -251,6 +282,15 @@ a pack from an already installed, trusted site-packages directory on the matchin
 platform/Python version. A pack's distribution metadata records actual library
 versions. Native dependencies, licensing and platform support remain properties
 of those chosen libraries; a Windows x64 pack is not a Windows ARM64 pack.
+
+The published automatic catalogue currently supplies CPU libraries. GPU use
+requires a compatible GPU-enabled PyTorch build imported through the same trusted
+library-pack route, with its installed dependencies and a working local driver.
+The native probes support the CUDA API exposed by compatible PyTorch builds,
+including compatible ROCm builds; they do not establish support for every GPU or
+vendor package. The unchanged admission checks, 8 GiB archive limit and 16 GiB
+expanded-file limit apply. A runtime that cannot pass them remains unavailable.
+No additional accelerator libraries or drivers are silently downloaded.
 
 Pretrained adapters additionally need an explicitly configured local model
 directory in `local_assets`. They use local-only loaders and do not run remote

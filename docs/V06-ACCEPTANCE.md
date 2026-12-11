@@ -86,6 +86,18 @@ is not a measured external language model. Optional pretrained weight admission
 is separate from actual library compatibility and useful model qualification.
 The bundled structural prior uses disclosed project-authored synthetic layouts.
 
+Adaptive neural acceleration has executable policy, device-placement, bounded
+batch, reserve, fallback and deterministic-CPU tests in
+`engine/tests/test_neural_acceleration.py`. Its positive GPU paths use explicit
+runtime fixtures; they verify that every neural adapter actually passes the
+admitted device to its constructor or model/input tensors. They do not measure
+a physical GPU, GPU-pack compatibility, model quality or a speed improvement.
+The CPU fallback also executes through a real isolated Python worker without
+optional neural libraries. Native neural/GPU acceptance needs a compatible
+admitted runtime, qualified local weights and actual hardware; absent hardware
+remains an explicit evidence limit. Every real GPU decision must pass a native
+operation and post-inference memory checks within the normal worker budget.
+
 The legacy source inventory records every effective declaration and override.
 Original-body characterization and generic replacement acceptance are tracked
 separately. Fixed client names, ERP defaults, annexure coordinates, thresholds,

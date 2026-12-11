@@ -28,6 +28,8 @@ DEFAULTS = {
     "max_algorithms": 3, "exploration": .35, "latency_weight": .05,
     "drift_window": 20, "drift_tolerance": .15,
     "resource_adaptation": True, "max_memory_mb": 1024, "memory_reserve_mb": 256,
+    "neural_acceleration": True, "max_vram_mb": 1024, "vram_reserve_mb": 256,
+    "gpu_min_batch_items": 4,
     "algorithm_parameters": {}, "disabled_algorithms": [], "local_assets": {},
     "behavior_enabled": False, "behavior_personalization": True,
     "background_learning": True, "background_idle_seconds": 30,
@@ -76,7 +78,7 @@ def validate_config(updates, current=None):
     if result["version"] != 1:
         raise ValueError("Unsupported learning settings version.")
     for key in ("enabled", "auto_learn", "auto_promote", "resource_adaptation",
-                "behavior_enabled", "behavior_personalization", "background_learning", "strategy_learning"):
+                "behavior_enabled", "behavior_personalization", "background_learning", "strategy_learning", "neural_acceleration"):
         if type(result[key]) is not bool:
             raise ValueError(key + " must be true or false.")
     for key in ("organization_id", "user_id"):
@@ -91,6 +93,7 @@ def validate_config(updates, current=None):
               "max_events": (100, 1000000), "max_state_bytes": (65536, 128 * 1024 * 1024),
               "max_algorithms": (1, 16), "drift_window": (4, 10000)}
     bounds.update({"max_memory_mb": (16, 65536), "memory_reserve_mb": (0, 65536)})
+    bounds.update({"max_vram_mb": (64, 65536), "vram_reserve_mb": (0, 65536), "gpu_min_batch_items": (1, 4096)})
     bounds.update({"background_idle_seconds": (1, 86400), "background_poll_seconds": (1, 60),
                    "background_max_cpu_percent": (1, 100), "background_min_battery_percent": (0, 100),
                    "background_min_memory_mb": (16, 65536), "background_retry_seconds": (1, 86400),
@@ -117,7 +120,8 @@ def validate_config(updates, current=None):
         if not isinstance(result[key], dict) or not all(isinstance(k, str) and isinstance(v, dict) for k, v in result[key].items()):
             raise ValueError(key + " must map algorithm identifiers to setting objects.")
     for parameters in result["algorithm_parameters"].values():
-        if any(key.startswith("_") or key in {"local_asset", "local_assets", "algorithm_parameters"}
+        if any(key.startswith("_") or key in {"local_asset", "local_assets", "algorithm_parameters",
+                   "neural_acceleration", "max_vram_mb", "vram_reserve_mb", "gpu_min_batch_items"}
                for key in parameters):
             raise ValueError("Algorithm parameters cannot replace admitted libraries or local model assets.")
         def check_private_keys(value):

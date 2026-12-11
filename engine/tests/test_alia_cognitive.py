@@ -427,7 +427,8 @@ class ExperimentScheduling(unittest.TestCase):
         proposal = resource_proposal(DEFAULTS, observed)
         self.assertGreater(proposal["recommended_workers"], 0)
         self.assertFalse(proposal["configuration_changed"])
-        self.assertEqual(proposal["gpu_routing"], "unchanged_requires_verified_acceleration")
+        self.assertEqual(proposal["gpu_routing"], "worker_native_admission_required")
+        self.assertFalse(proposal["gpu_execution_verified"])
 
     def test_queue_priority_keeps_audits_first_without_starting_work(self):
         result = schedule_proposal([{"id": "optional", "kind": "training", "state": "queued", "created_epoch": 1},

@@ -39,6 +39,9 @@ public partial class MainWindow
         ("background_max_attempts", "Maximum automatic attempts per training job", false),
         ("max_memory_mb", "Learning memory budget (MiB)", false),
         ("memory_reserve_mb", "Memory reserved for other work (MiB)", true),
+        ("max_vram_mb", "Maximum GPU memory for local learning (MiB)", false),
+        ("vram_reserve_mb", "GPU memory reserved for other work (MiB)", true),
+        ("gpu_min_batch_items", "Minimum text items before trying a GPU", false),
         ("sample_rows_per_table", "Representative rows per source table", false),
         ("source_scan_rows", "Source rows scanned per incremental pass", false),
         ("source_index_max_items", "Maximum items retained in the source index", false),
@@ -189,6 +192,7 @@ public partial class MainWindow
         intelligenceEnabled.IsChecked = config.Flag("enabled");
         intelligenceAutoLearn.IsChecked = config.Flag("auto_learn");
         intelligenceAutoPromote.IsChecked = config.Flag("auto_promote");
+        intelligenceAcceleration.IsChecked = config.Flag("neural_acceleration");
         intelligenceOrganization.Text = config.Text("organization_id");
         intelligenceUser.Text = config.Text("user_id");
         string mode = config.Text("selection_mode", "adaptive");
@@ -222,6 +226,7 @@ public partial class MainWindow
         next["enabled"] = intelligenceEnabled.IsChecked is true;
         next["auto_learn"] = intelligenceAutoLearn.IsChecked is true;
         next["auto_promote"] = intelligenceAutoPromote.IsChecked is true;
+        next["neural_acceleration"] = intelligenceAcceleration.IsChecked is true;
         next["organization_id"] = (intelligenceOrganization.Text ?? "").Trim();
         next["user_id"] = (intelligenceUser.Text ?? "").Trim();
         next["selection_mode"] = (intelligenceMode.SelectedItem as IntelligenceChoice)?.Id

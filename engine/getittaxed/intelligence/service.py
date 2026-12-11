@@ -144,6 +144,10 @@ class IntelligenceService:
                     config = record.get("intelligence_config", config)
                 else:
                     config = {**config, "enabled": False}
+                if record.get("execution_mode") == "deterministic":
+                    # Preserve a stable inference backend for replay. Optional
+                    # GPU admission can vary with present hardware headroom.
+                    config = {**config, "neural_acceleration": False}
         if branch:
             config = {**config, "_scope_branch": branch}
         scope = self.store.scope(company, config)

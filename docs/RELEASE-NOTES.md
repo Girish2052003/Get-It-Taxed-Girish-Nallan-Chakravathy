@@ -8,11 +8,15 @@ Both desktops show the three mode choices on Home and Run Audit. Full determinis
 
 The compiler reads current scope, headings, thresholds, expressions and dependencies without a fixed company or annexure layout. Unsupported or materially ambiguous instructions remain explicit. Partial table contracts preserve independently checked cells while withholding unknown fields; those partial receipts never become verified upstream inputs. Archives join the existing source reader with bounded expansion, private bundled RAR decoding and independent original-container/member verification.
 
+Scalar requirements distinguish all rows, nonblank field values and distinct field values. Hybrid assistance for an imported plan uses the same durable request and token budget as other audit work; reopening a run cannot reset its spent allowance.
+
 ## Authorized autonomous learning
 
 ALIA adds a persistent per-user runtime, scoped relationship graphs, source preparation, workflow prediction, evaluated transfer and bounded AutoML. Existing privacy choices remain authoritative. New recommended learning choices require visible acceptance. Continuing after the window closes, login startup, selected-source preparation and reviewed catalogue downloads each have their own permission. Active audits take priority over optional work.
 
 Optional library and model-data provisioning uses exact source/asset hashes, platform and dependency checks, licence information, download/storage budgets and explicit authorization. Offline import remains available. The day-one structural prior has disclosed synthetic provenance; an installed model is not automatically a financially qualified model.
+
+Shutdown releases owned model resources without reopening a removed database. Windows library changes invalidate prior admission evidence and permit only one complete fresh check. Model paths retain their original ownership during cleanup, including when a rejected replacement path points elsewhere. Native archive builds use the discovered compiler executable and verify the exact version, processor banner and real decompression results.
 
 ## Installation and evidence
 

@@ -8,6 +8,7 @@ public sealed partial class MainWindow
     private readonly CheckBox intelligenceEnabled = Check("Use learning to help with audits");
     private readonly CheckBox intelligenceAutoLearn = Check("Learn automatically from verified work and approved feedback");
     private readonly CheckBox intelligenceAutoPromote = Check("Use improved models automatically after they pass evaluation");
+    private readonly CheckBox intelligenceAcceleration = Check("Use a compatible local GPU when its checks and resource limits pass");
     private readonly CheckBox intelligenceSelectedAlgorithm = Check("Train only the selected algorithm");
     private readonly CheckBox intelligenceGeneralScope = Check("Use my general learning workspace (no company)");
     private readonly CheckBox intelligenceApproveImportedPreferences = Check("I reviewed the usefulness ratings in the file I will import");
@@ -83,7 +84,7 @@ public sealed partial class MainWindow
         LearningAction(Row(suggestions), "Suggest next action", () => ReadIntelligenceSuggestionsAsync(), mutation: false);
 
         var preferences = Section(page, "Learning preferences", "Saving applies to future learning. Refreshing status keeps your unsaved edits. Reload saved preferences only when you want to discard those edits.");
-        foreach (var control in new[] { intelligenceEnabled, intelligenceAutoLearn, intelligenceAutoPromote })
+        foreach (var control in new[] { intelligenceEnabled, intelligenceAutoLearn, intelligenceAutoPromote, intelligenceAcceleration })
         { preferences.Children.Add(control); intelligencePreferenceControls.Add(control); }
         LearningField(preferences, "Organization workspace", intelligenceOrganization, true);
         LearningField(preferences, "Learning profile", intelligenceUser, true);
