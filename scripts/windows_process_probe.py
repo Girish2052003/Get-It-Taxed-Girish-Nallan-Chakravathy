@@ -420,7 +420,19 @@ def observe_descendant_processes(parent):
     observations, success = [], False
     try:
         for row in rows:
-            process = ObservedProcess(row["pid"], allow_cleanup_termination=True)
+            try:
+                process = ObservedProcess(row["pid"], allow_cleanup_termination=True)
+            except OSError as error:
+                error.add_note(
+                    "Windows descendant observation context: "
+                    f"owned_parent_pid={parent.pid:d}; "
+                    f"owned_parent_created_filetime={parent.created:d}; "
+                    f"candidate_pid={row['pid']:d}; "
+                    f"candidate_parent_pid={row['parent_pid']:d}; "
+                    "requested_access_mask=0x101001; "
+                    f"snapshot_before_filetime={bound:d}"
+                )
+                raise
             observations.append({**row, "process": process, "snapshot_before_filetime": bound})
             if process.created >= bound:
                 raise RuntimeError("A child process was not present before the snapshot; PID reuse cannot prove ownership.")

@@ -1,0 +1,61 @@
+name: Check isolated Windows process fixture
+on:
+  push:
+    branches: ['diagnostics/windows-process-fixture-v060']
+    paths:
+      - '.github/workflows/windows-process-fixture-diagnostic.yml'
+      - 'scripts/diagnose_windows_process_fixture.py'
+      - 'scripts/windows_process_probe.py'
+      - 'engine/tests/test_managed_runtime_windows_gate.py'
+permissions:
+  contents: read
+concurrency:
+  group: windows-process-fixture-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  windows:
+    name: Isolated process fixture (${{ matrix.architecture }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: x64
+            runner: windows-2022
+          - architecture: arm64
+            runner: windows-11-arm
+          - architecture: x86
+            runner: windows-2022
+    steps:
+      - name: Retain the committed source bytes on Windows
+        shell: pwsh
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.10'
+          architecture: ${{ matrix.architecture }}
+      - name: Install the matching test dependencies
+        shell: pwsh
+        run: |
+          python scripts/windows_runtime.py requirements --architecture '${{ matrix.architecture }}' --requirements engine/requirements.txt --output artifacts/windows-process-fixture/requirements.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Windows dependency selection failed.' }
+          python -m pip install -r artifacts/windows-process-fixture/requirements.txt -r engine/requirements-dev.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Test dependency installation failed.' }
+      - name: Exercise the isolated process fixture and strict identity guards
+        timeout-minutes: 4
+        env:
+          PYTHONPATH: engine
+        shell: pwsh
+        run: |
+          python scripts/diagnose_windows_process_fixture.py --architecture '${{ matrix.architecture }}' --output artifacts/windows-process-fixture/results.json 2>&1 | Tee-Object -FilePath artifacts/windows-process-fixture/tests.log
+          if ($LASTEXITCODE -ne 0) { throw 'Windows process-observation qualification failed.' }
+      - name: Retain native identity, exact source and individual outcomes
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Windows-process-fixture-${{ matrix.architecture }}
+          path: artifacts/windows-process-fixture/
+          if-no-files-found: warn
+          retention-days: 30

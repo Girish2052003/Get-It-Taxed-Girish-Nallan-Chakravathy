@@ -34,6 +34,8 @@ Windows shows actionable guidance for consent, provider setup, learning settings
 
 ## Installation and evidence
 
+The native Windows process test owns a dedicated parent-and-child fixture with explicit readiness and release. It checks that complete process tree instead of inspecting descendants of the long-running test runner. Inaccessible process observations still fail, with bounded numeric context retained for diagnosis; access rights, lifetime checks and cleanup rules remain strict.
+
 Optional Windows ARM64 runtime installation recognizes the separately reviewed Ollama v0.40.22 archive and its exact unused foreign DLL, retaining the original v0.40.21 handling and strict native/import checks. Official runtime jobs retain public release and archive identity even when download or admission fails; credentials and release response bodies are excluded.
 
 The current five release targets remain Windows x86/x64/ARM64 and Linux x64/ARM64. Because the old private signing key is unavailable, existing 0.5 users make a one-time explicit 0.6 installer handoff. The new key is never silently trusted by the old updater. Actual installer, retained-data, signed-update and rollback gates cover every target. The original signed 0.5 feed stays intact. The separate 0.6.1 build used to exercise a newer signed update is acceptance-only and is never published as a production release.

@@ -11,6 +11,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -293,39 +294,107 @@ class ManagedWindowsGateTests(unittest.TestCase):
 
 
 class NativeWindowsProcessTests(unittest.TestCase):
+    child_code = """
+import os, sys
+from pathlib import Path
+ready = Path(sys.argv[1])
+partial = ready.with_suffix('.tmp')
+partial.write_text(str(os.getpid()), encoding='ascii')
+partial.replace(ready)
+sys.stdin.buffer.read(1)
+"""
+    parent_code = """
+import json, os, subprocess, sys
+from pathlib import Path
+child = subprocess.Popen([sys.executable, '-c', sys.argv[2], sys.argv[3]],
+                         stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+try:
+    ready = Path(sys.argv[1])
+    partial = ready.with_suffix('.tmp')
+    partial.write_text(json.dumps({'parent_pid': os.getpid(), 'child_pid': child.pid}), encoding='ascii')
+    partial.replace(ready)
+    sys.stdin.buffer.read(1)
+finally:
+    try:
+        if child.poll() is None:
+            child.terminate()
+        child.wait(timeout=5)
+    finally:
+        child.stdin.close()
+"""
+
+    @staticmethod
+    def close_fixture(process):
+        try:
+            process.stdin.close()
+        finally:
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=5)
+                raise
+
+    def start_fixture(self, code, *arguments):
+        process = subprocess.Popen([sys.executable, "-c", code, *map(str, arguments)],
+                                   stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        self.addCleanup(self.close_fixture, process)
+        return process
+
     @unittest.skipUnless(os.name == "nt", "Actual native Windows process APIs")
     def test_actual_child_process_identity_parent_inventory_and_exit_handle(self):
-        process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(20)"],
-                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        self.addCleanup(lambda: process.poll() is None and process.kill())
-        try:
-            host = architecture_info()
-            self.assertIn(host["native_arch"], {"x64", "arm64"})
-            self.assertIn(host["process_arch"], {"x86", "x64", "arm64"})
-            self.assertEqual(host["emulated"], host["native_arch"] != host["process_arch"])
-            with ObservedProcess(process.pid) as observed:
-                result = observed.measure(sys.executable, host)
-                self.assertEqual(result["process_arch"], host["process_arch"])
-                self.assertIs(result["emulated"], host["emulated"])
-                self.assertEqual(len(result["executable_sha256"]), 64)
-                self.assertIn(process.pid, {row["pid"] for row in descendant_processes(os.getpid())})
-                with ObservedProcess(os.getpid()) as parent:
-                    children = observe_descendant_processes(parent)
-                    try:
-                        child = next(row for row in children if row["pid"] == process.pid)
-                        self.assertLess(child["process"].created, child["snapshot_before_filetime"])
-                        self.assertGreaterEqual(child["process"].created, child["parent_created_filetime"])
-                    finally:
-                        for child in children:
-                            child["process"].close()
-                process.terminate()
-                process.wait(timeout=5)
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        folder = Path(directory.name)
+        parent_ready, child_ready, sibling_ready = (folder / name for name in
+                                                    ("parent.json", "child.pid", "sibling.pid"))
+        deadline = time.monotonic() + 20
+        # The suite host may have unrelated descendants. Observe the complete
+        # tree of this owned parent, with a real sibling outside that tree.
+        sibling = self.start_fixture(self.child_code, sibling_ready)
+        owner = self.start_fixture(self.parent_code, parent_ready, self.child_code, child_ready)
+        while not all(path.is_file() for path in (parent_ready, child_ready, sibling_ready)):
+            self.assertIsNone(owner.poll(), "The owned fixture parent exited before readiness.")
+            self.assertIsNone(sibling.poll(), "The unrelated fixture sibling exited before readiness.")
+            self.assertLess(time.monotonic(), deadline, "The native fixture exceeded its 20-second bound.")
+            time.sleep(.01)
+        ready = json.loads(parent_ready.read_text(encoding="ascii"))
+        child_pid = int(child_ready.read_text(encoding="ascii"))
+        self.assertEqual(ready, {"parent_pid": owner.pid, "child_pid": child_pid})
+        self.assertEqual(int(sibling_ready.read_text(encoding="ascii")), sibling.pid)
+        host = architecture_info()
+        self.assertIn(host["native_arch"], {"x64", "arm64"})
+        self.assertIn(host["process_arch"], {"x86", "x64", "arm64"})
+        self.assertEqual(host["emulated"], host["native_arch"] != host["process_arch"])
+        with ObservedProcess(child_pid) as observed:
+            result = observed.measure(sys.executable, host)
+            self.assertEqual(result["process_arch"], host["process_arch"])
+            self.assertIs(result["emulated"], host["emulated"])
+            self.assertEqual(len(result["executable_sha256"]), 64)
+            self.assertIn(child_pid, {row["pid"] for row in descendant_processes(owner.pid)})
+            with ObservedProcess(owner.pid) as parent:
+                children = observe_descendant_processes(parent)
+                try:
+                    self.assertEqual({row["pid"] for row in children}, {child_pid})
+                    self.assertNotIn(sibling.pid, {row["pid"] for row in children})
+                    self.assertIsNone(sibling.poll())
+                    child = next(row for row in children if row["pid"] == child_pid)
+                    self.assertEqual(child["parent_pid"], owner.pid)
+                    self.assertLess(child["process"].created, child["snapshot_before_filetime"])
+                    self.assertGreaterEqual(child["process"].created, child["parent_created_filetime"])
+                finally:
+                    for child in children:
+                        child["process"].close()
+                self.assertLess(time.monotonic(), deadline, "The native observation exceeded its 20-second bound.")
+                owner.stdin.write(b"R")
+                owner.stdin.flush()
+                owner.wait(timeout=5)
+                self.assertEqual(owner.returncode, 0)
                 self.assertFalse(observed.alive())
-            self.assertEqual(ctypes.sizeof(ProcessEntry), 568 if ctypes.sizeof(ctypes.c_void_p) == 8 else 556)
-        finally:
-            if process.poll() is None:
-                process.terminate()
-            process.wait(timeout=5)
+                self.assertFalse(parent.alive())
+        self.assertEqual(ctypes.sizeof(ProcessEntry), 568 if ctypes.sizeof(ctypes.c_void_p) == 8 else 556)
 
 
 class ConsoleHostTrustTests(unittest.TestCase):
@@ -558,6 +627,33 @@ class SnapshotLifetimeTests(unittest.TestCase):
                 for child in children:
                     child["process"].close()
         self.assertEqual(self.api.closed, [88, 1011, 1012, 1010])
+
+    def test_access_denied_preserves_error_context_and_closes_prior_child_handles(self):
+        denied = OSError(5, "OpenProcess failed (Windows error 5).")
+
+        def open_child(pid, **options):
+            if pid == 12:
+                raise denied
+            return ObservedProcess(pid, **options)
+
+        with ObservedProcess(10) as parent:
+            with patch("scripts.windows_process_probe.ObservedProcess", side_effect=open_child) as opened:
+                with self.assertRaises(OSError) as caught:
+                    observe_descendant_processes(parent)
+            self.assertIs(caught.exception, denied)
+            self.assertEqual(denied.errno, 5)
+            self.assertEqual(denied.args, (5, "OpenProcess failed (Windows error 5)."))
+            self.assertEqual(denied.__notes__, [
+                "Windows descendant observation context: owned_parent_pid=10; "
+                "owned_parent_created_filetime=4294967396; candidate_pid=12; "
+                "candidate_parent_pid=11; requested_access_mask=0x101001; "
+                "snapshot_before_filetime=4294967496"])
+            self.assertEqual([call.args[0] for call in opened.call_args_list], [11, 12])
+            self.assertTrue(all(call.kwargs == {"allow_cleanup_termination": True}
+                                for call in opened.call_args_list))
+            self.assertEqual(self.api.closed, [88, 1011])
+            self.assertEqual(self.api.terminated, [])
+        self.assertEqual(self.api.closed, [88, 1011, 1010])
 
     def test_pid_recycled_after_snapshot_closes_all_children_without_cleanup_authority(self):
         for birth in (200, 250):
