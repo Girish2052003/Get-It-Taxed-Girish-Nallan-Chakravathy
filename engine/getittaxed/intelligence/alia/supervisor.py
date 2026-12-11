@@ -18,6 +18,7 @@ class ProactiveSupervisor:
         self.owner = None
         self.recovery = None
         self.provisioning = None
+        self.operations = None
         self._last = {"state": "not_started"}
         self._recover_at = self._experiment_at = 0.
         self._last_wall = time.time()
@@ -59,6 +60,9 @@ class ProactiveSupervisor:
                 self._recover_count += self.recovery.recover_jobs()["recovered_jobs"]
                 cognitive = getattr(self.service, "cognitive", None)
                 if cognitive is not None:
+                    from .operational_runtime import OperationalRuntime
+                    self.operations = OperationalRuntime(self.service, policy=self.policy)
+                    self.operations.recover()
                     for scope in self.service.store.namespace_scopes(self.service.store.scope()):
                         if self.cancelled():
                             break
@@ -121,11 +125,17 @@ class ProactiveSupervisor:
                     return self._last
                 self.background._schedule_existing(config)
                 result = self.background.tick(resources=resources)
+                if resources is None:
+                    measured = self.background.resource_probe(self.service.config())
                 self._last = {key: value for key, value in result.items() if key in {"state", "reason", "job_id"}}
                 # Training runs first. Additional optional work has the same
                 # current privacy, idle, power, CPU, and foreground gates.
                 policy = self.policy.get()
                 if policy["proactive"] and not self.cancelled():
+                    if self.operations is not None:
+                        operation = self.operations.tick(resources=measured, cancelled=self.cancelled)
+                        self._last["operations"] = {key: value for key, value in operation.items()
+                            if key in {"status", "reason", "job_id", "kind", "result", "resource_adaptation"}}
                     if time.monotonic() >= self._recover_at:
                         recovered = self.recovery.inspect(cancelled=self.cancelled)
                         self._recover_at = time.monotonic() + policy["recovery_interval_seconds"]

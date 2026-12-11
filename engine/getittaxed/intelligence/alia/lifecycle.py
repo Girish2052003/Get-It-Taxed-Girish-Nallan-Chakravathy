@@ -282,6 +282,7 @@ class RuntimeController:
         self.active_audit = active_audit
         self.coordination = Coordination(data_dir, self._wake)
         self.local = None
+        self._operations = None
         self._lock = threading.RLock()
         self._update_lease = None
         self._closed = False
@@ -332,6 +333,10 @@ class RuntimeController:
                 self._last = {"state": "desktop_only", "authorized": False}
                 return self._last
             self._stop_local()
+            if self.policy.get()["login_startup"] and not self._startup.get("registered"):
+                # The existing login permission follows the current desktop's
+                # trusted private interpreter after an approved version update.
+                self._startup = LoginStartup(self.data_dir).configure(True)
             try:
                 result = self._client().request("hello")
                 self._last = {"state": "connected", **result}
@@ -457,10 +462,27 @@ class RuntimeController:
                 self._update_lease.close()
                 self._update_lease = None
             (self.root / "update-quiescence.json").unlink(missing_ok=True)
+            if self.service is None:
+                return {"state": "learning_unavailable", "update_barrier_released": True}
             return self.start()
 
     def dispatch(self, method, params):
         action = method.removeprefix("intelligence.alia.")
+        if action.startswith(("source.", "operations.")):
+            if self.service is None:
+                return {"status": "learning_unavailable"}
+            if self._operations is None:
+                from .operational_runtime import OperationalRuntime
+                self._operations = OperationalRuntime(self.service, policy=self.policy)
+            if action == "source.authorize":
+                with self.foreground("maintenance"):
+                    result = self._operations.dispatch(method, params)
+            else:
+                # Permission reduction must interrupt the running worker,
+                # rather than wait for that worker's lease to finish.
+                result = self._operations.dispatch(method, params)
+            self._wake()
+            return result
         if action in {"policy", "runtime.status"}:
             return self.status()
         if action == "onboard":

@@ -15,10 +15,13 @@ DEFAULT_POLICY = {
     "max_pack_bytes": 512 * 1024**2, "daily_download_bytes": 1024**3,
     "min_free_disk_mb": 1024, "experiment_interval_seconds": 3600,
     "recovery_interval_seconds": 300,
+    "prepare_selected_sources": False, "source_permission_epoch": None,
+    "preparation_max_bytes": 512 * 1024**2, "preparation_poll_seconds": 60,
+    "preparation_timeout_seconds": 30,
 }
 PRIVACY_CHOICES = frozenset({"enabled", "auto_learn", "auto_promote", "behavior_enabled",
                             "behavior_personalization", "background_learning"})
-POLICY_CHOICES = frozenset(DEFAULT_POLICY) - {"version", "onboarding_completed", "catalogue_sha256"}
+POLICY_CHOICES = frozenset(DEFAULT_POLICY) - {"version", "onboarding_completed", "catalogue_sha256", "source_permission_epoch"}
 
 
 def validate_policy(value):
@@ -28,14 +31,17 @@ def validate_policy(value):
     result.update(value)
     if type(result["version"]) is not int or result["version"] != POLICY_VERSION:
         raise ValueError("This intelligence policy requires a compatible application version.")
-    for key in ("onboarding_completed", "persistent_runtime", "login_startup", "proactive", "autonomous_provisioning"):
+    for key in ("onboarding_completed", "persistent_runtime", "login_startup", "proactive", "autonomous_provisioning", "prepare_selected_sources"):
         if type(result[key]) is not bool:
             raise ValueError("Intelligence permission switches must be true or false.")
     for key, low, high in (("max_pack_bytes", 1024, 8 * 1024**3),
                            ("daily_download_bytes", 1024, 32 * 1024**3),
                            ("min_free_disk_mb", 128, 1048576),
                            ("experiment_interval_seconds", 60, 604800),
-                           ("recovery_interval_seconds", 30, 86400)):
+                           ("recovery_interval_seconds", 30, 86400),
+                           ("preparation_max_bytes", 1024**2, 64 * 1024**3),
+                           ("preparation_poll_seconds", 10, 86400),
+                           ("preparation_timeout_seconds", 1, 300)):
         if type(result[key]) is not int or not low <= result[key] <= high:
             raise ValueError("The intelligence resource policy has an invalid bounded setting.")
     if result["max_pack_bytes"] > result["daily_download_bytes"]:
@@ -49,7 +55,12 @@ def validate_policy(value):
         raise ValueError("Automatic provisioning needs an explicitly authorized catalogue.")
     if result["login_startup"] and not result["persistent_runtime"]:
         raise ValueError("Login startup requires permission for the persistent runtime.")
-    if not result["onboarding_completed"] and (result["persistent_runtime"] or result["autonomous_provisioning"]):
+    epoch = result["source_permission_epoch"]
+    if epoch is not None and (type(epoch) not in {int, float} or not 0 < epoch < 1e12):
+        raise ValueError("The source preparation authorization time is invalid.")
+    if result["prepare_selected_sources"] and epoch is None:
+        raise ValueError("Selected-source preparation needs its disclosed authorization time.")
+    if not result["onboarding_completed"] and (result["persistent_runtime"] or result["autonomous_provisioning"] or result["prepare_selected_sources"]):
         raise ValueError("Complete intelligence onboarding before authorizing autonomous work.")
     return result
 
@@ -67,6 +78,7 @@ class PolicyStore:
         value = self.get()
         config = service.config() if service is not None else None
         recommendations = {"persistent_runtime": True, "login_startup": True, "proactive": True,
+                           "prepare_selected_sources": True,
                            "behavior_enabled": True, "enabled": True, "auto_learn": True,
                            "auto_promote": True, "background_learning": True}
         return {"policy": value, "onboarding_required": not value["onboarding_completed"],
@@ -75,7 +87,8 @@ class PolicyStore:
                 "fresh_install": self.fresh_install,
                 "disclosure": "Optional local intelligence uses approved audit experience and app interaction categories. "
                               "Login startup and work after closing the window require your permission. "
-                              "It does not observe other applications or collect input text, credentials, or financial values.",
+                              "Selected-source preparation reads folders you select in new audits after this permission and keeps private local snapshots; each folder can be revoked. "
+                              "Interaction learning records app categories, without observing other applications or collecting typed text or credentials.",
                 "existing_choices_preserved": True}
 
     def configure(self, choices, *, consent=False, service=None, catalogue_sha256=None):
@@ -90,7 +103,7 @@ class PolicyStore:
             previous = self.get()
             proposed = {**previous, **{k: v for k, v in choices.items() if k in POLICY_CHOICES}}
             permission_increase = any(proposed[key] and not previous[key] for key in
-                                      ("persistent_runtime", "login_startup", "autonomous_provisioning"))
+                                      ("persistent_runtime", "login_startup", "autonomous_provisioning", "prepare_selected_sources"))
             if service is not None:
                 old_privacy = service.config()
                 permission_increase = permission_increase or any(value and not old_privacy[key] for key, value in privacy.items())
@@ -98,6 +111,8 @@ class PolicyStore:
                 raise ValueError("Explicitly authorize these intelligence permissions first.")
             if consent is True:
                 proposed.update(onboarding_completed=True, consent_epoch=time.time())
+            if proposed["prepare_selected_sources"] and not previous["prepare_selected_sources"]:
+                proposed["source_permission_epoch"] = time.time()
             if catalogue_sha256 is not None:
                 if consent is not True:
                     raise ValueError("Authorize the selected catalogue before changing its trust commitment.")

@@ -109,25 +109,31 @@ class SourceIndex:
     def collection(inventory):
         return digest(["source-collection", str(inventory.get("root", ""))])
 
-    def _begin(self, scope, inventory):
+    def _begin(self, db, scope, inventory, protected_ids):
         collection = self.collection(inventory)
         generation = digest([inventory.get("sha256"), inventory.get("index_version"), INDEX_CONTRACT, FEATURE_VERSION])
-        with self.store.db() as db:
-            old = db.execute("SELECT * FROM source_collections WHERE scope=? AND collection=?",
-                             (scope, collection)).fetchone()
-            if old and (old["contract"] != INDEX_CONTRACT or old["feature_version"] != FEATURE_VERSION):
-                for name in ("source_members", "source_items", "source_terms", "source_progress"):
-                    db.execute("DELETE FROM " + name + " WHERE scope=? AND collection=?", (scope, collection))
-                old = None
-            epoch = old["epoch"] if old and old["generation"] == generation else 0
-            db.execute("INSERT OR REPLACE INTO source_collections VALUES(?,?,?,?,?,?)",
-                       (scope, collection, generation, epoch + 1, INDEX_CONTRACT, FEATURE_VERSION))
+        old = db.execute("SELECT * FROM source_collections WHERE scope=? AND collection=?",
+                         (scope, collection)).fetchone()
+        if old and protected_ids and (old["generation"] != generation or old["contract"] != INDEX_CONTRACT or old["feature_version"] != FEATURE_VERSION):
+            protected = set(protected_ids)
+            if any(row[0] in protected for row in db.execute("SELECT id FROM source_items WHERE scope=? AND collection=?", (scope, collection))):
+                from .runtime import LearningInterrupted
+                raise LearningInterrupted("A pinned source index generation cannot change during preparation.")
+        if old and (old["contract"] != INDEX_CONTRACT or old["feature_version"] != FEATURE_VERSION):
+            for name in ("source_members", "source_items", "source_terms", "source_progress"):
+                db.execute("DELETE FROM " + name + " WHERE scope=? AND collection=?", (scope, collection))
+            old = None
+        epoch = old["epoch"] if old and old["generation"] == generation else 0
+        db.execute("INSERT OR REPLACE INTO source_collections VALUES(?,?,?,?,?,?)",
+                   (scope, collection, generation, epoch + 1, INDEX_CONTRACT, FEATURE_VERSION))
         return collection, generation, epoch
 
-    def _put(self, db, scope, collection, table_id, member, item):
+    def _put(self, db, scope, collection, table_id, member, item, protected_ids=()):
         encoded = canonical(item)
         old = db.execute("SELECT payload FROM source_items WHERE scope=? AND collection=? AND id=?",
                          (scope, collection, item["id"])).fetchone()
+        if old is not None and item["id"] in protected_ids:
+            return
         if old is None or old[0] != encoded:
             db.execute("INSERT OR REPLACE INTO source_items VALUES(?,?,?,?,?,?,?)",
                        (scope, collection, item["id"], table_id, member, encoded, time.time()))
@@ -139,7 +145,8 @@ class SourceIndex:
             db.execute("UPDATE source_items SET seen=? WHERE scope=? AND collection=? AND id=?",
                        (time.time(), scope, collection, item["id"]))
 
-    def sample(self, inventory, *, scope, maximum, per_table, text_limit, config, row_builder, table_builder, file_builder):
+    def sample(self, inventory, *, scope, maximum, per_table, text_limit, config, row_builder, table_builder, file_builder,
+               cancelled=None, protected_ids=()):
         """Rotate table strata and sequential windows, with reservoir and novel-row slots.
 
         A later-table/row probe prevents the first items monopolizing every run.
@@ -147,23 +154,33 @@ class SourceIndex:
         enough bounded passes are allowed. No partial pass claims full coverage.
         """
         started = time.monotonic()
+        if not isinstance(protected_ids, (list, tuple, set)) or len(protected_ids) > config.get("source_index_max_items", 100000):
+            raise ValueError("Protected source index identities exceed the explicit feature budget.")
+        def check_cancel():
+            if cancelled is not None and cancelled():
+                from .runtime import LearningInterrupted
+                raise LearningInterrupted("Optional source preparation yielded before committing its index chunk.")
+        check_cancel()
         deadline = started + config.get("source_index_timeout_ms", 1000) / 1000
-        collection, generation, epoch = self._begin(scope, inventory)
-        files, tables = inventory.get("files", []), inventory.get("tables", [])
-        file_positions = spread_indices(len(files), maximum, epoch)
-        table_positions = spread_indices(len(tables), maximum, epoch)
-        documents = [file_builder(files[position], position) for position in file_positions]
-        chosen = [tables[position] for position in table_positions]
-        if chosen:
-            offset = epoch % len(chosen)
-            chosen = chosen[offset:] + chosen[:offset]
-        table_items = [table_builder(table) for table in chosen]
-        rows, errors, scanned = [], [], 0
-        budget = max(1, int(config.get("source_scan_rows", 4096)))
-        active_tables = min(len(chosen), maximum)
-        quota = max(1, min(per_table, maximum // max(1, active_tables)))
         with self.store.db() as db:
+            collection, generation, epoch = self._begin(db, scope, inventory, protected_ids)
+            files, tables = inventory.get("files", []), inventory.get("tables", [])
+            file_positions = spread_indices(len(files), maximum, epoch)
+            table_positions = spread_indices(len(tables), maximum, epoch)
+            documents = [file_builder(files[position], position) for position in file_positions]
+            chosen = [tables[position] for position in table_positions]
+            if chosen:
+                offset = epoch % len(chosen)
+                chosen = chosen[offset:] + chosen[:offset]
+            table_items = [table_builder(table) for table in chosen]
+            rows, errors, scanned = [], [], 0
+            budget = max(1, int(config.get("source_scan_rows", 4096)))
+            active_tables = min(len(chosen), maximum)
+            quota = max(1, min(per_table, maximum // max(1, active_tables)))
+            db.execute("CREATE TEMP TABLE protected_source_items(id TEXT PRIMARY KEY)")
+            db.executemany("INSERT OR IGNORE INTO protected_source_items VALUES(?)", [(identity,) for identity in protected_ids])
             for table, descriptor in zip(chosen, table_items):
+                check_cancel()
                 if time.monotonic() >= deadline:
                     break
                 member, table_id = _member(table), str(table["id"])
@@ -177,7 +194,7 @@ class SourceIndex:
                     db.execute("DELETE FROM source_progress WHERE scope=? AND collection=? AND table_id=?", (scope, collection, table_id))
                 db.execute("INSERT OR REPLACE INTO source_members VALUES(?,?,?,?,?,?)",
                            (scope, collection, table_id, member, generation, canonical(descriptor)))
-                self._put(db, scope, collection, table_id, member, descriptor)
+                self._put(db, scope, collection, table_id, member, descriptor, protected_ids)
                 if scanned >= budget or len(rows) >= maximum or time.monotonic() >= deadline:
                     continue
                 progress = db.execute("SELECT * FROM source_progress WHERE scope=? AND collection=? AND table_id=?",
@@ -217,8 +234,9 @@ class SourceIndex:
                     selected.sort(key=lambda item: item.get("row", 0))
                     rows.extend(selected)
                     for item in selected:
-                        self._put(db, scope, collection, table_id, member, item)
+                        self._put(db, scope, collection, table_id, member, item, protected_ids)
                 except Exception as exc:
+                    check_cancel()
                     errors.append({"table_id": table_id, "reason": type(exc).__name__})
             maximum_stored = config.get("source_index_max_items", 100000)
             maximum_bytes = config.get("max_state_bytes", 8 * 1024 * 1024)
@@ -228,7 +246,8 @@ class SourceIndex:
             db.execute("WITH ranked AS (SELECT rowid,ROW_NUMBER() OVER (ORDER BY seen DESC,rowid DESC) AS position,"
                 " SUM(length(CAST(payload AS BLOB))) OVER (ORDER BY seen DESC,rowid DESC) AS total_bytes "
                 "FROM source_items WHERE scope=?) DELETE FROM source_items WHERE scope=? AND rowid IN "
-                "(SELECT rowid FROM ranked WHERE position>? OR total_bytes>?)", (scope, scope, maximum_stored, maximum_bytes))
+                "(SELECT rowid FROM ranked WHERE position>? OR total_bytes>?) "
+                "AND id NOT IN (SELECT id FROM protected_source_items)", (scope, scope, maximum_stored, maximum_bytes))
             db.execute("DELETE FROM source_terms WHERE scope=? AND NOT EXISTS "
                        "(SELECT 1 FROM source_items i WHERE i.scope=source_terms.scope AND i.collection=source_terms.collection AND i.id=source_terms.id)", (scope,))
             db.execute("DELETE FROM source_members WHERE scope=? AND NOT EXISTS "
@@ -247,6 +266,7 @@ class SourceIndex:
             indexed = db.execute("SELECT count(*) FROM source_items i JOIN source_members m "
                                  "ON i.scope=m.scope AND i.collection=m.collection AND i.table_id=m.table_id AND i.member=m.member "
                                  "WHERE i.scope=? AND i.collection=? AND m.generation=?", (scope, collection, generation)).fetchone()[0]
+            check_cancel()
         available = sum(t.get("row_count", 0) for t in tables if type(t.get("row_count", 0)) is int)
         return {"documents": documents, "tables": table_items, "rows": rows,
                 "sampling": {"method": "rotating_strata_stream_windows_reservoir_and_structural_novelty", "epoch": epoch,
