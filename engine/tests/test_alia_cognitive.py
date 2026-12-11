@@ -373,7 +373,8 @@ class CognitiveIntegration(unittest.TestCase):
         scope = self.service.store.scope("client")["key"]
         inventory = source_fixture()
         table = inventory["tables"][0]
-        collection, generation, _ = index._begin(scope, inventory)
+        with self.service.store.db() as db:
+            collection, generation, _ = index._begin(db, scope, inventory, ())
         member = _member(table)
         with self.service.store.db() as db:
             db.execute("INSERT INTO source_members VALUES(?,?,?,?,?,?)", (scope, collection, table["id"], member, generation, "{}"))
@@ -390,6 +391,15 @@ class CognitiveIntegration(unittest.TestCase):
         self.assertFalse(cache["index_mutated"])
         protected = self.cognitive.operations.cache_plan(scope, pinned_ids=["stale"])
         self.assertFalse(protected["eviction_candidates"])
+        # A removed table can retain its member row while the collection has
+        # advanced to another inventory generation. It is stale even when the
+        # old row's content member still equals the cached item's member.
+        with self.service.store.db() as db:
+            index._begin(db, scope, source_fixture(revision="b"), ())
+        changed_generation = self.cognitive.operations.cache_plan(scope)
+        self.assertEqual({row["id"] for row in changed_generation["eviction_candidates"]}, {"current", "stale"})
+        protected_generation = self.cognitive.operations.cache_plan(scope, pinned_ids=["current"])
+        self.assertEqual([row["id"] for row in protected_generation["eviction_candidates"]], ["stale"])
 
 
 class ExperimentScheduling(unittest.TestCase):

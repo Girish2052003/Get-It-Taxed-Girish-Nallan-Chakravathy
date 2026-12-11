@@ -478,8 +478,8 @@ class BehavioralBackground(unittest.TestCase):
         memory.parent.mkdir()
         identity = "a" * 32
         with closing(sqlite3.connect(memory)) as db:
-            db.execute("CREATE TABLE memory_entries(id TEXT,state TEXT,trust TEXT)")
-            db.execute("INSERT INTO memory_entries VALUES(?,?,?)", (identity, "active", "engine_verified"))
+            db.execute("CREATE TABLE memory_entries(id TEXT,state TEXT,trust TEXT,scope TEXT,company TEXT,provenance TEXT)")
+            db.execute("INSERT INTO memory_entries VALUES(?,?,?,?,?,?)", (identity, "active", "engine_verified", "company", "client", "{}"))
             db.commit()
         original = sqlite3.connect
         observed = []
@@ -488,8 +488,8 @@ class BehavioralBackground(unittest.TestCase):
             observed.append(result)
             return result
         with patch("getittaxed.intelligence.service.sqlite3.connect", side_effect=tracked):
-            self.assertTrue(self.service._memory_evidence_valid([identity], {"organization_id": "local", "user_id": "local"}))
-            self.assertFalse(self.service._memory_evidence_valid(["b" * 32], {"organization_id": "local", "user_id": "local"}))
+            self.assertTrue(self.service._memory_evidence_valid([identity], {"organization_id": "local", "user_id": "local", "company": "client"}))
+            self.assertFalse(self.service._memory_evidence_valid(["b" * 32], {"organization_id": "local", "user_id": "local", "company": "client"}))
         self.assertEqual(len(observed), 2)
         for connection in observed:
             connection.close.assert_called_once()

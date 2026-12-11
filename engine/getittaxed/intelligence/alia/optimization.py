@@ -123,7 +123,9 @@ class OperationalOptimization:
             rows = db.execute("SELECT id,collection,table_id,member,seen,length(CAST(payload AS BLOB)) AS bytes "
                               "FROM source_items WHERE scope=? ORDER BY seen DESC,id LIMIT ?", (scope, maximum + 10001)).fetchall()
             current = {(row[0], row[1]): row[2] for row in db.execute(
-                "SELECT collection,table_id,member FROM source_members WHERE scope=?", (scope,))}
+                "SELECT m.collection,m.table_id,m.member FROM source_members m "
+                "JOIN source_collections c ON c.scope=m.scope AND c.collection=m.collection "
+                "WHERE m.scope=? AND m.generation=c.generation", (scope,))}
         pinned = set(pinned_ids)
         protected = [row for row in rows if row["id"] in pinned]
         retained = {row["id"] for row in protected}

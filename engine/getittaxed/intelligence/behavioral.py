@@ -101,11 +101,16 @@ class BehavioralLearning:
     def __init__(self, service):
         self.service, self.store = service, service.store
 
-    def scope(self, company, expected_scope=None, config=None):
-        scope = self.store.scope(company, config)
+    def scope(self, company, expected_scope=None, config=None, *, branch=""):
+        scope = self.store.scope(company, config, branch=branch)
         if expected_scope is not None and expected_scope != scope["key"]:
             raise ValueError("The learning workspace changed. Reload it before recording interactions.")
         return scope
+
+    def _permitted_now(self, scope):
+        present = self.store.config()
+        return (all(normalized(present[key]) == scope[key] for key in ("organization_id", "user_id"))
+                and all(present[key] for key in ("enabled", "behavior_enabled", "behavior_personalization")))
 
     def _context(self, scope, session=None):
         values = self.store.events(scope, 40, "behavior")
@@ -142,7 +147,7 @@ class BehavioralLearning:
             raise ValueError("Send between one and 64 interaction events at a time.")
         prepared = [validate_event(event) for event in events]
         company = params.get("company", "")
-        scope_value = self.scope(company, params.get("expected_scope"), config)
+        scope_value = self.scope(company, params.get("expected_scope"), config, branch=params.get("branch", ""))
         scope = scope_value["key"]
         records, feedback = [], []
         contexts = {}
@@ -240,7 +245,8 @@ class BehavioralLearning:
                 float(selected and top == event["action_id"]), algorithm_rewards=measured,
                 receipt=["app-choice", identity], source="observed_action_choice", evidence_ids=[identity]))
         if feedback:
-            queued = self.store.enqueue_training(company, "personalization", config=config)
+            queued = self.store.enqueue_training(company, "personalization",
+                config={**config, "_scope_branch": scope_value.get("branch", "")})
             self.store.prune(scope, "personalization")
             self.service.background.wake()
         return {"status": "recorded" if inserted else "already_recorded", "recorded": inserted,
@@ -268,7 +274,8 @@ class BehavioralLearning:
         if not isinstance(context, dict) or set(context) - {"previous_page"} or ("previous_page" in context and (
                 not isinstance(context["previous_page"], str) or context["previous_page"] not in PAGES)):
             raise ValueError("Suggestion context accepts the previous app page only.")
-        scope = self.scope(params.get("company", ""), params.get("expected_scope"))["key"]
+        scope_value = self.scope(params.get("company", ""), params.get("expected_scope"), branch=params.get("branch", ""))
+        scope = scope_value["key"]
         config = self.store.config()
         if not config["enabled"] or not config["behavior_enabled"] or not config["behavior_personalization"]:
             return {"status": "disabled", "ranking": [action["id"] for action in actions], "learned": False,
@@ -278,8 +285,16 @@ class BehavioralLearning:
         safe = [{"id": action["id"], "label": action["id"].replace("_", " ")} for action in actions]
         with self.service.lock:
             result = self.service._recommendations(params.get("company", ""), safe,
-                {"page": page, **self._context(scope)}, behavioral=True)
+                {"page": page, **self._context(scope)}, behavioral=True, branch=scope_value.get("branch", ""), expected_scope=scope)
+            if not self._permitted_now(scope_value) or result.get("status") in {"disabled", "cancelled"}:
+                return {"status": "cancelled", "ranking": [action["id"] for action in actions], "learned": False,
+                        "actions_performed": 0, "decision_id": None, "preference_hints": [],
+                        "summary": "The learning workspace or permission changed. Refresh before requesting suggestions."}
             result["preference_hints"] = self._hints(params, scope)
+            if not self._permitted_now(scope_value):
+                return {"status": "cancelled", "ranking": [action["id"] for action in actions], "learned": False,
+                        "actions_performed": 0, "decision_id": None, "preference_hints": [],
+                        "summary": "The learning workspace or permission changed. Refresh before requesting suggestions."}
         return result
 
     def preferences(self, params):
@@ -288,7 +303,8 @@ class BehavioralLearning:
 
     def _preferences(self, params):
         company, page = params.get("company", ""), params.get("page")
-        scope = self.scope(company, params.get("expected_scope"))["key"]
+        scope_value = self.scope(company, params.get("expected_scope"), branch=params.get("branch", ""))
+        scope = scope_value["key"]
         config = self.store.config()
         if not isinstance(page, str) or page not in PAGES:
             raise ValueError("Choose a known app page for a preference suggestion.")
@@ -315,7 +331,14 @@ class BehavioralLearning:
         if len(samples) < config["min_training_samples"] or len({sample["group"] for sample in samples}) < 3:
             return {"status": "insufficient_data", "kind": kind, "learned": False, "settings_changed": False,
                     "summary": "More independent examples of this choice are needed."}
-        result = self.service.request("personalization", {"items": items}, company=company)
+        snapshot = self.service.pin("", company, branch=scope_value.get("branch", ""))
+        if snapshot["scope"]["key"] != scope:
+            return {"status": "cancelled", "learned": False, "settings_changed": False,
+                    "summary": "The learning workspace changed before evaluation."}
+        result = self.service.request("personalization", {"items": items}, company=company, branch=scope_value.get("branch", ""), snapshot=snapshot)
+        if not self._permitted_now(scope_value):
+            return {"status": "cancelled", "learned": False, "settings_changed": False,
+                    "summary": "The learning workspace or permission changed during evaluation."}
         if result.get("decision_id"):
             self.service.mark_behavioral_decision(scope, result["decision_id"])
         ranked = result.get("ranking") or list(mapping)
@@ -326,6 +349,9 @@ class BehavioralLearning:
                           for model in self.store.champions(scope, "personalization")
                           if model["id"] in result["model_versions"].values())
         value = mapping[ranked[0]] if learned else None
+        if not self._permitted_now(scope_value):
+            return {"status": "cancelled", "learned": False, "settings_changed": False,
+                    "summary": "The learning workspace or permission changed during evaluation."}
         return {"status": result.get("status"), "kind": kind, "setting": key if kind == "setting" else None,
                 "value": value if kind == "setting" else None, "target_token": value if kind == "model" else None,
                 "learned": learned, "model_versions": result.get("model_versions", {}), "settings_changed": False,
@@ -346,10 +372,18 @@ class BehavioralLearning:
                     break
         return [hint for hint in hints if hint.get("learned")]
 
-    def forget(self, company, expected_scope=None):
-        scope = self.scope(company, expected_scope)["key"]
+    def forget(self, company, expected_scope=None, *, branch=""):
+        with self.service.lock:
+            return self._forget(company, expected_scope, branch=branch)
+
+    def _forget(self, company, expected_scope=None, *, branch=""):
+        scope_value = self.scope(company, expected_scope, branch=branch)
+        scope = scope_value["key"]
         with self.store.db() as db:
             db.execute("BEGIN IMMEDIATE")
+            present = json.loads(db.execute("SELECT value FROM meta WHERE key='config'").fetchone()[0])
+            if any(normalized(present[key]) != scope_value[key] for key in ("organization_id", "user_id")):
+                raise ValueError("The learning workspace changed. Reload it before forgetting interactions.")
             ids = {row[0] for row in db.execute("SELECT id FROM feedback WHERE scope=? AND source='implicit_preference'", (scope,))}
             removed_models = []
             for row in db.execute("SELECT id,payload FROM models WHERE scope=?", (scope,)).fetchall():
@@ -364,8 +398,8 @@ class BehavioralLearning:
             db.execute("DELETE FROM feedback_receipts WHERE scope=? AND source='implicit_preference'", (scope,))
             db.execute("DELETE FROM behavior_receipts WHERE scope=?", (scope,))
             db.execute("DELETE FROM events WHERE scope=? AND (kind='behavior' OR json_extract(payload,'$.behavioral')=1)", (scope,))
-            db.execute("DELETE FROM learning_jobs WHERE scope=? AND capability='personalization'", (scope,))
-            db.execute("DELETE FROM training_progress WHERE scope=? AND capability='personalization'", (scope,))
+            db.execute("DELETE FROM learning_jobs WHERE scope=? AND capability IN ('personalization','workflow_prediction')", (scope,))
+            db.execute("DELETE FROM training_progress WHERE scope=? AND capability IN ('personalization','workflow_prediction')", (scope,))
             if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='strategy_observations'").fetchone():
                 db.execute("DELETE FROM strategy_observations WHERE scope=? AND capability='personalization' "
                            "AND json_extract(payload,'$.source')='observed_action_choice'", (scope,))
@@ -379,6 +413,6 @@ class BehavioralLearning:
             # Aggregate selection statistics cannot separate interleaved implicit
             # and explicit rewards; clear that blended cache, keeping reviewed
             # feedback rows available to rebuild evaluated preferences.
-            db.execute("DELETE FROM performance WHERE scope=? AND capability='personalization'", (scope,))
+            db.execute("DELETE FROM performance WHERE scope=? AND capability IN ('personalization','workflow_prediction')", (scope,))
         return {"status": "forgotten", "feedback_removed": len(ids), "models_removed": len(removed_models),
                 "summary": "Removed this workspace's ordinary interaction history and derived models. Audit evidence is retained."}
