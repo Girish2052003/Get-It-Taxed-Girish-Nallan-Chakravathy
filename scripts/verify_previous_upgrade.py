@@ -21,8 +21,9 @@ def main():
     parser.add_argument("workspace",type=Path)
     parser.add_argument("evidence",type=Path)
     parser.add_argument("--from-version", choices=("0.1.0", "0.2.0"), default="0.1.0")
+    parser.add_argument("--to-version", default=__version__, help="Exact actual signed target, including the retained v1 trust chain")
     args=parser.parse_args()
-    require_newer_release(__version__, [args.from_version])
+    require_newer_release(args.to_version, [args.from_version])
     old_hash = PUBLISHED_PORTABLES[args.from_version]
     if os.name != "nt":raise RuntimeError("This gate requires native Windows.")
     if sha256_file(args.old_portable) != old_hash:raise RuntimeError("Old public release bytes changed.")
@@ -84,9 +85,9 @@ from getittaxed.updates import UpdateManager
 from getittaxed.config import SettingsStore
 print(json.dumps(UpdateManager(sys.argv[1],SettingsStore(sys.argv[1]).get()).install(sys.argv[2])))'''
     staged=script(install,data,args.update.resolve())
-    assert staged['version']==__version__ and version()==args.from_version
+    assert staged['version']==args.to_version and version()==args.from_version
     checks.append(f"Published {args.from_version} engine verified the real signed current update before staging")
-    activate();assert version()==__version__
+    activate();assert version()==args.to_version
     assert script(inspect_state,data)==before
     checks.append("Native activation preserved DPAPI credential, provider configuration, verified tasks and original attempt counts")
     memory_seed = '''import json,sys
@@ -106,7 +107,7 @@ print(json.dumps({str(p.relative_to(root)):hashlib.sha256(p.read_bytes()).hexdig
     subprocess.run([str(launcher),"--integration-test",str(integration)],check=True,timeout=240)
     subprocess.run([sys.executable,str(Path(__file__).with_name('verify_demo.py')),str(integration)],check=True,timeout=30)
     checks.append("Upgraded WPF desktop and its private engine completed the independent two-branch workbook oracle")
-    has_learning = version_components(__version__) >= (0, 5, 0)
+    has_learning = version_components(args.to_version) >= (0, 5, 0)
     learning_before = learning_fixture("seed_learning") if has_learning else None
     learning_files = file_fingerprints(data / "intelligence") if has_learning else None
     if has_learning and not learning_files:
@@ -123,7 +124,7 @@ print(json.dumps(UpdateManager(sys.argv[1],SettingsStore(sys.argv[1]).get()).rol
     assert script(memory_fingerprint,data)==retained_memory
     retained_learning_bytes()
     checks.append("Rollback reopened the original published runtime with user state intact")
-    script(install,data,args.update.resolve());activate();assert version()==__version__
+    script(install,data,args.update.resolve());activate();assert version()==args.to_version
     assert script(inspect_state,data)==before
     assert script(memory_fingerprint,data)==retained_memory
     retained_learning_bytes()
@@ -145,11 +146,11 @@ print(json.dumps({'trust':entry['trust'],'labels':entry['payload']['labels']}))'
             "old_binary_interpretation_tested": False, "actual_prediction_after_reupgrade": True,
             "financial_acceptance_claimed": False}
     args.evidence.parent.mkdir(parents=True,exist_ok=True)
-    args.evidence.write_text(json.dumps({'passed':True,'from_version':args.from_version,'to_version':__version__,
+    args.evidence.write_text(json.dumps({'passed':True,'from_version':args.from_version,'to_version':args.to_version,
         'old_portable_sha256':old_hash,'update_sha256':sha256_file(args.update),'checks':checks,
         'verified':{key:True for key in LEARNING_CHECKS} if has_learning else {},
         'learning_preservation':learning_preservation},indent=2),encoding='utf-8')
-    print(json.dumps({'passed':True,'checks':len(checks),'from_version':args.from_version,'to_version':__version__}))
+    print(json.dumps({'passed':True,'checks':len(checks),'from_version':args.from_version,'to_version':args.to_version}))
 
 
 if __name__=='__main__':main()

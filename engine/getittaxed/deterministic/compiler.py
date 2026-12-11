@@ -103,6 +103,60 @@ def _required_expression_fields(value):
     return set(inspect_expression(value)["variables"])
 
 
+def _predicate_fields(node):
+    if not node:
+        return set()
+    if "field" in node:
+        return {node["field"], *([node["value_field"]] if node.get("value_field") else [])}
+    return set().union(*(_predicate_fields(child) for key in ("all", "any") for child in node.get(key, [])),
+                       _predicate_fields(node.get("not")))
+
+
+def _plain_operand(raw, schema):
+    return (field_key(raw) in {field_key(name) for name in schema}
+            or bool(re.fullmatch(r"\[[^\[\]\r\n]+\]", raw))
+            or bool(re.fullmatch(r"[A-Za-z_][\w .]*", raw))
+            and not re.search(r"\b(?:minus|plus|times|divided|multiplied|difference|ratio|product|sum)\b", raw, re.I))
+
+
+def _definition_dependencies(label, definitions, schema, trail=()):
+    if label not in definitions:
+        return {label}
+    if label in trail:
+        raise RuleError("dependency_blocked", "Calculated fields contain a cycle.", candidates=[*trail, label])
+    definition = definitions[label]
+    if "aggregate" in definition:
+        raw = definition["aggregate"].get("field")
+        if not raw:
+            return set()
+        if _plain_operand(raw, schema):
+            # A measure named Sales = sum of Sales binds the original physical
+            # Sales input; its own output is not a recursive aggregate operand.
+            return {raw.strip("[] ")}
+        fields = _required_expression_fields(expression(raw, schema | set(definitions)))
+    else:
+        fields = _required_expression_fields(definition["expression"])
+    return set().union(*(_definition_dependencies(field, definitions, schema, (*trail, label)) for field in fields))
+
+
+def _inline_final_expression(text, definitions, eligible, trail=()):
+    # language.expression has already bracketed every recognized named
+    # definition. Preserve string literals and inline only exact bound names.
+    pieces = re.split(r'("(?:[^"]|"")*")', text)
+    def replace(match):
+        label = match[1]
+        if label not in eligible:
+            return match[0]
+        if label in trail:
+            raise RuleError("dependency_blocked", "Final calculated fields contain a cycle.", candidates=[*trail, label])
+        return "(" + _inline_final_expression(definitions[label]["expression"], definitions, eligible, (*trail, label)) + ")"
+    for index in range(0, len(pieces), 2):
+        pieces[index] = re.sub(r"\[([^\[\]\r\n]+)\]", replace, pieces[index])
+    result = "".join(pieces)
+    inspect_expression(result)
+    return result
+
+
 def _project_stage(relation, available, additions, *, units=None):
     columns = [{"heading": field, "field": field} for field in available if field not in additions]
     for label, expr in additions.items():
@@ -167,7 +221,7 @@ def _bind_population(required, intent, binder, refs):
     return relation, [item for index, item in enumerate(exclusions) if item["table_id"] not in selected and item not in exclusions[:index]]
 
 
-def _queries(requirement, intent, template, inventory, scope, guidance, advice, cancel):
+def _queries(requirement, intent, template, inventory, scope, guidance, advice, cancel, *, force_final_projection=False):
     if requirement.get("columns_unresolved"):
         raise RuleError("ambiguous", requirement["columns_unresolved"])
     outputs = requirement.get("output_columns", [])
@@ -190,7 +244,7 @@ def _queries(requirement, intent, template, inventory, scope, guidance, advice, 
     grouped = bool(intent.get("group_by"))
     if not grouped and (intent.get("having") or intent.get("having_where")):
         raise RuleError("unsupported", "A HAVING condition needs a grouped output and cannot be dropped from a row selection.")
-    grouped_projection = grouped and any(column["role"] == "value" for column in outputs)
+    grouped_projection = grouped and (force_final_projection or any(column["role"] == "value" for column in outputs))
     columns, measures, required = [], [], set()
     group_by = list(intent.get("group_by", []))
     required.update(group_by)
@@ -209,11 +263,11 @@ def _queries(requirement, intent, template, inventory, scope, guidance, advice, 
                 if spec:
                     if spec.get("field"):
                         raw = spec["field"]
-                        if field_key(raw) not in {field_key(field) for field in schema}:
+                        if not _plain_operand(raw, schema):
                             computed = expression(raw, schema | set(definitions))
-                            label = "calculation_" + fingerprint(computed)[:12]
-                            definitions[label] = {"expression": computed}
-                            spec["field"] = label
+                            intermediate = "calculation_" + fingerprint(computed)[:12]
+                            definitions[intermediate] = {"expression": computed}
+                            spec["field"] = intermediate
                         else:
                             required.add(raw)
                     measures.append({"heading": label, **spec})
@@ -233,7 +287,7 @@ def _queries(requirement, intent, template, inventory, scope, guidance, advice, 
     elif kind == "aggregate":
         if intent.get("field"):
             raw = intent["field"]
-            if field_key(raw) in {field_key(field) for field in schema}:
+            if _plain_operand(raw, schema):
                 required.add(raw)
             else:
                 expr = expression(raw, schema | set(definitions))
@@ -243,16 +297,9 @@ def _queries(requirement, intent, template, inventory, scope, guidance, advice, 
     elif kind == "lookup":
         required.add(intent["field"])
     for clause in [*intent.get("filters", []), *intent.get("having", [])]:
-        if clause["field"] not in {measure["heading"] for measure in measures}:
-            required.add(clause["field"])
-    def where_fields(node):
-        if not node:
-            return set()
-        if "field" in node:
-            return {node["field"]}
-        return set().union(*(where_fields(child) for key in ("all", "any") for child in node.get(key, [])), where_fields(node.get("not")))
-    required.update(where_fields(intent.get("where")))
-    required.update(where_fields(intent.get("having_where")) - {measure["heading"] for measure in measures})
+        required.update(_predicate_fields(clause) - {measure["heading"] for measure in measures})
+    required.update(_predicate_fields(intent.get("where")))
+    required.update(_predicate_fields(intent.get("having_where")) - {measure["heading"] for measure in measures})
     required.update(intent.get("deduplicate_by", []))
     for label, definition in definitions.items():
         if "expression" in definition:
@@ -277,6 +324,32 @@ def _queries(requirement, intent, template, inventory, scope, guidance, advice, 
             unit = _output_unit(template, requirement, index, pending[label], label, units.get(label))
             if unit:
                 units[label] = unit
+    final_expressions = {}
+    if kind == "table" and not grouped or grouped_projection:
+        selection = set().union(*(_predicate_fields(clause) for clause in [*intent.get("filters", []), *intent.get("having", [])]))
+        selection.update(_predicate_fields(intent.get("where")) | _predicate_fields(intent.get("having_where")))
+        selection.update(group_by); selection.update(intent.get("deduplicate_by", []))
+        selection.update(measure["field"] for measure in measures if measure.get("field"))
+        # A definition that is neither requested nor a helper of a requested
+        # calculation remains material; it cannot quietly disappear.
+        referenced = set().union(*(_required_expression_fields(value) for value in pending.values()))
+        selection.update(set(pending) - set(output_labels.values()) - referenced)
+        while True:
+            expanded = set().union(*(_required_expression_fields(pending[name]) for name in selection if name in pending))
+            if expanded <= selection:
+                break
+            selection.update(expanded)
+        eligible = set(pending) - selection
+        for column in columns:
+            label = column.get("field")
+            if label in eligible:
+                final_expressions[label] = _inline_final_expression(pending[label], definitions, eligible, (label,))
+                column.pop("field")
+                column["expression"] = final_expressions[label]
+                if units.get(label):
+                    column["unit"] = units[label]
+        for label in eligible:
+            pending.pop(label)
     def predicate_leaves(node):
         if not node:
             return []
@@ -363,6 +436,11 @@ def _queries(requirement, intent, template, inventory, scope, guidance, advice, 
             operation["field"] = intent["field"]
     elif kind == "lookup":
         operation["field"] = intent["field"]
+    if operation["type"] == "table":
+        # Exact final-column unavailability has its own independently checked
+        # partial receipt. Population, selection and grouped reductions remain
+        # atomic and are never relaxed by this flag.
+        operation["partial_output_contract"] = 1
     if intent.get("order_by"):
         headings = {column["heading"] for column in outputs}
         numeric = {column["heading"] for column in columns if column.get("value_type") == "decimal"} | {measure["heading"] for measure in measures}
@@ -375,6 +453,83 @@ def _queries(requirement, intent, template, inventory, scope, guidance, advice, 
         operation["order_by"] = order_by
     validate_query_schema(operation, inventory)
     return operation, [item for item in binder.receipts if item["table_id"] in {leaf["table_id"] for leaf in leaves}]
+
+
+def _partial_queries(requirement, intent, template, inventory, scope, guidance, advice, cancel):
+    """Compile separately known final outputs after proving the whole row set."""
+    outputs = requirement.get("output_columns", [])
+    if len(outputs) < 2 or not (intent.get("kind") == "table" or intent.get("group_by")) or intent.get("joins"):
+        raise RuleError("missing", "The complete requested operation has an unbound current operand.")
+    if inventory.get("errors") or not inventory.get("files") or any(
+            item.get("status") not in {"indexed", "text_only", "archive", "ok", "cached", "non_source"} for item in inventory["files"]):
+        raise RuleError("processing_failure", "A partial report requires a complete admitted source population.")
+    raw_definitions = dict(intent.get("definitions", {}))
+    labels = {}
+    for column in outputs:
+        label, inline = heading_definition(column["heading"])
+        labels[column["heading"]] = label
+        if inline:
+            raw_definitions[label] = inline
+    schema = _schema_fields(inventory, intent, guidance)
+    definitions = _prepare_definitions({**intent, "definitions": raw_definitions}, schema)
+    dependencies = {column["heading"]: _definition_dependencies(labels[column["heading"]], definitions, schema) for column in outputs}
+    mandatory = set(intent.get("group_by", [])) | set(intent.get("deduplicate_by", [])) | set(intent.get("detail_fields", []))
+    mandatory.update(_predicate_fields(intent.get("where")) | _predicate_fields(intent.get("having_where")))
+    mandatory.update(set().union(*(_predicate_fields(clause) for clause in [*intent.get("filters", []), *intent.get("having", [])])))
+    mandatory.update(order["field"] for order in intent.get("order_by", []))
+    referenced = set().union(*(_required_expression_fields(item["expression"]) for item in definitions.values() if "expression" in item))
+    mandatory.update(set(definitions) - set(labels.values()) - referenced)
+    mandatory = set().union(*(_definition_dependencies(label, definitions, schema) for label in mandatory))
+    required = set().union(mandatory, *dependencies.values())
+    binder = SourceBinder(inventory, scope, guidance=guidance, advice=advice, cancel=cancel)
+    from .source_binding import GENERIC_SOURCE
+    title = intent.get("source")
+    title = None if normalized(title or "") in GENERIC_SOURCE else title
+    tables = [table for table in inventory.get("tables", []) if table.get("metadata", {}).get("record_type", "table") == "table"
+              and (not title or binder._label(table, title))]
+    if not tables:
+        raise RuleError("missing", "The requested current source population is absent.")
+    missing = set()
+    for field in required:
+        failures = []
+        for table in tables:
+            try:
+                binder.bind_field(field, table, intent.get("aliases"))
+            except RuleError as exc:
+                failures.append(exc.category)
+        if len(failures) == len(tables) and set(failures) == {"missing"}:
+            missing.add(field)
+    if not missing or missing & mandatory:
+        raise RuleError("missing", "An unbound operand affects the current population, selection, grouping or output order.")
+    unknown = {heading: fields & missing for heading, fields in dependencies.items() if fields & missing}
+    known = [column for column in outputs if column["heading"] not in unknown]
+    if not known:
+        raise RuleError("missing", "No independently bound final output is available.")
+    retained_definitions = {label: raw for label, raw in raw_definitions.items()
+                            if not (_definition_dependencies(label, definitions, schema) & missing)}
+    # Inline definitions are still carried by each retained original heading;
+    # only separately stated caption definitions belong in this input mapping.
+    retained_definitions = {label: raw for label, raw in retained_definitions.items() if label in intent.get("definitions", {})}
+    reduced = {**requirement, "output_columns": known}
+    operation, bindings = _queries(reduced, {**intent, "definitions": retained_definitions}, template, inventory, scope,
+                                   guidance, advice, cancel, force_final_projection=True)
+    if operation["type"] != "table":
+        raise RuleError("unsupported", "The independently bound outputs do not form a safe final table projection.")
+    compiled = iter(operation["columns"])
+    columns = []
+    for column in outputs:
+        heading = column["heading"]
+        if heading in unknown:
+            fields = sorted(unknown[heading])
+            columns.append({"heading": heading, "unresolved": {"category": "missing",
+                "reason": "Requested output has no current binding for: " + ", ".join(fields) + ".",
+                "requested_expression": heading, "required_fields": fields}})
+        else:
+            columns.append(next(compiled))
+    operation.update(columns=columns, partial_output_contract=1,
+                     column_offsets=[column.get("column_offset", index) for index, column in enumerate(outputs)])
+    validate_query_schema(operation, inventory)
+    return operation, bindings
 
 
 def intent_from_requirement(requirement, scope):
@@ -429,12 +584,23 @@ def compile_requirement(requirement, template, inventory, scope, *, intent=None,
             operation, dependencies = _expression_task(requirement, intent, template)
             bindings = []
         else:
-            operation, bindings = _queries(requirement, intent, template, inventory, scope, guidance, advice, cancel)
+            try:
+                operation, bindings = _queries(requirement, intent, template, inventory, scope, guidance, advice, cancel)
+            except RuleError as error:
+                if error.category != "missing":
+                    raise
+                try:
+                    operation, bindings = _partial_queries(requirement, intent, template, inventory, scope, guidance, advice, cancel)
+                except RuleError:
+                    raise error
             dependencies = []
         return {"id": requirement["sheet"] + "!" + requirement["target"], "sheet": requirement["sheet"], "target": requirement["target"],
                 "kind": operation["type"], "depends_on": dependencies, "operation": operation,
                 "requirement_refs": copy.deepcopy(requirement["refs"]),
                 "deterministic": {"compiler_contract": COMPILER_CONTRACT, "status": "compiled", "clause_coverage": intent.get("coverage", []),
-                                  "bindings": bindings, "rules_sha256": fingerprint(intent), **({"reused_method": reused_method} if reused_method else {})}}
+                                  "bindings": bindings, "rules_sha256": fingerprint(intent),
+                                  **({"partial_output_intents": [copy.deepcopy(column["unresolved"]) for column in operation.get("columns", []) if "unresolved" in column]}
+                                     if any("unresolved" in column for column in operation.get("columns", [])) else {}),
+                                  **({"reused_method": reused_method} if reused_method else {})}}
     except (RuleError, ValueError) as exc:
         return unresolved(requirement, getattr(exc, "category", "unsupported"), str(exc), clause=getattr(exc, "clause", None), candidates=getattr(exc, "candidates", []))

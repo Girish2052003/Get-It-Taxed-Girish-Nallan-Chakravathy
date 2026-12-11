@@ -13,6 +13,7 @@ import subprocess
 import tempfile
 
 from published_release_history import release_platform_directories, previous_client_matrix, require_newer_release
+from release_trust import rotated, upgrade_matrix
 
 
 def validate_receipt(path, version):
@@ -20,9 +21,9 @@ def validate_receipt(path, version):
     path = Path(path)
     native = {f"native-{kind}-{directory}.json": platform
               for kind in ("package", "online") for platform, directory in release_platform_directories(version).items()}
-    historical = {"previous-online-" + item["case"] + ".json": item
-                  for item in previous_client_matrix(version)["include"]}
-    if path.name not in {"previous-upgrade-validation.json", "online-update-validation.json", *native, *historical}:
+    cases = upgrade_matrix(version)["include"] if rotated(version) else previous_client_matrix(version)["include"]
+    historical = {"previous-online-" + item["case"] + ".json": item for item in cases}
+    if path.name not in {"previous-upgrade-validation.json", "online-update-validation.json", "v06-requirements-release.json", *native, *historical}:
         raise ValueError("Only recognized generated release-evidence JSON may be refreshed")
     if path.is_symlink() or not path.is_file():
         raise ValueError("Release evidence must be a regular generated file")
@@ -30,9 +31,18 @@ def validate_receipt(path, version):
     receipt = json.loads(payload.decode("utf-8-sig"))
     if not isinstance(receipt, dict) or receipt.get("passed") is not True:
         raise ValueError("Only a successful CI receipt may replace public evidence")
-    field = "to_version" if path.name == "previous-upgrade-validation.json" else "release_version"
-    if receipt.get(field) != version:
+    field = "version" if path.name == "v06-requirements-release.json" else "to_version" if path.name == "previous-upgrade-validation.json" else "release_version"
+    target = historical.get(path.name, {}).get("to_version", version)
+    if receipt.get(field) != target:
         raise ValueError("Fresh evidence belongs to a different target release")
+    if path.name == "v06-requirements-release.json":
+        from verify_v06_requirements import EXPECTED_IDS, PLATFORMS
+        if (version != "0.6.0" or receipt.get("status") != "release_validated" or receipt.get("publication_allowed") is not True
+                or receipt.get("requirement_count") != 145 or [row.get("id") for row in receipt.get("requirements", [])] != EXPECTED_IDS
+                or any(row.get("status") != "validated" or row.get("release_gates_pending") for row in receipt["requirements"])
+                or set(receipt.get("native_platforms", [])) != PLATFORMS
+                or not re.fullmatch(r"[0-9a-f]{40}", str(receipt.get("source", {}).get("git_head")))):
+            raise ValueError("Formal release evidence has incomplete requirements, native gates or source identity")
     if path.name in native and (receipt.get("platform") != native[path.name]
                                or receipt.get("client_version") != version or receipt.get("version_after") != version):
         raise ValueError("Fresh native evidence has a different actual client identity")

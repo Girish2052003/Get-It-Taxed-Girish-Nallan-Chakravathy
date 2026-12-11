@@ -24,8 +24,13 @@ class FeedPublicationGate(unittest.TestCase):
         self.git(self.repo, "commit", "--allow-empty", "-m", "Original")
         self.base = self.git(self.repo, "rev-parse", "HEAD")
         (self.repo / "scripts").mkdir()
-        shutil.copy(ROOT / "scripts/delete_merged_branches.py", self.repo / "scripts")
-        feed = self.repo / "publisher/v1/feed.json"
+        for name in ("delete_merged_branches.py", "release_trust.py", "published_release_history.py"):
+            shutil.copy(ROOT / "scripts" / name, self.repo / "scripts")
+        (self.repo / "packaging").mkdir()
+        (self.repo / "packaging/published-clients.json").write_text('{"schema":1,"releases":[{"version":"0.1.0","portables":{"win-x64":{"asset":"GetItTaxed-0.1.0-Windows-x64.zip","sha256":"' + '1' * 64 + '"}}}]}')
+        (self.repo / "updates").mkdir()
+        (self.repo / "updates/stable.json").write_text('{"synthetic_original_key_feed":"preserve exact bytes"}\n')
+        feed = self.repo / "publisher/v0.6.0/feed.json"
         feed.parent.mkdir(parents=True)
         feed.write_text('{"test": true}\n')
         self.git(self.repo, "add", ".")
@@ -53,14 +58,16 @@ class FeedPublicationGate(unittest.TestCase):
         return subprocess.run(
             ["bash", "-eo", "pipefail", "-c", textwrap.dedent("\n".join(lines))],
             cwd=self.repo, capture_output=True, text=True,
-            env={**os.environ, "VERSION": "1", "TESTED_MAIN": self.tested, "ORIGINAL_MAIN": self.base},
+            env={**os.environ, "VERSION": "0.6.0", "TESTED_MAIN": self.tested, "ORIGINAL_MAIN": self.base},
         )
 
     def test_exact_tested_parent_can_publish_feed(self):
         result = self.activate()
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual(self.tested, self.git(self.remote, "rev-parse", "refs/heads/main^"))
-        self.assertEqual('{"test": true}', self.git(self.remote, "show", "refs/heads/main:updates/stable.json"))
+        self.assertEqual('{"test": true}', self.git(self.remote, "show", "refs/heads/main:updates/stable-v2.json"))
+        self.assertEqual('{"synthetic_original_key_feed":"preserve exact bytes"}',
+                         self.git(self.remote, "show", "refs/heads/main:updates/stable.json"))
 
     def test_rewind_after_check_keeps_remote_at_rewound_commit(self):
         hook = self.repo / ".git/hooks/post-commit"

@@ -36,7 +36,10 @@ jobs:
       with:
         python-version: '3.12'
     - run: python -m pip install -r engine/requirements.txt -r engine/requirements-dev.txt
-    - run: python -m unittest discover -s engine/tests -v
+    - name: Build and verify the private source-archive decoder
+      run: python scripts/build_archive_decoder.py --engine-dir engine --platform linux-x64 --evidence artifacts/archive-decoder.json
+    - name: Run the complete engine regression suite with source-bound test outcomes
+      run: python scripts/run_engine_checks.py --output artifacts/v06-requirements/engine-tests.json
       env:
         PYTHONPATH: engine
     - run: python -m getittaxed demo --data-dir artifacts/linux-demo
@@ -45,6 +48,10 @@ jobs:
     - run: python scripts/verify_demo.py artifacts/linux-demo
     - name: Compare chronological learning with a disabled baseline
       run: python scripts/benchmark_lifelong_learning.py --rounds 4 --output artifacts/lifelong-learning.json
+    - name: Measure day-one and longitudinal ALIA behavior
+      run: python scripts/benchmark_alia_longitudinal.py --output artifacts/v06-requirements/alia-longitudinal.json
+    - name: Measure actual saved reports and resource use in all three modes
+      run: python scripts/benchmark_three_modes.py --output artifacts/v06-requirements/three-mode-benchmark.json
     - name: Bind lifelong learning evidence to this source revision
       run: |
         python - <<'PYCODE'
@@ -81,8 +88,41 @@ jobs:
         name: Desktop-form-validation
         path: artifacts/desktop-form-validation/headless-*
         if-no-files-found: warn
+    - name: Require traceable implementation and executed acceptance for all v0.6 requirements
+      run: |
+        cp artifacts/desktop-form-validation/headless-bindings.json artifacts/v06-requirements/headless-bindings.json
+        python scripts/verify_v06_requirements.py --stage engine --directory artifacts/v06-requirements --source-commit "$GITHUB_SHA" --output artifacts/v06-requirements/v06-requirements-engine.json
+    - name: Preserve the exact requirement acceptance outcomes
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: V06-requirements-validation
+        path: artifacts/v06-requirements/
+        if-no-files-found: error
+  optional-ml-models:
+    name: Build pinned portable pretrained model assets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Install model packaging dependencies
+      run: python -m pip install -r engine/requirements.txt -r engine/requirements-dev.txt
+    - name: Build complete licensed model and tokenizer with pinned bytes
+      run: |
+        version=$(PYTHONPATH=engine python -c 'from getittaxed import __version__; print(__version__)')
+        python scripts/build_optional_ml_catalogue.py --model-assets --output artifacts/optional-ml --release-base-url "https://github.com/${{ github.repository }}/releases/download/v$version"
+    - uses: actions/upload-artifact@v4
+      with:
+        name: Optional-ML-model-assets
+        path: artifacts/optional-ml/
+        if-no-files-found: error
+        retention-days: 30
   optional-ml-packs:
     name: Build checked optional ML packs (${{ matrix.platform }})
+    needs: optional-ml-models
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     strategy:
@@ -110,6 +150,10 @@ jobs:
       with:
         python-version: '3.12'
         architecture: ${{ matrix.architecture }}
+    - uses: actions/download-artifact@v4
+      with:
+        name: Optional-ML-model-assets
+        path: portable-model-assets
     - name: Install native builder dependencies
       shell: bash
       run: |
@@ -124,7 +168,7 @@ jobs:
       shell: bash
       run: |
         version=$(PYTHONPATH=engine python -c 'from getittaxed import __version__; print(__version__)')
-        python scripts/build_optional_ml_catalogue.py --output artifacts/optional-ml --release-base-url "https://github.com/${{ github.repository }}/releases/download/v$version"
+        python scripts/build_optional_ml_catalogue.py --output artifacts/optional-ml --release-base-url "https://github.com/${{ github.repository }}/releases/download/v$version" --model-catalogue portable-model-assets/optional-ml-catalogue-model-assets.json
     - name: Preserve optional library packages and availability evidence
       if: always()
       uses: actions/upload-artifact@v4
@@ -148,6 +192,13 @@ jobs:
       run: |
         set -o pipefail
         mkdir -p artifacts
+        python scripts/benchmark_financial_execution.py \
+          --workspace "$RUNNER_TEMP/getittaxed-financial-1000" \
+          --report artifacts/financial-execution-1000.json \
+          --files 1000 --rows-per-file 2 --pilot-files 100 \
+          --reserve-bytes 1073741824 --workers 2 \
+          --timeout-seconds 1800 --task-timeout-seconds 600 \
+          2>&1 | tee artifacts/financial-execution-1000.log
         python scripts/benchmark_financial_execution.py \
           --workspace "$RUNNER_TEMP/getittaxed-financial-10000" \
           --report artifacts/financial-execution-10000.json \
@@ -174,6 +225,27 @@ jobs:
       with:
         name: Financial-scale-validation
         path: artifacts/
+        if-no-files-found: error
+  source-scale:
+    name: Reconcile complete 100000 and 1000000-file source populations
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - run: python -m pip install -r engine/requirements.txt
+    - name: Measure real physical files and independently reconcile raw records
+      run: |
+        python scripts/benchmark_sources.py --workspace "$RUNNER_TEMP/source-scale-100000" --report artifacts/source-scale-100000.json --files 100000 --content-groups 1000 --rows-per-file 2
+        python scripts/benchmark_sources.py --workspace "$RUNNER_TEMP/source-scale-1000000" --report artifacts/source-scale-1000000.json --files 1000000 --content-groups 16 --rows-per-file 2
+    - name: Preserve source population acceptance
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: Source-scale-validation
+        path: artifacts/source-scale-*.json
         if-no-files-found: error
   windows:
     runs-on: ${{ matrix.runner }}
@@ -396,7 +468,7 @@ jobs:
     needs:
     - targets
   cleanup:
-    needs: [targets, engine, optional-ml-packs, financial-scale, windows, posix, universal-build, universal-install, universal-posix-build, universal-posix-install]
+    needs: [targets, engine, optional-ml-models, optional-ml-packs, financial-scale, source-scale, windows, posix, universal-build, universal-install, universal-posix-build, universal-posix-install]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.targets.outputs.publication_allowed == 'true'
     permissions:
       contents: write
@@ -406,8 +478,10 @@ jobs:
   release:
     needs:
     - engine
+    - optional-ml-models
     - optional-ml-packs
     - financial-scale
+    - source-scale
     - windows
     - posix
     - universal-install
@@ -432,7 +506,15 @@ jobs:
       with:
         name: Financial-scale-validation
         path: financial-scale-evidence
-    - run: cp financial-scale-evidence/financial-execution-10000.json release-files/financial-execution-10000.json
+    - run: cp financial-scale-evidence/financial-execution-1000.json financial-scale-evidence/financial-execution-10000.json release-files/
+    - uses: actions/download-artifact@v4
+      with:
+        name: Source-scale-validation
+        path: release-files
+    - uses: actions/download-artifact@v4
+      with:
+        name: V06-requirements-validation
+        path: release-files
     - uses: actions/download-artifact@v4
       with:
         name: Lifelong-learning-validation
@@ -446,7 +528,7 @@ jobs:
     - name: Validate exact native optional libraries and stage their catalogue
       run: |
         python -m pip install -r engine/requirements.txt -r engine/requirements-dev.txt
-        python scripts/build_optional_ml_catalogue.py --merge optional-ml-evidence/optional-ml-catalogue-*.json --output release-files/ML-Catalogue.json
+        python scripts/build_optional_ml_catalogue.py --merge optional-ml-evidence/optional-ml-catalogue-*.json --require-model-assets --output release-files/ML-Catalogue.json
         python - <<'PYCODE'
         import json, os, shutil
         from pathlib import Path
@@ -540,7 +622,7 @@ jobs:
                 with path.open('rb') as source:
                     output.write(hashlib.file_digest(source, 'sha256').hexdigest() + '  ' + path.name + '\n')
         PY
-        printf '%s\n' "Product: Get It Taxed" "Version: $version" "Source commit: $RELEASE_COMMIT" "Successful workflow: https://github.com/$GH_REPO/actions/runs/$RELEASE_RUN_ID" "Required jobs: engine including chronological learning-on/off comparison, verified optional-library catalogues for all five native process targets, complete synthetic financial-scale validation (10000 unique workbooks), native Windows x64/ARM64 and Linux x64/ARM64, Windows x86 execution on x64 under WOW64, universal Windows automatic and explicit compatibility cases, universal Linux deb/tar on x64/ARM64" "Execution checks: installed desktop/private-engine audit, independent workbook oracle, secure credentials, local inference lifecycle, update/recovery and architecture rejection" "x86 boundary: WOW64 execution does not establish a native 32-bit Windows OS or native 32-bit inference runtime" "Binary hashes: SHA256SUMS.txt" > BUILD-RECEIPT.txt
+        printf '%s\n' "Product: Get It Taxed" "Version: $version" "Source commit: $RELEASE_COMMIT" "Successful workflow: https://github.com/$GH_REPO/actions/runs/$RELEASE_RUN_ID" "Required jobs: engine including all 145 traced requirements, longitudinal learning-on/off and actual three-mode comparisons, pinned pretrained model assets and verified optional-library catalogues for all five native process targets, complete synthetic financial-scale validation (1000 and 10000 unique workbooks), source indexing validation (100000 and 1000000 physical files), native Windows x64/ARM64 and Linux x64/ARM64, Windows x86 execution on x64 under WOW64, universal Windows automatic and explicit compatibility cases, universal Linux deb/tar on x64/ARM64" "Execution checks: installed desktop/private-engine audit, independent workbook oracle, secure credentials, local inference lifecycle, update/recovery and architecture rejection" "x86 boundary: WOW64 execution does not establish a native 32-bit Windows OS or native 32-bit inference runtime" "Binary hashes: SHA256SUMS.txt" > BUILD-RECEIPT.txt
         python - <<'PY'
         import os, subprocess, sys
         from pathlib import Path

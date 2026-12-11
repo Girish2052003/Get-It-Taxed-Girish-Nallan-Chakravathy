@@ -1,0 +1,115 @@
+name: Build acceptance-only publisher trust transition
+on:
+  workflow_dispatch:
+    inputs:
+      source_commit:
+        description: Exact production candidate commit (40 hex characters)
+        required: true
+        type: string
+      production_version:
+        description: Production candidate version (for example 0.6.0)
+        required: true
+        type: string
+      acceptance_version:
+        description: Next patch identity for isolated acceptance only (for example 0.6.1)
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: trust-acceptance-${{ inputs.source_commit }}
+  cancel-in-progress: false
+jobs:
+  native:
+    name: Acceptance-only native build (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: win-x64
+            architecture: x64
+            runner: windows-2022
+          - platform: win-arm64
+            architecture: arm64
+            runner: windows-11-arm
+          - platform: win-x86
+            architecture: x86
+            runner: windows-2022
+          - platform: linux-x64
+            architecture: x64
+            runner: ubuntu-24.04
+          - platform: linux-arm64
+            architecture: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_commit }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.architecture == 'x86' && '3.12.10' || '3.12' }}
+          architecture: ${{ matrix.architecture }}
+      - name: Stamp only the isolated acceptance identity
+        shell: bash
+        env:
+          CANDIDATE_COMMIT: ${{ inputs.source_commit }}
+          PRODUCTION_VERSION: ${{ inputs.production_version }}
+          ACCEPTANCE_VERSION: ${{ inputs.acceptance_version }}
+        run: python scripts/stamp_acceptance_version.py --candidate "$CANDIDATE_COMMIT" --production-version "$PRODUCTION_VERSION" --acceptance-version "$ACCEPTANCE_VERSION" --output artifacts/acceptance-version-stamp.json
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Install native Linux desktop services
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth libx11-6 libice6 libsm6 libfontconfig1 libglib2.0-0 libgl1 libicu74 libssl3 zlib1g gnome-keyring dbus-x11 binutils
+      - name: Install architecture-specific build dependencies
+        shell: bash
+        env:
+          ARCHITECTURE: ${{ matrix.architecture }}
+        run: |
+          requirements=engine/requirements.txt
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            requirements=artifacts/acceptance-build-requirements.txt
+            python scripts/windows_runtime.py requirements --architecture "$ARCHITECTURE" --requirements engine/requirements.txt --output "$requirements"
+          fi
+          python -m pip install -r "$requirements" -r engine/requirements-dev.txt
+      - name: Ensure Windows installer compiler
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Test-Path 'C:/Program Files (x86)/Inno Setup 6/ISCC.exe')) { choco install innosetup -y --no-progress }
+          ./packaging/test-installer-compile.ps1
+      - name: Build and execute the actual Windows installer, desktop and recovery gates
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $options = @{}
+          if ('${{ matrix.architecture }}' -eq 'x86') { $options.AllowCompatibilityHost = $true }
+          ./packaging/build.ps1 -Architecture '${{ matrix.architecture }}' @options
+      - name: Build and execute the actual Linux installer, desktop and recovery gates
+        if: runner.os == 'Linux'
+        run: xvfb-run -a -s '-screen 0 1600x1000x24' python packaging/build-posix.py --platform '${{ matrix.platform }}' --output artifacts
+      - name: Bind exact native artifacts to the candidate source
+        shell: bash
+        run: python scripts/acceptance_artifacts.py finalize --directory artifacts --stamp artifacts/acceptance-version-stamp.json --platform '${{ matrix.platform }}'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Trust-acceptance-${{ matrix.platform }}
+          compression-level: 0
+          retention-days: 30
+          if-no-files-found: error
+          path: |
+            artifacts/GetItTaxed-*.zip
+            artifacts/acceptance-version-stamp.json
+            artifacts/acceptance-build-*.json
+            artifacts/native-architecture.json
+            artifacts/installed-native-architecture.json
+            artifacts/portable-integrity.json
+            artifacts/update-validation.json
+            artifacts/posix-build.json
+            artifacts/installer-validation.json
+            artifacts/installed-demo/desktop-integration.json

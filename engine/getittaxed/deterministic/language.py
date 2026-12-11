@@ -233,6 +233,12 @@ def condition(text, scope):
     match = re.fullmatch(r"(.+?)\s*(?:is\s+|having\s+)?(" + COMPARISON_PATTERN + r")\s*(.+)", raw, re.I)
     if match:
         field = clean_field(re.sub(r"\s+(?:is|having)$", "", match[1], flags=re.I))
+        operand = re.fullmatch(r"\[([^\[\]\r\n]+)\](?:\s+as\s+(exact|text|decimal|date))?", match[3].strip(), re.I)
+        if operand:
+            operator = COMPARISONS[normalized(match[2])]
+            mode = (normalized(operand[2]) if operand[2] else "date" if re.search(r"\b(?:before|after)\b", match[2], re.I)
+                    else "decimal" if operator in {"gt", "ge", "lt", "le"} else "exact")
+            return [{"field": field, "op": operator, "value_field": clean_field(operand[1]), "value_type": mode}]
         value, value_type = literal(match[3], field, scope)
         if COMPARISONS[normalized(match[2])] in {"gt", "ge", "lt", "le"} and value_type == "text":
             raise RuleError("ambiguous", "An ordered comparison needs a proven numeric or date bound; lexical text ordering must be stated explicitly.", clause=raw)

@@ -1,3 +1,11 @@
+# Current 0.6.0 release acceptance
+
+The [0.6.0 acceptance guide](V06-ACCEPTANCE.md) and [145-requirement register](specs/v06-traceability.json) define the source-bound engine, desktop, learning, financial, scale and native installer/update/rollback gates. A development checkpoint or historical result is not a new successful release receipt. The final public `v06-requirements-release.json`, `BUILD-RECEIPT.txt` and online delivery receipts identify what actually passed.
+
+The historical records below retain their original scope and outcomes.
+
+---
+
 # Get It Taxed 0.5.0 — implementation and acceptance evidence
 
 ## Current continual-learning release

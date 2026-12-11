@@ -1,5 +1,5 @@
 #ifndef AppVersion
-  #define AppVersion "0.5.0"
+  #define AppVersion "0.6.0"
 #endif
 #ifndef UniversalInstaller
   #define UniversalInstaller 0
@@ -74,13 +74,14 @@ Name: desktopicon; Description: "Create a desktop shortcut"; GroupDescription: "
 ; Only a positively identified installation can have its PROGRAM subtree
 ; replaced. Never delete {app} itself or the separate user-data directory.
 Type: filesandordirs; Name: "{app}\app"; Check: ReplaceOwnedApplication
-Type: filesandordirs; Name: "{app}\rollback"; Check: ChangingArchitecture
-Type: filesandordirs; Name: "{app}\rollback-failed"; Check: ChangingArchitecture
-Type: filesandordirs; Name: "{app}\.failed-update"; Check: ChangingArchitecture
-Type: filesandordirs; Name: "{app}\.update-staging"; Check: ChangingArchitecture
+Type: filesandordirs; Name: "{app}\rollback"; Check: ChangingRecoveryIdentity
+Type: filesandordirs; Name: "{app}\rollback-failed"; Check: ChangingRecoveryIdentity
+Type: filesandordirs; Name: "{app}\.failed-update"; Check: ChangingRecoveryIdentity
+Type: filesandordirs; Name: "{app}\.update-staging"; Check: ChangingRecoveryIdentity
 
 [Files]
 #if Int(UniversalInstaller)
+Source: "{#X64SourceDir}\engine\getittaxed\release-public-key.txt"; DestName: "installer-publisher-key.txt"; Flags: dontcopy
 Source: "{#X64SourceDir}\*"; DestDir: "{app}\app"; Flags: ignoreversion recursesubdirs createallsubdirs; Check: InstallX64
 Source: "{#X64SourceDir}\..\GetItTaxed.Launcher.exe"; DestDir: "{app}"; Flags: ignoreversion; Check: InstallX64
 Source: "{#X64SourceDir}\..\manifest.json"; DestDir: "{app}"; DestName: "package-manifest.json"; Flags: ignoreversion; Check: InstallX64
@@ -93,6 +94,7 @@ Source: "{#X86SourceDir}\..\GetItTaxed.Launcher.exe"; DestDir: "{app}"; Flags: i
 Source: "{#X86SourceDir}\..\manifest.json"; DestDir: "{app}"; DestName: "package-manifest.json"; Flags: ignoreversion; Check: InstallX86
   #endif
 #else
+Source: "{#SourceDir}\engine\getittaxed\release-public-key.txt"; DestName: "installer-publisher-key.txt"; Flags: dontcopy
 Source: "{#SourceDir}\*"; DestDir: "{app}\app"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#SourceDir}\..\GetItTaxed.Launcher.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\..\manifest.json"; DestDir: "{app}"; DestName: "package-manifest.json"; Flags: ignoreversion
@@ -133,6 +135,7 @@ var
   PayloadArchitecture: String;
   PreviousArchitecture: String;
   OwnedApplication: Boolean;
+  PublisherTrustChanges: Boolean;
   ArchitecturePage: TInputOptionWizardPage;
   NativeChoiceIndex: Integer;
   CompatibilityChoiceIndex: Integer;
@@ -496,7 +499,7 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Directory, DataDirectory: String;
-  Value: AnsiString;
+  Value, PreviousPublisherKey, InstallerPublisherKey: AnsiString;
 begin
   ReleaseDesktopInstallationGate;
   ReadArchitectureChoice;
@@ -536,11 +539,26 @@ begin
     Exit;
   end;
   PreviousArchitecture := '';
+  PublisherTrustChanges := False;
   if OwnedApplication then
   begin
     if LoadStringFromFile(AddBackslash(Directory) + 'app\engine\getittaxed\release-platform.txt', Value) then
       PreviousArchitecture := Trim(Value)
     else PreviousArchitecture := 'win-x64';  // Releases before architecture markers contained only x64.
+    ExtractTemporaryFile('installer-publisher-key.txt');
+    if not LoadStringFromFile(ExpandConstant('{tmp}\installer-publisher-key.txt'), InstallerPublisherKey) then
+    begin
+      Result := 'The trusted installer publisher identity is unavailable. Download this installer again from the publisher.';
+      Exit;
+    end;
+    if not LoadStringFromFile(AddBackslash(Directory) + 'app\engine\getittaxed\release-public-key.txt', PreviousPublisherKey) then
+    begin
+      Result := 'The existing publisher identity is unavailable. Preserve this installation and use a separate program folder.';
+      Exit;
+    end;
+    PublisherTrustChanges := Trim(PreviousPublisherKey) <> Trim(InstallerPublisherKey);
+    if PublisherTrustChanges then
+      Log('Explicit installer publisher trust handoff: replacing program recovery history; separate user appdata is retained.');
   end;
   // x86 has no DuckDB wheel. Preserve the existing reader and all commitments
   // instead of replacing it with an application that cannot reopen old runs.
@@ -587,6 +605,14 @@ end;
 function ChangingArchitecture: Boolean;
 begin
   Result := OwnedApplication and (PreviousArchitecture <> 'win-' + PayloadArchitecture);
+end;
+
+function ChangingRecoveryIdentity: Boolean;
+begin
+  // An old-key rollback is not an update under the newly installed publisher.
+  // Only program recovery directories are cleared. Settings, credentials,
+  // models, audit history and sources live in the separate user-data folder.
+  Result := ChangingArchitecture or (OwnedApplication and PublisherTrustChanges);
 end;
 
 function InstallX64: Boolean;

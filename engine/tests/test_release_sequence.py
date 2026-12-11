@@ -23,6 +23,12 @@ class ReleaseSequenceTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
+        # Existing fixtures model the 0.5 publication boundary. The real
+        # registry now also contains the subsequently published 0.5 clients.
+        baseline = {version: value for version, value in HISTORY.PUBLISHED_PORTABLES.items()
+                    if HISTORY.version_components(version) < (0, 5, 0)}
+        context = patch.dict(HISTORY.PUBLISHED_PORTABLES, baseline, clear=True)
+        context.start(); self.addCleanup(context.stop)
 
     def fixture(self, target="0.5.0", active="0.5.0", manifest="0.5.0"):
         metadata = self.root / "publisher" / ("v" + target)
@@ -34,7 +40,13 @@ class ReleaseSequenceTests(unittest.TestCase):
         (metadata / "feed.json").write_text(json.dumps(intended))
         (metadata / "manifest.json").write_text(json.dumps({"version": manifest}))
         activated = {"release": {"version": active}, "signature": "sequencing-fixture"}
-        (self.root / "updates/stable.json").write_text(json.dumps(activated))
+        path = "updates/stable-v2.json" if HISTORY.version_components(target) >= (0, 6, 0) else "updates/stable.json"
+        (self.root / path).write_text(json.dumps(activated))
+        if path.endswith("stable-v2.json"):
+            legacy = self.root / "publisher/v0.5.0/feed.json"
+            legacy.parent.mkdir(parents=True)
+            legacy.write_text('{"synthetic_original_key_feed":"preserved"}\n')
+            (self.root / "updates/stable.json").write_bytes(legacy.read_bytes())
 
     def test_code_merge_cannot_certify_same_version_as_an_upgrade(self):
         self.fixture(target="0.2.0", active="0.2.0", manifest="0.2.0")
@@ -116,8 +128,9 @@ class ReleaseSequenceTests(unittest.TestCase):
         with patch.dict(HISTORY.PUBLISHED_CLIENTS, {"0.4.1": {"win-x64": HISTORY.PUBLISHED_CLIENTS["0.4.1"]["win-x64"]}}):
             with self.assertRaisesRegex(ValueError, "missing exact historical"):
                 HISTORY.previous_client_matrix("0.5.0", published_version="0.4.1")
-        with self.assertRaisesRegex(ValueError, "missing exact historical"):
+        with patch.dict(HISTORY.PUBLISHED_CLIENTS, {"0.5.0": {}}), self.assertRaisesRegex(ValueError, "missing exact historical"):
             HISTORY.previous_client_matrix("0.6.0", published_version="0.5.0")
+        self.assertEqual(len(HISTORY.previous_client_matrix("0.6.0", published_version="0.5.0")["include"]), 16)
         # A publisher rerun after successful feed activation remains possible.
         self.assertEqual(len(HISTORY.previous_client_matrix("0.5.0", published_version="0.5.0")["include"]), 11)
 
@@ -143,7 +156,8 @@ class ReleaseSequenceTests(unittest.TestCase):
 
     def test_published_registry_retains_old_windows_and_every_real_six_platform_client(self):
         history = HISTORY.load_published_clients()
-        self.assertEqual(set(history), {"0.1.0", "0.2.0", "0.3.0", "0.4.1"})
+        self.assertEqual(set(history), {"0.1.0", "0.2.0", "0.3.0", "0.4.1", "0.5.0"})
+        self.assertEqual(set(history["0.5.0"]), {"win-x64", "win-arm64", "win-x86", "linux-x64", "linux-arm64"})
         self.assertEqual(set(history["0.3.0"]), {"win-x64", "win-arm64", "linux-x64", "linux-arm64", "osx-x64", "osx-arm64"})
         self.assertNotIn("win-x86", history["0.3.0"], "A new target has no fictional previous published application")
         matrix = HISTORY.previous_client_matrix("0.4.0")["include"]
@@ -196,9 +210,9 @@ class ReleaseSequenceTests(unittest.TestCase):
         git("checkout-index", "--all", "--force")
         self.assertEqual(values, {name: (self.root / name).read_bytes() for name in values})
 
-    def multi_arch_fixture(self):
-        self.fixture()
-        metadata = self.root / "publisher/v0.5.0"
+    def multi_arch_fixture(self, version="0.5.0"):
+        self.fixture(target=version, active=version, manifest=version)
+        metadata = self.root / "publisher" / ("v" + version)
         (metadata / "manifest.json").unlink()
         envelopes = {}
         # Keep this fixture independent of the implementation's platform map:
@@ -208,29 +222,30 @@ class ReleaseSequenceTests(unittest.TestCase):
         for platform, directory in platforms.items():
             folder = metadata / directory
             folder.mkdir()
-            release = {"version": "0.5.0", "platform": platform, "sha256": platform * 8,
+            release = {"version": version, "platform": platform, "sha256": platform * 8,
                        "download_url": "https://publisher.example/" + platform, "release_notes": "sequencing only"}
             envelopes[platform] = {"release": release, "signature": "sequencing-" + platform}
-            (folder / "manifest.json").write_text(json.dumps({"version": "0.5.0", "platform": platform}))
+            (folder / "manifest.json").write_text(json.dumps({"version": version, "platform": platform}))
             (folder / "feed.json").write_text(json.dumps(envelopes[platform]))
         combined = {"release": {key: envelopes["win-x64"]["release"][key] for key in ("version", "sha256", "download_url", "release_notes")},
                     "signature": "legacy-sequencing", "releases": envelopes}
         (metadata / "feed.json").write_text(json.dumps(combined))
-        (self.root / "updates/stable.json").write_text(json.dumps(combined))
+        active = "stable-v2.json" if HISTORY.version_components(version) >= (0, 6, 0) else "stable.json"
+        (self.root / "updates" / active).write_text(json.dumps(combined))
         return metadata, combined
 
     def test_windows_linux_layout_requires_all_exact_platform_metadata_entries(self):
-        metadata, combined = self.multi_arch_fixture()
-        self.assertEqual(HISTORY.delivery_target(self.root, "0.5.0"), "0.5.0")
+        metadata, combined = self.multi_arch_fixture("0.6.0")
+        self.assertEqual(HISTORY.delivery_target(self.root, "0.6.0"), "0.6.0")
         # This is the first distribution job: no current engine or third-party
         # package is installed yet, so the readiness command must remain stdlib.
         command = subprocess.run(
             [sys.executable, "-S", str(REPOSITORY / "scripts/published_release_history.py"),
-             "--repository-root", str(self.root), "--expected-version", "0.5.0"],
+             "--repository-root", str(self.root), "--expected-version", "0.6.0"],
             env=dict(os.environ, PYTHONPATH=""), cwd=self.root,
             capture_output=True, text=True, timeout=30)
         self.assertEqual(command.returncode, 0, command.stderr)
-        self.assertEqual(command.stdout.strip(), "0.5.0")
+        self.assertEqual(command.stdout.strip(), "0.6.0")
         altered = json.loads((metadata / "arm64/feed.json").read_text())
         altered["signature"] = "different-platform-commitment"
         (metadata / "arm64/feed.json").write_text(json.dumps(altered))
@@ -242,7 +257,7 @@ class ReleaseSequenceTests(unittest.TestCase):
                 incomplete = json.loads(json.dumps(combined))
                 del incomplete["releases"][platform]
                 (metadata / "feed.json").write_text(json.dumps(incomplete))
-                (self.root / "updates/stable.json").write_text(json.dumps(incomplete))
+                (self.root / "updates/stable-v2.json").write_text(json.dumps(incomplete))
                 with self.assertRaisesRegex(ValueError, "every exact signed"):
                     HISTORY.delivery_target(self.root)
 

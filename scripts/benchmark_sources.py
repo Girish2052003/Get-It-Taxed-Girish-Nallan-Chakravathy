@@ -162,8 +162,14 @@ def main():
     parser.add_argument("--rows-per-file", type=int, default=2)
     parser.add_argument("--reuse", action="store_true")
     args = parser.parse_args()
+    from source_identity import capture
+    before = capture()
     result = benchmark(args.workspace, args.files, args.content_groups, args.rows_per_file,
                        args.reuse, lambda record: print(json.dumps(record), flush=True))
+    after = capture()
+    if before != after:
+        raise ValueError("Source benchmark inputs changed during execution")
+    result["code_identity"] = before
     args.report.parent.mkdir(parents=True, exist_ok=True)
     args.report.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(result, indent=2), flush=True)

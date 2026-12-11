@@ -16,6 +16,9 @@ try {
         New-Item -ItemType Directory -Force $app | Out-Null
         'SYNTHETIC COMPILE FIXTURE ONLY - NOT AN EXECUTABLE' | Set-Content -Encoding ASCII (Join-Path $package 'GetItTaxed.Launcher.exe')
         'SYNTHETIC COMPILE FIXTURE ONLY' | Set-Content -Encoding ASCII (Join-Path $app 'payload.txt')
+        $keyDirectory = Join-Path $app 'engine/getittaxed'
+        New-Item -ItemType Directory -Force $keyDirectory | Out-Null
+        [Convert]::ToBase64String([byte[]](0..31)) | Set-Content -Encoding ASCII (Join-Path $keyDirectory 'release-public-key.txt')
         @{ version = '0.0.0'; platform = "win-$architecture"; files = @{} } | ConvertTo-Json | Set-Content -Encoding UTF8 (Join-Path $package 'manifest.json')
     }
     $cases = @(

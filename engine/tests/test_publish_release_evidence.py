@@ -1,5 +1,6 @@
 """Publishing decisions use command fixtures; real GitHub writes stay in CI."""
 import importlib
+import copy
 import json
 from pathlib import Path
 import subprocess
@@ -22,11 +23,11 @@ class ReleaseFixture:
         self.calls.append(command)
         assert command[:2] == ["gh", "release"]
         assert command[-2:] == ["--repo", "synthetic-owner/synthetic-repository"]
-        assert command[3] == "v0.5.0", "No historical release is in this fixture's write scope"
+        assert command[3] == "v0.6.0", "No historical release is in this fixture's write scope"
         if command[2] == "view":
             if self.fail_listing:
                 raise subprocess.CalledProcessError(1, command, stderr="Synthetic authentication failure")
-            value = {"tagName": "v0.5.0", "assets": [{"name": name} for name in self.assets]}
+            value = {"tagName": "v0.6.0", "assets": [{"name": name} for name in self.assets]}
             return subprocess.CompletedProcess(command, 0, json.dumps(value), "")
         if command[2] == "download":
             name, directory = command[command.index("--pattern") + 1], command[command.index("--dir") + 1]
@@ -46,12 +47,12 @@ class PublishReleaseEvidenceTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.path = self.root / "native-package-x86.json"
-        self.receipt = {"passed": True, "release_version": "0.5.0", "client_version": "0.5.0",
-                        "version_after": "0.5.0", "platform": "win-x86", "fixture": "receipt publication only"}
+        self.receipt = {"passed": True, "release_version": "0.6.0", "client_version": "0.6.0",
+                        "version_after": "0.6.0", "platform": "win-x86", "fixture": "receipt publication only"}
         self.path.write_text(json.dumps(self.receipt), encoding="utf-8")
 
     def publish(self, remote):
-        return publisher.publish(self.path, "0.5.0", "synthetic-owner/synthetic-repository", run=remote)
+        return publisher.publish(self.path, "0.6.0", "synthetic-owner/synthetic-repository", run=remote)
 
     def test_identical_current_receipt_is_retained_without_upload(self):
         remote = ReleaseFixture({self.path.name: self.path.read_bytes()})
@@ -61,7 +62,7 @@ class PublishReleaseEvidenceTests(unittest.TestCase):
         self.assertFalse(any(command[2] == "upload" for command in remote.calls))
 
     def test_stale_current_receipt_is_replaced_and_read_back_without_touching_packages(self):
-        untouched = {"GetItTaxed-0.5.0.gitu": b"unchanged signed package", "BUILD-RECEIPT.txt": b"unchanged provenance"}
+        untouched = {"GetItTaxed-0.6.0.gitu": b"unchanged signed package", "BUILD-RECEIPT.txt": b"unchanged provenance"}
         remote = ReleaseFixture({**untouched, self.path.name: b"previous generated CI evidence"})
         result = self.publish(remote)
         self.assertEqual(result["action"], "replaced")
@@ -85,10 +86,10 @@ class PublishReleaseEvidenceTests(unittest.TestCase):
         remote = ReleaseFixture()
         with self.assertRaisesRegex(ValueError, "must be newer"):
             publisher.publish(self.path, "0.3.0", "synthetic-owner/synthetic-repository", run=remote)
-        package = self.root / "GetItTaxed-0.5.0.gitu"
+        package = self.root / "GetItTaxed-0.6.0.gitu"
         package.write_bytes(b"not an evidence receipt")
         with self.assertRaisesRegex(ValueError, "generated release-evidence"):
-            publisher.publish(package, "0.5.0", "synthetic-owner/synthetic-repository", run=remote)
+            publisher.publish(package, "0.6.0", "synthetic-owner/synthetic-repository", run=remote)
         for edits in ({"passed": False}, {"release_version": "0.3.0"}, {"platform": "win-arm64"}):
             self.path.write_text(json.dumps({**self.receipt, **edits}), encoding="utf-8")
             with self.assertRaises(ValueError):
@@ -108,6 +109,39 @@ class PublishReleaseEvidenceTests(unittest.TestCase):
         remote.corrupt_upload = True
         with self.assertRaisesRegex(ValueError, "differ from the fresh"):
             self.publish(remote)
+
+    def test_only_complete_formal_release_receipt_is_publishable(self):
+        from verify_v06_requirements import EXPECTED_IDS, PLATFORMS
+        self.path = self.root / "v06-requirements-release.json"
+        valid = {"passed": True, "version": "0.6.0", "status": "release_validated", "publication_allowed": True,
+                 "requirement_count": 145, "source": {"git_head": "a" * 40},
+                 "native_platforms": sorted(PLATFORMS),
+                 "requirements": [{"id": identity, "status": "validated", "release_gates_pending": []}
+                                  for identity in EXPECTED_IDS]}
+        self.path.write_text(json.dumps(valid), encoding="utf-8")
+        remote = ReleaseFixture()
+        self.assertEqual("created", self.publish(remote)["action"])
+        for mutate in (lambda r: r.update(status="engine_validated_release_pending"),
+                       lambda r: r.update(publication_allowed=False),
+                       lambda r: r["requirements"].pop(),
+                       lambda r: r["requirements"][0].update(release_gates_pending=["native_release"]),
+                       lambda r: r["native_platforms"].pop(),
+                       lambda r: r["source"].update(git_head="unbound")):
+            value = copy.deepcopy(valid)
+            mutate(value)
+            self.path.write_text(json.dumps(value), encoding="utf-8")
+            untouched = ReleaseFixture()
+            with self.assertRaisesRegex(ValueError, "incomplete requirements"):
+                self.publish(untouched)
+            self.assertEqual([], untouched.calls)
+
+    def test_provisional_engine_evidence_cannot_be_published_as_a_release_receipt(self):
+        self.path = self.root / "v06-requirements-engine.json"
+        self.path.write_text(json.dumps({"passed": True, "version": "0.6.0"}), encoding="utf-8")
+        remote = ReleaseFixture()
+        with self.assertRaisesRegex(ValueError, "recognized generated"):
+            self.publish(remote)
+        self.assertEqual([], remote.calls)
 
 
 if __name__ == "__main__":

@@ -9,7 +9,8 @@ from collections import defaultdict, deque
 from multiprocessing.connection import wait
 from pathlib import Path
 
-from .contracts import PlanError, canonical, empty_table_result, fingerprint, graph_issues, positive_number, valid_checks, valid_result, validate_plan, query_is_tabular
+from .contracts import (PlanError, canonical, empty_table_result, fingerprint, graph_issues, positive_number,
+                        valid_checks, valid_result, validate_plan, query_is_tabular, valid_partial_result, valid_partial_checks)
 from .source_population_compatibility import require_compatible_source_population
 
 
@@ -41,12 +42,14 @@ def _attempt(task, context, execute_task, verify_task):
                 "paused": True}
     if result.get("status") == "unresolved":
         return _failure(str(result.get("category") or "unresolved"), result.get("reason") or "Executor reported an unresolved result", result.get("evidence"))
-    if not valid_result(result):
+    partial = valid_partial_result(result)
+    if not valid_result(result) and not partial:
         return _failure("verification_failed", "Computed result lacks the required value, writes or evidence")
     target = (task["sheet"].casefold(), task["target"].upper())
     effective_kind = result.get("effective_task", task).get("kind") if task["kind"] == "unresolved" else task["kind"]
     empty_table = query_is_tabular(result.get("effective_task", task)["operation"]) and empty_table_result(result)
-    if not empty_table and not any((w["sheet"].casefold(), w["cell"].upper()) == target for w in result["writes"]):
+    outputs = [*result["writes"], *(result["unresolved_cells"] if partial else [])]
+    if not empty_table and not any((w["sheet"].casefold(), w["cell"].upper()) == target for w in outputs):
         return _failure("verification_failed", "Result omits its declared output target")
     verify_context = json.loads(context_wire)
     verify_context["max_tool_calls"] -= calls
@@ -59,7 +62,7 @@ def _attempt(task, context, execute_task, verify_task):
         return _failure("verification_failed", "Verifier did not return a check report")
     if calls + _tool_count(verification) > context["max_tool_calls"]:
         return _failure("budget_exhausted", "Verification exceeded the attempt's tool budget")
-    if not valid_checks(verification):
+    if not valid_checks(verification) or (partial and not valid_partial_checks(verification)):
         return _failure("verification_failed", verification.get("reason") or "Independent checks did not pass",
                         verification.get("evidence"))
     from .publication import receipt_issues
@@ -77,12 +80,14 @@ def _attempt(task, context, execute_task, verify_task):
 def _readmit(task, result, context, verify_task):
     """Check historical evidence without executing, claiming or charging it again."""
     task_wire, result_wire, context_wire = canonical(task), canonical(result), canonical(context)
-    if not valid_result(result):
+    partial = valid_partial_result(result)
+    if not valid_result(result) and not partial:
         return {**_failure("verification_failed", "Retained result lacks the required value, writes or evidence"),
                 "readmission_rejected": True}
     target = (task["sheet"].casefold(), task["target"].upper())
     empty_table = query_is_tabular(result.get("effective_task", task)["operation"]) and empty_table_result(result)
-    if not empty_table and not any((w["sheet"].casefold(), w["cell"].upper()) == target for w in result["writes"]):
+    outputs = [*result["writes"], *(result["unresolved_cells"] if partial else [])]
+    if not empty_table and not any((w["sheet"].casefold(), w["cell"].upper()) == target for w in outputs):
         return {**_failure("verification_failed", "Retained result omits its declared output target"),
                 "readmission_rejected": True}
     verify_context = json.loads(context_wire)
@@ -117,7 +122,7 @@ def _readmit(task, result, context, verify_task):
             return _failure("retained_verification_incomplete", "Current verifier returned an incomplete negative check report")
         return {**_failure("verification_failed", verification.get("reason") or "Current independent checks rejected retained evidence",
                            verification.get("evidence")), "readmission_rejected": True}
-    if not valid_checks(verification):
+    if not valid_checks(verification) or (partial and not valid_partial_checks(verification)):
         return _failure("retained_verification_incomplete", "Current verifier returned an incomplete or malformed check report")
     from .publication import receipt_issues
     publication_context = json.loads(context_wire)
@@ -214,6 +219,7 @@ def _schedule(ledger, run, branch, plan, context, policy, logical, temp, execute
         ordering = []
     priorities = {key: index for index, key in enumerate(dict.fromkeys(ordering))}
     issues, results, active, remaining = {}, {}, {}, {}
+    partial_results = {}
     retained = {}
     dependencies = {k: list(task["depends_on"]) for k, task in tasks.items()}
     states = ledger.states(run, branch)
@@ -224,7 +230,7 @@ def _schedule(ledger, run, branch, plan, context, policy, logical, temp, execute
     limit = policy["repair_limit"] + 1
     deadline = time.monotonic() + policy["run_timeout_seconds"]
     for k, v in states.items():
-        if v["state"] == "verified":
+        if v["state"] in {"verified", "partial"}:
             retained[k] = json.loads(v["receipt"])["result"]
             effective = retained[k].get("effective_task", {})
             added = effective.get("depends_on", []) if isinstance(effective, dict) else []
@@ -269,7 +275,11 @@ def _schedule(ledger, run, branch, plan, context, policy, logical, temp, execute
             if "verification" in payload:
                 # The current checks admit the original result, never a new
                 # execution or a rewrite of the immutable historical receipt.
-                results[k] = retained[k]
+                if valid_partial_result(retained[k]):
+                    partial_results[k] = retained[k]
+                    issues[k] = {**_failure("partial_output", retained[k]["reason"]), "partial_output_contract": 1}
+                else:
+                    results[k] = retained[k]
             else:
                 latest_evidence.pop(k, None)
                 if payload.get("readmission_rejected") is True:
@@ -295,7 +305,11 @@ def _schedule(ledger, run, branch, plan, context, policy, logical, temp, execute
             return
         if "verification" in payload:
             ledger.complete_attempt(run, branch, logical[k], attempts[k], result=payload["result"], verification=payload["verification"])
-            results[k] = payload["result"]
+            if valid_partial_result(payload["result"]):
+                partial_results[k] = payload["result"]
+                issues[k] = {**_failure("partial_output", payload["result"]["reason"]), "partial_output_contract": 1}
+            else:
+                results[k] = payload["result"]
         else:
             ledger.complete_attempt(run, branch, logical[k], attempts[k], **payload)
             last[k] = {"category": payload["category"], "reason": payload["reason"]}
@@ -383,4 +397,4 @@ def _schedule(ledger, run, branch, plan, context, policy, logical, temp, execute
     items = [{"task_id": k, **issues[k], **latest_evidence.get(k, {})} for k in tasks if k in issues]
     status = status or ("partial" if items or plan["issues"] else "verified")
     ledger.finish(run, branch, status, items)
-    return {"status": status, "results": results, "issues": items, "attempts": attempts}
+    return {"status": status, "results": results, "partial_results": partial_results, "issues": items, "attempts": attempts}

@@ -6,6 +6,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: write
+  actions: read
 concurrency:
   group: publish-stable-update
   cancel-in-progress: false
@@ -16,6 +17,8 @@ jobs:
     outputs:
       version: ${{ steps.release.outputs.version }}
       upgrade_matrix: ${{ steps.release.outputs.upgrade_matrix }}
+      migration_matrix: ${{ steps.release.outputs.migration_matrix }}
+      rotation: ${{ steps.release.outputs.rotation }}
     steps:
       - uses: actions/checkout@v4
       - name: Require the sole current main before distribution validation
@@ -40,6 +43,7 @@ jobs:
           from getittaxed import __version__
           from getittaxed.updates import verify_signature, version_tuple
           from published_release_history import require_newer_release, previous_client_matrix
+          from release_trust import upgrade_matrix, migration_matrix, rotated, require_legacy_feed_preserved
           from combine_update_feeds import PLATFORMS, update_asset
           current = json.loads(Path('publisher/current.json').read_text())
           version = current['version']
@@ -49,7 +53,13 @@ jobs:
           metadata = Path('publisher') / ('v' + version)
           feed = json.loads((metadata / 'feed.json').read_text())
           active_version = json.loads(Path('updates/stable.json').read_text())['release']['version']
-          upgrade_matrix = previous_client_matrix(version, published_version=active_version)
+          previous_client_matrix(version, published_version=active_version)
+          historical_cases = upgrade_matrix(version)
+          migrations = migration_matrix(version)
+          if rotated(version):
+              require_legacy_feed_preserved(Path('.'))
+              legacy = json.loads(Path('updates/stable.json').read_text())
+              verify_signature(legacy['release'], legacy['signature'], Path('packaging/release-public-key-v1.txt').read_text().strip())
           key = Path('engine/getittaxed/release-public-key.txt').read_text().strip()
           verify_signature(feed['release'], feed['signature'], key)
           expected = f'https://github.com/{os.environ["GITHUB_REPOSITORY"]}/releases/download/v{version}/GetItTaxed-{version}.gitu'
@@ -61,7 +71,9 @@ jobs:
               assert release['version'] == version and release['download_url'] == url
           with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
               f.write('version=' + version + '\n')
-              f.write('upgrade_matrix=' + json.dumps(upgrade_matrix, separators=(',', ':')) + '\n')
+              f.write('upgrade_matrix=' + json.dumps(historical_cases, separators=(',', ':')) + '\n')
+              f.write('migration_matrix=' + json.dumps(migrations, separators=(',', ':')) + '\n')
+              f.write('rotation=' + str(rotated(version)).lower() + '\n')
           PY
       - name: Download the exact source-bound native candidate
         env:
@@ -106,10 +118,20 @@ jobs:
           for platform, directory in PLATFORMS.items():
               subprocess.run([sys.executable, 'scripts/rebuild_update.py', 'tested/' + portable_asset(version, platform), f'publisher/v{version}/{directory}', 'tested/' + update_asset(version, platform), '--public-key', 'engine/getittaxed/release-public-key.txt'], check=True)
           PY
+      - name: Require exact acceptance-only native artifacts and retain the original trust chain
+        if: steps.release.outputs.rotation == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.release.outputs.version }}
+        run: python scripts/prepare_trust_migration.py --directory tested --version "$VERSION" --repository "${{ github.repository }}"
       - uses: actions/upload-artifact@v4
         with:
           name: authenticated-update
-          path: tested/*.gitu
+          path: |
+            tested/*.gitu
+            tested/BUILD-RECEIPT.txt
+            tested/SHA256SUMS.txt
+            tested/trust-acceptance-source-validation.json
           compression-level: 0
   upgrade:
     name: Published upgrade (${{ matrix.case }}; ${{ matrix.execution_mode }})
@@ -157,7 +179,8 @@ jobs:
       - name: Exercise actual signed upgrade, rollback and retained user data
         shell: bash
         env:
-          VERSION: ${{ needs.prepare.outputs.version }}
+          VERSION: ${{ matrix.to_version }}
+          PUBLIC_KEY: ${{ matrix.public_key }}
           PREVIOUS: ${{ matrix.from_version }}
           PLATFORM: ${{ matrix.platform }}
           PORTABLE: ${{ matrix.asset }}
@@ -177,10 +200,10 @@ jobs:
                     'previous-installation-' + case, 'tested/upgrade-from-' + case + '.json']
           if previous in ('0.1.0', '0.2.0'):
               assert platform == 'win-x64' and mode == 'native'
-              command = [sys.executable, 'scripts/verify_previous_upgrade.py', *common, '--from-version', previous]
+              command = [sys.executable, 'scripts/verify_previous_upgrade.py', *common, '--from-version', previous, '--to-version', current]
           else:
               command = [sys.executable, 'scripts/verify_published_upgrade.py', *common, '--platform', platform,
-                         '--from-version', previous, '--to-version', current]
+                         '--from-version', previous, '--to-version', current, '--public-key', os.environ['PUBLIC_KEY']]
           if mode == 'wow64_compatibility':
               assert platform == 'win-x86', 'WOW64 acceptance is limited to the declared x86 client.'
               command.append('--allow-wow64')
@@ -193,6 +216,93 @@ jobs:
         with:
           name: previous-version-upgrade-evidence-${{ matrix.case }}
           path: tested/upgrade-from-${{ matrix.case }}.json
+          if-no-files-found: warn
+  migration:
+    name: Actual publisher installer handoff (${{ matrix.platform }}; ${{ matrix.execution_mode }})
+    needs: prepare
+    if: needs.prepare.outputs.rotation == 'true'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.prepare.outputs.migration_matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.architecture == 'x86' && '3.12.10' || '3.12' }}
+          architecture: ${{ matrix.architecture }}
+      - name: Install native Linux desktop and isolated credential services
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth libx11-6 libice6 libsm6 libfontconfig1 libglib2.0-0 libgl1 libicu74 libssl3 zlib1g gnome-keyring dbus-x11
+      - name: Install platform inspection dependencies
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          ARCHITECTURE: ${{ matrix.architecture }}
+        run: |
+          requirements=engine/requirements.txt
+          if [[ "$PLATFORM" == win-* ]]; then
+            requirements="$RUNNER_TEMP/trust-migration-requirements.txt"
+            python scripts/windows_runtime.py requirements --architecture "$ARCHITECTURE" --requirements engine/requirements.txt --output "$requirements"
+          fi
+          python -m pip install -r "$requirements"
+      - uses: actions/download-artifact@v4
+        with:
+          name: authenticated-update
+          path: tested
+      - name: Execute real old-key rejection, trusted installer, new-key update and rollback
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          PLATFORM: ${{ matrix.platform }}
+          PREVIOUS: ${{ matrix.from_version }}
+          PORTABLE: ${{ matrix.asset }}
+          EXECUTION_MODE: ${{ matrix.execution_mode }}
+        run: |
+          python - <<'PY'
+          import hashlib, os, subprocess, sys
+          from pathlib import Path
+          sys.path.insert(0, 'scripts')
+          from combine_update_feeds import portable_asset, update_asset
+          from release_trust import acceptance_version
+          platform, version, previous = os.environ['PLATFORM'], os.environ['VERSION'], os.environ['PREVIOUS']
+          def download(release, name, directory='tested'):
+              subprocess.run(['gh','release','download','v'+release,'--pattern',name,'--dir',directory],check=True)
+          download(previous,os.environ['PORTABLE'])
+          production=portable_asset(version,platform)
+          download(version,production)
+          hashes=dict(line.split('  ',1)[::-1] for line in Path('tested/SHA256SUMS.txt').read_text().splitlines())
+          def verify_file(path, expected):
+              with Path(path).open('rb') as stream:
+                  assert hashlib.file_digest(stream,'sha256').hexdigest()==expected,'Installer/portable differs from its source-bound published build'
+          verify_file('tested/'+production,hashes[production])
+          command=[sys.executable,'scripts/verify_publisher_migration.py','--old-portable','tested/'+os.environ['PORTABLE'],
+              '--production-portable','tested/'+production,'--production-update','tested/'+update_asset(version,platform),
+              '--next-update','tested/'+update_asset(acceptance_version(version),platform),'--installed-version',version,
+              '--platform',platform,'--workspace','publisher-handoff-'+platform,'--evidence','tested/publisher-migration-'+platform+'.json']
+          if platform.startswith('win-'):
+              arch=platform.removeprefix('win-')
+              old_setup=f'GetItTaxed-{previous}-Windows-{arch}-Setup.exe'
+              setup=f'GetItTaxed-{version}-Windows-{arch}-Setup.exe'
+              download(previous,old_setup); download(version,setup)
+              download(previous,'SHA256SUMS.txt','tested/legacy-hashes')
+              old_hashes=dict(line.split('  ',1)[::-1] for line in Path('tested/legacy-hashes/SHA256SUMS.txt').read_text().splitlines())
+              verify_file('tested/'+old_setup,old_hashes[old_setup]); verify_file('tested/'+setup,hashes[setup])
+              command += ['--old-installer','tested/'+old_setup,'--installer','tested/'+setup]
+          if os.environ['EXECUTION_MODE']=='wow64_compatibility': command.append('--allow-wow64')
+          if platform.startswith('linux-'): command=['xvfb-run','-a','-s','-screen 0 1600x1000x24',*command]
+          subprocess.run(command,check=True)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: publisher-migration-evidence-${{ matrix.platform }}
+          path: tested/publisher-migration-${{ matrix.platform }}.json
           if-no-files-found: warn
   native-package:
     name: Inspect signed package (${{ matrix.architecture }}; ${{ matrix.execution }})
@@ -287,7 +397,8 @@ jobs:
           path: tested/native-package-${{ matrix.platform }}.json
           if-no-files-found: warn
   publish:
-    needs: [prepare, upgrade, native-package, native-posix-package]
+    needs: [prepare, upgrade, migration, native-package, native-posix-package]
+    if: ${{ always() && needs.prepare.result == 'success' && needs.upgrade.result == 'success' && needs.native-package.result == 'success' && needs.native-posix-package.result == 'success' && (needs.migration.result == 'success' || (needs.prepare.outputs.rotation == 'false' && needs.migration.result == 'skipped')) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -305,6 +416,12 @@ jobs:
           pattern: native-package-evidence-*
           path: tested
           merge-multiple: true
+      - uses: actions/download-artifact@v4
+        if: needs.prepare.outputs.rotation == 'true'
+        with:
+          pattern: publisher-migration-evidence-*
+          path: tested
+          merge-multiple: true
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -313,6 +430,17 @@ jobs:
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: python scripts/collect_upgrade_evidence.py tested "$VERSION" tested/previous-upgrade-validation.json
+      - name: Require all145 source-bound requirement and native release acceptance checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          for evidence in v06-requirements-engine.json engine-tests.json alia-longitudinal.json three-mode-benchmark.json headless-bindings.json financial-execution-1000.json financial-execution-10000.json source-scale-100000.json source-scale-1000000.json; do
+            gh release download "v$VERSION" --pattern "$evidence" --dir tested
+          done
+          source_commit=$(python -c 'from pathlib import Path; print(next(x.removeprefix("Source commit: ") for x in Path("tested/BUILD-RECEIPT.txt").read_text().splitlines() if x.startswith("Source commit: ")))')
+          python scripts/verify_v06_requirements.py --stage release --directory tested --source-commit "$source_commit" --output tested/v06-requirements-release.json
       - name: Publish every authenticated platform update
         env:
           GH_TOKEN: ${{ github.token }}
@@ -321,7 +449,7 @@ jobs:
           TESTED_MAIN: ${{ github.sha }}
         run: |
           python scripts/delete_merged_branches.py --tested-main "$TESTED_MAIN" --require-only-main
-          for path in tested/GetItTaxed-*.gitu; do
+          for path in tested/GetItTaxed-"$VERSION".gitu tested/GetItTaxed-"$VERSION"-*.gitu; do
             asset=$(basename "$path")
             if gh release download "v$VERSION" --pattern "$asset" --dir existing; then
               cmp "existing/$asset" "tested/$asset"
@@ -329,7 +457,7 @@ jobs:
               gh release upload "v$VERSION" "tested/$asset"
             fi
           done
-          for evidence in previous-upgrade-validation.json native-package-x64.json native-package-arm64.json native-package-x86.json native-package-linux-x64.json native-package-linux-arm64.json; do
+          for evidence in previous-upgrade-validation.json v06-requirements-release.json native-package-x64.json native-package-arm64.json native-package-x86.json native-package-linux-x64.json native-package-linux-arm64.json; do
             python scripts/publish_release_evidence.py "tested/$evidence" "$VERSION" --repository "$GH_REPO"
           done
       - name: Publish the authenticated and upgrade-tested draft
@@ -357,10 +485,11 @@ jobs:
           python scripts/delete_merged_branches.py --tested-main "$TESTED_MAIN" --require-only-main
           test "$(git rev-parse HEAD)" = "$TESTED_MAIN"
           mkdir -p updates
-          cp "publisher/v$VERSION/feed.json" updates/stable.json
+          feed=$(python -c 'import sys; sys.path.insert(0,"scripts"); from release_trust import active_feed_path; print(active_feed_path(sys.argv[1]))' "$VERSION")
+          cp "publisher/v$VERSION/feed.json" "$feed"
           git config user.name 'Get It Taxed release publisher'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add updates/stable.json
+          git add "$feed"
           if git diff --cached --quiet; then exit 0; fi
           git commit -m "Publish signed stable update $VERSION"
           test "$(git rev-parse HEAD^)" = "$TESTED_MAIN"

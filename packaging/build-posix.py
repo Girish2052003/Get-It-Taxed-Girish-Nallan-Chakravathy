@@ -330,6 +330,9 @@ def main():
          "--report", output / "bootstrap-dependency-install.json", cryptography_pin])
     shutil.copytree(ROOT / "engine/getittaxed", engine / "getittaxed", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     (engine / "getittaxed/release-platform.txt").write_text(args.platform + "\n", encoding="ascii")
+    run([sys.executable, ROOT / "scripts/build_archive_decoder.py", "--platform", args.platform,
+         "--engine-dir", engine, "--cache", args.cache or output / "archive-decoder-cache",
+         "--evidence", output / "archive-decoder-build.json"], timeout=1000)
     site = runtime / "lib/python3.12/site-packages"
     (site / "getittaxed.pth").write_text("../../../..\n", encoding="ascii")
     for source, target in ((ROOT / "packaging/posix/GetItTaxed", package / "GetItTaxed"),

@@ -132,6 +132,30 @@ def load_published_clients(path=None):
     return result
 
 
+def load_published_installers(path=None):
+    """Separately pin explicitly executed installers to observed public assets."""
+    path = Path(path) if path is not None else Path(__file__).resolve().parents[1] / "packaging/published-clients.json"
+    registry = json.loads(path.read_text(encoding="utf-8"))
+    if registry.get("schema") != 1 or not isinstance(registry.get("releases"), list):
+        raise ValueError("Unknown published-client registry schema.")
+    result = {}
+    for release in registry["releases"]:
+        if "installers" not in release:
+            continue
+        version = release.get("version"); version_components(version)
+        items = release["installers"]
+        if version in result or not isinstance(items, dict) or not items:
+            raise ValueError("Published installer identities are incomplete or repeated.")
+        for platform, item in items.items():
+            if (platform not in {"win-x64", "win-arm64", "win-x86"} or not isinstance(item, dict)
+                    or item.get("asset") != f"GetItTaxed-{version}-Windows-{platform.removeprefix('win-')}-Setup.exe"
+                    or not re.fullmatch(r"[0-9a-f]{64}", str(item.get("sha256")))):
+                raise ValueError("Published native installer identity or hash is invalid.")
+        validate_publication(release.get("installer_publication"), version, items)
+        result[version] = items
+    return result
+
+
 PUBLISHED_CLIENTS = load_published_clients()
 PUBLISHED_PORTABLES = {version: platforms["win-x64"]["sha256"]
                       for version, platforms in PUBLISHED_CLIENTS.items() if "win-x64" in platforms}
@@ -232,7 +256,11 @@ def delivery_target(repository_root, expected_version=None):
         manifest = json.loads((metadata / "manifest.json").read_text(encoding="utf-8"))
         if manifest["version"] != version:
             raise ValueError("Publisher target, package manifest and intended feed identify different versions.")
-    active = json.loads((root / "updates/stable.json").read_text(encoding="utf-8"))
+    # Import lazily because release_trust shares this stdlib-only registry.
+    from release_trust import active_feed_path, require_legacy_feed_preserved, rotated
+    if rotated(version):
+        require_legacy_feed_preserved(root)
+    active = json.loads((root / active_feed_path(version)).read_text(encoding="utf-8"))
     if active != intended:
         raise ValueError(
             "The intended signed update feed has not been activated; "

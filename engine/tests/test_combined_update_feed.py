@@ -99,7 +99,7 @@ class CombinedUpdateFeedTests(unittest.TestCase):
     def test_historical_six_platform_feed_remains_verifiable_and_new_release_requires_x86(self):
         repository = Path(__file__).resolve().parents[2]
         historical = repository / "publisher/v0.3.0"
-        public = (repository / "engine/getittaxed/release-public-key.txt").read_text().strip()
+        public = (repository / "packaging/release-public-key-v1.txt").read_text().strip()
         receipt = COMBINER.verify_combined(historical, public)
         self.assertEqual(receipt["platforms"], ["linux-arm64", "linux-x64", "osx-arm64", "osx-x64", "win-arm64", "win-x64"])
         COMBINER.combine(self.metadata, self.public, self.key_file)

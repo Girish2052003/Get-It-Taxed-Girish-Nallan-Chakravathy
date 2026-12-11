@@ -7,7 +7,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from .contracts import canonical, valid_checks, valid_result
+from .contracts import canonical, valid_checks, valid_result, valid_partial_result, valid_partial_checks
 
 
 class LedgerError(RuntimeError):
@@ -42,6 +42,13 @@ class Ledger:
                 CREATE TABLE IF NOT EXISTS audit_receipts(
                     run TEXT, branch TEXT, logical TEXT, attempt INTEGER,
                     receipt TEXT NOT NULL, PRIMARY KEY(run,branch,logical,attempt));
+                CREATE TABLE IF NOT EXISTS audit_partial_receipts(
+                    run TEXT, branch TEXT, logical TEXT, attempt INTEGER,
+                    receipt TEXT NOT NULL, PRIMARY KEY(run,branch,logical,attempt));
+                CREATE TRIGGER IF NOT EXISTS immutable_partial_receipt_history
+                    BEFORE UPDATE ON audit_partial_receipts BEGIN SELECT RAISE(ABORT,'partial receipt history is immutable'); END;
+                CREATE TRIGGER IF NOT EXISTS permanent_partial_receipt_history
+                    BEFORE DELETE ON audit_partial_receipts BEGIN SELECT RAISE(ABORT,'partial receipt history is immutable'); END;
                 CREATE TABLE IF NOT EXISTS audit_revocation_permits(
                     run TEXT, branch TEXT, logical TEXT, attempt INTEGER,
                     PRIMARY KEY(run,branch,logical,attempt));
@@ -58,7 +65,7 @@ class Ledger:
                     SELECT run,branch,logical,attempts,receipt FROM audit_tasks WHERE state='verified';
                 DROP TRIGGER IF EXISTS immutable_verified_receipt;
                 CREATE TRIGGER immutable_verified_receipt
-                    BEFORE UPDATE ON audit_tasks WHEN OLD.state = 'verified' AND NOT (
+                    BEFORE UPDATE ON audit_tasks WHEN OLD.state IN ('verified','partial') AND NOT (
                         NEW.state = 'failed' AND NEW.receipt = OLD.receipt AND NEW.attempts = OLD.attempts
                         AND EXISTS(SELECT 1 FROM audit_revocation_permits p WHERE p.run=OLD.run
                             AND p.branch=OLD.branch AND p.logical=OLD.logical AND p.attempt=OLD.attempts))
@@ -182,13 +189,17 @@ class Ledger:
 
     def complete_attempt(self, run, branch, logical, attempt, *, result=None, verification=None, category="", reason="", evidence=None):
         passed = isinstance(verification, dict) and verification.get("passed") is True
-        if passed and (not valid_checks(verification) or not valid_result(result)):
+        partial = passed and valid_partial_result(result)
+        if passed and (not valid_checks(verification) or (not valid_result(result) and not partial)
+                       or (partial and not valid_partial_checks(verification))):
             raise LedgerError("Invalid verification receipt")
+        if partial:
+            category, reason = "partial_output", result["reason"]
         receipt = canonical({"result": result, "verification": verification}) if passed else None
         with self._transaction() as db:
             row = db.execute("""UPDATE audit_tasks SET state=?,category=?,reason=?,receipt=?
                     WHERE run=? AND branch=? AND logical=? AND attempts=? AND state='running' RETURNING task_id""",
-                    ("verified" if passed else "failed", category, reason, receipt, run, branch, logical, attempt)).fetchone()
+                    ("partial" if partial else "verified" if passed else "failed", category, reason, receipt, run, branch, logical, attempt)).fetchone()
             if row is None:
                 raise LedgerError("Attempt is not active")
             data = {"attempt": attempt, "category": category, "reason": reason}
@@ -198,10 +209,11 @@ class Ledger:
                               attempt=excluded.attempt,evidence=excluded.evidence""",
                            (run, branch, logical, attempt, canonical(evidence)))
                 data["evidence"] = evidence
-            self._event(db, run, branch, row[0], "attempt.verified" if passed else "attempt.failed", data)
+            self._event(db, run, branch, row[0], "attempt.partial" if partial else "attempt.verified" if passed else "attempt.failed", data)
             if passed:
-                db.execute("INSERT INTO audit_receipts VALUES(?,?,?,?,?)", (run, branch, logical, attempt, receipt))
-                self._event(db, run, branch, row[0], "evidence.verified",
+                table = "audit_partial_receipts" if partial else "audit_receipts"
+                db.execute("INSERT INTO " + table + " VALUES(?,?,?,?,?)", (run, branch, logical, attempt, receipt))
+                self._event(db, run, branch, row[0], "evidence.partial" if partial else "evidence.verified",
                             {"attempt": attempt, "evidence_sha256": hashlib.sha256(canonical(result["evidence"]).encode()).hexdigest(),
                              "checks": verification["checks"]})
 
@@ -214,7 +226,7 @@ class Ledger:
         changed = []
         with self._transaction() as db:
             for failure in failures:
-                row = db.execute("SELECT * FROM audit_tasks WHERE run=? AND branch=? AND task_id=? AND state='verified'",
+                row = db.execute("SELECT * FROM audit_tasks WHERE run=? AND branch=? AND task_id=? AND state IN ('verified','partial')",
                                  (run, branch, failure["task_id"])).fetchone()
                 if row is None:
                     continue

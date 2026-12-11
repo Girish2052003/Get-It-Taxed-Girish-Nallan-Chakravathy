@@ -16,7 +16,8 @@ from openpyxl.formula.tokenizer import Tokenizer
 from openpyxl.utils.cell import get_column_letter
 
 from . import expressions, percentages
-from .contracts import canonical, fingerprint, query_is_tabular, query_output_offsets, query_output_width
+from .contracts import (PlanError, canonical, fingerprint, query_is_tabular, query_output_offsets, query_output_width,
+                        validate_partial_table, valid_partial_result)
 from .calendar_math import parse_period, resolve_date_bound
 from .sources import iter_records
 from .source_population_compatibility import SourcePopulationIncompatible, require_compatible_source_population
@@ -114,12 +115,12 @@ def table_for(op, context):
     )
     fields = (
         list(op.get("scope_fields", {}).values())
-        + [f["field"] for f in op.get("filters", [])]
+        + [name for f in op.get("filters", []) for name in (f["field"], *([f["value_field"]] if "value_field" in f else []))]
         + list(op.get("group_by", []))
     )
     if "where" in op:
-        from .predicate_tree import filter_leaves
-        fields.extend(f["field"] for f in filter_leaves(op["where"]))
+        from .predicate_tree import filter_fields, filter_leaves
+        fields.extend(name for f in filter_leaves(op["where"]) for name in filter_fields(f))
     if op.get("field"):
         fields.append(op["field"])
     for spec in op.get("columns", []):
@@ -186,7 +187,6 @@ def predicates(op, scope, *, independent=False, bound_scope=None):
             need(set(f) == {"field", "op"}, "unsupported", "A blank predicate has no literal or coercion")
             clauses.append((f"filter_{i}", f["field"], opn, None, None))
             continue
-        expected = f["value"]
         mode = f.get(
             "value_type", "decimal" if opn in {"gt", "ge", "lt", "le"} else "exact"
         )
@@ -195,6 +195,12 @@ def predicates(op, scope, *, independent=False, bound_scope=None):
             "unsupported",
             f"Unsupported predicate type {mode}",
         )
+        if "value_field" in f:
+            from .predicate_tree import valid_filter_leaf
+            need(valid_filter_leaf(f), "unsupported", "Invalid typed field comparison")
+            clauses.append((f"filter_{i}", f["field"], opn, {"value_field": f["value_field"]}, mode))
+            continue
+        expected = f["value"]
         if opn == "in":
             need(
                 isinstance(expected, list),
@@ -237,6 +243,7 @@ def _predicate_tree_matches(tree, row, op, *, independent=False):
         except EvidenceError as exc:
             exc.source_location = {"row": row["row"], "field": field, "predicate": "where"}
             raise
+        expected = _predicate_expected(row, field, expected, mode, op)
         if not independent:
             return OPS[comparison](actual, expected)
         if comparison == "in":
@@ -273,6 +280,21 @@ def _predicate_tree_matches(tree, row, op, *, independent=False):
         values = [evaluate_node(child) for child in children]
         return all(values) if gate == "all" else any(values) if gate == "any" else not values[0]
     return evaluate_node(tree)
+
+
+def _predicate_expected(row, left_field, expected, mode, operation):
+    if not isinstance(expected, dict) or set(expected) != {"value_field"}:
+        return expected
+    field = expected["value_field"]
+    if mode == "decimal":
+        units = row.get("units", {})
+        need(units.get(left_field) == units.get(field), "ambiguous",
+             "A field comparison cannot combine incompatible or partly declared numeric units")
+    try:
+        return coerce(require_value(row, field), mode, operation.get("date_format"))
+    except EvidenceError as exc:
+        exc.source_location = {"row": row["row"], "field": field, "predicate": "comparison_operand"}
+        raise
 
 
 def coerce(val, mode, fmt=None):
@@ -466,6 +488,30 @@ def validate_task_grounding(task, context=None, *, template_cells=None, cell_pol
     from .relation_schema import relation_specs
 
     stages = list(relation_specs(op.get("relation")))
+    unavailable_columns = [column for column in op.get("columns", []) if "unresolved" in column]
+    intentional_unknowns = [column for column in op.get("columns", [])
+        if op.get("partial_output_contract") == 1 and column.get("expression")
+        and "NA" in expressions.inspect_expression(column["expression"])["functions"]]
+    if unavailable_columns or intentional_unknowns:
+        cells = _template_cells(context, template_cells)
+        cited = []
+        for ref in task.get("requirement_refs", []):
+            location = ref.get("instruction_id") or str(ref.get("cell", "")).upper()
+            original = cells.get((ref.get("sheet"), location), {})
+            text = original.get("formula") or original.get("value")
+            if ref.get("text") in original.get("instruction_texts", []):
+                text = ref["text"]
+            need(text is not None and str(text) == ref.get("text"), "ungrounded_requirement",
+                 "An unresolved output citation differs from the original template")
+            cited.append(" ".join(str(text).casefold().split()))
+        for column in unavailable_columns:
+            requested = " ".join(column["unresolved"]["requested_expression"].casefold().split())
+            need(any(requested in text for text in cited), "ungrounded_requirement",
+                 "An unresolved output must retain its originally cited requested field or expression")
+        for column in intentional_unknowns:
+            requested = " ".join(column["expression"].casefold().split())
+            need(any(requested in text for text in cited), "ungrounded_requirement",
+                 "A final NA() availability rule must retain the exact expression from the original template")
     if kind == "expression":
         info = expressions.inspect_expression(op["expression"])
         percentage_function = "PERCENT_POINTS" in info["functions"]
@@ -501,7 +547,7 @@ def validate_task_grounding(task, context=None, *, template_cells=None, cell_pol
         need(set(op.get("constants", {})) <= used, "ungrounded_requirement", "Every projection constant must be used")
     # Exact/text identity filters may contain numeric-looking identifiers. Only
     # predicates explicitly interpreted numerically are financial literals here.
-    offsets, day_offsets, fixed_dates = [], [], []
+    offsets, day_offsets, fixed_dates, field_comparisons = [], [], [], []
     selections = [(op, clause) for clause in [*op.get("filters", []), *op.get("having", [])]]
     if "where" in op:
         from .predicate_tree import filter_leaves
@@ -513,6 +559,9 @@ def validate_task_grounding(task, context=None, *, template_cells=None, cell_pol
                       for clause in filter_leaves(stage["where"]))
     for owner, clause in selections:
         if clause["op"] in {"is_blank", "is_not_blank"}:
+            continue
+        if "value_field" in clause:
+            field_comparisons.append(clause)
             continue
         numeric_default = clause["op"] in {"gt", "ge", "lt", "le"} or clause.get("field") in {"$aggregate", *(m["heading"] for m in owner.get("measures", []))}
         mode = clause.get("value_type", "decimal" if numeric_default else "exact")
@@ -527,7 +576,7 @@ def validate_task_grounding(task, context=None, *, template_cells=None, cell_pol
         if mode == "percentage":
             values = clause["value"] if clause["op"] == "in" else [clause["value"]]
             percentage_values.extend(percentages.percentage_literal(value) for value in values)
-    if not literal_values and not offsets and not day_offsets and not fixed_dates and not traced_strings and not percentage_values and not percentage_function and not op.get("constants") and not op.get("constant_refs"):
+    if not literal_values and not offsets and not day_offsets and not fixed_dates and not traced_strings and not percentage_values and not percentage_function and not field_comparisons and not op.get("constants") and not op.get("constant_refs"):
         return
     cells = _template_cells(context, template_cells)
     constants = _validated_constants(op, cells, policy)
@@ -548,6 +597,12 @@ def validate_task_grounding(task, context=None, *, template_cells=None, cell_pol
             need(static_input_allowed(ref.get("sheet"), str(ref.get("cell", "")).upper(), policy),
                  "dependency_blocked", "A required, unresolved, or potentially written cell cannot supply a fixed numeric literal; bind its verified task result instead")
         permitted.update(cited_numbers)
+    if field_comparisons:
+        from .requirements import checked_predicates
+        try:
+            checked_predicates(field_comparisons, task.get("requirement_refs", []))
+        except PlanError as exc:
+            raise EvidenceError("ungrounded_requirement", str(exc)) from exc
     if percentage_function:
         need(any(percentages.has_percentage_word(text) for text in cited_text), "ungrounded_requirement",
              "Percentage-point calculation needs actual percentage wording in the cited template")
@@ -610,7 +665,8 @@ def choose(rows, clauses, op):
             except EvidenceError as exc:
                 exc.source_location = {"row": row["row"], "field": field, "predicate": label}
                 raise
-            if not OPS[comparison](val, expected):
+            compare_value = _predicate_expected(row, field, expected, mode, op)
+            if not OPS[comparison](val, compare_value):
                 excluded[label].append(row["row"])
                 break
         else:
@@ -659,16 +715,17 @@ def reconstruct_selection(rows, clauses, op):
                 continue
             actual = (percentages.percentage_operand(require_value(record, field), record.get("units", {}).get(field))
                       if mode == "percentage" else coerce(require_value(record, field), mode, op.get("date_format")))
+            compare_value = _predicate_expected(record, field, expected, mode, op)
             if comparison == "in":
-                accepted = any(actual == item for item in expected)
+                accepted = any(actual == item for item in compare_value)
             elif comparison == "contains":
-                accepted = actual.find(expected) >= 0
+                accepted = actual.find(compare_value) >= 0
             elif comparison == "eq":
-                accepted = actual == expected
+                accepted = actual == compare_value
             elif comparison == "ne":
-                accepted = actual != expected
+                accepted = actual != compare_value
             else:
-                relation = (actual > expected) - (actual < expected)
+                relation = (actual > compare_value) - (actual < compare_value)
                 accepted = (
                     relation
                     in {"gt": [1], "ge": [0, 1], "lt": [-1], "le": [-1, 0]}[comparison]
@@ -1128,6 +1185,8 @@ def grid(task, rows, types, units=None, *, operation):
         for j, value in enumerate(row):
             column = c + offsets[j]
             need(r + i <= 1048576 and column <= 16384, "unsupported", "Output exceeds worksheet grid")
+            if operation.get("partial_output_contract") == 1 and _unknown_projection_value(value):
+                continue
             write = {
                 "sheet": task["sheet"],
                 "cell": address(r + i, column),
@@ -1151,6 +1210,84 @@ def projected_field(row, column):
     return require_value(row, field)
 
 
+def _unknown_projection_value(value):
+    return isinstance(value, dict) and set(value) == {"unresolved"} and isinstance(value["unresolved"], dict)
+
+
+class _ProjectionBindings(dict):
+    """Preserve lazy expression branches while checking every consumed operand."""
+    def __init__(self, row, constants):
+        super().__init__({**row["values"], **constants})
+        self.row, self.constants = row, constants
+
+    def __getitem__(self, name):
+        return self.constants[name] if name in self.constants else require_value(self.row, name)
+
+
+def _unavailable_projection(row, column, operation, error=None):
+    if "unresolved" in column:
+        declaration = dict(column["unresolved"])
+    else:
+        requested = column.get("field") or column["expression"]
+        fields = ([column["field"]] if column.get("field") else
+                  sorted(set(expressions.inspect_expression(column["expression"])["variables"]) - set(operation.get("constants", {}))))
+        declaration = {"category": error.category, "reason": str(error),
+                       "requested_expression": requested, "required_fields": fields}
+    return {"unresolved": {**declaration, "row_identity": row.get("row", row.get("refs")),
+        "lineage_sha256": fingerprint({key: row.get(key) for key in ("row", "refs", "evidence")})}}
+
+
+def _partial_projection_error(operation, error):
+    if operation.get("partial_output_contract") == 1:
+        if isinstance(error, EvidenceError) and error.category in {"missing", "unsupported", "ambiguous", "contradictory"}:
+            return error
+        if isinstance(error, expressions.ExpressionError) and str(error) in {"Division by zero", "#DIV/0!: Division by zero"}:
+            return EvidenceError("contradictory", "The final requested expression is undefined because its denominator is zero.")
+        if isinstance(error, expressions.ExpressionError) and str(error) == "#N/A: Explicit NA worksheet result":
+            return EvidenceError("missing", "The final requested expression explicitly marks this value as unavailable (NA()).")
+    raise error
+
+
+def partial_output_cells(task, operation, matrix):
+    """Bind explicit unknowns to the final ordered physical output geometry."""
+    if operation.get("partial_output_contract") != 1 or not isinstance(matrix, list):
+        return []
+    top, left = coordinates(task["target"].upper())
+    offsets = query_output_offsets(operation)
+    result = []
+    for row_index, row in enumerate(matrix):
+        for column_index, value in enumerate(row):
+            if _unknown_projection_value(value):
+                result.append({"sheet": task["sheet"], "cell": address(top + row_index, left + offsets[column_index]),
+                    "row_index": row_index, "column_index": column_index,
+                    "heading": operation["columns"][column_index]["heading"], **value["unresolved"]})
+    return result
+
+
+def _partial_evidence(evidence, operation, value, unknown):
+    return {**evidence, "partial_projection": {"contract": 1, "population_and_selection_proven": True,
+        "output_records": len(value) - int(operation.get("include_headers", True)), "unresolved_cells": unknown}}
+
+
+def _partial_source_population(operation, context):
+    if operation.get("partial_output_contract") != 1:
+        return
+    inventory = context.get("inventory", {})
+    need(isinstance(inventory.get("files"), list) and not inventory.get("errors")
+         and all(file.get("status") in {"indexed", "text_only", "archive", "ok", "cached", "non_source"} for file in inventory["files"]),
+         "processing_failure", "Partial table publication requires a completely admitted source inventory; no output subset can establish an unobserved population")
+
+
+def _known_order_keys(matrix, operation):
+    if operation.get("partial_output_contract") != 1:
+        return
+    positions = {column["heading"]: i for i, column in enumerate(operation["columns"])}
+    for order in operation.get("order_by", []):
+        for row in matrix[int(operation.get("include_headers", True)):]:
+            need(not _unknown_projection_value(row[positions[order["field"]]]), "missing",
+                 "Output ordering has an unresolved key; the complete table order cannot be proved")
+
+
 def table_output(task, op, rows, evaluator):
     cols = op["columns"]
     need(cols, "ambiguous", "Output table has no columns")
@@ -1167,18 +1304,26 @@ def table_output(task, op, rows, evaluator):
         kinds = []
         quantities = []
         for col in cols:
+            if "unresolved" in col:
+                vals.append(_unavailable_projection(row, col, op))
+                kinds.append(None)
+                quantities.append(None)
+                continue
             need(
                 bool(col.get("field")) != bool(col.get("expression")),
                 "ambiguous",
                 "Projection needs exactly one field or expression",
             )
-            value = (
-                projected_field(row, col)
-                if col.get("field")
-                else evaluator(
-                    col["expression"], {**row["values"], **op.get("constants", {})}, rounding=op.get("rounding")
-                )
-            )
+            try:
+                value = ((require_value(row, col["field"]) if op.get("partial_output_contract") == 1 else projected_field(row, col))
+                    if col.get("field") else evaluator(col["expression"],
+                        _ProjectionBindings(row, op.get("constants", {})) if op.get("partial_output_contract") == 1
+                        else {**row["values"], **op.get("constants", {})}, rounding=op.get("rounding")))
+            except (EvidenceError, expressions.ExpressionError) as exc:
+                vals.append(_unavailable_projection(row, col, op, _partial_projection_error(op, exc)))
+                kinds.append(None)
+                quantities.append(None)
+                continue
             kind = col.get("value_type")
             unit = projection_output_unit(row, col)
             if value is None:
@@ -1194,6 +1339,7 @@ def table_output(task, op, rows, evaluator):
         types.append(kinds)
         units.append(quantities)
     from .ordering import sorted_matrices
+    _known_order_keys(matrix, op)
     matrix, types, units = sorted_matrices(matrix, types, units, op)
     return grid(task, matrix, types, units, operation=op)
 
@@ -1327,16 +1473,21 @@ def rebuild_query_writes(task, op, selected, *, group_evidence=None, scope=None)
         for rec in selected:
             record = []
             for col in specs:
+                if "unresolved" in col:
+                    record.append((_unavailable_projection(rec, col, op), None, None))
+                    continue
                 dtype = col.get("value_type")
-                if "expression" in col:
-                    need(
-                        not col.get("field"), "ambiguous", "Multiple column definitions"
-                    )
-                    value = expressions.evaluate_independent(
-                        col["expression"], {**rec["values"], **op.get("constants", {})}, rounding=op.get("rounding")
-                    )
-                else:
-                    value = projected_field(rec, col)
+                try:
+                    if "expression" in col:
+                        need(not col.get("field"), "ambiguous", "Multiple column definitions")
+                        bindings = (_ProjectionBindings(rec, op.get("constants", {})) if op.get("partial_output_contract") == 1
+                                    else {**rec["values"], **op.get("constants", {})})
+                        value = expressions.evaluate_independent(col["expression"], bindings, rounding=op.get("rounding"))
+                    else:
+                        value = require_value(rec, col["field"]) if op.get("partial_output_contract") == 1 else projected_field(rec, col)
+                except (EvidenceError, expressions.ExpressionError) as exc:
+                    record.append((_unavailable_projection(rec, col, op, _partial_projection_error(op, exc)), None, None))
+                    continue
                 unit = projection_output_unit(rec, col)
                 if value is None:
                     dtype = None
@@ -1349,6 +1500,7 @@ def rebuild_query_writes(task, op, selected, *, group_evidence=None, scope=None)
     else:
         raise EvidenceError("unsupported", f"Unexpected verification operation {kind}")
     from .ordering import sorted_typed_rows
+    _known_order_keys([[value for value, _, _ in row] for row in typed_rows], op)
     typed_rows = sorted_typed_rows(typed_rows, op, independent=True)
     r, c = coordinates(task["target"].upper())
     offsets = query_output_offsets(op)
@@ -1362,6 +1514,8 @@ def rebuild_query_writes(task, op, selected, *, group_evidence=None, scope=None)
                 "unsupported",
                 "Verified output exceeds worksheet grid",
             )
+            if op.get("partial_output_contract") == 1 and _unknown_projection_value(value):
+                continue
             write = {
                 "sheet": task["sheet"],
                 "cell": f"{get_column_letter(j)}{i}",
@@ -1539,6 +1693,8 @@ def execute_task(task, context):
     try:
         op = task["operation"]
         kind = task["kind"]
+        validate_partial_table(op, kind)
+        _partial_source_population(op, context)
         scope = context.get("scope", {})
         validate_task_grounding(task, context)
         if kind == "unresolved":
@@ -1591,6 +1747,11 @@ def execute_task(task, context):
             value, writes = query_output(task, op, rows, aggregate, expressions.evaluate, group_evidence=groups, scope=scope)
             if op.get("group_by"):
                 evidence.update(groups=groups, output_records=sum(g["included"] for g in groups))
+        unknown = partial_output_cells(task, op, value)
+        if unknown:
+            return {"status": "partial", "partial_output_contract": 1, "value": value, "writes": writes,
+                "unresolved_cells": unknown, "evidence": _partial_evidence(evidence, op, value, unknown),
+                "category": "partial_output", "reason": f"{len(unknown)} requested table cells remain explicitly unresolved."}
         return {
             "status": "computed",
             "value": value,
@@ -1653,8 +1814,11 @@ def verify_task(task, result, context):
             raise EvidenceError("verification_failed", f"{name} failed")
 
     try:
-        check("computed", result.get("status") == "computed")
+        partial = result.get("status") == "partial"
+        check("computed_or_explicit_partial", valid_partial_result(result) if partial else result.get("status") == "computed")
         op = task["operation"]
+        validate_partial_table(op, task["kind"])
+        _partial_source_population(op, context)
         scope = context.get("scope", {})
         validate_task_grounding(task, context)
         check("template_numeric_provenance", True)
@@ -1707,6 +1871,14 @@ def verify_task(task, result, context):
                     evidence["population_exclusions"] = exclusions
             groups = []
             expected, writes = rebuild_query_writes(task, op, rows, group_evidence=groups, scope=scope)
+            unknown = partial_output_cells(task, op, expected)
+            check("partial_output_completeness", partial == bool(unknown))
+            if unknown:
+                check("partial_output_contract", result.get("partial_output_contract") == 1)
+                check("partial_output_description", result.get("category") == "partial_output"
+                      and result.get("reason") == f"{len(unknown)} requested table cells remain explicitly unresolved.")
+                check("unresolved_projection_cells", result.get("unresolved_cells") == unknown)
+                evidence = _partial_evidence(evidence, op, expected, unknown)
             if op.get("group_by"):
                 evidence.update(groups=groups, output_records=sum(g["included"] for g in groups))
             if task["kind"] == "table" or op.get("group_by"):
@@ -1733,7 +1905,10 @@ def verify_task(task, result, context):
 
         check("output_cells", all(same_write(x, y) for x, y in zip(actual, writes)))
         # The public task value must agree with the verified write(s), including spelling.
-        if isinstance(expected, list):
+        if partial:
+            check("partial_known_writes", canonical(actual) == canonical(writes))
+            check("partial_geometry_and_unknowns", result["value"] == expected)
+        elif isinstance(expected, list):
             width = len(expected[0]) if expected else 1
             check(
                 "table_value",
@@ -1752,6 +1927,7 @@ def verify_task(task, result, context):
             "passed": True,
             "checks": checks,
             "reason": "Evidence and output reconstructed",
+            **({"partial_output_contract": 1, "fully_verified": False} if partial else {}),
         }
     except Exception as exc:
         return {"passed": False, "checks": checks, "reason": str(exc),

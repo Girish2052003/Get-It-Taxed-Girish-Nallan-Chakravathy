@@ -60,7 +60,8 @@ def validate_upgrade_result(result, platform, previous, current, *, allow_wow64=
         raise ValueError("Published upgrade receipt is missing a required preservation or execution check.")
 
 
-def verify(old_portable, update, workspace, evidence, *, platform, previous, current, allow_wow64=False):
+def verify(old_portable, update, workspace, evidence, *, platform, previous, current, allow_wow64=False,
+           public_key=None, handoff=None):
     require_host_family(platform)
     require_newer_release(current, [previous])
     recorded = PUBLISHED_CLIENTS.get(previous, {}).get(platform)
@@ -84,13 +85,14 @@ def verify(old_portable, update, workspace, evidence, *, platform, previous, cur
         from getittaxed.architecture import architecture_info
         host_mode = execution_mode(architecture_info(), platform)
         from posix_portable import prepare_portable
-    prepared = prepare_portable(old_portable, root, platform, previous)
+    prepared = (handoff.prepare(old_portable, root, platform, previous, prepare_portable) if handoff
+                else prepare_portable(old_portable, root, platform, previous))
     engine = root / "app/engine"
     interpreter = private_interpreter(root, platform)
     launcher = root / ("GetItTaxed.Launcher.exe" if platform.startswith("win-") else "GetItTaxed")
     data = root / "preserved-user-data"
     repository = Path(__file__).resolve().parents[1]
-    expected_pin = (repository / "engine/getittaxed/release-public-key.txt").read_bytes().strip()
+    expected_pin = Path(public_key or repository / "engine/getittaxed/release-public-key.txt").read_bytes().strip()
     if (engine / "getittaxed/release-public-key.txt").read_bytes().strip() != expected_pin:
         raise ValueError("The published application uses a different publisher trust root.")
     recovery_files = [launcher]
@@ -144,6 +146,10 @@ print(json.dumps(getattr(upgrade_learning_fixture,sys.argv[4])(sys.argv[1])))
                "from_version": previous, "to_version": current, "old_portable_sha256": recorded["sha256"],
                "update_sha256": sha256_file(update), "prepared_portable": prepared,
                "stages": stages, "checks": checks, "verified": {}}
+    baseline = handoff.installed_version if handoff else previous
+    if handoff:
+        receipt.update(schema=2, installed_version=baseline, acceptance_only=True,
+                       installer_handoff_performed=False)
 
     def observe(label, expected):
         measured = script("""from getittaxed.architecture import architecture_info,installed_platform
@@ -260,12 +266,50 @@ print(json.dumps(memory.dispatch('memory.add_mapping',{'company':'Synthetic Publ
             if {name: sha256_file(root / name) for name in recovery_hashes} != recovery_hashes:
                 raise AssertionError("An application update replaced the original independent recovery component.")
 
+        if handoff:
+            prior_learning = learning_fixture("seed_learning")
+            before_settings = (data / "settings.json").read_bytes()
+            script("""from getittaxed.config import SettingsStore
+for label,updates in [('custom',{'manifest_url':'https://example.test/updates','trusted_public_key':'explicit-custom-key'}),
+ ('disabled',{'manifest_url':'','feed_configured':True,'trusted_public_key':''}),
+ ('custom-trust',{'manifest_url':sys.argv[3],'trusted_public_key':'explicit-custom-key'})]:
+ path=Path(sys.argv[1])/'trust-settings-fixtures'/label
+ path.mkdir(parents=True,exist_ok=True)
+ (path/'settings.json').write_text(json.dumps({'profiles':[],'updates':{**updates,'auto_check':False,'auto_download':False}}))
+print(json.dumps({'created':True}))
+""", "https://raw.githubusercontent.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/main/updates/stable.json")
+            receipt["trust_handoff"] = handoff.perform(root, data, platform, script, environment)
+            if (data / "settings.json").read_bytes() != before_settings:
+                raise AssertionError("The trusted installer rewrote saved user preferences.")
+            observe("installer_handoff", baseline)
+            recovery_files = [launcher]
+            if not platform.startswith("win-"):
+                recovery_files.extend(path for path in (root / "bootstrap").rglob("*") if path.is_file())
+            recovery_hashes = {path.relative_to(root).as_posix(): sha256_file(path) for path in recovery_files}
+            retained()
+            after_learning = learning_fixture("observe_learning")
+            for field in ("models_sha256", "model_versions", "scores", "ranking", "feedback"):
+                if after_learning[field] != prior_learning[field]:
+                    raise AssertionError("The installed application did not retain and reuse the actual prior learning model: " + field)
+            script("""from getittaxed.config import SettingsStore
+from getittaxed.update_trust import STABLE_UPDATE_FEED
+assert SettingsStore(sys.argv[1]).get()['updates']['manifest_url']==STABLE_UPDATE_FEED
+for path in (Path(sys.argv[1])/'trust-settings-fixtures').iterdir():
+ saved=json.loads((path/'settings.json').read_text())['updates']
+ actual=SettingsStore(path).get()['updates']
+ assert all(actual[key]==value for key,value in saved.items())
+print(json.dumps({'builtin_feed_migrated':True,'custom_trust_and_disabled_feed_retained':True}))
+""")
+            receipt["installer_handoff_performed"] = True
+            checks.append("Actual old client rejected the new publisher signature; the explicit trusted installer preserved all user files and established the new recovery trust baseline")
+
         staged = script(install, update)
         if staged.get("version") != current or not Path(staged["activation_executable"]).samefile(launcher):
             raise AssertionError("The actual old updater did not stage the intended signed update through its recovery launcher.")
-        observe("staged", previous)
+        observe("staged", baseline)
         activate(); observe("activated", current); retained(initialize_learning_schema=has_learning)
-        checks.append("Original published client authenticated the production-signed update; actual activation preserved user state and legacy source rows")
+        checks.append("Installer-established client authenticated the acceptance-only package signed by the current publisher key; activation preserved user state and legacy source rows"
+                      if handoff else "Original published client authenticated the production-signed update; actual activation preserved user state and legacy source rows")
         integration = root / "upgraded-desktop-audit"
         subprocess.run([str(launcher), "--integration-test", str(integration)], check=True, timeout=300, env=environment)
         subprocess.run([sys.executable, str(Path(__file__).with_name("verify_demo.py")), str(integration)], check=True, timeout=30, env=environment)
@@ -285,7 +329,7 @@ print(json.dumps(memory.dispatch('memory.add_mapping',{'company':'Synthetic Publ
             if has_learning and file_fingerprints(data / "intelligence") != learning_files:
                 raise AssertionError("Rollback or re-upgrade changed the retained learning model, preferences or lifecycle bytes.")
 
-        script(rollback); activate(); observe("rolled_back", previous); retained()
+        script(rollback); activate(); observe("rolled_back", baseline); retained()
         retained_learning_bytes()
         checks.append("Real rollback retained new report-only memory bytes and reopened preexisting historical methods; the old binary was not asked to interpret the new record kind")
         script(install, update); activate(); observe("reactivated", current)
@@ -294,7 +338,8 @@ print(json.dumps(memory.dispatch('memory.add_mapping',{'company':'Synthetic Publ
         retained_learning_bytes(); retained()
         if memory_fixture("observe_report_only", report_only_fixture) != report_only_before:
             raise AssertionError("Re-upgrade changed or could not retrieve the new approved report-only memory.")
-        checks.append("The same production-signed update activated again and retained exact historical record populations")
+        checks.append("The same acceptance-only update activated again under the new publisher key and retained exact historical record populations"
+                      if handoff else "The same production-signed update activated again and retained exact historical record populations")
         if has_learning:
             if learning_fixture("observe_learning") != learning_before:
                 raise AssertionError("Re-upgrade could not reuse the exact evaluated learning model and preference state.")
@@ -320,7 +365,13 @@ print(json.dumps(memory.dispatch('memory.add_mapping',{'company':'Synthetic Publ
                                             "new_report_only_hints": len(report_only_before["hints"]),
                                             "new_kind_interpretation_by_old_binary_tested": False,
                                             "financial_acceptance_claimed": False})
-        validate_upgrade_result(receipt, platform, previous, current, allow_wow64=allow_wow64)
+        if handoff:
+            from verify_publisher_migration import MIGRATION_CHECKS, validate_migration_result
+            receipt["verified"].pop("original_recovery_component")
+            receipt["verified"].update({name: True for name in MIGRATION_CHECKS})
+            validate_migration_result(receipt, platform, baseline, allow_wow64=allow_wow64)
+        else:
+            validate_upgrade_result(receipt, platform, previous, current, allow_wow64=allow_wow64)
     except Exception as exc:
         receipt["error"] = type(exc).__name__ + ": " + str(exc)
         raise
@@ -340,6 +391,7 @@ def main():
     parser.add_argument("--from-version", required=True)
     parser.add_argument("--to-version", required=True)
     parser.add_argument("--allow-wow64", action="store_true", help="Verify explicit x86-on-x64 compatibility without claiming native 32-bit Windows")
+    parser.add_argument("--public-key", type=Path, help="Expected archived public trust root; never changes the actual installed client's key")
     parser.add_argument("--inside-session", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
     for field in ("old_portable", "update", "workspace", "evidence"):
@@ -365,7 +417,7 @@ def main():
         with fixture:
             result = verify(args.old_portable, args.update, args.workspace, args.evidence,
                             platform=args.platform, previous=args.from_version, current=args.to_version,
-                            allow_wow64=args.allow_wow64)
+                            allow_wow64=args.allow_wow64, public_key=args.public_key)
     print(json.dumps({key: result[key] for key in ("passed", "platform", "from_version", "to_version")}))
 
 

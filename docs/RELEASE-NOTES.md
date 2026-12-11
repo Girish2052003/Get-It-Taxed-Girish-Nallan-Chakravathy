@@ -1,4 +1,30 @@
-# Get It Taxed 0.5.0
+# Get It Taxed 0.6.0
+
+Version **0.6.0** adds three execution choices and ALIA to the existing AICL foundation. All existing audit infrastructure, the original 63 adapters and compatible learned state remain part of the application. The registry now contains 69 executable adapters: 51 bundled methods and 18 optional adapters.
+
+## Everyday audit work
+
+Both desktops show the three mode choices on Home and Run Audit. Full deterministic mode compiles supported current workbook requirements locally and blocks agents and generative provider calls. Hybrid compiles each requirement first, then uses the existing configured agents for eligible unresolved work. Full agentic keeps the existing AI-led workflow and gains bounded deterministic tools. All modes share current-source indexing, exact operations, independent verification, memory and machine learning.
+
+The compiler reads current scope, headings, thresholds, expressions and dependencies without a fixed company or annexure layout. Unsupported or materially ambiguous instructions remain explicit. Partial table contracts preserve independently checked cells while withholding unknown fields; those partial receipts never become verified upstream inputs. Archives join the existing source reader with bounded expansion, private bundled RAR decoding and independent original-container/member verification.
+
+## Authorized autonomous learning
+
+ALIA adds a persistent per-user runtime, scoped relationship graphs, source preparation, workflow prediction, evaluated transfer and bounded AutoML. Existing privacy choices remain authoritative. New recommended learning choices require visible acceptance. Continuing after the window closes, login startup, selected-source preparation and reviewed catalogue downloads each have their own permission. Active audits take priority over optional work.
+
+Optional library and model-data provisioning uses exact source/asset hashes, platform and dependency checks, licence information, download/storage budgets and explicit authorization. Offline import remains available. The day-one structural prior has disclosed synthetic provenance; an installed model is not automatically a financially qualified model.
+
+## Installation and evidence
+
+The current five release targets remain Windows x86/x64/ARM64 and Linux x64/ARM64. Because the old private signing key is unavailable, existing 0.5 users make a one-time explicit 0.6 installer handoff. The new key is never silently trusted by the old updater. Actual installer, retained-data, signed-update and rollback gates cover every target. The original signed 0.5 feed stays intact. The separate 0.6.1 build used to exercise a newer signed update is acceptance-only and is never published as a production release.
+
+The complete 145-requirement register must pass source-bound engine, real desktop-control, longitudinal, three-mode, financial-scale, source-scale and native release gates. Final receipts distinguish synthetic financial/protocol coverage from real language-model quality and professional audit acceptance. Windows x86 is exercised under WOW64 on an x64 host.
+
+Read [first start](FIRST-START.md), [learning](LEARNING.md), [formal acceptance](V06-ACCEPTANCE.md) and [publisher migration](PUBLISHER-TRUST-MIGRATION.md).
+
+---
+
+# Historical Get It Taxed 0.5.0
 
 Version **0.5.0** adds adaptive continual learning to the existing audit workflow.
 Learning runs on current evidence, learns from authenticated audit outcomes and

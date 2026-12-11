@@ -13,8 +13,9 @@ import time
 from pathlib import Path
 from urllib.parse import urlparse
 
+from .update_trust import STABLE_UPDATE_FEED, migrate_builtin_update_settings
+
 PROTOCOLS = {"openai_chat", "openai_responses", "anthropic", "gemini", "ollama", "json_http"}
-STABLE_UPDATE_FEED = "https://raw.githubusercontent.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/main/updates/stable.json"
 DEFAULT_PLANNING_PAGE_BYTES = 11000
 DEFAULTS = {
     "version": 1, "network_mode": "offline", "allow_remote_ai": False,
@@ -224,7 +225,7 @@ class SettingsStore:
         updates = {**DEFAULTS["updates"], **settings.get("updates", {})}
         if not updates.get("manifest_url") and not updates.get("feed_configured"):
             updates["manifest_url"] = STABLE_UPDATE_FEED
-        settings["updates"] = updates
+        settings["updates"] = migrate_builtin_update_settings(updates)
         credential_status = self.credentials.status()
         settings["credential_storage"] = credential_status
         for profile in settings["profiles"]:

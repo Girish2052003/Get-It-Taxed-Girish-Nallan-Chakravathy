@@ -1,0 +1,713 @@
+{
+  "adapters": [
+    "Synthetic source discovery and metadata already admitted to the declared scope",
+    "Synthetic current master, dated invoice terms, activity and closing-balance lookup inputs",
+    "Synthetic report recording and original dispatch selectors",
+    "Full monthly selection body tested separately before financial-body month adapter"
+  ],
+  "anchors": [
+    {
+      "ast_sha256": "48dffe6391809157816aff802529b94f18faf0fe860231b0d671d467542a4e4e",
+      "line": 6145,
+      "symbol_sha256": "d998f352e644bc4c8463a072c7313b5cf3e306bc89ca6cd6135fa0eddea4becd"
+    },
+    {
+      "ast_sha256": "97c3525448a65f0ea030d50ee3ba96673c3cb3ecb43df80dab6260742dfa4a52",
+      "line": 5184,
+      "symbol_sha256": "870d4121cf5941a4eb454ab51080fd7e32b21d86ca9389c0ec998bcd6d6653fb"
+    },
+    {
+      "ast_sha256": "e60caaf14269d857cc2889d2aa3c06dc7d211aa3c98620c4e22127d561dac2dd",
+      "line": 5190,
+      "symbol_sha256": "74b6873681af4e76bb825cddfebc1f8b9e674ccfd17705634835df6c33f6248c"
+    },
+    {
+      "ast_sha256": "f953f6c8724ba358b89ef8ae3b2fa956b9f77dffe45952e70a8b1b2d287846f2",
+      "line": 4617,
+      "symbol_sha256": "a9ec1b1df47beec74a57e16ed263365add31dcec2b6fd34619cd1940e659b946"
+    },
+    {
+      "ast_sha256": "badd2c53f73bf376aa354b2c2076826b3c30cf1f57a30e26dd53aa9f5a1c8c56",
+      "line": 5180,
+      "symbol_sha256": "6c3e2c198036b1bddb152693c4656cd781eb7c92939d97514ad601a2d86df029"
+    },
+    {
+      "ast_sha256": "3beab85c975a51dbd0e90cf329f3a3e1ea27ff0fdd71575aebfb4965e9923273",
+      "line": 4621,
+      "symbol_sha256": "9e3170c008cea2b9402245ce2743fd032302a544fe0dc57d6b9b61176af2833c"
+    },
+    {
+      "ast_sha256": "f1f321ffb7e3e7267c1f5db8af16146c464aca639e402d24a15d49fc4e2cad68",
+      "line": 5165,
+      "symbol_sha256": "b2070fd4089c5b981488d8d7e8effd9d1add9cc4d6447f7675c3832c38c3689d"
+    },
+    {
+      "ast_sha256": "a5be4a0e08c1e461f0926bf6904a343b34b5c2242f38bf8686e5da3a2517e58d",
+      "line": 19261,
+      "symbol_sha256": "855ef08bfcd8d8cae75fe238b43c0b91430bc9f940d1be9b4307089ee1a316be"
+    },
+    {
+      "ast_sha256": "6a132016885b99c13c76bc957aadfcd3bb1b48a1905e9e0a472f8b64f8d0c455",
+      "line": 12804,
+      "symbol_sha256": "92c9b68735eb8805d39059bae967aac706449e420bda80d31f0e1c29a7437c68"
+    },
+    {
+      "ast_sha256": "f8da574a0d921e2b484e16dc25c5dea52f88696531d021b5ea96d0f4ebf38a1d",
+      "line": 26056,
+      "symbol_sha256": "2971a73003df7e2fddfdc7b46e3f98dc19396c76a2975f428ee7718cab6828b0"
+    },
+    {
+      "ast_sha256": "04c1825a836987d7d24b1181bf66b0ea4d46138a6562c75bbad4142d994bc9c3",
+      "line": 12826,
+      "symbol_sha256": "5a89a929097d4c9e2a7badc50d17d7fcc429f88a37460eddd9a1ced4d398a77e"
+    },
+    {
+      "ast_sha256": "096fef2ff5a110b560f5908661caa96ae87014640569a5f263f45145d3bf86e5",
+      "line": 12810,
+      "symbol_sha256": "7270dcd8a98ca654f479ef4321fdd72db2d26881ae81d4b1d14b65dbb6b05f52"
+    },
+    {
+      "ast_sha256": "f31fa85fb85e35d33f50446b319a3eabbd572f3f4531a18cd99c9515adcfab9c",
+      "line": 12800,
+      "symbol_sha256": "82ba5ad351d827c7a4fa34cdd438c5c8612b49a493835d78cc831bd7c02de6bb"
+    },
+    {
+      "ast_sha256": "f6fbc48715de19b1fbdeefdd27834dda53501b03d7518d72935850417fe478da",
+      "line": 19355,
+      "symbol_sha256": "c210d5fc65ade2821184a9ef02f8609134094ce0bf018a52dde3b11fb32fbc77"
+    },
+    {
+      "ast_sha256": "ab387d5be3e68f0c005f66cf169404bf58e02ad7e1ab5ceba6203dcf4d5d4c96",
+      "line": 12834,
+      "symbol_sha256": "de4e6de0b114dc50691ab92aaf22387c2dbcbab3b8a5b565a72d081aff633246"
+    },
+    {
+      "ast_sha256": "3689eabbd2851de38e1dc2665a0fdbf5c9efe4885c3597e370de068bd09f4f3d",
+      "line": 12814,
+      "symbol_sha256": "e0582cfb36728eac6534406a31875b4976dde94c764494365893a63ef8276902"
+    },
+    {
+      "ast_sha256": "4eb7363340b94fef2758e0092246aa104907562bac10b0ab0a0e2ac585d479c5",
+      "line": 6724,
+      "symbol_sha256": "593cdf5cd6d4657e5d5285de6c10bb4a82ee5fd9adb186809d8229d493972254"
+    },
+    {
+      "ast_sha256": "478ccc224ba37e4bec10cee63152e41def555862833f1959db3373d6bf479d3e",
+      "line": 6731,
+      "symbol_sha256": "ada9130ed4e3497e0c11b4accd3e5c2c3e3709708f95d8a165e9ea787da2e6a1"
+    },
+    {
+      "ast_sha256": "ff066e7b41c7104a691a1692c07f3a1698121ab345b5780789ebda8a8352e36d",
+      "line": 6720,
+      "symbol_sha256": "a618f08fae810cbd1206e04267c3430bcd95c27f901570a3d6f53f1f9864afb1"
+    },
+    {
+      "ast_sha256": "a6e1ba7c8c22460443b51c859d768343163e20e5d02425e2e5d32d39c9c5d8f8",
+      "line": 6664,
+      "symbol_sha256": "e8cab0c2a399845c897eb86f37059f42debb8fbb78a91b3439a0ebb03cb67fb4"
+    },
+    {
+      "ast_sha256": "4ccb56dde915369dfdc639f3e8c954ec0183a3779e861cefb11d9f91c4a13302",
+      "line": 6115,
+      "symbol_sha256": "bab1e332c7ff5b65c5e102c4e2e0013b9cf4368d68b3f021ca583e3057909dc2"
+    },
+    {
+      "ast_sha256": "e5555981bb5a1871a1075a3e768b7d5e7ffdf9b96fc243d1a80f15d3fe53304a",
+      "line": 6162,
+      "symbol_sha256": "290673294df5db7abbbed79f21635e693d00cf1ebb74ee9c5717beab0700a6e1"
+    },
+    {
+      "ast_sha256": "f5f6e6bd537ab348c720d16e3dca78ace495fa37caa86f00dd552f18fafc514a",
+      "line": 6157,
+      "symbol_sha256": "b03df2f5c5969f80789ed74800921a20948ceffb038278e90e7ee267ca8212e3"
+    },
+    {
+      "ast_sha256": "e9f9366c5de738ed568d215ff191a2bd91d2a79a080d6c0c438d87608d551f66",
+      "line": 5854,
+      "symbol_sha256": "d7e71b39b4f4b7fe986f37250476afed6d2082f3b315b2c4043f51931f19f133"
+    },
+    {
+      "ast_sha256": "75b758720afa1eb0ebb7283188589b52fc2cfc9e0a223771d490c40acafcf927",
+      "line": 6451,
+      "symbol_sha256": "ccbe5e1297cf4ab07538b61c13042f65c86ce4e8c042f9546e83ccea23c0f103"
+    },
+    {
+      "ast_sha256": "80578179ad76ba075d722385c27fa206613a1c641e1072768f5527bbdc03e4a8",
+      "line": 6496,
+      "symbol_sha256": "dd595becbd1876f9ca105fdf1f60cd8f7db5c00a4a707fc3fd3cc41d12925992"
+    },
+    {
+      "ast_sha256": "026e1ac8af3b2427ba7d4dfc2a9844a3ecd53be43cb6fdef0122626d88adf9ad",
+      "line": 6569,
+      "symbol_sha256": "b208a2e460578d6a141892ae35ceeb953ad05441892e1fe64dd65584f3e7d064"
+    },
+    {
+      "ast_sha256": "7d4a1654860c9dece8df32e460d436cbdc31c0c4f63c5ba76336592b8985f53d",
+      "line": 6362,
+      "symbol_sha256": "8b3d3e15794d7f022b4afefb25556e4e0e3fbf9e1dd684761e863ee87c08bc1e"
+    },
+    {
+      "ast_sha256": "483a2589381ab80976b223eebb83d8d06000ff2c7fc49f22444199d5c1edaee2",
+      "line": 6214,
+      "symbol_sha256": "7e049a4311ad1b745743e54d90dad55a7d13c9173c1280b77e7f349ce4993a41"
+    },
+    {
+      "ast_sha256": "fea291048d7bc54d05a477984af19ee51480a986ce9cecd796c44b45a2dc40c5",
+      "line": 5840,
+      "symbol_sha256": "d1a5ff934e75b244d4b2934132281767fa90a23a654fc15f4150d7b5619dee68"
+    },
+    {
+      "ast_sha256": "b0b70f460059d2add24dd9895fc2571228454c1a1b6e2509f7b9a588e7bb6610",
+      "line": 6289,
+      "symbol_sha256": "ff5edb4c576079c6547bbcb19dfb8a41cd6638b94ef02a9afd76c9bc8097fb24"
+    },
+    {
+      "ast_sha256": "3aafbfd84e139c70c611fb701ef6fb0a6c4e49c5c6e9523224764115cedc3573",
+      "line": 6420,
+      "symbol_sha256": "8dab4bc7faa453f15a5fa055b0d279e8587cd40f1e3c2a8272edb10dd41f9a47"
+    },
+    {
+      "ast_sha256": "8364d1926df261fe2a45df77516de426d7960adddd59653ffc73486045cf197d",
+      "line": 6436,
+      "symbol_sha256": "5ef334560f923bda9102e679ce04ecceb44228cd3c17ffefdc32a09ec78030aa"
+    },
+    {
+      "ast_sha256": "93eca1a8b676bca316f1b84d5885d859ef0400c622964d8cdb7015e34ac958ac",
+      "line": 5911,
+      "symbol_sha256": "1b595e39c7e076cd3045c8f3a80e94306dd468ba76b05d2a0936f32d19a56256"
+    },
+    {
+      "ast_sha256": "799fdc560aa5aa555ae49fb54d7b9f98e1e9660b2306a434c25dfee7cb8cafe7",
+      "line": 6444,
+      "symbol_sha256": "2eb4d5e000fc3d709a6e570d907f0b13b42f9f0e895d6a7d46306dcba6622a5f"
+    },
+    {
+      "ast_sha256": "83e9385d677e2c5e819010244da7fd4d6d0f1dd6b58daa553b9132c128fa98df",
+      "line": 1541,
+      "symbol_sha256": "1cae3e55f862bf71f5ea4a3c72d874ff926cde55c420f2f24765b1f32ee56be3"
+    },
+    {
+      "ast_sha256": "01c67b687767fc1365fbb9e95eea805327d6ff7c38fa0004cbbbd13bf380c04d",
+      "line": 1295,
+      "symbol_sha256": "440c7339ad4ccbbed7b56c2644bc14a80a7628e1fdedf495e581ce988d508188"
+    }
+  ],
+  "constant_anchors": [
+    {
+      "ast_sha256": "7e81b97f197687b7fda6f2c4cbb10dec2e543aab52e3c5635472df10afab4178",
+      "line": 5136,
+      "symbol_sha256": "784c12f062cc1ce75bfa41e644e11490b88b2883abc7eda802a2fd924866f076"
+    },
+    {
+      "ast_sha256": "133cf38885df4d38bcb1164138a5aa12b1ab5228754e70a609eba1464a0a9365",
+      "line": 5138,
+      "symbol_sha256": "dba51e2cb3fc7ea133795db9c56176bc54dbfca40cbf5ccd3d6b793ee11d01f4"
+    },
+    {
+      "ast_sha256": "948c8496e9662123e0f3d637031238e0ee49acd49a13dc8ed78c2756ffb91492",
+      "line": 5135,
+      "symbol_sha256": "8944f3494c6527c88f0c474cf5106951ea5f8230ce03292e4ee04bad33ff2bba"
+    },
+    {
+      "ast_sha256": "3e267ce21062d3cafda2e2d498108c22acdef24fdb04c245ea4b78329b82bb59",
+      "line": 5145,
+      "symbol_sha256": "891482da86eeb0bfbe38f3dff628a154a6a1d2c5e50c0a0d59869775faa8cdab"
+    },
+    {
+      "ast_sha256": "aed48543a4087eb4a7e8fd236b80497e36ef09ad73ecf2bed851dcae3871d028",
+      "line": 13394,
+      "symbol_sha256": "f9c8488cb8828a30749a0cdcc615a31c90adb23dfde9fe726caf9eb7f9317578"
+    },
+    {
+      "ast_sha256": "1e5fac39ef0167f6dd629b79641da29818fb04aa24c296b2fc0dbb873452e737",
+      "line": 13403,
+      "symbol_sha256": "42b34654d554454ff37b978794e5ae06ee3df478efc29d17e6c724d587459845"
+    },
+    {
+      "ast_sha256": "371cce34f46fad638e736f179d6215ea375049dde1dc8cbd0c81c8f8a682210c",
+      "line": 6661,
+      "symbol_sha256": "f3e48351864aff4469780ae9f2e4a4eb62da3ecc4529ec5b112117da31c72a35"
+    }
+  ],
+  "executed_declarations": [
+    "1b595e39c7e076cd3045c8f3a80e94306dd468ba76b05d2a0936f32d19a56256",
+    "1cae3e55f862bf71f5ea4a3c72d874ff926cde55c420f2f24765b1f32ee56be3",
+    "290673294df5db7abbbed79f21635e693d00cf1ebb74ee9c5717beab0700a6e1",
+    "2971a73003df7e2fddfdc7b46e3f98dc19396c76a2975f428ee7718cab6828b0",
+    "2eb4d5e000fc3d709a6e570d907f0b13b42f9f0e895d6a7d46306dcba6622a5f",
+    "440c7339ad4ccbbed7b56c2644bc14a80a7628e1fdedf495e581ce988d508188",
+    "5a89a929097d4c9e2a7badc50d17d7fcc429f88a37460eddd9a1ced4d398a77e",
+    "5ef334560f923bda9102e679ce04ecceb44228cd3c17ffefdc32a09ec78030aa",
+    "6c3e2c198036b1bddb152693c4656cd781eb7c92939d97514ad601a2d86df029",
+    "7270dcd8a98ca654f479ef4321fdd72db2d26881ae81d4b1d14b65dbb6b05f52",
+    "74b6873681af4e76bb825cddfebc1f8b9e674ccfd17705634835df6c33f6248c",
+    "7e049a4311ad1b745743e54d90dad55a7d13c9173c1280b77e7f349ce4993a41",
+    "82ba5ad351d827c7a4fa34cdd438c5c8612b49a493835d78cc831bd7c02de6bb",
+    "855ef08bfcd8d8cae75fe238b43c0b91430bc9f940d1be9b4307089ee1a316be",
+    "870d4121cf5941a4eb454ab51080fd7e32b21d86ca9389c0ec998bcd6d6653fb",
+    "8b3d3e15794d7f022b4afefb25556e4e0e3fbf9e1dd684761e863ee87c08bc1e",
+    "8dab4bc7faa453f15a5fa055b0d279e8587cd40f1e3c2a8272edb10dd41f9a47",
+    "92c9b68735eb8805d39059bae967aac706449e420bda80d31f0e1c29a7437c68",
+    "9e3170c008cea2b9402245ce2743fd032302a544fe0dc57d6b9b61176af2833c",
+    "a618f08fae810cbd1206e04267c3430bcd95c27f901570a3d6f53f1f9864afb1",
+    "a9ec1b1df47beec74a57e16ed263365add31dcec2b6fd34619cd1940e659b946",
+    "ada9130ed4e3497e0c11b4accd3e5c2c3e3709708f95d8a165e9ea787da2e6a1",
+    "b03df2f5c5969f80789ed74800921a20948ceffb038278e90e7ee267ca8212e3",
+    "b2070fd4089c5b981488d8d7e8effd9d1add9cc4d6447f7675c3832c38c3689d",
+    "b208a2e460578d6a141892ae35ceeb953ad05441892e1fe64dd65584f3e7d064",
+    "bab1e332c7ff5b65c5e102c4e2e0013b9cf4368d68b3f021ca583e3057909dc2",
+    "c210d5fc65ade2821184a9ef02f8609134094ce0bf018a52dde3b11fb32fbc77",
+    "ccbe5e1297cf4ab07538b61c13042f65c86ce4e8c042f9546e83ccea23c0f103",
+    "d1a5ff934e75b244d4b2934132281767fa90a23a654fc15f4150d7b5619dee68",
+    "d7e71b39b4f4b7fe986f37250476afed6d2082f3b315b2c4043f51931f19f133",
+    "dd595becbd1876f9ca105fdf1f60cd8f7db5c00a4a707fc3fd3cc41d12925992",
+    "de4e6de0b114dc50691ab92aaf22387c2dbcbab3b8a5b565a72d081aff633246",
+    "e0582cfb36728eac6534406a31875b4976dde94c764494365893a63ef8276902",
+    "e8cab0c2a399845c897eb86f37059f42debb8fbb78a91b3439a0ebb03cb67fb4",
+    "ff5edb4c576079c6547bbcb19dfb8a41cd6638b94ef02a9afd76c9bc8097fb24"
+  ],
+  "inventory_sha256": "04a05db397a6712c0d9bdbb2dc9720b7ed1e62d72a24c6ed52033b6645e57b88",
+  "limitations": [
+    "Original filesystem discovery, native workbook readers, UI and provider code are not executed.",
+    "Historical credit coverage is an attestation; underlying record authenticity is not established.",
+    "Bank, charge and statutory examples use synthetic data only; no real client or legal liability is inferred.",
+    "This receipt is not a family-wide or complete legacy behavioral parity claim."
+  ],
+  "method": "Executed reviewed effective legacy AST bodies on declared synthetic rows in an isolated five-second subprocess.",
+  "observations": {
+    "age_missing_terms_preserves_invoice": {
+      "issues": 1,
+      "unwritten_roles": [
+        "credit_days",
+        "due"
+      ],
+      "values": {
+        "age": 49,
+        "amount": "80",
+        "credit_days": null,
+        "customer": "001",
+        "due": null,
+        "invoice": "SB/older",
+        "summary": "120"
+      }
+    },
+    "age_signed_credits_and_strict_boundary": {
+      "issues": 0,
+      "unwritten_roles": [],
+      "values": {
+        "age": 49,
+        "amount": "80",
+        "credit_days": 30,
+        "customer": "001",
+        "due": "2026-03-12",
+        "invoice": "SB/older",
+        "summary": "120"
+      }
+    },
+    "bank_match_complete": {
+      "collected": "2",
+      "insufficient": true,
+      "rejected": false
+    },
+    "bank_match_missing": {
+      "rejected": true
+    },
+    "bank_match_wrong_identity": {
+      "rejected": true
+    },
+    "charge_before_return": {
+      "rejected": true,
+      "writes_before_rejection": 0
+    },
+    "charge_fully_collected": {
+      "issues": 0,
+      "no_collection_accounts": 1,
+      "no_collection_events": 1,
+      "rejected": false
+    },
+    "charge_partial_collection": {
+      "issues": 0,
+      "no_collection_accounts": 1,
+      "no_collection_events": 1,
+      "rejected": false
+    },
+    "charge_wrong_identity": {
+      "rejected": true,
+      "writes_before_rejection": 0
+    },
+    "credit_history_at_due_boundary": {
+      "coverage_accepted": true,
+      "issues": 0,
+      "rejected": false,
+      "unwritten_roles": [
+        "customer",
+        "credit_days",
+        "prior_age",
+        "before_bill_balance"
+      ],
+      "values": {
+        "before_bill_balance": null,
+        "credit_days": null,
+        "customer": null,
+        "prior_age": null
+      }
+    },
+    "credit_history_authorized_waiver": {
+      "coverage_accepted": true,
+      "issues": 0,
+      "rejected": false,
+      "unwritten_roles": [
+        "customer",
+        "credit_days",
+        "prior_age",
+        "before_bill_balance"
+      ],
+      "values": {
+        "before_bill_balance": null,
+        "credit_days": null,
+        "customer": null,
+        "prior_age": null
+      }
+    },
+    "credit_history_blocked": {
+      "coverage_accepted": true,
+      "issues": 0,
+      "rejected": false,
+      "unwritten_roles": [],
+      "values": {
+        "before_bill_balance": "10",
+        "credit_days": 30,
+        "customer": "001",
+        "prior_age": 62
+      }
+    },
+    "credit_history_late_waiver": {
+      "rejected": true,
+      "writes_before_rejection": 0
+    },
+    "credit_history_missing_decision": {
+      "rejected": true,
+      "writes_before_rejection": 0
+    },
+    "credit_history_wrong_identity": {
+      "rejected": true,
+      "writes_before_rejection": 0
+    },
+    "dynamic_returns_branch_separation": {
+      "issues": 1,
+      "notes": 1,
+      "unwritten_roles": [
+        "customer",
+        "count",
+        "amount"
+      ],
+      "values": {
+        "amount": null,
+        "count": null,
+        "customer": null
+      }
+    },
+    "dynamic_returns_complete": {
+      "issues": 1,
+      "notes": 1,
+      "unwritten_roles": [],
+      "values": {
+        "amount": "120",
+        "count": 2,
+        "customer": "001"
+      }
+    },
+    "dynamic_returns_conflicting_event": {
+      "issues": 2,
+      "notes": 1,
+      "unwritten_roles": [
+        "customer",
+        "count",
+        "amount"
+      ],
+      "values": {
+        "amount": null,
+        "count": null,
+        "customer": null
+      }
+    },
+    "dynamic_returns_identical_repeat": {
+      "issues": 1,
+      "notes": 2,
+      "unwritten_roles": [],
+      "values": {
+        "amount": "120",
+        "count": 2,
+        "customer": "001"
+      }
+    },
+    "dynamic_returns_unknown_reason": {
+      "issues": 2,
+      "notes": 1,
+      "unwritten_roles": [],
+      "values": {
+        "amount": "120",
+        "count": 2,
+        "customer": "001"
+      }
+    },
+    "limit_does_not_require_current_sales": {
+      "issues": 0,
+      "unwritten_roles": [],
+      "values": {
+        "balance": "150",
+        "customer": "001",
+        "deviation": "0.5",
+        "limit": "100"
+      }
+    },
+    "limit_strict_boundary": {
+      "issues": 0,
+      "unwritten_roles": [
+        "customer",
+        "limit",
+        "balance",
+        "deviation"
+      ],
+      "values": {
+        "balance": null,
+        "customer": null,
+        "deviation": null,
+        "limit": null
+      }
+    },
+    "limit_zero_is_undefined": {
+      "issues": 1,
+      "unwritten_roles": [
+        "customer",
+        "limit",
+        "balance",
+        "deviation"
+      ],
+      "values": {
+        "balance": null,
+        "customer": null,
+        "deviation": null,
+        "limit": null
+      }
+    },
+    "narrated_returns_bad_control": {
+      "rejected": true,
+      "writes_before_rejection": 0
+    },
+    "narrated_returns_complete": {
+      "issues": 0,
+      "rejected": false,
+      "unwritten_roles": [],
+      "values": {
+        "amount": "120",
+        "count": 2,
+        "customer": "001"
+      }
+    },
+    "narrated_returns_unknown_reason": {
+      "issues": 1,
+      "rejected": false,
+      "unwritten_roles": [
+        "customer",
+        "count",
+        "amount"
+      ],
+      "values": {
+        "amount": null,
+        "count": null,
+        "customer": null
+      }
+    },
+    "overdue_dated_terms_precede_master": {
+      "issues": 1,
+      "unwritten_roles": [],
+      "values": {
+        "age": 49,
+        "balance": "70",
+        "credit_days": 45,
+        "customer": "001"
+      }
+    },
+    "returned_payment_matched_bank": {
+      "issues": 0,
+      "reasons_unconfirmed": false,
+      "unwritten_roles": [],
+      "values": {
+        "amount": "120",
+        "count": 2,
+        "customer": "001"
+      }
+    },
+    "returned_payment_missing_bank_is_unconfirmed": {
+      "issues": 1,
+      "reasons_unconfirmed": true,
+      "unwritten_roles": [],
+      "values": {
+        "amount": "120",
+        "count": 2,
+        "customer": "001"
+      }
+    },
+    "statutory_epf_contradictory": {
+      "rejected": true,
+      "writes_before_rejection": 0
+    },
+    "statutory_epf_later": {
+      "issues": 1,
+      "rejected": false,
+      "unwritten_roles": [
+        "paid",
+        "difference",
+        "paid_on",
+        "delay"
+      ],
+      "values": {
+        "delay": null,
+        "difference": null,
+        "employee": "120",
+        "paid": null,
+        "paid_on": null,
+        "payable": "210",
+        "wages": "1000"
+      }
+    },
+    "statutory_epf_missing": {
+      "issues": 1,
+      "rejected": false,
+      "unwritten_roles": [
+        "paid",
+        "difference",
+        "paid_on",
+        "delay"
+      ],
+      "values": {
+        "delay": null,
+        "difference": null,
+        "employee": "120",
+        "paid": null,
+        "paid_on": null,
+        "payable": "210",
+        "wages": "1000"
+      }
+    },
+    "statutory_epf_paid": {
+      "issues": 0,
+      "rejected": false,
+      "unwritten_roles": [],
+      "values": {
+        "delay": 0,
+        "difference": "0",
+        "employee": "120",
+        "paid": "200",
+        "paid_on": "2026-03-10",
+        "payable": "210",
+        "wages": "1000"
+      }
+    },
+    "statutory_esic_contradictory": {
+      "rejected": true,
+      "writes_before_rejection": 2
+    },
+    "statutory_esic_later": {
+      "issues": 1,
+      "rejected": false,
+      "unwritten_roles": [
+        "paid",
+        "difference",
+        "paid_on",
+        "delay"
+      ],
+      "values": {
+        "delay": null,
+        "difference": null,
+        "employee": "7.5",
+        "employer": "32.5",
+        "paid": null,
+        "paid_on": null,
+        "payable": "40",
+        "wages": "1000"
+      }
+    },
+    "statutory_esic_missing": {
+      "issues": 1,
+      "rejected": false,
+      "unwritten_roles": [
+        "paid",
+        "difference",
+        "paid_on",
+        "delay"
+      ],
+      "values": {
+        "delay": null,
+        "difference": null,
+        "employee": "7.5",
+        "employer": "32.5",
+        "paid": null,
+        "paid_on": null,
+        "payable": "40",
+        "wages": "1000"
+      }
+    },
+    "statutory_esic_paid": {
+      "issues": 0,
+      "rejected": false,
+      "unwritten_roles": [],
+      "values": {
+        "delay": "0",
+        "difference": "0",
+        "employee": "7.5",
+        "employer": "32.5",
+        "paid": "40",
+        "paid_on": "2026-03-10",
+        "payable": "40",
+        "wages": "1000"
+      }
+    },
+    "statutory_gst_contradictory": {
+      "rejected": true,
+      "writes_before_rejection": 0
+    },
+    "statutory_gst_paid": {
+      "issues": 0,
+      "rejected": false,
+      "unwritten_roles": [],
+      "values": {
+        "books": "100",
+        "difference_one": "2",
+        "difference_two": "1",
+        "return_difference": "-1",
+        "return_one": "98",
+        "return_two": "99"
+      }
+    },
+    "statutory_months_complete": {
+      "issues": 0,
+      "months": [
+        "2026-01-01",
+        "2026-02-01",
+        "2026-03-01"
+      ],
+      "rejected": false
+    },
+    "statutory_months_duplicate": {
+      "issues": 0,
+      "rejected": true
+    },
+    "statutory_months_missing": {
+      "issues": 0,
+      "rejected": true
+    },
+    "statutory_months_partial_edges": {
+      "issues": 1,
+      "months": [
+        "2026-02-01"
+      ],
+      "rejected": false
+    }
+  },
+  "probe_sha256": "1e22ffe7fd9807dbcb98b39a25bce7be5badd043a0fe1cd18d56771363e6e371",
+  "sha256": "34046b1c91da3b4971494088a0278dc32c8d0c7f2540e2e7959451de1c7a3812",
+  "source_sha256": "8ee4bc57dab6d7a536c9892997c8df67de72203081a7b4b73731c985d7925130",
+  "version": 1
+}

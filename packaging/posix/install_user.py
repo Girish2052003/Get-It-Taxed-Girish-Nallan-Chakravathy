@@ -6,6 +6,7 @@ private copy; reopening an older system seed never overwrites that copy.
 from __future__ import annotations
 
 import argparse
+import base64
 import fcntl
 import hashlib
 import importlib.util
@@ -19,6 +20,11 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path, PurePosixPath
+
+PROGRAM_ENTRIES = ("app", "bootstrap", "GetItTaxed", "manifest.json", "install-manifest.json")
+RECOVERY_ENTRIES = ("rollback", "rollback-failed", ".failed-update", ".update-staging")
+MIGRATION_DIRECTORY = ".publisher-trust-transition"
+MIGRATION_KIND = "explicit-publisher-trust-installer"
 
 
 def ordinary(path):
@@ -95,7 +101,216 @@ def inspect_seed(seed):
     return value
 
 
-def install(seed, destination):
+def sync_directory(path):
+    descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def atomic_json(path, value):
+    descriptor, name = tempfile.mkstemp(prefix=".installer-journal-", dir=path.parent)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as target:
+            json.dump(value, target, sort_keys=True)
+            target.flush()
+            os.fsync(target.fileno())
+        os.replace(name, path)
+        sync_directory(path.parent)
+    finally:
+        Path(name).unlink(missing_ok=True)
+
+
+def copy_seed(seed, temporary, value):
+    for name in sorted(set(value["files"]) | {"install-manifest.json"}):
+        output = temporary / name
+        output.parent.mkdir(parents=True, exist_ok=True)
+        source_descriptor = os.open(ordinary(seed / name), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        with os.fdopen(source_descriptor, "rb") as source, output.open("xb") as target:
+            if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
+                raise ValueError("A seed input changed to a non-regular file.")
+            shutil.copyfileobj(source, target, 1024**2)
+            target.flush()
+            os.fsync(target.fileno())
+        output.chmod(0o755 if name in value["executable_files"] else 0o644)
+        if name in value["files"] and digest(output) != value["files"][name]:
+            raise ValueError("The seed changed while it was being copied.")
+    if json.loads((temporary / "install-manifest.json").read_text()) != value:
+        raise ValueError("The seed manifest changed while it was being copied.")
+    inspect_seed(temporary)
+    sync_directory(temporary)
+
+
+def publisher_key(root):
+    values = []
+    for name in ("app/engine/getittaxed/release-public-key.txt", "bootstrap/release-public-key.txt"):
+        path = ordinary(root / name)
+        if not path.is_file() or path.stat().st_size > 1024:
+            raise ValueError("The installed publisher key is missing or oversized.")
+        value = path.read_text().strip()
+        try:
+            decoded = base64.b64decode(value, validate=True)
+        except ValueError as exc:
+            raise ValueError("The installed publisher key is invalid.") from exc
+        if len(decoded) != 32:
+            raise ValueError("The installed publisher key is invalid.")
+        values.append(value)
+    if values[0] != values[1]:
+        raise ValueError("The application and independent recovery bootstrap use different publisher keys.")
+    return values[0]
+
+
+def version_parts(version):
+    if not isinstance(version, str) or not re.fullmatch(r"\d+\.\d+\.\d+", version):
+        raise ValueError("The installation version is invalid.")
+    return tuple(map(int, version.split(".")))
+
+
+def installed_identity(destination):
+    receipt = ordinary(destination / "app/installed-release.json")
+    if not receipt.exists():
+        receipt = ordinary(destination / "manifest.json")
+    if not receipt.is_file() or receipt.stat().st_size > 16 * 1024**2:
+        raise ValueError("The existing application identity is missing or oversized.")
+    value = json.loads(receipt.read_text())
+    version_parts(value.get("version"))
+    return value
+
+
+def verify_installed_seed(destination, value):
+    for name, expected in value["files"].items():
+        path = ordinary(destination / name)
+        if digest(path) != expected or stat.S_IMODE(path.stat().st_mode) != (0o755 if name in value["executable_files"] else 0o644):
+            raise ValueError("The installed trust handoff differs from its verified seed.")
+    if json.loads(ordinary(destination / "install-manifest.json").read_text()) != value:
+        raise ValueError("The installed trust handoff manifest changed.")
+    for entry in ("app", "bootstrap"):
+        observed = {path.relative_to(destination).as_posix() for path in (destination / entry).rglob("*") if path.is_file()}
+        if observed != {name for name in value["files"] if name.startswith(entry + "/")}:
+            raise ValueError("The installed trust handoff has an unexpected program population.")
+
+
+def recover_migration(destination):
+    """Finish a verified handoff or restore the complete previous program.
+
+    The ordinary updater deliberately cannot interpret this installer-owned
+    marker, so neither launcher can execute a partially replaced installation.
+    Recovery paths are fixed program entries, never paths read from a manifest.
+    """
+    blocker = ordinary(destination / "update-transaction.json")
+    if not blocker.exists():
+        return
+    if blocker.stat().st_size > 4096:
+        raise ValueError("Complete the pending application update before running this installer.")
+    marker = json.loads(blocker.read_text())
+    backup_name = marker.get("backup", "")
+    if (marker.get("kind") != MIGRATION_KIND
+            or not re.fullmatch(r"\.publisher-trust-backup-[0-9a-f]{16}-[0-9a-f]{16}", backup_name)):
+        raise ValueError("Complete the pending application update before running this installer.")
+    transition = ordinary(destination / MIGRATION_DIRECTORY)
+    if not transition.exists():
+        transition = ordinary(destination / backup_name)
+    journal_path = ordinary(transition / "journal.json")
+    if not journal_path.is_file() or journal_path.stat().st_size > 20 * 1024**2:
+        raise ValueError("The publisher trust installer journal is unavailable; preserve this installation for recovery.")
+    journal = json.loads(journal_path.read_text())
+    if (journal.get("kind") != MIGRATION_KIND or journal.get("backup") != backup_name
+            or not isinstance(journal.get("previous_entries"), list)
+            or len(set(journal["previous_entries"])) != len(journal["previous_entries"])
+            or not set(journal["previous_entries"]) <= set(PROGRAM_ENTRIES + RECOVERY_ENTRIES)):
+        raise ValueError("The publisher trust installer journal is invalid.")
+    if journal.get("state") == "verified":
+        verify_installed_seed(destination, journal["seed_manifest"])
+        if transition.name == MIGRATION_DIRECTORY:
+            os.rename(transition, destination / backup_name)
+        blocker.unlink()
+        sync_directory(destination)
+        return
+    if journal.get("state") != "replacing" or transition.name != MIGRATION_DIRECTORY:
+        raise ValueError("The publisher trust installer recovery state is invalid.")
+    for name in PROGRAM_ENTRIES + RECOVERY_ENTRIES:
+        original = ordinary(transition / "previous" / name)
+        current = ordinary(destination / name)
+        if original.exists() or name not in journal["previous_entries"]:
+            if current.is_dir():
+                shutil.rmtree(current)
+            elif current.exists():
+                current.unlink()
+            if original.exists():
+                os.rename(original, current)
+                sync_directory(destination)
+        elif not current.exists():
+            raise ValueError("A previous program component is missing; preserve the installer backup for recovery.")
+    blocker.unlink()
+    sync_directory(destination)
+    shutil.rmtree(transition)
+
+
+def migrate_publisher_trust(seed, destination, value):
+    lock_path = ordinary(destination / "update.lock")
+    descriptor = os.open(lock_path, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    with os.fdopen(descriptor, "r+b") as lock:
+        if not stat.S_ISREG(os.fstat(lock.fileno()).st_mode):
+            raise ValueError("The application installation lock is not a regular file.")
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise ValueError("Close Get It Taxed before explicitly migrating its publisher trust.") from exc
+        recover_migration(destination)
+        previous, new_key, old_key = installed_identity(destination), publisher_key(seed), publisher_key(destination)
+        if previous.get("platform") != value["platform"]:
+            raise ValueError("The publisher trust installer must preserve the installed platform.")
+        if new_key == old_key:
+            return {"created": False, "preserved_existing": True, "publisher_trust_migrated": False,
+                    "platform": value["platform"], "destination": str(destination)}
+        if version_parts(value["version"]) <= version_parts(previous["version"]):
+            raise ValueError("An explicit publisher trust migration requires a newer trusted installer.")
+        old_hash, new_hash = (hashlib.sha256(key.encode()).hexdigest() for key in (old_key, new_key))
+        backup_name = ".publisher-trust-backup-" + old_hash[:16] + "-" + new_hash[:16]
+        transition = ordinary(destination / MIGRATION_DIRECTORY)
+        if transition.exists() or ordinary(destination / backup_name).exists():
+            raise ValueError("An installer trust backup already exists; preserve it and resolve the previous handoff first.")
+        transition.mkdir(mode=0o700)
+        incoming, saved = transition / "incoming", transition / "previous"
+        incoming.mkdir(); saved.mkdir()
+        blocker = destination / "update-transaction.json"
+        try:
+            copy_seed(seed, incoming, value)
+            previous_entries = [name for name in PROGRAM_ENTRIES + RECOVERY_ENTRIES if ordinary(destination / name).exists()]
+            for name in previous_entries:
+                for path in (destination / name).rglob("*") if (destination / name).is_dir() else ():
+                    ordinary(path)
+            receipt = {"kind": MIGRATION_KIND, "state": "replacing", "backup": backup_name,
+                       "previous_entries": previous_entries, "from_version": previous["version"],
+                       "to_version": value["version"], "old_public_key_sha256": old_hash,
+                       "new_public_key_sha256": new_hash, "seed_manifest": value,
+                       "explicit_installer_handoff": True, "user_data_replaced": False}
+            atomic_json(transition / "journal.json", receipt)
+            atomic_json(blocker, {"kind": MIGRATION_KIND, "backup": backup_name})
+            for name in previous_entries:
+                os.rename(destination / name, saved / name)
+                sync_directory(saved); sync_directory(destination)
+            for name in PROGRAM_ENTRIES:
+                os.rename(incoming / name, destination / name)
+                sync_directory(incoming); sync_directory(destination)
+            verify_installed_seed(destination, value)
+            receipt["state"] = "verified"
+            atomic_json(transition / "journal.json", receipt)
+            recover_migration(destination)
+        except BaseException:
+            if blocker.exists():
+                recover_migration(destination)
+            elif transition.exists():
+                shutil.rmtree(transition)
+            raise
+    return {"created": False, "preserved_existing": False, "publisher_trust_migrated": True,
+            "platform": value["platform"], "destination": str(destination), "from_version": previous["version"],
+            "to_version": value["version"], "old_public_key_sha256": old_hash, "new_public_key_sha256": new_hash,
+            "previous_program_backup": str(destination / backup_name), "user_data_replaced": False}
+
+
+def install(seed, destination, *, migrate_trust=False):
     seed, destination = ordinary(seed), ordinary(destination)
     value = inspect_seed(seed)
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -112,6 +327,8 @@ def install(seed, destination):
         if destination.exists():
             if not destination.is_dir() or destination.stat().st_uid != os.getuid():
                 raise ValueError("An existing installation must belong to the current user.")
+            if migrate_trust:
+                return migrate_publisher_trust(seed, destination, value)
             marker = ordinary(destination / "app/engine/getittaxed/release-platform.txt")
             startup = ordinary(destination / "GetItTaxed")
             if not marker.is_file() or marker.read_text().strip() != value["platform"] or not startup.is_file():
@@ -121,31 +338,12 @@ def install(seed, destination):
             return {"created": False, "preserved_existing": True, "platform": value["platform"], "destination": str(destination)}
         temporary = Path(tempfile.mkdtemp(prefix="." + destination.name + "-", dir=destination.parent))
         try:
-            for name in sorted(set(value["files"]) | {"install-manifest.json"}):
-                output = temporary / name
-                output.parent.mkdir(parents=True, exist_ok=True)
-                source_descriptor = os.open(ordinary(seed / name), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
-                with os.fdopen(source_descriptor, "rb") as source, output.open("xb") as target:
-                    if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
-                        raise ValueError("A seed input changed to a non-regular file.")
-                    shutil.copyfileobj(source, target, 1024**2)
-                    target.flush()
-                    os.fsync(target.fileno())
-                output.chmod(0o755 if name in value["executable_files"] else 0o644)
-                if name in value["files"] and digest(output) != value["files"][name]:
-                    raise ValueError("The seed changed while it was being copied.")
-            if json.loads((temporary / "install-manifest.json").read_text()) != value:
-                raise ValueError("The seed manifest changed while it was being copied.")
-            inspect_seed(temporary)
+            copy_seed(seed, temporary, value)
             ordinary(destination)
             if destination.exists():
                 raise ValueError("The installation destination appeared while staging.")
             os.rename(temporary, destination)
-            directory = os.open(destination.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
-            try:
-                os.fsync(directory)
-            finally:
-                os.close(directory)
+            sync_directory(destination.parent)
         finally:
             shutil.rmtree(temporary, ignore_errors=True)
     return {"created": True, "preserved_existing": False, "platform": value["platform"], "destination": str(destination)}
@@ -179,6 +377,8 @@ def main():
     parser.add_argument("--destination", type=Path, default=Path.home() / ".local/opt/get-it-taxed")
     parser.add_argument("--launch", action="store_true")
     parser.add_argument("--register", action="store_true")
+    parser.add_argument("--migrate-publisher-trust", action="store_true",
+                        help="Explicitly install this trusted newer seed and its publisher key, preserving user data")
     args, forwarded = parser.parse_known_args()
     if os.getuid() == 0:
         raise ValueError("Open Get It Taxed as your ordinary desktop user so updates and private data remain yours.")
@@ -192,7 +392,7 @@ def main():
     expected = "linux-" + info["process_arch"]
     if not sys.platform.startswith("linux") or value["platform"] != expected:
         raise ValueError("The installer does not match this running operating system and processor.")
-    result = install(seed, args.destination)
+    result = install(seed, args.destination, migrate_trust=args.migrate_publisher_trust)
     if args.register:
         register_user_entry(Path(result["destination"]))
     if args.launch:

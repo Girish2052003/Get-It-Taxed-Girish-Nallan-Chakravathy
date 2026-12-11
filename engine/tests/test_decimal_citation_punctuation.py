@@ -23,6 +23,27 @@ class DecimalCitationPunctuation(unittest.TestCase):
             with self.subTest(text=text, value=value), self.assertRaises(execution.EvidenceError):
                 self.ground(text, value)
 
+    def test_scaled_and_worded_bounds_authorize_only_the_complete_exact_number(self):
+        cases = (("two hundred and fifty thousand", "250000"),
+                 ("minus one lakh", "-100000"), ("1,23,456.50", "123456.50"),
+                 ("123456789012345678901234567890.25 million", "123456789012345678901234567890250000"))
+        for wording, expected in cases:
+            with self.subTest(wording=wording):
+                self.ground("Include Amount greater than " + wording + ".", expected)
+        for text, value in (("Amount > 2 million.", "2"), ("Amount > one thousand.", "1"),
+                            ("Amount > −25.", "25"), ("Amount > 1,23.", "1"),
+                            ("Amount > 1,23.", "23"), ("Amount > one thousand million.", "1000")):
+            with self.subTest(text=text, value=value), self.assertRaises(execution.EvidenceError):
+                self.ground(text, value)
+
+    def test_number_parser_accepts_only_complete_groupings(self):
+        from getittaxed.numeric_literals import parse_number_literal
+        self.assertEqual("123456.50", parse_number_literal("1,23,456.50"))
+        self.assertEqual("1234567.50", parse_number_literal("1,234,567.50"))
+        for wording in ("1,23", "1234,567", "12,345,67", "one one", "one thousand million"):
+            with self.subTest(wording=wording):
+                self.assertIsNone(parse_number_literal(wording))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2,7 +2,9 @@
 
 A desktop application for template-driven, evidence-accountable audit execution. Current development and release acceptance focus on Windows and Linux; historical Apple packages remain available.
 
-**Version 0.5.0 — adaptive continual learning in the actual audit workflow, alongside the existing financial checks.** The local learning system supplies 45 bundled executable methods across 12 domains and 18 executable adapters for optional local libraries/models. It selects suitable methods, records their measured performance, learns from verified work and approved feedback, evaluates later examples, promotes improvements and can restore an earlier model. Installed methods, trained models and methods actually used are shown separately. Public installers require the platform-specific and universal-installation gates; signed updates additionally require actual previous-version upgrade and current-client inspection. The release's `BUILD-RECEIPT.txt`, hashes and distribution receipts identify the exact tested source and packages. Read [how learning works](docs/LEARNING.md), [release validation](docs/RELEASE-VALIDATION.md) and the [original acceptance contract](docs/specs/original-acceptance.md) for evidence and outstanding boundaries. Deployment and full professional-audit acceptance are separate gates. There are no embedded customer credentials, private company workbooks, or financial exports in this repository.
+**Version 0.6.0 — three audit modes with one shared learning system.** AICL remains the central machine-learning service. ALIA adds an authorized persistent runtime, proactive source preparation, scoped knowledge graphs, evaluated AutoML, workflow guidance and optional capability provisioning. The original 63 algorithm adapters are retained, with six additional executable methods: **69 adapters, including 51 bundled methods and 18 optional adapters**. All three audit modes use the same intelligence, current-source evidence, exact calculations and independent publication checks.
+
+The original design documents, [145-requirement register](docs/specs/v06-traceability.json) and [acceptance guide](docs/V06-ACCEPTANCE.md) distinguish code from measured behavior and release evidence. A public release requires the complete engine, desktop, financial, scale, native installation, signed update and rollback gates. Its `BUILD-RECEIPT.txt`, `v06-requirements-release.json` and package hashes identify the exact tested source and bytes. Client workbooks, credentials and financial exports do not belong in this public repository.
 
 [Download a published release](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases) · [First installation and audit](docs/FIRST-START.md)
 
@@ -10,12 +12,22 @@ A desktop application for template-driven, evidence-accountable audit execution.
 
 1. Choose the universal installer for your operating system; its native selection chooses a supported x86, x64 or ARM64 payload without requiring you to identify the processor. The application includes its private Python, .NET desktop runtime and native engine dependencies. Linux also requires the desktop system libraries declared by its package.
 2. Open **Get It Taxed**. Use **Try a sample audit** for a complete synthetic, offline demonstration that does not need an API key.
-3. Configure model profiles in Settings. Select an API protocol, endpoint, model, credentials and supported reasoning settings. Assign planner, verifier and repair roles explicitly. One profile may serve all roles.
-4. Select the current Excel master template, source folder, and an output directory outside the source folder. Start the audit.
-5. Review the branch reports, cell accountability records, source inventory and Audit Summary. A PARTIAL report contains unresolved requirements and is not a verified final audit.
-6. Use **Learn from app use** on an ordinary page if you want local page, setting and model preferences. It starts off. Suggestions appear where you work; the app waits for idle time and hardware headroom before optional training. Verified audit learning works without opening Learning. Open **Learning** when you want to inspect methods/models, change limits, export or forget knowledge, or turn learning off. **Check learning** uses a separate synthetic workspace and does not teach client financial values.
+3. Choose an execution mode on Home or Run Audit. **GO Full Deterministic** needs no model setup. **GO Partial Agentic AI Assisted** performs supported local work first and can use configured agents for individual unresolved requirements. **GO Full Agentic AI Assisted** uses the existing configured agents to lead planning and investigation.
+4. Select the current Excel master template, source folder and a separate output directory. Review the first-start intelligence choices and select **Accept and save choices**. Existing users keep their saved privacy settings.
+5. Start the audit. Review the branch reports, cell accountability records, source inventory and Audit Summary. A PARTIAL report contains unresolved requirements. Known table cells can remain verified while unknown cells stay clearly unresolved; partial results cannot supply dependent calculations.
+6. Use the ordinary pages. Permitted activity and verified work can teach shared local models without visiting Learning. Inline controls show actual ML activity and let you pause it. **Learning** remains the control panel for models, limits, explanations, export, deletion, rollback and optional packs.
 
-Real natural-language interpretation requires a capable, configured model. For fully offline inference, Settings can install or import a managed local runtime, download or import a model selected by the user, and start or stop it. An existing local server is also supported. Model weights are not embedded in the installer; the application does not choose a mandatory provider or silently substitute a cloud model.
+| Mode | Who prepares the audit work? | AI provider required? | AICL and ALIA |
+|---|---|---|---|
+| Full deterministic | Bounded local compiler reads supported current requirements and prepares shared operations | No; agents and generative provider calls are blocked | Shared capabilities remain available |
+| Partial agentic assistance | Local compiler first; existing agents handle eligible unresolved requirements | Optional; local work continues if unavailable | Same shared capabilities |
+| Full agentic assistance | Existing agents investigate and plan, with controlled deterministic tools | Yes for model-led interpretation; an explicitly reviewed plan can execute directly | Same shared capabilities |
+
+A mode is recorded with its audit and retained on resume. Advice never silently switches modes. The deterministic language is bounded: unsupported wording or missing evidence produces an explicit issue. AI assistance also must satisfy the current requirement and verification contracts.
+
+For agent assistance, configure your own compatible cloud, private, office or local model profiles and assign planner, verifier and repair roles. Fully offline inference uses an authorized managed or existing local runtime. Model weights are optional separate assets; the installer does not force a provider or silently download a model.
+
+**Upgrading from 0.5.0:** install the 0.6.0 publisher installer once. This explicit installer handoff replaces the old update-signing trust root while preserving user data. The old client correctly rejects a package signed only by the new key. After the handoff, the new signed update feed works normally. Custom trust/feed choices remain unchanged. See [the trust migration guide](docs/PUBLISHER-TRUST-MIGRATION.md).
 
 ## Current delivery targets
 
@@ -33,7 +45,7 @@ The six payloads actually published in 0.3.0, including both Apple architectures
 ## What the code implements
 
 - Evolving workbook inventory, retained input snapshots and content fingerprints; no fixed company, branch, annexure name or master layout.
-- Two independently authored requirement inventories before task planning, exact original citations, quantitative boundary checks, separate semantic review, explicit unresolved results and lossless paged context.
+- Mode-appropriate current requirement inventory, exact original citations, quantitative boundary checks and explicit unresolved results. Agentic interpretation keeps its independent inventories, semantic review and lossless paged context; deterministic compilation uses bounded local grammar and the shared independent financial checks.
 - Recursive source inventory and provenance, content-addressed snapshots, sharded SQLite record storage with legacy DuckDB read compatibility and a precise distinction between unreadable evidence and absent values.
 - Multi-file unions, typed joins with cardinality checks, aggregate-before-join stages, grouped measures, HAVING, explicit duplicate policies and independent source-population reconciliation. Section-heading fields carry exact row/cell provenance and stop at ambiguous boundaries.
 - Source-grounded company, branch and calendar scope from fields, workbook preambles and directory metadata. Producer identity is distinct from a supplier/manufacturer column.
@@ -62,6 +74,8 @@ The engine never executes model-written Python, SQL, shell commands or unrestric
 
 ## Supported input and calculation boundary
 
+Source ZIP, TAR/TGZ/TAR.GZ/TAR.BZ2/TAR.XZ and RAR containers are read with bounded member counts, sizes, nesting and time. Members retain their own hashes and a verifiable relationship to the original archive. Links, unsafe paths, encrypted or split containers and incomplete populations produce explicit issues. The private RAR decoder is bundled; no separate system installation is needed.
+
 Structured readers: XLSX/XLSM/XLTX/XLTM, read-only Excel 97-2003 BIFF8 XLS constants, supported source-only XLSB ordinary grids, CSV, TSV, streamed JSON arrays (including named arrays), JSONL, ODS and SpreadsheetML XML. TXT, DOCX and text PDFs are indexed with limitations recorded in their metadata. Binary XLS and XLSB formula records are identified separately and their stored caches remain unavailable; macros and embedded objects do not execute. Older BIFF versions, password-protected workbooks, scanned PDFs requiring OCR, arbitrary image interpretation and undocumented proprietary formats require additional readers. Inventory does not pretend those files were completely understood. See [source evidence handling](docs/specs/source-evidence-v4.md).
 
 Formulas: exact arithmetic and 102 recognized function names in documented supported forms, plus named ranges/constants, structured table references and shared-formula dependencies. See [Excel compatibility](docs/specs/excel-compatibility-v3.md) for precise forms and boundaries. Unsupported Excel functions, VBA, external links, data-model formulas or unresolved references stay preserved and unresolved; no stale Excel cache is accepted as a fresh calculation. Excel itself stores numbers with finite precision, so the exact decimal evidence remains in the accountability record and incompatible writes are rejected.
@@ -74,7 +88,7 @@ Source table detection is inspectable and can be ambiguous for irregular workshe
 
 ## Evidence is scoped to what actually ran
 
-The [0.4.0 requirement register](docs/USER-REQUESTS-0.4.0.md), [0.5.0 learning contract](docs/specs/aicl-0.5.0.md) and [current validation record](docs/RELEASE-VALIDATION.md) distinguish source implementation, local regressions, exact-source native builds and actual financial-model evaluation. Continuous statistical learning is included in 0.5.0. Windows publisher certification and Apple Developer ID/notarization remain outside this round. No GitHub immutable-release protection or input-editing lock is required.
+The [0.6.0 acceptance guide](docs/V06-ACCEPTANCE.md), [0.4.0 requirement register](docs/USER-REQUESTS-0.4.0.md), [0.5.0 learning contract](docs/specs/aicl-0.5.0.md) and [current validation record](docs/RELEASE-VALIDATION.md) distinguish source implementation, local regressions, exact-source native builds and actual financial-model evaluation. Continuous statistical learning is included in 0.5.0. Windows publisher certification and Apple Developer ID/notarization remain outside this round. No GitHub immutable-release protection or input-editing lock is required.
 
 ### Retained 0.3.0 financial history
 

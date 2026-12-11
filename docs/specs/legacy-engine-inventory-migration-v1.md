@@ -55,6 +55,7 @@ not a new attempt budget or a new memory approval.
 | Grouped measures followed by derived ratios | Source/project/group/project/table | Exact reduction order, current percentage semantics and independent reconstruction |
 | Inclusive/strict thresholds, ranges, membership and text containment | Typed filter leaves | Entire clause must parse; numeric words and scaled numbers use the shared strict parser |
 | AND, OR, NOT and grouped output conditions | Bounded shared predicate trees | Every branch is grounded and independently reconstructed |
+| Explicit typed field-to-field comparisons | Shared `value_field` predicate | Both operands, comparison type and comparator come from current citations; numeric-looking exact identifiers stay distinct |
 | Blank/nonblank selection | Typed nullable predicates | Observed source blanks only; unavailable formulas or unmatched join values remain unknown |
 | Relative day/month/year dates and exact ISO dates | Shared calendar bounds | Current period anchor and cited duration; ambiguous slash dates remain unresolved |
 | Exact start/end snapshot | Cited `date_basis` on source relation | Scope applied before observed-population decision; absent exact snapshot remains missing |
@@ -63,6 +64,7 @@ not a new attempt budget or a new memory approval.
 | Explicit dataset selection | Current native name, sheet, header or preamble label | Excluded populations carry current label/citation proofs; filenames are not dataset semantics |
 | Explicit source header and positive detail identifiers | Existing source header/detail rules | Retains the complete physical population and evidence for structural decisions |
 | Stable output ordering | Existing typed order contract | Original projected output key and independent comparator verification |
+| Proved final columns alongside missing requested columns | Shared partial table contract and separate partial receipts | Complete row population and selection required; unknowns never become blanks, zero, verified upstream results or fulfilled requirements |
 | Existing workbook formulas and scalar cell references | Existing formula and dependency contracts | Original formulas preserved; current static constants separated from verified outputs |
 | Approved field mappings and named approved procedures | Shared retained memory | Approved trust required; current fields, scope and predicates are rebound |
 | ML candidate ranking | Retained audit intelligence advice | Inspection order only; no amount, source exclusion or ambiguity authority |
@@ -105,7 +107,7 @@ literals, embedded dependencies or credentials. Public symbol identities are
 digests. The optional private-name output is for authorized local review only
 and must stay outside the repository.
 
-The initial characterization-vector commit `a8d8077` preceded compiler migration.
+The initial characterization-vector commit `85533cc383e8f4b58e5a130aa44c7d98213c84cb` preceded compiler migration.
 Its financial examples exercise the shared evaluator, and must not be described
 as running the original financial program. The later private characterization
 receipt records separate execution of eleven reviewed, source-hash-pinned AST
@@ -150,7 +152,7 @@ equivalence of every function categorized under those layers.
 The following legacy capabilities are **not certified as migrated**. Current
 unsupported wording or unavailable evidence fails explicitly.
 
-1. Direct compound or field-to-field predicate operands without a separate
+1. Direct compound predicate operands without a separate
    supported `Calculate` declaration. The shared arithmetic can express the
    calculation, but that legacy surface grammar is not fully translated.
 2. Natural age/expiry phrasing and multiline all/any list headings. Explicit
@@ -161,12 +163,12 @@ unsupported wording or unavailable evidence fails explicitly.
    financial recipes whose full effective dependencies have not been
    characterized. Current explicit typed joins and approved mappings are
    supported.
-5. Field-level partial table publication. The original final return-ratio body
-   preserves proved sales/returns/ratio columns while withholding only unknown
-   stock cells. A current shared table task with a required unknown stock value
-   remains unresolved as a whole; the compiler does not disguise that unknown as
-   a valid blank or zero. Preserving known cells requires explicit decomposed
-   row ownership or a reviewed partial-table evidence contract.
+5. The field-level partial-table gap is now closed for separately bound final
+   projections and missing final measures: the compiler preserves current
+   headings and physical gaps, declares absent operands explicitly, and uses
+   the shared independently checked partial receipt. Missing selection, group,
+   join or ordering operands still withhold the task. This closes the reviewed
+   missing-stock observation, not every uncharacterized financial recipe.
 6. Function-by-function equivalence for all effective legacy declarations and
    retained overridden implementations. Inventory coverage is complete; runtime
    behavior coverage is deliberately narrower and the machine-readable migration
@@ -174,6 +176,12 @@ unsupported wording or unavailable evidence fails explicitly.
 
 These gaps block a claim of complete legacy behavioral parity. They do not
 permit an incomplete audit to receive verified completion.
+
+Hybrid treats an explicitly unresolved final column as eligible incomplete
+work. Provider unavailability retains the deterministic candidate. A replacement
+must preserve known column contracts, selection, geometry and the bound row
+basis; the proposal is still independently reviewed and its values separately
+executed and verified. A partial receipt never feeds a downstream calculation.
 
 ## Verification
 

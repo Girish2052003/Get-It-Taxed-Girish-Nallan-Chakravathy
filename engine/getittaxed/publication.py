@@ -12,7 +12,7 @@ from lxml import etree as ET
 
 from . import workbooks as wb
 from .workbook_notes import CONTENT, EXCEL, RID, VML, evidence_target, relpath
-from .contracts import PlanError
+from .contracts import PlanError, valid_partial_result
 from .updates import sha256_file
 
 
@@ -38,10 +38,21 @@ def receipt_issues(task, result, context):
     if sha256_file(template["path"]) != template["sha256"]:
         raise PlanError("The workbook changed before the receipt publication check.")
     from .service import final_accountability
-    available = {**context.get("available_upstream", {}), **context.get("upstream", {}), task["id"]: result}
-    _, _, issues, _ = final_accountability(plan, template, {"results": available, "issues": []}, provisional_task=task["id"])
-    found = [issue for issue in issues if issue.get("task_id") == task["id"]]
-    found.extend(_geometry_issues(template, result["writes"], task["id"]))
+    available = {**context.get("available_upstream", {}), **context.get("upstream", {})}
+    partial = valid_partial_result(result)
+    if not partial:
+        available[task["id"]] = result
+    _, _, issues, _ = final_accountability(plan, template, {"results": available, "issues": [],
+        "partial_results": {task["id"]: result} if partial else {}}, provisional_task=task["id"])
+    found = [issue for issue in issues if issue.get("task_id") == task["id"]
+             and not (partial and issue.get("partial_output_contract") == 1)]
+    writes = list(result["writes"])
+    if partial:
+        originals = {(sheet["name"], cell["address"]): cell for sheet in template["sheets"] for cell in sheet["cells"]}
+        for unknown in result["unresolved_cells"]:
+            formula = originals.get((unknown["sheet"], unknown["cell"]), {}).get("formula")
+            writes.append({"sheet": unknown["sheet"], "cell": unknown["cell"], "kind": "formula" if formula else "value", "value": formula or None})
+    found.extend(_geometry_issues(template, writes, task["id"]))
     return found
 
 

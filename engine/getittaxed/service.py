@@ -459,10 +459,20 @@ def discover_scopes(plan, inventory, issues=None, *, context=None):
 def final_accountability(plan, template, outcome, *, provisional_task=None):
     """Publish only owned, compatible receipts; quarantine failures and descendants."""
     from openpyxl.utils.cell import range_boundaries
+    from .contracts import valid_partial_result
 
     originals = all_cells(template)
     results = copy.deepcopy(outcome["results"])
     issues = copy.deepcopy(outcome["issues"])
+    partial_ids = set()
+    for identity, receipt in copy.deepcopy(outcome.get("partial_results", {})).items():
+        if identity in results or not valid_partial_result(receipt):
+            results.pop(identity, None)
+            issues.append({"task_id": identity, "category": "verification_failed",
+                           "reason": "A partial output receipt is malformed or conflicts with a fully verified result."})
+        else:
+            results[identity] = receipt
+            partial_ids.add(identity)
     tasks = {task["id"]: task for task in plan["tasks"]}
     # Worker completion order is not a report change. Keep the plan's task
     # order while retaining every task's own output-row and cell sequence.
@@ -519,10 +529,24 @@ def final_accountability(plan, template, outcome, *, provisional_task=None):
         return (key[0] == effective["sheet"] and wr >= ar
                 and wc - ac in query_output_offsets(effective["operation"]))
 
+    partial_unknowns = {}
+    def evidence_ref(task_id):
+        return ("tasks.partial_results." if task_id in partial_ids else "tasks.results.") + task_id + ".evidence"
+
     for task_id, result in results.items():
         task = tasks[task_id]
         kind = effective_kind(task_id)
-        for write in result.get("writes", []):
+        unknown_writes = []
+        if task_id in partial_ids:
+            if kind != "table" or effective_tasks[task_id]["operation"].get("partial_output_contract") != 1:
+                reject(task_id, "verification_failed", "A partial receipt needs its captured final table projection contract.")
+            for unknown in result["unresolved_cells"]:
+                key = (unknown["sheet"], unknown["cell"])
+                partial_unknowns[key] = {**unknown, "task_id": task_id}
+                formula = originals.get(key, {}).get("formula")
+                unknown_writes.append({"sheet": key[0], "cell": key[1], "kind": "formula" if formula else "value",
+                                       "value": formula or None})
+        for write in [*result.get("writes", []), *unknown_writes]:
             key = (write["sheet"], write["cell"])
             if key in owners and owners[key] != task_id:
                 reject(task_id, "output_conflict", f"Another task owns the same output {key[0]}!{key[1]}.")
@@ -558,7 +582,7 @@ def final_accountability(plan, template, outcome, *, provisional_task=None):
             reject(task_id, "output_ownership", "A stale-output classification lies outside the table's declared columns and data origin.")
             continue
         result = results[task_id]
-        if not result.get("writes") and not empty_table_result(result):
+        if not result.get("writes") and not empty_table_result(result) and task_id not in partial_ids:
             reject(task_id, "verification_failed", "A table without writes lacks an independently verified empty-result receipt.")
             continue
         result["writes"].append({"sheet": key[0], "cell": key[1], "kind": "value", "value": None})
@@ -589,9 +613,31 @@ def final_accountability(plan, template, outcome, *, provisional_task=None):
     remove_bad()
     if any(sheet.get("data_validations") for sheet in template["sheets"]):
         proposed = [write for result in results.values() for write in result.get("writes", [])]
+        # An explicitly unavailable projection is not a claimed dropdown
+        # selection. Validate the real cleared state, while allowing only
+        # those exact unknown cells to remain unresolved.
+        for key, unknown in partial_unknowns.items():
+            if unknown["task_id"] in results:
+                formula = originals.get(key, {}).get("formula")
+                proposed.append({"sheet": key[0], "cell": key[1], "kind": "formula" if formula else "value",
+                                 "value": formula or None})
         final_owners = {(write["sheet"], write["cell"]): identity for identity, result in results.items()
                         for write in result.get("writes", [])}
         for issue in validation_issues(template["path"], proposed):
+            key = (issue["sheet"], issue["cell"])
+            unknown = partial_unknowns.get(key)
+            if unknown and unknown["task_id"] in results:
+                if not issue.get("blank_cells"):
+                    continue
+                left, top, right, bottom = range_boundaries(issue["range"])
+                unknown_blanks = 0
+                for position, item in partial_unknowns.items():
+                    column, row, _, _ = range_boundaries(position[1])
+                    if (item["task_id"] in results and position[0] == key[0] and not originals.get(position, {}).get("formula")
+                            and left <= column <= right and top <= row <= bottom):
+                        unknown_blanks += 1
+                if issue["blank_cells"] == unknown_blanks:
+                    continue
             owner = final_owners.get((issue["sheet"], issue["cell"]))
             planned_owner = classifications.get((issue["sheet"], issue["cell"]), {}).get("task_id")
             if provisional_task and planned_owner and planned_owner != provisional_task and planned_owner not in results:
@@ -626,19 +672,36 @@ def final_accountability(plan, template, outcome, *, provisional_task=None):
         for write in result.get("writes", []):
             occupied[(write["sheet"], write["cell"])] = task_id
             writes.append(write)
+    partial_unknowns = {key: value for key, value in partial_unknowns.items() if value["task_id"] in results}
+    for key in partial_unknowns:
+        formula = originals.get(key, {}).get("formula")
+        writes.append({"sheet": key[0], "cell": key[1], "kind": "formula" if formula else "value", "value": formula or None})
     issue_by_task = {i.get("task_id"): i for i in issues}
     failure_evidence_refs = {issue.get("task_id"): (index, issue) for index, issue in enumerate(outcome["issues"])
                              if issue.get("evidence")}
     entries = []
+    def unresolved_projection_entry(key, classification=None):
+        unknown = partial_unknowns[key]
+        identity = unknown["task_id"]
+        entry = {**(classification or {"sheet": key[0], "cell": key[1], "kind": "output"}),
+            "status": "unresolved", "task_id": identity, "reason": unknown["reason"],
+            "category": unknown["category"], "requested_expression": unknown["requested_expression"],
+            "required_fields": unknown["required_fields"], "row_identity": unknown.get("row_identity"),
+            "partial_output_contract": 1, "evidence_ref": evidence_ref(identity)}
+        issues.append({key: value for key, value in entry.items() if key in
+            {"task_id", "sheet", "cell", "reason", "category", "partial_output_contract"}})
+        return entry
     for cell in classifications.values():
         key, kind = (cell["sheet"], cell["cell"]), cell["kind"]
         entry = dict(cell)
-        if key in occupied:
+        if key in partial_unknowns:
+            entry = unresolved_projection_entry(key, entry)
+        elif key in occupied:
             identity = occupied[key]
             result = results[identity]
             is_empty = tabular(identity) and result.get("outcome") == "no_matching_records"
             entry.update({"status": "no_matching_records" if is_empty else "verified", "task_id": identity,
-                          "evidence_ref": "tasks.results."+identity+".evidence"})
+                          "evidence_ref": evidence_ref(identity)})
             if key in cleared:
                 entry["reason"] = "The complete verified table population has no record at this owned output position; the prior cell value was cleared."
             if kind == "unresolved":
@@ -678,7 +741,10 @@ def final_accountability(plan, template, outcome, *, provisional_task=None):
     for key, task_id in occupied.items():
         if key not in seen:
             entries.append({"sheet": key[0], "cell": key[1], "kind": "output", "status": "verified", "task_id": task_id,
-                            "reason": "Dynamically generated table output", "evidence_ref": "tasks.results."+task_id+".evidence"})
+                            "reason": "Dynamically generated table output", "evidence_ref": evidence_ref(task_id)})
+    for key in partial_unknowns:
+        if key not in seen:
+            entries.append(unresolved_projection_entry(key))
     inventory_issues = [*plan.get("issues", []), *plan.get("requirement_manifest", {}).get("issues", [])]
     if provisional_task is None and any(issue.get("category") in {
             "inventory_page_unresolved", "requirement_inventory_incomplete"} for issue in inventory_issues):
@@ -1578,7 +1644,9 @@ class Application:
                         # completed financial report or a new repair phase.
                         return {"report": None, "scope": scope, "summary": summary, "issues": issues,
                                 "index": index, "status": "waiting", "attempts": outcome["attempts"], "structure": None}
-                    rejected = {issue["task_id"]: issue for issue in issues if issue.get("task_id") in outcome["results"]}
+                    accepted_ids = set(outcome["results"]) | set(outcome.get("partial_results", {}))
+                    rejected = {issue["task_id"]: issue for issue in issues
+                                if issue.get("task_id") in accepted_ids and issue.get("partial_output_contract") != 1}
                     if not rejected or cancel.is_set():
                         break
                     changed = self.ledger.reject_publication(run_id, branch_key, list(rejected.values()))
@@ -1797,7 +1865,8 @@ class Application:
         esc = html.escape
         sections = []
         for task in plan["tasks"]:
-            result = outcome["results"].get(task["id"])
+            partial = outcome.get("partial_results", {}).get(task["id"])
+            result = outcome["results"].get(task["id"]) or partial
             failures = [i for i in outcome["issues"] if i.get("task_id") == task["id"]]
             evidence = result.get("evidence", {}) if result else {}
             # Row-level details remain lossless in the adjacent JSON ledger;
@@ -1815,8 +1884,9 @@ class Application:
                 if input_ids.intersection(source.get("table_ids", [])) and source.get("snapshot_path"):
                     uri = Path(source["snapshot_path"]).as_uri()
                     source_links.append(f'<li><a href="{esc(uri,quote=True)}">{esc(source["path"])}</a> — SHA-256 {esc(source["sha256"])}</li>')
+            label = "PARTIAL — verified cells and unresolved cells" if partial else "UNRESOLVED" if problems or not result else "VERIFIED"
             sections.append(f'<section id="{fingerprint(task["id"])[:24]}"><h2>{esc(task["sheet"])}!{esc(task["target"])}</h2>'
-                            f'<p>{"UNRESOLVED" if problems or not result else "VERIFIED"}</p><ul>{"".join(source_links)}</ul><pre>{esc(json.dumps(failures or problems, ensure_ascii=False, indent=2) if problems or failures else summary)}</pre></section>')
+                            f'<p>{label}</p><ul>{"".join(source_links)}</ul><pre>{esc(json.dumps(failures or problems, ensure_ascii=False, indent=2) if problems or failures else summary)}</pre></section>')
         for entry in entries:
             if entry["status"] == "unresolved" and not entry.get("task_id"):
                 anchor = fingerprint([entry["sheet"], entry["cell"]])[:24]

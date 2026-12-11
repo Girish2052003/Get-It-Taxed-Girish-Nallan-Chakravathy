@@ -108,11 +108,12 @@ def structural_requirements(template):
 
 
 _COMPARATORS = {
-    "gt": (">", "greater than", "more than", "above"),
-    "ge": (">=", "≥", "at least"),
-    "lt": ("<", "less than", "below"),
-    "le": ("<=", "≤", "at most"),
-    "eq": ("=", "equal to"),
+    "gt": (">", "greater than", "more than", "above", "after"),
+    "ge": (">=", "≥", "at least", "greater than or equal to", "no less than", "on or after"),
+    "lt": ("<", "less than", "below", "before"),
+    "le": ("<=", "≤", "at most", "less than or equal to", "no more than", "on or before"),
+    "eq": ("=", "equal to", "exactly"),
+    "ne": ("!=", "<>", "≠", "not equal to"),
 }
 _NUMBER = re.compile(r"(?<![\w.])[+-]?\d+(?:,\d{3})*(?:\.\d+)?(?!\w|\.\d)")
 
@@ -122,6 +123,29 @@ def checked_predicates(raw, refs):
         raise PlanError("Requirement predicates must be a list.")
     checked = []
     for predicate in raw:
+        if isinstance(predicate, dict) and "value_field" in predicate:
+            from .predicate_tree import valid_filter_leaf
+            if not valid_filter_leaf(predicate):
+                raise PlanError("Invalid independent typed field predicate.")
+            op = predicate["op"]
+            mode = predicate.get("value_type", "decimal" if op in {"gt", "ge", "lt", "le"} else "exact")
+            left = r"(?<!\w)\[?" + re.escape(predicate["field"].casefold()) + r"\]?\s*(?:is\s+)?"
+            right = r"\s*\[?" + re.escape(predicate["value_field"].casefold()) + r"\]?(?!\w)"
+            tokens = []
+            for token in _COMPARATORS[op]:
+                inferred = "date" if "before" in token or "after" in token else "decimal" if op in {"gt", "ge", "lt", "le"} else "exact"
+                suffix = r"\s+as\s+" + mode + r"(?!\w)"
+                if mode == inferred:
+                    suffix = "(?:" + suffix + ")?"
+                suffix += r"(?!\s+as\s+(?:exact|text|decimal|date)\b)"
+                tokens.append(left + r"(?<![<>=!])" + re.escape(token) + right + suffix)
+            protected = [re.sub(r"\[([^\[\]\r\n]+)\]", lambda match:
+                         match[0] if match[1] in {predicate["field"].casefold(), predicate["value_field"].casefold()}
+                         else "[unrelated_field]", ref["text"].casefold()) for ref in refs]
+            if not any(re.search(pattern, text) for text in protected for pattern in tokens):
+                raise PlanError("The cited original wording does not ground both field operands, comparator and comparison type.")
+            checked.append({"field": predicate["field"], "op": op, "value_field": predicate["value_field"], "value_type": mode})
+            continue
         if (
             not isinstance(predicate, dict)
             or not {"op", "value"} <= set(predicate) <= {"op", "value", "field", "value_type"}
@@ -166,6 +190,9 @@ def _population_signature(predicates):
     """Compare grounded numeric predicates independently of spelling and order."""
     clauses = set()
     for clause in predicates:
+        if "value_field" in clause:
+            clauses.add((clause["field"].casefold(), clause["op"], clause["value_type"], "field", clause["value_field"].casefold()))
+            continue
         mode = clause.get("value_type", "decimal")
         value = percentage_literal(clause["value"]) if mode == "percentage" else Decimal(clause["value"])
         clauses.add((clause.get("field", "").casefold(), clause["op"], mode, value))
@@ -512,6 +539,10 @@ def _matches_predicate(clause, expected):
         return False
     if "field" in expected and str(clause.get("field", "")).casefold() != expected["field"].casefold():
         return False
+    if "value_field" in clause or "value_field" in expected:
+        return ("value_field" in clause and "value_field" in expected and "value" not in clause
+                and clause["value_field"].casefold() == expected["value_field"].casefold()
+                and clause.get("value_type", "decimal" if clause["op"] in {"gt", "ge", "lt", "le"} else "exact") == expected["value_type"])
     try:
         if expected.get("value_type") == "percentage":
             return (clause.get("value_type") == "percentage"

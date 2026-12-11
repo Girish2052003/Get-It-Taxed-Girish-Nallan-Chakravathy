@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 
 from .contracts import PlanError, fingerprint, named, require, valid_citation_location
 from .expressions import inspect_expression
+from .predicate_tree import filter_fields
 
 TYPES = {"decimal", "text", "date", "exact"}
 MODES = {"inner", "left", "full", "semi", "anti"}
@@ -251,6 +252,8 @@ def _check_node(node):
 
 
 def validate_relation_spec(op):
+    from .contracts import validate_partial_table
+    validate_partial_table(op, op.get("type"))
     require(("relation" in op) != ("table_id" in op), "Specify exactly one table_id or relation")
     if "relation" in op:
         _check_node(op["relation"])
@@ -288,15 +291,12 @@ def validate_relation_spec(op):
             "Measure names overlap a group field or another measure",
         )
     having = op.get("having", [])
+    from .predicate_tree import valid_filter_leaf
+    group_fields = {*([m["heading"] for m in measures] if measures else ["$aggregate"]), *op.get("group_by", [])}
     require(
         isinstance(having, list)
         and all(
-            isinstance(f, dict)
-            and set(f) <= {"field", "op", "value", "value_type"}
-            and f.get("field")
-            in [*([m["heading"] for m in measures] if measures else ["$aggregate"]), *op.get("group_by", [])]
-            and f.get("op") in ("eq", "ne", "gt", "ge", "lt", "le", "in", "contains")
-            and "value" in f
+            valid_filter_leaf(f) and filter_fields(f) <= group_fields
             for f in having
         )
         and (not having or op.get("group_by")),
@@ -467,14 +467,14 @@ def _build(spec, tables, scope_fields):
         from .predicate_tree import filter_leaves
 
         child = _build(spec["input"], tables, scope_fields)
-        selection_fields = {f["field"] for f in spec.get("filters", [])}
+        selection_fields = {name for f in spec.get("filters", []) for name in filter_fields(f)}
         if "where" in spec:
-            selection_fields.update(f["field"] for f in filter_leaves(spec["where"]))
+            selection_fields.update(name for f in filter_leaves(spec["where"]) for name in filter_fields(f))
         selection_fields.update(spec.get("deduplicate_by", []))
         demand(selection_fields <= set(child.columns), "missing", "A relation stage selects an unavailable input field")
         if kind == "group":
             used = set(spec["group_by"]) | {m["field"] for m in spec["measures"] if "field" in m}
-            used.update(f["field"] for f in spec.get("filters", []))
+            used.update(name for f in spec.get("filters", []) for name in filter_fields(f))
             used.update(spec.get("deduplicate_by", []))
             demand(used <= set(child.columns), "missing", "A group relation uses an unavailable input field")
             columns = [*spec["group_by"], *(m["heading"] for m in spec["measures"])]
@@ -500,10 +500,10 @@ def _build(spec, tables, scope_fields):
 
 def _used_fields(op):
     used = set(op.get("group_by", [])) | set(op.get("deduplicate_by", []))
-    used.update(f["field"] for f in op.get("filters", []))
+    used.update(name for f in op.get("filters", []) for name in filter_fields(f))
     if "where" in op:
         from .predicate_tree import filter_leaves
-        used.update(f["field"] for f in filter_leaves(op["where"]))
+        used.update(name for f in filter_leaves(op["where"]) for name in filter_fields(f))
     used.update(m["field"] for m in op.get("measures", []) if m.get("field"))
     if op.get("field"):
         used.add(op["field"])
@@ -606,20 +606,20 @@ def _leaf_usage(node, used, constants):
         yield node, used.intersection(node.columns)
     elif node.kind == "group":
         inputs = set(node.spec["group_by"]) | {m["field"] for m in node.spec["measures"] if "field" in m}
-        inputs.update(f["field"] for f in node.spec.get("filters", []))
+        inputs.update(name for f in node.spec.get("filters", []) for name in filter_fields(f))
         if "where" in node.spec:
             from .predicate_tree import filter_leaves
-            inputs.update(f["field"] for f in filter_leaves(node.spec["where"]))
+            inputs.update(name for f in filter_leaves(node.spec["where"]) for name in filter_fields(f))
         inputs.update(node.spec.get("deduplicate_by", []))
         if node.spec.get("deduplicate"):
             inputs.update(node.children[0].columns)
         yield from _leaf_usage(node.children[0], inputs, constants)
     elif node.kind == "project":
         inputs = {c["field"] for c in node.spec["columns"] if "field" in c}
-        inputs.update(f["field"] for f in node.spec.get("filters", []))
+        inputs.update(name for f in node.spec.get("filters", []) for name in filter_fields(f))
         if "where" in node.spec:
             from .predicate_tree import filter_leaves
-            inputs.update(f["field"] for f in filter_leaves(node.spec["where"]))
+            inputs.update(name for f in filter_leaves(node.spec["where"]) for name in filter_fields(f))
         inputs.update(node.spec.get("deduplicate_by", []))
         if node.spec.get("deduplicate"):
             inputs.update(node.children[0].columns)

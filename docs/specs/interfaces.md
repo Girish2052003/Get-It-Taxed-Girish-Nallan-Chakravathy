@@ -120,10 +120,62 @@ Instead of `table_id`, a query may supply a finite `relation` tree. Source/famil
 expression: safe decimal expression string; named variables map from verified upstream results; references like `Annexure A!B4` resolved by planner into task IDs/variables. Existing Excel formulas preserve text; only supported evaluator forms accepted. observation: text with named result substitutions (never raw unverified AI figures). unresolved: reason + category.
 
 ## Execution
-`execution.execute_task(task:dict, context:dict) -> dict` with {status:computed|unresolved,value,writes:[{sheet,cell,value,kind}],evidence:dict,reason?,category?}.
+`execution.execute_task(task:dict, context:dict) -> dict` with {status:computed|partial|unresolved,value,writes:[{sheet,cell,value,kind}],evidence:dict,reason?,category?}.
 `execution.verify_task(task:dict,result:dict,context:dict) -> dict` with {passed:bool,checks:[dict],reason:str}. Independent arithmetic/selection checks, not just another call to execute_task.
 context = {inventory,scope,upstream:{task_id:verified_result},template_path,run_dir,settings}; all serializable; paths confined to run.
 `expressions.evaluate(expression:str, variables:dict) -> Decimal|bool|str` restricted arithmetic evaluator; safe field refs [Quantity], no eval. Exceptions meaningful.
+
+### Explicit partial final table projection
+
+A top-level `table` operation may opt into `partial_output_contract:1`. Absent
+this flag, the existing whole-task behavior is unchanged. An unavailable final
+column has exactly `{heading,unresolved:{category,reason,requested_expression,
+required_fields}}`, where the category is `missing`, `ambiguous`, or
+`unsupported`. The original requested expression/field must appear in an exact
+checked original task citation. It is descriptive evidence, never executable
+authority. Bound columns retain their existing field/expression definitions.
+
+Partial projection requires a completely admitted source inventory and a fully
+proved row population, relation, selection and ordering. Missing scope, filters,
+join/cardinality dependencies, group measures, or ordered keys withhold the
+whole table. Only unavailable final operands, a zero denominator in a final
+expression, or an explicitly cited final `NA()` availability rule can become
+cell-level unknowns. The latter requires the exact expression in a checked
+original template citation and accepts only the evaluator's canonical explicit
+`NA()` result; an arbitrary `#N/A` error is not equivalent. For example, an
+originally requested `IF` can withhold a payment after its stated cutoff while
+retaining known liability. No statutory deadline or payment rule is inferred.
+General grammar, arithmetic limits,
+rounding and nonterminating decimal failures remain whole-task failures. Both
+arithmetic paths reconstruct these decisions independently.
+
+A partial result carries `status:"partial"`, `partial_output_contract:1`, known
+`writes` only, and the complete rectangular `value` matrix. Every unknown matrix
+position is an explicit `{unresolved:{...}}` object, never a blank or zero.
+`unresolved_cells` identifies the exact physical sheet/cell, row/column index,
+heading, category/reason, original requested expression, required fields, source
+row identity and lineage digest. Verification reconstructs the exact known
+writes, ordered unknown positions, reasons, lineage and full population evidence.
+Its successful subset check additionally returns `fully_verified:false` and
+`partial_output_contract:1`; `contracts.valid_result` never accepts it.
+
+The scheduler returns partial receipts under `partial_results`, separate from
+fully verified `results`. Ledger state `partial` is terminal for that attempt,
+with immutable history in `audit_partial_receipts`. Unavailable evidence does
+not consume repair attempts repeatedly. Resume re-verifies the same captured
+inputs without executing, claiming another attempt, rewriting the receipt or
+refunding budgets. Actual later gate rejection uses the existing bounded
+revocation/repair mechanism. A partial task supplies no upstream values; its
+dependent tasks remain blocked. It cannot establish successful financial
+learning or verified audit completion.
+
+Publication retains exact requested headings, offsets and cell ownership,
+writes only independently accepted known values, and clears/annotates the exact
+unknown cells as unresolved. Original formulas retain their text without a
+certified cache. Unknown dropdown outputs are not claimed valid selections.
+Incomplete requirement discovery still withholds every output. Cell ledger and
+evidence links use `tasks.partial_results.<id>.evidence`; the report and evidence
+index remain explicitly partial.
 
 ## Scheduler and ledger
 Agent 1 owns exact Ledger/Scheduler APIs, must document final signatures here and notify root promptly. Module-level execute/verify functions must be spawn-picklable for hard deadlines. Each task attempt is subprocess-isolated. Ledger SQLite transactional claim/resume, stable logical identity, attempts <=4 (initial +3), verifier required, verified results immutable under same input fingerprint. Failed dependencies block only descendants. Cancellation is not success. Root wires to above execution functions.

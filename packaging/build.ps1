@@ -82,6 +82,10 @@ python -m pip install --disable-pip-version-check --only-binary=:all: --no-compi
 if ($LASTEXITCODE -ne 0) { throw 'Bundled dependency build failed' }
 Copy-Item -Recurse -Force (Join-Path $root 'engine/getittaxed') $engine
 [IO.File]::WriteAllText((Join-Path $engine 'getittaxed/release-platform.txt'), $targetPlatform + "`n", [Text.Encoding]::ASCII)
+$decoderOptions = @()
+if ($AllowCompatibilityHost) { $decoderOptions += '--allow-compatibility-host' }
+python (Join-Path $root 'scripts/build_archive_decoder.py') --platform $targetPlatform --engine-dir $engine --cache (Join-Path $out 'archive-decoder-cache') --evidence (Join-Path $out 'archive-decoder-build.json') @decoderOptions
+if ($LASTEXITCODE -ne 0) { throw 'The bundled native RAR decoder did not pass its pinned-source and decompression checks.' }
 Get-ChildItem $engine -Directory -Filter '__pycache__' -Recurse | Remove-Item -Recurse -Force
 @($runtimeMetadata.python_archive, '.', 'Lib/site-packages', 'import site') | Set-Content -Encoding ASCII (Join-Path $engine $runtimeMetadata.python_path_file)
 

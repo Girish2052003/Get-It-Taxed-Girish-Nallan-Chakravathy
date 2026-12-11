@@ -24,3 +24,4 @@ bin/
 obj/
 .superpowers/
 .worktrees/
+engine/tools/

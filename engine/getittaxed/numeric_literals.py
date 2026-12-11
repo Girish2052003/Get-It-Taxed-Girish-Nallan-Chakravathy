@@ -6,8 +6,9 @@ from decimal import Decimal, InvalidOperation, localcontext
 SMALL = dict(zip("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(), range(20)))
 SMALL.update(dict(zip("twenty thirty forty fifty sixty seventy eighty ninety".split(), range(20, 100, 10))))
 SCALES = {"thousand": 1000, "million": 1000000, "billion": 1000000000, "lakh": 100000, "crore": 10000000}
-NUMBER = r"[+-]?(?:\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)"
-_DIGIT = re.compile(r"(?<![\w.])([+-]?(?:(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]{1,2}(?:,[0-9]{2})+,[0-9]{3}|[0-9]+)(?:\.[0-9]*)?|\.[0-9]+)(?:[Ee][+-]?[0-9]+)?)(?!\w|\.[\w.])")
+_INTEGER = r"(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]{1,2}(?:,[0-9]{2})+,[0-9]{3}|[0-9]+)"
+NUMBER = r"[+-]?(?:" + _INTEGER + r"(?:\.[0-9]+)?|\.[0-9]+)"
+_DIGIT = re.compile(r"(?<![\w.])(?<![0-9],)([+-]?(?:" + _INTEGER + r"(?:\.[0-9]*)?|\.[0-9]+)(?:[Ee][+-]?[0-9]+)?)(?!\w|\.[\w.]|,[0-9])")
 _WORD = "(?:" + "|".join([*SMALL, "hundred", *SCALES]) + ")"
 _PHRASE = re.compile(r"(?<!\w)(?:(?:minus|negative)\s+)?" + _WORD + r"(?:(?:[\s-]+(?:and[\s-]+)?)" + _WORD + r"){0,40}(?!\w)", re.I)
 _SCALE_SUFFIX = re.compile(r"\s+(thousand|million|billion|lakh|crore)s?\b", re.I)

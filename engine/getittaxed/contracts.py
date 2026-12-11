@@ -109,6 +109,7 @@ def empty_table_result(result):
 
 def valid_result(result):
     if (not isinstance(result, dict) or result.get("status") != "computed" or result.get("value") is None
+            or result.get("partial_output_contract") is not None or result.get("unresolved_cells")
             or not isinstance(result.get("evidence"), dict) or not result["evidence"]
             or not isinstance(result.get("writes"), list) or (not result["writes"] and not empty_table_result(result))):
         return False
@@ -124,10 +125,72 @@ def valid_result(result):
     return True
 
 
+def valid_partial_result(result):
+    """A checked subset is a separate receipt, never a successful task result."""
+    if (not isinstance(result, dict) or result.get("status") != "partial"
+            or type(result.get("partial_output_contract")) is not int or result["partial_output_contract"] != 1
+            or result.get("category") != "partial_output" or not named(result.get("reason"))
+            or not isinstance(result.get("value"), list) or not result["value"]
+            or not isinstance(result.get("writes"), list) or not isinstance(result.get("evidence"), dict) or not result["evidence"]
+            or not isinstance(result.get("unresolved_cells"), list) or not result["unresolved_cells"]):
+        return False
+    occupied = set()
+    for write in result["writes"]:
+        if (not isinstance(write, dict) or not named(write.get("sheet")) or not address(write.get("cell"))
+                or write.get("kind") != "value" or "value" not in write or isinstance(write["value"], (dict, list))):
+            return False
+        key = (write["sheet"].casefold(), write["cell"].upper())
+        if key in occupied:
+            return False
+        occupied.add(key)
+    for cell in result["unresolved_cells"]:
+        if (not isinstance(cell, dict) or not named(cell.get("sheet")) or not address(cell.get("cell"))
+                or cell.get("category") not in {"missing", "ambiguous", "unsupported", "contradictory"}
+                or not named(cell.get("reason")) or not named(cell.get("heading"))
+                or not named(cell.get("requested_expression")) or not isinstance(cell.get("required_fields"), list)
+                or type(cell.get("row_index")) is not int or cell["row_index"] < 0
+                or type(cell.get("column_index")) is not int or cell["column_index"] < 0):
+            return False
+        key = (cell["sheet"].casefold(), cell["cell"].upper())
+        if key in occupied:
+            return False
+        occupied.add(key)
+    return True
+
+
+def valid_partial_checks(verification):
+    return (valid_checks(verification) and type(verification.get("partial_output_contract")) is int
+            and verification["partial_output_contract"] == 1
+            and verification.get("fully_verified") is False)
+
+
+def validate_partial_table(op, kind):
+    """Only final table projections can declare explicit unavailable outputs."""
+    declared = "partial_output_contract" in op
+    require(not declared or (kind == "table" and type(op["partial_output_contract"]) is int
+                            and op["partial_output_contract"] == 1 and not op.get("group_by")),
+            "Partial output contract 1 requires a final table projection")
+    for column in op.get("columns", []):
+        if not isinstance(column, dict) or "unresolved" not in column:
+            continue
+        value = column["unresolved"]
+        require(declared and set(column) == {"heading", "unresolved"} and named(column.get("heading"))
+                and isinstance(value, dict) and set(value) == {"category", "reason", "requested_expression", "required_fields"}
+                and value.get("category") in {"missing", "ambiguous", "unsupported"}
+                and named(value.get("reason")) and len(value["reason"]) <= 4000
+                and named(value.get("requested_expression")) and len(value["requested_expression"]) <= 16000
+                and isinstance(value.get("required_fields"), list) and all(named(field) for field in value["required_fields"])
+                and len(value["required_fields"]) == len(set(value["required_fields"])),
+                "An unresolved table column needs its original requested expression, required fields and explicit reason")
+    return declared
+
+
 def _validate_operation(op, kind, deps, ident):
     from .percentages import checked_unit
     from .ordering import validate_order
     from .predicate_tree import filter_leaves
+
+    validate_partial_table(op, kind)
 
     if "where" in op:
         require(kind in {"aggregate", "table", "lookup"}, "Boolean selection requires a source query")
@@ -182,7 +245,7 @@ def _validate_operation(op, kind, deps, ident):
         if kind == "table":
             columns = op.get("columns")
             require(isinstance(columns, list) and columns and all(isinstance(c, dict) and named(c.get("heading")) and
-                    (named(c.get("field")) != named(c.get("expression"))) for c in columns), f"Invalid table projection for {ident}")
+                    ((named(c.get("field")) != named(c.get("expression"))) or "unresolved" in c) for c in columns), f"Invalid table projection for {ident}")
             for column in columns:
                 checked_unit(column.get("unit"))
 

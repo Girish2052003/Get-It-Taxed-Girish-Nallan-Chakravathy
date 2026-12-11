@@ -15,6 +15,39 @@ from ..planning import (TemplatePlanner, PLAN_LANGUAGE, SHEET_SCHEMA,
 from ..providers import ProviderError, ProviderUnavailable
 
 
+def _partial_projection(task):
+    operation = task.get("operation", {})
+    return (task.get("kind") == "table" and operation.get("partial_output_contract") == 1
+            and any("unresolved" in column for column in operation.get("columns", [])))
+
+
+def _preserves_bound_relation(original, proposed):
+    """Allow extra exact source bindings without changing the proved row basis."""
+    if not isinstance(original, dict) or not isinstance(proposed, dict):
+        return original == proposed
+    if original.get("type") == "source" and proposed.get("type") == "source":
+        old_fields, new_fields = original.get("fields", {}), proposed.get("fields", {})
+        return (all(new_fields.get(key) == value for key, value in old_fields.items())
+                and {key: value for key, value in original.items() if key != "fields"}
+                == {key: value for key, value in proposed.items() if key != "fields"})
+    return original == proposed
+
+
+def _preserves_partial_contract(original, proposed):
+    old, new = original["operation"], proposed.get("operation", {})
+    if proposed.get("kind") != "table" or new.get("type") != "table":
+        return False
+    if len(old.get("columns", [])) != len(new.get("columns", [])):
+        return False
+    for before, after in zip(old["columns"], new["columns"]):
+        if before["heading"] != after.get("heading") or "unresolved" not in before and before != after:
+            return False
+    ignored = {"columns", "relation"}
+    return ({key: value for key, value in old.items() if key not in ignored}
+            == {key: value for key, value in new.items() if key not in ignored}
+            and _preserves_bound_relation(old.get("relation"), new.get("relation")))
+
+
 class HybridPlanner:
     def __init__(self, run_dir, emit=None, cancel=None, *, gateway=None, memory_store=None, settings=None):
         from ..deterministic import DeterministicPlanner
@@ -80,7 +113,8 @@ class HybridPlanner:
                 atomic_json(self.run_dir / "requirement-manifest.json", manifest)
             else:
                 self._decision("inventory", "reviewed", "Reviewed template requirements were returned to local compilation.")
-        unresolved = {(task["sheet"], task["target"]) for task in plan["tasks"] if task["kind"] == "unresolved"}
+        unresolved = {(task["sheet"], task["target"]) for task in plan["tasks"]
+                      if task["kind"] == "unresolved" or _partial_projection(task)}
         if not unresolved:
             self._decision("planning", "deterministic", "All inventoried requirements compiled locally; no agent planning was needed.")
         scoped = not any(issue.get("category") == "scope_ambiguous" for issue in plan["issues"])
@@ -112,12 +146,23 @@ class HybridPlanner:
             data = {"phase": "plan", "scope": plan["scope"], "requirements": agent._target_group(assigned),
                     "worksheets": [{"name": target[0], "document": "sheet:" + target[0]}],
                     "sources": agent.documents.sources(),
-                    "mode_policy": "Assist only the assigned unresolved requirements. Preserve all other compiled work."}
+                    "mode_policy": "Assist only the assigned incomplete requirements. Preserve all other compiled work. "
+                        "For a partial table preserve the current row basis, selection, known columns and geometry; "
+                        "only unresolved final columns may receive new evidence bindings.",
+                    "deterministic_candidates": [copy.deepcopy(task) for task in plan["tasks"]
+                                                 if (task["sheet"], task["target"]) == target]}
             def checked(proposal):
                 candidate = agent._prepare_partial(proposal, plan, assigned, template, inventory)
                 owners = {task["id"] for task in candidate["tasks"]}
+                retained = [task for task in plan["tasks"]
+                            if (task["sheet"], task["target"]) == target and _partial_projection(task)]
+                for original in retained:
+                    matches = [task for task in candidate["tasks"] if (task["sheet"], task["target"]) == target]
+                    if len(matches) != 1 or not _preserves_partial_contract(original, matches[0]):
+                        raise PlanError("Hybrid assistance must preserve the partial table's bound population and known output contracts.")
+                replaceable = {task["id"] for task in retained}
                 accepted = {(cell["sheet"], cell["cell"]) for cell in plan["cells"]
-                            if cell.get("kind") in {"output", "formula", "observation"}}
+                            if cell.get("kind") in {"output", "formula", "observation"} and cell.get("task_id") not in replaceable}
                 for cell in candidate["cells"]:
                     key = cell["sheet"], cell["cell"]
                     if key in accepted:

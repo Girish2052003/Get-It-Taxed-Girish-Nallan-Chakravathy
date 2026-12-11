@@ -25,6 +25,7 @@ from openpyxl.utils.datetime import CALENDAR_MAC_1904, CALENDAR_WINDOWS_1900, fr
 from . import workbooks as wb
 from .source_grid import grid_tables as _grid_tables, retained_header_candidate
 from .source_store import ShardWriter, content_digest, iter_rows, publish_content
+from .source_archives import ARCHIVE_CONTRACT, ArchiveBudget, archive_format, members as archive_members, retain_member, verify_membership
 
 INDEX_VERSION = "v18"
 FORMATS = {
@@ -750,6 +751,80 @@ def _index_sources(root, cache_dir, storage, emit=None):
         raise ValueError("Source root is not an accessible directory")
     files, tables, errors = [], [], []
     verified_snapshots, descriptors = OrderedDict(), OrderedDict()
+    archive_budget = None
+
+    def index_snapshot(entry, snapshot, depth=0):
+        nonlocal archive_budget
+        rel, sha = entry["path"], entry["sha256"]
+        fmt = Path(rel).suffix.lower()
+        archived = archive_format(rel)
+        if archived:
+            if archive_budget is None:
+                archive_budget = ArchiveBudget()
+            entry.update(status="archive", archive_contract=ARCHIVE_CONTRACT, archive_depth=depth, archive_members=[])
+            first_file, first_table, first_error = len(files), len(tables), len(errors)
+            try:
+                for member, size, stream in archive_members(snapshot, archived, archive_budget, depth):
+                    identity = {"name": member, "bytes": size, "directory": stream is None}
+                    if stream is not None:
+                        member_sha, retained = retain_member(stream, size, archive_budget, cache)
+                        identity["sha256"] = member_sha
+                        logical = rel + "!/" + member
+                        child = {"path": logical, "sha256": member_sha, "snapshot_path": str(retained), "status": "indexed",
+                                 "error": None, "table_ids": [], "archive_parent": rel, "archive_parent_sha256": sha}
+                        files.append(child)
+                        process_snapshot(child, retained, depth + 1)
+                    entry["archive_members"].append(identity)
+            except Exception:
+                # An incomplete container cannot lend even a prefix population
+                # to a financial task. Preserve its bytes and explicit failure.
+                del files[first_file:]
+                del tables[first_table:]
+                del errors[first_error:]
+                entry["archive_members"] = []
+                raise
+        elif _office_owner_record(Path(rel).name, snapshot):
+            entry.update(status="non_source", reason="Office owner metadata")
+        elif fmt not in FORMATS:
+            entry.update(status="unsupported", error=f"Unsupported format {fmt or '(no extension)'}")
+        else:
+            key = (sha, fmt)
+            cached = descriptors.get(key)
+            if cached is None:
+                cached = storage.find(sha, fmt)
+                if cached is None:
+                    cached = _build_index(snapshot, fmt, storage, sha)
+                descriptors[key] = cached
+                if len(descriptors) > 256:
+                    descriptors.popitem(last=False)
+            else:
+                descriptors.move_to_end(key)
+            details = cached.details
+            for n, description in details:
+                table_id = hashlib.sha256(encoded([rel, sha, n]).encode()).hexdigest()
+                table = {**description, "id": table_id, "path": rel, "sha256": sha, "table_no": n}
+                cached.bind(table)
+                tables.append(table)
+                entry["table_ids"].append(table_id)
+            if not details:
+                entry.update(status="empty", error="No table or text records available")
+            elif fmt in {".pdf", ".docx", ".txt"}:
+                entry.update(status="text_only")
+
+    def report_entry(entry):
+        if entry["error"]:
+            errors.append({"path": entry["path"], "category": entry["status"], "message": entry["error"]})
+        if emit:
+            emit({"message": "Indexed source", "path": entry["path"], "status": entry["status"], "completed": len(files)})
+
+    def process_snapshot(entry, snapshot, depth=0):
+        try:
+            index_snapshot(entry, snapshot, depth)
+        except Exception as exc:
+            from .source_binary import UnsupportedBinaryWorkbook
+            from .source_xlsb import UnsupportedXlsbWorkbook
+            entry.update(status="unsupported" if isinstance(exc, (UnsupportedBinaryWorkbook, UnsupportedXlsbWorkbook)) else "processing_failure", error=str(exc))
+        report_entry(entry)
 
     def traversal_error(exc):
         errors.append(
@@ -799,72 +874,18 @@ def _index_sources(root, cache_dir, storage, emit=None):
                     raise ValueError("Source is not a regular local file")
                 sha, snapshot = _snapshot(path, cache, verified_snapshots)
                 entry.update(sha256=sha, snapshot_path=str(snapshot))
-                if _office_owner_record(name, snapshot):
-                    entry.update(status="non_source", reason="Office owner metadata")
-                elif fmt not in FORMATS:
-                    entry.update(
-                        status="unsupported",
-                        error=f"Unsupported format {fmt or '(no extension)'}",
-                    )
-                else:
-                    key = (sha, fmt)
-                    cached = descriptors.get(key)
-                    if cached is None:
-                        cached = storage.find(sha, fmt)
-                        if cached is None:
-                            cached = _build_index(snapshot, fmt, storage, sha)
-                        descriptors[key] = cached
-                        if len(descriptors) > 256:
-                            descriptors.popitem(last=False)
-                    else:
-                        descriptors.move_to_end(key)
-                    details = cached.details
-                    for n, description in details:
-                        table_id = hashlib.sha256(
-                            encoded([rel, sha, n]).encode()
-                        ).hexdigest()
-                        table = {
-                            **description,
-                            "id": table_id,
-                            "path": rel,
-                            "sha256": sha,
-                            "table_no": n,
-                        }
-                        cached.bind(table)
-                        tables.append(table)
-                        entry["table_ids"].append(table_id)
-                    if not details:
-                        entry.update(
-                            status="empty", error="No table or text records available"
-                        )
-                    elif fmt in {".pdf", ".docx", ".txt"}:
-                        entry.update(status="text_only")
+                index_snapshot(entry, snapshot)
             except Exception as exc:
                 from .source_binary import UnsupportedBinaryWorkbook
                 from .source_xlsb import UnsupportedXlsbWorkbook
                 entry.update(status="unsupported" if isinstance(exc, (UnsupportedBinaryWorkbook, UnsupportedXlsbWorkbook)) else "processing_failure",
                              error=str(exc))
-            if entry["error"]:
-                errors.append(
-                    {
-                        "path": rel,
-                        "category": entry["status"],
-                        "message": entry["error"],
-                    }
-                )
-            if emit:
-                emit(
-                    {
-                        "message": "Indexed source",
-                        "path": rel,
-                        "status": entry["status"],
-                        "completed": len(files),
-                    }
-                )
+            report_entry(entry)
     fingerprint = inventory_fingerprint(files, errors, INDEX_VERSION)
     return {
         "root": str(folder),
         "index_version": INDEX_VERSION,
+        **({"archive_contract": ARCHIVE_CONTRACT} if archive_budget is not None else {}),
         "sha256": fingerprint,
         "files": files,
         "tables": tables,
@@ -980,6 +1001,12 @@ def verify_inventory_integrity(inventory, *, require_current_reader=False):
         verify(table.get("data_path"), table.get("index_sha256"), f"Source index {table['path']}")
     if table_ids != {ident for source in files for ident in source.get("table_ids", [])}:
         raise ValueError("Evidence inventory has missing table identities")
+    verify_membership(inventory)
+    if require_current_reader:
+        for source in files:
+            if archive_format(source["path"]) and source.get("archive_contract") != ARCHIVE_CONTRACT and source.get("status") == "unsupported":
+                raise SourceCompatibilityError(inventory.get("index_version"), source["path"],
+                                               {"feature": "archive_member_population", "required_archive_contract": ARCHIVE_CONTRACT})
     if require_current_reader and inventory.get("index_version") != INDEX_VERSION:
         from .workbook_features import first_snapshot_computation, first_snapshot_text_difference
 

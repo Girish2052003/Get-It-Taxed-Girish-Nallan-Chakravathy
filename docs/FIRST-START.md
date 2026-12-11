@@ -1,15 +1,15 @@
 # Get It Taxed: first installation and first audit
 
-This guide describes the 0.5.0 Windows and Linux packages. Use the installer from a published release for your operating system and check its `BUILD-RECEIPT.txt` and `SHA256SUMS.txt`. Existing Mac users can find the historical 0.3.0 instructions below.
+This guide describes the 0.6.0 Windows and Linux packages. Use the installer from a published release for your operating system and check its `BUILD-RECEIPT.txt` and `SHA256SUMS.txt`. Existing Mac users can find the historical 0.3.0 instructions below.
 
-**Everyday learning:** the ordinary pages have an optional **Learn from app use**
-choice. Turn it on if you want private suggestions based on your page, allowed
-setting and local-model choices. It starts off. Verified audit learning already
-works without visiting Learning, and optional training waits for idle time and
-available resources. The app keeps pending jobs when you close it and resumes
-eligible work after reopening. [The Learning guide](LEARNING.md) explains the
-controls, report corrections in History, optional library installation and how
-to export or forget knowledge.
+**Everyday learning:** review the recommended first-start choices and use
+**Accept and save choices** to grant the permissions you want. Existing saved
+opt-outs stay in force. Verified audit learning and permitted ordinary-page
+preferences work without visiting Learning. Optional training waits for idle
+time and available resources. Continuing after the window closes and starting
+at login are separate permissions; pending work also survives restart.
+[The Learning guide](LEARNING.md) explains the controls, report corrections,
+reviewed optional library/model installation, export and deletion.
 
 [GitHub releases](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases) · [Release validation](RELEASE-VALIDATION.md)
 
@@ -19,19 +19,19 @@ Choose the installation section for your operating system. Each package includes
 
 ### Windows
 
-Open `GetItTaxed-0.5.0-Setup.exe` or its identical download alias `GetItTaxed-Setup.exe`. Keep **Automatically select the native application (recommended)** for native x64 or ARM64 Windows. The installer creates your shortcut and includes the matching private Python, .NET desktop runtime, and native dependencies. The default installation folder is `%LOCALAPPDATA%\Programs\Get It Taxed`.
+Open `GetItTaxed-0.6.0-Setup.exe` or its identical download alias `GetItTaxed-Setup.exe`. Keep **Automatically select the native application (recommended)** for native x64 or ARM64 Windows. The installer creates your shortcut and includes the matching private Python, .NET desktop runtime, and native dependencies. The default installation folder is `%LOCALAPPDATA%\Programs\Get It Taxed`.
 
 The other choices are explicit compatibility modes. On compatible Windows 11 ARM64 devices, **Windows x64 compatibility application** uses Windows emulation. Native ARM64 requires Windows 11 22H2 or newer and .NET Framework 4.8.1. On x64 Windows, **Windows x86 application** runs a 32-bit process under WOW64. The x86 acceptance case measures WOW64 on x64 Windows. Native 32-bit Windows remains unverified.
 
-Dedicated installers are `GetItTaxed-0.5.0-Windows-x64-Setup.exe`, `GetItTaxed-0.5.0-Windows-arm64-Setup.exe`, and `GetItTaxed-0.5.0-Windows-x86-Setup.exe`. On x64 Windows, keep the native x64 application if you need to open retained DuckDB indexes from a prior audit. The x86 engine reads new SQLite indexes. An installer switching an existing default-data installation to x86 refuses the change if it finds legacy DuckDB indexes or cannot complete the check, preserving the existing application and private data.
+Dedicated installers are `GetItTaxed-0.6.0-Windows-x64-Setup.exe`, `GetItTaxed-0.6.0-Windows-arm64-Setup.exe`, and `GetItTaxed-0.6.0-Windows-x86-Setup.exe`. On x64 Windows, keep the native x64 application if you need to open retained DuckDB indexes from a prior audit. The x86 engine reads new SQLite indexes. An installer switching an existing default-data installation to x86 refuses the change if it finds legacy DuckDB indexes or cannot complete the check, preserving the existing application and private data.
 
 Choose a dedicated program folder, separate from audit data. Reinstalling into a recorded Get It Taxed installation replaces its application binaries, including old native dependencies; settings, credentials, history and learning remain in their separate data directory. An architecture change uses the installer explicitly. Ordinary in-app updates and rollback keep the installed architecture.
 
 ### Linux
 
-Use the system package installer to open `GetItTaxed-0.5.0-Linux-Universal.deb` or its identical alias `GetItTaxed-Linux.deb`. It contains both native seeds and automatically chooses the one matching the computer; you do not need to choose x64 or ARM64. The `.deb` installs read-only system seeds and a desktop entry. Its first ordinary-user launch verifies and copies the selected application to `~/.local/opt/get-it-taxed`, where in-app updates can operate without changing system files. Run the application as your desktop user. The system package operation may require administrator authorization; the application does not run as root.
+Use the system package installer to open `GetItTaxed-0.6.0-Linux-Universal.deb` or its identical alias `GetItTaxed-Linux.deb`. It contains both native seeds and automatically chooses the one matching the computer; you do not need to choose x64 or ARM64. The `.deb` installs read-only system seeds and a desktop entry. Its first ordinary-user launch verifies and copies the selected application to `~/.local/opt/get-it-taxed`, where in-app updates can operate without changing system files. Run the application as your desktop user. The system package operation may require administrator authorization; the application does not run as root.
 
-The package declares the required GLIBC and desktop libraries. The 0.5.0 Linux payloads target x64 and ARM64, and native CI uses Ubuntu 24.04 on both. Other distributions require compatible system libraries and a desktop session. The `GetItTaxed-0.5.0-Linux-Universal.tar.gz` alternative supplies the native-selection install helper and the same bundled runtimes; the desktop/file manager's handling of shell installers is distribution-specific. Neither path requires a separate Python or .NET development installation. An existing recognized per-user installation is retained when the system seed is launched again.
+The package declares the required GLIBC and desktop libraries. The 0.6.0 Linux payloads target x64 and ARM64, and native CI uses Ubuntu 24.04 on both. Other distributions require compatible system libraries and a desktop session. The `GetItTaxed-0.6.0-Linux-Universal.tar.gz` alternative supplies the native-selection install helper and the same bundled runtimes; the desktop/file manager's handling of shell installers is distribution-specific. Neither path requires a separate Python or .NET development installation. An existing recognized per-user installation is retained when the system seed is launched again.
 
 ### Historical macOS installation for 0.3.0
 
@@ -39,7 +39,7 @@ Use the 0.3.0 release and open `GetItTaxed-0.3.0-macOS-Universal.pkg` on either 
 
 ### Package trust and private data
 
-The five 0.5.0 package identities are `win-x86`, `win-x64`, `win-arm64`, `linux-x64` and `linux-arm64`. Linux x86, ARM32, RISC-V and ChromeOS are outside the current packaged release. Ordinary application updates retain installed OS and architecture.
+The five 0.6.0 package identities are `win-x86`, `win-x64`, `win-arm64`, `linux-x64` and `linux-arm64`. Linux x86, ARM32, RISC-V and ChromeOS are outside the current packaged release. Ordinary application updates retain installed OS and architecture.
 
 Use the package from Girish's repository or the deployment package he supplies. Windows Authenticode and Apple Developer ID/notarization are separate publisher-certification requirements; neither is established by the internal update signature. No trusted certificate/notarization result is claimed without its actual release receipt. Do not disable operating-system security to treat an unverified package as certified.
 
@@ -64,7 +64,7 @@ This confirms that the installed desktop can communicate with its private engine
 ## See the new learning system work
 
 Open **Learning**, choose your audit company or the general workspace, and use
-**Check learning**. It runs all 45 bundled methods and checks actual fitting,
+**Check learning**. It runs all 51 bundled methods and checks actual fitting,
 evaluation, promotion, rejection, rollback and restart in a temporary synthetic
 workspace. This check does not train your company from invented examples.
 
@@ -78,7 +78,19 @@ Read [Learning in Get It Taxed](LEARNING.md) for settings, privacy, optional loc
 libraries, model rollback and turning learning off. The audit's language model
 still uses the provider or local runtime you choose below.
 
-## Configure a model for your own templates
+## Choose your audit mode
+
+Home and Run Audit both show **GO Full Deterministic**, **GO Partial Agentic AI Assisted** and **GO Full Agentic AI Assisted**. Choose deterministic for supported local rules without agents or provider calls. Choose hybrid for local work first, with optional configured AI help for unresolved requirements. Choose full agentic when you want your existing model roles to lead investigation. Every mode receives shared AICL and ALIA capabilities and uses the same financial checks.
+
+First-start learning recommendations need **Accept and save choices**. Your old saved opt-outs are preserved. Continuing after the window closes, login startup and reviewed downloads have separate permissions. You can use the app without visiting Learning.
+
+If you are upgrading from 0.5.0, run the 0.6.0 installer once to establish the replacement publisher signing key. Keep your normal private data location. This is a deliberate installer transition; the old updater must reject new-key signatures. Custom update feeds and keys are retained. The [migration guide](PUBLISHER-TRUST-MIGRATION.md) explains the measured installer/update/rollback gate.
+
+## Configure optional agent assistance
+
+Full deterministic execution does not need the following model setup. Hybrid can start without it and reports requirements that still need assistance. Full agentic model-led interpretation requires saved planner, verifier and repair roles.
+
+
 
 Open **Settings / Providers** and add a model profile. Choose the protocol supported by your provider, its API base endpoint and model identifier. Enter an API key only when that service needs one. The key field is masked. Saved keys use Windows DPAPI, macOS Keychain or the Linux desktop Secret Service, according to the operating system.
 

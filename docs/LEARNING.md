@@ -1,4 +1,4 @@
-# Learning in Get It Taxed 0.5.0
+# Learning in Get It Taxed 0.6.0
 
 Learning takes part in real audits. It helps find relevant evidence, spot patterns,
 suggest document and spreadsheet roles, rank approved knowledge and order ready
@@ -7,16 +7,26 @@ template, current source files and the existing independent checks still decide
 every financial result.
 
 You do not need an API key, GPU or extra ML library for the bundled methods.
-The audit's language-model interpretation still needs your chosen local or remote
-model, just as before. Statistical learning complements that model and the audit
-core; it does not make unsupported documents readable by itself.
+All three audit modes use this same intelligence service. Full deterministic execution needs no language model. Hybrid mode can continue local work without one. Full agentic interpretation uses your chosen local or remote model. Statistical learning does not turn unreadable or ambiguous evidence into a verified answer.
 
 **Use the application normally. You do not need to visit Learning to teach it.**
 Verified audits supply checked experience automatically. The ordinary pages also
-offer an independent **Learn from app use** choice. It starts off. If you turn it
-on, page choices, permitted settings, action outcomes and app task durations can
-teach local preferences. Suggestions appear on the pages where you already work.
+offer independent activity-learning controls. New installations show recommended choices clearly and require **Accept and save choices** before permission is granted. Existing saved opt-outs stay in force. Once authorized, page choices, permitted settings, action outcomes and app task durations can teach local preferences. Suggestions appear on the pages where you already work.
 Learning remains the optional place to inspect and manage the details.
+
+## ALIA and the three modes
+
+AICL is still the shared learning infrastructure. ALIA extends it with a persistent per-user runtime, scoped knowledge graph, workflow prediction, evaluated model searches and proactive work. Turning off these extensions leaves the existing AICL controls available. No permission grants access to unrelated computer activity, passwords, API keys or raw keystrokes.
+
+The first-start panel explains each choice separately: local learning, personalization, idle work, selected-source preparation, continuing after the window closes, login startup, and downloads from a reviewed catalogue. A checked recommendation is not a saved authorization. Choose the options you want and use **Accept and save choices**. Source preparation applies to folders selected after that permission or individually reviewed and authorized later; previously selected folders are not silently watched. You can revoke each folder.
+
+The runtime yields to audits and checks CPU, memory, power, storage and deadlines before optional work. It retains interrupted jobs honestly and resumes eligible work after restart. A sleeping or switched-off computer cannot train. Closing the window permits continued work only when persistent runtime has been authorized. Login startup is a separate choice.
+
+The day-one structural prior is trained and evaluated on project-authored synthetic layouts. It provides useful starting guidance without pretending to know a new company's financial rules. Optional pretrained semantic assets show their source, licence, exact hashes, sizes and qualification state. They need suitable installed libraries and reviewed permission; byte integrity alone does not establish semantic or financial quality.
+
+New models use separate training, parameter-selection and final-evaluation groups. Scoped transfer, workflow transitions, task portfolios and bounded AutoML use the existing registry, workers and model store. Cancelled or revoked experiments cannot promote a model. Graph relationships and cached source features are invalidated when their supporting evidence changes.
+
+See [the acceptance guide](V06-ACCEPTANCE.md) for what the chronological benchmarks measure, and what they do not establish.
 
 ## 1. See learning work
 
@@ -28,7 +38,7 @@ Learning remains the optional place to inspect and manage the details.
    finish within the chosen limits.
 4. Open the saved model list to inspect training counts, separate evaluation
    counts, measured errors and the model's status.
-5. Use **Check learning** for an isolated check of all 45 bundled methods and
+5. Use **Check learning** for an isolated check of all 51 bundled methods and
    real model fitting, evaluation, promotion, rejection, rollback and restart.
    This uses synthetic examples. It does not train your client models or prove
    that every future real audit will be correct.
@@ -147,7 +157,7 @@ The decision log records actual methods, versions, errors, timing, input
 fingerprints and sampling boundaries. It does not copy entire source documents
 or current financial values into the decision history.
 
-The bundled inventory has 45 methods. There are 18 additional executable
+The bundled inventory has 51 methods. There are 18 additional executable
 adapters for optional libraries and, where needed, local model weights. See the
 [algorithm specification](specs/aicl-algorithms.md) for implementations, inputs
 and limitations. The domains are document, spreadsheet, semantic, retrieval,

@@ -4,13 +4,22 @@ from .contracts import require, named
 
 
 def valid_filter_leaf(node):
-    if not isinstance(node, dict) or set(node) - {"field", "op", "value", "value_type"} or not named(node.get("field")):
+    if not isinstance(node, dict) or set(node) - {"field", "op", "value", "value_field", "value_type"} or not named(node.get("field")):
         return False
     if node.get("op") in {"is_blank", "is_not_blank"}:
         return set(node) == {"field", "op"}
+    if "value_field" in node:
+        return ("value" not in node and named(node["value_field"])
+                and node.get("op") in {"eq", "ne", "gt", "ge", "lt", "le"}
+                and node.get("value_type") in {"exact", "text", "decimal", "date"})
     return (node.get("op") in {"eq", "ne", "gt", "ge", "lt", "le", "in", "contains"}
             and "value" in node
             and node.get("value_type", "exact") in {"exact", "text", "decimal", "number", "date", "percentage"})
+
+
+def filter_fields(leaf):
+    """Both operands are current source fields, never an ungrounded constant."""
+    return {leaf["field"], *([leaf["value_field"]] if "value_field" in leaf else [])}
 
 
 def filter_leaves(tree):

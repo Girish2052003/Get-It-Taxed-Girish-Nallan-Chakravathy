@@ -14,7 +14,6 @@
     "multiline_all_any_and_natural_age_expiry_phrasing",
     "cell_bound_filter_constants_and_locale_declarations",
     "implicit_lookup_consensus_and_uncharacterized_domain_recipes",
-    "field_level_partial_table_publication",
     "full_function_equivalence_review"
   ],
   "declarations": [
@@ -8560,5 +8559,9 @@
       "retained_by_alias": []
     }
   ],
-  "sha256": "de8da1de72b6ca095770b2f5de92ffe28c3b4319f2f010fb5e694f31ad4cecc0"
+  "sha256": "de8da1de72b6ca095770b2f5de92ffe28c3b4319f2f010fb5e694f31ad4cecc0",
+  "completed_portable_extensions": [
+    "typed_current_field_predicates",
+    "independently_verified_final_partial_table_projection"
+  ]
 }

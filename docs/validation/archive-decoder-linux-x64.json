@@ -1,0 +1,55 @@
+{
+  "builder_sha256": "e5487bcb884bba8d82575c01d2449d6965874cfec974557cd51443d0a04a793b",
+  "decoder": {
+    "acknowledgements": "UNRAR-ACKNOWLEDGEMENTS.txt",
+    "binary_sha256": "40fe4670160278b2f056ed9d107252bd464b4be0c1a9e1fea78bbb0bc833f563",
+    "licence": "UNRAR-LICENSE.txt",
+    "platform": "linux-x64",
+    "schema_version": 1,
+    "source_sha256": "f61a1160d6e2ebbda2ad353c8e82f62ab4312f97fde23c6c2c982d25e0014f99",
+    "source_url": "https://www.rarlab.com/rar/unrarsrc-7.3.2.tar.gz",
+    "upstream_version": "7.30 beta 2",
+    "version": "7.3.2"
+  },
+  "elapsed_seconds": 16.199,
+  "execution_mode": "matching_process_abi",
+  "host": {
+    "byte_order": "little",
+    "detected_native_platform": "linux-x64",
+    "detected_process_platform": "linux-x64",
+    "emulated": null,
+    "kernel_machine": "x86_64",
+    "native_arch": "x64",
+    "native_platform": "linux-x64",
+    "process_arch": "x64",
+    "process_bitness": 64,
+    "process_platform": "linux-x64",
+    "source": "Linux uname (environment-visible kernel); running process ELF",
+    "system": "Linux"
+  },
+  "native_observations": {
+    "architectures": [
+      "x64"
+    ],
+    "fixture_sha256": "9e42359428fe8d6c364536a3fe2ff4b705b4af63dfe0f56bd5cac8d042abd803",
+    "format": "ELF",
+    "help_banner": "UNRAR 7.30 beta 2 freeware      Copyright (c) 1993-2026 Alexander Roshal",
+    "members": [
+      {
+        "bytes": 2048,
+        "compressed": true,
+        "member": "stest1.txt",
+        "sha256": "2eaebb4c18cdef7f20089f8a2fa3475bc59c2a193f66e2f1513609a4bef13e22"
+      },
+      {
+        "bytes": 2048,
+        "compressed": false,
+        "member": "stest2.txt",
+        "sha256": "2eaebb4c18cdef7f20089f8a2fa3475bc59c2a193f66e2f1513609a4bef13e22"
+      }
+    ]
+  },
+  "release_target": true,
+  "schema_version": 1,
+  "status": "built_and_tested"
+}

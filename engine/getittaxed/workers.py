@@ -56,7 +56,7 @@ _QUERY = {
 _KEYS = {
     "aggregate": _QUERY | {"aggregate", "field", "heading", "measures", "unit"},
     "lookup": _QUERY | {"field", "value_type", "unit"},
-    "table": _QUERY | {"columns"},
+    "table": _QUERY | {"columns", "partial_output_contract"},
     "expression": {
         "expression",
         "excel_formula",
