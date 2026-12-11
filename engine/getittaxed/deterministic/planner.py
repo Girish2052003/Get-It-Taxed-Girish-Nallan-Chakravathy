@@ -1,0 +1,218 @@
+"""Autonomous non-generative planning over shared inventory, memory and evidence."""
+from __future__ import annotations
+
+import copy
+import json
+from pathlib import Path
+import time
+
+from ..config import atomic_json
+from ..contracts import PlanError, fingerprint, graph_issues, validate_plan
+from ..execution import build_cell_input_policy, grounding_cells, validate_task_grounding
+from ..planning import all_cells, attach_formula_dependencies, structural_plan_check
+from ..requirements import validate_requirement_manifest, validate_requirement_mapping
+from .compiler import COMPILER_CONTRACT, compile_requirement, unresolved
+from .template_semantics import discover
+
+
+class DeterministicPlanner:
+    """No provider gateway exists in this interface or any subordinate module."""
+    def __init__(self, run_dir, emit=None, cancel=None, *, memory_store=None, settings=None):
+        self.run_dir = Path(run_dir)
+        self.run_dir.mkdir(parents=True, exist_ok=True)
+        self.emit = emit or (lambda event: None)
+        self.cancel = cancel
+        self.memory_store = memory_store
+        self.settings = settings or {}
+        self._discovery = None
+        self._guidance = None
+        self._advice = None
+        self.reviewed_scope = {}
+        self.reviewed_fragments = []
+        self.started = time.monotonic()
+
+    def _active(self):
+        if self.cancel is not None and self.cancel.is_set():
+            raise InterruptedError("Deterministic planning was cancelled; completed checkpoints are retained.")
+        limit = self.settings.get("run_timeout_seconds", 7200)
+        if time.monotonic() - self.started >= limit:
+            raise TimeoutError("Deterministic planning reached the captured run deadline.")
+
+    def inventory_requirements(self, template, *, allow_partial=False, for_execution=False):
+        self._active()
+        discovery = discover(template)
+        self._discovery = discovery
+        self.reviewed_scope = copy.deepcopy(discovery.scope)
+        atomic_json(self.run_dir / "requirement-manifest.json", discovery.manifest)
+        atomic_json(self.run_dir / "deterministic-inventory.json", {
+            "compiler_contract": COMPILER_CONTRACT, "template_sha256": template["sha256"],
+            "manifest_sha256": discovery.manifest["sha256"], "scope": discovery.scope,
+            "requirements": len(discovery.manifest["requirements"]), "issues": discovery.issues,
+            "claims": {"bounded_supported_grammar": True, "generative_calls": 0, "agent_invocations": 0}})
+        self.emit({"phase": "deterministic_inventory", "message": "Inventoried current template requirements and retained unresolved wording.",
+                   "requirements": len(discovery.manifest["requirements"]), "issues": len(discovery.issues)})
+        return discovery.manifest, discovery.scope, discovery.issues
+
+    def _intelligence(self, template, inventory, scope):
+        from ..learning_context import retained_guidance
+        from ..intelligence.integration import retained_audit_intelligence
+        self._guidance = retained_guidance(self.memory_store, self.run_dir, template, inventory, scope, phase="deterministic_planning")
+        service = self.memory_store._learning_service() if self.memory_store is not None else None
+        self._advice = retained_audit_intelligence(service, self.run_dir, template, inventory, scope,
+                                                 self.settings, phase="deterministic_planning")
+        self.emit({"phase": "deterministic_intelligence", "message": "Pinned shared intelligence candidates and approved methods for current-source validation.",
+                   "memory_available": bool(self._guidance), "intelligence_available": bool(self._advice)})
+
+    def compile_task(self, requirement, template, inventory, scope, *, guidance=None):
+        self._active()
+        intent = (self._discovery.intents.get((requirement["sheet"], requirement["target"]))
+                  if self._discovery is not None and self._discovery.manifest["template_sha256"] == template["sha256"] else None)
+        return compile_requirement(requirement, template, inventory, scope, intent=intent,
+                                   guidance=self._guidance if guidance is None else guidance,
+                                   advice=self._advice, cancel=self.cancel)
+
+    def _checkpoint_task(self, requirement, template, inventory, scope):
+        identity = {"compiler_contract": COMPILER_CONTRACT, "template_sha256": template["sha256"],
+                    "source_sha256": inventory.get("sha256"), "requirement": requirement, "scope": scope,
+                    "guidance_sha256": fingerprint(self._guidance), "advice_sha256": fingerprint(self._advice)}
+        path = self.run_dir / "deterministic-planning" / (fingerprint([requirement["sheet"], requirement["target"], getattr(self, "active_manifest_sha256", None)]) + ".json")
+        if path.exists():
+            retained = json.loads(path.read_text(encoding="utf-8"))
+            body = {key: value for key, value in retained.items() if key != "sha256"}
+            if retained.get("sha256") != fingerprint(body) or retained.get("identity") != identity:
+                raise PlanError("The retained deterministic compilation differs from the current committed contract or inputs.")
+            return retained["task"]
+        task = self.compile_task(requirement, template, inventory, scope)
+        body = {"identity": identity, "task": task, "attempts": 1,
+                "policy": "Current immutable inputs. Replays do not create a new logical attempt or consult newer learned state."}
+        atomic_json(path, {**body, "sha256": fingerprint(body)})
+        return task
+
+    def build(self, template, inventory, *, manifest=None, scope=None):
+        """Compile an entire ordinary version-1 plan.
+
+        Hybrid may supply an independently reviewed requirement manifest and
+        scope. Those originals remain authoritative; this method never replaces
+        them with a second inventory or makes a provider call.
+        """
+        self._active()
+        if manifest is None:
+            manifest, discovered_scope, issues = self.inventory_requirements(template, allow_partial=True, for_execution=True)
+            if scope is None:
+                scope = discovered_scope
+        else:
+            validate_requirement_manifest(manifest, template)
+            issues = manifest["issues"]
+            self._discovery = None
+            scope = copy.deepcopy(scope or {})
+            atomic_json(self.run_dir / "requirement-manifest.json", manifest)
+        scope = copy.deepcopy(scope or {})
+        self.active_manifest_sha256 = manifest["sha256"]
+        self.reviewed_scope = copy.deepcopy(scope)
+        self._intelligence(template, inventory, scope)
+        plan = {"version": 1, "template_sha256": template["sha256"], "scope": scope,
+                "tasks": [], "cells": [], "issues": copy.deepcopy(issues), "requirement_manifest": copy.deepcopy(manifest),
+                "deterministic": {"compiler_contract": COMPILER_CONTRACT, "model_calls": 0, "agent_invocations": 0,
+                                  "guidance_sha256": fingerprint(self._guidance), "advice_sha256": fingerprint(self._advice)}}
+        original = all_cells(template)
+        grouped = {}
+        for requirement in manifest["requirements"]:
+            grouped.setdefault((requirement["sheet"], requirement["target"]), []).append(requirement)
+        uncertain_scope = any(issue.get("category") == "scope_ambiguous" for issue in issues)
+        for index, (key, requirements) in enumerate(grouped.items(), 1):
+            self._active()
+            if original.get(key, {}).get("formula"):
+                continue
+            req = requirements[0]
+            if len({item["metric"] for item in requirements}) > 1:
+                task = unresolved(req, "contradictory", "The current output has conflicting metric declarations.")
+                for item in requirements[1:]:
+                    task["requirement_refs"].extend(ref for ref in item["refs"] if ref not in task["requirement_refs"])
+            elif uncertain_scope:
+                task = unresolved(req, "scope_ambiguous", "Conflicting or incomplete scope declarations prevent a scoped financial result.")
+            else:
+                task = self._checkpoint_task(req, template, inventory, scope)
+            plan["tasks"].append(task)
+            self.emit({"phase": "deterministic_compile", "message": "Compiled a current requirement or retained its explicit unresolved reason.",
+                       "completed": index, "total": len(grouped), "task_id": task["id"], "status": task["kind"]})
+        owners = {(task["sheet"], task["target"]): task for task in plan["tasks"]}
+        unknown = {(issue.get("sheet"), issue.get("cell")) for issue in issues if issue.get("sheet") and issue.get("cell")}
+        for key in dict.fromkeys([*original, *owners]):
+            cell, owner = original.get(key, {}), owners.get(key)
+            if owner:
+                classification = "unresolved" if owner["kind"] == "unresolved" else "observation" if owner["kind"] == "observation" else "output"
+                plan["cells"].append({"sheet": key[0], "cell": key[1], "kind": classification, "task_id": owner["id"],
+                                      "reason": "Current requirement has an accountable deterministic task."})
+            else:
+                classification = "unresolved" if key in unknown else "static" if cell.get("value") not in (None, "") else "blank"
+                plan["cells"].append({"sheet": key[0], "cell": key[1], "kind": classification,
+                                      "reason": "Current material wording remains unresolved." if key in unknown else "Preserve the current non-output cell and its original formatting."})
+        attach_formula_dependencies(plan, template)
+        for req in manifest["requirements"]:
+            if not original.get((req["sheet"], req["target"]), {}).get("formula"):
+                continue
+            task = next(item for item in plan["tasks"] if (item["sheet"], item["target"]) == (req["sheet"], req["target"]))
+            task["requirement_refs"].extend(ref for ref in req["refs"] if ref not in task["requirement_refs"])
+            if req["metric"] not in {"expression", "output"} or req.get("predicates"):
+                task.update(kind="unresolved", depends_on=[], operation={"type": "unresolved", "category": "contradictory",
+                            "reason": "A requested source operation conflicts with the preserved formula at this output."})
+        self.repair_dependencies(plan, template, inventory)
+        policy = build_cell_input_policy(plan, template)
+        grounded = grounding_cells(template)
+        for task in plan["tasks"]:
+            if task["kind"] == "unresolved":
+                continue
+            try:
+                validate_task_grounding(task, template_cells=grounded, cell_policy=policy)
+            except ValueError as exc:
+                task.update(kind="unresolved", depends_on=[], operation={"type": "unresolved", "category": getattr(exc, "category", "ungrounded_requirement"), "reason": str(exc)})
+        owner_by_id = {task["id"]: task for task in plan["tasks"]}
+        for cell in plan["cells"]:
+            if cell.get("task_id") and owner_by_id[cell["task_id"]]["kind"] == "unresolved":
+                cell["kind"] = "unresolved"
+        validate_requirement_mapping(plan, manifest, template)
+        structural_plan_check(plan, template, inventory)
+        plan["deterministic"].update(compiled=sum(task["kind"] != "unresolved" for task in plan["tasks"]),
+                                     unresolved=sum(task["kind"] == "unresolved" for task in plan["tasks"]))
+        atomic_json(self.run_dir / "deterministic-compilation.json", {
+            "template_sha256": template["sha256"], "source_sha256": inventory.get("sha256"),
+            "manifest_sha256": manifest["sha256"], "plan_sha256": fingerprint(plan),
+            **plan["deterministic"]})
+        self.reviewed_fragments = [{"tasks": copy.deepcopy(plan["tasks"]), "cells": copy.deepcopy(plan["cells"]), "issues": copy.deepcopy(plan["issues"])}]
+        return plan
+
+    def build_from_inventory(self, template, inventory, manifest, scope, issues=None):
+        if issues is not None and issues != manifest.get("issues"):
+            raise PlanError("Reviewed inventory issues must remain bound to their requirement manifest.")
+        return self.build(template, inventory, manifest=manifest, scope=scope)
+
+    def repair_dependencies(self, plan, template, inventory):
+        """Rebind exact static operands, then retain missing edges and cycles."""
+        originals = all_cells(template)
+        owners = {task["id"]: task for task in plan["tasks"]}
+        classified = {(item["sheet"], item["cell"]): item for item in plan["cells"]}
+        for task in plan["tasks"]:
+            if task["kind"] != "expression" or task["operation"].get("excel_formula"):
+                continue
+            operation = task["operation"]
+            for variable, binding in list(operation.get("variables", {}).items()):
+                if not isinstance(binding, dict) or binding["task"] in owners:
+                    continue
+                key = (binding["sheet"], binding["cell"])
+                original = originals.get(key, {})
+                if classified.get(key, {}).get("kind") != "static" or original.get("formula"):
+                    continue
+                value = original.get("value")
+                if type(value) not in (str, int):
+                    continue
+                operation.setdefault("constants", {})[variable] = value
+                operation.setdefault("constant_refs", []).append({"name": variable, "sheet": key[0], "cell": key[1], "value": value})
+                del operation["variables"][variable]
+                task["depends_on"] = [ident for ident in task["depends_on"] if ident != binding["task"]]
+        defects = graph_issues(plan["tasks"])
+        for task in plan["tasks"]:
+            if task["id"] in defects:
+                category, reason = defects[task["id"]]
+                task.update(kind="unresolved", depends_on=[], operation={"type": "unresolved", "category": category, "reason": reason})
+                plan["issues"].append({"category": category, "reason": reason, "task_id": task["id"]})
+        validate_plan(plan)

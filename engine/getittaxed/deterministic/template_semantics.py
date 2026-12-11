@@ -1,0 +1,308 @@
+"""Position-independent inventory of supported template meaning and outputs."""
+from __future__ import annotations
+
+from collections import defaultdict
+import copy
+from dataclasses import dataclass
+import re
+
+from openpyxl.utils.cell import coordinate_to_tuple, get_column_letter, range_boundaries
+
+from ..calendar_math import parse_period
+from ..contracts import PlanError, address
+from ..requirements import instruction_id, make_manifest
+from .language import AGG_PATTERN, RuleError, aggregate, field_key, heading_definition, normalized, parse_instruction
+
+
+@dataclass
+class Discovery:
+    manifest: dict
+    scope: dict
+    issues: list
+    intents: dict
+    consumed: set
+
+
+SCOPE_LABELS = {
+    "company": "company", "company name": "company", "organization": "company", "organisation": "company", "companies": "companies",
+    "branch": "branches", "branches": "branches", "branch names": "branches",
+    "company aliases": "aliases", "company alias": "aliases",
+    "audit period": "period", "report period": "period", "reporting period": "period", "sample period": "period", "period": "period",
+    "period start": "period_start", "sample start": "period_start", "audit start": "period_start",
+    "period end": "period_end", "sample end": "period_end", "audit end": "period_end",
+}
+OUTPUT_MARKERS = {"?", "tbd", "[output]", "<output>", "output", "result", "to be calculated"}
+MATERIAL = re.compile(r"\b(?:write|enter|report|record|display|show|put|list|select|lookup|calculate|compute|where|include|exclude|must|should|having|threshold|group by|sort by|deduplicate|closing stock basis|source header|detail records|apply|use approved|review|reassess|reconcile|identify|assess|investigate|verify|ensure|check|prepare|populate|provide|obtain|derive)\b", re.I)
+DESTINATION = re.compile(r"\s+(?:(?:starting|beginning)\s+)?(?:in|into|at)\s+(?:cell\s+)?(?:(?:'(?P<quoted>(?:[^']|'')+)'|(?P<plain>[A-Za-z_][\w .-]*))!)?(?P<cell>\$?[A-Za-z]{1,3}\$?[1-9][0-9]{0,6})\s*\.?$", re.I)
+
+
+def records(template):
+    for sheet in template["sheets"]:
+        for cell in sheet.get("cells", []):
+            value = cell.get("formula") or cell.get("value")
+            if value is not None:
+                yield {"sheet": sheet["name"], "cell": cell["address"], "text": str(value)}, cell
+        for note in sheet.get("instructions", []):
+            text = note.get("text")
+            if isinstance(text, str) and text.strip():
+                yield {"sheet": sheet["name"], "instruction_id": instruction_id(note), "text": text}, note
+
+
+def _reference(sheet, cell):
+    return {"sheet": sheet, "cell": cell["address"], "text": str(cell.get("formula") or cell.get("value"))}
+
+
+def _pair_value(ref, original):
+    if "cell" not in ref:
+        return None
+    row, col = coordinate_to_tuple(ref["cell"])
+    cell = original.get((ref["sheet"], f"{get_column_letter(col+1)}{row}"))
+    if cell and cell.get("value") not in (None, "") and not cell.get("formula"):
+        return cell
+    return None
+
+
+def _scope(template, original, entries):
+    values, consumed, issues = defaultdict(list), set(), []
+    for ref, cell in entries:
+        if cell.get("formula"):
+            continue
+        text = ref["text"].strip()
+        pair = re.fullmatch(r"([^:\n]{1,60})\s*:\s*(.+)", text, re.S)
+        key = SCOPE_LABELS.get(normalized(pair[1] if pair else text))
+        if key is None:
+            continue
+        refs = [ref]
+        if pair:
+            value = pair[2].strip()
+        else:
+            neighbor = _pair_value(ref, original)
+            if neighbor is None:
+                issues.append({"category": "scope_ambiguous", "reason": "A scope label has no unambiguous current value.", "sheet": ref["sheet"], "cell": ref.get("cell")})
+                consumed.add((ref["sheet"], ref.get("cell") or ref.get("instruction_id")))
+                continue
+            value = str(neighbor["value"]).strip()
+            refs.append(_reference(ref["sheet"], neighbor))
+        for item in refs:
+            consumed.add((item["sheet"], item.get("cell") or item.get("instruction_id")))
+        if key in {"branches", "aliases", "companies"}:
+            value = [name.strip() for name in re.split(r"[,;\n]", value) if name.strip()]
+            if key == "branches" and len(value) == 1 and normalized(value[0]) in {"all", "all branches", "discover from source", "all source branches"}:
+                value = []
+        values[key].append((value, refs))
+    scope = {"metadata": {"requirement_refs": [], "period_refs": []}}
+    for key, entries_ in values.items():
+        unique = {str(value) for value, _ in entries_}
+        if len(unique) != 1:
+            issues.append({"category": "scope_ambiguous", "reason": f"Conflicting current declarations for {key}."})
+            continue
+        value = entries_[0][0]
+        refs = [ref for _, group in entries_ for ref in group]
+        if key in {"period", "period_start", "period_end"}:
+            parsed = parse_period(value)
+            if parsed["status"] != "resolved":
+                issues.append({"category": "scope_ambiguous", "reason": "The reporting date declaration is ambiguous or unsupported.", "declaration": value})
+                continue
+            if key == "period":
+                if any(scope.get(k) not in (None, parsed[v]) for k, v in (("period_start", "start"), ("period_end", "end"))):
+                    issues.append({"category": "scope_ambiguous", "reason": "A reporting period conflicts with another current date declaration."})
+                scope.update(period_start=parsed["start"], period_end=parsed["end"])
+            else:
+                bound = parsed["start" if key.endswith("start") else "end"]
+                if scope.get(key) not in (None, bound):
+                    issues.append({"category": "scope_ambiguous", "reason": "A reporting endpoint conflicts with another current period declaration."})
+                scope[key] = bound
+            # Only refs containing the original actual date expression establish dates.
+            scope["metadata"]["period_refs"].extend(ref for ref in refs if parse_period(ref["text"])["status"] == "resolved" and ref not in scope["metadata"]["period_refs"])
+        else:
+            if key == "companies":
+                scope[key] = [{"company": name, "metadata": {"requirement_refs": copy.deepcopy(refs)}} for name in value]
+            else:
+                scope[key] = value
+            scope["metadata"]["requirement_refs"].extend(ref for ref in refs if ref not in scope["metadata"]["requirement_refs"])
+    if scope.get("company") and scope.get("companies"):
+        issues.append({"category": "scope_ambiguous", "reason": "A single company and a multiple-company roster are both declared."})
+    if scope.get("period_start") and scope.get("period_end") and scope["period_start"] > scope["period_end"]:
+        issues.append({"category": "scope_ambiguous", "reason": "The current reporting period is inverted."})
+    return scope, consumed, issues
+
+
+def _adjacent_target(ref, sheet, original):
+    if "cell" not in ref:
+        return None
+    row, col = coordinate_to_tuple(ref["cell"])
+    right_col, lower_row = col + 1, row + 1
+    for area in sheet.get("merged_ranges", []):
+        c1, r1, c2, r2 = range_boundaries(area)
+        if r1 <= row <= r2 and c1 <= col <= c2:
+            right_col, lower_row = c2 + 1, r2 + 1
+            break
+    candidates = []
+    for target in (f"{get_column_letter(right_col)}{row}", f"{get_column_letter(col)}{lower_row}"):
+        cell = original.get((ref["sheet"], target))
+        if cell and not cell.get("formula") and (cell.get("value") is None or normalized(cell.get("value")) in OUTPUT_MARKERS):
+            candidates.append(target)
+    if len(candidates) == 1:
+        return candidates[0]
+    return None
+
+
+def _table_columns(ref, sheet, original, intent, target=None):
+    rows = defaultdict(list)
+    anchor = coordinate_to_tuple(ref["cell"])[0] if "cell" in ref else 0
+    target_row, target_col = coordinate_to_tuple(target) if target else (None, None)
+    for cell in sheet.get("cells", []):
+        if not isinstance(cell.get("value"), str) or cell.get("formula") or not cell["value"].strip():
+            continue
+        row, col = coordinate_to_tuple(cell["address"])
+        if (target_row is None and row <= anchor) or (target_row is not None and row != target_row - 1):
+            continue
+        if target_col is not None and col < target_col:
+            continue
+        if MATERIAL.search(cell["value"]) or len(cell["value"]) > 180:
+            continue
+        rows[row].append((col, cell))
+    requested = intent.get("requested_fields", [])
+    for row in sorted(rows):
+        found = sorted(rows[row], key=lambda item: item[0])
+        if len(found) < 2 or len({normalized(cell["value"]) for _, cell in found}) != len(found):
+            continue
+        if requested:
+            requested_keys = {field_key(value) for value in requested}
+            try:
+                logical = {field_key(heading_definition(cell["value"])[0]) for _, cell in found}
+            except RuleError:
+                continue
+            if logical != requested_keys and {field_key(cell["value"]) for _, cell in found} != requested_keys:
+                continue
+        if target_col is not None and found[0][0] != target_col:
+            continue
+        start = target or f"{get_column_letter(found[0][0])}{row+1}"
+        origin = found[0][0]
+        group_keys = {field_key(value) for value in intent.get("group_by", [])}
+        columns = []
+        inline_definitions = False
+        for col, cell in found:
+            heading = cell["value"].strip()
+            try:
+                label, inline = heading_definition(heading)
+            except RuleError:
+                return target, []
+            inline_definitions |= inline is not None
+            measure = aggregate(intent.get("definitions", {}).get(label, inline or label)) if group_keys and field_key(label) not in group_keys else None
+            role = "group" if field_key(label) in group_keys else measure["aggregate"] if measure else "value"
+            columns.append({"heading": heading, "role": role, "refs": [_reference(ref["sheet"], cell)], "column_offset": col-origin})
+        if group_keys and (any(column["role"] == "value" for column in columns) or inline_definitions or intent.get("having_where")):
+            columns = [{**column, "role": "value"} for column in columns]
+        return start, columns
+    return target, []
+
+
+MODIFIER = re.compile(r"^(?:where|having|with|filter|include|exclude|group by|sort by|order by|source\s*:|from\s*:|(?:company|branch|date) field|date basis|as of|as at|source header|header row|detail records|calculate .+?=|compute .+?=|define .+?=|alias|field alias|map field|round|deduplicate|remove duplicates|(?:inner|left|full|semi|anti) join|join|unit of|.+? is (?:a )?fraction|.+? is percentage points)(?=\s|$)", re.I)
+
+
+def _following_modifiers(ref, sheet, original):
+    if "cell" not in ref:
+        return []
+    row, col = coordinate_to_tuple(ref["cell"])
+    rows = defaultdict(list)
+    for cell in sheet.get("cells", []):
+        if cell.get("value") not in (None, "") and not cell.get("formula"):
+            r, c = coordinate_to_tuple(cell["address"])
+            if r > row:
+                rows[r].append((c, cell))
+    modifiers = []
+    for r in sorted(rows):
+        values = rows[r]
+        if len(values) != 1:
+            break
+        c, cell = values[0]
+        value = cell.get("value")
+        if c != col or not isinstance(value, str) or not MODIFIER.search(value.strip()) or DESTINATION.search(value):
+            break
+        modifiers.append(_reference(ref["sheet"], cell))
+    return modifiers
+
+
+def discover(template):
+    original = {(sheet["name"], cell["address"]): cell for sheet in template["sheets"] for cell in sheet.get("cells", [])}
+    sheets = {sheet["name"]: sheet for sheet in template["sheets"]}
+    entries = list(records(template))
+    scope, consumed, issues = _scope(template, original, entries)
+    intents, requirements, used_labels = {}, [], set(consumed)
+    for ref, cell in entries:
+        key = (ref["sheet"], ref.get("cell") or ref.get("instruction_id"))
+        if key in consumed or key in used_labels or cell.get("formula"):
+            continue
+        text = ref["text"].strip()
+        if normalized(text) in OUTPUT_MARKERS:
+            continue
+        destination = DESTINATION.search(text)
+        target_sheet, target = ref["sheet"], None
+        if destination:
+            target_sheet = (destination["quoted"] or destination["plain"] or target_sheet).replace("''", "'")
+            target = destination["cell"].replace("$", "").upper()
+            text = text[:destination.start()].strip()
+            if target_sheet not in sheets or not address(target):
+                issues.append({"category": "ambiguous", "reason": "The requested output destination does not exist in this workbook.", "sheet": ref["sheet"], "cell": ref.get("cell")})
+                consumed.add(key)
+                continue
+        looks_metric = bool(re.match(r"(?:" + AGG_PATTERN + r")\b", text, re.I))
+        looks_material = bool(MATERIAL.search(text))
+        if not destination and not looks_metric and not looks_material:
+            continue
+        consumed.add(key)
+        error, intent = None, None
+        associated = _following_modifiers(ref, sheets[ref["sheet"]], original)
+        if associated:
+            text = "; ".join([text, *(item["text"] for item in associated)])
+            for item in associated:
+                consumed.add((item["sheet"], item["cell"]))
+        try:
+            intent = parse_instruction(text, scope=scope)
+        except RuleError as exc:
+            error = exc
+        if target is None and (intent or {}).get("kind") == "table":
+            target, columns = _table_columns(ref, sheets[ref["sheet"]], original, intent)
+        elif target and (intent or {}).get("kind") == "table":
+            target, columns = _table_columns({**ref, "sheet": target_sheet}, sheets[target_sheet], original, intent, target)
+        else:
+            columns = []
+            if target is None:
+                target = _adjacent_target(ref, sheets[ref["sheet"]], original)
+        if target is None:
+            issues.append({"category": error.category if error else "ambiguous", "reason": str(error) if error else "The instruction has no uniquely evidenced output location.", "sheet": ref["sheet"], **({"cell": ref["cell"]} if "cell" in ref else {"instruction_id": ref["instruction_id"]})})
+            continue
+        metric = "output" if error else intent["aggregate"] if intent["kind"] == "aggregate" and not intent["group_by"] else "table" if intent["kind"] == "table" or intent["group_by"] else "output" if intent["kind"] == "approved_method" else intent["kind"]
+        req = {"sheet": target_sheet, "target": target, "metric": metric, "description": text, "refs": [ref, *associated]}
+        if metric == "table":
+            if not columns:
+                _, columns = _table_columns(ref, sheets[target_sheet], original, intent, target)
+            if columns:
+                req["output_columns"] = columns
+                used_labels.update((item["sheet"], item["cell"]) for col in columns for item in col["refs"])
+            else:
+                req["columns_unresolved"] = "The complete ordered output headings and physical positions are not established."
+        if error:
+            intent = {"error": {"category": error.category, "reason": str(error), "clause": error.clause}}
+        target_key = (target_sheet, target)
+        if target_key in intents and intents[target_key] != intent:
+            intent = {"error": {"category": "contradictory", "reason": "Multiple different current instructions claim the same output."}}
+        intents[target_key] = intent
+        requirements.append(req)
+    # An explicit output marker cannot silently remain presentation content.
+    occupied = {(req["sheet"], req["target"]) for req in requirements}
+    for ref, cell in entries:
+        key = (ref["sheet"], ref.get("cell"))
+        if key in occupied or cell.get("formula") or normalized(ref["text"]) not in OUTPUT_MARKERS:
+            continue
+        reason = "An output marker has no complete current operation and destination relationship."
+        issues.append({"category": "ambiguous", "reason": reason, "sheet": key[0], "cell": key[1]})
+        if key[1]:
+            requirements.append({"sheet": key[0], "target": key[1], "metric": "output", "description": reason, "refs": [ref]})
+            intents[key] = {"error": {"category": "ambiguous", "reason": reason}}
+    try:
+        manifest = make_manifest(template, requirements, issues=issues)
+    except PlanError:
+        raise
+    return Discovery(manifest, scope, manifest["issues"], intents, consumed | used_labels)

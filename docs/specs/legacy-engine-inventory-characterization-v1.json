@@ -1,0 +1,144 @@
+{
+  "version": 1,
+  "source_sha256": "8ee4bc57dab6d7a536c9892997c8df67de72203081a7b4b73731c985d7925130",
+  "inventory_sha256": "04a05db397a6712c0d9bdbb2dc9720b7ed1e62d72a24c6ed52033b6645e57b88",
+  "method": "Executed hash-pinned AST slices of reviewed effective legacy declarations in an isolated bounded subprocess.",
+  "scope": "Nine pure declarations plus the final return-ratio body and its notes adapter. The financial body uses explicit synthetic discovery, identity and snapshot dependency adapters; original source discovery, other workflows and private business populations were not executed.",
+  "anchors": [
+    {
+      "symbol_sha256": "8c5db0582f104e1d31dd2f5fd6edb1bbcbecbaec538328d2a611b52ab0324247",
+      "ast_sha256": "d99338367da34c85b0bfd3ab9c519a8105c595da1ecab590357ceb676b87930a",
+      "line": 21778
+    },
+    {
+      "symbol_sha256": "e9ca7a1b9161fa8abcd6cc3d933574b5fc18338cb7efb289c2284ed651c61315",
+      "ast_sha256": "ff15c83cde489f5c7f1be08030b3509e0e7fb5930befa3726b5c78a7363dafe1",
+      "line": 26326
+    },
+    {
+      "symbol_sha256": "59f0322a506f8db0ed4541f05a5a1d7ee5df8e34197f8d2e4778971d70006ff2",
+      "ast_sha256": "9255312c9a19822869399764dc6d27eda0a5ae756d4e82c9d3cab84055e90c29",
+      "line": 21788
+    },
+    {
+      "symbol_sha256": "e5ff0502ec44b89e0f92244af474bce85534177413b90b69ce8186373e184ac1",
+      "ast_sha256": "865bf7b4933a85d46d389f340a41ef6d9fe797b9df5dbd2987b1fc079bc4071e",
+      "line": 22035
+    },
+    {
+      "symbol_sha256": "84e4ab06ffd4e71fe03d8b870c5a4b97ccc1ebbc75d32298caae562ad73cfe4a",
+      "ast_sha256": "fbce87ff2656d4f0f354f85521a1a2573e3625d8faea12a89939c38a96cb45f5",
+      "line": 22183
+    },
+    {
+      "symbol_sha256": "74e7a3a37f7dcf7a1c95c23c14ac85a35f9adea94f729e6ffae675f9dac4f4e6",
+      "ast_sha256": "30744d41ae5ba97666e07629e459a59f734f1606e129a3b4366c66fb39d32c9a",
+      "line": 13977
+    },
+    {
+      "symbol_sha256": "40feafe5b079b84a62e210a3471b8c5849a71fb913ed426a2db77fac39e6478c",
+      "ast_sha256": "44d2f406f9cc9fd86cbfac62de8ff97177cb0bc8e087dc0aa78b02caba362e01",
+      "line": 26341
+    },
+    {
+      "symbol_sha256": "593cdf5cd6d4657e5d5285de6c10bb4a82ee5fd9adb186809d8229d493972254",
+      "ast_sha256": "4eb7363340b94fef2758e0092246aa104907562bac10b0ab0a0e2ac585d479c5",
+      "line": 6724
+    },
+    {
+      "symbol_sha256": "ada9130ed4e3497e0c11b4accd3e5c2c3e3709708f95d8a165e9ea787da2e6a1",
+      "ast_sha256": "478ccc224ba37e4bec10cee63152e41def555862833f1959db3373d6bf479d3e",
+      "line": 6731
+    },
+    {
+      "symbol_sha256": "a618f08fae810cbd1206e04267c3430bcd95c27f901570a3d6f53f1f9864afb1",
+      "ast_sha256": "ff066e7b41c7104a691a1692c07f3a1698121ab345b5780789ebda8a8352e36d",
+      "line": 6720
+    },
+    {
+      "symbol_sha256": "3d9501806a291132b804d0777ca7ccdaf08ad133f91cde9cc0f0a819027563e6",
+      "ast_sha256": "8fe70d76984e301da9f88965cf08be3634bae8bd88b8550fcf5b51b5d9ee2cc0",
+      "line": 905
+    }
+  ],
+  "observations": {
+    "ambiguous_date": "ambiguous_date",
+    "calendar_clamp": "2024-02-29",
+    "duration_day_boundary": [
+      false,
+      false,
+      true
+    ],
+    "explicit_month_end": "2024-03-31",
+    "inclusive_band": [
+      true,
+      true,
+      false
+    ],
+    "inclusive_threshold": [
+      false,
+      true,
+      true
+    ],
+    "numeric_words": {
+      "-3.50": "-3.50",
+      "1.25 million": "1250000.00",
+      "twenty thirteen": null,
+      "two hundred and forty seven": "247"
+    },
+    "original_financial_body": {
+      "inclusive_boundary": {
+        "issue_count": 0,
+        "rows": [
+          {
+            "code": "001",
+            "ratio": "0.25",
+            "returns": "60",
+            "sales": "240",
+            "stock": "8"
+          }
+        ]
+      },
+      "missing_stock_preserves_known_columns": {
+        "issue_count": 1,
+        "rows": [
+          {
+            "code": "001",
+            "ratio": "0.3",
+            "returns": "72",
+            "sales": "240",
+            "stock": null
+          }
+        ]
+      },
+      "signed_ratio": {
+        "issue_count": 0,
+        "rows": [
+          {
+            "code": "001",
+            "ratio": "0.3",
+            "returns": "72",
+            "sales": "240",
+            "stock": "8"
+          }
+        ]
+      },
+      "strict_boundary": {
+        "issue_count": 0,
+        "rows": []
+      },
+      "zero_sales_withholds_undefined_ratio": {
+        "issue_count": 1,
+        "rows": []
+      }
+    },
+    "relative_day": "2024-03-18",
+    "relative_month": "2024-02-29",
+    "strict_threshold": [
+      false,
+      false,
+      true
+    ]
+  },
+  "sha256": "18e4308d761766528d74b451cbae6e4472fc83862fb7b4e4f74768145209aeff"
+}
