@@ -67,9 +67,9 @@ public partial class MainWindow
     }
     private void ValidateAuditMode(string mode, bool reviewedPlan)
     {
-        if (!AuditModes.Any(item => item.Id == mode)) throw new InvalidOperationException("Choose one of the three audit modes.");
+        if (!AuditModes.Any(item => item.Id == mode)) throw new UserInputException("Choose one of the three audit modes.");
         if (mode == "agentic" && !reviewedPlan && !ModeHasProviders())
-            throw new InvalidOperationException("Full agentic execution needs saved planner, verifier and repair profiles. Configure them in Providers, or explicitly select deterministic or hybrid execution.");
+            throw new UserInputException("Full agentic execution needs saved planner, verifier and repair profiles. Configure them in Providers, or explicitly select deterministic or hybrid execution.");
     }
     private void AuditModeChanged()
     {
@@ -185,18 +185,18 @@ public partial class MainWindow
     }
     private async Task SaveAliaChoicesAsync()
     {
-        if (!aliaLoaded || aliaBusy) throw new InvalidOperationException("Wait for the current intelligence operation and load its current choices first.");
-        if (!AliaIdle) throw new InvalidOperationException("Finish the active audit before changing startup or background permissions. Pause intelligence remains available during an audit.");
+        if (!aliaLoaded || aliaBusy) throw new UserInputException("Wait for the current intelligence operation and load its current choices first.");
+        if (!AliaIdle) throw new UserInputException("Finish the active audit before changing startup or background permissions. Pause intelligence remains available during an audit.");
         var choices = new JsonObject();
         foreach (var (id, control) in aliaChoices) choices[id] = control.IsChecked is true;
         if (choices.Flag("login_startup") && !choices.Flag("persistent_runtime"))
-            throw new InvalidOperationException("Login startup needs permission for persistent intelligence. Select both or turn login startup off.");
+            throw new UserInputException("Login startup needs permission for persistent intelligence. Select both or turn login startup off.");
         var parameters = new JsonObject { ["consent"] = true, ["choices"] = choices };
         if (choices.Flag("autonomous_provisioning"))
         {
             string hash = aliaRuntime["catalogue"].Text("sha256");
             if (hash.Length != 64 || aliaRuntime["catalogue"].Number("sources") < 1)
-                throw new InvalidOperationException("Import and review a trusted library and model-data catalogue before authorizing automatic downloads.");
+                throw new UserInputException("Import and review a trusted library and model-data catalogue before authorizing automatic downloads.");
             parameters["catalogue_sha256"] = hash;
         }
         aliaBusy = true; RefreshAliaAvailability(); var connected = engine;
@@ -242,7 +242,7 @@ public partial class MainWindow
     }
     private async Task ChangeAliaRuntimeAsync(string action)
     {
-        if (!AliaIdle || aliaBusy) throw new InvalidOperationException("Wait for the audit or current background operation to finish first.");
+        if (!AliaIdle || aliaBusy) throw new UserInputException("Wait for the audit or current background operation to finish first.");
         aliaBusy = true; RefreshAliaAvailability();
         try
         {
@@ -253,13 +253,13 @@ public partial class MainWindow
     }
     private async Task ReadAliaViewAsync(string suffix)
     {
-        if (aliaBusy) throw new InvalidOperationException("Wait for the current ALIA operation.");
+        if (aliaBusy) throw new UserInputException("Wait for the current ALIA operation.");
         // TextChanged can be queued by a native framework. Capture current
         // inputs before the RPC so that a delayed notification for those same
         // values does not discard its own response.
         AliaScopeChanged();
         bool experiment = suffix is "optimize" or "transfer";
-        if (experiment && !AliaIdle) throw new InvalidOperationException("Experiments run only when the audit workspace is idle.");
+        if (experiment && !AliaIdle) throw new UserInputException("Experiments run only when the audit workspace is idle.");
         var parameters = AliaScopeParameters();
         string query = (aliaQuery.Text ?? "").Trim(); if (query.Length > 0) parameters["query"] = query;
         if (suffix == "recommendations")
@@ -334,7 +334,7 @@ public partial class MainWindow
     private async Task ReviewAliaSourceAsync(bool currentAudit = false)
     {
         if (currentAudit) aliaSourceRun.Text = activeRun.Text("run_id");
-        string id = (aliaSourceRun.Text ?? "").Trim(); if (id.Length == 0) throw new InvalidOperationException("Select a retained audit in History or enter its run ID first.");
+        string id = (aliaSourceRun.Text ?? "").Trim(); if (id.Length == 0) throw new UserInputException("Select a retained audit in History or enter its run ID first.");
         aliaReviewedSourceRun = ""; aliaSourceConsent.IsChecked = false;
         long revision = aliaScopeRevision; var connected = engine;
         var run = await RequestAsync("audit.status", new JsonObject { ["run_id"] = id });
@@ -353,7 +353,7 @@ public partial class MainWindow
     {
         if (!AliaIdle || aliaBusy || aliaSourceConsent.IsChecked is not true || aliaReviewedSourceRun.Length == 0
             || aliaReviewedSourceRun != (aliaSourceRun.Text ?? "").Trim())
-            throw new InvalidOperationException("While the workspace is idle, review the retained folder and explicitly confirm its preparation permission.");
+            throw new UserInputException("While the workspace is idle, review the retained folder and explicitly confirm its preparation permission.");
         var parameters = AliaOperationParameters(); parameters["run_id"] = aliaReviewedSourceRun; parameters["consent"] = true;
         aliaBusy = true; RefreshAliaAvailability();
         try { await RequestAsync("intelligence.alia.source.authorize", parameters); aliaSourceConsent.IsChecked = false; await RefreshAliaOperationsAsync(); }
@@ -361,13 +361,13 @@ public partial class MainWindow
     }
     private async Task RevokeAliaSourceAsync()
     {
-        if (aliaSourceFolders.SelectedItem is not AliaSourceRow source) throw new InvalidOperationException("Select the retained source folder to revoke.");
+        if (aliaSourceFolders.SelectedItem is not AliaSourceRow source) throw new UserInputException("Select the retained source folder to revoke.");
         var parameters = AliaOperationParameters(); parameters["source_id"] = source.Id;
         await RequestAsync("intelligence.alia.source.revoke", parameters); await RefreshAliaOperationsAsync();
     }
     private async Task CancelAliaOperationAsync()
     {
-        if (aliaOperationJobs.SelectedItem is not AliaOperationRow job) throw new InvalidOperationException("Select the preparation job to cancel.");
+        if (aliaOperationJobs.SelectedItem is not AliaOperationRow job) throw new UserInputException("Select the preparation job to cancel.");
         var parameters = AliaOperationParameters(); parameters["job_id"] = job.Id;
         await RequestAsync("intelligence.alia.operations.cancel", parameters); await RefreshAliaOperationsAsync();
     }

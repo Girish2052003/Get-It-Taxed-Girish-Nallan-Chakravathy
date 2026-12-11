@@ -34,6 +34,25 @@ public partial class MainWindow
             BindingRequire(ProvidersPage.IsVisible, "The actual provider navigation did not open its native controls.");
             AddProfile_Click(AddProfileButton, new RoutedEventArgs());
             string id = currentProfile!.Id;
+            // Expected validation must remain actionable, while arbitrary
+            // operation failures retain the generic error boundary. Exercise
+            // the actual UI wrapper and secret redaction using synthetic text.
+            const string syntheticKey = "synthetic-ui-guidance-credential";
+            ProfileKey.Password = syntheticKey;
+            try
+            {
+                await ExecuteUiAsync(() => Task.FromException(new UserInputException("Authorize the selected source: " + syntheticKey)));
+                BindingRequire(NoticeText.Text.Contains("Authorize", StringComparison.Ordinal)
+                    && NoticeText.Text.Contains("[redacted]", StringComparison.Ordinal)
+                    && !NoticeText.Text.Contains(syntheticKey, StringComparison.Ordinal),
+                    "Expected validation guidance was hidden or exposed the typed credential.");
+                await ExecuteUiAsync(() => Task.FromException(new InvalidOperationException("Unexpected private detail: " + syntheticKey)));
+                BindingRequire(NoticeText.Text == "The requested action could not be completed.",
+                    "An unexpected operation failure exposed internal exception details.");
+                evidence["expected_user_guidance_preserves_credential_redaction"] = true;
+                evidence["unexpected_operation_errors_remain_generic"] = true;
+            }
+            finally { ProfileKey.Clear(); }
             ProfileName.Text = "Synthetic Windows profile"; ProfileProtocol.SelectedValue = "openai_chat";
             ProfileEndpoint.Text = "http://127.0.0.1:9/v1"; ProfileModel.Text = "synthetic-uncontacted-model";
             ProfileTokens.Text = "1536"; ProfileTokenField.SelectedValue = "max_tokens"; ProfileTimeout.Text = "17";

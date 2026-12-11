@@ -9,10 +9,38 @@ concurrency:
   group: native-boundaries-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  desktop-bindings:
+    name: Focused shared desktop bindings
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Install the private engine dependencies
+        run: python -m pip install -r engine/requirements.txt
+      - name: Exercise shared consent and settings through the desktop
+        shell: bash
+        run: |
+          dotnet restore desktop/GetItTaxed.CrossPlatform.Tests/GetItTaxed.CrossPlatform.Tests.csproj --locked-mode
+          export GETITTAXED_PYTHON="$(command -v python)"
+          export GETITTAXED_ENGINE_DIR="$GITHUB_WORKSPACE/engine"
+          dotnet run --project desktop/GetItTaxed.CrossPlatform.Tests/GetItTaxed.CrossPlatform.Tests.csproj --no-restore --configuration Release -- artifacts/desktop-form-validation
+      - name: Retain the focused form outcomes
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Native-boundary-desktop-forms
+          path: artifacts/desktop-form-validation/headless-*
+          if-no-files-found: warn
   windows:
     name: Focused Windows boundaries (${{ matrix.architecture }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
@@ -29,6 +57,9 @@ jobs:
         with:
           python-version: 3.12.10
           architecture: ${{ matrix.architecture }}
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
       - name: Install the matching test dependencies
         shell: pwsh
         run: |
@@ -43,13 +74,16 @@ jobs:
         run: |
           python -m unittest -v engine.tests.test_archive_decoder_build engine.tests.test_ml_change_guards engine.tests.test_ml_library_packs engine.tests.test_ml_request_admission engine.tests.test_ml_model_assets engine.tests.test_intelligence_shutdown engine.tests.test_hybrid_import_budget 2>&1 | Tee-Object -FilePath artifacts/native-boundary-tests.log
           if ($LASTEXITCODE -ne 0) { throw 'Native boundary regression failed.' }
-      - name: Compile and execute the pinned native RAR decoder
+      - name: Ensure the native installer compiler
         shell: pwsh
         run: |
-          $options = @()
-          if ('${{ matrix.architecture }}' -eq 'x86') { $options += '--allow-compatibility-host' }
-          python scripts/build_archive_decoder.py --engine-dir artifacts/native-boundary-engine --platform 'win-${{ matrix.architecture }}' --evidence artifacts/native-boundary-decoder.json @options
-          if ($LASTEXITCODE -ne 0) { throw 'Native decoder compilation or decompression failed.' }
+          if (-not (Test-Path 'C:/Program Files (x86)/Inno Setup 6/ISCC.exe')) { choco install innosetup -y --no-progress }
+      - name: Build and exercise the installed desktop and update recovery
+        shell: pwsh
+        run: |
+          $options = @{}
+          if ('${{ matrix.architecture }}' -eq 'x86') { $options.AllowCompatibilityHost = $true }
+          ./packaging/build.ps1 -Architecture '${{ matrix.architecture }}' @options
       - name: Retain the focused result without claiming release acceptance
         if: always()
         uses: actions/upload-artifact@v4
@@ -57,5 +91,14 @@ jobs:
           name: Native-boundary-evidence-${{ matrix.architecture }}
           path: |
             artifacts/native-boundary-tests.log
-            artifacts/native-boundary-decoder.json
+            artifacts/archive-decoder-build.json
+            artifacts/installed-demo/desktop-integration.json
+            artifacts/installed-demo/desktop-health-failed.txt
+            artifacts/installed-demo/**/run-manifest.json
+            artifacts/update-validation.json
+            artifacts/desktop-coordination.json
+            artifacts/installed-native-architecture.json
+            artifacts/*-engine.json
+            artifacts/*-launcher.json
+            artifacts/*-update-recovery.log
           if-no-files-found: warn

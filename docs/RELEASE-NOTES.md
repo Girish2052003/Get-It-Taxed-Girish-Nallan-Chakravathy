@@ -18,6 +18,8 @@ Optional library and model-data provisioning uses exact source/asset hashes, pla
 
 Shutdown releases owned model resources without reopening a removed database. Windows library changes invalidate prior admission evidence and permit only one complete fresh check. Model paths retain their original ownership during cleanup, including when a rejected replacement path points elsewhere. Native archive builds use the discovered compiler executable and verify the exact version, processor banner and real decompression results.
 
+Windows shows actionable guidance for consent, provider setup, learning settings and correction choices. Expected user-input messages retain credential redaction; unexpected internal errors keep their generic notice. Installed desktop checks require an unchecked model-install click to leave its job and permission unchanged.
+
 ## Installation and evidence
 
 The current five release targets remain Windows x86/x64/ARM64 and Linux x64/ARM64. Because the old private signing key is unavailable, existing 0.5 users make a one-time explicit 0.6 installer handoff. The new key is never silently trusted by the old updater. Actual installer, retained-data, signed-update and rollback gates cover every target. The original signed 0.5 feed stays intact. The separate 0.6.1 build used to exercise a newer signed update is acceptance-only and is never published as a production release.

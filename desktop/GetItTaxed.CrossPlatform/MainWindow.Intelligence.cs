@@ -184,7 +184,7 @@ public sealed partial class MainWindow
     private void RequireIntelligenceIdle()
     {
         if (!IntelligenceIdle || !intelligenceLoaded)
-            throw new InvalidOperationException("Finish or cancel the current audit or background change before changing learning. Read-only learning status remains available.");
+            throw new UserInputException("Finish or cancel the current audit or background change before changing learning. Read-only learning status remains available.");
     }
     private Task OpenIntelligencePageAsync() => NavigateAsync("Learning");
     private Task InvokeIntelligenceBindingAsync(string label) => InvokeBindingAsync(label);

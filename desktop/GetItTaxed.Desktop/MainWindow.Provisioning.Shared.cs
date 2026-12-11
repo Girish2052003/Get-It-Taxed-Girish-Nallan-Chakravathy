@@ -113,9 +113,9 @@ public partial class MainWindow
     private async Task RunMlProvisioningAsync(string method, JsonObject parameters)
     {
         if (!MlProvisioningIdle || mlProvisioningBusy || mlProvisioningRunning)
-            throw new InvalidOperationException("Finish the active audit or existing library operation before changing optional libraries.");
+            throw new UserInputException("Finish the active audit or existing library operation before changing optional libraries.");
         if (mlPackConsent.IsChecked is not true)
-            throw new InvalidOperationException("Confirm that you trust this source and authorize the selected catalogue lookup, library or model change.");
+            throw new UserInputException("Confirm that you trust this source and authorize the selected catalogue lookup, library or model change.");
         if (method != "intelligence.provisioning.configure") parameters["consent"] = true;
         var connected = engine; mlProvisioningBusy = true; RefreshMlProvisioningAvailability();
         try
@@ -137,7 +137,7 @@ public partial class MainWindow
     private Task InstallSuggestedMlPackAsync()
     {
         if (mlPackSources.SelectedItem is not MlPackSource source)
-            throw new InvalidOperationException("No trusted download source is selected. Import a local library pack or a trusted catalogue first.");
+            throw new UserInputException("No trusted download source is selected. Import a local library pack or a trusted catalogue first.");
         return RunMlProvisioningAsync("intelligence.provisioning.install", new JsonObject { ["source_id"] = source.Id,
             ["catalogue_sha256"] = mlProvisioningSnapshot.Text("catalogue_sha256") });
     }
@@ -145,7 +145,7 @@ public partial class MainWindow
     {
         string url = (mlPackUrl.Text ?? "").Trim(), hash = (mlPackHash.Text ?? "").Trim();
         if (url.Length == 0 || !System.Text.RegularExpressions.Regex.IsMatch(hash, "^[A-Fa-f0-9]{64}$"))
-            throw new InvalidOperationException("Enter the publisher's pack URL and its complete trusted SHA-256 checksum.");
+            throw new UserInputException("Enter the publisher's pack URL and its complete trusted SHA-256 checksum.");
         return RunMlProvisioningAsync("intelligence.provisioning.download", new JsonObject { ["url"] = url, ["sha256"] = hash });
     }
     private async Task ImportGuidedMlPackAsync()
@@ -159,7 +159,7 @@ public partial class MainWindow
     {
         string? path = await ChooseMlCatalogueFileAsync(); if (path is null) return;
         if (new System.IO.FileInfo(path).Length > 2 * 1024 * 1024)
-            throw new InvalidOperationException("The selected pack catalogue exceeds the 2 MiB metadata limit.");
+            throw new UserInputException("The selected pack catalogue exceeds the 2 MiB metadata limit.");
         var data = JsonNode.Parse(await System.IO.File.ReadAllTextAsync(path));
         var choices = await RequestAsync("intelligence.provisioning.recommendations");
         var runtime = choices["runtime"] as JsonObject
@@ -180,15 +180,15 @@ public partial class MainWindow
             entries = published ? document["packs"] as JsonArray : document["sources"] as JsonArray;
             if (published && (document["schema"] is not JsonValue schema || !schema.TryGetValue<int>(out int format) || format != 1
                 || document.Text("kind") != "get-it-taxed-optional-ml-catalogue" || document.Text("application_version") != version))
-                throw new InvalidOperationException("The published catalogue must match this application's version and supported catalogue format.");
+                throw new UserInputException("The published catalogue must match this application's version and supported catalogue format.");
         }
         if (entries is null || entries.Count > 200)
-            throw new InvalidOperationException("The catalogue must contain a bounded sources or packs list with URLs, platform identities and trusted hashes.");
+            throw new UserInputException("The catalogue must contain a bounded sources or packs list with URLs, platform identities and trusted hashes.");
         var selected = new JsonArray();
         foreach (var value in entries)
         {
             if (value is not JsonObject source)
-                throw new InvalidOperationException("Every catalogue entry must describe one optional library pack or safe model archive.");
+                throw new UserInputException("Every catalogue entry must describe one optional library pack or safe model archive.");
             bool model = source.Text("kind", "library_pack") == "model_asset";
             if (source.Text("platform") != runtime.Text("platform") && !(model && source.Text("platform") == "any")) continue;
             if (!model && (published || source.ContainsKey("python")) && !JsonNode.DeepEquals(source["python"], runtime["python"])) continue;
@@ -207,21 +207,21 @@ public partial class MainWindow
     private Task AdmitMlAssetAsync()
     {
         if (mlAssetAlgorithms.SelectedItem is not MlAssetAlgorithm algorithm)
-            throw new InvalidOperationException("Choose the algorithm that will use this local model folder.");
+            throw new UserInputException("Choose the algorithm that will use this local model folder.");
         string path = (mlAssetPath.Text ?? "").Trim();
-        if (!System.IO.Directory.Exists(path)) throw new InvalidOperationException("Choose an existing model folder.");
+        if (!System.IO.Directory.Exists(path)) throw new UserInputException("Choose an existing model folder.");
         var parameters = new JsonObject { ["algorithm_id"] = algorithm.Id, ["path"] = System.IO.Path.GetFullPath(path) };
         string hash = (mlAssetHash.Text ?? "").Trim(); if (hash.Length > 0) parameters["sha256"] = hash;
         string source = (mlAssetSource.Text ?? "").Trim(), licence = (mlAssetLicence.Text ?? "").Trim();
-        if ((source.Length > 0) != (licence.Length > 0)) throw new InvalidOperationException("Provide both a declared HTTPS source and a licence, or leave both blank to retain explicit missing provenance.");
+        if ((source.Length > 0) != (licence.Length > 0)) throw new UserInputException("Provide both a declared HTTPS source and a licence, or leave both blank to retain explicit missing provenance.");
         if (source.Length > 0) parameters["provenance"] = new JsonObject { ["source"] = source, ["licence"] = licence };
         return RunMlProvisioningAsync("intelligence.provisioning.asset", parameters);
     }
     private async Task EvaluateMlAssetAsync()
     {
-        if (!MlProvisioningIdle || mlProvisioningBusy) throw new InvalidOperationException("Finish the audit or current library operation first.");
+        if (!MlProvisioningIdle || mlProvisioningBusy) throw new UserInputException("Finish the audit or current library operation first.");
         if (mlAssetAlgorithms.SelectedItem is not MlAssetAlgorithm algorithm)
-            throw new InvalidOperationException("Choose a supported local encoder first. Its admitted source, licence and fingerprint will be checked.");
+            throw new UserInputException("Choose a supported local encoder first. Its admitted source, licence and fingerprint will be checked.");
         mlProvisioningBusy = true; RefreshMlProvisioningAvailability(); var connected = engine;
         try
         {
@@ -236,7 +236,7 @@ public partial class MainWindow
     }
     private Task RemoveMlPackAsync()
     {
-        if (mlInstalledPacks.SelectedItem is not MlInstalledPack pack) throw new InvalidOperationException("Choose an installed optional library pack first.");
+        if (mlInstalledPacks.SelectedItem is not MlInstalledPack pack) throw new UserInputException("Choose an installed optional library pack first.");
         return RunMlProvisioningAsync("intelligence.provisioning.remove", new JsonObject { ["pack_id"] = pack.Id });
     }
     private async Task CancelMlProvisioningAsync()

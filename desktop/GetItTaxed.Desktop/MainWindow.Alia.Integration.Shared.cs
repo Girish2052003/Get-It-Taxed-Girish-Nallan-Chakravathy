@@ -193,10 +193,13 @@ public partial class MainWindow
                 && mlPackSourceDetails.Text?.Contains("Synthetic UI metadata", StringComparison.Ordinal) is true
                 && (mlPackSourceDetails.Text ?? "").Contains(new string('a', 64), StringComparison.Ordinal), "The selected model did not display its exact archive hash and licence for review.");
             var before = (await client.RequestAsync("intelligence.provisioning.status"))["job"]?.DeepClone();
-            mlPackConsent.IsChecked = false;
+            mlPackConsent.IsChecked = false; ShowNotice("");
             await ClickAliaProbeAsync("Install selected library or model");
             LearningRequire(AliaProbeNotice.Contains("authorize", StringComparison.OrdinalIgnoreCase), "The model install click bypassed its explicit consent control.");
-            mlPackConsent.IsChecked = true;
+            LearningRequire(JsonNode.DeepEquals(before, (await client.RequestAsync("intelligence.provisioning.status"))["job"])
+                && mlPackConsent.IsChecked is false && !mlProvisioningRunning,
+                "The unchecked model-install click changed the provisioning job or its permission.");
+            mlPackConsent.IsChecked = true; ShowNotice("");
             await ClickAliaProbeAsync("Install selected library or model");
             LearningRequire(AliaProbeNotice.Contains("Online mode", StringComparison.OrdinalIgnoreCase)
                 && JsonNode.DeepEquals(before, (await client.RequestAsync("intelligence.provisioning.status"))["job"]),
@@ -212,6 +215,7 @@ public partial class MainWindow
             await ClickAliaProbeAsync("Accept and save choices");
             return new JsonObject { ["portable_model_metadata_retained"] = true, ["source_hash_and_licence_rendered"] = true,
                 ["actual_install_button_requires_consent"] = true, ["actual_install_rpc_obeys_offline_permission"] = true,
+                ["unchecked_install_preserves_job_and_permission"] = true,
                 ["explicit_catalogue_permission_round_trip"] = true, ["weights_downloaded"] = false, ["model_quality_tested"] = false };
         }
         finally

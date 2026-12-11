@@ -64,7 +64,7 @@ public partial class MainWindow
 
     private async Task RunCorrectionActionAsync(Func<Task> action)
     {
-        if (correctionBusy || !CorrectionIdle) throw new InvalidOperationException("Finish the active audit or other change before reviewing a correction.");
+        if (correctionBusy || !CorrectionIdle) throw new UserInputException("Finish the active audit or other change before reviewing a correction.");
         correctionBusy = true; RefreshCorrectionAvailability();
         try { await action(); }
         finally { correctionBusy = false; RefreshCorrectionAvailability(); }
@@ -74,9 +74,9 @@ public partial class MainWindow
     {
         string run = CorrectionRunId, report = CorrectionReportPath;
         string scope = behaviorScope; var connected = engine;
-        if (run.Length == 0 || report.Length == 0) throw new InvalidOperationException("Choose an audit and one of its generated reports first.");
+        if (run.Length == 0 || report.Length == 0) throw new UserInputException("Choose an audit and one of its generated reports first.");
         string explanation = (correctionReason.Text ?? "").Trim();
-        if (explanation.Length == 0) throw new InvalidOperationException("Explain the suspected mapping, source selection or calculation issue so it can be investigated.");
+        if (explanation.Length == 0) throw new UserInputException("Explain the suspected mapping, source selection or calculation issue so it can be investigated.");
         var parameters = new JsonObject
         {
             ["run_id"] = run, ["report_path"] = report,
@@ -85,7 +85,7 @@ public partial class MainWindow
         string edited = (correctionEditedPath.Text ?? "").Trim();
         if (edited.Length > 0)
         {
-            if (!System.IO.File.Exists(edited)) throw new InvalidOperationException("Choose an existing edited workbook, or leave this optional field blank.");
+            if (!System.IO.File.Exists(edited)) throw new UserInputException("Choose an existing edited workbook, or leave this optional field blank.");
             parameters["edited_path"] = System.IO.Path.GetFullPath(edited);
         }
         var response = await RequestAsync("corrections.submit", parameters, TimeSpan.FromMinutes(2));
@@ -100,7 +100,7 @@ public partial class MainWindow
 
     private async Task InvestigateCorrectionAsync()
     {
-        var row = SelectedCorrection ?? throw new InvalidOperationException("Choose a correction review first.");
+        var row = SelectedCorrection ?? throw new UserInputException("Choose a correction review first.");
         string origin = CorrectionRunId, scope = behaviorScope; var connected = engine;
         var result = await RequestAsync("corrections.investigate", new JsonObject { ["id"] = row.Id }, TimeSpan.FromMinutes(2));
         if (origin != CorrectionRunId || scope != behaviorScope || closing || !ReferenceEquals(connected, engine)) return;
@@ -112,12 +112,12 @@ public partial class MainWindow
 
     private async Task ApproveCorrectionAsync()
     {
-        var row = SelectedCorrection ?? throw new InvalidOperationException("Choose the original correction review first.");
+        var row = SelectedCorrection ?? throw new UserInputException("Choose the original correction review first.");
         if (correctionConfirmed.IsChecked is not true)
-            throw new InvalidOperationException("Confirm that you reviewed the follow-up audit and the proposed method before approving learning.");
+            throw new UserInputException("Confirm that you reviewed the follow-up audit and the proposed method before approving learning.");
         string run = CorrectionRunId, report = CorrectionReportPath;
         string scope = behaviorScope; var connected = engine;
-        if (run.Length == 0 || report.Length == 0) throw new InvalidOperationException("Select the verified follow-up audit and its matching report in History.");
+        if (run.Length == 0 || report.Length == 0) throw new UserInputException("Select the verified follow-up audit and its matching report in History.");
         var result = await RequestAsync("corrections.approve", new JsonObject
         { ["id"] = row.Id, ["verified_run_id"] = run, ["report_path"] = report, ["confirmed"] = true }, TimeSpan.FromMinutes(2));
         if (run != CorrectionRunId || scope != behaviorScope || closing || !ReferenceEquals(connected, engine)) return;
@@ -127,7 +127,7 @@ public partial class MainWindow
 
     private async Task RejectCorrectionAsync()
     {
-        var row = SelectedCorrection ?? throw new InvalidOperationException("Choose a correction review first.");
+        var row = SelectedCorrection ?? throw new UserInputException("Choose a correction review first.");
         string run = CorrectionRunId, scope = behaviorScope; var connected = engine;
         var result = await RequestAsync("corrections.reject", new JsonObject { ["id"] = row.Id });
         if (run != CorrectionRunId || scope != behaviorScope || closing || !ReferenceEquals(connected, engine)) return;

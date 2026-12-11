@@ -222,7 +222,7 @@ public partial class MainWindow : Window
     }
 
     private static bool IsUiException(Exception exception) =>
-        exception is EngineException or UserInputException or IOException or UnauthorizedAccessException
+        exception is EngineException or IOException or UnauthorizedAccessException
             or ArgumentException or Win32Exception or InvalidOperationException;
 
     private string UserMessage(Exception exception) => exception switch
@@ -324,6 +324,4 @@ public partial class MainWindow : Window
         }
         Process.Start(new ProcessStartInfo(Path.GetFullPath(path)) { UseShellExecute = true })?.Dispose();
     }
-
-    private sealed class UserInputException(string message) : Exception(message);
 }

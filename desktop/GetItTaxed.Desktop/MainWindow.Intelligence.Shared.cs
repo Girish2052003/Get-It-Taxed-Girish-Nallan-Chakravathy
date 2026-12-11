@@ -81,7 +81,7 @@ public partial class MainWindow
     {
         string company = IntelligenceCompany;
         if (companyRequired && !HasIntelligenceCompany)
-            throw new InvalidOperationException("Enter the company used by the audit, or explicitly select your general learning workspace.");
+            throw new UserInputException("Enter the company used by the audit, or explicitly select your general learning workspace.");
         return company.Length == 0 && intelligenceGeneralScope.IsChecked is not true ? new JsonObject() : new JsonObject { ["company"] = company };
     }
 
@@ -209,17 +209,17 @@ public partial class MainWindow
 
     private JsonObject ReadIntelligencePreferences(bool advanced)
     {
-        if (!intelligenceLoaded) throw new InvalidOperationException("Read the saved learning preferences first.");
+        if (!intelligenceLoaded) throw new UserInputException("Read the saved learning preferences first.");
         if (advanced)
         {
             try
             {
                 return JsonNode.Parse(intelligenceAdvanced.Text ?? "") as JsonObject
-                    ?? throw new InvalidOperationException("Advanced learning settings must be a JSON object.");
+                    ?? throw new UserInputException("Advanced learning settings must be a JSON object.");
             }
             catch (JsonException)
             {
-                throw new InvalidOperationException("Advanced learning settings contain invalid JSON. Correct it before saving.");
+                throw new UserInputException("Advanced learning settings contain invalid JSON. Correct it before saving.");
             }
         }
         var next = (JsonObject)intelligenceSavedConfig.DeepClone();
@@ -230,7 +230,7 @@ public partial class MainWindow
         next["organization_id"] = (intelligenceOrganization.Text ?? "").Trim();
         next["user_id"] = (intelligenceUser.Text ?? "").Trim();
         next["selection_mode"] = (intelligenceMode.SelectedItem as IntelligenceChoice)?.Id
-            ?? throw new InvalidOperationException("Choose how learning algorithms are selected.");
+            ?? throw new UserInputException("Choose how learning algorithms are selected.");
         next["max_runtime_ms"] = LearningInteger(intelligenceRuntime.Text, "Learning time limit");
         next["max_items"] = LearningInteger(intelligenceItems.Text, "Items per learning request");
         next["max_training_samples"] = LearningInteger(intelligenceTrainingSamples.Text, "Training sample limit");
@@ -243,7 +243,7 @@ public partial class MainWindow
     private static long LearningInteger(string? text, string label, bool allowZero = false)
     {
         if (!long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out long value) || value < (allowZero ? 0 : 1))
-            throw new InvalidOperationException(label + (allowZero ? " must be zero or a positive whole number." : " must be a positive whole number."));
+            throw new UserInputException(label + (allowZero ? " must be zero or a positive whole number." : " must be a positive whole number."));
         return value;
     }
 
@@ -333,7 +333,7 @@ public partial class MainWindow
         {
             var selected = SelectedIntelligenceAlgorithm;
             if (selected is null || !IntelligenceRowIsCurrent(selected) || !selected.Value.Flag("available"))
-                throw new InvalidOperationException("Select an available algorithm, or let the app choose automatically.");
+                throw new UserInputException("Select an available algorithm, or let the app choose automatically.");
             parameters["algorithm_id"] = selected.Id;
         }
         return IntelligenceActionAsync("intelligence.train", parameters);
@@ -344,7 +344,7 @@ public partial class MainWindow
         var parameters = IntelligenceParameters(companyRequired: true);
         var selected = SelectedIntelligenceModel;
         if (selected is null || !IntelligenceRowIsCurrent(selected))
-            throw new InvalidOperationException("Select a model from the current company and workspace.");
+            throw new UserInputException("Select a model from the current company and workspace.");
         if (method == "intelligence.rollback")
             parameters["capability"] = selected.Value.Text("capability");
         else parameters["model_id"] = selected.Id;
@@ -356,7 +356,7 @@ public partial class MainWindow
         var parameters = IntelligenceParameters(companyRequired: true);
         var selected = SelectedIntelligenceEvent;
         if (selected is null || !IntelligenceRowIsCurrent(selected) || selected.Value.Text("kind") != "decision")
-            throw new InvalidOperationException("Select a recorded decision for this company before rating it.");
+            throw new UserInputException("Select a recorded decision for this company before rating it.");
         parameters["decision_id"] = selected.Id;
         parameters["score"] = score;
         parameters["reason"] = (intelligenceFeedback.Text ?? "").Trim();
@@ -463,7 +463,7 @@ public partial class MainWindow
     private async Task ChooseSuggestedIntelligenceActionAsync(string action)
     {
         if (!IntelligenceSafeActions.ContainsKey(action) || !HasIntelligenceSuggestion(action))
-            throw new InvalidOperationException("Refresh suggestions for the current learning workspace before choosing an action.");
+            throw new UserInputException("Refresh suggestions for the current learning workspace before choosing an action.");
         string company = IntelligenceCompany;
         long revision = intelligenceRevision;
         var connected = engine;
@@ -520,9 +520,9 @@ public partial class MainWindow
     {
         string path = (intelligenceLibraryPath.Text ?? "").Trim();
         string hash = (intelligenceLibraryHash.Text ?? "").Trim();
-        if (path.Length == 0) throw new InvalidOperationException("Choose a trusted local ML library pack before importing it.");
+        if (path.Length == 0) throw new UserInputException("Choose a trusted local ML library pack before importing it.");
         if (hash.Length > 0 && !System.Text.RegularExpressions.Regex.IsMatch(hash, "^[A-Fa-f0-9]{64}$"))
-            throw new InvalidOperationException("An expected SHA-256 must contain exactly 64 hexadecimal characters.");
+            throw new UserInputException("An expected SHA-256 must contain exactly 64 hexadecimal characters.");
         var parameters = new JsonObject { ["path"] = path };
         if (hash.Length > 0) parameters["sha256"] = hash;
         var result = await RequestAsync("intelligence.runtime.import", parameters, TimeSpan.FromMinutes(10));

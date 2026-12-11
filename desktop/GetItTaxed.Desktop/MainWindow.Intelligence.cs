@@ -223,7 +223,7 @@ public partial class MainWindow
     private void RequireIntelligenceIdle()
     {
         if (!CanRunIdleOperation || intelligenceBusy || !intelligenceLoaded)
-            throw new InvalidOperationException("Finish or cancel the current audit or background change before changing learning. Read-only learning status remains available.");
+            throw new UserInputException("Finish or cancel the current audit or background change before changing learning. Read-only learning status remains available.");
     }
     private Task OpenIntelligencePageAsync() { LearningNavigation.IsChecked = true; return Task.CompletedTask; }
     private Task InvokeIntelligenceBindingAsync(string label)
