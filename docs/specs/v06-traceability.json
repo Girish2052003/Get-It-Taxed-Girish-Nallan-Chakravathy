@@ -638,6 +638,11 @@
         {
           "kind": "source_scale",
           "scenario": "Reuse content-addressed shards and rotating source indexes; changed input hashes invalidate current generations and safe compaction protects active pins."
+        },
+        {
+          "kind": "engine",
+          "path": "engine/tests/test_alia_source_scan.py",
+          "scenario": "Fresh no-follow metadata replaces cached directory listings without dropping change fields; stale entry types cannot admit links or reparse traversal, and disappearance, permissions, cancellation and entry limits remain explicit."
         }
       ],
       "evidence": [],

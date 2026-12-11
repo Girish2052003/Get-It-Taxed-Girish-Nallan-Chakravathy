@@ -18,6 +18,8 @@ Optional library and model-data provisioning uses exact source/asset hashes, pla
 
 Shutdown releases owned model resources without reopening a removed database. Windows library and model change notifications discard prior admission evidence and permit only one complete fresh check; actual integrity failures remain errors. Model paths retain their original ownership during cleanup, including when a rejected replacement path points elsewhere. Native archive builds use the discovered compiler executable and verify the exact version, processor banner and real decompression results.
 
+Background source scans read fresh filesystem metadata without following links. Entry types and reparse checks use the same fresh record, so cached Windows directory listings cannot supply stale change hints. All existing metadata fields, entry limits, cancellation and visible filesystem errors remain in force; every admitted audit still hashes its actual source bytes.
+
 Read-only status checks cannot falsely reject a new foreground operation; genuine competing writers remain excluded. An audit stays visibly busy until its actual resource reservation is released. Cleanup attempts every owned handle, and uncertain release keeps further mutations blocked with a recovery message. Focused native checks include the universal x64 installer on ARM64 as well as native Windows installations.
 
 Windows login startup keeps short commands in the current user's Run entry and saves longer commands as a native Unicode Startup shortcut. Registration is read back before being reported as active, and permission withdrawal removes either representation. This supports long data-directory arguments while retaining Windows' executable-path and total process-command limits.

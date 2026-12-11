@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import threading
 import time
 
@@ -66,19 +67,22 @@ def _tree_signature(root, maximum, *, cancelled=lambda: False):
                 population += 1
                 if population > maximum:
                     raise ValueError("Source preparation reached its configured entry budget.")
-                if entry.is_symlink():
+                # Windows directory enumeration can return stale NTFS metadata.
+                # Read current no-follow metadata once, then use that same
+                # result for both admission/type checks and the change hint.
+                status = os.stat(entry.path, follow_symlinks=False)
+                if stat.S_ISLNK(status.st_mode):
                     # The normal reader reports links as unsupported. Never
                     # follow one while checking the authorized folder.
                     fingerprint.update(canonical([str(Path(entry.path).relative_to(root)), "link"]).encode())
                     continue
-                status = entry.stat(follow_symlinks=False)
                 if getattr(status, "st_file_attributes", 0) & 0x400:
                     reparse_points += 1
                     fingerprint.update(canonical([str(Path(entry.path).relative_to(root)), "reparse"]).encode())
                     continue
-                if entry.is_dir(follow_symlinks=False):
+                if stat.S_ISDIR(status.st_mode):
                     pending.append(Path(entry.path))
-                elif entry.is_file(follow_symlinks=False):
+                elif stat.S_ISREG(status.st_mode):
                     size += status.st_size
                 fingerprint.update(canonical([str(Path(entry.path).relative_to(root)), status.st_mode,
                     status.st_size, status.st_mtime_ns, status.st_ctime_ns]).encode())

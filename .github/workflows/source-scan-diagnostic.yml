@@ -1,0 +1,68 @@
+name: Diagnose native source scan metadata
+on:
+  push:
+    branches: ['diagnostics/source-scans/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: source-scan-diagnostic-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  windows:
+    name: Source scan diagnostic (${{ matrix.architecture }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: x64
+            python: '3.12'
+            runner: windows-2022
+          - architecture: arm64
+            python: '3.12'
+            runner: windows-11-arm
+          - architecture: x86
+            python: '3.12.10'
+            runner: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          architecture: ${{ matrix.architecture }}
+      - name: Install matching focused-test dependencies
+        id: dependencies
+        shell: pwsh
+        run: |
+          python scripts/windows_runtime.py requirements --architecture '${{ matrix.architecture }}' --requirements engine/requirements.txt --output artifacts/source-scan-requirements.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Windows dependency selection failed.' }
+          python -m pip install -r artifacts/source-scan-requirements.txt -r engine/requirements-dev.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Windows dependency installation failed.' }
+      - name: Run only affected source-scan regressions
+        id: focused_tests
+        env:
+          PYTHONPATH: engine
+        shell: pwsh
+        run: |
+          python -m unittest -v engine.tests.test_alia_source_scan engine.tests.test_alia_runtime_operations.PermissionsAndRetention.test_source_scan_hint_is_repeatable_and_does_not_follow_links 2>&1 | Tee-Object -FilePath artifacts/source-scan-tests.log
+          if ($LASTEXITCODE -ne 0) { throw 'Focused source-scan regression failed.' }
+      - name: Observe bounded real filesystem scans
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        env:
+          PYTHONPATH: engine
+        shell: pwsh
+        run: |
+          python scripts/diagnose_source_scan.py --architecture '${{ matrix.architecture }}' --iterations 128 --seconds 120 --focused-tests-outcome '${{ steps.focused_tests.outcome }}' --receipt artifacts/source-scan-diagnostic.json
+          if ($LASTEXITCODE -ne 0) { throw 'Native source-scan diagnostic failed; its observations are retained.' }
+      - name: Retain diagnostic observations without release acceptance
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Source-scan-diagnostic-${{ matrix.architecture }}
+          path: |
+            artifacts/source-scan-tests.log
+            artifacts/source-scan-diagnostic.json
+            artifacts/source-scan-requirements.txt
+          if-no-files-found: warn
