@@ -754,6 +754,11 @@
           "kind": "engine",
           "path": "engine/tests/test_intelligence_completion_ownership.py",
           "scenario": "Checkpoint and resource cleanup failures retain safe recovery state; uncertain release blocks new mutation until process restart."
+        },
+        {
+          "kind": "engine",
+          "path": "engine/tests/test_local_model_completion_ownership.py",
+          "scenario": "Local model completion remains pending while its operation is owned; attached managers check kernel ownership, retired thread tails cannot block the next operation, and uncertain cleanup keeps the owning manager blocked for recovery."
         }
       ],
       "evidence": [],
@@ -4135,6 +4140,11 @@
           "kind": "engine",
           "path": "engine/tests/test_local_models.py",
           "scenario": "Durable job ownership, cancellation and bounded recovery handle interrupted training, index refresh and local model operations without false completed labels."
+        },
+        {
+          "kind": "engine",
+          "path": "engine/tests/test_local_model_completion_ownership.py",
+          "scenario": "Local model completion remains pending while its operation is owned; attached managers check kernel ownership, retired thread tails cannot block the next operation, and uncertain cleanup keeps the owning manager blocked for recovery."
         }
       ],
       "evidence": [],

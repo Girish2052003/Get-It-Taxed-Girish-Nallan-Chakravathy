@@ -353,6 +353,53 @@ def _validate_native_runtime(directory, executable, records, info=None, archive_
     return validation
 
 
+class _OperationLock:
+    """Separate real writers from brief operation-status observers."""
+    def __init__(self, path):
+        from .intelligence.alia.lifecycle import FileLock
+        self.owner = FileLock(path.with_name("operation-owner.lock"))
+        self.operation = FileLock(path, timeout=10)
+
+    @property
+    def released(self):
+        return self.owner.released and self.operation.released
+
+    def acquire(self):
+        self.owner.acquire()
+        try:
+            self.operation.acquire()
+        except BaseException as error:
+            try:
+                self.close()
+            except BaseException as cleanup_error:
+                error.add_note("Operation admission cleanup also failed: " + type(cleanup_error).__name__)
+            raise
+        return self
+
+    def close(self):
+        error = None
+        try:
+            self.owner.close()
+        except BaseException as exc:
+            error = exc
+        # Keep the observed operation guard if writer ownership is uncertain.
+        # A foreign reader must not report completion while admission is held.
+        if self.owner.released:
+            try:
+                self.operation.close()
+            except BaseException as exc:
+                if error is None:
+                    error = exc
+        if error is not None:
+            raise error
+
+    def __enter__(self):
+        return self.acquire()
+
+    def __exit__(self, *args):
+        self.close()
+
+
 class LocalModelManager:
     """One managed runtime, isolated model storage, and a durable provisioning job.
 
@@ -379,6 +426,9 @@ class LocalModelManager:
         self.lock = threading.RLock()
         self.cancelled = threading.Event()
         self.thread = None
+        self._active_operation = None
+        self._completion_error_type = None
+        self._completion_error_job_id = None
         self.process = None
         self.runtime_log = None
         self.closed = False
@@ -399,26 +449,39 @@ class LocalModelManager:
     @property
     def is_busy(self):
         with self.lock:
-            return self._starting or bool(self.thread and self.thread.is_alive())
+            return self._starting or self._active_operation is not None
 
     def _save(self):
         atomic_json(self.path, self.state)
 
     def _operation_lock(self):
-        from .intelligence.alia.lifecycle import FileLock, OwnershipBusy
+        from .intelligence.alia.lifecycle import OwnershipBusy
         try:
-            return FileLock(self.job_lock_path).acquire()
+            return _OperationLock(self.job_lock_path).acquire()
         except OwnershipBusy:
             raise LocalModelError("Another application process owns the local-model operation.") from None
 
+    def _operation_observer(self):
+        from .intelligence.alia.lifecycle import FileLock
+        return FileLock(self.job_lock_path)
+
+    def _operation_pending(self):
+        from .intelligence.alia.lifecycle import OwnershipBusy
+        try:
+            with self._operation_observer():
+                return False
+        except OwnershipBusy:
+            return True
+
     def _recover_interrupted_job(self):
+        from .intelligence.alia.lifecycle import OwnershipBusy
         # A persisted 'running' flag is not proof of a live worker. Conversely,
         # reopening the desktop must not interrupt an independent live owner.
         if self.is_busy or self._job_lock is not None or (self.state.get("job") or {}).get("state") != "running":
             return
         try:
-            owner = self._operation_lock()
-        except LocalModelError:
+            owner = self._operation_observer().acquire()
+        except OwnershipBusy:
             return
         with owner:
             if self.path.exists():
@@ -570,6 +633,21 @@ class LocalModelManager:
         with self.lock:
             self._reload()
             result = copy.deepcopy(self.state)
+            job = result.get("job")
+            if job and job.get("id") == self._completion_error_job_id and self._completion_error_type:
+                job.update(cleanup_error_type=self._completion_error_type,
+                           cleanup_error="Local-model ownership cleanup reported an error. Recheck the operation status before continuing.")
+            if job and job.get("state") != "running" and (self.is_busy or self._operation_pending()):
+                # The durable outcome is written under operation ownership.
+                # Its public completion waits for every owned guard to close,
+                # including when this is a different attached manager.
+                job["state"] = "running"
+                for key in ("result", "error", "error_type", "finished_at"):
+                    job.pop(key, None)
+                job["progress"] = {**job.get("progress", {}), "message": "Finishing local-model operation", "completion_pending": True}
+                if job.get("cleanup_error_type"):
+                    job["progress"].update(message="Local-model ownership release is uncertain. Restart the application before another operation.",
+                                           cleanup_error_type=job["cleanup_error_type"])
             result["managed_running"] = bool(self.process and self.process.poll() is None)
         host = architecture_info()
         result["host_architecture"] = host
@@ -1122,6 +1200,31 @@ class LocalModelManager:
         return {"settings": self.settings_saver(settings)}
 
     def _run_job(self, action, params):
+        with self.lock:
+            token, job_lock, ownership = self._active_operation, self._job_lock, self._ownership
+            job_id = (self.state.get("job") or {}).get("id")
+
+        def current():
+            return self._active_operation is token and self._job_lock is job_lock and self._ownership is ownership
+
+        def record_cleanup(error):
+            with self.lock:
+                if not current():
+                    return
+                self._completion_error_type = type(error).__name__[:80]
+                self._completion_error_job_id = job_id
+                operation = getattr(job_lock, "operation", job_lock)
+                # Persist only while the original operation guard is still
+                # definitely held. After close, keep a job-bound status record;
+                # never overwrite a newer manager's registry without ownership.
+                if operation is not None and operation.descriptor is not None:
+                    self.state["job"].update(cleanup_error_type=self._completion_error_type,
+                        cleanup_error="Local-model ownership cleanup reported an error. Recheck the operation status before continuing.")
+                    try:
+                        self._save()
+                    except Exception:
+                        pass
+
         try:
             operations = {"runtime.import": lambda p: self._install_archive(p["path"], p.get("sha256")),
                           "runtime.download": self._download_runtime, "runtime.install": self._official_runtime,
@@ -1129,23 +1232,45 @@ class LocalModelManager:
             result = operations[action](params)
             self._check_cancel()
             with self.lock:
-                self.state["job"].update(state="completed", result=result, finished_at=_now())
-                self._save()
+                if current():
+                    self.state["job"].update(state="completed", result=result, finished_at=_now())
+                    self._save()
         except Exception as exc:
             with self.lock:
-                self.state["job"].update(state="cancelled" if isinstance(exc, ProvisioningCancelled) else "failed",
+                if current():
+                    self.state["job"].update(state="cancelled" if isinstance(exc, ProvisioningCancelled) else "failed",
                                          error=str(exc) if isinstance(exc, (LocalModelError, ConfigurationError)) else "Local-model operation failed. Check the selected file, network and available disk space.",
                                          error_type=type(exc).__name__[:80],
                                          finished_at=_now())
-                self._save()
+                    self._save()
         finally:
-            self._startup_deadline = None
-            if self._job_lock is not None:
-                self._job_lock.close()
-                self._job_lock = None
-            if self._ownership is not None:
-                self._ownership.close()
-                self._ownership = None
+            with self.lock:
+                if current():
+                    self._startup_deadline = None
+            error = None
+            # Keep operation.lock observable until foreground ownership is
+            # proven released. An uncertain release remains fail closed.
+            if ownership is not None:
+                try:
+                    ownership.close()
+                except BaseException as exc:
+                    error = exc
+                    record_cleanup(error)
+            ownership_released = ownership is None or getattr(ownership, "released", error is None)
+            if ownership_released and job_lock is not None:
+                try:
+                    job_lock.close()
+                except BaseException as exc:
+                    if error is None:
+                        error = exc
+                    record_cleanup(error)
+            released = ownership_released and (job_lock is None or job_lock.released)
+            with self.lock:
+                if current():
+                    self._completion_error_type = type(error).__name__[:80] if error is not None else None
+                    self._completion_error_job_id = job_id if error is not None else None
+                    if released:
+                        self._job_lock = self._ownership = self._active_operation = None
 
     def dispatch(self, method, params):
         if not method.startswith("models.local."):
@@ -1188,18 +1313,34 @@ class LocalModelManager:
                 self._reload()
                 self.cancelled.clear()
                 self.cancel_path.unlink(missing_ok=True)
+                self._active_operation = object()
+                self._completion_error_type = None
+                self._completion_error_job_id = None
                 job_id = uuid.uuid4().hex
                 self.state["job"] = {"id": job_id, "action": action, "state": "running", "started_at": _now(), "progress": {"message": "Starting"}}
                 self._save()
                 self.thread = threading.Thread(target=self._run_job, args=(action, copy.deepcopy(params)), daemon=True, name="local-model-provisioning")
                 self.thread.start()
             except BaseException:
-                if self._job_lock is not None:
-                    self._job_lock.close()
-                    self._job_lock = None
+                cleanup_error = None
                 if self._ownership is not None:
-                    self._ownership.close()
-                    self._ownership = None
+                    try:
+                        self._ownership.close()
+                    except BaseException as exc:
+                        cleanup_error = exc
+                ownership_released = self._ownership is None or getattr(self._ownership, "released", cleanup_error is None)
+                if ownership_released and self._job_lock is not None:
+                    try:
+                        self._job_lock.close()
+                    except BaseException as exc:
+                        if cleanup_error is None:
+                            cleanup_error = exc
+                if ownership_released and (self._job_lock is None or self._job_lock.released):
+                    self._job_lock = self._ownership = self._active_operation = None
+                else:
+                    self._active_operation = self._active_operation or object()
+                self._completion_error_type = type(cleanup_error).__name__[:80] if cleanup_error is not None else None
+                self._completion_error_job_id = (self.state.get("job") or {}).get("id") if cleanup_error is not None else None
                 raise
         return {"job_id": job_id, "state": "running"}
 

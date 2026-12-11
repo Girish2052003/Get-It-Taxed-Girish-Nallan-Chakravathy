@@ -1,0 +1,64 @@
+name: Check local model completion ownership
+on:
+  push:
+    branches: ['diagnostics/model-completion-v060']
+    paths:
+      - '.github/workflows/local-model-completion-diagnostic.yml'
+      - 'scripts/diagnose_local_model_completion.py'
+      - 'engine/getittaxed/local_models.py'
+      - 'engine/tests/test_local_model_completion_ownership.py'
+permissions:
+  contents: read
+concurrency:
+  group: local-model-completion-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  windows:
+    name: Local model completion (${{ matrix.architecture }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: x64
+            runner: windows-2022
+          - architecture: arm64
+            runner: windows-11-arm
+          - architecture: x86
+            runner: windows-2022
+    steps:
+      - name: Retain the committed source bytes on Windows
+        shell: pwsh
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.10'
+          architecture: ${{ matrix.architecture }}
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Install only the matching test dependencies
+        shell: pwsh
+        run: |
+          python scripts/windows_runtime.py requirements --architecture '${{ matrix.architecture }}' --requirements engine/requirements.txt --output artifacts/local-model-completion/parent-requirements.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Windows dependency selection failed.' }
+          python -m pip install -r artifacts/local-model-completion/parent-requirements.txt -r engine/requirements-dev.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Test dependency installation failed.' }
+      - name: Exercise only the affected model lifecycle and completion regressions
+        timeout-minutes: 8
+        env:
+          PYTHONPATH: engine
+        shell: pwsh
+        run: |
+          python scripts/diagnose_local_model_completion.py --architecture '${{ matrix.architecture }}' --output artifacts/local-model-completion/results.json 2>&1 | Tee-Object -FilePath artifacts/local-model-completion/tests.log
+          if ($LASTEXITCODE -ne 0) { throw 'Focused local-model lifecycle checks failed.' }
+      - name: Retain native identity, exact source and individual outcomes
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Local-model-completion-${{ matrix.architecture }}
+          path: artifacts/local-model-completion/
+          if-no-files-found: warn
+          retention-days: 30
