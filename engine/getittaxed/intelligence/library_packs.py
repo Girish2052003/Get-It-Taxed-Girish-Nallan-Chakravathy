@@ -3,6 +3,7 @@
 This is a local executable-code import, not a publisher certificate. The OS
 user/data-directory boundary applies. Revalidation caches hashes only while the
 complete file population and inode/size/time/mode fingerprint remain unchanged.
+Windows cache reuse also requires a live, unchanged directory notification.
 """
 from __future__ import annotations
 
@@ -22,6 +23,7 @@ import uuid
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
+from .file_changes import current_change_guard, guard_unchanged
 
 KIND = "get-it-taxed-ml-library-pack"
 MAX_FILES = 100000
@@ -176,7 +178,20 @@ class LibraryPacks:
             raise ValueError("The ML library store cannot be a filesystem link")
         self._cache = {}
         self._metadata_cache = {}
+        self._change_guards = {}
         self._lock = threading.RLock()
+
+    def _discard_cache(self, identity):
+        self._cache.pop(identity, None)
+        self._metadata_cache.pop(identity, None)
+        guard = self._change_guards.pop(identity, None)
+        if guard is not None:
+            guard.close()
+
+    def close(self):
+        with self._lock:
+            for identity in list(self._change_guards):
+                self._discard_cache(identity)
 
     def _population(self, root):
         root_stat = root.lstat()
@@ -212,9 +227,24 @@ class LibraryPacks:
         return population, fingerprint
 
     def _check(self, directory):
+        try:
+            return self._checked(directory)
+        except Exception:
+            self._discard_cache(directory.name)
+            raise
+
+    def _checked(self, directory):
         receipt_path, manifest_path = directory / "receipt.json", directory / "manifest.json"
         if linked(directory) or linked(receipt_path) or linked(manifest_path):
             raise ValueError("The admitted library metadata is linked")
+        guard, reusable = current_change_guard(directory, self._change_guards.get(directory.name), required=os.name == "nt")
+        if guard is None:
+            self._change_guards.pop(directory.name, None)
+        else:
+            self._change_guards[directory.name] = guard
+        if not reusable:
+            self._cache.pop(directory.name, None)
+            self._metadata_cache.pop(directory.name, None)
         if manifest_path.stat().st_size > MAX_MANIFEST_BYTES or receipt_path.stat().st_size > MAX_MANIFEST_BYTES:
             raise ValueError("Oversized admitted library metadata")
         metadata_fingerprint = (signature(manifest_path.stat()), signature(receipt_path.stat()))
@@ -261,8 +291,11 @@ class LibraryPacks:
             after["@receipt"] = signature(receipt_path.stat())
             if after != fingerprint:
                 raise ValueError("An admitted library changed while its hashes were checked")
+        if not guard_unchanged(guard):
+            raise ValueError("An admitted library changed during its admission checks")
+        if os.name != "nt" or guard is not None:
             self._cache[directory.name] = fingerprint
-        self._metadata_cache[directory.name] = (metadata_fingerprint, manifest, receipt)
+            self._metadata_cache[directory.name] = (metadata_fingerprint, manifest, receipt)
         receipt = copy.deepcopy(receipt)
         receipt.update({"state": "ready", "site_packages": str(payload), "platform": manifest["platform"],
                         "python": copy.deepcopy(manifest["python"]), "distributions": copy.deepcopy(manifest.get("distributions", []))})
@@ -277,15 +310,38 @@ class LibraryPacks:
                 try:
                     packs.append(self._check(path))
                 except (OSError, ValueError, TypeError, KeyError) as exc:
-                    self._cache.pop(path.name, None)
-                    self._metadata_cache.pop(path.name, None)
                     packs.append({"id": path.name, "state": "invalid", "reason": str(exc)})
+            present = {p["id"] for p in packs}
+            for identity in set(self._change_guards) - present:
+                self._discard_cache(identity)
             return {"packs": packs, "network_used": False, "boundary": "local_executable_code_selected_by_the_OS_user"}
 
     def paths(self):
         ready = [p for p in self.status()["packs"] if p["state"] == "ready"]
         ready.sort(key=lambda p: (p.get("imported_at", ""), p["id"]), reverse=True)
         return [p["site_packages"] for p in ready]
+
+    def candidate_paths(self):
+        """List tentative locations for nonexecuting dependency discovery only.
+
+        This shallow listing does not admit a pack or qualify an adapter. The
+        executor must call paths() for complete, current metadata/population/hash
+        admission immediately before executing. Keeping discovery separate
+        avoids repeating that expensive scan while selecting one request.
+        """
+        with self._lock:
+            candidates = []
+            for directory in sorted(self.root.iterdir(), key=lambda p: p.name):
+                payload = directory / "site-packages"
+                try:
+                    if (SHA256.fullmatch(directory.name) and not linked(directory) and directory.is_dir()
+                            and payload.is_dir() and not linked(payload)):
+                        candidates.append(str(payload))
+                except OSError:
+                    # Incomplete, removed or concurrently replaced candidates
+                    # have no discovery/admission authority over other packs.
+                    continue
+            return candidates
 
     def import_pack(self, path, expected_sha256=None, *, check_cancel=None):
         check_cancel = check_cancel or (lambda: None)
@@ -383,6 +439,7 @@ class LibraryPacks:
             staging_identity = temporary / identifier
             stage.rename(staging_identity)
             self._check(staging_identity)
+            self._discard_cache(identifier)
             check_cancel()
             staging_identity.rename(destination)
             return self._check(destination)

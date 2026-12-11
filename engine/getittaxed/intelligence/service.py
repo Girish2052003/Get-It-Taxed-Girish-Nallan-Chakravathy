@@ -24,7 +24,8 @@ class IntelligenceService:
     def __init__(self, data_dir, event=None, *, registry=None, executor=None):
         self.store = LearningStore(data_dir)
         self.library_packs = LibraryPacks(data_dir)
-        self.registry = registry or AlgorithmRegistry(dependency_paths=self.library_packs.paths)
+        self.registry = registry or AlgorithmRegistry(dependency_paths=self.library_packs.paths,
+                                                      dependency_candidates=self.library_packs.candidate_paths)
         self.executor = executor or LocalExecutor(dependency_paths=self.library_packs.paths)
         self.event = event or (lambda value: None)
         self.lock = threading.RLock()
@@ -106,7 +107,11 @@ class IntelligenceService:
 
     def configure(self, updates):
         with self.lock:
+            previous_assets = self.store.config()["local_assets"] if "local_assets" in updates else {}
             self.store.configure(updates)
+            if previous_assets:
+                from .algorithms.optional import discard_replaced_asset_caches
+                discard_replaced_asset_caches(previous_assets, self.store.config()["local_assets"])
         self.background.wake()
         return self.status()
 
@@ -554,3 +559,7 @@ class IntelligenceService:
     def close(self):
         self.background.close()
         self.executor.close()
+        self.library_packs.close()
+        from .algorithms.optional import discard_local_asset_cache
+        discard_local_asset_cache([asset.get("path") for asset in self.config()["local_assets"].values() if isinstance(asset, dict)],
+                                  under=self.store.data_dir / "intelligence" / "model-assets")

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import atexit
+import copy
 import math
 import multiprocessing as mp
 import os
@@ -149,15 +150,32 @@ class LocalExecutor:
             raise RuntimeError("The local learning worker sent an invalid startup receipt.")
         finish("ready")
 
-    def execute(self, adapter, action, payload, *, state=None, config=None, timeout_ms=1200, cancelled=None):
+    def execute_current(self, adapter, action, payload, **kwargs):
+        """Resolve current libraries for an untrained request, never model pins."""
+        return self.execute(adapter, action, payload, resolve_current_dependencies=True, **kwargs)
+
+    def execute(self, adapter, action, payload, *, state=None, config=None, timeout_ms=1200, cancelled=None,
+                resolve_current_dependencies=False):
         with self.lock:
             if cancelled is not None and cancelled():
                 raise LearningInterrupted("Optional learning was paused before execution.")
+            admitted = list(self.dependency_paths())
+            if resolve_current_dependencies:
+                # This Python call-site option is never read from caller/model
+                # JSON. Tentative locations are not passed into the worker;
+                # every root here has just passed the full admission checks.
+                config = copy.deepcopy(config or {})
+                config["_dependency_paths"] = list(admitted)
             roots = (config or {}).get("_dependency_paths", [])
-            allowed = set(self.dependency_paths())
+            allowed = set(admitted)
             if not isinstance(roots, list) or any(not isinstance(root, str) or root not in allowed for root in roots):
                 self.close()
                 raise ValueError("A requested optional ML library is no longer admitted.")
+            if self.runtime_roots is not None and any(root not in allowed for root in self.runtime_roots):
+                # Current-root resolution can discard an invalid pack. Retire
+                # its old process even if the new request then defers a cold
+                # encoder before worker startup.
+                self.close()
             asset_key = self._asset_key(adapter, config)
             readiness = self.asset_readiness(adapter, config or {}, timeout_ms=timeout_ms) if asset_key else None
             if (readiness and readiness["state"] == "cold_budget_unavailable"

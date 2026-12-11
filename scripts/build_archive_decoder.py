@@ -164,9 +164,19 @@ def windows_environment(target, host):
             raise ValueError("The build machine needs the matching installed Microsoft C++ build tools.")
         argument = ("amd64_x86" if architecture == "x86" and host["native_arch"] == "x64"
                     else {"x86": "x86", "x64": "amd64", "arm64": "arm64"}[architecture])
-        command = f'call "{setup}" {argument} >nul && set'
-        result = subprocess.run([os.environ.get("COMSPEC", "cmd.exe"), "/d", "/s", "/c", command],
-                                check=True, capture_output=True, text=True, timeout=60)
+        processor = os.environ.get("COMSPEC", "cmd.exe")
+        if not processor or any(character in processor for character in '%!&|<>^"\r\n'):
+            raise ValueError("The Windows command processor path is invalid.")
+        # cmd.exe consumes shell syntax, not the C runtime quoting used by
+        # subprocess.list2cmdline. Pass the exact command line so /s removes
+        # only its outer quotes and preserves the spaced batch-file path.
+        command = f'"{processor}" /d /s /v:off /c "call "{setup}" {argument} >nul && set"'
+        try:
+            result = subprocess.run(command, executable=processor, check=True,
+                                    capture_output=True, text=True, timeout=60)
+        except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            # Failure output can contain the developer shell's environment.
+            raise ValueError("The installed Microsoft C++ developer environment could not be initialized.") from None
         # Developer-shell output stays in memory; no environment values enter
         # the public build receipt or command log.
         environment = dict(os.environ)

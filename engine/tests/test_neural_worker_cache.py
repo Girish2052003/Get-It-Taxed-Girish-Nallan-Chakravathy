@@ -66,6 +66,23 @@ class NeuralWorkerCache(unittest.TestCase):
             executor.close()
             self.assertIsNone(executor.resident_asset)
 
+    def test_removed_runtime_is_closed_before_current_asset_cold_deferral(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            adapter = SimpleNamespace(spec=SimpleNamespace(id="sentence_transformer"), needs_asset=True)
+            config = {"_dependency_paths": [], "local_asset": {"path": temporary, "sha256": "a" * 64,
+                "files": {"model.safetensors": "b" * 64}, "functional_evaluation": {"cold_start_ms": 7000}}}
+            executor = LocalExecutor(dependency_paths=lambda: [])
+            self.addCleanup(executor.close)
+            executor.runtime_roots = (str(Path(temporary) / "removed-pack"),)
+            executor.resident_asset = executor._asset_key(adapter, config)
+            with patch.object(executor, "close", wraps=executor.close) as close, patch.object(executor, "_start") as start:
+                with self.assertRaises(ColdAssetUnavailable):
+                    executor.execute_current(adapter, "run", {"items": []}, config=config, timeout_ms=1200)
+                close.assert_called_once()
+                start.assert_not_called()
+            self.assertIsNone(executor.runtime_roots)
+            self.assertIsNone(executor.resident_asset)
+
 
 if __name__ == "__main__":
     unittest.main()

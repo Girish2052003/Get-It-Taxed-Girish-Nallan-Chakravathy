@@ -4,3 +4,9 @@ publisher/** -text
 updates/stable*.json -text
 # The retained planning contract authenticates these historical source bytes.
 engine/tests/fixtures/historical_planning_selection.py -text
+# Original-family receipts and the requirements register pin these exact bytes.
+scripts/characterize_legacy_credit_payments.py -text
+scripts/characterize_legacy_margin_cost.py -text
+scripts/characterize_legacy_stock_expiry.py -text
+docs/specs/v06-alia-architecture.md -text
+docs/specs/v06-three-modes-architecture.md -text

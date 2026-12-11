@@ -52,6 +52,7 @@ class LibraryPackTests(unittest.TestCase):
         self.packs = LibraryPacks(self.root / "data")
 
     def tearDown(self):
+        self.packs.close()
         self.temporary.cleanup()
 
     def test_builder_import_and_real_subprocess_execution(self):

@@ -7,6 +7,8 @@ import sqlite3
 from pathlib import Path
 import tempfile
 import threading
+import time
+from types import SimpleNamespace
 import unittest
 import zipfile
 from unittest.mock import patch
@@ -20,6 +22,97 @@ from getittaxed.contracts import canonical, fingerprint
 from getittaxed import execution, workbooks, sources
 from getittaxed.ledger import Ledger
 from getittaxed.publication import verify_saved_report
+
+
+def wait_for_memory_audit(app, run_id, *, timeout=120, idle_timeout=30, clock=time):
+    """Observe slow native workers only while bounded work visibly advances.
+
+    This test covers planning, two branch publications, and historical learning.
+    It does not impose a machine-speed requirement or alter any application
+    budget. A new phase or verified ledger receipt renews observation; messages,
+    timestamps and repeated receipts cannot hide a stalled invocation.
+    """
+    started = last_progress = clock.monotonic()
+    phases = {name: index for index, name in enumerate(("queued", "indexing", "planning", "running", "verified"))}
+    highest_phase, receipts = -1, set()
+    while run_id in app.active:
+        record = app.record(run_id)
+        phase = phases.get(record.get("status"), -1)
+        observed = {event["seq"] for event in app.ledger.events(run_id)
+                    if event["kind"] in {"attempt.verified", "publication.verified"}}
+        now = clock.monotonic()
+        if phase > highest_phase or observed - receipts:
+            last_progress = now
+            highest_phase = max(highest_phase, phase)
+            receipts.update(observed)
+        if now - started >= timeout or now - last_progress >= idle_timeout:
+            diagnostic = {"status": record.get("status"), "elapsed_seconds": now - started,
+                          "idle_seconds": now - last_progress, "verified_receipts": len(receipts),
+                          "progress": record.get("progress"), "issues": record.get("issues"),
+                          "learning": record.get("learning")}
+            app.cancel(run_id)
+            raise AssertionError("Memory audit exceeded its bounded test observation: " + json.dumps(diagnostic))
+        clock.sleep(.1)
+    return app.record(run_id)
+
+
+class MemoryAuditObservationTests(unittest.TestCase):
+    def observe(self, status, receipts, *, settle_at=None):
+        clock = SimpleNamespace(now=0.)
+        clock.monotonic = lambda: clock.now
+        clock.sleep = lambda seconds: setattr(clock, "now", clock.now + seconds)
+        app = SimpleNamespace(active={"audit"}, cancelled=False)
+
+        def record(run_id):
+            if settle_at is not None and clock.now >= settle_at:
+                app.active.clear()
+                return {"status": "verified"}
+            return {"status": status(clock.now), "updated_at": clock.now,
+                    "progress": {"message": "heartbeat " + str(clock.now)}}
+
+        def cancel(run_id):
+            app.cancelled = True
+
+        app.record, app.cancel = record, cancel
+        app.ledger = SimpleNamespace(events=lambda run_id: receipts(clock.now))
+        return app, clock
+
+    def test_completed_work_can_extend_observation_beyond_thirty_seconds(self):
+        app, clock = self.observe(lambda now: "planning" if now < 20 else "running",
+                                  lambda now: [{"seq": 1, "kind": "attempt.verified"}] if now >= 35 else [],
+                                  settle_at=50)
+        self.assertEqual("verified", wait_for_memory_audit(app, "audit", clock=clock)["status"])
+        self.assertGreater(clock.now, 30)
+        self.assertFalse(app.cancelled)
+
+    def test_heartbeats_and_repeated_receipts_do_not_extend_a_stall(self):
+        app, clock = self.observe(lambda now: "running",
+                                  lambda now: [{"seq": 1, "kind": "attempt.verified"}])
+        with self.assertRaisesRegex(AssertionError, '"idle_seconds": 30'):
+            wait_for_memory_audit(app, "audit", clock=clock)
+        self.assertTrue(app.cancelled)
+        self.assertLess(clock.now, 31)
+
+    def test_continuing_receipts_cannot_remove_the_absolute_observation_cap(self):
+        app, clock = self.observe(lambda now: "running",
+                                  lambda now: [{"seq": int(now), "kind": "publication.verified"}])
+        with self.assertRaisesRegex(AssertionError, '"elapsed_seconds": 120'):
+            wait_for_memory_audit(app, "audit", clock=clock)
+        self.assertTrue(app.cancelled)
+        self.assertLess(clock.now, 121)
+
+    def test_slow_state_read_cannot_accept_verified_completion_after_the_absolute_cap(self):
+        app, clock = self.observe(lambda now: "running", lambda now: [])
+
+        def delayed_record(run_id):
+            clock.now = 121.
+            app.active.clear()
+            return {"status": "verified"}
+
+        app.record = delayed_record
+        with self.assertRaisesRegex(AssertionError, '"elapsed_seconds": 121'):
+            wait_for_memory_audit(app, "audit", clock=clock)
+        self.assertTrue(app.cancelled)
 
 
 class AuditMemoryTests(unittest.TestCase):
@@ -600,7 +693,7 @@ class AuditMemoryTests(unittest.TestCase):
             self.memory.learn_run(outside)
 
     def test_two_branch_service_learns_then_uses_current_threshold_and_current_amounts(self):
-        from engine.tests.test_service_release import model_settings, planner_server, wait_for
+        from engine.tests.test_service_release import model_settings, planner_server
         from getittaxed.demo import create_demo
         from getittaxed.service import Application
         app = Application(self.data)
@@ -609,7 +702,7 @@ class AuditMemoryTests(unittest.TestCase):
         plan = json.loads(Path(paths.pop("plan_path")).read_text(encoding="utf-8"))
         with planner_server(plan) as (port, first_requests):
             app.store.save(model_settings(port))
-            first = wait_for(app, app.start(paths)["run_id"])
+            first = wait_for_memory_audit(app, app.start(paths)["run_id"])
         self.assertEqual("verified", first["status"], first["issues"])
         self.assertEqual(2, first["summary"]["branches"])
         self.assertTrue(first["learning"]["learned"], first["learning"])
@@ -647,7 +740,7 @@ class AuditMemoryTests(unittest.TestCase):
         plan["template_sha256"] = workbooks.digest_file(paths["template_path"])
         with planner_server(plan) as (port, second_requests):
             app.store.save(model_settings(port))
-            second = wait_for(app, app.start(paths)["run_id"])
+            second = wait_for_memory_audit(app, app.start(paths)["run_id"])
         self.assertEqual("verified", second["status"], second["issues"])
         self.assertEqual(2, second["summary"]["branches"])
         self.assertTrue(second["learning"]["learned"], second["learning"])

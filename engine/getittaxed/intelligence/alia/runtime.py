@@ -14,6 +14,7 @@ if __package__ in {None, ""}:
 
 import argparse
 import base64
+from contextlib import closing
 import hashlib
 import hmac
 import json
@@ -192,7 +193,9 @@ def persistent_authorized(data_dir):
         path = Path(data_dir) / "intelligence" / "learning.sqlite3"
         if not path.is_file() or path.is_symlink():
             return False
-        with sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=.5) as database:
+        # A sqlite Connection context only completes a transaction. Close this
+        # polling handle before releasing process ownership, including errors.
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=.5)) as database:
             row = database.execute("SELECT value FROM meta WHERE key='config'").fetchone()
         return bool(row and json.loads(row[0]).get("enabled", True))
     except (OSError, ValueError, sqlite3.Error):

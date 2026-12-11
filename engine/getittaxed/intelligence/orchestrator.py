@@ -123,7 +123,11 @@ class Orchestrator:
         if hardware["available_bytes"] is not None:
             context["available_memory_gib"] = math.log1p(hardware["available_bytes"] / (1024 ** 3))
         models = self._models(scope["key"], capability, snapshot)
-        catalogue = self.registry.catalogue(config, capability)
+        # Discovery never imports an optional dependency. Actual execution
+        # resolves and fully admits current libraries at the worker boundary;
+        # diagnostics continue to use the registry's fully validated catalogue.
+        dependency_candidates = self.registry.dependency_candidates()
+        catalogue = self.registry.catalogue(config, capability, dependency_paths=dependency_candidates)
         excluded = []
         candidates = []
         performance = self.store.performance(scope["key"], capability)
@@ -214,8 +218,11 @@ class Orchestrator:
                 runtime_config = copy.deepcopy(config)
                 if algorithm_id in overrides and model is None:
                     runtime_config.setdefault("algorithm_parameters", {})[algorithm_id] = overrides[algorithm_id]
-                parameters = self.registry.execution_parameters(algorithm_id, runtime_config, model.get("parameters") if model else None)
-                output = self.executor.execute(adapter, "run", current,
+                parameters = self.registry.execution_parameters(algorithm_id, runtime_config,
+                    model.get("parameters") if model else None, dependency_paths=[])
+                execute = (getattr(self.executor, "execute_current", self.executor.execute)
+                           if model is None else self.executor.execute)
+                output = execute(adapter, "run", current,
                     state=model["state"] if model else None, config=parameters, timeout_ms=remaining_ms)
                 output = clean(output, limit=512 * 1024)
                 if not isinstance(output, dict):

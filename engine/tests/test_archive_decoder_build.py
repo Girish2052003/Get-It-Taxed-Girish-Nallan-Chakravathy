@@ -1,6 +1,8 @@
 """Pinned native decoder build admission; actual compilation is a release gate."""
 import hashlib
 import io
+import os
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -103,6 +105,55 @@ class ArchiveDecoderBuildTests(unittest.TestCase):
             self.assertEqual(observed, builder.require_host("win-x86", allow_compatibility_host=True))
             with self.assertRaises(ValueError):
                 builder.require_host("win-arm64", allow_compatibility_host=True)
+
+    def test_windows_setup_keeps_cmd_quoting_and_failure_output_private(self):
+        installation = self.root / "Synthetic C++ Tools"
+        setup = installation / "VC/Auxiliary/Build/vcvarsall.bat"
+        setup.parent.mkdir(parents=True)
+        setup.write_text("@echo off\nexit /b 1\n", encoding="ascii")
+        environment = {"VSINSTALLDIR": str(installation), "VSCMD_ARG_TGT_ARCH": "",
+                       "ProgramFiles(x86)": str(self.root / "absent"),
+                       "ProgramFiles": str(self.root / "absent"), "COMSPEC": "cmd.exe"}
+        failure = subprocess.CalledProcessError(1, "synthetic command", output="PRIVATE_ENV=synthetic value",
+                                                stderr="PRIVATE_ENV=synthetic value")
+        with patch.dict(os.environ, environment), patch.object(builder.subprocess, "run", side_effect=failure) as run:
+            with self.assertRaisesRegex(ValueError, "could not be initialized") as caught:
+                builder.windows_environment("win-x64", {"native_arch": "x64"})
+        command = run.call_args.args[0]
+        self.assertIsInstance(command, str)
+        self.assertIn(f'/c "call "{setup}" amd64 >nul && set"', command)
+        self.assertNotIn('\\"', command)
+        self.assertNotIn("PRIVATE_ENV", str(caught.exception))
+        self.assertTrue(caught.exception.__suppress_context__)
+        with patch.dict(os.environ, {**environment, "COMSPEC": 'cmd.exe" & echo injected'}), \
+                patch.object(builder.subprocess, "run") as run:
+            with self.assertRaisesRegex(ValueError, "command processor path"):
+                builder.windows_environment("win-x64", {"native_arch": "x64"})
+        run.assert_not_called()
+
+    @unittest.skipUnless(sys.platform == "win32", "requires the actual Windows command processor")
+    def test_real_windows_spaced_batch_returns_each_target_environment(self):
+        installation = self.root / "Synthetic C++ Tools"
+        setup = installation / "VC/Auxiliary/Build/vcvarsall.bat"
+        setup.parent.mkdir(parents=True)
+        setup.write_text('@echo off\nset "PATH=%~dp0"\n'
+                         'set "GETITTAXED_DECODER_PROBE=%~1"\n'
+                         'set "GETITTAXED_DECODER_VALUE=literal=value with spaces"\nexit /b 0\n', encoding="ascii")
+        # This sentinel is located with shutil.which; no compiler is executed.
+        (setup.parent / "cl.exe").write_bytes(b"Synthetic path-resolution sentinel")
+        environment = {"VSINSTALLDIR": str(installation), "VSCMD_ARG_TGT_ARCH": "",
+                       "ProgramFiles(x86)": str(self.root / "absent"),
+                       "ProgramFiles": str(self.root / "absent"),
+                       "CL": "/synthetic", "_CL_": "/synthetic", "LINK": "/synthetic"}
+        for target, native, expected in (("win-x86", "x64", "amd64_x86"),
+                                         ("win-x64", "x64", "amd64"),
+                                         ("win-arm64", "arm64", "arm64")):
+            with self.subTest(target=target), patch.dict(os.environ, environment):
+                observed = builder.windows_environment(target, {"native_arch": native})
+            self.assertEqual(expected, observed["GETITTAXED_DECODER_PROBE"])
+            self.assertEqual("literal=value with spaces", observed["GETITTAXED_DECODER_VALUE"])
+            for name in ("CL", "_CL_", "LINK"):
+                self.assertNotIn(name, observed)
 
 
 if __name__ == "__main__":

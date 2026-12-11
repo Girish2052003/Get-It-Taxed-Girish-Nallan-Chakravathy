@@ -8,7 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PREFIXES = ("engine/", "desktop/", "scripts/", "packaging/", ".github/workflows/", "docs/specs/")
-FILES = {"pyproject.toml", "interfaces.md", "README.md", "AGENTS.md", "docs/LEARNING.md"}
+FILES = {"pyproject.toml", "interfaces.md", "README.md", "AGENTS.md", "docs/LEARNING.md", ".gitattributes", ".gitignore"}
 
 
 def sha256(path):

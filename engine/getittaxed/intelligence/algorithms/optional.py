@@ -17,15 +17,36 @@ import math
 from pathlib import Path
 
 from ..contracts import Algorithm, AlgorithmSpec
+from ..file_changes import current_change_guard, guard_unchanged
 from .common import abstain, bound, features, items, matrix, number, params, query_groups, result, sequence_groups, training
 from .reliability import stream
 from .supervised import CLASSIFY, RANK, classify_output
 from .unsupervised import rows_from
 
 _ASSET_CACHE = {}
+_ASSET_GUARDS = {}
 _ASSET_LOCK = threading.RLock()
 _NEURAL_MODEL_CACHE = {}
 _NEURAL_MODEL_LOCK = threading.RLock()
+
+
+def discard_local_asset_cache(paths=(), *, under=None):
+    """Release owned asset handles on configuration removal or shutdown."""
+    roots = {str(Path(path).resolve()) for path in paths if isinstance(path, str) and path}
+    parent = Path(under).resolve() if under is not None else None
+    with _ASSET_LOCK:
+        for key in list(set(_ASSET_CACHE) | set(_ASSET_GUARDS)):
+            if key[0] in roots or (parent is not None and Path(key[0]).is_relative_to(parent)):
+                guard = _ASSET_GUARDS.pop(key, None)
+                if guard is not None:
+                    guard.close()
+                _ASSET_CACHE.pop(key, None)
+
+
+def discard_replaced_asset_caches(previous, current):
+    retained = {asset.get("path") for asset in current.values() if isinstance(asset, dict)}
+    discard_local_asset_cache([asset.get("path") for asset in previous.values()
+        if isinstance(asset, dict) and asset.get("path") not in retained])
 
 
 def retained_neural_model(mode, root, trust, config, loader):
@@ -73,6 +94,17 @@ def dependencies(names, config=None):
 
 
 def local_asset(config, *, check_cancel=None):
+    try:
+        return _local_asset(config, check_cancel=check_cancel)
+    except Exception:
+        asset = params(config).get("local_asset")
+        path = asset.get("path") if isinstance(asset, dict) else asset
+        if isinstance(path, str) and path and Path(path).is_absolute():
+            discard_local_asset_cache([path])
+        raise
+
+
+def _local_asset(config, *, check_cancel=None):
     asset = params(config).get("local_asset")
     path = asset.get("path") if isinstance(asset, dict) else asset
     if not isinstance(path, str) or not path or not Path(path).is_absolute():
@@ -103,6 +135,18 @@ def local_asset(config, *, check_cancel=None):
                             for p in sorted(files) for s in [p.stat()])
         key = (str(root.resolve()), json.dumps(pin, sort_keys=True), expected)
         with _ASSET_LOCK:
+            if key not in _ASSET_GUARDS and len(_ASSET_GUARDS) >= 32:
+                for discarded in _ASSET_GUARDS.values():
+                    discarded.close()
+                _ASSET_GUARDS.clear()
+                _ASSET_CACHE.clear()
+            guard, reusable = current_change_guard(root, _ASSET_GUARDS.get(key), required=os.name == "nt")
+            if guard is None:
+                _ASSET_GUARDS.pop(key, None)
+            else:
+                _ASSET_GUARDS[key] = guard
+            if not reusable:
+                _ASSET_CACHE.pop(key, None)
             if _ASSET_CACHE.get(key) == fingerprint:
                 return root, "content_hashes_verified"
         actual_hashes = {}
@@ -123,12 +167,25 @@ def local_asset(config, *, check_cancel=None):
         current_files = sorted(p for p in root.rglob("*") if p.is_file())
         current_fingerprint = tuple((p.relative_to(root).as_posix(), s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns, s.st_mode)
                                     for p in current_files for s in [p.stat()])
-        if current_fingerprint != fingerprint or any(p.is_symlink() for p in root.rglob("*")):
+        if (current_fingerprint != fingerprint or any(p.is_symlink() for p in root.rglob("*"))
+                or not guard_unchanged(guard)):
+            with _ASSET_LOCK:
+                _ASSET_CACHE.pop(key, None)
+                discarded = _ASSET_GUARDS.pop(key, None)
+                if discarded is not None:
+                    discarded.close()
             raise ValueError("The local model directory changed while its hashes were checked")
         with _ASSET_LOCK:
             if len(_ASSET_CACHE) >= 32:
                 _ASSET_CACHE.clear()
-            _ASSET_CACHE[key] = fingerprint
+                for discarded in _ASSET_GUARDS.values():
+                    if discarded is not guard:
+                        discarded.close()
+                _ASSET_GUARDS.clear()
+                if guard is not None:
+                    _ASSET_GUARDS[key] = guard
+            if os.name != "nt" or guard is not None:
+                _ASSET_CACHE[key] = fingerprint
     return root, "content_hashes_verified" if pin or expected else "locally_provided_unpinned"
 
 

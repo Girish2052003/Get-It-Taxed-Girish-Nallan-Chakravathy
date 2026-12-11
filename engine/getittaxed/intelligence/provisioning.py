@@ -404,9 +404,12 @@ class MLProvisioner:
                         self._check()
                         asset.update(catalogue_sha256=params["_catalogue_sha256"], catalogue_source_id=source["id"],
                                      provisioned_by=params["_provisioned_by"])
-                        assets = copy.deepcopy(self.service.config()["local_assets"])
+                        previous_assets = self.service.config()["local_assets"]
+                        assets = copy.deepcopy(previous_assets)
                         assets[source["algorithms"][0]] = asset
                         self.service.store.configure({"local_assets": assets})
+                        from .algorithms.optional import discard_replaced_asset_caches
+                        discard_replaced_asset_caches(previous_assets, assets)
                     result = {"algorithm_id": source["algorithms"][0], "sha256": asset["sha256"],
                               "archive_sha256": asset["archive_sha256"], "files": source["file_count"], "bytes": source["extracted_bytes"],
                               "provenance": asset["provenance"], "admission": "reviewed_model_data",
@@ -445,9 +448,10 @@ class MLProvisioner:
                     assets[adapter.spec.id] = {"path": str(root), "sha256": aggregate, "files": files}
                     if provenance is not None:
                         assets[adapter.spec.id]["provenance"] = provenance
-                    from .algorithms.optional import local_asset
+                    from .algorithms.optional import local_asset, discard_replaced_asset_caches
                     local_asset({"local_asset": assets[adapter.spec.id]}, check_cancel=self._check)
                     self.service.store.configure({"local_assets": assets})
+                    discard_replaced_asset_caches(config["local_assets"], assets)
                 result = {"algorithm_id": adapter.spec.id, "sha256": aggregate, "files": len(files), "bytes": total,
                           "availability": adapter.availability(self.service.registry.parameters(adapter.spec.id, self.service.config()))}
             elif action == "remove":
@@ -458,8 +462,8 @@ class MLProvisioner:
                     self.service.executor.close()
                     path = checked_path(self.service.library_packs.root / identity, directory=True)
                     self._check()
+                    self.service.library_packs._discard_cache(identity)
                     shutil.rmtree(path)
-                    self.service.library_packs._cache.pop(identity, None)
                 result = {"removed": identity, "models_retained": True}
             else:
                 raise ValueError("Unknown optional library operation.")

@@ -97,9 +97,34 @@ class ArchiveEvidenceTests(unittest.TestCase):
         cases.append([(link, b"outside.json")])
         for i, members in enumerate(cases):
             with self.subTest(case=i):
-                path = self.zip(members=members)
+                requested_name = members[0][0]
+                if isinstance(requested_name, str) and "\\" in requested_name:
+                    # Windows ZipInfo construction changes backslashes to
+                    # slashes. Inject the hostile bytes into both real header
+                    # names, so this fixture reaches the reader unchanged.
+                    self.assertEqual(1, len(members))
+                    safe_name = requested_name.replace("\\", "/")
+                    path = self.zip(members=[(safe_name, members[0][1])])
+                    raw = bytearray(path.read_bytes())
+                    hostile = requested_name.encode("ascii")
+                    for signature, fixed_size, length_offset in ((b"PK\x03\x04", 30, 26),
+                                                                 (b"PK\x01\x02", 46, 28)):
+                        header = raw.index(signature)
+                        length = int.from_bytes(raw[header + length_offset:header + length_offset + 2], "little")
+                        self.assertEqual(len(hostile), length)
+                        start = header + fixed_size
+                        self.assertEqual(safe_name.encode("ascii"), raw[start:start + length])
+                        raw[start:start + length] = hostile
+                        self.assertEqual(hostile, raw[start:start + length])
+                    path.write_bytes(raw)
+                    with zipfile.ZipFile(path) as bundle:
+                        self.assertEqual(requested_name, bundle.infolist()[0].orig_filename)
+                else:
+                    path = self.zip(members=members)
                 inventory = self.scan()
                 self.assertEqual("processing_failure", inventory["files"][0]["status"], inventory)
+                if isinstance(requested_name, str) and "\\" in requested_name:
+                    self.assertIn("unsafe", inventory["errors"][0]["message"])
                 self.assertEqual([], inventory["tables"])
                 self.assertEqual(1, len(inventory["files"]))
                 self.assertFalse((self.root / "escape.json").exists())

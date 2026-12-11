@@ -7,12 +7,13 @@ from .contracts import Algorithm
 
 
 class AlgorithmRegistry:
-    def __init__(self, algorithms=None, *, dependency_paths=None):
+    def __init__(self, algorithms=None, *, dependency_paths=None, dependency_candidates=None):
         if algorithms is None:
             from .algorithms import get_algorithms
             algorithms = get_algorithms()
         self._algorithms = {}
         self.dependency_paths = dependency_paths or (lambda: [])
+        self.dependency_candidates = dependency_candidates or self.dependency_paths
         for algorithm in algorithms:
             self.register(algorithm)
 
@@ -46,8 +47,9 @@ class AlgorithmRegistry:
         params.pop("_asset_qualification", None)
         return params
 
-    def execution_parameters(self, identity, config, model_parameters=None):
-        params = copy.deepcopy(model_parameters) if model_parameters else self.parameters(identity, config)
+    def execution_parameters(self, identity, config, model_parameters=None, *, dependency_paths=None):
+        params = (copy.deepcopy(model_parameters) if model_parameters is not None else
+                  self.parameters(identity, config, dependency_paths=dependency_paths))
         # A learned coefficient/asset remains reproducible; an older model does
         # not have permission to exceed today's request/run resource limits.
         for key in ("resource_adaptation", "max_memory_mb", "memory_reserve_mb", "max_items", "worker_startup_timeout_ms"):
@@ -56,9 +58,9 @@ class AlgorithmRegistry:
         params.pop("_asset_qualification", None)
         return params
 
-    def catalogue(self, config, capability=None):
+    def catalogue(self, config, capability=None, *, dependency_paths=None):
         result = []
-        dependency_paths = self.dependency_paths()
+        dependency_paths = self.dependency_paths() if dependency_paths is None else dependency_paths
         for adapter in self._algorithms.values():
             spec = adapter.spec
             if capability and capability not in spec.capabilities:

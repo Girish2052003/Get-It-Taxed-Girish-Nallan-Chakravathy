@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import signal
 import socket
+import sqlite3
 import struct
 import sys
 import tempfile
@@ -28,7 +29,7 @@ from getittaxed.intelligence.alia.policy import PolicyStore
 from getittaxed.intelligence.alia.recovery import LearningRecovery
 from getittaxed.intelligence.alia.runtime import (
     MAX_FRAME, PersistentRuntime, RuntimeClient, RuntimeUnavailable, VersionMismatch,
-    _receive, _send, _proof, authentication_key,
+    _receive, _send, _proof, authentication_key, persistent_authorized,
 )
 from getittaxed.intelligence.alia.supervisor import ProactiveSupervisor
 
@@ -92,6 +93,29 @@ class RuntimeFixture(unittest.TestCase):
 
 
 class PolicyAndOwnership(RuntimeFixture):
+    def test_persistent_permission_poll_closes_allowed_denied_and_failed_database_reads(self):
+        self.authorize()
+        actual_connect = sqlite3.connect
+        for enabled in (True, False):
+            self.service.configure({"enabled": enabled})
+            opened = []
+            def observed_connect(*args, **kwargs):
+                connection = actual_connect(*args, **kwargs)
+                opened.append(connection)
+                return connection
+            with self.subTest(enabled=enabled), patch(
+                    "getittaxed.intelligence.alia.runtime.sqlite3.connect", side_effect=observed_connect):
+                self.assertEqual(enabled, persistent_authorized(self.root))
+            self.assertEqual(1, len(opened))
+            # Keep the actual object alive: GC cannot make this check pass.
+            with self.assertRaisesRegex(sqlite3.ProgrammingError, "closed"):
+                opened[0].execute("SELECT 1")
+        missing_schema = actual_connect(":memory:")
+        with patch("getittaxed.intelligence.alia.runtime.sqlite3.connect", return_value=missing_schema):
+            self.assertFalse(persistent_authorized(self.root))
+        with self.assertRaisesRegex(sqlite3.ProgrammingError, "closed"):
+            missing_schema.execute("SELECT 1")
+
     def test_onboarding_recommends_enabled_but_retains_existing_refusals(self):
         self.service.configure({"enabled": False, "auto_learn": False, "behavior_enabled": False})
         before = self.service.config()
@@ -368,6 +392,7 @@ class NativeDetachedRuntime(RuntimeFixture):
         self.assertTrue(remote["independent_of_desktop"])
         self.assertGreaterEqual(remote["scheduler"]["recovered_jobs"], 1)
         replacement = self.controller()
+        self.addCleanup(self.stop_native, replacement)
         quiescent = replacement.quiesce_for_update(timeout=15)
         self.assertEqual(quiescent["state"], "quiesced")
         self.assertFalse(locked(self.coordination.root / "daemon.lock"))
