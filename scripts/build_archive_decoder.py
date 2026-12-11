@@ -240,7 +240,11 @@ def verify_decoder(binary, target):
         raise ValueError("The compiled archive decoder is not the exact requested native architecture.")
     help_result = subprocess.run([str(binary), "-?"], check=True, capture_output=True, timeout=20)
     banner = next((line.strip() for line in help_result.stdout.decode("utf-8", errors="replace").splitlines() if line.strip()), "")
-    if not banner.startswith("UNRAR " + UPSTREAM_VERSION + " freeware"):
+    # The pinned cmdmix.cpp appends raros.hpp's exact _WIN_ARSTR on Windows.
+    # Check that suffix against the independently measured binary target.
+    suffix = {"win-x86": " x86", "win-x64": " x64", "win-arm64": " ARM64"}.get(target, "")
+    expected = "UNRAR " + UPSTREAM_VERSION + suffix + " freeware"
+    if banner != expected and not banner.startswith(expected + " "):
         raise ValueError("The executed decoder did not identify the pinned upstream version.")
     if FIXTURE.is_symlink() or sha256(FIXTURE) != FIXTURE_SHA256:
         raise ValueError("The committed compressed acceptance fixture has changed.")

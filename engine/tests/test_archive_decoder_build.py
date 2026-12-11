@@ -76,6 +76,38 @@ class ArchiveDecoderBuildTests(unittest.TestCase):
         self.assertEqual(builder.MEMBER_SHA256, hashlib.sha256(expected).hexdigest())
         self.assertEqual(b"".join(f"{number:03d}\n".encode() for number in range(512)), expected)
 
+    def test_native_banner_requires_the_pinned_version_and_exact_target_suffix(self):
+        # Pinned upstream cmdmix.cpp appends _WIN_ARSTR, as defined in
+        # raros.hpp, on Windows only. Binary architecture remains a separate
+        # prerequisite; banner acceptance still precedes fixture extraction.
+        payload = b"".join(f"{number:03d}\n".encode() for number in range(512))
+        cases = (("win-x86", "PE", "x86", " x86"),
+                 ("win-x64", "PE", "x64", " x64"),
+                 ("win-arm64", "PE", "arm64", " ARM64"),
+                 ("linux-x64", "ELF", "x64", ""))
+        for target, form, architecture, suffix in cases:
+            banner = "UNRAR 7.30 beta 2" + suffix + " freeware      Copyright (c) 1993-2026 Alexander Roshal"
+            def execute(command, **kwargs):
+                stdout = ("\r\n" + banner + "\r\n").encode() if command[-1] == "-?" else payload
+                return subprocess.CompletedProcess(command, 0, stdout=stdout, stderr=b"")
+            with self.subTest(target=target), \
+                    patch.object(builder, "binary_identity", return_value=(form, {architecture})), \
+                    patch.object(builder.subprocess, "run", side_effect=execute):
+                try:
+                    observed = builder.verify_decoder(Path("synthetic-native-decoder"), target)
+                except ValueError as error:
+                    self.fail(f"The pinned upstream platform banner was rejected: {error}")
+                self.assertEqual(banner, observed["help_banner"])
+                self.assertEqual([2048, 2048], [item["bytes"] for item in observed["members"]])
+        for wrong in ("UNRAR 7.30 beta 1 x64 freeware", "UNRAR 7.30 beta 2 x86 freeware",
+                      "UNRAR 7.30 beta 2 freeware", "UNRAR 7.30 beta 2 x64 freewareX"):
+            with self.subTest(rejected=wrong), \
+                    patch.object(builder, "binary_identity", return_value=("PE", {"x64"})), \
+                    patch.object(builder.subprocess, "run", return_value=subprocess.CompletedProcess(
+                        [], 0, stdout=wrong.encode(), stderr=b"")):
+                with self.assertRaisesRegex(ValueError, "pinned upstream version"):
+                    builder.verify_decoder(Path("synthetic-native-decoder"), "win-x64")
+
     def test_windows_compiler_inventory_is_closed_and_targets_all_three_architectures(self):
         names = ["rar.cpp", *(f"file{index}.cpp" for index in range(41))]
         for name in names:
