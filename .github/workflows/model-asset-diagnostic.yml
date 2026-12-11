@@ -1,0 +1,80 @@
+name: Diagnose native model admission
+on:
+  push:
+    branches: ['diagnostics/model-assets/**']
+permissions:
+  contents: read
+jobs:
+  arm64-model-admission:
+    runs-on: windows-11-arm
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: 3.12.10
+          architecture: arm64
+      - name: Install only the matching engine dependencies
+        shell: pwsh
+        run: |
+          python scripts/windows_runtime.py requirements --architecture arm64 --requirements engine/requirements.txt --output artifacts/model-diagnostic-requirements.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Windows dependency selection failed.' }
+          python -m pip install -r artifacts/model-diagnostic-requirements.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Windows dependency installation failed.' }
+      - name: Capture the intermittent native admission failure before cleanup
+        shell: bash
+        env:
+          PYTHONPATH: engine
+        run: |
+          python - <<'PY'
+          import copy, json, subprocess, unittest
+          from pathlib import Path
+          from unittest.mock import patch
+          from engine.tests.test_ml_model_assets import ModelArchiveProvisioning
+          from getittaxed.intelligence.algorithms import optional
+          from getittaxed.intelligence.alia.lifecycle import read_private_json
+          output = Path('artifacts/model-admission-diagnostic.json')
+          report = {'diagnostic_only': True, 'source_commit': subprocess.check_output(
+              ['git', 'rev-parse', 'HEAD'], text=True).strip(), 'attempts': []}
+          original_guard_check = optional.guard_unchanged
+          def observe_guard(guard):
+              unchanged = original_guard_check(guard)
+              if not unchanged:
+                  report.setdefault('invalidated_guards', []).append({
+                      'iteration': iteration, 'wait_result': getattr(guard, 'last_wait_result', None)})
+              return unchanged
+          class Capture(unittest.TextTestResult):
+              def record(self, test, error):
+                  detail = {'test': test.id(), 'error': self._exc_info_to_string(error, test)}
+                  try:
+                      detail['provisioning_state'] = copy.deepcopy(test.manager.state)
+                      detail['budget'] = read_private_json(test.automatic.path, default={})
+                  except Exception as capture_error:
+                      detail['capture_error'] = type(capture_error).__name__
+                  report['failure'] = detail
+                  output.write_text(json.dumps(report, indent=2) + '\n')
+              def addFailure(self, test, error):
+                  self.record(test, error)
+                  super().addFailure(test, error)
+              def addError(self, test, error):
+                  self.record(test, error)
+                  super().addError(test, error)
+          for iteration in range(1, 65):
+              print('Native catalogue admission diagnostic attempt', iteration, flush=True)
+              suite = unittest.TestSuite([ModelArchiveProvisioning(
+                  'test_changed_reviewed_catalogue_needs_new_authorization_and_stale_install_is_rejected')])
+              with patch.object(optional, 'guard_unchanged', side_effect=observe_guard):
+                  result = unittest.TextTestRunner(verbosity=2, resultclass=Capture).run(suite)
+              report['attempts'].append({'iteration': iteration, 'passed': result.wasSuccessful()})
+              output.write_text(json.dumps(report, indent=2) + '\n')
+              if not result.wasSuccessful():
+                  print(json.dumps(report['failure'], indent=2), flush=True)
+                  raise SystemExit(1)
+          print('The bounded diagnostic did not reproduce a failure; this is not release acceptance.')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Native-model-admission-diagnostic
+          path: artifacts/model-admission-diagnostic.json
+          if-no-files-found: warn
