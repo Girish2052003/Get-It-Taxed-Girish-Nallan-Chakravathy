@@ -7,6 +7,7 @@ from .sequence import HiddenMarkov, Autoencoder
 from .reliability import Temporal, Drift, Calibration
 from .optimization import Bandit, LinUCB, ContentRecommendation, ActiveLearning, EnsembleSelection, BayesianOptimization
 from .optional import Boosting, RiverOnline, RiverUnsupervised, SklearnAnomaly, HDBSCAN, HNSW, CRF, NeuralText
+from .advanced import advanced_algorithms
 
 
 def get_algorithms():
@@ -27,4 +28,5 @@ def get_algorithms():
         RiverUnsupervised("half_space_trees"), RiverUnsupervised("adwin"),
         SklearnAnomaly("one_class_svm"), SklearnAnomaly("robust_covariance"), HDBSCAN(), HNSW(), CRF(),
         *(NeuralText(mode) for mode in ("sentence_transformer", "cross_encoder", "named_entity_recognition", "sequence_classifier")),
+        *advanced_algorithms(),
     ]
