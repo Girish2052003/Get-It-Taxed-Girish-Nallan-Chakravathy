@@ -3,6 +3,6 @@
   "production_version": "0.6.0",
   "acceptance_version": "0.6.1",
   "acceptance_only": true,
-  "source_commit": "c445dad8db4d88a7488cd70e39accefaa9df5d7a",
-  "workflow_run_id": 48893204175
+  "source_commit": "5e0dd6148e5ef651718f5610f2f3d63b7300bb24",
+  "workflow_run_id": 48906792992
 }
