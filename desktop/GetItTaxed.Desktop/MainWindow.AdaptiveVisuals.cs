@@ -165,6 +165,7 @@ public partial class MainWindow
             RestoreWindowPosition();
             ApplyVisualTree(VisualShell);
 #if WINDOWS
+            NoticeSeverity.Foreground = BrushFor(Palette.Warning);
             NoticeText.Foreground = BrushFor(visualError ? Palette.Warning : Palette.Text);
             NoticeBar.Background = BrushFor(Palette.Surface);
             ConnectionStatus.Foreground = BrushFor(Palette.Text);

@@ -1,0 +1,89 @@
+name: Installed Windows control diagnostic
+on:
+  push:
+    branches:
+      - 'diagnostics/desktop-binding/**'
+permissions:
+  contents: read
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  AVALONIA_TELEMETRY_OPTOUT: '1'
+jobs:
+  windows:
+    runs-on: ${{ matrix.runner }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: 3.12.10
+        architecture: ${{ matrix.architecture }}
+    - uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: 10.0.x
+    - name: Verify native Microsoft runtime toolchain
+      shell: pwsh
+      run: ./packaging/check-crt.ps1 -Architecture ${{ matrix.architecture }} -EvidencePath artifacts/crt-preflight.json
+    - name: Install build dependencies
+      id: dependencies
+      shell: pwsh
+      run: |
+        python scripts/windows_runtime.py requirements --architecture '${{ matrix.architecture }}' --requirements engine/requirements.txt --output artifacts/windows-build-requirements.txt
+        if ($LASTEXITCODE -ne 0) { throw 'Windows dependency selection failed.' }
+        python -m pip install -r artifacts/windows-build-requirements.txt -r engine/requirements-dev.txt
+        if ($LASTEXITCODE -ne 0) { throw 'Windows build dependency installation failed.' }
+    - name: Ensure installer compiler
+      shell: pwsh
+      run: |
+        if (-not (Test-Path 'C:/Program Files (x86)/Inno Setup 6/ISCC.exe')) { choco install innosetup -y --no-progress }
+    - name: Compile all installer architecture choices
+      id: installer-choices
+      shell: pwsh
+      run: ./packaging/test-installer-compile.ps1
+    - name: Build, install, and test deployment
+      id: native-build
+      if: ${{ !cancelled() && steps.dependencies.outcome == 'success' && steps.installer-choices.outcome == 'success' }}
+      shell: pwsh
+      run: |
+        $options = @{}
+        if ('${{ matrix.architecture }}' -eq 'x86') { $options.AllowCompatibilityHost = $true }
+        ./packaging/build.ps1 -Architecture ${{ matrix.architecture }} @options
+    - name: Save build evidence
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: Windows-validation-evidence-${{ matrix.architecture }}
+        path: |
+          artifacts/windows-demo/**/run-manifest.json
+          artifacts/installed-demo/**/run-manifest.json
+          artifacts/installed-demo/desktop-integration.json
+          artifacts/installed-demo/desktop-health-failed.txt
+          artifacts/install-smoke/update-recovery.log
+          artifacts/bundled-demo-log.jsonl
+          artifacts/update-validation.json
+          artifacts/alia-installed.json
+
+          artifacts/native-architecture.json
+          artifacts/installed-native-architecture.json
+          artifacts/runtime-preparation.json
+          artifacts/python-dependency-install.json
+          artifacts/dependency-selection.json
+          artifacts/managed-runtime-validation.json
+          artifacts/crt-preflight.json
+          artifacts/crt-bundle-validation.json
+          artifacts/desktop-coordination.json
+          artifacts/portable-integrity.json
+          artifacts/*-engine.json
+          artifacts/*-launcher.json
+          artifacts/*-update-recovery.log
+        if-no-files-found: ignore
+    name: Windows (${{ matrix.architecture }}; ${{ matrix.execution }})
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - architecture: x64
+          runner: windows-2022
+          execution: native

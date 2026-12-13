@@ -245,7 +245,9 @@ public partial class MainWindow : Window
     private void ShowNotice(string message, bool error = false)
     {
         visualError = error;
-        NoticeText.Text = error ? "Attention · " + message : message;
+        NoticeSeverity.Visibility = error ? Visibility.Visible : Visibility.Collapsed;
+        NoticeSeverity.Foreground = WsColor(Palette.Warning);
+        NoticeText.Text = message;
         NoticeText.Foreground = WsColor(error ? Palette.Warning : Palette.Text);
         NoticeBar.Visibility = Visibility.Visible;
     }
