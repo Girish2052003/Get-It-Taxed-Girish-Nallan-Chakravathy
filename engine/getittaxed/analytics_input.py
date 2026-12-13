@@ -152,8 +152,14 @@ class Table:
 
 def _read_table(inventory, table, index, overrides, melt):
     meta = table["metadata"]
+    # A validated first-line separator directive may precede the header.
+    # Other possible preambles still need an explicit structural decision.
+    directive = meta.get("separator_directive")
+    prefix = meta.get("preamble", [])
+    has_separator = bool(directive and len(prefix) == 1 and prefix[0].get("row") == 1
+                         and prefix[0].get("line_end") == 1 and (meta.get("header_candidate") or {}).get("row") == 2)
     if (meta.get("record_type") == "text" or meta.get("unresolved_population_ranges")
-            or meta.get("preamble")):
+            or (prefix and not has_separator)):
         raise ValueError(f"{table['path']}: supply named records or a table beginning with unique headings and no unresolved ranges")
     columns = table["columns"]
     names = {}
@@ -186,8 +192,16 @@ def _read_table(inventory, table, index, overrides, melt):
         ref = f"{info['id']}:{row['row']}"
         if evidence.get("unavailable_cells"):
             raise ValueError(f"{ref} has unavailable formulas or errors. Supply independently confirmed values.")
+        if has_separator and row["row"] == 1:
+            raw = list(values.values())
+            if (not raw or str(raw[0]).casefold() != "sep=" or any(v not in ("", None) for v in raw[1:])
+                    or evidence.get("line_end") != 1 or evidence.get("row_role") != "ambiguous_section"):
+                raise ValueError(f"{ref} does not match the declared separator")
+            info["separator_directive"] = directive
+            skipped += 1
+            continue
         if expected is not None and row["row"] == expected and not records:
-            if (evidence.get("row_role") != "ambiguous_header" or skipped
+            if (evidence.get("row_role") != "ambiguous_header" or skipped != int(has_separator)
                     or any(str(values[c]).strip() != c for c in columns)):
                 raise ValueError(f"{ref} is not a unique named heading row")
             info["header_row"] = expected
@@ -198,7 +212,7 @@ def _read_table(inventory, table, index, overrides, melt):
         if any(isinstance(v, (dict, list, float)) for v in values.values()):
             raise ValueError(f"{ref} requires flat text or exact numeric fields")
         records.append(Record(ref, values))
-    if len(records) + skipped != table["row_count"] or (candidate and skipped != 1):
+    if len(records) + skipped != table["row_count"] or (candidate and skipped != 1 + int(has_separator)):
         raise ValueError(f"{table['path']}: row inventory does not reconcile")
     if not records:
         raise ValueError(f"{table['path']}: no detail rows")

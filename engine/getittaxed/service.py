@@ -2250,16 +2250,9 @@ class Application:
             from .model_acceptance import start_sample
             return start_sample(self)
         if method == "diagnostics.export":
-            path = Path(params["output_path"]).resolve()
-            if path.exists():
-                raise ValueError("Choose a new diagnostic filename to avoid replacing another file.")
-            path.parent.mkdir(parents=True, exist_ok=True)
-            runs = self.dispatch("history.list", {})["runs"]
-            with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
-                archive.writestr("diagnostics.json", json.dumps({"engine_version": __version__, "created_at": now(),
-                    "runs": [{k: run.get(k) for k in ("run_id", "status", "created_at", "engine_version")} for run in runs],
-                    "privacy": "No source paths, records, template contents, prompts, credentials, or issue text included."}, indent=2))
-            return {"output_path": str(path)}
+            from .diagnostics import export_bundle
+            return export_bundle(params["output_path"], self.data_dir, self.ledger.path,
+                                 self.state_lock, _read_run_record, now())
         if method.startswith("updates."):
             if method in {"updates.install", "updates.rollback"} and (self.local_models.is_busy or self.intelligence_busy or (self.ml_provisioner is not None and self.ml_provisioner.busy)):
                 raise ValueError("Finish or cancel model provisioning before replacing the application.")

@@ -3,7 +3,9 @@ from collections import Counter
 from decimal import Decimal
 from fractions import Fraction
 import itertools
+import json
 import re
+import tempfile
 
 from openpyxl.utils.cell import get_column_letter
 
@@ -230,12 +232,135 @@ def _row_role(values, extra, header, header_row, preamble, numeric, sums, group,
     return "detail", ""
 
 
+# Bound the extra metadata retained while looking through a long run of
+# isolated text. Records past this budget live in the regular evidence store.
+_PREAMBLE_BYTES = 256 * 1024
+_MAX_QUALIFIED_NAME_BYTES = 256 * 1024
+
+
+def _singleton_text(row):
+    _, values, extra = row
+    if extra.get("unavailable_cells"):
+        return False
+    occupied = [v for v in values if _present(v)]
+    return len(occupied) == 1 and _label(occupied[0])
+
+
+def _replay(prefix, stream, tail, rows):
+    with stream:
+        yield from prefix
+        for line in stream:
+            yield json.loads(line)
+    yield from tail
+    yield from rows
+
+
+def _heading_sample(rows):
+    """Probe the first wider row without loading an entire worksheet in RAM.
+
+    Never skip a numeric singleton, an unavailable cell or a possible record
+    to find a nicer heading further down. Replay each original position once.
+    """
+    prefix = list(itertools.islice(rows, 64))
+    if len(prefix) < 64 or not all(_singleton_text(row) for row in prefix):
+        # A parent at the edge needs its immediate leaf and body as evidence.
+        if prefix and prefix[-1][2].get("horizontal_merges"):
+            prefix.extend(itertools.islice(rows, 2))
+        return prefix, itertools.chain(prefix, rows), 0, None
+
+    stream = None
+    size = spilled = 0
+    last_spilled = None
+    tail = []
+    try:
+        for row in rows:
+            if not _singleton_text(row):
+                tail = [row]
+                if len(_occupied(row[1], row[2])) >= 2:
+                    tail.extend(itertools.islice(rows, 2))
+                break
+            wire = json.dumps(row, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
+            size += len(wire) + 1
+            if size <= _PREAMBLE_BYTES:
+                prefix.append(row)
+                continue
+            if stream is None:
+                stream = tempfile.TemporaryFile(mode="w+b")
+            stream.write(wire)
+            stream.write(b"\n")
+            spilled += 1
+            last_spilled = row[0]
+        if stream is None:
+            return prefix + tail, itertools.chain(prefix, tail, rows), 0, None
+        stream.seek(0)
+        return prefix + tail, _replay(prefix, stream, tail, rows), spilled, last_spilled
+    except BaseException:
+        if stream is not None:
+            stream.close()
+        raise
+
+
+def _merged_paths(sample):
+    """Qualify repeated leaves only under complete, disjoint physical merges."""
+    for i, (row, values, evidence) in enumerate(sample):
+        if _singleton_text(sample[i]):
+            continue
+        spans = evidence.get("horizontal_merges", [])
+        if len(spans) < 2 or i + 1 == len(sample) or evidence.get("unavailable_cells"):
+            return None
+        number, leaves, info = sample[i + 1]
+        if number != row + 1 or info.get("unavailable_cells") or info.get("horizontal_merges"):
+            return None
+        ranges = sorted((wb.bounds(span), span) for span in spans)
+        anchors = {bounds[1] for bounds, _ in ranges}
+        if _occupied(values, evidence) != anchors:
+            return None
+        first = ranges[0][0][1]
+        end = ranges[-1][0][3]
+        if not (1 <= first < end <= 16384) or _occupied(leaves, info) != set(range(first, end + 1)):
+            return None
+        paths, labels, used = {}, [], set()
+        # A long parent caption could otherwise be multiplied across the
+        # whole worksheet width. Keep ordinary aliases on a budget overrun.
+        remaining = _MAX_QUALIFIED_NAME_BYTES
+        left = first
+        for (r1, c1, r2, c2), span in ranges:
+            if r1 != row or r2 != row or c1 != left or c2 <= c1:
+                return None
+            left = c2 + 1
+            parent = str(values[c1 - 1]).strip()
+            if not parent:
+                return None
+            for column in range(c1, c2 + 1):
+                value = leaves[column - 1]
+                if not _label(value):
+                    return None
+                leaf = value.strip()
+                name = parent + " / " + leaf
+                remaining -= len(name.encode("utf-8"))
+                if remaining < 0:
+                    return None
+                canonical = " ".join(name.casefold().split())
+                if canonical in used:
+                    return None
+                used.add(canonical)
+                labels.append(" ".join(leaf.casefold().split()))
+                paths[name] = {"parent": parent, "leaf": leaf, "merge": span,
+                               "parent_cell": f"{get_column_letter(c1)}{row}",
+                               "leaf_cell": f"{get_column_letter(column)}{number}"}
+        if len(set(labels)) == len(labels):
+            return None  # Plain leaf names already distinguish all fields.
+        return i + 1, paths
+    return None
+
+
 def grid_tables(rows, sheet, fmt):
     rows = (r for r in rows if any(_present(v) for v in r[1]) or r[2].get("unavailable_cells"))
-    sample = list(itertools.islice(rows, 64))
+    sample, replay, spilled, last_spilled = _heading_sample(rows)
     if not sample:
         return
-    i = _heading(sample)
+    hierarchy = _merged_paths(sample)
+    i = hierarchy[0] if hierarchy else _heading(sample)
     rn, values, header_info = sample[i]
     first_width = len(values)
     has_heading = any(_label(value) for value in values)
@@ -263,13 +388,25 @@ def grid_tables(rows, sheet, fmt):
             "structural_counts": {}, "ambiguous_structure_count": 0}
     if candidate:
         meta["header_candidate"] = candidate
-    original_names = {str(v).strip() for v in values if _present(v)}
+    if spilled and candidate and candidate["row"] > last_spilled:
+        # Never present a partial metadata sample as complete scope evidence.
+        # All original rows remain in both the record and structural streams.
+        meta.update(preamble_count=len(preamble_rows) + spilled, preamble_storage="records", preamble=[])
+        # Only singletons can spill. Retain every multi-cell parent for
+        # detecting repeated sections, and treat later lone text as ambiguous.
+        preamble_rows = [item for item in preamble_rows if not _singleton_text(item)]
+    aliases = values
+    if hierarchy and has_heading:
+        meta["header_paths"] = hierarchy[1]
+        qualified = iter(hierarchy[1])
+        aliases = [next(qualified) if _present(v) else v for v in values]
+    original_names = {str(v).strip() for v in aliases if _present(v)}
 
     def extend(width):
         if width > 16384:
             raise ValueError("Source grid exceeds supported spreadsheet width")
         for pos in range(len(columns) + 1, width + 1):
-            val = values[pos-1] if pos <= len(values) else None
+            val = aliases[pos-1] if pos <= len(aliases) else None
             name = str(val).strip() if _present(val) else ""
             if not name or name in seen:
                 name = f"Column {get_column_letter(pos)}"
@@ -287,7 +424,7 @@ def grid_tables(rows, sheet, fmt):
         last_summary = set()
         section = None
         preamble = {tuple(p[1]) for p in preamble_rows}
-        for n, vals, extra in itertools.chain(sample, rows):
+        for n, vals, extra in replay:
             extend(len(vals))
             unavailable = extra.get("unavailable_cells", {})
             if unavailable:
@@ -297,7 +434,7 @@ def grid_tables(rows, sheet, fmt):
                     for loc, value in unavailable.items()}
             numeric = _numeric_fields(vals)
             role, reason = _row_role(vals, extra, values, rn or 0, preamble, numeric, sums, group, last_summary,
-                                     sheet is not None and bool(preamble))
+                                     (sheet is not None and bool(preamble)) or bool(meta.get("preamble_count")))
             if candidate and n == candidate["row"]:
                 role, reason = "ambiguous_header", "An undeclared heading candidate can also be a source record; only an explicit grounded decision establishes its role"
             elif candidate and n < candidate["row"]:

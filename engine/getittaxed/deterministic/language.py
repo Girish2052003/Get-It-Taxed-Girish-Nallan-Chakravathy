@@ -127,7 +127,7 @@ NUMBER = r"[+-]?(?:\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)"
 def number_literal(text):
     from ..numeric_literals import parse_number_literal
     try:
-        return parse_number_literal(text)
+        return parse_number_literal(text, accounting=False)
     except ValueError as exc:
         raise RuleError("unsupported", str(exc), clause=str(text)) from exc
 

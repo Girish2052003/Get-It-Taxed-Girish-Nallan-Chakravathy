@@ -14,10 +14,18 @@ _PHRASE = re.compile(r"(?<!\w)(?:(?:minus|negative)\s+)?" + _WORD + r"(?:(?:[\s-
 _SCALE_SUFFIX = re.compile(r"\s+(thousand|million|billion|lakh|crore)s?\b", re.I)
 
 
-def parse_number_literal(text):
+def parse_number_literal(text, *, accounting=True):
     value = " ".join(str(text).strip().casefold().split()).replace("−", "-")
     if len(value) > 4096:
         raise ValueError("A numeric phrase exceeds its bounded length")
+    if accounting and value.startswith("(") and value.endswith(")"):
+        # A complete amount field can use the accounting convention. The
+        # expression parser and natural-language predicates keep parentheses
+        # as grouping syntax. A second sign would make the polarity unclear.
+        inner = value[1:-1].strip()
+        if inner.startswith(("+", "-")) or not re.fullmatch(NUMBER, inner):
+            return None
+        value = "-" + inner
     if re.fullmatch(NUMBER, value):
         result = Decimal(value.replace(",", ""))
         if len(result.as_tuple().digits) > 1000:
@@ -72,6 +80,12 @@ def parse_number_literal(text):
 def numeric_occurrences(text):
     """Return whole literal spans; a scaled number never also grants its prefix."""
     text = str(text).replace("−", "-")
+    stripped = text.strip()
+    if stripped.startswith("(") and stripped.endswith(")"):
+        amount = parse_number_literal(stripped)
+        if amount is not None:
+            start = text.index("(")
+            return [(start, start + len(stripped), Decimal(amount))]
     results = []
     spans = []
     for match in _DIGIT.finditer(text):

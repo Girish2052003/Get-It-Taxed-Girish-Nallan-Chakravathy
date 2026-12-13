@@ -480,6 +480,7 @@ def _mapped_source_records(table, mapping, *, physical_identity=False):
     from .source_headers import candidate_cells
 
     mapped = []
+    currency_fields = ev.currency_columns(table["columns"])
     for record in iter_records({"tables": [table]}, table["id"]):
         missing = record["evidence"].get("unavailable_fields", {})
         ref = [[table["id"], record["row"]]]
@@ -487,6 +488,7 @@ def _mapped_source_records(table, mapping, *, physical_identity=False):
             {
                 "row": record["row"],
                 "refs": ref,
+                "currency_basis": ev.observed_currencies(record, currency_fields),
                 "values": {k: record["values"].get(v) for k, v in mapping.items()},
                 "evidence": {
                     **({"physical_identity": hashlib.sha256(canonical(record["values"]).encode()).hexdigest()}
@@ -744,6 +746,7 @@ def _join_row(left, right, left_cols, right_cols, how):
             refs.extend(row["refs"])
     return {
         "values": values,
+        "currency_basis": ev.currency_basis((r for r in (left, right) if r is not None), joined=True),
         "outer_nulls": blank,
         "refs": refs,
         "units": units,

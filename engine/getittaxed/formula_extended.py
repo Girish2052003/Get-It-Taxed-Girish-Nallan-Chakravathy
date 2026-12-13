@@ -4,9 +4,9 @@ No floating-point financial arithmetic, executable workbook code, external data
 access, or implicit current date is used. Domain errors are distinguished from
 unresolved evidence, unsupported syntax and resource limits.
 """
-from datetime import date, timedelta
-from decimal import Decimal, ROUND_CEILING, ROUND_DOWN, ROUND_FLOOR, localcontext
 import re
+from datetime import date, timedelta
+from decimal import ROUND_CEILING, ROUND_DOWN, ROUND_FLOOR, Decimal, localcontext
 
 from . import formula_functions as base
 from .formula_wildcards import wildcard_pattern
@@ -15,7 +15,8 @@ MATH = {"ROUNDUP", "ROUNDDOWN", "TRUNC", "INT", "MOD", "QUOTIENT", "SIGN", "MROU
         "CEILING.MATH", "FLOOR.MATH", "POWER"}
 STATS = {"SUMPRODUCT", "SUMSQ", "MEDIAN", "LARGE", "SMALL", "RANK.EQ", "ROWS", "COLUMNS"}
 FINANCIAL = {"PMT", "PV", "FV", "NPV", "IPMT", "PPMT", "SLN", "SYD", "CUMIPMT", "CUMPRINC", "DDB"}
-CALENDAR = {"NETWORKDAYS", "NETWORKDAYS.INTL", "WORKDAY", "WORKDAY.INTL", "WEEKDAY", "ISOWEEKNUM"}
+CLOCK = {"TIME", "HOUR", "MINUTE", "SECOND"}
+CALENDAR = CLOCK | {"NETWORKDAYS", "NETWORKDAYS.INTL", "WORKDAY", "WORKDAY.INTL", "WEEKDAY", "ISOWEEKNUM"}
 TEXT = {"SUBSTITUTE", "REPLACE", "FIND", "SEARCH", "REPT", "CONCAT", "TEXTJOIN", "NUMBERVALUE",
         "VALUE", "TEXT", "CLEAN", "PROPER"}
 INFO = {"ISNUMBER", "ISTEXT", "ISLOGICAL", "ISBLANK", "N", "T"}
@@ -342,7 +343,55 @@ def _weekend(value):
     raise base.FormulaError("#NUM!", "Invalid weekend code")
 
 
+def _clock(ev, name, args):
+    """Clock values are exact fractions of a day, independent of the workbook epoch."""
+    base._arity(name, args, 3 if name == "TIME" else 1)
+    ev.numbers(args)
+    if name == "TIME":
+        hour, minute, second = map(base._integer, args)
+        if any(abs(component) > 32767 for component in (hour, minute, second)):
+            raise ValueError("TIME component exceeds the supported integer range")
+        if ev.independent:
+            elapsed = timedelta(hours=hour, minutes=minute, seconds=second)
+            valid, remainder = elapsed.days >= 0, elapsed.seconds
+        else:
+            total = (hour * 60 + minute) * 60 + second
+            valid, remainder = total >= 0, total % 86400
+        if not valid:
+            raise base.FormulaError("#NUM!", "TIME cannot represent a negative duration")
+        # Nonterminating seconds/day stay rational inside nested functions.
+        # Publication still requires an explicit rounding rule in that case.
+        return ev.arithmetic("/", ev.number(remainder), ev.number(86400))
+
+    serial = args[0]
+    if serial.numerator < 0:
+        raise base.FormulaError("#NUM!", "Negative time serial")
+    # Do not silently wrap an out-of-calendar serial into a valid clock time.
+    limit = base.dates.date_serial(date.max, ev.date_system, ev.independent) + 1
+    if serial.numerator >= limit * serial.denominator:
+        raise ValueError("Time serial exceeds the workbook calendar")
+
+    # OOXML day fractions can land just short of an integral minute when
+    # serialized to 15 significant figures. Resolve HOURS and MINUTES at
+    # millisecond precision. SECOND rounds within the minute independently.
+    scale = 1 if name == "SECOND" else 1000
+    if ev.independent:
+        ticks = ev.arithmetic("*", serial, ev.number(86400 * scale))
+        rounded = int(ev.finish(ticks, {"places": 0, "mode": "half_up"}))
+        clock = timedelta(seconds=(rounded // scale) % 86400)
+        hours, remainder = divmod(clock.seconds, 3600)
+        minutes, seconds = divmod(remainder, 60)
+        return ev.number({"HOUR": hours, "MINUTE": minutes, "SECOND": seconds}[name])
+    denominator = serial.denominator
+    ticks = (serial.numerator % denominator) * (86400 * scale)
+    rounded = (2 * ticks + denominator) // (2 * denominator)
+    unit, modulus = {"HOUR": (3600, 24), "MINUTE": (60, 60), "SECOND": (1, 60)}[name]
+    return ev.number((rounded // (scale * unit)) % modulus)
+
+
 def _calendar(ev, name, args):
+    if name in CLOCK:
+        return _clock(ev, name, args)
     if name == "ISOWEEKNUM":
         base._arity(name, args, 1)
         return ev.number(base._day(ev, args[0]).isocalendar().week)
@@ -432,6 +481,12 @@ def _text(ev, name, args):
     if name in {"NUMBERVALUE", "VALUE"}:
         base._arity(name, args, 1, 1 if name == "VALUE" else 3)
         text = base._text(args[0]).strip()
+        if name == "VALUE" and text.startswith("("):
+            from .numeric_literals import parse_number_literal
+            parsed = parse_number_literal(text)
+            if parsed is None:
+                raise base.FormulaError("#VALUE!", "Invalid accounting amount")
+            return ev.number(parsed)
         decimal = base._text(args[1]) if len(args) >= 2 else "."
         group = base._text(args[2]) if len(args) == 3 else ","
         if len(decimal) != 1 or len(group) != 1 or decimal == group or decimal.isdigit() or group.isdigit():

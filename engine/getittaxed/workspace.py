@@ -91,6 +91,25 @@ def _route(app, profiles, mode, params, text):
                                      "profile": settings["roles"]["planner"], "budget": gateway.budget.snapshot()}
 
 
+def _branch_inputs(evidence, branch, task):
+    """Only physical source selections, before joins and later task filters."""
+    for source in evidence.get("inputs") or [evidence]:
+        selected = source.get("selected_rows")
+        excluded = source.get("excluded_rows")
+        if not isinstance(excluded, dict) and not isinstance(selected, list):
+            continue
+        # A partial receipt may contain only example exclusions. Never infer
+        # omitted row identities or treat an unrecorded selection as empty.
+        counts = source.get("excluded_counts")
+        if counts is None and isinstance(excluded, dict):
+            counts = {reason: len(rows) for reason, rows in excluded.items()}
+        yield {"branch": branch, "task_id": task, "source": source.get("path"), "sheet": source.get("sheet"),
+               "selected_count": len(selected) if isinstance(selected, list) else source.get("matching_records"),
+               "excluded_count": sum(counts.values()) if counts is not None else None,
+               "selected_rows": selected, "excluded_rows": excluded, "excluded_counts": counts,
+               "excluded_rows_truncated": source.get("excluded_rows_truncated", False)}
+
+
 def _audit_review(app, params, text):
     run_id = params.get("run_id")
     if not run_id:
@@ -101,7 +120,7 @@ def _audit_review(app, params, text):
     selected = re.search(r"\b(?:annexure|sheet)\s+([\w.\-]+)", text, re.I)
     address = re.search(r"\b([A-Za-z]{1,3}[1-9]\d*)\b", text)
     unresolved = bool(re.search(r"unresolved|missing|blocked|incomplete", text, re.I))
-    matches = []
+    matches, populations = [], []
     for branch in record.get("completed_branches", []):
         ledger = branch.get("accountability")
         if not ledger:
@@ -113,6 +132,7 @@ def _audit_review(app, params, text):
         if hashlib.sha256(content).hexdigest() != ledger["sha256"]:
             raise ValueError("This accountability file changed after publication. Review or rerun the audit.")
         data = json.loads(content)
+        seen_tasks = set()
         for row in data["cells"]:
             if unresolved and row.get("status") != "unresolved":
                 continue
@@ -127,6 +147,17 @@ def _audit_review(app, params, text):
             if not result:
                 result = data["tasks"].get("partial_results", {}).get(task_id, {})
             evidence = result.get("evidence", {})
+            if not evidence and task_id:
+                # Resolve only the issue explicitly bound to this task and cell.
+                ref = re.fullmatch(r"tasks\.issues\[([0-9]+)\]\.evidence", row.get("evidence_ref") or "")
+                issues = data["tasks"].get("issues", [])
+                if ref and int(ref[1]) < len(issues):
+                    issue = issues[int(ref[1])]
+                    if issue.get("task_id") == task_id:
+                        evidence = issue.get("evidence") or {}
+            if task_id and task_id not in seen_tasks and evidence:
+                populations.extend(_branch_inputs(evidence, branch["scope"].get("branch"), task_id))
+                seen_tasks.add(task_id)
             matches.append({**row, "branch": branch["scope"].get("branch"), "ledger": str(path),
                             "evidence_fields": sorted(evidence), "task_id": task_id})
     if not any(b.get("accountability") for b in record.get("completed_branches", [])):
@@ -134,7 +165,7 @@ def _audit_review(app, params, text):
                 "issues": record.get("issues", []), "evidence": []}
     first = "\n".join(f"{r['sheet']}!{r['cell']} · {r['status']} {r.get('reason') or ''}" for r in matches[:10])
     return {"message": f"{len(matches)} matching cells · run {run_id} · {record['status']}.\n" + first,
-            "evidence": matches, "issues": record.get("issues", [])}
+            "evidence": matches, "populations": populations, "issues": record.get("issues", [])}
 
 
 def _worker(directory, payload):

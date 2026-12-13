@@ -55,7 +55,8 @@ def verify_catalog(inventory):
         database = databases.pop()
         exemplar = next(iter(members.values()))
         if exemplar.get("index_backend") == BACKEND:
-            expected_member = member_key(sources[path]["sha256"], Path(path).suffix.lower(), inventory["index_version"])
+            reader = sources[path].get("detected_format", Path(path).suffix.lower())
+            expected_member = member_key(sources[path]["sha256"], reader, inventory["index_version"])
             demand(all(table.get("index_member") == expected_member
                        and table.get("index_backend") == BACKEND
                        and table.get("index_version") == inventory["index_version"] for table in members.values()),

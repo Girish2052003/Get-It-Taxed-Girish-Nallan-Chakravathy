@@ -169,7 +169,7 @@ def check_calendar_field_predicate(predicate, refs):
     for text in cited:
         for pattern in patterns:
             for match in re.finditer(pattern, text):
-                value = parse_number_literal(match["number"])
+                value = parse_number_literal(match["number"], accounting=False)
                 if value is None or Decimal(value) != Decimal(value).to_integral_value():
                     continue
                 unit = match["unit"].rstrip("s")

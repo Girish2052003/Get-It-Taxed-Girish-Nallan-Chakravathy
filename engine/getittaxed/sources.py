@@ -23,12 +23,13 @@ from openpyxl.utils.cell import get_column_letter
 from openpyxl.utils.datetime import CALENDAR_MAC_1904, CALENDAR_WINDOWS_1900, from_excel
 
 from . import source_snapshots
+from .source_signatures import detected_workbook
 from . import workbooks as wb
 from .source_grid import grid_tables as _grid_tables, retained_header_candidate
 from .source_store import ShardWriter, content_digest, iter_rows, publish_content
 from .source_archives import ARCHIVE_CONTRACT, ArchiveBudget, archive_format, members as archive_members, retain_member, verify_membership
 
-INDEX_VERSION = "v18"
+INDEX_VERSION = "v19"
 FORMATS = {
     *source_snapshots.FORMATS,
     ".xls",
@@ -78,7 +79,10 @@ def inventory_fingerprint(files, errors, index_version=None):
     for i, entry in enumerate(files):
         if i:
             digest.update(b",")
-        digest.update(encoded([entry["path"], entry.get("sha256"), entry["status"]]).encode())
+        identity = [entry["path"], entry.get("sha256"), entry["status"]]
+        if "detected_format" in entry:
+            identity.append(entry["detected_format"])
+        digest.update(encoded(identity).encode())
     digest.update(b"],")
     digest.update(encoded(errors).encode())
     digest.update(b"]")
@@ -89,10 +93,25 @@ def _exists(value):
     return value is not None and value != ""
 
 
+def _declared_separator(sample, fmt):
+    # A directive is the entire first physical line. It remains in the raw
+    # row stream so source coordinates and the original evidence do not move.
+    first = sample.partition("\n")[0].partition("\r")[0]
+    if not first.casefold().startswith("sep="):
+        return None
+    value = first[4:]
+    if (len(value) != 1 or value in {'"', '='} or value.isalnum()
+            or (value != "\t" and not value.isprintable())):
+        raise ValueError("Invalid sep= declaration. Use one printable separator or tab, excluding letters, digits, = and double quote.")
+    if fmt == ".tsv" and value != "\t":
+        raise ValueError("The sep= declaration conflicts with the tab-separated TSV format.")
+    return value
+
+
 def _csv_delimiter(sample):
-    first = sample.splitlines()[0] if sample else ""
-    if first.startswith("sep=") and len(first) == 5 and first[-1] in ",;\t|":
-        return first[-1]
+    declared = _declared_separator(sample, ".csv")
+    if declared is not None:
+        return declared
     try:
         return csv.Sniffer().sniff(sample, delimiters=",;\t|").delimiter
     except csv.Error:
@@ -120,32 +139,44 @@ def _csv_delimiter(sample):
     return candidates[0] if candidates else ","
 
 
-def _csv_tables(path, fmt):
+def _csv_encoding(path):
     with open(path, "rb") as binary:
         prefix = binary.read(4)
-    encoding = (
+    return (
         "utf-32" if prefix.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff"))
         else "utf-16" if prefix.startswith((b"\xff\xfe", b"\xfe\xff"))
         else "utf-8-sig"
     )
+
+
+def _csv_tables(path, fmt):
+    encoding = _csv_encoding(path)
     with open(path, "r", encoding=encoding, newline="") as source:
         sample = source.read(65536)
         source.seek(0)
-        delimiter = "\t" if fmt == ".tsv" else _csv_delimiter(sample)
+        declared = _declared_separator(sample, fmt)
+        delimiter = declared or ("\t" if fmt == ".tsv" else _csv_delimiter(sample))
         reader = csv.reader(
             source, delimiter=delimiter, strict=True
         )
 
         def rows():
+            split_body = False
             while True:
                 start = reader.line_num + 1
                 row = next(reader, None)
                 if row is None:
+                    if declared and not split_body:
+                        raise ValueError("The sep= separator does not divide any following record into fields.")
                     return
+                if start > 1 and len(row) > 1:
+                    split_body = True
                 yield start, row, {"line_end": reader.line_num}
 
         for sheet, columns, meta, records in _grid_tables(rows(), None, fmt[1:]):
             meta.update(encoding=encoding, delimiter=delimiter)
+            if declared is not None:
+                meta["separator_directive"] = {"row": 1, "separator": delimiter}
             yield sheet, columns, meta, records
 
 
@@ -164,6 +195,10 @@ def _outside_native_row(row, ranges):
     evidence.pop("unavailable_cells", None)
     if unavailable:
         evidence["unavailable_cells"] = unavailable
+    fixed_width = {loc: detail for loc, detail in evidence.pop("fixed_width_cells", {}).items()
+                   if not any(left <= wb.coordinates(loc)[1] <= right for left, right in covered)}
+    if fixed_width:
+        evidence["fixed_width_cells"] = fixed_width
     if "horizontal_merges" in evidence:
         evidence["horizontal_merges"] = [
             ref for ref in evidence["horizontal_merges"]
@@ -191,7 +226,35 @@ def _merged_headers(package, part):
     return result
 
 
-def _worksheet_rows(package, part, strings, date_styles, epoch, merged=None, computations=()):
+def _zero_masks(styles):
+    """Fixed positive integer displays only. Never round a source number."""
+    if styles is None:
+        return {}
+    codes = {int(node.get("numFmtId")): node.get("formatCode", "")
+             for node in styles.findall(wb.tag("numFmts") + "/" + wb.tag("numFmt"))}
+    masks = {}
+    for index, xf in enumerate(styles.findall(wb.tag("cellXfs") + "/" + wb.tag("xf"))):
+        code = codes.get(int(xf.get("numFmtId", "0")), "")
+        if 2 <= len(code) <= 255 and not code.strip("0"):
+            masks[index] = len(code)
+    return masks
+
+
+def _padded_integer(value, width):
+    from decimal import Decimal, InvalidOperation
+    if not isinstance(value, str) or not 2 <= width <= 255 or len(value) > 512:
+        return value
+    try:
+        number = Decimal(value)
+        if (not number.is_finite() or number.is_signed() or number.adjusted() >= width
+                or number != number.to_integral_value()):
+            return value
+        return str(int(number)).zfill(width)
+    except (InvalidOperation, ValueError):
+        return value
+
+
+def _worksheet_rows(package, part, strings, date_styles, epoch, merged=None, computations=(), zero_masks=None):
     from .workbook_features import RowDependencies, unavailable_detail
 
     dependencies = RowDependencies(computations)
@@ -210,7 +273,7 @@ def _worksheet_rows(package, part, strings, date_styles, epoch, merged=None, com
         # shared-string or Boolean caches owned by an unsupported calculation
         # are unavailable evidence, not a reason to discard unrelated tables.
         ownership = tuple(dependencies.for_row(rn))
-        vals, unavailable = [], {}
+        vals, unavailable, fixed_width = [], {}, {}
         for node, location, col in cells:
             formula = node.find(wb.tag("f"))
             # A formatting-only cell does not establish a population member.
@@ -239,10 +302,18 @@ def _worksheet_rows(package, part, strings, date_styles, epoch, merged=None, com
                         if isinstance(stamp, dt.datetime) and stamp.time() == dt.time()
                         else stamp.isoformat()
                     )
+                elif c["data_type"] == "n" and zero_masks and c["style"] in zero_masks:
+                    width = zero_masks[c["style"]]
+                    displayed = _padded_integer(val, width)
+                    if displayed != val:
+                        fixed_width[location] = {"stored": val, "mask": "0" * width}
+                        val = displayed
             if col > len(vals):
                 vals.extend([None] * (col - len(vals)))
             vals[col - 1] = val
         info = {"unavailable_cells": unavailable} if unavailable else {}
+        if fixed_width:
+            info["fixed_width_cells"] = fixed_width
         if merged and rn in merged:
             info["horizontal_merges"] = merged[rn]
         return rn, vals, info
@@ -282,9 +353,10 @@ def _xlsx_tables(path, fmt):
             else CALENDAR_WINDOWS_1900
         )
         styles_part = next((p for t, p in links.values() if t == "styles"), None)
-        date_styles = set()
+        date_styles, zero_masks = set(), {}
         if styles_part:
             styles = wb.xml(package, styles_part)
+            zero_masks = _zero_masks(styles)
             formats = {
                 **BUILTIN_FORMATS,
                 **{
@@ -317,7 +389,7 @@ def _xlsx_tables(path, fmt):
             computations, merged = inspect_computations(package, part, table_parts)
 
             def sheet_rows():
-                return _worksheet_rows(package, part, strings, date_styles, epoch, merged, computations)
+                return _worksheet_rows(package, part, strings, date_styles, epoch, merged, computations, zero_masks)
 
             def with_features(entries, *, native_part=None, native_body=None, excluded=()):
                 def population_metadata(metadata, coverage):
@@ -444,6 +516,10 @@ def _xlsx_tables(path, fmt):
                                 }
                         if any(_exists(v) for v in record.values()) or unavailable:
                             evidence = {"unavailable_fields": unavailable} if unavailable else {}
+                            fixed_width = {loc: detail for loc, detail in extra.get("fixed_width_cells", {}).items()
+                                           if c1 <= wb.coordinates(loc)[1] <= c2}
+                            if fixed_width:
+                                evidence["fixed_width_cells"] = fixed_width
                             if row > r2 - totals:
                                 evidence.update(row_role="declared_total", role_reason="Native Excel table totalsRowCount")
                                 meta["structural_counts"]["declared_total"] = 1
@@ -733,7 +809,7 @@ def _office_owner_record(name, snapshot):
         return False
 
 
-def index_sources(root, cache_dir, emit=None, *, include_hidden=True):
+def index_sources(root, cache_dir, emit=None, *, include_hidden=True, generated_evidence=()):
     folder, cache = Path(root).resolve(), Path(cache_dir).resolve()
     if folder == cache:
         raise ValueError("Source and cache must be separate directories")
@@ -744,10 +820,12 @@ def index_sources(root, cache_dir, emit=None, *, include_hidden=True):
     # before the caller can consume the inventory. Failed shard publication
     # raises instead of returning tables with incomplete commitments.
     with ShardWriter(cache, INDEX_VERSION) as storage:
-        return _index_sources(folder, cache, storage, emit, include_hidden=include_hidden)
+        return _index_sources(folder, cache, storage, emit, include_hidden=include_hidden, generated_evidence=generated_evidence)
 
 
-def _index_sources(root, cache_dir, storage, emit=None, *, include_hidden=True):
+def _index_sources(root, cache_dir, storage, emit=None, *, include_hidden=True, generated_evidence=()):
+    from .source_artifacts import GeneratedArtifacts, MARKERS
+    selected = GeneratedArtifacts(generated_evidence).selected
     folder = Path(root).resolve()
     cache = Path(cache_dir).resolve()
     cache.mkdir(parents=True, exist_ok=True)
@@ -759,11 +837,17 @@ def _index_sources(root, cache_dir, storage, emit=None, *, include_hidden=True):
     verified_snapshots, descriptors = OrderedDict(), OrderedDict()
     archive_budget = None
 
-    def index_snapshot(entry, snapshot, depth=0):
+    def index_snapshot(entry, snapshot, artifacts, depth=0):
         nonlocal archive_budget
+        if artifacts.classify(entry, snapshot):
+            return
         rel, sha = entry["path"], entry["sha256"]
         fmt = Path(rel).suffix.lower()
         archived = archive_format(rel)
+        if not archived:
+            detected = detected_workbook(snapshot, fmt)
+            if detected:
+                entry["detected_format"] = fmt = detected
         if archived:
             if archive_budget is None:
                 archive_budget = ArchiveBudget()
@@ -782,12 +866,16 @@ def _index_sources(root, cache_dir, storage, emit=None, *, include_hidden=True):
                             identity["sha256"] = member_sha
                             children.append((member, member_sha, retained))
                         entry["archive_members"].append(identity)
+                member_artifacts = GeneratedArtifacts(selected)
+                for member, member_sha, retained in children:
+                    if member.rpartition("/")[2] in MARKERS:
+                        member_artifacts.register(rel + "!/" + member, member_sha, retained)
                 for member, member_sha, retained in children:
                     child = {"path": rel + "!/" + member, "sha256": member_sha, "snapshot_path": str(retained),
                              "status": "indexed", "error": None, "table_ids": [],
                              "archive_parent": rel, "archive_parent_sha256": sha}
                     files.append(child)
-                    process_snapshot(child, retained, depth + 1)
+                    process_snapshot(child, retained, member_artifacts, depth + 1)
             except Exception:
                 # An incomplete container cannot lend even a prefix population
                 # to a financial task. Preserve its bytes and explicit failure.
@@ -816,6 +904,8 @@ def _index_sources(root, cache_dir, storage, emit=None, *, include_hidden=True):
             for n, description in details:
                 table_id = hashlib.sha256(encoded([rel, sha, n]).encode()).hexdigest()
                 table = {**description, "id": table_id, "path": rel, "sha256": sha, "table_no": n}
+                if "detected_format" in entry:
+                    table["detected_format"] = entry["detected_format"]
                 cached.bind(table)
                 tables.append(table)
                 entry["table_ids"].append(table_id)
@@ -830,9 +920,9 @@ def _index_sources(root, cache_dir, storage, emit=None, *, include_hidden=True):
         if emit:
             emit({"message": "Indexed source", "path": entry["path"], "status": entry["status"], "completed": len(files)})
 
-    def process_snapshot(entry, snapshot, depth=0):
+    def process_snapshot(entry, snapshot, artifacts, depth=0):
         try:
-            index_snapshot(entry, snapshot, depth)
+            index_snapshot(entry, snapshot, artifacts, depth)
         except Exception as exc:
             from .source_binary import UnsupportedBinaryWorkbook
             from .source_xlsb import UnsupportedXlsbWorkbook
@@ -882,6 +972,20 @@ def _index_sources(root, cache_dir, storage, emit=None, *, include_hidden=True):
             elif loc.resolve() == cache:
                 dirs.remove(d)
         dirs.sort()
+        # Inventory markers before classifying siblings, without reordering
+        # any source identities. Use the same retained bytes for both steps.
+        artifacts = GeneratedArtifacts(selected)
+        markers = {}
+        for name in MARKERS.intersection(names):
+            path = Path(sub) / name
+            try:
+                located = path.stat(follow_symlinks=False)
+                if hidden(path, located) or _redirected_source(located) or not stat.S_ISREG(located.st_mode):
+                    continue
+                markers[name] = _snapshot(path, cache, verified_snapshots)
+                artifacts.register(path.relative_to(folder).as_posix(), *markers[name])
+            except (OSError, ValueError, source_snapshots.UnsupportedSnapshot) as exc:
+                markers[name] = exc
         for name in sorted(names):
             path = Path(sub) / name
             rel = path.relative_to(folder).as_posix()
@@ -902,9 +1006,12 @@ def _index_sources(root, cache_dir, storage, emit=None, *, include_hidden=True):
                     continue
                 if _redirected_source(located) or not stat.S_ISREG(located.st_mode):
                     raise ValueError("Source is not a regular local file")
-                sha, snapshot = _snapshot(path, cache, verified_snapshots)
+                retained = markers.get(name)
+                if isinstance(retained, Exception):
+                    raise retained
+                sha, snapshot = retained or _snapshot(path, cache, verified_snapshots)
                 entry.update(sha256=sha, snapshot_path=str(snapshot))
-                index_snapshot(entry, snapshot)
+                index_snapshot(entry, snapshot, artifacts)
             except Exception as exc:
                 from .source_binary import UnsupportedBinaryWorkbook
                 from .source_xlsb import UnsupportedXlsbWorkbook
@@ -980,6 +1087,57 @@ def _retained_grid_rows(inventory, table):
             reader.close()
 
 
+def _changed_integer_display(path):
+    """Stream old snapshots. Unused style definitions alone do not invalidate a run."""
+    with zipfile.ZipFile(path) as package:
+        _, links, sheets = wb.package_layout(package)
+        part = next((name for kind, name in links.values() if kind == "styles"), None)
+        widths = _zero_masks(wb.xml(package, part)) if part else {}
+        if widths:
+            for name, _, kind, part in sheets:
+                if kind != "worksheet":
+                    continue
+                with package.open(part) as stream:
+                    for _, node in ET.iterparse(stream, events=("end",), tag=wb.tag("row"),
+                                                resolve_entities=False, no_network=True, load_dtd=False):
+                        for cell in node.findall(wb.tag("c")):
+                            width = widths.get(int(cell.get("s", "0")))
+                            if width and cell.get("t", "n") == "n" and cell.find(wb.tag("f")) is None:
+                                raw = cell.findtext(wb.tag("v"))
+                                if _padded_integer(raw, width) != raw:
+                                    return {"feature": "fixed_width_numeric_display", "sheet": name,
+                                            "cell": cell.get("r"), "width": width}
+                        node.clear()
+                        while node.getprevious() is not None:
+                            del node.getparent()[0]
+    return None
+
+
+def _changed_grid_layout(inventory, table):
+    """Detect prior short lookahead or split parent headings without revising stored evidence."""
+    meta = table["metadata"]
+    if "header_values" not in meta or meta.get("native_range"):
+        return None
+    from .source_grid import _merged_paths, _singleton_text
+
+    candidate = meta.get("header_candidate") or {}
+    merged = not meta.get("header_paths") and any(len(r.get("horizontal_merges", ())) >= 2
+                                                  for r in [candidate, *meta.get("preamble", [])])
+    long_prefix = (table.get("row_count", 0) > 64 and not meta.get("preamble_count")
+                   and sum(v not in (None, "") for v in candidate.get("values", [])) <= 1)
+    if merged or long_prefix:
+        with closing(_retained_grid_rows(inventory, table)) as stream:
+            for index, row in enumerate(stream):
+                if _singleton_text(row):
+                    continue
+                if index >= 64 and long_prefix:
+                    return {"feature": "long_source_preamble", "sheet": table.get("sheet"), "row": row[0]}
+                if merged and _merged_paths([row, *itertools.islice(stream, 1)]):
+                    return {"feature": "merged_header_hierarchy", "sheet": table.get("sheet"), "row": row[0]}
+                break
+    return None
+
+
 def verify_inventory_integrity(inventory, *, require_current_reader=False):
     """Check every persisted evidence and index byte before receipt reuse or commit.
 
@@ -1019,12 +1177,17 @@ def verify_inventory_integrity(inventory, *, require_current_reader=False):
         by_path[source["path"]] = source
         if source.get("sha256") or source.get("snapshot_path"):
             verify(source.get("snapshot_path"), source.get("sha256"), f"Source snapshot {source['path']}")
+            if "detected_format" in source:
+                detected = detected_workbook(source["snapshot_path"], Path(source["path"]).suffix.lower())
+                if archive_format(source["path"]) or not detected or detected != source["detected_format"]:
+                    raise ValueError("Detected source format does not match the retained workbook signature")
         elif source.get("status") != "processing_failure":
             raise ValueError(f"Source {source['path']} has no retained evidence snapshot")
     table_ids = set()
     for table in inventory.get("tables", []):
         source = by_path.get(table.get("path"))
         if (not source or source.get("sha256") != table.get("sha256")
+                or source.get("detected_format") != table.get("detected_format")
                 or table.get("id") not in source.get("table_ids", [])
                 or table.get("id") in table_ids):
             raise ValueError("A source table does not match the retained source inventory")
@@ -1033,6 +1196,11 @@ def verify_inventory_integrity(inventory, *, require_current_reader=False):
     if table_ids != {ident for source in files for ident in source.get("table_ids", [])}:
         raise ValueError("Evidence inventory has missing table identities")
     verify_membership(inventory)
+    if require_current_reader and inventory.get("index_version") != INDEX_VERSION:
+        from .source_artifacts import earlier_population_change
+        changed = earlier_population_change(files)
+        if changed:
+            raise SourceCompatibilityError(inventory.get("index_version"), *changed)
     if require_current_reader:
         for source in files:
             if archive_format(source["path"]) and source.get("archive_contract") != ARCHIVE_CONTRACT and source.get("status") == "unsupported":
@@ -1044,6 +1212,23 @@ def verify_inventory_integrity(inventory, *, require_current_reader=False):
         inspected = set()
         for source in files:
             fmt = Path(source["path"]).suffix.lower()
+            snapshot = source.get("snapshot_path")
+            if snapshot and not archive_format(source["path"]):
+                if not source.get("detected_format") and detected_workbook(snapshot, fmt):
+                    raise SourceCompatibilityError(inventory.get("index_version"), source["path"],
+                                                   {"feature": "workbook_signature_under_other_name"})
+                fmt = source.get("detected_format", fmt)
+                if fmt in {".csv", ".tsv"} and source.get("table_ids"):
+                    try:
+                        with open(snapshot, encoding=_csv_encoding(snapshot), newline="") as text:
+                            declared = _declared_separator(text.readline(8), fmt)
+                    except (ValueError, UnicodeError):
+                        declared = "invalid"
+                    if declared and (declared == "invalid" or any(
+                            t["metadata"].get("delimiter") != declared for t in inventory["tables"]
+                            if t["path"] == source["path"])):
+                        raise SourceCompatibilityError(inventory.get("index_version"), source["path"],
+                                                       {"feature": "explicit_separator"})
             identity = (source.get("sha256"), fmt)
             if (not source.get("table_ids") or fmt not in {".xlsx", ".xlsm", ".xltx", ".xltm"}
                     or identity in inspected):
@@ -1054,6 +1239,8 @@ def verify_inventory_integrity(inventory, *, require_current_reader=False):
                                                      previous_index_version=inventory.get("index_version"))
                 if feature is None:
                     feature = first_snapshot_text_difference(source["snapshot_path"])
+                if feature is None:
+                    feature = _changed_integer_display(source["snapshot_path"])
             except (ValueError, KeyError, ET.XMLSyntaxError, zipfile.BadZipFile) as exc:
                 feature = {"feature": "uninterpretable_source_declaration", "reason": str(exc)}
             if feature is not None:
@@ -1065,4 +1252,7 @@ def verify_inventory_integrity(inventory, *, require_current_reader=False):
                 feature = {"feature": "inferred_header_boundary", "sheet": table.get("sheet"),
                            "row": candidate["row"], "table_id": table["id"],
                            "reason": "The retained header or preamble may contain source records omitted by its reader"}
+                raise SourceCompatibilityError(inventory.get("index_version"), table["path"], feature)
+            feature = _changed_grid_layout(inventory, table)
+            if feature is not None:
                 raise SourceCompatibilityError(inventory.get("index_version"), table["path"], feature)

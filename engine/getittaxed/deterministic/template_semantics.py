@@ -132,6 +132,39 @@ def _scope_layout(entries):
     return mastheads, controls, headings, editorial
 
 
+def _period_disagreement(windows):
+    """Describe only normalized dates. Never infer which declaration should win."""
+    from datetime import date, timedelta
+
+    def span(first, last):
+        return str(first) if first == last else f"{first} to {last}"
+
+    def difference(first, last, start, end):
+        if last < start or first > end:
+            return span(first, last)
+        parts = []
+        if first < start:
+            parts.append(span(first, start - timedelta(days=1)))
+        if last > end:
+            parts.append(span(end + timedelta(days=1), last))
+        return " and ".join(parts)
+
+    ordered = sorted(windows)
+    message = "Conflicting current declarations for period. Date limits are inclusive. "
+    if len(ordered) != 2:
+        # Keep the issue readable even on workbooks with many report headers.
+        return (message + f"Found {len(ordered)} different ranges, including "
+                + ", ".join(span(*window) for window in ordered[:3])
+                + ". Align the reporting dates before calculating any totals.")
+    a, b = map(date.fromisoformat, ordered[0])
+    c, d = map(date.fromisoformat, ordered[1])
+    message += f"A covers {span(a, b)}. B covers {span(c, d)}. "
+    for name, extra in (("A", difference(a, b, c, d)), ("B", difference(c, d, a, b))):
+        if extra:
+            message += f"Records dated {extra} fall only within {name}. "
+    return message + "Align the reporting dates before calculating any totals."
+
+
 def _scope(template, original, entries):
     values, consumed, issues = defaultdict(list), set(), []
     mastheads, controls, requested_headings, editorial = _scope_layout(entries)
@@ -211,7 +244,10 @@ def _scope(template, original, entries):
             if all(p["status"] == "resolved" for p in periods):
                 unique = {(p["start"], p["end"]) for p in periods}
         if len(unique) != 1:
-            issues.append({"category": "scope_ambiguous", "reason": f"Conflicting current declarations for {key}."})
+            reason = f"Conflicting current declarations for {key}."
+            if key == "period" and all(isinstance(item, tuple) for item in unique):
+                reason = _period_disagreement(unique)
+            issues.append({"category": "scope_ambiguous", "reason": reason})
             continue
         value = entries_[0][0]
         refs = [ref for _, group in entries_ for ref in group]

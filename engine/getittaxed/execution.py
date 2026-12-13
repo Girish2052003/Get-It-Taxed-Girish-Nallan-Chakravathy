@@ -38,6 +38,14 @@ def need(ok, category, message):
 
 def number(value):
     need(type(value) in (str, int, Decimal), "missing", "Expected a decimal value")
+    if isinstance(value, str) and value.strip().startswith("("):
+        from .numeric_literals import parse_number_literal
+        try:
+            parsed = parse_number_literal(value)
+        except ValueError as exc:
+            raise EvidenceError("unsupported", str(exc)) from exc
+        need(parsed is not None, "ambiguous", "Expected an unsigned accounting amount inside parentheses.")
+        value = parsed
     try:
         result = Decimal(value)
     except InvalidOperation as exc:
@@ -772,7 +780,7 @@ def choose(rows, clauses, op):
                             require_value(row, field)
                 values = [require_value(row, f) for f in fields] if fields else row["values"]
                 units = ([row.get("units", {}).get(f) for f in fields] if fields else row.get("units", {}))
-                key = canonical([values, units])
+                key = canonical([values, units, observed_currencies(row)])
                 if key in seen:
                     excluded["duplicate"].append(row["row"])
                     continue
@@ -842,7 +850,7 @@ def reconstruct_selection(rows, clauses, op):
                         require_value(record, field)
             values = [require_value(record, f) for f in fields] if fields else record["values"]
             units = ([record.get("units", {}).get(f) for f in fields] if fields else record.get("units", {}))
-            key = canonical([values, units])
+            key = canonical([values, units, observed_currencies(record)])
             if key in first:
                 dup.append(record["row"])
             else:
@@ -903,6 +911,46 @@ def _exact_long(value, places):
     return ("-" if value < 0 else "") + s[:-places] + "." + s[-places:]
 
 
+def currency_columns(fields):
+    """Match explicit declarations only. Column order and field aliases are immaterial."""
+    return tuple(name for name in fields if
+                 re.sub(r"[ _-]+", " ", str(name).strip().casefold()) in {"currency", "currency code"})
+
+
+def observed_currencies(row, fields=None):
+    if "currency_basis" in row:
+        return row["currency_basis"]
+    values = row["values"]
+    keys = currency_columns(values) if fields is None else fields
+    return tuple(sorted({(str(values[key]).strip().casefold() if isinstance(values.get(key), str) else "")
+                         for key in keys}))
+
+
+def currency_basis(records, *, joined=False):
+    """Keep the original financial basis even after a projection drops the code field.
+
+    A row without a currency declaration in a separately joined lookup is
+    neutral. An unlabelled member of a union or reduction is unknown whenever
+    another member explicitly establishes a currency.
+    """
+    codes = set()
+    absent = False
+    for row in records:
+        observed = observed_currencies(row)
+        absent |= not observed
+        codes.update(observed)
+    if codes and absent and not joined:
+        codes.add("")
+    return tuple(sorted(codes))
+
+
+def _require_currency_basis(records):
+    codes = currency_basis(records)
+    need(not codes or (len(codes) == 1 and codes[0]), "ambiguous",
+         "Mixed or missing currency declarations. Filter or group by one currency before combining "
+         "values. No exchange rate has been inferred.")
+
+
 def aggregate(rows, op):
     which = op["aggregate"]
     if which == "count":
@@ -912,6 +960,7 @@ def aggregate(rows, op):
         present = [canonical([value, unit]) for value, unit in values if value is not None and value != ""]
         return str(len(set(present)) if which == "count_distinct" else len(present))
     need(rows, "missing", "No matching source records")
+    _require_currency_basis(rows)
     vals = [Fraction(number(require_value(r, op["field"]))) for r in rows]
     if which == "sum":
         val = sum(vals)
@@ -957,6 +1006,7 @@ def independently_total(rows, op):
             count = sum(index == 0 or token != ordered[index - 1] for index, token in enumerate(ordered))
         return str(count)
     need(rows, "missing", "No records available for arithmetic reconstruction")
+    _require_currency_basis(rows)
     vals = [number(require_value(r, op["field"])) for r in rows]
     # Align source coefficients using integer decimal scales, avoiding production Fraction reduction.
     scale = max([0] + [-v.as_tuple().exponent for v in vals])

@@ -383,15 +383,19 @@
         "engine/getittaxed/planning.py",
         "engine/getittaxed/requirements.py",
         "engine/getittaxed/workspace_clarify.py",
-        "desktop/GetItTaxed.Desktop/MainWindow.WorkspaceAudit.cs"
+        "desktop/GetItTaxed.Desktop/MainWindow.WorkspaceAudit.cs",
+        "engine/getittaxed/deterministic/template_semantics.py"
       ],
       "test_refs": [
         "test_independent_inventory_resilience.IndependentInventoryResilience.test_conflicting_blind_layout_retains_both_citations_and_peer",
         "test_inventory_execution_barrier.InventoryExecutionBarrier.test_conflicting_company_periods_cannot_repair_using_the_first_period",
-        "test_workspace_discovery.WorkspaceDiscoveryTests.test_scoped_clarification_is_reviewed_and_preserves_original"
+        "test_workspace_discovery.WorkspaceDiscoveryTests.test_scoped_clarification_is_reviewed_and_preserves_original",
+        "test_scope_revision_evidence.ScopeRevisionEvidence.test_conflict_explains_inclusive_window_difference_and_stops_calculation",
+        "test_scope_revision_evidence.ScopeRevisionEvidence.test_equivalent_periods_agree_and_invalid_declarations_are_never_inferred",
+        "test_scope_revision_evidence.ScopeRevisionEvidence.test_disjoint_nested_and_multiple_ranges_remain_blocked"
       ],
       "coverage": "partial",
-      "outstanding": "A reviewed revision binds one decision to an exact workbook and cell. Automatically eliciting minimal clarifications across multiple dependent instructions remains open."
+      "outstanding": "Date conflicts show inclusive alternatives. Minimal follow-up questions across dependent rules still need verification."
     },
     {
       "id": "GIT-015",
@@ -532,12 +536,15 @@
       "requirement": "The application shall read the entire master, including visible, hidden and very-hidden worksheets, before finalizing its requirement inventory.",
       "implementation_refs": [
         "engine/getittaxed/workbooks.py",
-        "engine/getittaxed/planning_context.py"
+        "engine/getittaxed/planning_context.py",
+        "engine/getittaxed/deterministic/template_semantics.py",
+        "engine/getittaxed/deterministic/planner.py"
       ],
       "test_refs": [
         "test_compiler_v2.Compiler.test_lossless_blank_attributes_and_unbounded_sheet_directory",
         "test_planning_page_settings.PlanningPageSettings.test_smaller_pages_deliver_every_exact_cell_note_formula_and_geometry_record",
-        "test_full_acceptance.FullAcceptance.test_sheet_visibility_is_part_of_acceptance"
+        "test_full_acceptance.FullAcceptance.test_sheet_visibility_is_part_of_acceptance",
+        "test_scope_revision_evidence.ScopeRevisionEvidence.test_insert_reorder_rename_and_remove_obligations_including_hidden_sheets"
       ],
       "coverage": "partial",
       "outstanding": "Test three sheet visibility states in a single manifest."
@@ -565,15 +572,18 @@
       "requirement": "The application shall resolve an Audit Settings section even when it is renamed, moved, split across sheets or laid out as key/value pairs or a table.",
       "implementation_refs": [
         "engine/getittaxed/deterministic/template_semantics.py",
-        "engine/getittaxed/planning.py"
+        "engine/getittaxed/planning.py",
+        "engine/getittaxed/deterministic/planner.py",
+        "engine/getittaxed/workbooks.py"
       ],
       "test_refs": [
         "test_compiler_v2.Compiler.test_renamed_moved_scope_alias_period_changed_schema_and_threshold",
         "test_scope_reconciliation.ScopeReconciliation.test_company_scopes_inherit_global_branch_aliases_periods_and_citations",
-        "test_universal_audit.DynamicAudit.test_repeated_shifted_report_headers_resolve_optional_settings_but_cannot_override_conflicts"
+        "test_universal_audit.DynamicAudit.test_repeated_shifted_report_headers_resolve_optional_settings_but_cannot_override_conflicts",
+        "test_scope_revision_evidence.ScopeRevisionEvidence.test_insert_reorder_rename_and_remove_obligations_including_hidden_sheets"
       ],
       "coverage": "partial",
-      "outstanding": "Include split settings and tabular alternatives."
+      "outstanding": "Split hidden settings and a key/value pair are exercised. Check mixed tabular settings and cross-sheet contradictions."
     },
     {
       "id": "GIT-027",
@@ -611,13 +621,17 @@
       "requirement": "The application shall identify newly added worksheets without an application update and determine their role from current content.",
       "implementation_refs": [
         "engine/getittaxed/workbooks.py",
-        "engine/getittaxed/planning_context.py"
+        "engine/getittaxed/planning_context.py",
+        "engine/getittaxed/deterministic/template_semantics.py",
+        "engine/getittaxed/deterministic/planner.py"
       ],
       "test_refs": [
         "test_planning_page_settings.PlanningPageSettings.test_mutated_wording_and_new_sheet_reach_the_model_without_stale_pages",
-        "test_compiler_v2.Compiler.test_lossless_blank_attributes_and_unbounded_sheet_directory"
+        "test_compiler_v2.Compiler.test_lossless_blank_attributes_and_unbounded_sheet_directory",
+        "test_scope_revision_evidence.ScopeRevisionEvidence.test_insert_reorder_rename_and_remove_obligations_including_hidden_sheets"
       ],
-      "coverage": "direct"
+      "coverage": "partial",
+      "outstanding": "A newly inserted hidden worksheet produced an independently checked count. Test unfamiliar worksheet roles and dependencies."
     },
     {
       "id": "GIT-030",
@@ -625,14 +639,18 @@
       "requirement": "The application shall remove obligations associated with deleted sheets from the new run's plan, without deleting evidence from retained prior runs.",
       "implementation_refs": [
         "engine/getittaxed/planning_context.py",
-        "engine/getittaxed/service.py"
+        "engine/getittaxed/service.py",
+        "engine/getittaxed/deterministic/template_semantics.py",
+        "engine/getittaxed/deterministic/planner.py",
+        "engine/getittaxed/workbooks.py"
       ],
       "test_refs": [
         "test_application.EndToEndTests.test_template_change_invalidates_plan",
-        "test_planning_contract_resume.PlanningContractResume.test_contract_or_input_change_preserves_pending_and_accepted_checkpoints"
+        "test_planning_contract_resume.PlanningContractResume.test_contract_or_input_change_preserves_pending_and_accepted_checkpoints",
+        "test_scope_revision_evidence.ScopeRevisionEvidence.test_insert_reorder_rename_and_remove_obligations_including_hidden_sheets"
       ],
       "coverage": "partial",
-      "outstanding": "Compare obligation sets before and after sheet deletion."
+      "outstanding": "One obligation was removed while retained workbooks remained byte-identical. Verify removal within resumed, dependent jobs."
     },
     {
       "id": "GIT-031",
@@ -640,14 +658,17 @@
       "requirement": "The application shall resolve renamed worksheets, numbered annexures and references to them against the new workbook identity.",
       "implementation_refs": [
         "engine/getittaxed/workbook_references.py",
-        "engine/getittaxed/deterministic/planner.py"
+        "engine/getittaxed/deterministic/planner.py",
+        "engine/getittaxed/deterministic/template_semantics.py",
+        "engine/getittaxed/workbooks.py"
       ],
       "test_refs": [
         "test_deterministic_planner.DeterministicPlannerTests.test_explicit_expression_resolves_quoted_sheet_constant_and_output_dependency",
-        "test_compiler_v2.Compiler.test_renamed_moved_scope_alias_period_changed_schema_and_threshold"
+        "test_compiler_v2.Compiler.test_renamed_moved_scope_alias_period_changed_schema_and_threshold",
+        "test_scope_revision_evidence.ScopeRevisionEvidence.test_insert_reorder_rename_and_remove_obligations_including_hidden_sheets"
       ],
       "coverage": "partial",
-      "outstanding": "Rename sheets and every dependent formula together."
+      "outstanding": "Moving settings and outputs preserved calculations. Test a complete rename of dependent formulas and named ranges."
     },
     {
       "id": "GIT-032",
@@ -655,14 +676,17 @@
       "requirement": "The application shall handle reordered sheets without assuming sheet number determines calculation order or business meaning.",
       "implementation_refs": [
         "engine/getittaxed/deterministic/planner.py",
-        "engine/getittaxed/scheduler.py"
+        "engine/getittaxed/scheduler.py",
+        "engine/getittaxed/deterministic/template_semantics.py",
+        "engine/getittaxed/workbooks.py"
       ],
       "test_refs": [
         "test_service_release.ServiceReleaseTests.test_normal_model_path_uses_cross_sheet_requirements_and_namespaced_checkpoints",
-        "test_deterministic_planner.DeterministicPlannerTests.test_current_formula_dependencies_and_static_constants"
+        "test_deterministic_planner.DeterministicPlannerTests.test_current_formula_dependencies_and_static_constants",
+        "test_scope_revision_evidence.ScopeRevisionEvidence.test_insert_reorder_rename_and_remove_obligations_including_hidden_sheets"
       ],
       "coverage": "partial",
-      "outstanding": "Permute the same dependent worksheets."
+      "outstanding": "The moved output and split controls behaved correctly. Verify permutations of multi-step dependent schedules."
     },
     {
       "id": "GIT-033",
@@ -684,14 +708,21 @@
       "requirement": "The application shall detect header rows at arbitrary positions after introductory text and preambles.",
       "implementation_refs": [
         "engine/getittaxed/source_grid.py",
-        "engine/getittaxed/deterministic/template_semantics.py"
+        "engine/getittaxed/deterministic/template_semantics.py",
+        "engine/getittaxed/source_headers.py",
+        "engine/getittaxed/source_signatures.py"
       ],
       "test_refs": [
         "test_source_grid_roles.SourceGridTests.test_short_and_empty_reports_with_longer_preambles",
-        "test_source_header_decisions.SourceHeaderDecisions.test_preamble_needs_its_own_complete_exact_cell_binding"
+        "test_source_header_decisions.SourceHeaderDecisions.test_preamble_needs_its_own_complete_exact_cell_binding",
+        "test_late_grid_headings.LateGridHeadings.test_long_introductions_retain_every_row_and_sparse_physical_locations",
+        "test_late_grid_headings.LateGridHeadings.test_spilled_preamble_needs_every_exact_grounded_decision",
+        "test_late_grid_headings.LateGridHeadings.test_late_mixed_row_is_never_skipped_for_a_nicer_heading",
+        "test_source_signatures.SourceSignatures.test_prior_short_probe_and_unqualified_merged_headers_require_reindex",
+        "test_late_grid_headings.LateGridHeadings.test_spilled_single_column_source_is_replayed_without_claiming_a_later_header"
       ],
       "coverage": "partial",
-      "outstanding": "Include heading relocation in master and sources."
+      "outstanding": "Late headings behind long one-column preambles are checked. Arbitrary multi-table segmentation remains open."
     },
     {
       "id": "GIT-035",
@@ -963,15 +994,21 @@
       "requirement": "The application shall determine metric units, scale, currency and percentage representation from the current instruction and target formatting.",
       "implementation_refs": [
         "engine/getittaxed/number_formats.py",
-        "engine/getittaxed/percentages.py"
+        "engine/getittaxed/percentages.py",
+        "engine/getittaxed/execution.py",
+        "engine/getittaxed/relations.py",
+        "engine/getittaxed/relation_stages.py"
       ],
       "test_refs": [
         "test_number_formats.NumberFormatTests.test_fraction_publication_reopens_exact_value_and_style_and_records_unit",
         "test_number_formats.NumberFormatTests.test_points_or_untyped_values_cannot_silently_display_as_three_thousand_percent",
-        "test_percentages.PercentageTests.test_operand_units_normalize_points_without_changing_fractions"
+        "test_percentages.PercentageTests.test_operand_units_normalize_points_without_changing_fractions",
+        "test_reduction_units.ReductionUnits.test_scoped_replay_refuses_cross_currency_total_but_preserves_requested_filter",
+        "test_reduction_units.ReductionUnits.test_currency_context_after_projection_grouping_and_duplicates",
+        "test_reduction_units.ReductionUnits.test_fraction_needs_real_scaling_when_a_literal_percent_would_be_printed"
       ],
       "coverage": "partial",
-      "outstanding": "Verify currency and incompatible scales."
+      "outstanding": "Explicit currency columns guard reductions and selected percentage formats are checked. Prove conversions, mixed measurement units and currency propagation for all other financial paths."
     },
     {
       "id": "GIT-053",
@@ -1164,14 +1201,20 @@
       "section": 4,
       "requirement": "The application shall recognize source content by validated format signatures where feasible instead of trusting filename extensions alone.",
       "implementation_refs": [
-        "engine/getittaxed/sources.py"
+        "engine/getittaxed/sources.py",
+        "engine/getittaxed/source_signatures.py",
+        "engine/getittaxed/source_store.py",
+        "engine/getittaxed/catalog_proof.py"
       ],
       "test_refs": [
         "test_source_xlsb.Binary12ReaderTests.test_duplicate_package_part_and_wrong_workbook_type",
-        "test_source_xls.BinarySourceTests.test_truncated_workbook_fails_instead_of_accepting_partial_rows"
+        "test_source_xls.BinarySourceTests.test_truncated_workbook_fails_instead_of_accepting_partial_rows",
+        "test_source_signatures.SourceSignatures.test_renamed_workbook_keeps_path_identity_and_uses_validated_reader",
+        "test_source_signatures.SourceSignatures.test_other_zip_and_false_workbook_content_type_cannot_claim_xlsx",
+        "test_source_signatures.SourceSignatures.test_prior_wrong_delimiter_or_signature_remains_readable_but_not_executable"
       ],
       "coverage": "partial",
-      "outstanding": "Validate detection after extensions are changed."
+      "outstanding": "Validated standard SpreadsheetML files can override selected extensions. Verify other signatures, nested encodings and conflicts."
     },
     {
       "id": "GIT-066",
@@ -1207,14 +1250,23 @@
       "requirement": "The application shall exclude the application's own generated reports, caches and temporary artifacts from input unless expressly selected as evidence.",
       "implementation_refs": [
         "engine/getittaxed/paths.py",
-        "engine/getittaxed/sources.py"
+        "engine/getittaxed/sources.py",
+        "engine/getittaxed/source_artifacts.py"
       ],
       "test_refs": [
         "test_source_grid_roles.SourceGridTests.test_owner_metadata_has_both_ansi_and_unicode_signature_not_just_name",
-        "test_platform_continuation.ResumedOutputContainmentTests.test_retained_run_rejects_output_link_into_source"
+        "test_platform_continuation.ResumedOutputContainmentTests.test_retained_run_rejects_output_link_into_source",
+        "test_source_artifacts.ArtifactTests.test_prior_delivery_and_cache_mixed_with_new_inputs",
+        "test_source_artifacts.ArtifactTests.test_exact_opt_in_keeps_normal_reader_and_snapshot_checks",
+        "test_source_artifacts.ArtifactTests.test_altered_report_is_visible_and_quarantined",
+        "test_source_artifacts.ArtifactTests.test_similar_names_and_unrelated_sidecars_still_admitted",
+        "test_source_artifacts.ArtifactTests.test_archive_members_identified_even_if_manifest_comes_last",
+        "test_source_artifacts.ArtifactTests.test_second_service_run_excludes_prior_delivery",
+        "test_source_artifacts.ArtifactTests.test_tampered_prior_cache_and_renamed_shard",
+        "test_source_artifacts.ArtifactTests.test_prior_reader_cannot_reuse_accidentally_indexed_reports"
       ],
       "coverage": "partial",
-      "outstanding": "Test prior reports and caches inside a selected source root."
+      "outstanding": "Recognized delivery receipts and caches are checked. Isolated reports without their identifying evidence remain a risk."
     },
     {
       "id": "GIT-069",
@@ -1453,14 +1505,19 @@
       "section": 5,
       "requirement": "The application shall read delimited CSV, TSV and other user-declared separator formats, including escaped quotes and embedded line breaks.",
       "implementation_refs": [
-        "engine/getittaxed/sources.py"
+        "engine/getittaxed/sources.py",
+        "engine/getittaxed/analytics_input.py"
       ],
       "test_refs": [
         "test_source_coverage_v3.SourceCoverageTests.test_bom_utf16_csv_and_explicit_separator_keep_original_line_numbers",
-        "test_source_coverage_v3.SourceCoverageTests.test_semicolon_csv_without_directive_preserves_quoted_delimiters"
+        "test_source_coverage_v3.SourceCoverageTests.test_semicolon_csv_without_directive_preserves_quoted_delimiters",
+        "test_source_signatures.SourceSignatures.test_explicit_separator_preserves_lines_quotes_unicode_and_analytics",
+        "test_source_signatures.SourceSignatures.test_invalid_or_conflicting_declarations_never_reach_a_table",
+        "test_source_signatures.SourceSignatures.test_analytics_cannot_skip_unrecognized_lines_after_separator",
+        "test_source_signatures.SourceSignatures.test_prior_wrong_delimiter_or_signature_remains_readable_but_not_executable"
       ],
       "coverage": "partial",
-      "outstanding": "Add embedded newlines and custom separator coverage."
+      "outstanding": "Single-character sep= declarations are exercised. Verify all admitted encodings and the installed custom import paths."
     },
     {
       "id": "GIT-086",
@@ -1727,15 +1784,21 @@
       "section": 6,
       "requirement": "The application shall reconstruct merged and multi-row headers without inventing fields for unidentified columns.",
       "implementation_refs": [
-        "engine/getittaxed/source_grid.py"
+        "engine/getittaxed/source_grid.py",
+        "engine/getittaxed/source_headers.py",
+        "engine/getittaxed/source_signatures.py"
       ],
       "test_refs": [
         "test_headerless_grid.HeaderlessGridTests.test_hierarchical_numeric_headings_keep_the_textual_leaf",
         "test_source_header_compatibility.SourceHeaderCompatibilityTests.test_numeric_merged_hierarchy_does_not_authorize_an_unavailable_header",
-        "test_source_grid_roles.SourceGridTests.test_grouped_numeric_headings_and_unavailable_caption_keep_actual_anchor"
+        "test_source_grid_roles.SourceGridTests.test_grouped_numeric_headings_and_unavailable_caption_keep_actual_anchor",
+        "test_late_grid_headings.LateGridHeadings.test_merged_parents_disambiguate_repeated_leaves_with_exact_anchors",
+        "test_late_grid_headings.LateGridHeadings.test_no_hierarchy_for_conflicting_names_gap_unknown_cell_or_missing_merge",
+        "test_source_signatures.SourceSignatures.test_prior_short_probe_and_unqualified_merged_headers_require_reindex",
+        "test_late_grid_headings.LateGridHeadings.test_qualified_amount_requires_an_exact_parent_and_leaf_decision"
       ],
       "coverage": "partial",
-      "outstanding": "Compare multiple independent merged header hierarchies."
+      "outstanding": "Merged parents with repeated subordinate names are exercised. Nested and partially merged hierarchies need separate evaluation."
     },
     {
       "id": "GIT-104",
@@ -1774,15 +1837,20 @@
       "implementation_refs": [
         "engine/getittaxed/source_grid.py",
         "engine/getittaxed/execution.py",
-        "engine/getittaxed/source_snapshots.py"
+        "engine/getittaxed/source_snapshots.py",
+        "engine/getittaxed/sources.py",
+        "engine/getittaxed/source_signatures.py"
       ],
       "test_refs": [
         "test_evidence.EvidenceTests.test_lookup_and_projection_preserve_identifiers_and_exact_products",
         "test_deterministic_predicates.DeterministicPredicateTests.test_exact_identity_comparison_does_not_normalize_leading_zeros",
-        "test_source_snapshots.SnapshotReaders.test_explicit_fixed_width_preserves_unicode_leading_zero_and_late_errors"
+        "test_source_snapshots.SnapshotReaders.test_explicit_fixed_width_preserves_unicode_leading_zero_and_late_errors",
+        "test_fixed_width_source.FixedWidthSources.test_pure_zero_masks_preserve_observed_identity_and_unformatted_lexeme",
+        "test_fixed_width_source.FixedWidthSources.test_exact_integral_lexemes_only",
+        "test_source_signatures.SourceSignatures.test_prior_integer_mask_blocked_only_for_changed_numeric_display"
       ],
       "coverage": "partial",
-      "outstanding": "Include numeric keys distinguished only by display formatting."
+      "outstanding": "Simple OOXML zero masks and exact text preserve leading zeros. Check conditional, inherited and complex masks and other formats."
     },
     {
       "id": "GIT-107",
@@ -1854,14 +1922,18 @@
       "section": 6,
       "requirement": "The application shall recognize signed amounts, parentheses-based negatives and explicit debit/credit indicators without reversing polarity.",
       "implementation_refs": [
-        "engine/getittaxed/expressions.py"
+        "engine/getittaxed/expressions.py",
+        "engine/getittaxed/numeric_literals.py",
+        "engine/getittaxed/execution.py",
+        "engine/getittaxed/formula_extended.py"
       ],
       "test_refs": [
         "test_evidence_release.ReleaseEvidenceTests.test_signed_and_grouped_template_literals_keep_their_whole_value",
-        "test_legacy_stock_expiry_recipes.CurrentStockExpiryTests.test_adjustment_sign_and_explicit_duplicate_policy_follow_current_instruction"
+        "test_legacy_stock_expiry_recipes.CurrentStockExpiryTests.test_adjustment_sign_and_explicit_duplicate_policy_follow_current_instruction",
+        "test_reduction_units.ReductionUnits.test_accounting_negatives_do_not_reverse_math_or_assume_credit_policy"
       ],
       "coverage": "partial",
-      "outstanding": "Add parentheses and explicit debit and credit indicators."
+      "outstanding": "Complete accounting amounts with parentheses are checked. Debit and credit conventions still need explicit, scoped policy."
     },
     {
       "id": "GIT-111",
@@ -2303,11 +2375,14 @@
       "requirement": "The application shall expose the selected and excluded branch populations for user review.",
       "implementation_refs": [
         "engine/getittaxed/publication.py",
-        "engine/getittaxed/execution.py"
+        "engine/getittaxed/execution.py",
+        "engine/getittaxed/workspace.py"
       ],
       "test_refs": [
         "test_evidence.EvidenceTests.test_scoped_threshold_duplicates_lineage",
-        "test_service_release.ServiceReleaseTests.test_branch_failure_does_not_change_healthy_sibling_or_hide_manifest"
+        "test_service_release.ServiceReleaseTests.test_branch_failure_does_not_change_healthy_sibling_or_hide_manifest",
+        "test_workspace_populations.BranchPopulationTests.test_published_branch_rows_are_inspectable_locally_in_every_mode",
+        "test_workspace_populations.BranchPopulationTests.test_issue_evidence_is_bound_to_matching_task_and_checked_for_mutation"
       ],
       "coverage": "partial",
       "outstanding": "Verify desktop presentation of excluded populations."
@@ -3681,10 +3756,14 @@
       ],
       "test_refs": [
         "test_excel_extended.ExtendedFormulaTests.test_working_days_weekends_holidays_and_reverse_order",
-        "test_calendar_formulas_publication.FormulaTests.test_both_workbook_epochs_reference_openpyxl_conversion"
+        "test_calendar_formulas_publication.FormulaTests.test_both_workbook_epochs_reference_openpyxl_conversion",
+        "test_universal_audit_time.ClockFormulas.test_exact_fractions_rounding_and_date_components_in_both_epochs",
+        "test_universal_audit_time.ClockFormulas.test_numeric_serial_components_boundary_rounding_and_invalid_operands",
+        "test_universal_audit_time.ClockFormulas.test_current_input_replay_tamper_and_saved_numeric_formula_cache",
+        "test_universal_audit_time.ClockFormulas.test_native_clock_recalculation"
       ],
       "coverage": "partial",
-      "outstanding": "Verify locale and time-of-day edge cases."
+      "outstanding": "Clock components and integer TIME arguments are checked. Locale-specific parsing and all precision conventions remain open."
     },
     {
       "id": "GIT-229",
@@ -4054,7 +4133,8 @@
         "test_legacy_stock_expiry_recipes.CurrentStockExpiryTests.test_nonmoving_missing_purchase_preserves_current_signed_stock_fields",
         "test_legacy_stock_expiry_recipes.CurrentStockExpiryTests.test_source_percentage_proves_slow_eligibility_without_invented_sales_or_batch"
       ],
-      "coverage": "direct"
+      "coverage": "partial",
+      "outstanding": "Existing samples include supplied classifications. Derive movement from transactions with changed definitions, lookbacks and stock scope."
     },
     {
       "id": "GIT-252",
@@ -4184,7 +4264,8 @@
         "test_universal_audit.DynamicAudit.test_seeded_group_count_threshold_flips_only_newly_ineligible_groups",
         "test_universal_audit_scheme.SchemeReports.test_source_rows_and_exact_repeats_are_not_a_narrative_accounting_total"
       ],
-      "coverage": "direct"
+      "coverage": "partial",
+      "outstanding": "Synthetic frequency changes preserve qualifying groups. An independent comparison with the historical reporting population remains open."
     },
     {
       "id": "GIT-260",
@@ -5953,7 +6034,8 @@
         "test_alia_cognitive.CognitiveIntegration.test_task_portfolio_learns_only_actual_per_algorithm_attribution_receipts",
         "test_continual_source_strategy.StrategyAttributionTests.test_request_retry_cannot_rebind_inputs_or_stochastic_results_to_old_receipt"
       ],
-      "coverage": "direct"
+      "coverage": "partial",
+      "outstanding": "Check model version, effective configuration and outcome for each diagnostic execution, including unavailable models."
     },
     {
       "id": "GIT-377",
@@ -7357,11 +7439,16 @@
       "requirement": "The application shall redact credentials and sensitive client content from user-authorized diagnostics without hiding actionable failure categories.",
       "implementation_refs": [
         "engine/getittaxed/service.py",
-        "engine/getittaxed/providers.py"
+        "engine/getittaxed/providers.py",
+        "engine/getittaxed/diagnostics.py"
       ],
       "test_refs": [
         "test_provider_output_capacity.ProviderOutputCapacity.test_response_diagnostics_drop_arbitrary_strings_nested_content_and_invalid_usage",
-        "test_audit_memory.AuditMemoryTests.test_guidance_redacts_entire_authorization_and_quoted_credential_values"
+        "test_audit_memory.AuditMemoryTests.test_guidance_redacts_entire_authorization_and_quoted_credential_values",
+        "test_diagnostics.DiagnosticBundleTests.test_explicit_export_projects_safe_logs_categories_components_and_receipt_ids",
+        "test_diagnostics.DiagnosticBundleTests.test_reproducible_snapshot_changes_with_ledger_and_reports_truncation",
+        "test_diagnostics.DiagnosticBundleTests.test_malformed_metadata_and_damaged_checkpoint_do_not_disclose_messages",
+        "test_diagnostics.DiagnosticBundleTests.test_explicit_export_cannot_replace_an_existing_file"
       ],
       "coverage": "partial",
       "outstanding": "Verify a complete diagnostic bundle for client and credential redaction."
@@ -7699,7 +7786,8 @@
         "test_posix_recovery_launcher.PosixRecoveryLauncherTests.test_failed_native_health_restores_previous_application",
         "test_posix_recovery_launcher.PosixRecoveryLauncherTests.test_interrupted_rename_and_testing_restore_without_running_changed_application"
       ],
-      "coverage": "direct"
+      "coverage": "partial",
+      "outstanding": "POSIX rollback exercises small executables. Verify recovery with the actual signed app and bundled engine on every target."
     },
     {
       "id": "GIT-495",
@@ -7841,14 +7929,18 @@
       "implementation_refs": [
         "desktop/GetItTaxed.Desktop/MainWindow.xaml",
         "desktop/GetItTaxed.CrossPlatform/MainWindow.cs",
-        "engine/getittaxed/planning.py"
+        "engine/getittaxed/planning.py",
+        "engine/getittaxed/deterministic/template_semantics.py"
       ],
       "test_refs": [
         "test_independent_inventory_resilience.IndependentInventoryResilience.test_conflicting_blind_layout_retains_both_citations_and_peer",
-        "test_inventory_execution_barrier.InventoryExecutionBarrier.test_conflicting_company_periods_cannot_repair_using_the_first_period"
+        "test_inventory_execution_barrier.InventoryExecutionBarrier.test_conflicting_company_periods_cannot_repair_using_the_first_period",
+        "test_scope_revision_evidence.ScopeRevisionEvidence.test_conflict_explains_inclusive_window_difference_and_stops_calculation",
+        "test_scope_revision_evidence.ScopeRevisionEvidence.test_equivalent_periods_agree_and_invalid_declarations_are_never_inferred",
+        "test_scope_revision_evidence.ScopeRevisionEvidence.test_disjoint_nested_and_multiple_ranges_remain_blocked"
       ],
       "coverage": "partial",
-      "outstanding": "Demonstrate actionable alternatives and financial impact."
+      "outstanding": "Conflicting resolved date windows show the inclusive differences. The financial impact and other interpretation questions remain open."
     },
     {
       "id": "GIT-505",
@@ -8093,14 +8185,19 @@
       "section": 26,
       "requirement": "The application shall provide a reproducible support bundle with redacted logs, component versions, error categories and receipt identifiers, generated only on user request.",
       "implementation_refs": [
-        "engine/getittaxed/service.py"
+        "engine/getittaxed/service.py",
+        "engine/getittaxed/diagnostics.py"
       ],
       "test_refs": [
         "test_provider_output_capacity.ProviderOutputCapacity.test_response_diagnostics_drop_arbitrary_strings_nested_content_and_invalid_usage",
-        "test_audit_memory.AuditMemoryTests.test_guidance_redacts_entire_authorization_and_quoted_credential_values"
+        "test_audit_memory.AuditMemoryTests.test_guidance_redacts_entire_authorization_and_quoted_credential_values",
+        "test_diagnostics.DiagnosticBundleTests.test_explicit_export_projects_safe_logs_categories_components_and_receipt_ids",
+        "test_diagnostics.DiagnosticBundleTests.test_reproducible_snapshot_changes_with_ledger_and_reports_truncation",
+        "test_diagnostics.DiagnosticBundleTests.test_malformed_metadata_and_damaged_checkpoint_do_not_disclose_messages",
+        "test_diagnostics.DiagnosticBundleTests.test_explicit_export_cannot_replace_an_existing_file"
       ],
       "coverage": "partial",
-      "outstanding": "Validate opt-in bundle content and redaction on native hosts."
+      "outstanding": "Allowlisted diagnostics include versions and receipt identifiers. Verify native saves and the redaction boundary on all targets."
     },
     {
       "id": "GIT-521",
@@ -8262,7 +8359,8 @@
         "test_aicl_audit_integration.ApplicationLearningBoundaryTests.test_learning_disabled_keeps_complete_independent_financial_execution",
         "test_universal_acceptance.UniversalAcceptanceTests.test_mode_equivalence_disabled_ml_and_outage"
       ],
-      "coverage": "direct"
+      "coverage": "partial",
+      "outstanding": "Scripted local routing covers selected three-mode and outage cases. Exercise live providers and unavailable learning services in combination."
     },
     {
       "id": "GIT-531",
@@ -8343,7 +8441,8 @@
         "test_financial_execution_benchmark.FinancialExecutionBenchmark.test_saved_numeric_tampering_is_rejected_despite_verified_application_status",
         "test_full_acceptance.FullAcceptance.test_wrong_amount_and_formula_cache_both_fail"
       ],
-      "coverage": "direct"
+      "coverage": "partial",
+      "outstanding": "Saved-value, identity and cache tampering are detected. Compare every eligible record and output with the independent business reference."
     },
     {
       "id": "GIT-536",

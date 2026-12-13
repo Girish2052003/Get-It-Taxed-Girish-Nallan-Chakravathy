@@ -122,6 +122,13 @@ public partial class MainWindow
             WsDetail(section, "Calculation checks", analytics["verification"]);
             WsDetail(section, "Source IDs, paths, sheets and hashes", analytics["sources"]);
         }
+        if (response["populations"] is JsonArray { Count: > 0 } inputs)
+        {
+            WsLabel(card, "Select a source to inspect included rows and exclusions by reason. These are branch inputs before joins or later task filters. A dash means unavailable. Truncated exclusions show examples only.");
+            WsTable(card, "Branch populations", inputs, "source", "selected_count", ["excluded_count","branch","sheet","task_id","excluded_rows_truncated"]);
+        }
+        else if (response.Text("action") == "audit")
+            WsLabel(card, "No source row selections were recorded for the matching cells.");
         WsTable(card, "Cell evidence", response["evidence"], "sheet", "cell", ["status","branch","reason"]);
         WsTable(card, "Unresolved issues", response["issues"], "category", "reason", ["sheet","branch","cell"]);
         if (response["audit"] is JsonObject audit) WsDetail(card, "Audit evidence", audit);
@@ -261,6 +268,12 @@ public partial class MainWindow
                     foreach (var item in issues) await writer.WriteLineAsync(WsDetails(item) + Environment.NewLine);
                     wsStatus.Text = "Issue list saved to " + path;
                 });
+            WsButton(actions, "Review branch populations", () =>
+            {
+                wsAuditId = id;
+                wsPrompt.Text = "Show selected and excluded branch rows";
+                return SubmitWorkspaceAsync("ask");
+            });
             WsButton(actions, "Ask about this audit", () =>
             {
                 wsPrompt.Text = prompt.Length > 0 ? prompt : "Show all unresolved audit requirements";
