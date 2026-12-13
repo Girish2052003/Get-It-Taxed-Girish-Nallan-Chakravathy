@@ -703,9 +703,11 @@ def final_accountability(plan, template, outcome, *, provisional_task=None):
     for key in partial_unknowns:
         formula = originals.get(key, {}).get("formula")
         writes.append({"sheet": key[0], "cell": key[1], "kind": "formula" if formula else "value", "value": formula or None})
-    issue_by_task = {i.get("task_id"): i for i in issues}
+    # Unowned warnings belong to the workbook or a specific source cell.
+    # A missing task ID is never a common identity for unrelated instructions.
+    issue_by_task = {i["task_id"]: i for i in issues if i.get("task_id") in tasks}
     failure_evidence_refs = {issue.get("task_id"): (index, issue) for index, issue in enumerate(outcome["issues"])
-                             if issue.get("evidence")}
+                             if issue.get("task_id") in tasks and issue.get("evidence")}
     entries = []
     def unresolved_projection_entry(key, classification=None):
         unknown = partial_unknowns[key]

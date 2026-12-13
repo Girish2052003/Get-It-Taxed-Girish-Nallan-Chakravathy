@@ -82,6 +82,11 @@ class ReportPublication(unittest.TestCase):
                 self.assertEqual(caption, saved.active["A3"].value)
                 if case == "general":
                     self.assertIn("exact_decimal_text", categories)
+                    ledger = json.loads(next((root / ("out"+case)).rglob("*-accountability.json")).read_bytes())
+                    wording = next(c for c in ledger["cells"] if c["cell"] == "A3")
+                    self.assertEqual("unresolved", wording["status"])
+                    self.assertNotIn("decimals", wording["reason"])
+                    self.assertNotIn("evidence_ref", wording)
                     self.assertEqual("100.00000000000001", saved.active["D6"].value)
                     self.assertEqual("-30.00000000000001", saved.active["G7"].value)
                     self.assertEqual("018", saved.active["B7"].value)
