@@ -59,3 +59,17 @@ class WorkspaceRowCountTests(unittest.TestCase):
                     self.assertEqual(result["forecast"]["predictions"][0]["date"], "2024-05-01")
             finally:
                 app.shutdown()
+
+    def test_quantity_question_keeps_explicit_measure_and_operation(self):
+        from getittaxed.workspace import _route
+        for phrase in ("How many units might follow?", "What number of pieces will be needed?"):
+            for action in ("forecast", "analytics"):
+                chosen, edits, info = _route(None, None, "deterministic",
+                                             {"action": action, "metric": "Produced volume"}, phrase)
+                self.assertEqual(chosen, action)
+                self.assertEqual(edits, {})
+                self.assertFalse(info["agent_attempted"])
+        for phrase in ("How many data rows?", "Number of physical rows",
+                       "How many distinct parts?", "How many records where output is positive?"):
+            with self.subTest(phrase=phrase), self.assertRaises(ValueError):
+                interpret(phrase, metric="Produced volume")

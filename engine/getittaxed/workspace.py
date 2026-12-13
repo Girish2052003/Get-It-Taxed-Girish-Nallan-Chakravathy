@@ -50,6 +50,12 @@ def _count_query(text, metric):
     words = re.sub(r'"[^"]*"|\[[^\]]*\]', "", phrase)
     if metric != COUNT_METRIC and not re.search(r"\b(?:counts?|counting|how many|number of)\b", words, re.I):
         return None
+    # "How many" can also ask for a quantity in the selected measure's
+    # native units. Only divert an explicit measure to count validation
+    # when the question actually references records or a counting operation.
+    if metric and metric != COUNT_METRIC and not re.search(
+            r"\b(?:counts?|counting|rows?|records?|lines?|distinct|unique)\b", words, re.I):
+        return None
     if metric == COUNT_METRIC and re.fullmatch(r"(?:forecast|predict|analy[sz]e|show)(?: (?:for )?(?:the )?next .+)?", phrase, re.I):
         verb, _, tail = phrase.partition(" ")
         phrase = (verb + " row count " + tail).strip()
