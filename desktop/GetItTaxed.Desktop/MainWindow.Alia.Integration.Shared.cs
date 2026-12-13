@@ -19,6 +19,16 @@ public partial class MainWindow
         var originalIntelligence = (JsonObject)(await client.RequestAsync("intelligence.status"))["config"]!.DeepClone();
         var evidence = new JsonObject { ["actual_button_clicks"] = true, ["real_private_engine"] = true,
             ["synthetic_only"] = true, ["model_inference_tested"] = false, ["persistent_startup_tested"] = false };
+        foreach (var (method, mode) in new[] { ("demo.start", "deterministic"), ("models.acceptance.start", "agentic"),
+                     ("audit.start", "deterministic"), ("audit.start", "hybrid"), ("audit.start", "agentic") })
+        {
+            var queued = new JsonObject { ["run_id"] = "queued-probe", ["status"] = "queued" };
+            var input = method == "audit.start" ? new JsonObject { ["execution_mode"] = mode } : null;
+            LearningRequire(SetQueuedAuditMode(queued, method, input) == mode
+                && AuditModeLabel(queued) == AuditModes.Single(item => item.Id == mode).Label,
+                "The pending audit showed a different execution mode.");
+        }
+        evidence["queued_mode_matches_sample_and_audit"] = true;
         Action<EngineEvent> observe = signal => PostAliaProbeEvent(signal);
         client.EventReceived += observe;
         try

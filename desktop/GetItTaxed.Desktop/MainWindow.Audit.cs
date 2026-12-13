@@ -214,7 +214,7 @@ public partial class MainWindow
                 ["demonstration"] = method == "demo.start",
                 ["model_acceptance"] = method == "models.acceptance.start",
             };
-            if (method == "audit.start") { aliaLastStartedMode = parameters.Text("execution_mode"); activeRun["execution_mode"] = aliaLastStartedMode; activeRun["execution_mode_contract"] = 1; }
+            aliaLastStartedMode = SetQueuedAuditMode(activeRun, method, parameters);
             aliaAuditProgress.Text = "";
             RenderActiveRun();
             ShowNotice(method switch

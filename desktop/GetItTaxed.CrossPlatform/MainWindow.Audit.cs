@@ -82,7 +82,7 @@ public sealed partial class MainWindow
         string id = result.Text("run_id");
         if (id.Length == 0) throw new InvalidOperationException("The engine did not return an audit identifier.");
         activeRequestRevision++; activeRun = new JsonObject { ["run_id"] = id, ["status"] = "queued" };
-        if (method == "audit.start") { aliaLastStartedMode = input.Text("execution_mode"); activeRun["execution_mode"] = aliaLastStartedMode; activeRun["execution_mode_contract"] = 1; }
+        aliaLastStartedMode = SetQueuedAuditMode(activeRun, method, input);
         aliaAuditProgress.Text = "";
         auditActivity.Text = ""; RenderAudit(); await RefreshActiveAsync(); await RefreshHistoryAsync();
         }

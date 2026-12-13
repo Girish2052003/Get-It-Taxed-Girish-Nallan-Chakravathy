@@ -510,6 +510,9 @@
                 <DockPanel>
                     <Button DockPanel.Dock="Right" Content="Dismiss" Click="DismissNotice_Click" Margin="14,0,0,0"
                             VerticalAlignment="Center" />
+                    <TextBlock x:Name="NoticeSeverity" DockPanel.Dock="Left" Text="Attention ·"
+                               FontWeight="SemiBold" Margin="0,0,5,0" VerticalAlignment="Center"
+                               Visibility="Collapsed" />
                     <TextBlock x:Name="NoticeText" TextWrapping="Wrap" VerticalAlignment="Center"
                                AutomationProperties.LiveSetting="Polite" />
                 </DockPanel>

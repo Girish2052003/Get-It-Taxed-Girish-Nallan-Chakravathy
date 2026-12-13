@@ -53,6 +53,20 @@ public partial class MainWindow
             + " · " + Value.NumberText("passes", "0") + " passes · " + Value.NumberText("failures", "0") + " failures";
     }
     private string SelectedAuditMode => auditModeButtons.FirstOrDefault(item => item.Value.IsChecked is true).Key ?? "deterministic";
+    // The sample RPCs take no parameters. Show their fixed modes until the first status arrives.
+    private static string SetQueuedAuditMode(JsonObject run, string method, JsonObject? input)
+    {
+        string mode = method switch
+        {
+            "demo.start" => "deterministic",
+            "models.acceptance.start" => "agentic",
+            "audit.start" => input.Text("execution_mode"),
+            _ => throw new ArgumentOutOfRangeException(nameof(method))
+        };
+        run["execution_mode"] = mode;
+        run["execution_mode_contract"] = 1;
+        return mode;
+    }
     private static string AuditModeLabel(JsonNode? run)
     {
         if (run is null || run.Text("run_id").Length == 0) return "No audit selected";
