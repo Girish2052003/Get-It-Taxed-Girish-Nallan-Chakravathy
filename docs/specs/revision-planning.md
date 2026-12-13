@@ -15,3 +15,9 @@ The retained fragments precede dependency repair. Every run repeats grounding, m
 ## Scope of verification
 
 Run `python -m unittest engine.tests.test_revision_planning` with the engine on the Python module path. The suite compares selectively recompiled plans to fresh compilation, exercises mutations and cycles, checks tampered artifacts and opens reports from two real worker invocations. Cross-session, imported, hybrid and agentic plans use their existing planning paths. These tests establish bounded evidence for GIT-269. They do not prove global minimality for arbitrary models or source semantics.
+
+## Where an unresolved instruction belongs
+
+A formatted empty cell next to unfamiliar wording does not establish a destination. When a caption fails to parse and has no explicit address or output marker, the planner records the caption, its modifiers and the adjacent candidate as unresolved. None can supply a verified input. The planner spends no repair attempts on an inferred task for that blank. Another rule that claims the same cell creates a conflict, regardless of worksheet order.
+
+Explicit addresses and marked outputs still get accountable tasks. A supported scalar instruction can still use a single adjacent destination. The distinction preserves formatting, prevents a formula from silently reading a disputed cell as zero and keeps unresolved instructions visible during review. See the adjacency and caption cases in `engine/tests/test_deterministic_planner.py`.

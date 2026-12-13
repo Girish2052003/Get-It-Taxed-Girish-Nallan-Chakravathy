@@ -243,8 +243,78 @@ def _pack(rows, lineage, labels, windows, rolling):
     return {"series": points, "series_lineage": origins}
 
 
+def _cutoff(origin, cal, stamps, sparse):
+    """Train through complete periods and skip an observed tail in every projection."""
+    from .forecast import Insufficient
+
+    windows, warnings = _windows(origin, cal, stamps, sparse)
+    lead_offset = int(windows[-1][2] < len(stamps))
+    if lead_offset:
+        if cal.distance(windows[-1][0], cal.bucket(stamps[-1])) != 1:
+            raise Insufficient("The last incomplete period follows a gap in measured history.")
+        warnings.append("The trailing period is partly observed. Forecasts begin with the next full period.")
+    return windows, warnings, lead_offset
+
+
+def complete_source(params, analysis):
+    """Keep the original verified analytics intact, trimming only forecast inputs.
+
+    A single-resolution source request arrives aggregated at the selected
+    frequency. Recover the finer timestamps before deciding whether its first
+    and last aggregates cover complete intervals. Caller-declared series do
+    not participate in this path.
+    """
+    profile = analysis.get("temporal_profile", {})
+    if not profile.get("merged_timestamps") or not params.get("series"):
+        return params, 0
+    instants = [_stamp(row["instant"]) for row in analysis["time_evidence"]]
+    target = calendar_for(analysis["calendar"], instants)
+    # Date-only rows and local wall times can share a day, but cannot
+    # establish a common clock more precise than that day.
+    if any(not isinstance(s, datetime) for s in instants):
+        instants = [_clock(s).date() for s in instants]
+    options = {k: target.settings[k] for k in ("working_days", "holidays", "fiscal_month") if k in target.settings}
+    native = profile["recommendation"]
+    # Let the automatic clock detector anchor repeated subday steps at
+    # the first actual timestamp instead of rounding back to midnight.
+    if native["frequency"] == "custom":
+        native = {"frequency": "auto"}
+    origin = calendar_for({**options, **native}, instants)
+    if origin.frequency == target.frequency and origin.settings == target.settings:
+        return params, 0
+    stamps = sorted({origin.bucket(s) for s in instants})
+    windows, warnings, offset = _cutoff(origin, target, stamps, origin.frequency in ("minutely", "hourly", "daily"))
+    eligible = {stamp.isoformat() for stamp, _, _ in windows}
+    if not eligible <= {row["date"] for row in params["series"]}:
+        raise ArithmeticError("Complete calendar periods disagree with verified analytics.")
+
+    def retain(parent):
+        points = [p for p in parent["series"] if p["date"] in eligible]
+        lineage = []
+        total, exact = Decimal(0), Fraction()
+        amounts = {p["date"]: number(p["value"]) for p in points}
+        for item in parent["series_lineage"]:
+            key = item["date"]
+            if key not in eligible:
+                continue
+            total += amounts[key]
+            exact += Fraction(amounts[key])
+            if Fraction(total) != exact:
+                raise ArithmeticError("Retained cumulative values disagree with exact observed amounts.")
+            lineage.append({**item, "cumulative": None if target.rolling_days else format(total, "f")})
+        if set(amounts) != {item["date"] for item in lineage}:
+            raise ArithmeticError("Withholding partial periods lost source references.")
+        return {"series": points, "series_lineage": lineage}
+
+    result = {**params, "warnings": [*params["warnings"], *warnings]}
+    if len(eligible) != len(params["series"]):
+        result.update(retain(params))
+        result["group_series"] = [{**g, **retain(g)} for g in params["group_series"]]
+    return result, offset
+
+
 def _population(params, analysis, origin, ordered, cal, memory, earlier):
-    from .forecast import Insufficient, Rejected
+    from .forecast import Rejected
 
     stamps = [s for s, _ in ordered]
     labels = {row["date"]: i for i, (_, row) in enumerate(ordered)}
@@ -253,12 +323,7 @@ def _population(params, analysis, origin, ordered, cal, memory, earlier):
         for row in analysis["time_evidence"]:
             validate_precision(_stamp(row["instant"]), row["precision"], cal)
     events = bool(analysis) and origin.frequency in ("minutely", "hourly", "daily")
-    windows, warnings = _windows(origin, cal, stamps, events)
-    lead_offset = int(windows[-1][2] < len(stamps))
-    if lead_offset:
-        if cal.distance(windows[-1][0], cal.bucket(stamps[-1])) != 1:
-            raise Insufficient("The last incomplete period follows a gap in measured history.")
-        warnings.append("The trailing period is partly observed. Forecasts begin with the next full period.")
+    windows, warnings, lead_offset = _cutoff(origin, cal, stamps, events)
     groups = params.get("group_series", [])
     if not isinstance(groups, list):
         raise ValueError("Group data must be a list.")

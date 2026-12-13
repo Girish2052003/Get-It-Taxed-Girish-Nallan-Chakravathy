@@ -107,6 +107,7 @@ class FailureRecoveryTests(unittest.TestCase):
         with patch.object(app, "_launch"), patch.object(TemplatePlanner, "build", fail_after_review):
             run = app.start(
                 {
+                    "execution_mode": "agentic",
                     "template_path": str(self.template),
                     "source_path": str(self.root / "source"),
                     "output_dir": str(self.root / "reports"),

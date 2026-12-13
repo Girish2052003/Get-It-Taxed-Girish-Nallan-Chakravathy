@@ -399,6 +399,7 @@ def discover(template):
     entries = list(records(template))
     scope, consumed, issues = _scope(template, original, entries)
     intents, requirements, used_labels = {}, [], set(consumed)
+    unlocated = defaultdict(list)
     from ..invoice_reports import discover as invoice_reports
     from ..scheme_reports import discover as scheme_reports
     for requirement, intent, review in (*invoice_reports(entries), *scheme_reports(entries)):
@@ -448,6 +449,12 @@ def discover(template):
             columns = []
             if target is None:
                 target = _adjacent_target(ref, sheets[ref["sheet"]], original)
+                if target and error and original[target_sheet, target].get("value") is None:
+                    # Styling alone cannot turn an unparsed instruction into a
+                    # scalar output. Keep both positions out of verified inputs.
+                    # Explicit addresses and output markers remain real tasks.
+                    unlocated[target_sheet, target].append(([ref, *associated], error))
+                    continue
         if target is None:
             issues.append({"category": error.category if error else "ambiguous", "reason": str(error) if error else "The instruction has no uniquely evidenced output location.", "sheet": ref["sheet"], **({"cell": ref["cell"]} if "cell" in ref else {"instruction_id": ref["instruction_id"]})})
             continue
@@ -468,6 +475,18 @@ def discover(template):
             intent = {"error": {"category": "contradictory", "reason": "Multiple different current instructions claim the same output."}}
         intents[target_key] = intent
         requirements.append(req)
+    # Resolve collisions only after scanning every sheet, so moving a caption
+    # before or after a conflicting declaration cannot change the decision.
+    for (sheet, target), proposals in unlocated.items():
+        reason = "A blank beside unresolved wording has no confirmed output mapping."
+        for refs, error in proposals:
+            for item in refs:
+                issues.append({"category": error.category, "reason": str(error),
+                               "sheet": item["sheet"], "cell": item["cell"]})
+        if (sheet, target) in intents:
+            reason = "A requested output overlaps a possible destination of unresolved wording."
+            intents[sheet, target] = {"error": {"category": "contradictory", "reason": reason}}
+        issues.append({"category": "ambiguous", "reason": reason, "sheet": sheet, "cell": target})
     # An explicit output marker cannot silently remain presentation content.
     occupied = {(req["sheet"], req["target"]) for req in requirements}
     for ref, cell in entries:

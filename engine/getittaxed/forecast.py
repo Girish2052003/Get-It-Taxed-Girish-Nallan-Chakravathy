@@ -50,7 +50,11 @@ def _settings(params, calendar, stamps, lead_offset):
     if type(ml) is not bool or not isinstance(disabled, list) or not all(isinstance(s, str) for s in disabled):
         raise ValueError("Invalid learning preference.")
     memory = _int(params, "max_memory_mb", 256, 1, 2**31 - 1)
-    horizon = _int(params, "horizon", 0, 0, MAX_PERIODS) or automatic_horizon(calendar, stamps)
+    horizon = _int(params, "horizon", 0, 0, MAX_PERIODS)
+    if not horizon:
+        if lead_offset:
+            stamps = [*stamps[:-1], calendar.shift(stamps[-1], lead_offset)]
+        horizon = automatic_horizon(calendar, stamps)
     if n * 2048 + (horizon + lead_offset) * 3072 > available_forecast_bytes(memory):
         raise Rejected("Forecast exceeds the estimated memory budget. Shorten the range or raise max_memory_mb.")
     default_test = min(12, max(2, n // 8))
@@ -336,13 +340,11 @@ def _execute(params, deadline=None, *, row_count=False, lead_offset=0):
         residuals = [D(row["actual"]) - D(row["prediction"]) for row in rows]
         baseline = [D(row["actual"]) - D(row["baseline"]) for row in rows]
         radius = half_width(lead)
-        if row_count:
-            # Report coverage for the same rounded, constrained bounds a reader sees.
-            limits = [bounds(D(row["prediction"]), radius) for row in rows]
-            covered = sum(D(low) <= D(row["actual"]) <= D(high)
-                          for row, (low, high) in zip(rows, limits))
-        else:
-            covered = sum(abs(e) <= radius for e in residuals)
+        # Replay the same published endpoints for signed amounts and counts.
+        # A rounded bound can exclude a precise actual inside the raw radius.
+        limits = [bounds(D(row["prediction"]), radius) for row in rows]
+        covered = sum(D(low) <= D(row["actual"]) <= D(high)
+                      for row, (low, high) in zip(rows, limits))
         evaluation = {"lead": lead, **score(residuals), "baseline": score(baseline),
                       "covered": covered, "empirical_radius": lead in widths,
                       "calibration_count": len(calibration_by_lead.get(lead, [])),
@@ -483,13 +485,16 @@ def _forecast(params, analysis):
         with localcontext() as ctx:
             ctx.prec = 256
             ctx.rounding = ROUND_HALF_EVEN
-            from .multiresolution import run, requested
+            from .multiresolution import complete_source, requested, run
             if requested(params):
                 report = run(params, analysis, _execute)
             else:
-                if analysis is None and "series" in params and frequency(params.get("frequency", "monthly")) == "rolling":
+                lead_offset = 0
+                if analysis is not None:
+                    params, lead_offset = complete_source(params, analysis)
+                elif "series" in params and frequency(params.get("frequency", "monthly")) == "rolling":
                     params = rolling_input(params)
-                report = _execute(params, row_count=row_count)
+                report = _execute(params, row_count=row_count, lead_offset=lead_offset)
             if evidence and report["status"] == "ok":
                 report["verification"] = {**report["verification"], "accounting_evidence_sha256": digest(evidence)}
                 report["receipt_sha256"] = receipt(report)

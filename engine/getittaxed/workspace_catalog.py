@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 
 from .config import DEFAULTS
-from .modes import MODES, mode_of
+from .modes import MODES, mode_name
 
 FACTORY_VERSION = "0.7.0-maximum.1"
 RUNTIME = (
@@ -139,7 +139,7 @@ AGENT_KEYS = {
 
 
 def schema(mode, config):
-    mode_of(mode)
+    mode_name(mode)
     fields = {}
 
     def add(

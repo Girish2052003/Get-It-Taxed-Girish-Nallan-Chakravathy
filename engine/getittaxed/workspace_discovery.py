@@ -11,7 +11,7 @@ from .catalog_proof import verify_catalog
 from .expressions import _FUNCTIONS
 from .forecast_models import MODELS, ML_MODELS
 from .source_archives import ARCHIVE_SUFFIXES
-from .workspace_settings import schema
+from .workspace_settings import Profiles, schema
 
 TEMPLATES = {".xlsx", ".xlsm", ".xltx"}
 
@@ -34,10 +34,11 @@ def discover(params):
 
 
 def capabilities(app, params):
-    from .modes import mode_of
-    mode = mode_of(params.get("mode", "deterministic"))
-    config = app.store.public_config()
-    learning, _ = app._capture_learning()
+    from .modes import requested_mode
+    profiles = Profiles(app)
+    mode = requested_mode(params, profiles.default_mode)
+    config = profiles.execution(mode, params)
+    learning = profiles.learning
     result = []
     def add(family, label, status="usable", detail=""):
         result.append(dict(family=family, name=label, status=status, detail=detail))

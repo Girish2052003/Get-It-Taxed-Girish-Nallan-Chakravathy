@@ -58,7 +58,7 @@ The Maximum Experience policy in `v07-amendments.md` governs a new installation.
 
 | New interactive installation | Expected value |
 | --- | --- |
-| Workspace and initial audit selector | Full Deterministic. A saved global default can select another mode. Legacy audit requests without a mode retain the agentic compatibility behavior in `modes/controller.py`. |
+| Workspace, audit selector and headless runs | Full Deterministic. A saved global default can select another mode. Existing audits retain the mode captured at creation. |
 | Network and remote AI | Offline, remote AI disabled |
 | Worker selection and evidence page sizing | Automatic on fresh interactive initialization. The compatibility defaults for explicit programmatic settings are manual. |
 | Fallback evidence page size | 11,000 bytes |
@@ -139,6 +139,10 @@ For AIUX-061 through AIUX-070, try “Make the interface dark, use a blue accent
 | Worker budget and persistence | Mode-specific | Mode-specific | Mode-specific |
 | Model routing and reasoning budget | Agent routing and token/tool controls omitted | Mode-specific routes and limits, provider-level reasoning options | Mode-specific routes and limits, provider-level reasoning options |
 | Escalation | Unsupported work stays visible for local review | Missing assistance can leave work unresolved while preserving verified local work | Unavailable required routing surfaces an error |
+
+**Choosing a mode for new work.** When a caller omits the mode, `workspace.run`, `workspace.capabilities`, profile operations, `audit.start` and the command-line `run` command use the active account’s saved global `default_mode`. A new account starts with `deterministic`. A caller may override the choice for one operation using the exact value `deterministic`, `hybrid` or `agentic`. Workspace requests use `mode`, audits use `execution_mode`, and the CLI uses `--mode`. Nulls, empty strings, objects, conflicting aliases, duplicate JSON fields and repeated mode flags are rejected. Switching a default grants no network or credential permission.
+
+Resumed audits and correction investigations use the original audit’s validated execution mode. Only historical records that predate mode commitments retain the implicit agentic fallback. The offline demonstration always uses deterministic execution. The separate configured-model diagnostic explicitly tests agentic execution on synthetic data and requires configured providers. Run `python -B -m unittest engine.tests.test_new_request_modes` with the engine on the Python import path to check the admission rules, restart and factory reset.
 
 Inspect `workspace._route`, `modes/controller.py`, `modes/hybrid.py` and `service.py`. The workspace classifier may choose analytics, forecast or help. Its input includes the question, so keep confidential content out of prompts sent to a provider. The classifier does not receive attached workbooks or previous conversations through this route. Audit planning uses separate evidence-handling logic. A deterministic calculation boundary does not disable independent provider administration or authorized update traffic.
 

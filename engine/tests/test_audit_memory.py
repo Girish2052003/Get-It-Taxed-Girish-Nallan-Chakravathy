@@ -702,7 +702,7 @@ class AuditMemoryTests(unittest.TestCase):
         plan = json.loads(Path(paths.pop("plan_path")).read_text(encoding="utf-8"))
         with planner_server(plan) as (port, first_requests):
             app.store.save(model_settings(port))
-            first = wait_for_memory_audit(app, app.start(paths)["run_id"])
+            first = wait_for_memory_audit(app, app.start({**paths, "execution_mode": "agentic"})["run_id"])
         self.assertEqual("verified", first["status"], first["issues"])
         self.assertEqual(2, first["summary"]["branches"])
         self.assertTrue(first["learning"]["learned"], first["learning"])
@@ -740,7 +740,7 @@ class AuditMemoryTests(unittest.TestCase):
         plan["template_sha256"] = workbooks.digest_file(paths["template_path"])
         with planner_server(plan) as (port, second_requests):
             app.store.save(model_settings(port))
-            second = wait_for_memory_audit(app, app.start(paths)["run_id"])
+            second = wait_for_memory_audit(app, app.start({**paths, "execution_mode": "agentic"})["run_id"])
         self.assertEqual("verified", second["status"], second["issues"])
         self.assertEqual(2, second["summary"]["branches"])
         self.assertTrue(second["learning"]["learned"], second["learning"])

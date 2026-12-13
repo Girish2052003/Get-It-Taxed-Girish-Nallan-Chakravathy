@@ -248,7 +248,7 @@ class ServiceReleaseTests(unittest.TestCase):
         plan = json.loads(Path(paths.pop("plan_path")).read_text())
         with planner_server(plan) as (port, state):
             self.app.store.save(model_settings(port))
-            run = self.app.start(paths)["run_id"]
+            run = self.app.start({**paths, "execution_mode": "agentic"})["run_id"]
             record = wait_for(self.app, run)
         self.assertEqual(record["status"], "verified", record["issues"])
         self.assertEqual(record["summary"]["branches"], 2)
@@ -272,7 +272,7 @@ class ServiceReleaseTests(unittest.TestCase):
         with planner_server(plan) as (port, state):
             state["fail_next"] = True
             self.app.store.save(model_settings(port))
-            run = self.app.start(paths)["run_id"]
+            run = self.app.start({**paths, "execution_mode": "agentic"})["run_id"]
             record = wait_for(self.app, run)
             self.assertEqual(record["status"], "waiting", record["issues"])
             self.assertFalse((self.app._run_path(run) / "plan.json").exists())
@@ -290,7 +290,7 @@ class ServiceReleaseTests(unittest.TestCase):
         with planner_server(plan) as (port, state):
             state["blocked"] = True
             self.app.store.save(model_settings(port))
-            run = self.app.start(paths)["run_id"]
+            run = self.app.start({**paths, "execution_mode": "agentic"})["run_id"]
             self.assertTrue(state["entered"].wait(10))
             start = time.monotonic()
             self.app.cancel(run)
@@ -348,7 +348,7 @@ class ServiceReleaseTests(unittest.TestCase):
         settings["profiles"][0]["base_url"] = "https://model.example.invalid/v1"
         self.app.store.save(settings)
         with patch.object(self.app, "_launch", lambda run: None):
-            run = self.app.start(paths)["run_id"]
+            run = self.app.start({**paths, "execution_mode": "agentic"})["run_id"]
         self.app._update(run, status="cancelled")
         self.app.store.save({**settings, "network_mode": "offline", "allow_remote_ai": False})
         self.app.resume(run)

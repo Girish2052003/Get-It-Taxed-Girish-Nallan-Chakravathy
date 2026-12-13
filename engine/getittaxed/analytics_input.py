@@ -53,6 +53,11 @@ COUNT_METRIC = "Count of rows"
 _NUMBER = re.compile(NUMBER + r"(?:[eE][+-]?[0-9]+)?")
 
 
+def missing(value):
+    """Treat empty or whitespace-only keys as absent, preserving every other spelling."""
+    return value is None or isinstance(value, str) and not value.strip()
+
+
 def normalize(name):
     if not isinstance(name, str) or not name.strip():
         raise ValueError("A field name must be nonempty text")
@@ -292,7 +297,7 @@ def _join(base, lookup, mapped):
     index = {}
     for r in lookup.records:
         key = tuple(r.fields[c] for c in keys)
-        if any(v in (None, "") for v in key) or key in index:
+        if any(missing(v) for v in key) or key in index:
             raise ValueError(f"{lookup.info['path']}: duplicate or missing lookup key. Multiplication is unsafe.")
         index[key] = r
     used = Counter()
@@ -503,12 +508,17 @@ def scope(base, metric, params, warnings):
 
 
 def verify_units(base, chosen, metric, params):
+    """A measure without a recognized monetary role cannot bypass unit checks."""
+    roles = base.roles
+    money = {roles.get(role) for role in ("amount", "cost", "returns")}
+    quantities = {roles[role] for role in ("quantity", "movement", "return_qty") if role in roles}
+    weight = resolve(base.info["columns"], params["weight_column"]) if params.get("weight_column") else None
     for role in ("currency", "unit"):
-        field_name = base.roles.get(role)
-        if role == "currency" and params.get("currency_to"):
+        field_name = roles.get(role)
+        if not field_name or role == "currency" and params.get("currency_to"):
             continue
-        if field_name and (role == "currency" or metric in {base.roles.get("quantity"), base.roles.get("movement"),
-                                                        base.roles.get("return_qty")}):
-            units = {r.fields[field_name] for r in chosen}
-            if len(units) != 1 or units.intersection({None, ""}):
-                raise ValueError(f"Mixed or missing {role}. Filter for a single verified unit first.")
+        if role == "unit" and (metric == COUNT_METRIC or metric in money) and weight not in quantities:
+            continue
+        units = {r.fields[field_name] for r in chosen}
+        if len(units) != 1 or any(missing(value) for value in units):
+            raise ValueError(f"Mixed or missing {role}. Filter for a single verified unit first.")

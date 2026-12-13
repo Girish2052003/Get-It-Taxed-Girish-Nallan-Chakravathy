@@ -183,7 +183,7 @@ class ExecutionBudgetPause(unittest.TestCase):
         self.addCleanup(app.shutdown)
         with repair_endpoint(self.case) as calls:
             app.store.save({**copy.deepcopy(DEFAULTS), **self.case.settings, "max_workers": 2})
-            run = app.start({"template_path": str(self.case.template_path), "source_path": str(self.case.root / "sources"),
+            run = app.start({"execution_mode": "agentic", "template_path": str(self.case.template_path), "source_path": str(self.case.root / "sources"),
                              "output_dir": str(self.case.root / "reports"), "plan_path": str(plan_path)},
                             authored_requirements=manifest)["run_id"]
             record = wait_for(app, run)

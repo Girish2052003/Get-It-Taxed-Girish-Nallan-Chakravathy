@@ -65,7 +65,7 @@ The result contains `overview`, `rows`, `comparisons`, `series`, `retention`, `d
 | Dimension | Available outcome | Limits and interpretation |
 | --- | --- | --- |
 | Product | Quantity, value, lines, distinct transactions and customers, growth, contribution and rank | A transaction count requires an identifier. A line count is always a physical record count after selection. |
-| Customer | Spend, distinct invoices and occasions, repeat invoices, last activity and inactive days | Repeat invoices are invoices beyond the first. Inactivity uses the last selected observation as the reference date. Retention uses customer overlap for MoM, YoY and custom windows with both populations observed. |
+| Customer | Spend, distinct invoices and occasions, repeat invoices, last activity and inactive days | Repeat invoices count distinct invoices after the first for each complete customer identity within its company and branch. Missing identity components withhold the count. Inactivity uses the last selected observation as the reference date. Retention uses customer overlap for MoM, YoY and custom windows with both populations observed. |
 | Salesperson | Revenue, quantity, distinct customers, value per active day, target and achievement | Productivity here measures value per observed active day. It does not measure hours worked or assigned opportunities. |
 | Area | Distribution, customers reached, growth, distinct areas and conditional coverage | Customer penetration against an eligible customer universe remains open. Geographic boundaries and mapping are not inferred. |
 | Branch | Group value, contribution, rank and selected comparisons | Reused branch labels can combine across companies under consolidation. Filter the company when separation matters. |
@@ -77,7 +77,7 @@ The result contains `overview`, `rows`, `comparisons`, `series`, `retention`, `d
 | Time | One source-backed series per analysis and optional group histories. The forecast worker also accepts multiple resolutions. | See §6 for calendar scope, unsupported finer detail and missing observations. |
 | Profitability | Gross profit equals selected sales less total line cost. Margin divides profit by sales. | Cost must be an additive line total. Unit cost alone is insufficient. |
 | Returns | Return quantity, return amount, nonzero return lines and return value divided by sales | Return lines count observations, not distinct return documents. Preserve the source sign convention. |
-| Inventory | Stock movement and product cost divided by average inventory | Turnover requires one consistent positive average value per product, cost and an unrestricted full dump. No stock history is reconstructed. |
+| Inventory | Stock movement and product cost divided by average inventory | Turnover requires one complete product identity within one company and branch, a consistent positive average inventory, cost and an unrestricted full dump. No stock history is reconstructed. |
 
 ## 5. Interactive dashboard and workbook example
 
@@ -100,11 +100,11 @@ The conceptual dashboard's four product amounts give 800,000 in the previous yea
 | MoM, QoQ, YoY | Current calendar month, quarter or year through anchor and the entire preceding period |
 | MTD, QTD, YTD | Same period starts, with the previous end shifted back one, three or twelve months |
 | FYTD | Configured fiscal start month through anchor and the equivalent prior-year interval |
-| Rolling | Latest 7, 30 and 90 calendar days plus optional positive `rolling_days`, each compared with the immediately preceding equal-length interval |
+| Rolling | Latest 7, 30 and 90 days plus optional positive `rolling_days`, each compared with the immediately preceding equal-length interval. Rolling series use open days for these comparisons. Other series use calendar days. |
 | Custom | Two explicit inclusive ISO date pairs, `current` and `previous` |
 | Comparable elapsed periods | Use MTD for equivalent prior-month days. Month-end shifts clamp to the last available day. |
 
-Each overall comparison provides both values, signed difference, percentage change, boundaries, line counts and references for both populations. Group rows include MoM, YoY and custom figures. The other windows and separate per-window group references are unavailable on those rows. Missing observations give an unavailable value. A zero baseline preserves the difference and leaves percentage change undefined.
+Each overall comparison provides both values, signed and absolute differences, percentage change, boundaries, line counts and references for both populations. Group rows include MoM, YoY and custom figures. The other windows and separate per-window group references are unavailable on those rows. Missing observations give an unavailable value. A zero baseline preserves the difference and leaves percentage change undefined.
 
 `test_calendar_clamping_fiscal_and_custom_century_spans` checks observed dates in 1924, 2024 and 2124, leap-day clamping, April fiscal start and a custom 11-day window. The sidecar test checks 1,200 future monthly forecast periods through December 2126. These examples exercise both century directions without asserting complete historical coverage or prediction reliability.
 
@@ -118,7 +118,7 @@ The workspace starts with `frequency=auto`. The [shared calendar](../../engine/g
 | `daily`, `weekly`, `fortnightly` | Civil dates, Monday-based weeks and consecutive two-week intervals. An explicit `interval_anchor` can set the fortnight boundary. |
 | `monthly`, `quarterly`, `half_yearly`, `yearly`, `financial_year` | Calendar months and years. Quarter, half-year and financial-year boundaries use `fiscal_month` from 1 through 12. Repeated non-January annual starts can suggest a fiscal month. Confirm that basis before relying on it. |
 | `custom` | Supply a positive `interval_size`, an `interval_unit` such as minute, hour, day, week, month, quarter or year and optionally an aligned `interval_anchor`. Alternatively give strictly increasing `custom_boundaries` including a final exclusive end. The history must fit these boundaries. |
-| `rolling` | Each point sums the last `rolling_days` open dates through its label. A gap resets the window. Only fully observed windows appear. Overlap makes their sum unsuitable as a grand total. The overall total counts each selected source line once. The engine estimates membership storage before expanding repeated evidence and refuses an over-budget result. |
+| `rolling` | Each point sums the last `rolling_days` open dates through its label. A gap resets the window. Only fully observed windows appear. An independently filtered comparison checks the latest complete window and row references. An incomplete interval exposes the observed subtotal separately and withholds its full value and percentage change. Overlap makes their sum unsuitable as a grand total. The overall total counts each selected source line once. The engine estimates membership storage before expanding repeated evidence and refuses an over-budget result. |
 | Business calendar | `working_days` lists ISO weekdays 1 through 7, Monday first. `holidays` lists explicit ISO dates. Review omitted event rows in **Calendar exclusions**. An already aggregated month or year cannot be divided into open and closed dates. |
 
 [Observation parsing](../../engine/getittaxed/analytics_clock.py) preserves original date text, precision, source reference and local time. For a typed Excel midnight, [workbook checks](../../engine/getittaxed/analytics_native_clock.py) require a time-bearing cell style and a matching stored serial and epoch. Date-only cells cannot provide subday detail. A month or year label, including an unpivoted heading, denotes a whole source period. The engine refuses finer intervals, partial date filters and custom windows that would divide it. Automatic comparisons requiring such a split are withheld, as are active-day rates and exact-day currency conversion when the underlying day is unknown.
@@ -131,11 +131,13 @@ Weekdays with at least four opportunities and 75% observed coverage can suggest 
 
 ## 7. Financial interpretation and negative cases
 
-- **Achievement** uses actual sales divided by target times 100. Only seller groups using the amount metric qualify. The default assumes one target per seller across the selected dump. Supply `target_grain` for repeated goals such as months. Missing, conflicting or nonpositive goals, mixed company or branch groups, date restrictions, non-seller filters and converted amounts withhold this result.
-- **Coverage** uses unique observed area labels divided by the unique supplied `eligible_areas`. A served area outside the list raises an error. Verify that the list is complete for the relevant scope.
+- **Achievement** uses actual sales divided by target times 100. Only seller groups using the amount metric qualify. The default assumes one target per seller across the selected dump. Supply `target_grain` for repeated goals such as months. Missing, conflicting or nonpositive goals, mixed company or branch groups, missing seller identities, date restrictions, calendar exclusions, non-seller filters and converted amounts withhold this result.
+- **Coverage** uses unique observed area labels divided by the unique supplied `eligible_areas`. A served area outside the list raises an error. Verify that the list is complete for the relevant scope. The `coverage_served` and `coverage_eligible` fields count area labels. The distinct `areas` count also distinguishes companies and branches sharing a label.
 - **Frequency** separates lines, transaction IDs, invoice IDs and occasion IDs. Distinct identifiers include available company and branch context. Invoices and occasions also include customer context. A ten-line invoice alone cannot establish ten visits.
-- **Units and currencies** require a consistent basis. Direct positive exchange rates must match the transaction date and direction. Conversion affects the selected amount and withholds margins, return-value ratios and targets. Review `test_currency_effective_rate` and `test_no_mixed_currencies_or_contaminated_companies`.
+- **Units and currencies** require a consistent basis. A quantity-based weight or unfamiliar measure needs one nonblank unit when a unit field is present. Bind an unfamiliar monetary field to the amount role to calculate across products with different quantity units. Mixed quantity totals are withheld. Direct positive exchange rates must match the transaction date and direction. Conversion affects the selected amount and withholds margins, return-value ratios and targets. Review `test_currency_effective_rate` and `test_no_mixed_currencies_or_contaminated_companies`.
 - **Duplicate policy** defaults to retaining exact repeats with warnings. `exact` removes identical complete records before enrichment and `reject` stops the run. Review `test_duplicate_policy_keeps_distinct_events` and `test_missing_and_zero_are_distinct`.
+
+The [scope regressions](../../engine/tests/test_analytics_scope.py) check reused customer labels, repeated invoice lines, whitespace-only identities, missing or mixed units, zero denominators, closed dates, signed differences and independently verified trailing totals.
 
 ### Explicit debit and credit conventions
 
@@ -167,12 +169,12 @@ From the repository root in an isolated Python 3.12 environment, run the followi
 ```bash
 python -m pip install -r engine/requirements.txt -r engine/requirements-dev.txt
 export PYTHONPATH="$PWD/engine:$PWD/engine/tests:$PWD"
-python -m unittest -v test_analytics test_analytics_layout test_analytics_temporal test_analytics_accounting \
+python -m unittest -v test_analytics test_analytics_layout test_analytics_temporal test_analytics_accounting test_analytics_scope \
   test_universal_acceptance.UniversalAcceptanceTests.test_template_free_sales_and_century_forecasts_through_sidecar \
   test_forecast
 ```
 
-The candidate source run completed **71 tests** in this selection. These covered 23 core analytics regressions, eight report-layout regressions, 16 temporal regressions, nine accounting regressions, one three-mode sidecar case and 14 forecast regressions. For separate evidence on the existing audit infrastructure, run the following additional tests.
+The candidate source run completed **81 tests** in this selection. These covered 23 core analytics regressions, eight report-layout regressions, 16 temporal regressions, nine accounting regressions, ten scope regressions, one three-mode sidecar case and 14 forecast regressions. For separate evidence on the existing audit infrastructure, run the following additional tests.
 
 ```bash
 python -m unittest -v test_relation_stages test_deterministic_portable_operations \

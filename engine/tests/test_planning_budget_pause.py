@@ -161,7 +161,7 @@ class PlanningBudgetPause(unittest.TestCase):
                 paths = create_demo(Path(root) / "inputs")
                 paths.pop("plan_path")
                 with patch.object(app, "_launch"):
-                    run = app.start(paths)["run_id"]
+                    run = app.start({**paths, "execution_mode": "agentic"})["run_id"]
                 captured = copy.deepcopy(app.record(run)["settings"])
                 with patch.object(service.ProviderGateway, "_http") as outbound, \
                      patch.object(service, "run_tasks") as dispatch:

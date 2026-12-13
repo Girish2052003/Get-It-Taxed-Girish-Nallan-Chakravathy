@@ -27,7 +27,7 @@ from pathlib import Path
 
 from .paths import within_protected_path
 from . import __version__
-from .config import SettingsStore, atomic_json, redact
+from .config import SettingsStore, atomic_json, redact, unique_fields
 from .contracts import PlanError, empty_table_result, fingerprint, validate_plan, query_is_tabular, query_output_offsets
 from .workers import execute_task, verify_task
 from .ledger import Ledger
@@ -977,10 +977,11 @@ class Application:
         if any(output.is_relative_to(root) for root in [source, *extras]) or output == template:
             raise ValueError("Choose an output folder outside SOURCE so generated reports cannot become input evidence.")
         from .modes.controller import capture_mode
-        settings = self.store.public_config() if params.get("execution_mode") == "deterministic" else self.store.get()
-        execution_mode, settings = capture_mode(params, settings)
         from .workspace_settings import Profiles, RUNTIME
         profiles = Profiles(self)
+        execution_mode, settings = capture_mode(params, profiles.config, default=profiles.default_mode)
+        if execution_mode != "deterministic":
+            settings = self.store.with_credential_status(copy.deepcopy(settings))
         include_hidden = profiles.values(execution_mode, {})[2]["include_hidden_sources"]
         if profiles.path and profiles.path.exists():
             effective = profiles.execution(execution_mode, {})
@@ -2034,6 +2035,8 @@ class Application:
                 writer.writerow({k: ("'"+str(v) if str(v).startswith(("=", "+", "-", "@")) else v) for k, v in issue.items()})
 
     def dispatch(self, method, params):
+        if not isinstance(params, dict):
+            raise ValueError("Application parameters must be an object.")
         if method in {"workspace.clarify", "workspace.bind_snapshot", "audit.export", "audit.consolidation.options", "audit.consolidate", "workspace.ocr.inspect", "workspace.ocr.confirm"}:
             with self.lock:
                 if self.active or self.intelligence_busy or self.local_models.is_busy or self.reconfiguring or (
@@ -2242,11 +2245,13 @@ class Application:
             with self.state_lock:
                 runs = [_read_run_record(path) for path in (self.data_dir / "runs").glob("*/run.json")]
             return {"runs": [{key: value for key, value in run.items() if key != "settings"} for run in sorted(runs, key=lambda x: x["created_at"], reverse=True)]}
+        if method in {"demo.start", "models.acceptance.start"} and params != {}:
+            raise ValueError("This sample uses a fixed execution mode. It takes no parameters.")
         if method == "demo.start":
             from .demo import create_demo
             paths = create_demo(self.data_dir / "examples")
             manifest = json.loads(Path(paths["plan_path"]).read_text(encoding="utf-8"))["requirement_manifest"]
-            return self.start({**paths, "demonstration": True}, authored_requirements=manifest)
+            return self.start({**paths, "demonstration": True, "execution_mode": "deterministic"}, authored_requirements=manifest)
         if method == "models.acceptance.start":
             from .model_acceptance import start_sample
             return start_sample(self)
@@ -2345,7 +2350,7 @@ def _serve_transport(data_dir, protocol_input):
             try:
                 if len(line) > 8 * 1024 * 1024:
                     raise ValueError("Request exceeds the IPC resource budget.")
-                request = json.loads(line)
+                request = json.loads(line, object_pairs_hook=unique_fields)
                 if not isinstance(request, dict) or not isinstance(request.get("id"), str):
                     raise ValueError("Invalid application request.")
                 if request["method"].startswith(("corrections.", "intelligence.alia.", "intelligence.behavior.", "intelligence.provisioning.")) or request["method"] == "intelligence.label_candidates" or request["method"] in {"workspace.clarify", "workspace.bind_snapshot", "audit.export", "audit.consolidation.options", "audit.consolidate", "workspace.ocr.inspect", "workspace.ocr.confirm", "workspace.discover", "workspace.run", "workspace.save", "workspace.reset", "workspace.settings", "models.list", "models.test", "models.catalog", "models.capabilities", "models.local.recommendations", "hardware.discover", "credentials.unlock", "updates.check", "updates.download", "updates.inspect", "acceptance.compare", "audit.reconfigure", "memory.import_history", "memory.export", "memory.backup", "memory.import", "memory.approve", "memory.delete", "memory.feedback", "intelligence.train", "intelligence.evaluate", "intelligence.promote", "intelligence.rollback", "intelligence.export", "intelligence.import", "intelligence.forget", "intelligence.feedback", "intelligence.demo", "intelligence.runtime.import", "intelligence.runtime.status", "intelligence.recommendations", "intelligence.preference", "intelligence.status", "intelligence.algorithms"}:

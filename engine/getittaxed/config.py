@@ -37,6 +37,14 @@ class ConfigurationError(ValueError):
     pass
 
 
+def unique_fields(pairs):
+    """Stop ambiguous mode or consent fields from silently replacing an earlier value."""
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("Duplicate application or settings field.")
+    return fields
+
+
 def planning_page_bytes(settings):
     """A captured evidence-page resource limit, not a model token estimate."""
     value = settings.get("planning_page_bytes", DEFAULT_PLANNING_PAGE_BYTES)
@@ -232,7 +240,10 @@ class SettingsStore:
         return settings
 
     def get(self) -> dict:
-        settings = self.public_config()
+        return self.with_credential_status(self.public_config())
+
+    def with_credential_status(self, settings: dict) -> dict:
+        """Annotate an already captured settings snapshot without rereading preferences."""
         credential_status = self.credentials.status()
         settings["credential_storage"] = credential_status
         for profile in settings["profiles"]:

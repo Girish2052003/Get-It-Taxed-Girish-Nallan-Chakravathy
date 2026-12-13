@@ -226,7 +226,7 @@ class InventoryCapacity(unittest.TestCase):
             try:
                 app.store.save(selected)
                 with patch.object(app, "_launch"):
-                    run = app.start({"template_path": str(path), "source_path": str(source),
+                    run = app.start({"execution_mode": "agentic", "template_path": str(path), "source_path": str(source),
                                      "output_dir": str(directory / "reports")})["run_id"]
                 captured = copy.deepcopy(app.record(run)["settings"])
                 run_dir = app._run_path(run)

@@ -15,21 +15,47 @@ from . import analytics_accounting
 from .analytics_clock import ending_day
 from .analytics_temporal import select_calendar, profile, evidence
 from .analytics_transforms import unpivot, currency_conversion, pivot, ranked
-from .analytics_input import COUNT_METRIC, read_tables, combine, scope, resolve, normalize, decimal_value, verify_units
+from .analytics_input import (
+    COUNT_METRIC, read_tables, combine, scope, resolve, normalize, decimal_value, verify_units, missing,
+)
 from .analytics_periods import (
-    check_rolling_budget, comparison, periods, time_series, ratio, checked, text, total, frequency,
+    check_rolling_budget, verify_latest_window, comparison, periods, time_series, ratio, checked, text, total, frequency,
 )
 
 
 def _distinct(records, roles, role):
     key = roles.get(role)
-    if not key or any(r.fields[key] in ("", None) for r in records):
+    if not key:
         return None
     # Repeated invoice IDs in different branches do not mean one invoice.
     context = [roles[k] for k in ("company", "branch") if k in roles and k != role]
-    if role in ("invoice", "occasion"):
-        context.extend([roles[k] for k in ("customer",) if k in roles])
-    return len({tuple(r.fields[k] for k in [*context, key]) for r in records})
+    if role in ("invoice", "occasion") and "customer" in roles:
+        context.append(roles["customer"])
+    keys = [*context, key]
+    if any(missing(r.fields[k]) for r in records for k in keys):
+        return None
+    return len({tuple(r.fields[k] for k in keys) for r in records})
+
+
+def _single_identity(records, roles, role):
+    """A denominator tied to a single entity needs one complete scoped identity."""
+    return _distinct(records, roles, role) == 1
+
+
+def _repeat_invoices(records, roles, invoices, customers):
+    if invoices is None or customers is None:
+        return None
+    # The same display label can represent one customer per company and branch.
+    # Rebuild invoice sets by scoped customer, independently of _distinct.
+    fields = [roles[k] for k in ("company", "branch", "customer") if k in roles]
+    groups = defaultdict(set)
+    for record in reversed(records):
+        key = tuple(record.fields[k] for k in fields)
+        groups[key].add(record.fields[roles["invoice"]])
+    repeats = sum(len(ids) - 1 for ids in groups.values())
+    if len(groups) != customers or repeats != invoices - customers:
+        raise ArithmeticError("Customer-scoped invoice frequencies did not reconcile.")
+    return repeats
 
 
 def _sum_field(records, key, separator):
@@ -91,8 +117,7 @@ def _achievement(records, dimension, roles, metric, params, places):
         return None, None
     if any(resolve_name != roles["seller"] for resolve_name in params.get("filters", {})):
         return None, None
-    if any(len({r.fields[roles[role]] for r in records}) != 1
-           for role in ("company", "branch") if role in roles):
+    if not _single_identity(records, roles, "seller"):
         return None, None
     # The default target grain is one value per salesperson over the requested
     # dump. A supplied grain can disambiguate e.g. monthly versus annual goals.
@@ -103,7 +128,7 @@ def _achievement(records, dimension, roles, metric, params, places):
     for r in records:
         key = tuple(r.fields[c] for c in grain)
         goal = decimal_value(r.fields[roles["target"]], params.get("decimal_separator", "."))
-        if (goal is None or goal <= 0 or any(v in (None, "") for v in key)
+        if (goal is None or goal <= 0 or any(missing(v) for v in key)
                 or key in goals and goals[key] != goal):
             return None, None
         goals[key] = goal
@@ -115,7 +140,7 @@ def _retention(records, roles, windows, places):
     if not roles.get("customer"):
         return []
     keys = [roles[k] for k in ("company", "branch", "customer") if k in roles]
-    if any(r.fields[c] in (None, "") for c in keys for r in records):
+    if any(missing(r.fields[c]) for c in keys for r in records):
         return []
     results = []
     for name, a, b, c, d in windows:
@@ -130,7 +155,7 @@ def _retention(records, roles, windows, places):
     return results
 
 
-def _facts(records, dimension, base, metric, params, places, grand, anchor, eligible):
+def _facts(records, dimension, base, metric, params, places, grand, anchor, eligible, calendar_filtered):
     roles = base.roles
     value = total(records)
     separator = params.get("decimal_separator", ".")
@@ -150,25 +175,29 @@ def _facts(records, dimension, base, metric, params, places, grand, anchor, elig
                           sum(Fraction(w)*Fraction(r.amount) for w, r in zip(weights, records, strict=True)))
         result.update(weight_column=key, weight_total=text(mass), weighted_sum=text(product),
                       weighted_mean=ratio(product, mass, places, 1))
-    if eligible and result["areas"] is not None:
-        served = {r.fields[roles["area"]] for r in records}
+    result["coverage_pct"] = None
+    if eligible and "area" in roles:
+        # A supplied universe of area labels is flat. Scoped area identities
+        # can repeat a label across branches, so report both actual operands.
+        labels = {r.fields[roles["area"]] for r in records}
+        served = {v for v in labels if not missing(v)}
         if not served <= eligible:
             raise ValueError("Observed area missing from eligible_areas")
-        result["coverage_pct"] = ratio(len(served), len(eligible), places)
-    else:
-        result["coverage_pct"] = None
+        result["coverage_eligible"] = len(eligible)
+        result["coverage_served"] = len(served) if labels == served else None
+        result["coverage_pct"] = ratio(result["coverage_served"], result["coverage_eligible"], places)
     day_known = anchor and not any(r.precision in ("year", "month") for r in records)
     active_days = len({r.when for r in records}) if day_known else None
     result.update(active_days=active_days, value_per_active_day=ratio(value, active_days, places, 1),
                   value_per_invoice=ratio(value, result["invoices"], places, 1),
                   invoices_per_customer=ratio(result["invoices"], result["customers"], places, 1))
-    if dimension and dimension == roles.get("customer") and result["invoices"] is not None:
-        result["repeat_invoices"] = max(0, result["invoices"]-1)
+    if dimension and dimension == roles.get("customer"):
+        result["repeat_invoices"] = _repeat_invoices(records, roles, result["invoices"], result["customers"])
     if day_known:
         result["last_activity"] = max(r.when for r in records).isoformat()
         result["inactive_days"] = (anchor - max(r.when for r in records)).days
     mixed_units = "unit" in roles and (len({r.fields[roles["unit"]] for r in records}) > 1
-                                      or records[0].fields[roles["unit"]] in (None, ""))
+                                      or missing(records[0].fields[roles["unit"]]))
     def field_sum(role):
         name = roles.get(role)
         if not name or name not in base.info["columns"]:
@@ -179,13 +208,15 @@ def _facts(records, dimension, base, metric, params, places, grand, anchor, elig
     result["quantity"] = text(field_sum("quantity"))
     result["return_quantity"] = text(field_sum("return_qty"))
     result["stock_movement"] = text(field_sum("movement"))
-    result["target"], result["achievement_pct"] = _achievement(records, dimension, roles, metric, params, places)
+    result["target"], result["achievement_pct"] = ((None, None) if calendar_filtered else
+        _achievement(records, dimension, roles, metric, params, places))
     if metric == roles.get("amount") and not params.get("currency_to") and analytics_accounting.policy(params) == "reject":
         cost, returns = field_sum("cost"), field_sum("returns")
         if cost is not None:
             profit = checked(value - cost, Fraction(value) - Fraction(cost))
             result.update(cost=text(cost), gross_profit=text(profit), margin_pct=ratio(profit, value, places))
             if ("average_inventory" in roles and dimension and dimension == roles.get("product")
+                    and not calendar_filtered and _single_identity(records, roles, "product")
                     and not params.get("start") and not params.get("end") and not params.get("filters")):
                 inventory = {decimal_value(r.fields[roles["average_inventory"]], separator) for r in records}
                 if len(inventory) == 1 and None not in inventory and min(inventory) > 0:
@@ -214,7 +245,7 @@ def _groups(records, dimension, windows, calendar, forecasts=None, **context):
             if window[0] in ("MoM", "YoY", "Custom"):
                 cmp = comparison(members, window, context["places"], evidence=False)
                 prefix = window[0].lower()
-                for field in ("current", "previous", "difference", "change_pct"):
+                for field in ("current", "previous", "difference", "absolute_difference", "change_pct"):
                     row[prefix + "_" + field] = cmp[field]
         groups.append(row)
     groups.sort(key=lambda g: (-Decimal(g["value"]), g["group"], g["missing_group"]))
@@ -282,7 +313,7 @@ def _analyze(params):
     converted = currency_conversion(records, roles, metric, params)
     if converted:
         warnings.append("Only the selected amount was converted. Original currencies identify source rows. Margins, returns and targets are withheld.")
-    windows = periods(records, params)
+    windows = periods(records, params, calendar)
     anchor = max(ending_day(r) for r in records) if calendar else None
     available = [c for c in base.columns if c not in metrics and c != roles.get("date") and c != roles.get("target")]
     selected = params.get("dimension")
@@ -290,11 +321,13 @@ def _analyze(params):
     if selected and dimensions[0] not in available:
         available.append(dimensions[0])
     eligible = params.get("eligible_areas", [])
-    if (not isinstance(eligible, list) or any(not isinstance(a, str) or not a for a in eligible)
+    if (not isinstance(eligible, list) or any(not isinstance(a, str) or missing(a) for a in eligible)
             or len(eligible) != len(set(eligible))):
         raise ValueError("Provide unique, nonempty eligible area names")
     if roles.get("area") and not eligible:
         warnings.append("Area counts are observed. Coverage percentage needs an eligible_areas list.")
+    if closed and ("target" in roles or "average_inventory" in roles):
+        warnings.append("Closed dates removed source records. Full-dump target and inventory ratios are withheld.")
     if roles.get("seller"):
         if roles.get("target"):
             warnings.append("Check that each target covers the full sales scope. Conflicting or nonpositive targets are withheld.")
@@ -314,7 +347,7 @@ def _analyze(params):
         warnings.append("Consolidated across companies by explicit request. No intercompany eliminations applied.")
     grand = total(records)
     context = dict(base=base, metric=metric, params=params, places=places, grand=grand,
-                   anchor=anchor, eligible=set(eligible))
+                   anchor=anchor, eligible=set(eligible), calendar_filtered=bool(closed))
     overview = _facts(records, None, **context)
     grouped = params.get("forecast_groups") is True or (params.get("action") == "forecast" and selected)
     check_rolling_budget(records, calendar, dimensions if grouped else [], params.get("max_memory_mb", 256))
@@ -332,7 +365,8 @@ def _analyze(params):
     values = [r.amount for r in records]
     middle = median(values)
     checked(middle, median([Fraction(v) for v in reversed(values)]))
-    comparisons = [comparison(records, w, places) for w in windows]
+    comparisons = [comparison(records, w, places, calendar=calendar) for w in windows]
+    verify_latest_window(series, lineage, comparisons, calendar)
     if params.get("weight_column") and overview["weighted_mean"] is None:
         warnings.append("Weights sum to zero. Weighted mean is undefined.")
     checks = ["snapshot and reader integrity", "named table row counts", "decimal totals versus exact rational sums",

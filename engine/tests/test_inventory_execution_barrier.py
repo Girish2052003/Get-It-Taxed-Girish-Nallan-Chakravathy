@@ -125,7 +125,7 @@ class InventoryExecutionBarrier(unittest.TestCase):
         with inventory_endpoint(mode) as (port, requests):
             app.store.save(model_settings(port, planning_page_bytes=2048,
                                           max_tool_calls=1000, max_tokens_per_run=10000000))
-            run = app.start({"template_path": str(path), "source_path": str(source),
+            run = app.start({"execution_mode": "agentic", "template_path": str(path), "source_path": str(source),
                              "output_dir": str(root / "reports")})["run_id"]
             record = wait_for(app, run)
             directory = app._run_path(run)

@@ -31,7 +31,8 @@ class ReportReviewTests(unittest.TestCase):
             try:
                 with planner_server(plan) as (port, state):
                     app.store.save(model_settings(port, max_workers=2))
-                    original = wait_for(app, app.start({k: v for k, v in paths.items() if k != "plan_path"})["run_id"], 90)
+                    inputs = {k: v for k, v in paths.items() if k != "plan_path"}
+                    original = wait_for(app, app.start({**inputs, "execution_mode": "agentic"})["run_id"], 90)
                     self.assertEqual("verified", original["status"], original["issues"])
                     report = original["reports"][0]
                     original_hash = digest_file(report)

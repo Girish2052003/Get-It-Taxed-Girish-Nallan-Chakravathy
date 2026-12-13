@@ -86,7 +86,7 @@ class PartialInventoryPublication(unittest.TestCase):
                                "reason": "Current sum"}], "issues": []}
 
         with patch.object(app, "_launch"), patch.object(ProviderGateway, "request_json", response):
-            run = app.start({"template_path": str(master), "source_path": str(source),
+            run = app.start({"execution_mode": "agentic", "template_path": str(master), "source_path": str(source),
                              "output_dir": str(self.root / "reports")})["run_id"]
             app._run(run, threading.Event())
         first = app.record(run)

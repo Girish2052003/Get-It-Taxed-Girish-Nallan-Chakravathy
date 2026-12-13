@@ -9,10 +9,10 @@ import re
 import unicodedata
 from pathlib import Path
 
-from .config import atomic_json
+from .config import atomic_json, unique_fields
 from .hardware import recommend_workers
 from .intelligence.store import canonical, digest
-from .modes import MODES, mode_of
+from .modes import MODES, mode_name, requested_mode
 from .workspace_catalog import (
     ALIASES,
     APPEARANCE,
@@ -251,12 +251,12 @@ class Profiles:
             # The old reader can still open its last committed file after rollback.
             self.path = self.root / "profiles.json"
         self.data = self._load()
-        self.default_mode = mode_of(self.data["global"].get("default_mode", "deterministic"))
+        self.default_mode = mode_name(self.data["global"].get("default_mode", "deterministic"))
 
     def _load(self):
         if self.path is None or not self.path.exists():
             return _fresh()
-        value = json.loads(self.path.read_text(encoding="utf-8"))
+        value = json.loads(self.path.read_text(encoding="utf-8"), object_pairs_hook=unique_fields)
         if not isinstance(value, dict) or type(value.get("version")) is not int:
             raise ValueError("Invalid workspace settings file.")
         if value.get("version") == 1 and set(value) == {"version", "global", "profiles", "companies"}:
@@ -410,7 +410,7 @@ class Profiles:
         path = Path(raw)
         if path.suffix.casefold() != ".json" or path.stat().st_size > 1048576 or not path.is_file():
             raise ValueError("Choose a small workspace profile JSON file.")
-        record = json.loads(path.read_text(encoding="utf-8"))
+        record = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_fields)
         if not isinstance(record, dict) or record.get("mode") != mode:
             raise ValueError("Workspace profile does not match the selected mode.")
         version = record.get("schema")
@@ -460,7 +460,7 @@ class Profiles:
         elif "copy_from_mode" in params:
             if params["copy_from_mode"] is None:
                 raise ValueError("Choose a source mode.")
-            source = mode_of(params["copy_from_mode"])
+            source = mode_name(params["copy_from_mode"])
             if layer == "global" or source == mode:
                 raise ValueError("Choose a different source mode and a mode-specific destination.")
             selected = self._view(source, params, self.data)["overrides"]
@@ -740,7 +740,7 @@ class Profiles:
             or ("mode" in params and params["mode"] is None)
         ):
             raise ValueError("Unknown or incompatible workspace operation.")
-        mode = mode_of(params.get("mode", self.default_mode))
+        mode = requested_mode(params, self.default_mode)
         before = self._view(mode, params, self.data)
         fields = before["fields"]
         items, sections = search(
@@ -806,7 +806,7 @@ class Profiles:
                     destination = self.root / "profiles-v2.json"
                     atomic_json(destination, candidate)
                     self.path, self.data = destination, candidate
-                    self.default_mode = mode_of(candidate["global"].get("default_mode", "deterministic"))
+                    self.default_mode = mode_name(candidate["global"].get("default_mode", "deterministic"))
                     view = after
         elif params.get("export_path"):
             path = Path(params["export_path"])
