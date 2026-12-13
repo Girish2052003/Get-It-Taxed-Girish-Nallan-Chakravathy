@@ -125,6 +125,16 @@ def _facts(records, dimension, base, metric, params, places, grand, anchor, elig
     for role, name in (("invoice", "invoices"), ("customer", "customers"), ("area", "areas"),
                        ("product", "products"), ("occasion", "occasions"), ("transaction", "transactions")):
         result[name] = _distinct(records, roles, role)
+    if params.get("weight_column"):
+        key = resolve(base.info["columns"], params["weight_column"])
+        weights = [decimal_value(r.fields[key], separator) for r in records]
+        if any(w is None or w < 0 for w in weights):
+            raise ValueError("Weights must be complete, numeric and nonnegative.")
+        mass = checked(sum(weights), sum(map(Fraction, weights)))
+        product = checked(sum(r.amount * w for r, w in zip(records, weights, strict=True)),
+                          sum(Fraction(w)*Fraction(r.amount) for w, r in zip(weights, records, strict=True)))
+        result.update(weight_column=key, weight_total=text(mass), weighted_sum=text(product),
+                      weighted_mean=ratio(product, mass, places, 1))
     if eligible and result["areas"] is not None:
         served = {r.fields[roles["area"]] for r in records}
         if not served <= eligible:
@@ -136,6 +146,8 @@ def _facts(records, dimension, base, metric, params, places, grand, anchor, elig
     result.update(active_days=active_days, value_per_active_day=ratio(value, active_days, places, 1),
                   value_per_invoice=ratio(value, result["invoices"], places, 1),
                   invoices_per_customer=ratio(result["invoices"], result["customers"], places, 1))
+    if dimension and dimension == roles.get("customer") and result["invoices"] is not None:
+        result["repeat_invoices"] = max(0, result["invoices"]-1)
     if anchor:
         result["last_activity"] = max(r.when for r in records).isoformat()
         result["inactive_days"] = (anchor - max(r.when for r in records)).days
@@ -145,17 +157,24 @@ def _facts(records, dimension, base, metric, params, places, grand, anchor, elig
         name = roles.get(role)
         if not name or name not in base.info["columns"]:
             return None  # never multiply a many-to-one lookup amount
-        if mixed_units and role in ("quantity", "return_qty"):
+        if mixed_units and role in ("quantity", "return_qty", "movement"):
             return None
         return _sum_field(records, name, separator)
     result["quantity"] = text(field_sum("quantity"))
     result["return_quantity"] = text(field_sum("return_qty"))
+    result["stock_movement"] = text(field_sum("movement"))
     result["target"], result["achievement_pct"] = _achievement(records, dimension, roles, metric, params, places)
     if metric == roles.get("amount") and not params.get("currency_to"):
         cost, returns = field_sum("cost"), field_sum("returns")
         if cost is not None:
             profit = checked(value - cost, Fraction(value) - Fraction(cost))
             result.update(cost=text(cost), gross_profit=text(profit), margin_pct=ratio(profit, value, places))
+            if ("average_inventory" in roles and dimension and dimension == roles.get("product")
+                    and not params.get("start") and not params.get("end") and not params.get("filters")):
+                inventory = {decimal_value(r.fields[roles["average_inventory"]], separator) for r in records}
+                if len(inventory) == 1 and None not in inventory and min(inventory) > 0:
+                    average = inventory.pop()
+                    result.update(average_inventory=text(average), inventory_turnover=ratio(cost, average, places, 1))
         if returns is not None:
             result.update(return_value=text(returns), return_to_sales_pct=ratio(returns, value, places),
                           return_lines=sum(decimal_value(r.fields[roles["returns"]], separator) != 0 for r in records))
@@ -264,6 +283,8 @@ def _analyze(params):
         warnings.append("A line, an invoice and a visit are different. Visits need a distinct occasion identifier.")
     if windows:
         warnings.append("Windows use observed rows through the latest selected date. Missing periods are not zero.")
+    if "average_inventory" in roles:
+        warnings.append("Inventory turnover uses total item cost over one consistent positive average inventory value per product for the full selected dump.")
     if "cost" in roles:
         warnings.append("Profit uses total line costs, not unit costs. Confirm the basis before relying on margins.")
     if roles.get("company") and len({r.fields[roles["company"]] for r in records}) > 1:
@@ -287,10 +308,16 @@ def _analyze(params):
     middle = median(values)
     checked(middle, median([Fraction(v) for v in reversed(values)]))
     comparisons = [comparison(records, w, places) for w in windows]
+    if params.get("weight_column") and overview["weighted_mean"] is None:
+        warnings.append("Weights sum to zero. Weighted mean is undefined.")
     checks = ["snapshot and reader integrity", "named table row counts", "decimal totals versus exact rational sums",
               "group identity, membership, totals and lineage", "half-even ratios versus integer arithmetic"]
     if windows:
         checks.append("series count and amount versus selected population")
+    if params.get("weight_column"):
+        checks.append("nonnegative weights, weighted sum and denominator versus exact rational products")
+    if any(t.info.get("kind") == "lookup" for t in tables):
+        checks.append("one lookup match per fact, key equality and linked source values")
     if converted:
         checks.append("dated direct currency rates and exact products")
     if margins:
@@ -308,7 +335,8 @@ def _analyze(params):
               "metric": metric, "metrics": metrics, "dimensions": available, "roles": roles,
               "lines": len(records), "total": text(grand), "overview": overview,
               "statistics": {"minimum": text(min(values)), "maximum": text(max(values)),
-                             "mean": ratio(grand, len(records), places, 1), "median": text(middle)},
+                             "mean": ratio(grand, len(records), places, 1), "median": text(middle),
+                             "weighted_mean": overview.get("weighted_mean")},
               "rows": rows, "series": series, "group_series": forecasts or [], "series_lineage": lineage, "frequency": freq,
               "comparisons": comparisons, "retention": _retention(records, roles, windows, places),
               "diagnostics": _diagnostics(series, params.get("_learning", {})),

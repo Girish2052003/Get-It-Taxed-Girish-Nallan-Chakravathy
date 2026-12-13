@@ -43,6 +43,10 @@ def capabilities(app, params):
         result.append(dict(family=family, name=label, status=status, detail=detail))
     for label in sorted(sources.FORMATS):
         add("source", label, "unavailable" if label == ".parquet" and find_spec("duckdb") is None else "usable", detail="Subject to source structure and independent readback.")
+    from .source_ocr import capabilities as ocr
+    scan = ocr()
+    for kind in ("images", "pdf"):
+        add("review", "OCR " + kind, "usable" if scan[kind] else "unavailable", scan["detail"])
     for suffix in ARCHIVE_SUFFIXES:
         add("container", suffix, "unavailable" if suffix == ".rar" and not any(
             (Path(__file__).parent.parent / "tools").glob("**/unrar*")) else "usable",

@@ -102,3 +102,33 @@ class WorkspaceDiscoveryTests(unittest.TestCase):
         self.assertEqual(record["settings"]["run_timeout_seconds"], 367)
         self.assertIs(record["include_hidden_sources"], False)
         self.assertEqual(self.app.store.public_config()["run_timeout_seconds"], 7200)
+
+    def test_scoped_clarification_is_reviewed_and_preserves_original(self):
+        from openpyxl import Workbook, load_workbook
+        src, dst = self.root / "source.xlsx", self.root / "revision.xlsx"
+        book = Workbook()
+        book.active["A1"] = "Write sum of Amt"
+        book.active["B1"] = "=1+2"
+        book.save(src)
+        before = src.read_bytes()
+        args = dict(template_path=str(src), sheet="Sheet", cell="A1", instruction="Write sum of Net Amount")
+        first = self.call("workspace.clarify", args)
+        self.assertEqual(first["original"], "Write sum of Amt")
+        self.assertNotEqual(first["before"], first["after"])
+        args.update(confirmed=True, review_sha256=first["review_sha256"], export_path=str(dst))
+        self.assertFalse(dst.exists())
+        with self.assertRaisesRegex(ValueError, "changed"):
+            self.call("workspace.clarify", {**args, "instruction": "Write sum of Gross Amount"})
+        with self.assertRaisesRegex(ValueError, "Formulas"):
+            self.call("workspace.clarify", {**args, "cell": "B1"})
+        self.call("workspace.clarify", args)
+        self.assertEqual(src.read_bytes(), before)
+        self.assertEqual(load_workbook(dst).active["A1"].value, args["instruction"])
+        self.assertEqual(load_workbook(dst).active["B1"].value, "=1+2")
+        with self.assertRaises(ValueError):
+            self.call("workspace.clarify", args)
+        dst.unlink()
+        book.active["C1"] = "Different context"
+        book.save(src)
+        with self.assertRaisesRegex(ValueError, "changed"):
+            self.call("workspace.clarify", args)

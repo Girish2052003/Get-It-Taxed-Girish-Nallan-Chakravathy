@@ -46,6 +46,14 @@ def schema(mode, config):
         _field("error_metric", "mae", "Evaluation", "Rank forecast candidates by held-out error.", options=["mae", "rmse"]),
         _field("season_length", 0, "Forecast", "Periods per seasonal cycle. Zero uses the inferred cycle.", bounds=(0, 3652059)),
         _field("training_window", 0, "Forecast", "Maximum history per fit. Zero uses all available history.", bounds=(0, 3652059)),
+        _field("calibration_windows", 0, "Evaluation", "Zero for automatic. Otherwise choose at least two periods for interval calibration.", bounds=(0, 256)),
+        _field("selection_windows", 0, "Evaluation", "Zero for automatic. Otherwise choose at least two periods for model selection.", bounds=(0, 256)),
+        _field("moving_window", 3, "Forecast", "Number of recent observations for a moving mean.", bounds=(1, 3652059)),
+        _field("ml_window", 256, "Forecast", "Most recent periods available per learning fit.", bounds=(4, 8192)),
+        _field("epochs", 5, "Forecast", "Training passes per neural fit.", bounds=(1, 100)),
+        _field("seed", 17, "Forecast", "Reproducible model and simulation seed.", bounds=(0, 2147483647)),
+        _field("simulations", 1000, "Scenarios", "Number of simulated paths for risk estimates.", bounds=(1, 100000)),
+        _field("training_budget_seconds", 120, "Forecast", "Maximum time for model training and evaluation.", bounds=(1, 86400)),
         _field("track_forecasts", False, "Privacy", "Retain forecasts locally for later comparison to observed outcomes. Requires learning enabled."),
     ]
     limits = {"max_workers": (1, 2147483647), "task_timeout_seconds": (1, 604800), "run_timeout_seconds": (1, 604800),
@@ -72,7 +80,10 @@ def _validate(profile, fields):
         raise ValueError("Unknown or incompatible workspace setting. Check the execution mode.")
     for key, value in profile.items():
         field = fields[key]
+        minimum = {"training_window": 4, "season_length": 2, "calibration_windows": 2,
+                   "selection_windows": 2, "backtest_windows": 2}.get(key)
         if (type(value) is not type(field["default"]) or
+                (minimum and value != 0 and value < minimum) or
                 ("options" in field and value not in field["options"]) or
                 ("min" in field and not field["min"] <= value <= field["max"])):
             raise ValueError("Invalid or unavailable value for " + field["label"] + ".")
@@ -178,7 +189,10 @@ class Profiles:
                     changes = record["values"]
                     if any(changes.get(k) is True for k in ("remember_history", "track_forecasts")):
                         raise ValueError("Privacy permissions must be enabled directly in the app.")
-                for key, value in _validate(changes, fields).items():
+                _validate(changes, fields)
+                if imported:
+                    target.clear()
+                for key, value in changes.items():
                     if layer == "global" and key.endswith("_profile"):
                         raise ValueError("Choose AI routes separately for each mode.")
                     destination = self.data["global"] if fields[key]["global_only"] else target

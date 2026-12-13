@@ -67,7 +67,7 @@ public sealed partial class MainWindow
         var input = new JsonObject();
         if (method == "audit.start")
         {
-            string mode = SelectedAuditMode; ValidateAuditMode(mode, Text(planPath).Length > 0);
+            string mode = SelectedAuditMode; await ValidateAuditModeAsync(mode, Text(planPath).Length > 0);
             input["execution_mode"] = mode;
             input["template_path"] = RequireFile(templatePath, "master template");
             if (!Directory.Exists(Text(sourcePath))) throw new InvalidOperationException("Choose an existing SOURCE folder.");
@@ -179,6 +179,7 @@ public sealed partial class MainWindow
                 await RunUiAsync(async () => { await LoadHistoryAsync(row.Id); QueueBehavior("action", "history", "history_review"); });
         };
         var details = Section(page, "Selected audit"); details.Children.Add(historySummary); details.Children.Add(reportList);
+        BuildResultExport(details);
         var buttons = Row(details);
         Action(buttons, "Open selected report", () => { OpenLocal(SelectedReport()); QueueBehavior("action", "reports", "report_open"); return Task.CompletedTask; }, () => ready && reportList.SelectedItem is ReportItem);
         Action(buttons, "Open audit folder", () => { OpenLocal(selectedRun.Text("output_dir")); return Task.CompletedTask; }, () => ready && Directory.Exists(selectedRun.Text("output_dir")));

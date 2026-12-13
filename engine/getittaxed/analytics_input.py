@@ -6,10 +6,11 @@ its stricter requirement-specific heading decisions remain unchanged.
 """
 from __future__ import annotations
 
-from collections import Counter, defaultdict
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
+from fractions import Fraction
 from pathlib import Path
 import re
 from tempfile import TemporaryDirectory
@@ -39,12 +40,14 @@ _ALIASES = {
     "unit": ("unit", "unit of measure", "uom"),
     "target": ("sales target", "target", "quota", "target amount", "revenue target"),
     "cost": ("cost", "total cost", "cost of goods sold", "cogs", "line cost"),
+    "average_inventory": ("average inventory", "average inventory value", "average stock value"),
+    "movement": ("stock movement", "net movement", "inventory movement"),
     "returns": ("returns", "return amount", "return value", "sales returns"),
     "return_qty": ("return quantity", "return qty", "returned units"),
     "date": ("date", "sales date", "sale date", "transaction date", "invoice date",
              "posting date", "period", "month", "timestamp"),
 }
-_MEASURES = {"amount", "quantity", "target", "cost", "returns", "return_qty"}
+_MEASURES = {"amount", "quantity", "target", "cost", "returns", "return_qty", "movement"}
 _NUMBER = re.compile(NUMBER + r"(?:[eE][+-]?[0-9]+)?")
 
 
@@ -100,6 +103,18 @@ def decimal_value(raw, separator="."):
         return None
     if not value.is_finite() or abs(value.as_tuple().exponent) > 300:
         return None
+    # Reconstruct the signed integer coefficient and radix independently. In
+    # particular never trust binary floating point or a rounded intermediate.
+    source = str(raw).strip().replace("−", "-")
+    polarity = -1 if source[0] in "(-" else 1
+    body = source[1:-1] if source.startswith("(") else source.lstrip("+-")
+    coefficient, _, exp = body.casefold().partition("e")
+    whole, _, decimals = coefficient.partition(separator)
+    digits = whole.replace("," if separator == "." else ".", "") + decimals
+    power = int(exp or 0) - len(decimals)
+    expected = polarity * int(digits) * Fraction(10) ** power
+    if Fraction(value) != expected:
+        raise ArithmeticError("Numeric source spelling and parsed decimal disagree")
     return value
 
 
@@ -155,7 +170,7 @@ def _read_table(inventory, table, index, overrides, melt):
     if not columns or len({normalize(c) for c in columns}) != len(columns):
         raise ValueError(f"{table['path']}: supply unique column names")
     info = {"id": f"S{index}", "path": table["path"], "sheet": table["sheet"],
-            "sha256": table["sha256"], "reader": inventory["index_version"],
+            "sha256": table["sha256"], "reader": inventory["index_version"], "format": meta.get("format"),
             "table": table["table_no"], "columns": columns, "positions": meta.get("column_positions", {}),
             "header_row": meta.get("header_row"), "source_rows": table["row_count"]}
     if names:
@@ -260,6 +275,15 @@ def _join(base, lookup, mapped):
         r.fields.update({c: match.fields[c] for c in extras})
         r.links.append(match.ref)
         used[match.ref] += 1
+    # Independently reconstruct each match by its recorded source identity.
+    by_ref = {r.ref: r.fields for r in lookup.records}
+    for r in reversed(base.records):
+        source = by_ref.get(r.links[-1])
+        if (source is None or any(source[c] != r.fields[mapped[c]] for c in keys)
+                or any(source[c] != r.fields[c] for c in extras)):
+            raise ArithmeticError("Lookup lineage or values do not match the referenced source")
+    if len(by_ref) != len(lookup.records) or len(base.records) != sum(used.values()):
+        raise ArithmeticError("Lookup cardinality mismatch")
     base.columns.extend(extras)
     lookup.info.update(kind="lookup", keys=mapped, cardinality="many-to-one", matched=len(used),
                        unmatched=len(index) - len(used), joined_lines=sum(used.values()))
@@ -270,6 +294,8 @@ def combine(tables, params, warnings):
     separator = params.get("decimal_separator", ".")
     if separator not in (".", ","):
         raise ValueError("decimal_separator must be '.' or ','")
+    if separator == "," and any(t.info["format"] not in ("csv", "tsv") for t in tables):
+        raise ValueError("Decimal comma overrides require text dumps. Workbook and JSON numbers use their stored radix.")
     candidates = []
     for t in tables:
         if requested:
@@ -282,6 +308,10 @@ def combine(tables, params, warnings):
     if not candidates:
         raise ValueError("No matching complete numeric metric. Choose the exact heading of an additive field.")
     base = candidates[0]
+    if not requested and "amount" not in base.roles:
+        potential = [c for c in base.columns if normalize(c) in _ALIASES["amount"]]
+        if len(potential) > 1:
+            raise ValueError("Several possible amounts. Choose an exact metric or amount role.")
     base.columns = base.columns.copy()
     base.info.update(kind="facts", mapping={c: c for c in base.columns})
     for other in candidates[1:]:
@@ -314,6 +344,8 @@ def combine(tables, params, warnings):
     metrics = _eligible(base, separator)
     if requested:
         metric = resolve(base.columns, requested)
+        if metric in {base.roles.get("target"), base.roles.get("average_inventory")}:
+            raise ValueError("This non-additive field requires its own grain. Choose an additive metric.")
         if metric not in metrics:
             if not all(decimal_value(r.fields[metric], separator) is not None for r in kept):
                 raise ValueError(f"Missing or invalid amount in {metric}. Correct the source or decimal_separator.")
@@ -328,10 +360,15 @@ def combine(tables, params, warnings):
             continue
         mapped = _mapping(base, lookup)
         _join(base, lookup, mapped)
+        warnings.append(f"Matched {lookup.info['id']} on {', '.join(mapped)}. Check the relationship and its scope.")
         base.roles = roles_for(base.columns, params.get("roles", {}))
     for role, field_name in params.get("roles", {}).items():
         if field_name is not None and base.roles.get(role) != field_name:
             raise ValueError(f"Unknown field for role {role}")
+    for sensitive in ("company", "currency", "unit", "branch"):
+        if sensitive not in base.roles and sum(normalize(c) in _ALIASES[sensitive] for c in base.columns) > 1:
+            raise ValueError(f"Multiple possible {sensitive} fields. Select its exact role.")
+    metrics = [c for c in metrics if c != base.roles.get("target")]
     return base, metric, metrics, duplicates
 
 
@@ -387,7 +424,8 @@ def scope(base, metric, params, warnings):
         field_name = base.roles.get(role)
         if role == "currency" and params.get("currency_to"):
             continue
-        if field_name and (role == "currency" or metric == base.roles.get("quantity")):
+        if field_name and (role == "currency" or metric in {base.roles.get("quantity"), base.roles.get("movement"),
+                                                        base.roles.get("return_qty")}):
             units = {r.fields[field_name] for r in chosen}
             if len(units) != 1 or units.intersection({None, ""}):
                 raise ValueError(f"Mixed or missing {role}. Filter for a single verified unit first.")

@@ -249,9 +249,13 @@ public partial class MainWindow
 
     private async Task SaveIntelligencePreferencesAsync(bool advanced)
     {
+        var previous = intelligenceSavedConfig;
         var response = await RequestAsync("intelligence.configure", new JsonObject { ["config"] = ReadIntelligencePreferences(advanced) });
         LoadIntelligencePreferences(response["config"] as JsonObject
             ?? throw new InvalidOperationException("The engine did not return its saved learning preferences."));
+        if (previous.Text("organization_id") != intelligenceSavedConfig.Text("organization_id")
+            || previous.Text("user_id") != intelligenceSavedConfig.Text("user_id"))
+            await SwitchWorkspaceNamespaceAsync();
         intelligenceRevision++;
         ClearIntelligenceSuggestions();
         await RefreshBehaviorConfigurationAsync(reloadControls: true);

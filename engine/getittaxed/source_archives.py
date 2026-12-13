@@ -47,6 +47,24 @@ class ArchiveBudget:
     expanded: int = 0
     metadata: int = 0
     started: float = field(default_factory=time.monotonic)
+    _decoder_finished: float | None = field(default=None, init=False)
+
+    @contextmanager
+    def decoding(self):
+        """Charge all archive decoding, including failed attempts, to one clock.
+
+        A caller must consume and close the complete decoder in this window.
+        Between windows no stream is open. Workbook parsing and row indexing
+        remain subject to the separate end-to-end audit deadline.
+        """
+        if self._decoder_finished is not None:
+            self.started += time.monotonic() - self._decoder_finished
+        try:
+            self.check_time()
+            yield
+            self.check_time()
+        finally:
+            self._decoder_finished = time.monotonic()
 
     def check_time(self):
         if time.monotonic() - self.started > self.limits["seconds"]:

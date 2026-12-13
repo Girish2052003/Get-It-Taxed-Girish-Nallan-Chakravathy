@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from operator import itemgetter
 
 from . import execution as ev
+from .calendar_math import iso_day
 from .catalog_proof import catalog_commitment, verify_catalog
 from .contracts import canonical
 from .relation_schema import (
@@ -19,6 +20,7 @@ from .relation_schema import (
     leaves,
     query_scope_bindings,
     query_scope_inputs,
+    relation_specs,
     schema_family_id,
     source_labels,
     validate_query_schema,
@@ -251,6 +253,87 @@ def reconstruct_pairs(left, right, spec, limit):
     return pairs
 
 
+def _effective_pairs(left, right, spec, limit, verify):
+    """Search dated schedules per key and cross-check by an ordered sweep."""
+    window = spec["as_of"]
+
+    def day(row, field):
+        value = ev.require_value(row, window[field])
+        try:
+            return iso_day(value).toordinal()
+        except ValueError as exc:
+            raise ev.EvidenceError("ambiguous", "Effective dates must be complete ISO calendar days") from exc
+
+    schedules = defaultdict(list)
+    for j, row in enumerate(right):
+        key = _key(row, spec["on"], "right")
+        # Half-open ordinals include the final day even at 9999-12-31.
+        start, stop = day(row, "start"), day(row, "end") + int(window["inclusive"])
+        demand(start < stop, "contradictory", "A master validity interval is reversed or empty")
+        schedules[key].append((start, stop, j))
+    for intervals in schedules.values():
+        intervals.sort()
+        demand(all(a[1] <= b[0] for a, b in itertools.pairwise(intervals)),
+               "contradictory", "Overlapping validity intervals contradict the declared many-to-one relationship")
+
+    pairs = []
+    if verify:
+        events = defaultdict(list)
+        for i, row in enumerate(left):
+            events[_key(row, spec["on"], "left")].append((day(row, "event"), i))
+        for key, positions in events.items():
+            schedule = iter(schedules.get(key, ()))
+            entry = next(schedule, None)
+            for when, i in sorted(positions):
+                while entry and entry[1] <= when:
+                    entry = next(schedule, None)
+                if entry and entry[0] <= when:
+                    pairs.append((i, entry[2]))
+        pairs.sort()
+    else:
+        starts = {key: [entry[0] for entry in intervals] for key, intervals in schedules.items()}
+        for i, row in enumerate(left):
+            key, when = _key(row, spec["on"], "left"), day(row, "event")
+            position = bisect_right(starts.get(key, ()), when) - 1
+            if position >= 0:
+                _, stop, j = schedules[key][position]
+                if when < stop:
+                    pairs.append((i, j))
+    demand(len(pairs) <= limit, "resource_limit", "Effective join exceeds the matched-pair limit")
+    return pairs
+
+
+def _check_effective_dates(root, context, requirement_refs):
+    requested = [ref for ref in requirement_refs if re.search(r"\bas of\s+\[[^\]]+\]\s+valid from\b", ref["text"], re.I)]
+    joins = [spec for spec in relation_specs(root.spec) if "as_of" in spec]
+    if not joins and not requested:
+        return
+    demand(len(joins) == 1 and requested, "ungrounded_requirement",
+           "A validity interval needs its own explicit current join requirement")
+    join, = joins
+    window = join["as_of"]
+    def label(name):
+        return r'(?:\[|")?' + re.escape(name) + r'(?:\]|")?'
+
+    keys = [label(pair["left"]) + r"\s*=\s*" + label(pair["right"].removeprefix("join1.")) for pair in join["on"]]
+    clause = ((r"(?:inner\s+)?" if join["how"] == "inner" else r"left\s+")
+              + r"join\s+" + label(window["source"]) + r"\s+on\s+" + r"\s*(?:\band\b|,)\s*".join(keys)
+              + r"\s+(?:as|using)\s+" + join["on"][0]["type"] + r"(?:\s+keys?)?\s+(?:cardinality\s+)?many to one"
+              + r"\s+as of\s+\[" + re.escape(window["event"]) + r"\]\s+valid from\s+\[" + re.escape(window["start"])
+              + r"\]\s+" + ("through" if window["inclusive"] else "until") + r"\s+\[" + re.escape(window["end"]) + r"\]")
+    cells = ev._template_cells(context)
+    policy = ev.load_cell_input_policy(context)
+    for ref in requested:
+        loc = ref.get("instruction_id") or ref["cell"].upper()
+        cell = cells.get((ref["sheet"], loc), {})
+        demand(all(key["type"] == join["on"][0]["type"] for key in join["on"])
+               and re.search(r"(?:^|[;\n])\s*(?:[-•]\s+|\d+[.)]\s+)?" + clause, ref["text"], re.I)
+               and (ref["text"] in cell.get("instruction_texts", []) or
+                    str(cell.get("value")) == ref["text"] and not cell.get("formula")
+                    and ev.static_input_allowed(ref["sheet"], loc, policy)),
+               "ungrounded_requirement", "The dated join differs from its original cited instruction")
+
+
 @dataclass
 class Population:
     rows: list
@@ -261,7 +344,13 @@ class Population:
 def _check_detail_rules(root, context, requirement_refs):
     from .source_headers import check_header_grounding
 
+    _check_effective_dates(root, context, requirement_refs)
     for leaf in leaves(root):
+        if leaf.validity:
+            demand(any(normalized(value) == normalized(leaf.validity["source"])
+                       for kind in ("sheet", "native_name", "header", "preamble")
+                       for value in source_labels(leaf.table, kind)), "ungrounded_requirement",
+                   "The declared validity source differs from the current population")
         if "header" in leaf.spec:
             check_header_grounding(leaf.spec["header"], context, requirement_refs)
         if "date_basis" in leaf.spec:
@@ -446,7 +535,87 @@ def _source_population(table, mapping, detail_key=None, context_fields=None, *, 
     return mapped, body, structural, section_context, heading
 
 
-def _source(node, op, context, verify, trace, files, checked):
+def duplicate_mode(value):
+    return {"remove exact repeats": "remove", "remove exact duplicates": "remove",
+            "keep all": "keep", "keep all rows": "keep", "count all rows": "keep",
+            "review": "review", "review duplicates": "review"}.get(normalized(value))
+
+
+def _source_policy(context):
+    """Reconstruct any global repeat policy from original, adjacent static cells."""
+    from openpyxl.utils.cell import coordinate_to_tuple, get_column_letter
+
+    meta = context.get("scope", {}).get("metadata", {})
+    mode, refs = meta.get("source_row_policy"), meta.get("requirement_refs", [])
+    controls = []
+    for ref in refs:
+        key, sep, value = ref["text"].partition(":")
+        if normalized(key) not in {"repeated source rows", "source duplicate policy", "duplicate source rows"}:
+            continue
+        controls.append(ref)
+        if not sep:
+            demand(ref.get("cell"), "ungrounded_requirement", "Missing adjacent duplicate policy")
+            row, col = coordinate_to_tuple(ref["cell"])
+            address = f"{get_column_letter(col + 1)}{row}"
+            values = [v for v in refs if v["sheet"] == ref["sheet"] and v.get("cell") == address]
+            demand(len(values) == 1, "ungrounded_requirement", "Cite the adjacent duplicate policy")
+            controls.extend(values)
+            value = values[0]["text"]
+        demand(mode and duplicate_mode(value) == mode, "ungrounded_requirement",
+               "Duplicate policy differs from its original cited declaration")
+    if not mode:
+        return None
+    demand(controls, "ungrounded_requirement", "Duplicate policy must cite its original declaration")
+    cells = ev._template_cells(context)
+    policy = ev.load_cell_input_policy(context)
+    for ref in controls:
+        loc = ref.get("instruction_id") or ref["cell"].upper()
+        cell = cells.get((ref["sheet"], loc), {})
+        demand(ref["text"] in cell.get("instruction_texts", []) or
+               str(cell.get("value")) == ref["text"] and not cell.get("formula")
+               and ev.static_input_allowed(ref["sheet"], loc, policy),
+               "ungrounded_requirement", "Source duplicate policy is not a current static declaration")
+    return mode
+
+
+def _physical_repeats(kept, table, dims, mode, seen, verify):
+    """Compare every captured physical field before projection, grouping or joins."""
+    current = {row["row"]: row for row in kept}
+    keyed = []
+    for record in iter_records({"tables": [table]}, table["id"]):
+        row = current.get(record["row"])
+        if row is None:
+            continue
+        demand(not record["evidence"].get("unavailable_fields") and not row["evidence"].get("unavailable_fields"),
+               "ambiguous", "An unavailable physical field prevents proving exact row equality")
+        # Include metadata and inherited section values. Do not equate transactions
+        # from different named scopes because only their projected amounts match.
+        key = canonical([record["values"], dims, row["values"], row.get("units", {})])
+        keyed.append((key, row["refs"][0]))
+    demand(len(keyed) == len(kept), "input_integrity", "Missing physical row during duplicate reconciliation")
+    repeats = {}
+    if verify:
+        for key, group in itertools.groupby(sorted(keyed, key=itemgetter(0)), key=itemgetter(0)):
+            positions = [position for _, position in group]
+            if key not in seen:
+                seen[key] = positions.pop(0)
+            for position in positions:
+                repeats[position[1]] = seen[key]
+    else:
+        for key, position in keyed:
+            if key in seen:
+                repeats[position[1]] = seen[key]
+            else:
+                seen[key] = position
+    demand(not repeats or mode != "review", "ambiguous", "Exact source rows repeat and the current policy requires review")
+    decisions = [{"row": r["row"], "first": repeats[r["row"]], "action": mode, "reason": "exact_source_row"}
+                 for r in kept if r["row"] in repeats]
+    if mode == "remove":
+        kept = [row for row in kept if row["row"] not in repeats]
+    return kept, decisions
+
+
+def _source(node, op, context, verify, trace, files, checked, seen):
     table = node.table
     if verify:
         verify_table(table, files, checked)
@@ -457,6 +626,11 @@ def _source(node, op, context, verify, trace, files, checked):
     }
     dims, metadata = metadata_scope(table, node.spec.get("scope_evidence", {}))
     source_scope = dict(context.get("scope", {}))
+    if node.validity:
+        # A tariff starting before the reporting period can remain applicable.
+        # Its event must still pass the full transaction scope.
+        source_scope.pop("period_start", None)
+        source_scope.pop("period_end", None)
     basis = node.spec.get("date_basis")
     snapshot = None
     if basis:
@@ -495,6 +669,13 @@ def _source(node, op, context, verify, trace, files, checked):
             excluded["source_header"] = omitted_headers
     if structural:
         excluded["detail_key"] = [r["row"] for r in structural]
+    row_policy = trace.get("source_row_policy")
+    if row_policy and kept:
+        kept, decisions = _physical_repeats(kept, table, dims, row_policy, seen, verify)
+        if decisions:
+            trace.setdefault("source_repeats", []).append({"table_id": table["id"], "decisions": decisions})
+            if row_policy == "remove":
+                excluded["exact_source_row"] = [item["row"] for item in decisions]
     demand(
         len(kept) + sum(map(len, excluded.values())) == len(mapped),
         "input_integrity",
@@ -517,6 +698,7 @@ def _source(node, op, context, verify, trace, files, checked):
             **({"header_decisions": heading} if heading else {}),
             **({"context_evidence": section_context.receipt()} if section_context else {}),
             **({"snapshot_basis": snapshot} if snapshot else {}),
+            **({"validity_basis": node.validity} if node.validity else {}),
         }
     )
     observed = not rejected and (bool(kept) or not scoped and not basis)
@@ -565,7 +747,10 @@ def _joined(node, inputs, verify, trace, limit):
         demand(len(left_units) <= 1 and len(right_units) <= 1
                and (not left_units or not right_units or left_units == right_units),
                "ambiguous", "Join keys have incompatible or partly unknown percentage units")
-    pairs = (reconstruct_pairs if verify else join_pairs)(left, right, spec, limit)
+    if "as_of" in spec:
+        pairs = _effective_pairs(left, right, spec, limit, verify)
+    else:
+        pairs = (reconstruct_pairs if verify else join_pairs)(left, right, spec, limit)
     matched_left = {i for i, _ in pairs}
     matched_right = {j for _, j in pairs}
     unmatched_left = [i for i in range(len(left)) if i not in matched_left]
@@ -574,6 +759,7 @@ def _joined(node, inputs, verify, trace, limit):
         {
             "how": how,
             "cardinality": spec["cardinality"],
+            **({"as_of": spec["as_of"]} if "as_of" in spec else {}),
             "left_rows": [r["refs"] for r in left],
             "right_rows": [r["refs"] for r in right],
             "pairs": [list(pair) for pair in pairs],
@@ -636,15 +822,21 @@ def select_relation(op, context, *, verify=False, requirement_refs=()):
     _check_detail_rules(root, context, requirement_refs)
     exclusions = check_exclusions(op, context, root, verify=verify, requirement_refs=requirement_refs)
     trace = {"inputs": [], "joins": [], "population_exclusions": exclusions}
+    if policy := _source_policy(context):
+        demand(not any(s.get("deduplicate") or s.get("deduplicate_by") for s in (op, *relation_specs(root.spec))),
+               "ambiguous", "A global source repeat policy and a separate duplicate key require explicit reconciliation")
+        trace["source_row_policy"] = policy
     files = {f["path"]: f for f in context["inventory"]["files"]}
     checked = {}
     limit = context.get("settings", {}).get("relation_max_rows", 1048576)
     demand(type(limit) is int and limit > 0, "unsupported", "Invalid join row budget")
 
-    def visit(node):
+    def visit(node, seen):
         if node.kind == "source":
-            return _source(node, op, context, verify, trace, files, checked)
-        inputs = [visit(child) for child in node.children]
+            return _source(node, op, context, verify, trace, files, checked, seen)
+        # Union partitions share the policy. Each input of a join represents a
+        # separate population and has its own ledger of previously seen rows.
+        inputs = [visit(child, {} if node.kind == "join" else seen) for child in node.children]
         if node.kind == "join":
             for child in inputs:
                 require_interval_coverage(child.periods, context.get("scope", {}))
@@ -677,7 +869,7 @@ def select_relation(op, context, *, verify=False, requirement_refs=()):
             periods = [pair for window in known_windows for pair in window]
         return Population(combined, any(p.observed for p in inputs), periods)
 
-    population = visit(root)
+    population = visit(root, {})
     demand(
         population.observed, "missing", "No source records establish the active company, branch and period"
     )

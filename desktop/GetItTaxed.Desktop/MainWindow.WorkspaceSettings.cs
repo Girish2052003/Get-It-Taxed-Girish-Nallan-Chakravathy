@@ -23,6 +23,21 @@ public partial class MainWindow
     private Button wsSaveButton = null!;
     private bool wsDirty;
 
+    private async Task SwitchWorkspaceNamespaceAsync()
+    {
+        if (!wsBuilt || !wsConfig.ContainsKey("effective")) return;
+        wsConfig = new(); wsProfileScope = "mode"; wsSelectedCompany = "";
+        wsLayer.SelectedIndex = 0; wsCompany.Text = ""; wsSearch.Text = "";
+        foreach (var box in new[] { wsSource, wsPrompt, wsDimension, wsMetric, wsFilter, wsDateColumn, wsStart, wsEnd, wsPriorStart, wsPriorEnd })
+            box.Text = "";
+        ClearWorkspaceResults(); ClearAnalysisOptions();
+        wsConversation.Children.Clear(); wsSettings.Children.Clear(); wsEditors.Clear(); wsReaders.Clear(); wsSearchIndex.Clear();
+        wsDirty = false;
+        wsStatus.Text = "Workspace changed. Select the data to use here.";
+        RefreshWorkspaceAvailability();
+        await LoadWorkspaceAsync();
+    }
+
     private void BuildWorkspaceSettings()
     {
         var card = WsCard(workspacePanel);
@@ -35,11 +50,11 @@ public partial class MainWindow
         BuildProfileScope(body);
         var actions = WsRow(body);
         wsSaveButton = WsButton(actions, "Save changes", SaveWorkspaceAsync, true);
-        WsButton(actions, "Reset profile", () => ResetWorkspaceAsync(new(), "Reset this workspace mode profile?"));
+        WsButton(actions, "Reset profile", () => ResetWorkspaceAsync(new(), "Remove this profile’s overrides for the active scope?"));
         WsButton(actions, "Reset all profiles", () => ResetWorkspaceAsync(new() { ["all_modes"] = true },
             "Restore factory values for all workspace profiles? Audit reports, provider credentials and learned knowledge are kept."));
         WsButton(actions, "Clear tracked forecasts", () => ResetWorkspaceAsync(new() { ["clear_forecasts"] = true },
-            "Delete all retained forecasts for this user, across profiles?"));
+            "Delete tracked forecasts for the current user, mode and company scope?"));
         WsButton(actions, "Back up profile", async () =>
         {
             var path = await WsPath("Workspace-profiles.json", "json");
@@ -120,7 +135,7 @@ public partial class MainWindow
             if (closing || !ReferenceEquals(client, engine)) return;
             AdoptWorkspaceProfile(wsModeIndex, response);
             wsStatus.Text = request.Flag("clear_history") ? "Conversation history cleared." :
-                method == "workspace.save" ? "Profile saved. New work will use the displayed values." : "Factory values restored.";
+                method == "workspace.save" ? "Profile saved. New work will use the displayed values." : "Overrides removed. The displayed values include any inherited settings.";
         }
         finally { SetWorkspaceBusy(false); }
     }
@@ -225,7 +240,7 @@ public partial class MainWindow
                 WsLabel(help, $"Factory {WsValue(wsConfig["defaults"]?[key])}   ·   Effective {WsValue(value)}{limits}");
                 row.Children.Add(help);
                 WsButton(row, "Reset", () => ResetWorkspaceAsync(new() { ["key"] = key }, $"Reset {label}?"));
-                string keywords = $"{label} {key} {description} {category}";
+                string keywords = $"{label} {key} {description} {category} {WsDetails(item["options"])}";
                 terms.Add(keywords); wsSearchIndex.Add((wrap, keywords)); wsSettings.Children.Add(wrap);
             }
             wsSearchIndex.Add((heading, string.Join(" ", terms)));

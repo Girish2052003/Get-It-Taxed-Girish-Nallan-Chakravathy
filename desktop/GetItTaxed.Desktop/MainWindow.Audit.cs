@@ -153,8 +153,12 @@ public partial class MainWindow
         string output = OutputPath.Text;
         string plan = PlanPath.Text;
         string roots = WsText(extraSourceFolders);
-        string mode = SelectedAuditMode; ValidateAuditMode(mode, !string.IsNullOrWhiteSpace(plan));
-        return StartRunAsync("audit.start", () => Task.Run(() => BuildAuditParameters(template, source, output, plan, mode, roots)));
+        string mode = SelectedAuditMode;
+        return StartRunAsync("audit.start", async () =>
+        {
+            await ValidateAuditModeAsync(mode, !string.IsNullOrWhiteSpace(plan));
+            return await Task.Run(() => BuildAuditParameters(template, source, output, plan, mode, roots));
+        });
     }
 
     private static JsonObject BuildAuditParameters(string templatePath, string sourcePath, string outputPath, string planPath, string mode, string roots)

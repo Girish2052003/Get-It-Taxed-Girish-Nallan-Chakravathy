@@ -10,6 +10,7 @@ from contextlib import closing
 from datetime import date, time
 from decimal import Decimal
 import math
+import json
 from pathlib import Path
 import re
 import sqlite3
@@ -17,7 +18,7 @@ import sqlite3
 from lxml import etree
 
 DATABASES = frozenset({".db", ".sqlite", ".sqlite3"})
-FORMATS = DATABASES | {".fwf", ".html", ".htm", ".parquet", ".xmlrecords"}
+FORMATS = DATABASES | {".fwf", ".html", ".htm", ".parquet", ".xmlrecords", ".erpjson"}
 DOCUMENT_BYTES = 32 * 1024**2
 RECORD_BYTES = 16 * 1024**2
 
@@ -62,6 +63,61 @@ def _record(number, names, data, **location):
     values = {k: _value(v) for k, v in zip(names, data, strict=True)}
     location["null_fields"] = [k for k, v in values.items() if v is None]
     return number, values, location
+
+
+def _paged_export(path):
+    """Read an authorized local capture of a versioned ERP/API page sequence."""
+    def object_pairs(items):
+        if len(dict(items)) != len(items):
+            raise ValueError("Duplicate key in captured export")
+        return dict(items)
+
+    def reject_nonfinite(value):
+        raise ValueError("A nonfinite export amount cannot be admitted")
+
+    def decode(text):
+        if len(text) > RECORD_BYTES:
+            raise UnsupportedSnapshot("An ERP export page exceeds 16,777,216 characters")
+        data = json.loads(text, object_pairs_hook=object_pairs, parse_float=Decimal,
+                          parse_constant=reject_nonfinite)
+        if not isinstance(data, dict):
+            raise ValueError("Expected a complete JSON object on each export line")
+        return data
+
+    with open(path, encoding="utf-8-sig") as file:
+        header = decode(file.readline(RECORD_BYTES + 1))
+        if (set(header) != {"version", "snapshot", "table", "columns", "pages", "records"}
+                or type(header["version"]) is not int or header["version"] != 1
+                or not all(isinstance(header[k], str) and header[k].strip() for k in ("snapshot", "table"))
+                or not isinstance(header["columns"], list)
+                or any(type(header[k]) is not int or header[k] < 0 for k in ("pages", "records"))):
+            raise UnsupportedSnapshot("A version 1 paginated export header with snapshot and counts is required")
+        names = header["columns"]
+        metadata = _schema(names, "erpjson", snapshot=header["snapshot"], page_count=header["pages"],
+                           expected_records=header["records"], position="one-based record across pages")
+
+        def records():
+            count = 0
+            for number in range(1, header["pages"] + 1):
+                line = file.readline(RECORD_BYTES + 1)
+                if not line:
+                    raise ValueError("Missing required export page")
+                page = decode(line)
+                expected_next = number + 1 if number < header["pages"] else None
+                if (set(page) != {"snapshot", "page", "next", "rows"} or page["snapshot"] != header["snapshot"]
+                        or type(page["page"]) is not int or page["page"] != number
+                        or type(page["next"]) is not type(expected_next) or page["next"] != expected_next
+                        or not isinstance(page["rows"], list)):
+                    raise ValueError(f"Export page {number} breaks the declared snapshot or pagination sequence")
+                for index, row in enumerate(page["rows"], 1):
+                    if not isinstance(row, dict) or set(row) != set(names):
+                        raise ValueError(f"Export page {number} record {index} disagrees with the declared fields")
+                    count += 1
+                    yield _record(count, names, [row[k] for k in names], page=number, page_record=index, line=number + 1)
+            if file.read(1) or count != header["records"]:
+                raise ValueError("Export population differs from the declared counts")
+
+        yield header["table"], names, metadata, records()
 
 
 def _fixed(path):
@@ -201,8 +257,11 @@ def _sqlite(path):
                 raise UnsupportedSnapshot("Export SQLite generated and hidden fields as confirmed stored values")
             names = [f[1] for f in fields]
             rowid = next((alias for alias in ("_rowid_", "rowid", "oid") if alias not in {n.lower() for n in names}), None)
-            if db.execute("SELECT wr FROM pragma_table_list WHERE schema='main' AND name=?", (name,)).fetchone()[0]:
+            without_rowid = db.execute("SELECT wr FROM pragma_table_list WHERE schema='main' AND name=?", (name,)).fetchone()[0]
+            if without_rowid:
                 rowid = None
+            elif not rowid:
+                raise UnsupportedSnapshot("An unshadowed SQLite rowid is required")
             primary = [_quoted(f[1]) for f in sorted(fields, key=lambda x: x[5]) if f[5]]
             if not rowid and not primary:
                 raise UnsupportedSnapshot("An unshadowed SQLite rowid or primary key is required")
@@ -275,4 +334,4 @@ def read(path, fmt):
     if fmt in DATABASES:
         return _sqlite(path)
     return {".fwf": _fixed, ".html": _html, ".htm": _html,
-            ".xmlrecords": _xml, ".parquet": _parquet}[fmt](path)
+            ".xmlrecords": _xml, ".parquet": _parquet, ".erpjson": _paged_export}[fmt](path)

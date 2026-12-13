@@ -14,7 +14,7 @@ from .formula_wildcards import wildcard_pattern
 MATH = {"ROUNDUP", "ROUNDDOWN", "TRUNC", "INT", "MOD", "QUOTIENT", "SIGN", "MROUND",
         "CEILING.MATH", "FLOOR.MATH", "POWER"}
 STATS = {"SUMPRODUCT", "SUMSQ", "MEDIAN", "LARGE", "SMALL", "RANK.EQ", "ROWS", "COLUMNS"}
-FINANCIAL = {"PMT", "PV", "FV", "NPV", "IPMT", "PPMT", "SLN", "SYD"}
+FINANCIAL = {"PMT", "PV", "FV", "NPV", "IPMT", "PPMT", "SLN", "SYD", "CUMIPMT", "CUMPRINC", "DDB"}
 CALENDAR = {"NETWORKDAYS", "NETWORKDAYS.INTL", "WORKDAY", "WORKDAY.INTL", "WEEKDAY", "ISOWEEKNUM"}
 TEXT = {"SUBSTITUTE", "REPLACE", "FIND", "SEARCH", "REPT", "CONCAT", "TEXTJOIN", "NUMBERVALUE",
         "VALUE", "TEXT", "CLEAN", "PROPER"}
@@ -173,7 +173,79 @@ def _stats(ev, name, args):
     return values[mid] if len(values) % 2 else ev.arithmetic("/", ev.arithmetic("+", values[mid-1], values[mid]), ev.number(2))
 
 
+def _cumulative(ev, name, args):
+    """Reconcile a closed amortization interval against individual payments."""
+    base._arity(name, args, 6)
+    ev.numbers(args)
+    rate, periods, present, first, last, timing = args
+    n, start, end, due = (base._integer(value) for value in (periods, first, last, timing))
+    if rate.numerator <= 0 or present.numerator <= 0 or not 1 <= start <= end <= n or due not in (0, 1):
+        raise base.FormulaError("#NUM!", "Cumulative payments require positive rate and principal, valid periods and timing")
+    payment = _financial(ev, "PMT", [rate, periods, present, ev.number(0), timing])
+    if ev.independent:
+        balance, result = present, ev.number(0)
+        for index in range(1, end + 1):
+            interest = ev.number(0) if due and index == 1 else _neg(ev, ev.arithmetic("*", balance, rate))
+            principal = ev.arithmetic("-", payment, interest)
+            balance = ev.arithmetic("+", balance, principal)
+            if index >= start:
+                result = ev.arithmetic("+", result, interest if name == "CUMIPMT" else principal)
+        return result
+    one = ev.number(1)
+    growth = ev.arithmetic("+", one, rate)
+
+    def after(count):
+        if not count:
+            return present
+        factor = _power(ev, growth, count)
+        annuity = ev.arithmetic("/", ev.arithmetic("-", factor, one), rate)
+        principal = ev.arithmetic("*", present, ev.arithmetic("/", factor, growth) if due else factor)
+        return ev.arithmetic("+", principal, ev.arithmetic("*", payment, annuity))
+
+    principal = ev.arithmetic("-", after(end), after(start-1))
+    if name == "CUMPRINC":
+        return principal
+    return ev.arithmetic("-", ev.arithmetic("*", payment, ev.number(end-start+1)), principal)
+
+
+def _declining_balance(ev, args):
+    base._arity("DDB", args, 4, 5)
+    ev.numbers(args)
+    cost, salvage, life, period = args[:4]
+    factor = args[4] if len(args) == 5 else ev.number(2)
+    duration, step = base._integer(life), base._integer(period)
+    if min(cost.numerator, salvage.numerator) < 0 or factor.numerator <= 0 or not 1 <= step <= duration:
+        raise base.FormulaError("#NUM!", "Invalid declining balance schedule")
+    if step > 10000:
+        raise ValueError("Depreciation period exceeds resource budget")
+    rate = ev.arithmetic("/", factor, life)
+    zero = ev.number(0)
+    if ev.compare(cost, salvage) <= 0:
+        return zero
+    if ev.independent:
+        value = cost
+        for _ in range(step):
+            cap = ev.arithmetic("-", value, salvage)
+            charge = ev.arithmetic("*", value, rate)
+            if ev.compare(charge, cap) > 0:
+                charge = cap
+            value = ev.arithmetic("-", value, charge)
+        return charge
+    remaining = ev.arithmetic("-", ev.number(1), rate)
+    if remaining.numerator <= 0:
+        return ev.arithmetic("-", cost, salvage) if step == 1 else zero
+    prior = ev.arithmetic("*", cost, _power(ev, remaining, step-1))
+    if ev.compare(prior, salvage) <= 0:
+        return zero
+    current = ev.arithmetic("*", prior, remaining)
+    return ev.arithmetic("-", prior, current if ev.compare(current, salvage) >= 0 else salvage)
+
+
 def _financial(ev, name, args):
+    if name in {"CUMIPMT", "CUMPRINC"}:
+        return _cumulative(ev, name, args)
+    if name == "DDB":
+        return _declining_balance(ev, args)
     if name == "NPV":
         if len(args) < 2:
             raise ValueError("NPV requires a rate and future cash flows")

@@ -6,8 +6,10 @@ populations, not fixtures selected from client evidence.
 import copy
 from decimal import Decimal
 import json
+import os
 from pathlib import Path
 import random
+import subprocess
 import tempfile
 import unittest
 
@@ -74,7 +76,7 @@ class DynamicAudit(unittest.TestCase):
             path.parent.mkdir(exist_ok=True)
             path.write_text(json.dumps(rows[i::parts]), encoding="utf-8")
 
-    def build(self, caption, headings=(), settings=None):
+    def build(self, caption, headings=(), settings=None, mastheads=()):
         self.revision += 1
         self.path = self.root / f"rev {self.revision}.xlsx"
         book = Workbook()
@@ -88,6 +90,12 @@ class DynamicAudit(unittest.TestCase):
             settings_sheet.sheet_state = "hidden"
             for address, value in settings.items():
                 settings_sheet[address] = value
+        for i, (company, period) in enumerate(mastheads):
+            page = book.create_sheet(f"Summary {i}")
+            page.cell(7+i, 4+i, company)
+            page.cell(8+i, 4+i, "External Audit Report  " + period)
+            for col, field in enumerate(("Company", "Item Code", "Quantity"), 2):
+                page.cell(12+i, col, field)
         book.save(self.path)
         book.close()
         self.template = workbooks.inspect_template(self.path)
@@ -127,6 +135,28 @@ class DynamicAudit(unittest.TestCase):
             tampered["metadata"]["period_refs"] = [ref for ref in scope["metadata"]["period_refs"] if ref["cell"] != "I6"]
             with self.assertRaises(PlanError):
                 normalize_scope(tampered, evidence_index(self.template))
+
+    def test_repeated_shifted_report_headers_resolve_optional_settings_but_cannot_override_conflicts(self):
+        self.rows([{"Company": name, "Date": day, "Debt": value} for name, day, value in (
+            ("Star", "1926-05-01", "30"), ("Stars", "1926-05-01", "84"), ("Star", "2026-05-01", "7"))])
+        settings = {"F10": "Review parameters", "G10": "Value", "K10": "Guide",
+                    "F11": "Company", "K11": "Company", "L11": "Enter a company in the value column.",
+                    "F12": "Company aliases", "K12": "Period", "L12": "Enter any date such as Apr'27.",
+                    "F13": "Sample period", "F14": "Sample start", "F15": "Sample end",
+                    "F16": "Expected branches", "F17": "[End review parameters]"}
+        entry = ("Star", "1926-04-01 to 1926-06-30")
+        for edits in ({}, {"G11": "Star", "G13": "Q2 1926"}):
+            self.build("Compute sum of Debt", settings={**settings, **edits}, mastheads=(entry, entry))
+            scope = self.context["scope"]
+            self.assertEqual(scope, normalize_scope(scope, evidence_index(self.template)))
+            self.assertEqual("30", self.checked()["value"])
+        for edits, second in (({}, ("Stars", entry[1])), ({}, ("Star", "1926-04-01 to 1926-05-31")),
+                              ({"G11": "Stars"}, entry), ({"G14": "1926-04-02"}, entry)):
+            self.build("Compute sum of Debt", settings={**settings, **edits}, mastheads=(entry, second))
+            self.assertEqual("unresolved", self.task["kind"])
+            self.assertIn("scope_ambiguous", {i["category"] for i in self.plan["issues"]})
+        self.build("Sum of Debt", settings=settings, mastheads=(entry,))
+        self.assertEqual("unresolved", self.task["kind"])
 
     def test_explicit_calendar_order_and_contradiction(self):
         self.rows([{"Date": d, "Amount": str(i+1)} for i, d in enumerate(("2025-02-01", "2025-01-02", "2025-01-03"))])
@@ -203,6 +233,26 @@ class DynamicAudit(unittest.TestCase):
                     op["ranking"]["include_ties"] = policy != "including"
                 self.assertEqual("ungrounded_requirement", execution.execute_task(bad, self.context)["category"])
 
+    def test_exact_repeats_reconcile_complete_rows_before_projecting_amounts(self):
+        self.rows([{"Ticket": code, "Amount": "12.5"} for code in ("007", "007", "7", "008", "007")], parts=2)
+        settings = {"F10": "Repeated source rows"}
+        for value, expected in (("Remove exact repeats","37.5"), ("Keep all","62.5")):
+            self.build("Sum of Amount", settings={**settings, "G10": value})
+            result = self.checked()
+            self.assertEqual(expected, result["value"])
+            decisions = [d for table in result["evidence"]["source_repeats"] for d in table["decisions"]]
+            self.assertEqual(2, len(decisions))
+            self.assertEqual(decisions[0]["first"], decisions[1]["first"])
+            changed = copy.deepcopy(result)
+            changed["evidence"]["source_repeats"][0]["decisions"][0]["first"] = ["bogus",1]
+            self.assertFalse(execution.verify_task(self.task, changed, self.context)["passed"])
+            self.context["scope"]["metadata"]["source_row_policy"] = "review"
+            self.assertEqual("ungrounded_requirement", execution.execute_task(self.task, self.context)["category"])
+        self.build("Sum of Amount", settings={"J14":"Source duplicate policy: Review"})
+        self.assertEqual("ambiguous", execution.execute_task(self.task, self.context)["category"])
+        self.build("Sum of Amount")
+        self.assertEqual("62.5", self.checked()["value"])
+
     def test_scalar_and_grouped_median_use_exact_unrounded_middle_pair(self):
         self.rows([{"Site": code, "Debt": value} for code, value in
                    (("A", "1.01"), ("A", "2.02"), ("B", "-8"), ("B", "0"), ("B", "4"))])
@@ -228,6 +278,45 @@ class DynamicAudit(unittest.TestCase):
             with self.subTest(instruction=instruction), self.assertRaises(RuleError):
                 parse_instruction(instruction)
 
+    def test_effective_dated_join_binds_event_day_and_preserves_unmatched_evidence(self):
+        instruction = ("List Event, Price from Events; inner join Tariffs on Zone = Band as exact many to one "
+                       "as of [Date] valid from [Start] {} [Finish]")
+        settings = {"F10": "Company: Star", "F11": "Period: Q1 2126"}
+
+        def arrange(end="2126-02-28"):
+            book = Workbook()
+            book.remove(book.active)
+            for title, rows in (
+                ("Events", [["Company", "Zone", "Date", "Event"], ["Star", "A", "2126-03-01", "later"],
+                            ["Star", "A", "2126-02-28", "earlier"], ["Star", "A", "2125-12-31", "outside"],
+                            ["Star", "B", "2126-03-01", "other"]]),
+                ("Tariffs", [["Company", "Band", "Start", "Finish", "Price"],
+                             ["Star", "A", "2126-03-01", "9999-12-31", 3],
+                             ["Star", "A", "1926-01-01", end, 2],
+                             ["Else", "A", "2126-01-01", "2126-03-20", 10],
+                             ["Star", "U", "2126-01-01", "2126-03-20", 7]])):
+                sheet = book.create_sheet(title)
+                for row in rows:
+                    sheet.append(row)
+                sheet.add_table(Table(displayName=title+"Data", ref=sheet.dimensions))
+            book.save(self.source / "evidence.xlsx")
+            book.close()
+
+        arrange()
+        for boundary, expected, unmatched in (("through", [["later","3"], ["earlier","2"]], [2]),
+                                               ("until", [["later","3"]], [1,2])):
+            self.build(instruction.format(boundary), ["Event", "Price"], settings)
+            result = self.checked()
+            self.assertEqual(expected, result["value"])
+            self.assertEqual(unmatched, result["evidence"]["joins"][0]["unmatched_left"])
+            changed = copy.deepcopy(self.task)
+            changed["operation"]["relation"]["as_of"]["inclusive"] = boundary != "through"
+            self.assertEqual("ungrounded_requirement", execution.execute_task(changed, self.context)["category"])
+        for end, category in (("2126-03-01", "contradictory"), ("1925-12-31", "contradictory"), ("2126-02-29", "ambiguous")):
+            arrange(end)
+            self.build(instruction.format("through"), ["Event", "Price"], settings)
+            self.assertEqual(category, execution.execute_task(self.task, self.context)["category"])
+
     def test_right_outer_join_preserves_right_input_order_and_unmatched_provenance(self):
         book = Workbook()
         book.remove(book.active)
@@ -247,6 +336,56 @@ class DynamicAudit(unittest.TestCase):
         changed = copy.deepcopy(result)
         changed["evidence"]["joins"][0]["unmatched_right"] = []
         self.assertFalse(execution.verify_task(self.task, changed, self.context)["passed"])
+
+
+class FinancialSchedules(unittest.TestCase):
+    def test_amortization_and_declining_balance_have_exact_boundaries(self):
+        examples = {"CUMPRINC(0.01,12,1000,1,12,0)": "-1000",
+                    "CUMPRINC(0.01,12,1000,1,12,1)": "-1000",
+                    "CUMIPMT(0.01,12,1000,1,1,0)": "-10",
+                    "CUMIPMT(0.01,12,1000,1,1,1)": "0",
+                    "ROUND(CUMIPMT(0.01,12,1000,1,6,0),4)": "-48.0138",
+                    "ROUND(CUMIPMT(0.01,12,1000,1,6,1),4)": "-37.6374",
+                    "ROUND(CUMPRINC(0.01,12,1000,3,7,1),4)": "-406.2301",
+                    "DDB(1000,200,5,4)": "16", "DDB(1000,200,5,5)": "0",
+                    "DDB(1000,200,1,1)": "800", "DDB(1000,200,5,1,1.5)": "300"}
+        for evaluator in (expressions.evaluate, expressions.evaluate_independent):
+            for formula, expected in examples.items():
+                with self.subTest(formula=formula):
+                    self.assertEqual(Decimal(expected), evaluator("="+formula, {}))
+            for invalid in ("CUMIPMT(0,12,100,2,1,0)", "CUMPRINC(0.01,12,100,0,13,1)", "DDB(1000,10,10,11)"):
+                with self.assertRaises(ValueError):
+                    evaluator("="+invalid, {})
+
+    @unittest.skipUnless(os.environ.get("GETITTAXED_NATIVE_CALC_ORACLE"), "Set the installed native calculation oracle")
+    def test_amortization_and_depreciation_against_recalculated_native_workbook(self):
+        formulas = [f"=ROUND({fn}(0.0075,120,17000,{start},{end},{timing}),6)"
+                    for fn in ("CUMPRINC", "CUMIPMT") for timing in (0, 1)
+                    for start, end in ((1,1),(1,12),(1,120),(12,13),(37,68),(88,120),(120,120))]
+        formulas += [f"=ROUND(DDB(3700,287,8,{period},{factor}),6)"
+                     for period in range(1,9) for factor in (1,1.5,2,4)]
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work)
+            output = path / "recalculated"
+            output.mkdir()
+            book = Workbook()
+            for formula in formulas:
+                book.active.append([formula])
+            source = path / "generated.xlsx"
+            book.save(source)
+            book.close()
+            subprocess.run([os.environ["GETITTAXED_NATIVE_CALC_ORACLE"], "-env:UserInstallation="+(path/"profile").as_uri(),
+                            "--headless", "--norestore", "--nodefault", "--nofirststartwizard", "--convert-to", "xlsx",
+                            "--outdir", str(output), str(source)], capture_output=True, timeout=60, check=True)
+            native = load_workbook(output/source.name, data_only=True)
+            try:
+                for i, formula in enumerate(formulas,1):
+                    expected = Decimal(str(native.active.cell(i,1).value))
+                    for evaluator in (expressions.evaluate, expressions.evaluate_independent):
+                        with self.subTest(formula=formula):
+                            self.assertEqual(expected, evaluator(formula, {}))
+            finally:
+                native.close()
 
 
 class NumericBandLookups(unittest.TestCase):

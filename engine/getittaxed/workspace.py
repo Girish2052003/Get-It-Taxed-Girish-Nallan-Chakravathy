@@ -4,7 +4,6 @@ from __future__ import annotations
 import hashlib
 import json
 import multiprocessing
-import os
 from pathlib import Path
 import re
 import tempfile
@@ -97,6 +96,8 @@ def _audit_review(app, params, text):
     if not run_id:
         return {"message": "Select an audit in History first so the question is bound to the right report."}
     record = app.record(run_id)
+    if app.memory._namespace_for_run(run_id) != app.memory._namespace():
+        raise ValueError("Select an audit in the current user and organization scope.")
     selected = re.search(r"\b(?:annexure|sheet)\s+([\w.\-]+)", text, re.I)
     address = re.search(r"\b([A-Za-z]{1,3}[1-9]\d*)\b", text)
     unresolved = bool(re.search(r"unresolved|missing|blocked|incomplete", text, re.I))
@@ -206,7 +207,11 @@ def run(app, profiles, params, cancel):
     if action == "help":
         return {"action": action, "mode": mode, "message": _HELP, "routing": routing}
     payload = {k: values[k] for k in ("frequency", "horizon", "season_length", "training_window",
-                                     "backtest_windows", "error_metric")}
+                                     "backtest_windows", "error_metric", "moving_window", "ml_window",
+                                     "epochs", "seed", "simulations", "training_budget_seconds")}
+    for key in ("calibration_windows", "selection_windows"):
+        if values[key]:
+            payload[key] = values[key]
     payload.update(model=values["forecast_model"], confidence=str(Decimal(values["confidence_pct"]) / 100),
                    scenario_pct=str(values["scenario_pct"]))
     payload.update({k: v for k, v in params.items() if k in _FIELDS and v not in (None, "")})
@@ -245,6 +250,8 @@ def run(app, profiles, params, cancel):
             payload["previous_forecast"] = json.loads(previous.read_text(encoding="utf-8"))
     result = _execute(app, payload, started + values["run_timeout_seconds"], cancel)
     result.update(mode=mode, action=action, routing=routing, elapsed_ms=int((time.monotonic() - started) * 1000))
+    result["resolved"] = {k: payload[k] for k in ("metric", "dimension", "frequency", "horizon", "scenario_pct") if k in payload}
+    result["resolved"]["metric"] = result["analytics"]["metric"]
     current = Profiles(app)
     if profiles.root is not None and current.root == profiles.root:
         if (track and current.learning["enabled"] and current.learning["auto_learn"] and

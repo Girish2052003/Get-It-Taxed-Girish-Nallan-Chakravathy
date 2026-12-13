@@ -39,6 +39,15 @@ public partial class MainWindow
                 button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await (wsProbeClick ?? throw new InvalidOperationException("Workspace button did not dispatch " + button.Content));
             }
+            templateFolder.Text = Path.GetDirectoryName(demo.Text("template_path"));
+            await DiscoverTemplatesAsync();
+            LearningRequire(discoveredMasters.ItemsSource!.Cast<string>().Any(path => Path.GetFullPath(path) == Path.GetFullPath(demo.Text("template_path"))),
+                "Master discovery did not show the current synthetic template.");
+            var multiSource = new JsonObject(); AddAuditSources(multiSource, folder);
+            LearningRequire(multiSource["extra_source_paths"].Entries().Single().TextValue() == Path.GetFullPath(folder),
+                "Additional source path did not reach the audit request.");
+            await ShowCapabilitiesAsync();
+            LearningRequire(wsResults.Children.Count > 0, "Capability search did not display the engine registry.");
             wsPreferences.IsExpanded = true;
             wsSearch.Text = "horizon";
             ((TextBox)wsEditors["horizon"]).Text = "8";
@@ -64,7 +73,7 @@ public partial class MainWindow
             await Click(wsPredict);
             LearningRequire(wsLast["forecast"]?["predictions"].Entries().LastOrDefault().Text("date") == "2121-12-01"
                 && wsLast["forecast"]?["scenario"].Entries().Count() == 1200, "The 100-year monthly calculation failed. " + wsStatus.Text);
-            return new JsonObject { ["synthetic_only"] = true, ["actual_button_clicks"] = true, ["forecast_periods"] = 1200,
+            return new JsonObject { ["synthetic_only"] = true, ["actual_button_clicks"] = true, ["discover_templates"] = true, ["capabilities"] = true, ["forecast_periods"] = 1200,
                 ["mode_profile_isolation"] = true, ["deterministic_no_provider"] = true, ["analytical_total"] = "2676",
                 ["group_count"] = 3, ["local_question_periods"] = 6, ["scenario_pct"] = "-20" };
         }

@@ -21,6 +21,7 @@ public sealed partial class MainWindow : Window
     private readonly List<(Button Button, Func<bool> Enabled)> actions = [];
     private readonly HashSet<Button> inFlightActions = [];
     private readonly Dictionary<Button, Func<Task>> actionHandlers = [];
+    private readonly Dictionary<string, Button> navigation = new();
     private readonly ContentControl pageHost = new();
     private readonly TextBlock connection = Hint("Connecting to the private audit engine…");
     private readonly TextBlock notice = Hint("");
@@ -46,12 +47,17 @@ public sealed partial class MainWindow : Window
         {
             var button = new Button { Content = name, HorizontalAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(16, 12) };
             button.Click += async (_, _) => await RunUiAsync(() => NavigateAsync(name));
+            button.HorizontalContentAlignment = HorizontalAlignment.Left;
+            button.CornerRadius = new CornerRadius(8);
+            navigation.Add(name, button);
             nav.Children.Add(button);
         }
-        nav.Children.Add(Hint("Local files · explicit model choices\nNo account or cloud fallback required"));
-        var reconnect = new Button { Content = "Reconnect engine", HorizontalAlignment = HorizontalAlignment.Stretch };
+        nav.Children.Add(new TextBlock { Text = "Local files · explicit model choices\nNo account or cloud fallback required", TextWrapping = TextWrapping.Wrap, Foreground = WsColor("#BDDBDE") });
+        var reconnect = new Button { Content = "Reconnect engine", HorizontalAlignment = HorizontalAlignment.Stretch,
+            Foreground = WsColor("#FFFFFF"), Background = WsColor("#2D565D"), BorderBrush = WsColor("#588187") };
         reconnect.Click += async (_, _) => await RunUiAsync(ConnectAsync); nav.Children.Add(reconnect);
-        var navScroll = new ScrollViewer { Content = nav };
+        var navScroll = new ScrollViewer { Content = nav, Background = WsColor("#142D35") };
+        HighlightPage();
         Grid.SetRow(navScroll, 1); layout.Children.Add(navScroll);
         var area = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,*"), Margin = new Thickness(12, 14, 24, 20) };
         notice.IsVisible = false; notice.Margin = new Thickness(8, 0, 8, 12); area.Children.Add(notice);
@@ -68,7 +74,7 @@ public sealed partial class MainWindow : Window
             if (closeAllowed) return;
             args.Cancel = true;
             if (closing) return;
-            if ((RunIsBusy(activeRun) || localJobRunning || intelligenceBusy) && !await ConfirmAsync("Close Get It Taxed?",
+            if ((RunIsBusy(activeRun) || localJobRunning || intelligenceBusy || workspaceBusy) && !await ConfirmAsync("Close Get It Taxed?",
                 "Active work will stop and its retained checkpoints will remain available. Resume the audit from History when you reopen the application.")) return;
             QueueBehavior("duration", behaviorPage, duration: Environment.TickCount64 - behaviorEnteredAt);
             closing = true; RefreshActions(); pollTimer.Stop();
@@ -166,9 +172,21 @@ public sealed partial class MainWindow : Window
         notice.Foreground = new SolidColorBrush(Color.Parse(error ? "#9C2525" : "#18543E"));
     }
 
+    private void HighlightPage()
+    {
+        foreach (var (name, button) in navigation)
+        {
+            bool current = pageName == name;
+            button.Background = WsColor(current ? "#2D565D" : "#142D35");
+            button.Foreground = WsColor(current ? "#FFFFFF" : "#DCE8EB");
+            button.FontWeight = current ? FontWeight.SemiBold : FontWeight.Normal;
+            button.BorderBrush = button.Background;
+        }
+    }
+
     private async Task NavigateAsync(string name)
     {
-        pageName = name; pageHost.Content = pages[name]; RefreshActions();
+        pageName = name; pageHost.Content = pages[name]; HighlightPage(); RefreshActions();
         BehaviorNavigated(name);
         if (ready && refreshers.TryGetValue(name, out var refresh)) await refresh();
         if (ready && !probe) _ = PollBehaviorAsync();

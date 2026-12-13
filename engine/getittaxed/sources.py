@@ -770,17 +770,24 @@ def _index_sources(root, cache_dir, storage, emit=None, *, include_hidden=True):
             entry.update(status="archive", archive_contract=ARCHIVE_CONTRACT, archive_depth=depth, archive_members=[])
             first_file, first_table, first_error = len(files), len(tables), len(errors)
             try:
-                for member, size, stream in archive_members(snapshot, archived, archive_budget, depth):
-                    identity = {"name": member, "bytes": size, "directory": stream is None}
-                    if stream is not None:
-                        member_sha, retained = retain_member(stream, size, archive_budget, cache)
-                        identity["sha256"] = member_sha
-                        logical = rel + "!/" + member
-                        child = {"path": logical, "sha256": member_sha, "snapshot_path": str(retained), "status": "indexed",
-                                 "error": None, "table_ids": [], "archive_parent": rel, "archive_parent_sha256": sha}
-                        files.append(child)
-                        process_snapshot(child, retained, depth + 1)
-                    entry["archive_members"].append(identity)
+                # Close every decoder, verify its exit/CRC and finish the
+                # container before admitting even the first child. Slow row
+                # indexing must not consume the shared decompression deadline.
+                children = []
+                with archive_budget.decoding():
+                    for member, size, stream in archive_members(snapshot, archived, archive_budget, depth):
+                        identity = {"name": member, "bytes": size, "directory": stream is None}
+                        if stream is not None:
+                            member_sha, retained = retain_member(stream, size, archive_budget, cache)
+                            identity["sha256"] = member_sha
+                            children.append((member, member_sha, retained))
+                        entry["archive_members"].append(identity)
+                for member, member_sha, retained in children:
+                    child = {"path": rel + "!/" + member, "sha256": member_sha, "snapshot_path": str(retained),
+                             "status": "indexed", "error": None, "table_ids": [],
+                             "archive_parent": rel, "archive_parent_sha256": sha}
+                    files.append(child)
+                    process_snapshot(child, retained, depth + 1)
             except Exception:
                 # An incomplete container cannot lend even a prefix population
                 # to a financial task. Preserve its bytes and explicit failure.

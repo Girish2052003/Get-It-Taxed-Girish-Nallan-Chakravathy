@@ -189,6 +189,7 @@
                                          MaxHeight="155" AutomationProperties.Name="Generated reports" />
                                 <Button x:Name="OpenReportButton" Content="Open selected report" Click="OpenReport_Click"
                                         IsEnabled="False" HorizontalAlignment="Left" Margin="0,7,0,0" />
+                                <StackPanel x:Name="ResultExportHost" />
                                 <TextBlock Text="Unresolved items and other findings" Style="{StaticResource FieldLabel}" />
                                 <TextBlock x:Name="IssuesEmpty" Text="No findings are recorded for this run." Style="{StaticResource Hint}" />
                                 <DataGrid x:Name="IssuesGrid" MaxHeight="235" AutomationProperties.Name="Run findings">

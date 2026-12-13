@@ -41,6 +41,76 @@ public partial class MainWindow
             if (WsText(input).Length == 0) return;
             extraSourceFolders.Text = string.Join(Environment.NewLine, new[] { WsText(extraSourceFolders), WsText(input) }.Where(s => s.Length > 0));
         });
+        BuildMasterClarification(host, master);
+    }
+    private void BuildMasterClarification(Panel host, TextBox master)
+    {
+        var panel = new StackPanel();
+        host.Children.Add(new Expander { Header = "Clarify a template instruction in a new copy", Content = panel });
+        WsLabel(panel, "Choose the master above. Only replace an existing text instruction when you know its intended meaning. The original workbook stays intact.");
+        var sheet = new TextBox(); var cell = new TextBox();
+        var instruction = new TextBox { AcceptsReturn = true, MinHeight = 75, MaxHeight = 180, TextWrapping = TextWrapping.Wrap };
+        var location = WsRow(panel);
+        WsField(location, "Worksheet name", sheet, 220);
+        WsField(location, "Cell address", cell, 148);
+        WsField(panel, "Complete replacement instruction", instruction);
+        var actions = WsRow(panel);
+        var preview = new StackPanel(); panel.Children.Add(preview);
+        long revision = 0;
+        foreach (var box in new[] { master, sheet, cell, instruction })
+            box.TextChanged += (_, _) => { revision++; preview.Children.Clear(); };
+        WsButton(actions, "Review change", async () =>
+        {
+            if (!CorrectionIdle) throw new UserInputException("Wait for the current operation to finish before changing the template.");
+            var client = engine;
+            long generation = ++revision;
+            preview.Children.Clear();
+            if (new[] { master, sheet, cell, instruction }.Any(box => WsText(box).Length == 0))
+                throw new UserInputException("Choose the master and enter the worksheet, cell and complete replacement instruction.");
+            var request = new JsonObject { ["template_path"] = WsText(master), ["sheet"] = sheet.Text,
+                ["cell"] = WsText(cell).ToUpperInvariant(), ["instruction"] = instruction.Text };
+            var review = await RequestAsync("workspace.clarify", request);
+            if (closing || !ReferenceEquals(client, engine) || generation != revision) return;
+            if (review.Text("review_sha256").Length == 0 || review.Text("original").Length == 0 || review.Text("proposed").Length == 0)
+                throw new UserInputException("A verified preview is unavailable. Recheck the selected master and cell.");
+            WsLabel(preview, review.Text("message"), 16);
+            WsField(preview, $"Original   ·   {request["sheet"]}!{request["cell"]}", WsReadout(review.Text("original")));
+            WsField(preview, "Replacement in new copy", WsReadout(review.Text("proposed")));
+            WsLabel(preview, "Changing an instruction can change which records qualify, how amounts are calculated and which later cells depend on them. Review a new audit against the evidence.");
+            var consent = new CheckBox { Content = "I approve the exact replacement shown above." };
+            preview.Children.Add(consent);
+            WsButton(WsRow(preview), "Save and use a new master", async () =>
+            {
+                if (consent.IsChecked is not true || revision != generation)
+                    throw new UserInputException("Review and approve this exact change first.");
+                string suffix = Path.GetExtension(request.Text("template_path")).TrimStart('.');
+                var target = await WsPath("Clarified-master." + suffix, suffix);
+                if (target is null) return;
+                if (!ReferenceEquals(client, engine) || closing || !CorrectionIdle || revision != generation || consent.IsChecked is not true)
+                    throw new UserInputException("The selected input or operation changed. Review the change again.");
+                if (File.Exists(target) || !Path.GetExtension(target).Equals("." + suffix, StringComparison.OrdinalIgnoreCase))
+                    throw new UserInputException("Choose an unused file name with the original workbook extension.");
+                var approved = (JsonObject)request.DeepClone();
+                approved["review_sha256"] = review.Text("review_sha256");
+                approved["confirmed"] = true; approved["export_path"] = target;
+                SetWorkspaceBusy(true);
+                try
+                {
+                    var copy = await RequestAsync("workspace.clarify", approved);
+                    if (closing || !ReferenceEquals(client, engine)) return;
+                    string path = copy.Text("export_path");
+                    if (path.Length == 0) throw new UserInputException("The new master could not be verified. Your selection is unchanged.");
+                    if (generation == revision)
+                    {
+                        master.Text = path;
+                        ShowNotice(copy.Text("message") + "   " + path);
+                    }
+                    else ShowNotice("Saved a new copy. Your later edits are unchanged.   " + path);
+                }
+                finally { SetWorkspaceBusy(false); }
+            }, true);
+            preview.BringIntoView();
+        });
     }
     private async Task DiscoverTemplatesAsync()
     {

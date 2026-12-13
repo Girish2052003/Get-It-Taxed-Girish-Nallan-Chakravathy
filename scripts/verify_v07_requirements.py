@@ -18,7 +18,7 @@ from source_identity import ROOT, capture
 from verify_v06_requirements import CANDIDATE, EXPECTED_IDS, demand, load, verify_register as verify_prior
 
 REGISTER = ROOT / "docs/specs/v07-traceability.json"
-REGISTER_IDENTITY = "109f9b4fb5ad9c121b4e55be83d4f7f1a421fa29c23d9c97a3b3aa4b79dc2c8b"
+REGISTER_IDENTITY = "5b0a5862ec6b119c7a2950f808a3a2c0cdfb5e53c0d1e55cf8af545ce5badbe4"
 PASS = "PASS (declared scope)"
 WAIT = "WAITING FOR EXTERNAL EVIDENCE"
 GAP = "NOT IMPLEMENTED"

@@ -141,3 +141,19 @@ class SnapshotReaders(unittest.TestCase):
         with duckdb.connect(":memory:", config={"threads": 1}) as db:
             db.execute("COPY (SELECT [1,2] AS nested) TO ? (FORMAT PARQUET)", [str(p)])
         self.invalid()
+
+    def test_paginated_export_binds_snapshot_pages_and_full_counts(self):
+        p = self.input / "orders.erpjson"
+        data = ('{"version":1,"table":"orders","columns":["Amount","Code"],"pages":2,"records":2,"snapshot":"batch-1"}\n'
+                '{"snapshot":"batch-1","page":1,"next":2,"rows":[{"Amount":1.230,"Code":"030"}]}\n'
+                '{"snapshot":"batch-1","page":2,"next":null,"rows":[{"Code":"042","Amount":2.77}]}\n')
+        p.write_text(data, encoding="utf-8")
+        rows = self.check_sum(self.read(), "4")
+        self.assertEqual(["1.230", "2.77"], [row["values"]["Amount"] for row in rows])
+        self.assertEqual([(1, 1), (2, 1)], [(r["evidence"]["page"], r["evidence"]["page_record"]) for r in rows])
+        for bad in (data.replace('"next":2', '"next":3'), data.replace('"records":2', '"records":1'),
+                    data.replace('"page":2', '"page":1'), data.replace('batch-1', 'other', 1),
+                    data.replace("2.77", '2.77,"Amount":1'), data.replace("2.77", "NaN"),
+                    data.rsplit("\n", 2)[0], data + "{}\n"):
+            p.write_text(bad, encoding="utf-8")
+            self.invalid()

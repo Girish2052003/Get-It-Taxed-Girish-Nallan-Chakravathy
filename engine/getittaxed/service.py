@@ -1669,7 +1669,9 @@ class Application:
             if inventory.get("errors"):
                 run_issues.extend({"category": "source_processing", "reason": str(error)} for error in inventory["errors"])
             for file in inventory["files"]:
-                if file.get("status") not in {"indexed", "ok", "cached", "non_source"}:
+                # The verified container itself is inventory evidence. A failed
+                # decode or unreadable child has its own error and file status.
+                if file.get("status") not in {"indexed", "archive", "ok", "cached", "non_source"}:
                     run_issues.append({"category": "source_processing", "reason": f"{file['path']}: {file.get('status')}: {file.get('error', '')}"})
             # Immutable during concurrent branch work; sibling outcomes cannot
             # change another report's filename/status depending on finish order.
@@ -1985,6 +1987,29 @@ class Application:
                 writer.writerow({k: ("'"+str(v) if str(v).startswith(("=", "+", "-", "@")) else v) for k, v in issue.items()})
 
     def dispatch(self, method, params):
+        if method in {"workspace.clarify", "audit.export", "workspace.ocr.inspect", "workspace.ocr.confirm"}:
+            with self.lock:
+                if self.active or self.intelligence_busy or self.local_models.is_busy or self.reconfiguring or (
+                        self.ml_provisioner is not None and self.ml_provisioner.busy):
+                    raise ValueError("Finish the current operation before exporting or processing a scan.")
+                self.intelligence_busy = True
+            try:
+                with self._foreground("maintenance"):
+                    if method == "workspace.clarify":
+                        from .workspace_clarify import clarify
+                        return clarify(self, params)
+                    if method == "audit.export":
+                        from .audit_exports import export_report
+                        return export_report(self, params)
+                    from .source_ocr import inspect_scan, confirm_scan
+                    if method == "workspace.ocr.inspect":
+                        return inspect_scan(params)
+                    if Path(params["export_path"]).resolve().is_relative_to(self.data_dir):
+                        raise ValueError("Choose an evidence folder outside private application data.")
+                    return confirm_scan(params)
+            finally:
+                with self.lock:
+                    self.intelligence_busy = False
         if method == "workspace.discover":
             from .workspace_discovery import discover
             return discover(params)
@@ -2274,7 +2299,7 @@ def _serve_transport(data_dir, protocol_input):
                 request = json.loads(line)
                 if not isinstance(request, dict) or not isinstance(request.get("id"), str):
                     raise ValueError("Invalid application request.")
-                if request["method"].startswith(("corrections.", "intelligence.alia.", "intelligence.behavior.", "intelligence.provisioning.")) or request["method"] == "intelligence.label_candidates" or request["method"] in {"workspace.discover", "workspace.run", "workspace.save", "workspace.reset", "workspace.settings", "models.list", "models.test", "models.catalog", "models.capabilities", "models.local.recommendations", "hardware.discover", "credentials.unlock", "updates.check", "updates.download", "updates.inspect", "acceptance.compare", "audit.reconfigure", "memory.import_history", "memory.export", "memory.backup", "memory.import", "memory.approve", "memory.delete", "memory.feedback", "intelligence.train", "intelligence.evaluate", "intelligence.promote", "intelligence.rollback", "intelligence.export", "intelligence.import", "intelligence.forget", "intelligence.feedback", "intelligence.demo", "intelligence.runtime.import", "intelligence.runtime.status", "intelligence.recommendations", "intelligence.preference", "intelligence.status", "intelligence.algorithms"}:
+                if request["method"].startswith(("corrections.", "intelligence.alia.", "intelligence.behavior.", "intelligence.provisioning.")) or request["method"] == "intelligence.label_candidates" or request["method"] in {"workspace.clarify", "audit.export", "workspace.ocr.inspect", "workspace.ocr.confirm", "workspace.discover", "workspace.run", "workspace.save", "workspace.reset", "workspace.settings", "models.list", "models.test", "models.catalog", "models.capabilities", "models.local.recommendations", "hardware.discover", "credentials.unlock", "updates.check", "updates.download", "updates.inspect", "acceptance.compare", "audit.reconfigure", "memory.import_history", "memory.export", "memory.backup", "memory.import", "memory.approve", "memory.delete", "memory.feedback", "intelligence.train", "intelligence.evaluate", "intelligence.promote", "intelligence.rollback", "intelligence.export", "intelligence.import", "intelligence.forget", "intelligence.feedback", "intelligence.demo", "intelligence.runtime.import", "intelligence.runtime.status", "intelligence.recommendations", "intelligence.preference", "intelligence.status", "intelligence.algorithms"}:
                     slow_requests.submit(respond, request)
                 else:
                     respond(request)

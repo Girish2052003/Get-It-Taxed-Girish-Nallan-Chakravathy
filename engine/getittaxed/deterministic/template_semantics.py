@@ -26,11 +26,13 @@ class Discovery:
 SCOPE_LABELS = {
     **{label: label for label in PERIOD_OPTIONS},
     "company": "company", "company name": "company", "organization": "company", "organisation": "company", "companies": "companies",
-    "branch": "branches", "branches": "branches", "branch names": "branches",
+    "branch": "branches", "branches": "branches", "branch names": "branches", "expected branches": "branches",
     "company aliases": "aliases", "company alias": "aliases",
     "audit period": "period", "report period": "period", "reporting period": "period", "sample period": "period", "period": "period",
     "period start": "period_start", "sample start": "period_start", "audit start": "period_start",
     "period end": "period_end", "sample end": "period_end", "audit end": "period_end",
+    "repeated source rows": "source_row_policy", "source duplicate policy": "source_row_policy",
+    "duplicate source rows": "source_row_policy",
 }
 OUTPUT_MARKERS = {"?", "tbd", "[output]", "<output>", "output", "result", "to be calculated"}
 MATERIAL = re.compile(r"\b(?:write|enter|report|record|display|show|put|list|select|lookup|calculate|compute|where|include|exclude|must|should|having|threshold|group by|sort by|deduplicate|closing stock basis|source header|detail records|apply|use approved|review|reassess|reconcile|identify|assess|investigate|verify|ensure|check|prepare|populate|provide|obtain|derive|normalize)\b", re.I)
@@ -63,9 +65,82 @@ def _pair_value(ref, original):
     return None
 
 
+def _scope_layout(entries):
+    """Distinguish report headings, tabular fields, settings and their explanatory columns."""
+    rows = defaultdict(lambda: defaultdict(dict))
+    for ref, cell in entries:
+        if "cell" in ref:
+            row, col = coordinate_to_tuple(ref["cell"])
+            rows[ref["sheet"]][row][col] = (ref, cell)
+    mastheads, controls, headings, editorial = [], set(), set(), set()
+    for sheet, body in rows.items():
+        settings, guide = None, None
+        previous = {}
+        for row in sorted(body):
+            cells = body[row]
+            labels = {c: normalized(ref["text"]) for c, (ref, _) in cells.items()}
+            for col, label in labels.items():
+                if (labels.get(col + 1) in {"value", "values", "setting value"}
+                        and (label.endswith(("settings", "parameters")) or label in {"setting", "parameter", "key"})):
+                    settings = col
+                    editorial.add((sheet, cells[settings][0]["cell"]))
+                    guide = next((c for c, title in labels.items() if c > col + 1 and
+                                  re.match(r"(?:fill in\b|guide\b|help\b|instructions?\b|guidance\b|example\b)", title)), None)
+            if settings and re.fullmatch(r"\[?end (?:.* )?(?:settings|parameters)\]?", labels.get(settings, "")):
+                editorial.add((sheet, cells[settings][0]["cell"]))
+                settings = guide = None
+            if settings and settings in cells:
+                controls.add((sheet, cells[settings][0]["cell"]))
+                if guide and guide in cells and guide + 1 in cells:
+                    headings.add((sheet, cells[guide][0]["cell"]))
+                    help_text = labels[guide + 1]
+                    if (labels[guide] in SCOPE_LABELS and re.match(r"(?:enter|use)\b", help_text)
+                            and not DESTINATION.search(help_text) and not re.search(
+                                r"\b(?:calculate|compute|write|where|except|filter|include|exclude|greater|less)\b", help_text)):
+                        editorial.add((sheet, cells[guide + 1][0]["cell"]))
+            # A field header in a contiguous table does not assign the following
+            # field name as a scope identity. A two-cell key/value pair still does.
+            if any(value == "[branch aliases]" for value in labels.values()):
+                headings.update((sheet, cells[col][0]["cell"]) for col, label in labels.items() if label == "branch names")
+            for col, label in labels.items():
+                if label not in SCOPE_LABELS or settings == col:
+                    continue
+                nearby = [c for c in range(col-2, col+3) if c in labels]
+                if any(all(c in labels and not cells[c][1].get("formula") and
+                           isinstance(cells[c][1].get("value"), str) and ":" not in labels[c] and
+                           len(labels[c]) <= 64 for c in range(start, start+3)) and
+                       any(re.search(r"\b(?:aliases|file|sheet|date|code|quantity|batch|product|item|amount|price|rate|description|as of)\b",
+                                     labels[c]) for c in range(start, start+3))
+                       for start in nearby if start <= col <= start+2):
+                    headings.add((sheet, cells[col][0]["cell"]))
+            # Accept an unlabelled company only when multiple separate sheets
+            # corroborate the same two-line, dated report heading. Every copy is
+            # cited so a changed heading forces reconciliation.
+            if len(cells) == len(previous) == 1 and cells.keys() == previous.keys():
+                col = next(iter(cells))
+                candidate, prior = previous[col]
+                report, current = cells[col]
+                if (re.match(r"^(?:(?:annual|internal|external|statutory|financial|management)\s+)*(?:audit |financial )?report\b",
+                             labels[col]) and parse_period(report["text"])["status"] != "unrecognized"
+                        and isinstance(prior.get("value"), str) and not prior.get("formula") and not current.get("formula")
+                        and not MATERIAL.search(candidate["text"]) and ":" not in candidate["text"]
+                        and normalized(candidate["text"]) not in SCOPE_LABELS):
+                    mastheads.append((candidate, report))
+            previous = cells
+    if len({ref["sheet"] for ref, _ in mastheads}) < 2:
+        mastheads = []
+    return mastheads, controls, headings, editorial
+
+
 def _scope(template, original, entries):
     values, consumed, issues = defaultdict(list), set(), []
-    requested_headings = set()
+    mastheads, controls, requested_headings, editorial = _scope_layout(entries)
+    consumed.update(editorial)
+    for title, dates in mastheads:
+        values["company"].append((title["text"].strip(), [title]))
+        values["period"].append((dates["text"].strip(), [dates]))
+        consumed.update((item["sheet"], item["cell"]) for item in (title, dates))
+    empty_controls = []
     for caption, _ in entries:
         destination = DESTINATION.search(caption["text"])
         if not destination:
@@ -99,7 +174,11 @@ def _scope(template, original, entries):
         else:
             neighbor = _pair_value(ref, original)
             if neighbor is None:
-                issues.append({"category": "scope_ambiguous", "reason": "A scope label has no unambiguous current value.", "sheet": ref["sheet"], "cell": ref.get("cell")})
+                optional = (ref["sheet"], ref.get("cell")) in controls
+                if optional:
+                    row, col = coordinate_to_tuple(ref["cell"])
+                    optional = not original.get((ref["sheet"], f"{get_column_letter(col+1)}{row}"), {}).get("formula")
+                empty_controls.append((key, ref, optional))
                 consumed.add((ref["sheet"], ref.get("cell") or ref.get("instruction_id")))
                 continue
             value = str(neighbor["value"]).strip()
@@ -127,6 +206,10 @@ def _scope(template, original, entries):
         if key in PERIOD_OPTIONS:
             continue
         unique = {str(value) for value, _ in entries_}
+        if key == "period" and len(unique) > 1:
+            periods = [parse_period(value, **options) for value in unique]
+            if all(p["status"] == "resolved" for p in periods):
+                unique = {(p["start"], p["end"]) for p in periods}
         if len(unique) != 1:
             issues.append({"category": "scope_ambiguous", "reason": f"Conflicting current declarations for {key}."})
             continue
@@ -149,11 +232,26 @@ def _scope(template, original, entries):
             # Only refs containing the original actual date expression establish dates.
             scope["metadata"]["period_refs"].extend(ref for ref in refs if parse_period(ref["text"], **options)["status"] == "resolved" and ref not in scope["metadata"]["period_refs"])
         else:
-            if key == "companies":
+            if key == "source_row_policy":
+                from ..relations import duplicate_mode
+                mode = duplicate_mode(value)
+                if not mode:
+                    issues.append({"category": "scope_ambiguous", "reason": "The declared source duplicate policy is unsupported."})
+                    continue
+                scope["metadata"][key] = mode
+            elif key == "companies":
                 scope[key] = [{"company": name, "metadata": {"requirement_refs": copy.deepcopy(refs)}} for name in value]
             else:
                 scope[key] = value
             scope["metadata"]["requirement_refs"].extend(ref for ref in refs if ref not in scope["metadata"]["requirement_refs"])
+    for key, ref, optional in empty_controls:
+        if optional and (key == "aliases" or normalized(ref["text"]) == "expected branches"
+                         or key == "company" and (scope.get("company") or scope.get("companies"))
+                         or key in {"period", "period_start", "period_end"}
+                         and scope.get("period_start") and scope.get("period_end")):
+            continue
+        issues.append({"category": "scope_ambiguous", "reason": "A scope label has no unambiguous current value.",
+                       "sheet": ref["sheet"], "cell": ref.get("cell")})
     if scope.get("company") and scope.get("companies"):
         issues.append({"category": "scope_ambiguous", "reason": "A single company and a multiple-company roster are both declared."})
     if scope.get("period_start") and scope.get("period_end") and scope["period_start"] > scope["period_end"]:

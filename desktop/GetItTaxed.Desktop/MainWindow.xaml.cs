@@ -51,6 +51,7 @@ public partial class MainWindow : Window
         InitializeAlia();
         BuildWorkspace();
         BuildAuditDiscovery(AuditDiscoveryHost, TemplatePath);
+        BuildResultExport(ResultExportHost);
         RefreshAvailability();
         if (!smokeTest)
         {

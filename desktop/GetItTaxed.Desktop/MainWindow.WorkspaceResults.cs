@@ -43,6 +43,8 @@ public partial class MainWindow
         var card = WsCard(wsResults);
         WsLabel(card, $"Results   ·   {WorkspaceMode}   ·   {WsText(wsSource)}", 17);
         if (action == "ask") WsLabel(card, WsText(wsPrompt));
+        if (wsAuditId is not null)
+            WsButton(WsRow(card), "Leave this audit", () => { ClearWorkspaceResults(); wsStatus.Text = "Audit selection cleared."; return Task.CompletedTask; });
         var exported = response.Text("export_path", analytics.Text("export_path", forecast.Text("export_path")));
         if (exported.Length > 0) WsLabel(card, "Saved workbook   " + exported);
         if (analytics is not null || forecast is not null)
@@ -112,6 +114,8 @@ public partial class MainWindow
             WsTable(section, "Historical series", analytics["series"], "date", "value", []);
             WsTable(section, "Pivot cells", analytics["pivot_cells"], "row", "value", ["column", "lines"]);
             WsDetail(section, "Pivot totals", analytics["pivot_totals"]);
+            WsDetail(section, "Duplicate decisions", analytics["duplicates"]);
+            WsDetail(section, "Excluded records", analytics["excluded"]);
             WsDetail(section, "Period evidence", analytics["series_lineage"]);
             WsDetail(section, "Customer retention", analytics["retention"]);
             WsDetail(section, "Advisory anomaly checks", analytics["diagnostics"]);

@@ -201,12 +201,23 @@ public partial class MainWindow
             await NavigateBehaviorPageAsync("Audit");
             auditModeButtons[WorkspaceMode].IsChecked = true;
         });
+        WsButton(sourceActions, "Capabilities", ShowCapabilitiesAsync);
         WsButton(sourceActions, "Settings", () => { wsPreferences.IsExpanded = true; wsPreferences.BringIntoView(); wsSearch.Focus(); return Task.CompletedTask; });
         wsPrompt.AcceptsReturn = true; wsPrompt.TextWrapping = TextWrapping.Wrap;
-        wsPrompt.MinHeight = 62; wsPrompt.MaxHeight = 150;
+        wsPrompt.MinHeight = 64; wsPrompt.MaxHeight = 150;
         WsField(composer, "Ask about the data   ·   try “Compare this quarter with the previous quarter”", wsPrompt);
         var buttons = WsRow(composer);
         wsSend = WsButton(buttons, "Send", () => SubmitWorkspaceAsync("ask"), true);
+        wsPrompt.KeyDown += async (_, args) =>
+        {
+#if WINDOWS
+            if (args.Key != System.Windows.Input.Key.Enter || !System.Windows.Input.Keyboard.Modifiers.HasFlag(System.Windows.Input.ModifierKeys.Control)) return;
+#else
+            if (args.Key != Avalonia.Input.Key.Enter || !args.KeyModifiers.HasFlag(Avalonia.Input.KeyModifiers.Control)) return;
+#endif
+            args.Handled = true;
+            if (wsSend.IsEnabled) await GuardWorkspaceAsync(() => SubmitWorkspaceAsync("ask"));
+        };
         wsAnalyze = WsButton(buttons, "Analyze", () => SubmitWorkspaceAsync("analytics"));
         wsPredict = WsButton(buttons, "Forecast", () => SubmitWorkspaceAsync("forecast"));
         WsButton(buttons, "Review audits", () => ShowAuditsAsync(""));
@@ -234,6 +245,7 @@ public partial class MainWindow
         WsField(forecastRow, "Frequency", wsFrequency, 145); WsField(forecastRow, "Periods ahead", wsHorizon, 145);
         WsField(forecastRow, "Interval (%)", wsConfidence, 145); WsField(forecastRow, "Scenario change (%)", wsScenario, 175);
         BuildDecisionOptions(options);
+        BuildRecognition(composer);
         WsButton(WsRow(options), "Restore saved assumptions", () => { LoadWorkspaceOverrides(); return Task.CompletedTask; });
         wsStatus.TextWrapping = TextWrapping.Wrap; wsStatus.Margin = new Thickness(0, 8, 0, 4);
         composer.Children.Add(wsStatus);
@@ -283,7 +295,8 @@ public partial class MainWindow
             ["prompt"] = action == "ask" ? WsText(wsPrompt) : "", ["frequency"] = wsFrequency.SelectedItem?.ToString() ?? "monthly" };
         if (action == "ask" && WsText(wsPrompt).Length == 0) throw new UserInputException("Enter a question or choose Analyze or Forecast.");
         if (export is not null) data["export_path"] = export;
-        if (action == "ask" && wsAuditId is not null) data["run_id"] = wsAuditId;
+        if (action == "ask" && wsAuditId is not null)
+            return new JsonObject { ["action"] = action, ["mode"] = WorkspaceMode, ["run_id"] = wsAuditId, ["prompt"] = WsText(wsPrompt) };
         foreach (var (key, box) in new[] { ("metric",wsMetric), ("dimension",wsDimension), ("date_column",wsDateColumn) })
             if (WsText(box).Length > 0) data[key] = WsText(box);
         if (WsText(wsFilter).Length > 0)
@@ -329,6 +342,7 @@ public partial class MainWindow
             if (action == "ask" && !export)
             {
                 var query = WsText(wsPrompt);
+                if (await TryWorkspacePreferenceAsync(query)) return;
                 if (wsAuditId is null && (query.Contains("audit", StringComparison.OrdinalIgnoreCase) || query.Contains("unresolved", StringComparison.OrdinalIgnoreCase)
                     || query.Contains("annexure", StringComparison.OrdinalIgnoreCase)))
                 {
@@ -351,6 +365,19 @@ public partial class MainWindow
             finally { wsRunning = false; }
             if (closing || !ReferenceEquals(client, engine)) return;
             wsLast = response;
+            if (response["resolved"] is JsonObject bound)
+            {
+                wsDimension.Text = bound.Text("dimension", WsText(wsDimension));
+                wsMetric.Text = bound.Text("metric", WsText(wsMetric));
+                wsFrequency.SelectedItem = bound.Text("frequency", wsFrequency.SelectedItem?.ToString() ?? "monthly");
+            }
+            if (response.Text("action") == "audit") wsAuditId = input.Text("run_id");
+            if (action == "ask" && response["forecast"] is JsonObject { Count: > 0 } projection && projection["settings"] is JsonObject actual)
+            {
+                wsHorizon.Text = actual.NumberText("horizon", WsText(wsHorizon));
+                wsFrequency.SelectedItem = actual.Text("frequency", wsFrequency.SelectedItem?.ToString() ?? "monthly");
+                if (projection["decisions"]?["scenario_pct"] is JsonValue percentage) wsScenario.Text = percentage.ToString();
+            }
             wsStatus.Text = response.Text("message", response.Text("summary"));
             if (response["history"] is JsonArray history) RenderWorkspaceHistory(history);
             RenderWorkspaceResults(response, action);

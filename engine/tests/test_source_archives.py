@@ -15,6 +15,7 @@ from openpyxl import Workbook
 from getittaxed.catalog_proof import verify_catalog
 from getittaxed.execution import execute_task, verify_task
 from getittaxed import source_archives as archives
+from getittaxed import sources
 from getittaxed.sources import index_sources, inventory_fingerprint, iter_records, verify_inventory_integrity
 
 
@@ -159,6 +160,77 @@ class ArchiveEvidenceTests(unittest.TestCase):
             inventory = self.scan()
         self.assertEqual([], inventory["tables"])
         self.assertTrue(any("depth" in issue["message"] for issue in inventory["errors"]))
+
+    def test_slow_row_indexing_does_not_spend_archive_decoder_time(self):
+        self.zip("first.zip", [("a.json", self.payload), ("b.json", self.payload)])
+        self.zip("second.zip", [("c.json", self.payload)])
+        clock = [0.0]
+        budget = archives.ArchiveBudget(started=0.0)
+        build = sources._build_index
+
+        def delayed(*args):
+            # The decoder has returned all siblings and closed the container
+            # before the first expensive workbook/record conversion.
+            self.assertEqual(2, budget.members)
+            clock[0] += budget.limits["seconds"] + 1
+            return build(*args)
+
+        with patch.object(archives, "time") as timer, patch.object(sources, "ArchiveBudget", return_value=budget), \
+                patch.object(sources, "_build_index", side_effect=delayed):
+            timer.monotonic.side_effect = lambda: clock[0]
+            inventory = self.scan()
+        self.assertGreater(clock[0], budget.limits["seconds"])
+        self.assertEqual([], inventory["errors"])
+        self.assertEqual(3, len(inventory["tables"]))
+        self.assertEqual(3, budget.members)
+        verify_inventory_integrity(inventory, require_current_reader=True)
+
+    def test_decoder_time_accumulates_across_archives_and_rejects_late_close(self):
+        self.zip("first.zip")
+        self.zip("second.zip")
+        clock = [0.0]
+        budget = archives.ArchiveBudget(started=0.0)
+        decoder = sources.archive_members
+
+        def slow_close(*args):
+            yield from decoder(*args)
+            # Include final CRC/decoder shutdown time, even after the last byte.
+            clock[0] += budget.limits["seconds"] * .6
+
+        with patch.object(archives, "time") as timer, patch.object(sources, "ArchiveBudget", return_value=budget), \
+                patch.object(sources, "archive_members", side_effect=slow_close):
+            timer.monotonic.side_effect = lambda: clock[0]
+            inventory = self.scan()
+        self.assertEqual(2, budget.members)
+        self.assertEqual(1, len(inventory["errors"]))
+        self.assertIn("time limit", inventory["errors"][0]["message"])
+        self.assertEqual(1, len(inventory["tables"]))
+        self.assertEqual([], inventory["files"][-1]["archive_members"])
+
+    def test_late_container_failure_never_offers_a_prefix_to_indexing(self):
+        self.zip(members=[("good.json", self.payload), ("../escape.json", self.payload)])
+        with patch.object(sources, "_build_index") as build:
+            inventory = self.scan()
+        build.assert_not_called()
+        self.assertEqual("processing_failure", inventory["files"][0]["status"])
+        self.assertFalse(inventory["tables"])
+
+    def test_only_complete_archived_population_can_publish_a_verified_workbook(self):
+        from scripts.universal_acceptance import challenge, configure, host, run_audit, run_case
+
+        case = challenge(self.root / "example", 99, "base")
+        raw = next(case["source"].rglob("*.json"))
+        with zipfile.ZipFile(case["source"] / "records.zip", "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.write(raw, "nested/" + raw.name)
+        raw.unlink()
+        with host(self.root / "state") as call:
+            configure(call)
+            run_case(call, case, self.root / "complete")
+            (case["source"] / "incomplete.zip").write_bytes(b"truncated")
+            record = run_audit(call, case, self.root / "incomplete", "deterministic")
+            self.assertNotEqual("verified", record["status"])
+            self.assertTrue(any("incomplete.zip" in issue["reason"] for issue in record["issues"]
+                                if issue["category"] == "source_processing"), record["issues"])
 
     def test_tar_links_and_hidden_concatenated_members_are_not_ignored(self):
         path = self.source / "export.tar"

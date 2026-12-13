@@ -14,6 +14,8 @@ public partial class MainWindow
     private readonly CheckBox wsTies = new() { Content = "Include ties at the cutoff", IsChecked = true };
     private readonly ComboBox wsRankOrder = new() { ItemsSource = new[] { "top", "bottom" }, SelectedIndex = 0 };
     private readonly ComboBox wsDecimal = new() { ItemsSource = new[] { ".", "," }, SelectedIndex = 0 };
+    private readonly ComboBox wsDuplicates = new() { ItemsSource = new[] { "retain", "exact", "reject" }, SelectedIndex = 0 };
+    private readonly ComboBox wsDateFormat = new() { ItemsSource = new[] { "Auto / ISO", "DD/MM/YYYY", "MM/DD/YYYY", "DD-MM-YYYY", "YYYYMMDD" }, SelectedIndex = 0 };
     private readonly TextBox wsExchangeRates = new() { AcceptsReturn = true, MinHeight = 75, MaxHeight = 240 };
     private readonly TextBox wsCompany = new();
     private readonly ComboBox wsLayer = new();
@@ -77,14 +79,17 @@ public partial class MainWindow
         var ranking = WsRow(advanced);
         WsField(ranking, "Ranking direction", wsRankOrder, 170);
         WsField(ranking, "Decimal separator", wsDecimal, 145);
+        WsField(ranking, "Duplicate rows", wsDuplicates, 145);
+        WsField(ranking, "Date format", wsDateFormat, 182);
         ranking.Children.Add(wsTies);
-        WsOptions(advanced, ("currency_to", "Result currency"), ("places", "Decimal places"));
+        WsLabel(advanced, "Retain counts every record. Exact keeps one copy of identical rows. Reject stops at the first duplicate. Use a decimal point for exchange rates.");
+        WsOptions(advanced, ("currency_to", "Result currency"), ("places", "Decimal places"), ("weight_column", "Weight column"));
         WsField(advanced, "Exchange rates, one per line   ·   source | target | YYYY-MM-DD | rate", wsExchangeRates);
         var roles = new StackPanel();
         options.Children.Add(new Expander { Header = "Optional column mappings", Content = roles });
         WsLabel(roles, "Enter the exact heading for a role where automatic recognition needs help. Leave other fields blank.");
         WsOptions(roles, new[] { "amount", "quantity", "customer", "area", "product", "seller", "invoice", "occasion", "transaction",
-            "company", "branch", "currency", "unit", "target", "cost", "returns", "return_qty" }
+            "company", "branch", "currency", "unit", "target", "cost", "returns", "return_qty", "average_inventory" }
             .Select(name => ("role_" + name, JsonFields.Label(name))).ToArray());
     }
     private void BuildDecisionOptions(Panel options)
@@ -103,7 +108,7 @@ public partial class MainWindow
     {
         foreach (var input in wsOptions.Values) input.Text = "";
         wsConsolidate.IsChecked = false; wsTies.IsChecked = true; wsExchangeRates.Text = "";
-        wsRankOrder.SelectedIndex = 0; wsDecimal.SelectedIndex = 0;
+        wsRankOrder.SelectedIndex = wsDecimal.SelectedIndex = wsDuplicates.SelectedIndex = wsDateFormat.SelectedIndex = 0;
     }
     private void ApplyAnalysisOptions(JsonObject request, string action)
     {
@@ -137,10 +142,13 @@ public partial class MainWindow
             if (name.StartsWith("role_", StringComparison.Ordinal) && WsText(control).Length > 0)
                 roles[name[5..]] = WsText(control);
         if (roles.Count > 0) request["roles"] = roles;
-        foreach (string key in new[] { "pivot", "currency_to" })
+        foreach (string key in new[] { "pivot", "currency_to", "weight_column" })
             if (Read(key).Length > 0) request[key] = Read(key);
         if (Read("unpivot").Length > 0)
             request["unpivot"] = new JsonArray(Read("unpivot").Split('|', StringSplitOptions.TrimEntries).Select(v => (JsonNode)JsonValue.Create(v)!).ToArray());
+        if (wsDuplicates.SelectedIndex > 0) request["duplicates"] = wsDuplicates.SelectedItem?.ToString();
+        if (wsDateFormat.SelectedIndex > 0)
+            request["date_format"] = new[] { "", "%d/%m/%Y", "%m/%d/%Y", "%d-%m-%Y", "%Y%m%d" }[wsDateFormat.SelectedIndex];
         if (wsDecimal.SelectedIndex == 1) request["decimal_separator"] = ",";
         if (Read("places").Length > 0)
             request["places"] = Read("places") == "0" ? 0 : WsPositive(wsOptions["places"], "Decimal places");

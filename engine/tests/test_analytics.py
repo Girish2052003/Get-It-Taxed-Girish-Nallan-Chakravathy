@@ -346,3 +346,28 @@ class AnalyticsTests(unittest.TestCase):
                     [{**rates[0], "rate": "-1"}, rates[1]]):
             with self.assertRaisesRegex(ValueError, "direction"):
                 self.analyze(currency_to="EUR", exchange_rates=bad)
+
+    def test_weighted_average_and_nonadditive_inventory(self):
+        self.dump("Product,Sales,Cost,Average Inventory,Stock Movement,Weight\na,40,30,20,-7,1\na,100,60,20,-3,3")
+        report = self.analyze(weight_column="Weight")
+        self.assertEqual(report["statistics"]["mean"], "70.00")
+        self.assertEqual(report["statistics"]["weighted_mean"], "85.00")
+        self.assertEqual(report["overview"]["weighted_sum"], "340")
+        self.assertEqual(report["overview"]["weight_total"], "4")
+        item = next(row for row in report["rows"] if row["dimension"] == "Product")
+        self.assertEqual(item["inventory_turnover"], "4.50")
+        self.assertEqual(item["stock_movement"], "-10")
+        self.assertNotIn("Average Inventory", report["metrics"])
+        with self.assertRaisesRegex(ValueError, "nonnegative"):
+            self.analyze(weight_column="Stock Movement")
+        self.dump("Product,Sales,Weight\na,10,0\nb,12,0")
+        self.assertIsNone(self.analyze(weight_column="Weight")["statistics"]["weighted_mean"])
+
+    def test_conflicting_headings_and_decimal_basis(self):
+        self.dump("Product,Sales,Revenue\na,10,19")
+        with self.assertRaisesRegex(ValueError, "Several possible amounts"):
+            self.analyze()
+        self.assertEqual(self.analyze(metric="Revenue")["total"], "19")
+        path = self.dump('[{"Hours":3.456}]', "mass.json")
+        with self.assertRaisesRegex(ValueError, "stored radix"):
+            self.analyze(source=str(path), decimal_separator=",")
