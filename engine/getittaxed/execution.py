@@ -1429,6 +1429,7 @@ def _known_order_keys(matrix, operation):
 
 def _observed_decimal_text(task, context, writes, evidence):
     """Preserve long observed decimals only in standalone, General-format listings."""
+    from .number_formats import SnapshotNumberFormats, check_write_format
     from .workbooks import precision_issues
     issues = precision_issues(writes)
     if not issues or task["id"] not in (load_cell_input_policy(context) or {}).get("presentation_tables", []):
@@ -1439,6 +1440,7 @@ def _observed_decimal_text(task, context, writes, evidence):
     page = next(s for s in template["sheets"] if s["name"] == task["sheet"])
     if page.get("data_validations"):
         return
+    formats = SnapshotNumberFormats(page, template.get("metadata", {}).get("number_formats", {}))
     cells = {c["address"]: c for c in page["cells"]}
     by_address = {w["cell"]: w for w in writes}
     notices = []
@@ -1453,8 +1455,10 @@ def _observed_decimal_text(task, context, writes, evidence):
             if (unit != "percent_points" or "invoice_margin" not in task["operation"] or row < start
                     or not isinstance(heading, str) or "%" not in heading):
                 continue
+        fields = formats.fields(write["cell"])
         if (write["kind"] != "value" or original.get("value") is not None
-                or original.get("number_format") not in {"General", "@"}
+                or fields.get("number_format") not in {"General", "@"}
+                or check_write_format(write, fields, overrides=formats.overrides)[0]
                 or "15 significant" not in issue["reason"]):
             continue
         write["value_type"] = "text"

@@ -159,7 +159,7 @@ class InvoiceSchedules(unittest.TestCase):
         book.active["E7"] = exact
         book.save(original)
         book.close()
-        for fmt, dependent in (("General", False), ("0.00", False), ("General", True)):
+        for fmt, dependent in ((None, False), ("General", False), ("0.00", False), ("General", True)):
             self.plan(display=fmt)
             self.context["scope"] = self.scopes[0]
             if dependent:
@@ -167,7 +167,7 @@ class InvoiceSchedules(unittest.TestCase):
             result = execution.execute_task(self.task, self.context)
             self.assertEqual("computed", result["status"], result.get("reason"))
             self.assertTrue(execution.verify_task(self.task, result, self.context)["passed"])
-            if dependent or fmt != "General":
+            if dependent or fmt not in (None, "General"):
                 self.assertTrue(workbooks.precision_issues(result["writes"]))
                 continue
             self.assertEqual(exact, result["evidence"]["exact_decimal_text"]["cells"][0]["observed_decimal"])
