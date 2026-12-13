@@ -545,7 +545,9 @@ def validate_task_grounding(task, context=None, *, template_cells=None, cell_pol
         and "NA" in expressions.inspect_expression(column["expression"])["functions"]]
     normalized_consensus = [measure for stage in stages for measure in stage.get("measures", [])
                             if measure.get("comparison") == "case_whitespace"]
-    if unavailable_columns or intentional_unknowns or normalized_consensus:
+    has_ranking = "ranking" in op or any(re.search(r"\b(?:top|bottom)\s+\d+\s+by\b", ref.get("text", ""), re.I)
+                                          for ref in task.get("requirement_refs", []))
+    if unavailable_columns or intentional_unknowns or normalized_consensus or has_ranking:
         cells = _template_cells(context, template_cells)
         cited = []
         for ref in task.get("requirement_refs", []):
@@ -557,6 +559,10 @@ def validate_task_grounding(task, context=None, *, template_cells=None, cell_pol
             need(text is not None and str(text) == ref.get("text"), "ungrounded_requirement",
                  "An unresolved output citation differs from the original template")
             cited.append(" ".join(str(text).casefold().split()))
+        if has_ranking:
+            from .ordering import verify_ranking
+            need(verify_ranking(op, [ref["text"] for ref in task.get("requirement_refs", [])]), "ungrounded_requirement",
+                 "A ranked output must preserve the exact requested direction, numeric field, cutoff and tie policy.")
         for column in unavailable_columns:
             requested = " ".join(column["unresolved"]["requested_expression"].casefold().split())
             need(any(requested in text for text in cited), "ungrounded_requirement",
@@ -895,6 +901,9 @@ def aggregate(rows, op):
         val = sum(vals)
     elif which == "average":
         val = sum(vals) / len(vals)
+    elif which == "median":
+        from statistics import median
+        val = median(vals)
     elif which == "min":
         val = min(vals)
     elif which == "max":
@@ -942,13 +951,17 @@ def independently_total(rows, op):
         values.append(coefficient * 10 ** (scale + exp))
     if which in ("sum", "average"):
         coefficient = sum(reversed(values))
+    elif which == "median":
+        # Two middle integer coefficients, identical for odd populations.
+        ordered = sorted(values, reverse=True)
+        coefficient = ordered[(len(values) - 1) // 2] + ordered[len(values) // 2]
     elif which == "min":
         coefficient = sorted(values)[0]
     elif which == "max":
         coefficient = sorted(values)[-1]
     else:
         raise EvidenceError("unsupported", "Unknown reduction")
-    denominator = 10**scale * (len(values) if which == "average" else 1)
+    denominator = 10**scale * (len(values) if which == "average" else 2 if which == "median" else 1)
     return decimal_string(
         expressions.evaluate_independent(
             "n / d",
@@ -1070,7 +1083,7 @@ def projection_output_unit(row, column):
 
 
 def reduction_output_unit(rows, operation):
-    if operation.get("aggregate") == "count":
+    if operation.get("aggregate") in {"count", "count_nonblank", "count_distinct"}:
         need(operation.get("unit") is None, "ambiguous", "A transaction count does not itself produce a percentage")
         return None
     field = operation.get("field")
@@ -1427,7 +1440,7 @@ def query_output(task, op, rows, total, evaluator, *, group_evidence=None, scope
     if (
         not rows
         and which == "aggregate"
-        and op.get("aggregate") == "count"
+        and op.get("aggregate") in {"count", "count_nonblank", "count_distinct"}
         and not op.get("group_by")
     ):
         return scalar("0", task, "decimal", reduction_output_unit(rows, op))
@@ -1440,9 +1453,10 @@ def query_output(task, op, rows, total, evaluator, *, group_evidence=None, scope
             "Grouping requires an aggregate operation",
         )
         keys = op["group_by"]
-        groups = defaultdict(list)
+        groups = {}
         for r in rows:
-            groups[tuple(require_value(r, k) for k in keys)].append(r)
+            identity = [require_value(r, k) for k in keys]
+            groups.setdefault(canonical(identity), (identity, []))[1].append(r)
         mat = []
         types = []
         units = []
@@ -1452,7 +1466,7 @@ def query_output(task, op, rows, total, evaluator, *, group_evidence=None, scope
             types.append([None] * len(mat[0]))
             units.append([None] * len(mat[0]))
         clauses = group_filter_clauses(op, scope)
-        for key, items in groups.items():
+        for key, items in groups.values():
             key_cells = grouped_key_cells(items, keys, key)
             totals = ({m["heading"]:total(items, {**m, "rounding":op.get("rounding")}) for m in op["measures"]}
                       if "measures" in op else {"$aggregate":total(items, op)})
@@ -1510,13 +1524,16 @@ def rebuild_query_writes(task, op, selected, *, group_evidence=None, scope=None)
         unique = {}
         for rec in selected:
             key = tuple(require_value(rec, name) for name in groups)
-            unique.setdefault(key, []).append(rec)
+            # A Boolean and an integer which compare equal in Python still
+            # represent different exact business identifiers.
+            identity = tuple((type(value), value) for value in key)
+            unique.setdefault(identity, (key, []))[1].append(rec)
         typed_rows = []
         if op.get("include_headers", True):
             headings = [m["heading"] for m in op["measures"]] if "measures" in op else [op.get("heading", op["aggregate"])]
             typed_rows.append([(h, None, None) for h in [*groups, *headings]])
         checked_filters = group_filter_clauses(op, scope, independent=True)
-        for key, records in unique.items():
+        for key, records in unique.values():
             key_cells = grouped_key_cells(records, groups, key)
             fields = dict(zip(groups, key))
             numeric_cells = []
@@ -1818,6 +1835,10 @@ def execute_task(task, context):
             value, writes = query_output(task, op, rows, aggregate, expressions.evaluate, group_evidence=groups, scope=scope)
             if op.get("group_by"):
                 evidence.update(groups=groups, output_records=sum(g["included"] for g in groups))
+            if "ranking" in op:
+                before = evidence.get("output_records", len(rows))
+                after = len(value) - int(op.get("include_headers", True))
+                evidence.update(output_records=after, ranking={**op["ranking"], "eligible": before, "excluded": before - after})
         unknown = partial_output_cells(task, op, value)
         if unknown:
             return {"status": "partial", "partial_output_contract": 1, "value": value, "writes": writes,
@@ -1952,6 +1973,11 @@ def verify_task(task, result, context):
                 evidence = _partial_evidence(evidence, op, expected, unknown)
             if op.get("group_by"):
                 evidence.update(groups=groups, output_records=sum(g["included"] for g in groups))
+            if "ranking" in op:
+                before = evidence.get("output_records", len(rows))
+                after = len(expected) - int(op.get("include_headers", True))
+                check("ranking_population", min(op["ranking"]["count"], before) <= after <= before)
+                evidence.update(output_records=after, ranking={**op["ranking"], "eligible": before, "excluded": before - after})
             if task["kind"] == "table" or op.get("group_by"):
                 count = evidence.get("output_records", len(rows))
                 check("matching_records_outcome", result.get("outcome") == ("no_matching_records" if count == 0 else None))

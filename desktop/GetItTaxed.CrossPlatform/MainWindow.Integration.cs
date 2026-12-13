@@ -216,6 +216,7 @@ public sealed partial class MainWindow
             evidence["rejected_completed_recheck_refreshes_current_reports"] = true;
             evidence["learning"] = await ExerciseIntelligenceBindingsAsync(client, demo);
             evidence["adaptive_workspace"] = await ExerciseAdaptiveWorkspaceBindingsAsync(client, demo);
+            evidence["workspace"] = await ExerciseWorkspaceAsync(client, demo, dataDirectory);
             evidence["alia"] = await ExerciseAliaBindingsAsync(client, demo, dataDirectory);
             return evidence;
         }
@@ -291,6 +292,8 @@ public sealed partial class MainWindow
         await InvokeBindingAsync("Save providers and execution settings");
         templatePath.Text = demo.Text("template_path"); sourcePath.Text = demo.Text("source_path");
         outputPath.Text = Path.Combine(dataDirectory, "paused-model-probe"); planPath.Text = "";
+        await NavigateAsync("Audit"); auditModeButtons["agentic"].IsChecked = true;
+        Require(SelectedAuditMode == "agentic", "Transport checks require an explicit agentic run.");
         await InvokeBindingAsync("Start audit");
         await WaitForProbePauseAsync();
         string id = activeRun.Text("run_id");

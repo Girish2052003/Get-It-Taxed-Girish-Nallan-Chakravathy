@@ -581,7 +581,17 @@ def _joined(node, inputs, verify, trace, limit):
             "unmatched_right": unmatched_right,
         }
     )
-    if verify:
+    if how == "right":
+        # A right outer join owns the order and complete population of the
+        # right input. Preserve left/right provenance and cardinality labels.
+        if verify:
+            left_matches = defaultdict(list)
+            for i, j in pairs:
+                left_matches[j].append(i)
+            positions = [(i, j) for j in range(len(right)) for i in left_matches.get(j, (None,))]
+        else:
+            positions = sorted([*pairs, *((None, j) for j in unmatched_right)], key=itemgetter(1))
+    elif verify:
         positions = []
         matches = defaultdict(list)
         for i, j in pairs:

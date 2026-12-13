@@ -14,7 +14,7 @@ from .language import RuleError, aggregate, expression, field_key, heading_defin
 from .source_binding import SourceBinder
 
 
-COMPILER_CONTRACT = 1
+COMPILER_CONTRACT = 2
 
 
 def unresolved(requirement, category, reason, *, clause=None, candidates=None):
@@ -188,7 +188,7 @@ def _named_group_measure(label, spec, definitions, schema, required):
         else:
             computed = expression(raw, schema | set(definitions))
             info = inspect_expression(computed)
-            if spec["aggregate"] in {"sum", "min", "max", "average"} and not info["strings"] and set(info["functions"]) <= NUMERIC_MEASURE_FUNCTIONS:
+            if spec["aggregate"] in {"sum", "min", "max", "average", "median"} and not info["strings"] and set(info["functions"]) <= NUMERIC_MEASURE_FUNCTIONS:
                 # Numeric row arithmetic belongs inside the aggregate's source
                 # availability check; a missing cost cannot erase other groups.
                 spec.pop("field")
@@ -288,6 +288,11 @@ def _bind_population(required, intent, binder, refs):
         except RuleError:
             return False
     for index, join in enumerate(joins, 1):
+        if validity := join.get("as_of"):
+            if index != 1:
+                raise RuleError("unsupported", "Join effective-dated records directly to their original events.")
+            assignments[0].add(validity["event"])
+            assignments[index].update((validity["start"], validity["end"]))
         for key in join["on"]:
             eligible = [i for i in range(index) if belongs(key["left"], populations[i])]
             prior = [i for i in eligible if key["left"] in assignments[i]]
@@ -305,10 +310,17 @@ def _bind_population(required, intent, binder, refs):
         if len(eligible) != 1:
             raise RuleError("ambiguous" if eligible else "missing", "A joined field must bind to exactly one named current input: " + field)
         assignments[eligible[0]].add(field)
+    if joins[0].get("as_of"):
+        event = joins[0]["as_of"]["event"]
+        specific = copy.deepcopy(intent.get("scope_fields_by_source", {}))
+        if specific.setdefault(titles[0], {}).setdefault("date", event) != event:
+            raise RuleError("contradictory", "The reporting date conflicts with the validity-join event date.")
+        intent = {**intent, "scope_fields_by_source": specific}
     relation, exclusions = binder.bind(sorted(assignments[0]), intent, refs)
     available = set(next(node for node in relation_specs(relation) if node.get("type") == "source")["fields"])
     for index, join in enumerate(joins, 1):
-        right, additional = binder.bind(sorted(assignments[index]), {**intent, "source": titles[index]}, refs)
+        right, additional = binder.bind(sorted(assignments[index]), {**intent, "source": titles[index],
+                                         "validity_master": bool(join.get("as_of"))}, refs)
         right_leaves = [node for node in relation_specs(right) if node.get("type") == "source"]
         renames = {name: "join" + str(index) + "." + name for name in right_leaves[0]["fields"] if name in available}
         _rename_relation(right, renames)
@@ -316,11 +328,22 @@ def _bind_population(required, intent, binder, refs):
         if not all(key["left"] in available for key in keys):
             raise RuleError("ambiguous", "A chained join key does not identify a previous projected input.")
         relation = {"type": "join", "left": relation, "right": right, "how": join["how"], "on": keys, "cardinality": join["cardinality"]}
+        if validity := join.get("as_of"):
+            if {validity["start"], validity["end"]} & set(renames):
+                raise RuleError("ambiguous", "Name distinct validity fields on the effective-dated source.")
+            relation["as_of"] = {**validity, "source": titles[index]}
         if join["how"] not in {"semi", "anti"}:
             available.update(right_leaves[0]["fields"])
         exclusions.extend(additional)
     selected = {node["table_id"] for node in relation_specs(relation) if node.get("type") == "source"}
-    return relation, [item for index, item in enumerate(exclusions) if item["table_id"] not in selected and item not in exclusions[:index]]
+    # Each named input proposes exclusions relative to itself. After all
+    # joins have bound their actual inputs, each remaining table has exactly
+    # one exclusion to verify, even if several inputs cited different labels.
+    by_id = {}
+    for item in exclusions:
+        if item["table_id"] not in selected:
+            by_id.setdefault(item["table_id"], item)
+    return relation, list(by_id.values())
 
 
 def _queries(requirement, intent, template, inventory, scope, guidance, advice, cancel, *, force_final_projection=False):
@@ -632,6 +655,11 @@ def _queries(requirement, intent, template, inventory, scope, guidance, advice, 
                 raise RuleError("missing", "The requested sort field is not a displayed output.", clause=order["field"])
             order_by.append({**order, "field": display, "value_type": "decimal" if display in numeric or order["field"] in numeric else "exact"})
         operation["order_by"] = order_by
+        if intent.get("ranking"):
+            if order_by[0]["field"] != intent["order_by"][0]["field"]:
+                raise RuleError("ambiguous", "Ranking needs an unambiguous heading without an inline definition.")
+            operation["ranking"] = dict(intent["ranking"])
+            order_by[0]["value_type"] = "decimal"
     validate_query_schema(operation, inventory)
     return operation, [item for item in binder.receipts if item["table_id"] in {leaf["table_id"] for leaf in leaves}]
 
@@ -754,7 +782,7 @@ def compile_requirement(requirement, template, inventory, scope, *, intent=None,
                 raise RuleError("missing", "The named method is not uniquely available as approved, scoped procedural memory.")
             hint = candidates[0]
             pattern = hint.get("pattern", {})
-            if (pattern.get("kind") != "aggregate" or pattern.get("aggregate") not in {"sum", "count", "min", "max", "average"}
+            if (pattern.get("kind") != "aggregate" or pattern.get("aggregate") not in {"sum", "count", "min", "max", "average", "median"}
                     or pattern.get("grouping") or pattern.get("dependency_slots") or len(pattern.get("filters", [])) != len(intent.get("filters", []))):
                 raise RuleError("unsupported", "The approved method needs additional current bindings or a more detailed supported procedure.")
             intent = {**intent, "kind": "aggregate", "aggregate": pattern["aggregate"]}

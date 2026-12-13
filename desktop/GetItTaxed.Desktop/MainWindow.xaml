@@ -14,7 +14,7 @@
                 <Border DockPanel.Dock="Top" Margin="4,0,0,31">
                     <StackPanel>
                         <TextBlock Text="Get It Taxed" Foreground="White" FontSize="24" FontWeight="SemiBold" />
-                        <TextBlock Text="Audit workspace" Foreground="{StaticResource SidebarMuted}" Margin="0,3,0,0" />
+                        <TextBlock Text="Private workspace" Foreground="{StaticResource SidebarMuted}" Margin="0,3,0,0" />
                     </StackPanel>
                 </Border>
                 <StackPanel DockPanel.Dock="Bottom" Margin="4,0,4,0">
@@ -29,9 +29,12 @@
                     <Button x:Name="ReconnectButton" Content="Reconnect" Click="Reconnect_Click"
                             Visibility="Collapsed" Margin="0,9,0,0" />
                 </StackPanel>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <StackPanel>
-                    <RadioButton GroupName="Page" Tag="Audit" Content="_New audit"
+                    <RadioButton GroupName="Page" Tag="Workspace" Content="_Workspace"
                                  Style="{StaticResource NavButton}" Checked="Navigate_Checked" IsChecked="True" />
+                    <RadioButton GroupName="Page" Tag="Audit" Content="_New audit"
+                                 Style="{StaticResource NavButton}" Checked="Navigate_Checked" />
                     <RadioButton GroupName="Page" Tag="History" Content="Run _history"
                                  Style="{StaticResource NavButton}" Checked="Navigate_Checked" />
                     <Border BorderBrush="{StaticResource SidebarHover}" BorderThickness="0,1,0,0" Margin="0,13,0,9" />
@@ -46,6 +49,7 @@
                     <RadioButton GroupName="Page" Tag="Diagnostics" Content="_Diagnostics"
                                  Style="{StaticResource NavButton}" Checked="Navigate_Checked" />
                 </StackPanel>
+                </ScrollViewer>
             </DockPanel>
         </Border>
 
@@ -59,7 +63,8 @@
             <ScrollViewer x:Name="ContentScroller" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <Grid Margin="28,25,28,12" MaxWidth="1250">
                     <StackPanel x:Name="LearningPage" Visibility="Collapsed" />
-                    <StackPanel x:Name="AuditPage">
+                    <StackPanel x:Name="workspacePanel" />
+                    <StackPanel x:Name="AuditPage" Visibility="Collapsed">
                         <TextBlock Text="New audit" Style="{StaticResource PageTitle}" />
                         <TextBlock Text="Choose the workbook, source folder, and report destination."
                                    Style="{StaticResource Hint}" Margin="0,5,0,20" />
@@ -80,6 +85,7 @@
                                             AutomationProperties.Name="Browse for source folder" />
                                     <TextBox x:Name="SourcePath" AutomationProperties.Name="Source folder path" />
                                 </DockPanel>
+                                <StackPanel x:Name="AuditDiscoveryHost" />
                                 <TextBlock Text="Output folder" Style="{StaticResource FieldLabel}" />
                                 <DockPanel>
                                     <Button DockPanel.Dock="Right" Content="Browse…" Click="BrowseOutput_Click" Margin="8,0,0,0"

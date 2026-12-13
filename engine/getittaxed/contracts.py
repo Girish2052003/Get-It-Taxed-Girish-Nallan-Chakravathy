@@ -195,7 +195,7 @@ def _validate_operation(op, kind, deps, ident):
     if "where" in op:
         require(kind in {"aggregate", "table", "lookup"}, "Boolean selection requires a source query")
         list(filter_leaves(op["where"]))
-    if "order_by" in op:
+    if "order_by" in op or "ranking" in op:
         validate_order(op)
 
     checked_unit(op.get("unit"))
@@ -239,7 +239,7 @@ def _validate_operation(op, kind, deps, ident):
         require(isinstance(grouping, list) and all(named(v) for v in grouping) and len(grouping) == len(set(grouping))
                 and (not grouping or kind == "aggregate"), f"Invalid group_by for {ident}")
         if kind == "aggregate" and "measures" not in op:
-            require(op.get("aggregate") in ("sum", "count", "count_nonblank", "count_distinct", "min", "max", "average"), f"Unknown aggregate for {ident}")
+            require(op.get("aggregate") in ("sum", "count", "count_nonblank", "count_distinct", "min", "max", "average", "median"), f"Unknown aggregate for {ident}")
         if kind == "lookup" or (kind == "aggregate" and "measures" not in op and op["aggregate"] != "count"):
             require(named(op.get("field")), f"Missing source field for {ident}")
         if kind == "table":

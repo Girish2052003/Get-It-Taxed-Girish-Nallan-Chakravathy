@@ -58,7 +58,7 @@ public partial class MainWindow
         {
             var content = new StackPanel { Width = 224 }; content.Children.Add(new TextBlock { Text = mode.Label, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
             content.Children.Add(AliaHint(mode.Description));
-            var button = new RadioButton { GroupName = "AuditExecutionMode", Content = content, IsChecked = mode.Id == "agentic", Margin = new Thickness(0, 5, 10, 5), VerticalAlignment = VerticalAlignment.Top };
+            var button = new RadioButton { GroupName = "AuditExecutionMode", Content = content, IsChecked = mode.Id == "deterministic", Margin = new Thickness(0, 5, 10, 5), VerticalAlignment = VerticalAlignment.Top };
             auditModeButtons.Add(mode.Id, button); options.Children.Add(button);
             button.Checked += (_, _) => AuditModeChanged();
         }

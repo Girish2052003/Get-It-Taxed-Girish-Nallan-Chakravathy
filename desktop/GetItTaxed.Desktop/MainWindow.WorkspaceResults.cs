@@ -1,0 +1,272 @@
+using System.Globalization;
+using System.IO;
+using System.Text;
+using System.Text.Json.Nodes;
+#if WINDOWS
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+#else
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Media;
+#endif
+
+namespace GetItTaxed.Desktop;
+
+public partial class MainWindow
+{
+    private static string WsDetails(JsonNode? data)
+    {
+        if (data is JsonObject row)
+            return string.Join(Environment.NewLine, row.Select(pair => $"{JsonFields.Label(pair.Key)}   {WsDetails(pair.Value)}"));
+        if (data is JsonArray array) return string.Join("  ·  ", array.Select(WsDetails));
+        return WsValue(data);
+    }
+    private static TextBox WsReadout(string text) => new()
+    {
+        Text = text, IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 265,
+        Margin = new Thickness(0, 4, 0, 6)
+    };
+    private static void WsDetail(Panel panel, string title, JsonNode? data)
+    {
+        if (data is not JsonObject { Count: > 0 } && data is not JsonArray { Count: > 0 }) return;
+        var expander = new Expander { Header = title };
+        expander.Expanded += (_, _) => expander.Content ??= WsReadout(WsDetails(data));
+        panel.Children.Add(expander);
+    }
+
+    private void RenderWorkspaceResults(JsonObject response, string action)
+    {
+        var analytics = response["analytics"] as JsonObject ?? (response["rows"] is JsonArray ? response : null);
+        var forecast = response["forecast"] as JsonObject ?? (response["predictions"] is JsonArray ? response : null);
+        var card = WsCard(wsResults);
+        WsLabel(card, $"Results   ·   {WorkspaceMode}   ·   {WsText(wsSource)}", 17);
+        if (action == "ask") WsLabel(card, WsText(wsPrompt));
+        var exported = response.Text("export_path", analytics.Text("export_path", forecast.Text("export_path")));
+        if (exported.Length > 0) WsLabel(card, "Saved workbook   " + exported);
+        if (analytics is not null || forecast is not null)
+        {
+            var buttons = WsRow(card);
+            if (analytics is not null) WsButton(buttons, "Recalculate and export analysis", () => SubmitWorkspaceAsync("analytics", true));
+            if (forecast?.Text("status") == "ok") WsButton(buttons, "Recalculate and export forecast", () => SubmitWorkspaceAsync("forecast", true));
+            WsLabel(card, "Export uses the current inputs. A dash means unavailable. Select a row to inspect all fields and evidence.");
+        }
+        foreach (var warning in response["warnings"].Entries()) WsLabel(card, warning.ToString());
+        if (response["routing"] is JsonObject ai) WsDetail(card, "Assistance and routing", ai);
+        if (forecast is not null)
+        {
+            var section = WsCard(wsResults);
+            WsLabel(section, "Forecast   ·   estimates only", 20);
+            WsLabel(section, forecast.Text("summary"), 16);
+            foreach (var warning in forecast["warnings"].Entries()) WsLabel(section, warning.ToString());
+            if (forecast.Text("status") == "ok")
+            {
+                WsLabel(section, $"Holdout MAE   {WsValue(forecast["evaluation"]?["mae"])}     Baseline MAE   {WsValue(forecast["evaluation"]?["naive_mae"])}     RMSE   {WsValue(forecast["evaluation"]?["rmse"])}");
+                WsTable(section, "Projected values and intervals", forecast["predictions"], "date", "value", ["lower","upper"]);
+                WsTable(section, "Hypothetical scenario", forecast["scenario"], "date", "value", ["lower","upper"]);
+                WsTable(section, "Observed history", forecast["observed"], "date", "value", []);
+                WsTable(section, "Group forecasts", forecast["groups"], "group", "status", ["dimension", "model", "summary"]);
+                WsDetail(section, "Combined group projections", forecast["bottom_up"]);
+                WsDetail(section, "Scenario assumptions and decisions", forecast["decisions"]);
+                WsDetail(section, "Prediction interval and calibration", forecast["interval"]);
+                WsDetail(section, "Model selection trials", forecast["trials"]);
+                WsDetail(section, "Backtesting and error metrics", forecast["backtest"]);
+                WsDetail(section, "Methods skipped", forecast["skipped"]);
+                WsDetail(section, "Diagnostics and evidence checks", forecast["diagnostics"]);
+                WsDetail(section, "Outcomes since the previous forecast", forecast["outcome"]);
+                WsDetail(section, "Sources", forecast["sources"]);
+            }
+        }
+        if (analytics is not null)
+        {
+            var section = WsCard(wsResults);
+            WsLabel(section, "Observed data", 20);
+            WsLabel(section, analytics.Text("summary"), 16);
+            WsLabel(section, analytics["verification"].Text("scope"));
+            foreach (var warning in analytics["warnings"].Entries()) WsLabel(section, warning.ToString());
+            WsDetail(section, "Totals and distributions", analytics["overview"]);
+            WsDetail(section, "Statistics", analytics["statistics"]);
+            WsDetail(section, "Interpreted columns", analytics["roles"]);
+            WsDetail(section, "Applied scope and assumptions", analytics["policy"]);
+            RenderDiscoveredFields(analytics);
+            var allRows = analytics["rows"].Entries().OfType<JsonObject>().ToArray();
+            string[] dimensions = allRows.Select(row => row.Text("dimension")).Distinct().ToArray();
+            if (dimensions.Length > 0)
+            {
+                var choose = new ComboBox { ItemsSource = dimensions, SelectedIndex = 0 };
+                WsField(section, "Change breakdown", choose);
+                var view = new StackPanel(); section.Children.Add(view);
+                void Draw()
+                {
+                    view.Children.Clear();
+                    string group = choose.SelectedItem?.ToString() ?? "";
+                    WsTable(view, group + "   ·   " + analytics.Text("metric"), null, "group", "value",
+                        ["lines", "quantity", "invoices", "customers", "contribution_pct", "achievement_pct"],
+                        allRows.Where(item => item.Text("dimension") == group).ToArray());
+                    ApplyWorkspaceAppearance();
+                }
+                choose.SelectionChanged += (_, _) => Draw(); Draw();
+            }
+            WsTable(section, "Period comparisons", analytics["comparisons"], "period", "current", ["previous","difference","change_pct"]);
+            WsTable(section, "Historical series", analytics["series"], "date", "value", []);
+            WsTable(section, "Pivot cells", analytics["pivot_cells"], "row", "value", ["column", "lines"]);
+            WsDetail(section, "Pivot totals", analytics["pivot_totals"]);
+            WsDetail(section, "Period evidence", analytics["series_lineage"]);
+            WsDetail(section, "Customer retention", analytics["retention"]);
+            WsDetail(section, "Advisory anomaly checks", analytics["diagnostics"]);
+            WsDetail(section, "Calculation checks", analytics["verification"]);
+            WsDetail(section, "Source IDs, paths, sheets and hashes", analytics["sources"]);
+        }
+        WsTable(card, "Cell evidence", response["evidence"], "sheet", "cell", ["status","branch","reason"]);
+        WsTable(card, "Unresolved issues", response["issues"], "category", "reason", ["sheet","branch","cell"]);
+        if (response["audit"] is JsonObject audit) WsDetail(card, "Audit evidence", audit);
+        if (analytics is null && forecast is null && response["evidence"] is not JsonArray) WsDetail(card, "Response details", response);
+    }
+    private void RenderDiscoveredFields(JsonObject data)
+    {
+        wsSuggestions.Children.Clear();
+        foreach (var (key, target, label) in new[] { ("metrics", wsMetric, "Use a measure"), ("dimensions", wsDimension, "Use a grouping column") })
+        {
+            var choices = data[key].Entries().Select(x => x.TextValue()).Where(x => x.Length > 0).ToArray();
+            if (choices.Length == 0) continue;
+            var select = new ComboBox { ItemsSource = choices };
+            select.SelectionChanged += (_, _) =>
+            {
+                if (select.SelectedItem is string field)
+                {
+                    target.Text = field;
+                    if (target == wsDimension) wsFilter.Text = "";
+                }
+            };
+            WsField(wsSuggestions, label + " from the last analysis", select);
+        }
+    }
+
+    // Only the visible page creates native controls. Exact values are retained
+    // as strings. Floating point is restricted to drawing bar lengths.
+    private void WsTable(Panel parent, string title, JsonNode? rows, string labelKey, string amountKey, string[] extra,
+                         JsonObject[]? records = null, Func<JsonObject, Task>? select = null)
+    {
+        var source = records ?? rows.Entries().OfType<JsonObject>().ToArray();
+        if (source.Length == 0) return;
+        var block = new StackPanel();
+        var expander = new Expander { Header = $"{title}   ·   {source.Length:N0}", Content = block, IsExpanded = true };
+        parent.Children.Add(expander);
+        var tools = WsRow(block);
+        var find = new TextBox(); WsField(tools, "Find in " + title, find, 200);
+        var metrics = new[] { amountKey }.Concat(extra).Where(key => source.Any(x => x[key] is not null)).ToArray();
+        var metricBox = new ComboBox { ItemsSource = metrics, SelectedIndex = metrics.Length > 0 ? 0 : -1 };
+        if (metrics.Length > 1) WsField(tools, "Display measure", metricBox, 178);
+        var body = new StackPanel(); var details = new StackPanel();
+        block.Children.Add(body); block.Children.Add(details);
+        int page = 0;
+        const int pageSize = 12;
+        var filtered = source;
+        var pager = WsRow(block);
+        var position = WsLabel(pager, "");
+        Button previous = null!, next = null!;
+        previous = WsButton(pager, "Previous", () => { page--; Draw(); return Task.CompletedTask; });
+        next = WsButton(pager, "Next", () => { page++; Draw(); return Task.CompletedTask; });
+        void Draw()
+        {
+            string key = metricBox.SelectedItem?.ToString() ?? amountKey;
+            body.Children.Clear(); details.Children.Clear();
+            int first = Math.Max(0, page * pageSize);
+            var visible = filtered.Skip(first).Take(pageSize).ToArray();
+            position.Text = visible.Length == 0 ? "No matching rows" : $"{first + 1:N0}–{first + visible.Length:N0} of {filtered.Length:N0}";
+            WsVisible(previous, first > 0); WsVisible(next, first + pageSize < filtered.Length);
+            static double Value(JsonNode? number) => double.TryParse(number?.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out double result)
+                && double.IsFinite(result) ? result : 0;
+            double scale = filtered.Select(row => Math.Abs(Value(row[key]))).DefaultIfEmpty().Max();
+            WsLabel(body, JsonFields.Label(labelKey) + "   /   " + JsonFields.Label(key) + (scale > 0 && WsEffective.Flag("show_charts") ? "    ·    Bars show magnitude, red indicates negative" : ""));
+            foreach (JsonObject item in visible)
+            {
+                var line = WsRow(body);
+                string name = WsValue(item[labelKey]), value = WsValue(item[key]);
+                var inspect = WsButton(line, "Inspect", async () =>
+                {
+                    details.Children.Clear();
+                    WsLabel(details, title + "   ·   " + name, 16);
+                    details.Children.Add(WsReadout(WsDetails(item)));
+                    if (select is not null) await select(item);
+                    ApplyWorkspaceAppearance(); details.BringIntoView();
+                });
+                inspect.Content = new TextBlock { Text = name.Length == 0 ? "(empty)" : name, MaxWidth = 210, TextWrapping = TextWrapping.Wrap };
+                if (WsEffective.Flag("show_charts") && scale > 0)
+                {
+                    double number = Value(item[key]);
+                    var track = new StackPanel { Width = 160, Margin = new Thickness(0, 13, 10, 0) };
+                    track.Children.Add(new Border { Width = 160 * (Math.Abs(number) / scale), Height = 9,
+#if WINDOWS
+                        HorizontalAlignment = HorizontalAlignment.Left,
+#else
+                        HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left,
+#endif
+                        CornerRadius = new CornerRadius(4), Background = WsColor(number < 0 ? "#DB6855" : "#189B82") });
+                    line.Children.Add(track);
+                }
+                WsLabel(line, value, 15).MaxWidth = 280;
+                WsLabel(line, string.Join("   ·   ", extra.Where(k => k != key && item[k] is not null)
+                    .Select(k => JsonFields.Label(k) + " " + WsValue(item[k])))).MaxWidth = 495;
+            }
+            ApplyWorkspaceAppearance();
+        }
+        find.TextChanged += (_, _) =>
+        {
+            string term = WsText(find);
+            filtered = term.Length == 0 ? source : source.Where(item => item.Any(pair => pair.Value is JsonValue scalar
+                && scalar.ToString().Contains(term, StringComparison.OrdinalIgnoreCase))).ToArray();
+            page = 0; Draw();
+        };
+        metricBox.SelectionChanged += (_, _) => Draw();
+        Draw();
+    }
+
+    private string? wsAuditId;
+    private async Task ShowAuditsAsync(string prompt)
+    {
+        var client = engine;
+        var runs = await RequestAsync("history.list");
+        if (!ReferenceEquals(client, engine) || closing) return;
+        ClearWorkspaceResults();
+        var panel = WsCard(wsResults);
+        WsLabel(panel, "Audit explorer", 20);
+        WsLabel(panel, "Filter by template path, execution mode, date or status, then select an audit for details.");
+        var selected = new StackPanel();
+        WsTable(panel, "Retained audits", runs["runs"], "template_path", "status", ["created_at","execution_mode"], select: async run =>
+        {
+            string id = run.Text("run_id");
+            var record = await RequestAsync("run.details", new() { ["run_id"] = id });
+            if (!ReferenceEquals(client, engine) || closing) return;
+            wsAuditId = id;
+            wsStatus.Text = $"Selected audit   {id}   ·   {record.Text("status")}";
+            selected.Children.Clear();
+            WsLabel(selected, record["progress"].Text("message"), 17);
+            WsDetail(selected, "Scope and completion", record["summary"]);
+            WsTable(selected, "Issues", record["issues"], "category", "reason", ["sheet","cell","branch"]);
+            WsDetail(selected, "Current report locations", record["reports"]);
+            var actions = WsRow(selected);
+            if (record["issues"] is JsonArray { Count: > 0 } issues)
+                WsButton(actions, "Save issues as text", async () =>
+                {
+                    var path = await WsPath("Unresolved.txt", "txt"); if (path is null) return;
+                    await using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                    await using var writer = new StreamWriter(stream, Encoding.UTF8);
+                    await writer.WriteLineAsync($"Audit {id}   ·   {record.Text("status")}");
+                    foreach (var item in issues) await writer.WriteLineAsync(WsDetails(item) + Environment.NewLine);
+                    wsStatus.Text = "Issue list saved to " + path;
+                });
+            WsButton(actions, "Ask about this audit", () =>
+            {
+                wsPrompt.Text = prompt.Length > 0 ? prompt : "Show all unresolved audit requirements";
+                wsPrompt.BringIntoView(); wsPrompt.Focus(); return Task.CompletedTask;
+            });
+            WsButton(actions, "Open history and corrections", () => NavigateBehaviorPageAsync("History"));
+            ApplyWorkspaceAppearance(); selected.BringIntoView();
+        });
+        panel.Children.Add(selected);
+        if (!runs["runs"].Entries().Any()) WsLabel(panel, "No retained audits. Start one from New audit.");
+        ApplyWorkspaceAppearance();
+    }
+}

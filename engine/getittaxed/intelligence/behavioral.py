@@ -13,10 +13,11 @@ from .store import canonical, clean, digest, normalized, now
 
 
 PAGES = frozenset({"audit", "history", "providers", "local_models", "runtime", "audit_memory",
-                   "learning", "updates", "diagnostics", "reports", "active_audit"})
+                   "learning", "updates", "diagnostics", "reports", "active_audit", "workspace"})
 NAVIGATION = tuple("navigate_" + page for page in (
-    "audit", "history", "providers", "local_models", "runtime", "audit_memory", "learning", "updates", "diagnostics"))
+    "audit", "history", "providers", "local_models", "runtime", "audit_memory", "learning", "updates", "diagnostics", "workspace"))
 ACTIONS = frozenset(NAVIGATION) | frozenset({
+    "workspace_run", "workspace_save", "workspace_reset",
     "audit_start", "audit_resume", "audit_cancel", "demo_start", "models_acceptance_start",
     "settings_save", "models_test", "models_catalog", "models_capabilities", "models_local_use",
     "models_local_pull", "models_local_import", "models_local_start", "models_local_stop", "models_local_delete",

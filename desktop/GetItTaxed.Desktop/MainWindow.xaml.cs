@@ -15,7 +15,7 @@ public partial class MainWindow : Window
     private bool connecting;
     private bool closing;
     private bool shutdownComplete;
-    private string currentPage = "Audit";
+    private string currentPage = "Workspace";
     private readonly bool installationProbe;
     private readonly System.Windows.Threading.DispatcherTimer workspaceTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     private bool pollingWorkspace;
@@ -30,6 +30,7 @@ public partial class MainWindow : Window
         InitializeComponent();
         pages = new()
         {
+            ["Workspace"] = workspacePanel,
             ["Audit"] = AuditPage,
             ["History"] = HistoryPage,
             ["Providers"] = ProvidersPage,
@@ -48,6 +49,8 @@ public partial class MainWindow : Window
         InitializeCorrections();
         InitializeMlProvisioning();
         InitializeAlia();
+        BuildWorkspace();
+        BuildAuditDiscovery(AuditDiscoveryHost, TemplatePath);
         RefreshAvailability();
         if (!smokeTest)
         {
@@ -138,6 +141,7 @@ public partial class MainWindow : Window
             await PollBehaviorAsync();
             ApplyMlProvisioningStatus(await RequestAsync("intelligence.provisioning.status"));
             aliaDraftLoaded = false; aliaLoaded = false; await PollAliaAsync(true);
+            await ExecuteUiAsync(LoadWorkspaceAsync);
             _ = MaybeCheckUpdatesAsync();
         }
         catch (Exception exception) when (IsUiException(exception))
@@ -278,6 +282,7 @@ public partial class MainWindow : Window
         RefreshCorrectionAvailability();
         RefreshMlProvisioningAvailability();
         RefreshAliaAvailability();
+        RefreshWorkspaceAvailability();
     }
 
     private async void Window_Closing(object? sender, CancelEventArgs args)

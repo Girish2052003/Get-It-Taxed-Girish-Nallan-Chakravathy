@@ -8,7 +8,7 @@ from .expressions import inspect_expression
 from .predicate_tree import filter_fields
 
 TYPES = {"decimal", "text", "date", "exact"}
-MODES = {"inner", "left", "full", "semi", "anti"}
+MODES = {"inner", "left", "right", "full", "semi", "anti"}
 COUNTS = {"one_to_one", "one_to_many", "many_to_one", "many_to_many"}
 NUMERIC_MEASURE_FUNCTIONS = {"ABS", "ROUND", "ROUNDUP", "ROUNDDOWN", "TRUNC", "INT", "CEILING", "FLOOR", "SUM", "MIN", "MAX"}
 
@@ -180,10 +180,17 @@ def _check_node(node):
             _check_node(child)
     elif kind == "join":
         require(
-            set(node) == {"type", "left", "right", "how", "on", "cardinality"},
+            set(node) - {"as_of"} == {"type", "left", "right", "how", "on", "cardinality"},
             "A join needs two relations, its mode, cardinality and typed keys",
         )
         require(node["how"] in MODES and node["cardinality"] in COUNTS, "Invalid join mode or cardinality")
+        if "as_of" in node:
+            window = node["as_of"]
+            require(node["how"] in {"left", "inner"} and node["cardinality"] == "many_to_one"
+                    and isinstance(window, dict) and set(window) == {"event", "start", "end", "inclusive", "source"}
+                    and all(named(window[k]) for k in ("event", "start", "end", "source"))
+                    and window["start"] != window["end"] and type(window["inclusive"]) is bool,
+                    "Validity joins require a dated event, a named master source and explicit interval bounds")
         keys = node["on"]
         require(
             isinstance(keys, list)
@@ -216,10 +223,10 @@ def _check_node(node):
             require(
                 isinstance(measure, dict) and set(measure) <= {"heading", "aggregate", "field", "expression", "value_type", "comparison"}
                 and named(measure.get("heading"))
-                and measure.get("aggregate") in {"sum", "count", "count_nonblank", "count_distinct", "min", "max", "average", "single"}
+                and measure.get("aggregate") in {"sum", "count", "count_nonblank", "count_distinct", "min", "max", "average", "median", "single"}
                 and ((measure["aggregate"] == "count" and "field" not in measure and "expression" not in measure)
                      or (measure["aggregate"] != "count" and named(measure.get("field")) and "expression" not in measure)
-                     or (measure["aggregate"] in {"sum", "min", "max", "average"}
+                     or (measure["aggregate"] in {"sum", "min", "max", "average", "median"}
                          and named(measure.get("expression")) and "field" not in measure))
                 and ("value_type" not in measure or (
                     measure["aggregate"] == "single" and measure["value_type"] in TYPES
@@ -308,7 +315,7 @@ def validate_relation_spec(op):
                 isinstance(m, dict)
                 and set(m) <= {"heading", "aggregate", "field"}
                 and named(m.get("heading"))
-                and m.get("aggregate") in ("sum", "count", "count_nonblank", "count_distinct", "min", "max", "average")
+                and m.get("aggregate") in ("sum", "count", "count_nonblank", "count_distinct", "min", "max", "average", "median")
                 and (m["aggregate"] == "count" or named(m.get("field")))
                 for m in measures
             ),
@@ -394,6 +401,7 @@ class Node:
     table: dict = field(default_factory=dict)
     mapping: dict = field(default_factory=dict)
     scope_fields: dict = field(default_factory=dict)
+    validity: dict = field(default_factory=dict)
 
 
 def leaves(node):
@@ -516,6 +524,22 @@ def _build(spec, tables, scope_fields):
     left, right = (_build(spec[side], tables, scope_fields) for side in ("left", "right"))
     for key in spec["on"]:
         demand(key["left"] in left.columns and key["right"] in right.columns, "missing", "Missing join key")
+    if window := spec.get("as_of"):
+        demand(window["event"] in left.columns and {window["start"], window["end"]} <= set(right.columns),
+               "missing", "A declared validity field is unavailable")
+        demand(all(n.kind in {"source", "union"} and all(
+                   item.get("type") in {"source", "family", "union"} and not item.get("types")
+                   for item in relation_specs(n.spec)) for n in (left, right)),
+               "unsupported", "Join effective-dated records directly to their original events without derived dates")
+        for leaf in leaves(left):
+            demand(leaf.scope_fields.get("date") == window["event"] and not leaf.spec.get("date_basis")
+                   and leaf.spec.get("date_format", "%Y-%m-%d") == "%Y-%m-%d",
+                   "ambiguous", "The dated event must bind the transaction scope and use ISO calendar days")
+        for leaf in leaves(right):
+            demand("date" not in leaf.scope_fields and "date" not in leaf.spec.get("scope_evidence", {})
+                   and leaf.spec.get("date_format", "%Y-%m-%d") == "%Y-%m-%d",
+                   "ambiguous", "A validity interval uses ISO calendar days and cannot also select one master-row date")
+            leaf.validity = window
     cols = left.columns
     if spec["how"] not in ("semi", "anti"):
         demand(
@@ -659,6 +683,8 @@ def _leaf_usage(node, used, constants):
     elif node.kind == "join":
         for side, child in zip(("left", "right"), node.children):
             inputs = used.intersection(child.columns) | {k[side] for k in node.spec["on"]}
+            if window := node.spec.get("as_of"):
+                inputs.update([window["event"]] if side == "left" else [window["start"], window["end"]])
             yield from _leaf_usage(child, inputs, constants)
     else:
         for child in node.children:
@@ -737,6 +763,10 @@ def query_scope_inputs(op, inventory):
     result = []
     for leaf in leaves(compile_query(op, inventory)):
         dims, _ = metadata_scope(leaf.table, leaf.spec.get("scope_evidence", {}))
+        if leaf.validity:
+            # Effective-dated reference data supplies neither transaction dates
+            # nor a new reporting branch. Its dates are verified at the join.
+            dims["date"] = {"mode": "validity", **leaf.validity}
         result.append(
             {
                 "table": leaf.table,

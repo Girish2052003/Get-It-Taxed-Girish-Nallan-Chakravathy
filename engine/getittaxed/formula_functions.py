@@ -243,6 +243,47 @@ def _vector(value):
     return _flat(value)
 
 
+def _numeric_position(ev, wanted, keys, mode, search):
+    """Verified numeric bands. A mixed key type or unproved binary order is a
+    capability/evidence error, never a no-match which IFNA could hide.
+    """
+    ev.numbers([wanted, *keys])
+    binary = abs(search) == 2
+    if binary:
+        direction = 1 if search == 2 else -1
+        if any(ev.compare(a, b) != -direction for a, b in zip(keys, keys[1:])):
+            raise ValueError("Binary lookup needs uniquely ordered numeric keys in the requested direction")
+    if ev.independent:
+        # Reconstruct the feasible set independently of the search algorithm.
+        eligible = [(i, key) for i, key in enumerate(keys) if ev.compare(key, wanted) in (0, mode)]
+        if not eligible:
+            return None
+        from functools import cmp_to_key
+        best = (min if mode == 1 else max)((k for _, k in eligible), key=cmp_to_key(ev.compare))
+        return (max if search == -1 else min)(i for i, key in eligible if ev.compare(key, best) == 0)
+    if binary:
+        lo, hi = 0, len(keys)
+        while lo < hi:
+            mid = (lo + hi) // 2
+            comparison = ev.compare(keys[mid], wanted) * direction
+            if comparison == 0:
+                return mid
+            if comparison < 0:
+                lo = mid + 1
+            else:
+                hi = mid
+        candidate = lo if mode == direction else lo - 1
+        return candidate if mode and 0 <= candidate < len(keys) else None
+    best = None
+    for i in (reversed(range(len(keys))) if search == -1 else range(len(keys))):
+        cmp = ev.compare(keys[i], wanted)
+        if cmp == 0:
+            return i
+        if cmp == mode and (best is None or ev.compare(keys[i], keys[best]) == -mode):
+            best = i
+    return best
+
+
 def _lookup(ev, name, args):
     if name == "INDEX":
         _arity(name, args, 2, 3)
@@ -258,9 +299,12 @@ def _lookup(ev, name, args):
         return matrix[row-1][col-1]
     match_mode, search_mode = 0, 1
     if name in {"VLOOKUP", "HLOOKUP"}:
-        _arity(name, args, 4)
-        if args[3] is not False and (type(args[3]) is bool or _integer(args[3]) != 0):
-            raise ValueError("Lookup supports explicit exact matching only")
+        _arity(name, args, 3, 4)
+        approximate = True if len(args) == 3 else args[3] if type(args[3]) is bool else _integer(args[3])
+        if approximate not in (0, 1):
+            raise ValueError("Lookup match type must be TRUE or FALSE")
+        if approximate:
+            match_mode, search_mode = -1, 2
         matrix = _matrix(args[1])
         if name == "HLOOKUP":
             matrix = list(zip(*matrix))
@@ -270,29 +314,45 @@ def _lookup(ev, name, args):
         keys = [r[0] for r in matrix]
         returned = [r[col] for r in matrix]
     else:
-        _arity(name, args, 3, 6 if name == "XLOOKUP" else 3)
+        _arity(name, args, 3 if name == "XLOOKUP" else 2, 6 if name == "XLOOKUP" else 3)
         keys = _vector(args[1])
         returned = _vector(args[2]) if name == "XLOOKUP" else None
-        if name == "MATCH" and _integer(args[2]) != 0:
-            raise ValueError("MATCH supports explicit exact matching only")
+        if name == "MATCH":
+            kind = _integer(args[2]) if len(args) == 3 else 1
+            if kind not in (-1, 0, 1):
+                raise ValueError("Invalid MATCH mode")
+            if kind:
+                match_mode, search_mode = -kind, 2 * kind
         if returned is not None and (len(keys) != len(returned) or len(_matrix(args[1])) != len(_matrix(args[2]))):
             raise ValueError("Lookup and return ranges differ in length")
         if name == "XLOOKUP":
             match_mode = _integer(args[4]) if len(args) >= 5 else 0
             search_mode = _integer(args[5]) if len(args) == 6 else 1
-            if match_mode not in (0, 2):
-                raise ValueError("XLOOKUP supports exact or explicit wildcard matching only")
-            if search_mode not in (1, -1):
-                raise ValueError("XLOOKUP supports forward or reverse linear search only")
+            if match_mode not in (-1, 0, 1, 2):
+                raise ValueError("Invalid XLOOKUP matching mode")
+            if search_mode not in (1, -1, 2, -2) or (abs(search_mode) == 2 and match_mode == 2):
+                raise ValueError("Invalid or incompatible XLOOKUP search mode")
             if match_mode == 2 and not isinstance(args[0], str):
                 raise ValueError("XLOOKUP wildcard mode requires a text lookup key")
-    wildcard = isinstance(args[0], str) and (
-        match_mode == 2 or (name != "XLOOKUP" and any(c in args[0] for c in "*?~")))
+    if match_mode in (-1, 1) or abs(search_mode) == 2:
+        index = _numeric_position(ev, args[0], keys, match_mode, search_mode)
+    else:
+        index = _linear_position(ev, name, args[0], keys, match_mode, search_mode)
+    if index is None:
+        if name == "XLOOKUP" and len(args) >= 4:
+            return args[3]
+        raise FormulaError("#N/A", "Lookup has no matching value")
+    return ev.number(index + 1) if name == "MATCH" else returned[index]
+
+
+def _linear_position(ev, name, target, keys, match_mode, search_mode):
+    wildcard = isinstance(target, str) and (
+        match_mode == 2 or (name != "XLOOKUP" and any(c in target for c in "*?~")))
     if wildcard:
-        pattern = re.compile(wildcard_pattern(args[0].casefold()))
+        pattern = re.compile(wildcard_pattern(target.casefold()))
         matches = lambda value: isinstance(value, str) and pattern.fullmatch(value.casefold()) is not None
     else:
-        wanted = _key(args[0])
+        wanted = _key(target)
         matches = lambda value: _key(value) == wanted
     if ev.independent:
         positions = [i for i, value in enumerate(keys) if matches(value)]
@@ -300,11 +360,7 @@ def _lookup(ev, name, args):
     else:
         order = range(len(keys) - 1, -1, -1) if search_mode == -1 else range(len(keys))
         index = next((i for i in order if matches(keys[i])), None)
-    if index is None:
-        if name == "XLOOKUP" and len(args) >= 4:
-            return args[3]
-        raise FormulaError("#N/A", "Lookup has no matching value")
-    return ev.number(index + 1) if name == "MATCH" else returned[index]
+    return index
 
 
 def _day(ev, value):

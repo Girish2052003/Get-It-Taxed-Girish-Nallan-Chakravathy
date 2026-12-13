@@ -8,7 +8,7 @@ import re
 
 from openpyxl.utils.cell import coordinate_to_tuple, get_column_letter, range_boundaries
 
-from ..calendar_math import parse_period
+from ..calendar_math import PERIOD_OPTIONS, parse_period, period_options
 from ..contracts import PlanError, address
 from ..requirements import instruction_id, make_manifest
 from .language import AGG_PATTERN, RuleError, aggregate, field_key, fields_list, heading_definition, normalized, parse_instruction, split_outside
@@ -24,6 +24,7 @@ class Discovery:
 
 
 SCOPE_LABELS = {
+    **{label: label for label in PERIOD_OPTIONS},
     "company": "company", "company name": "company", "organization": "company", "organisation": "company", "companies": "companies",
     "branch": "branches", "branches": "branches", "branch names": "branches",
     "company aliases": "aliases", "company alias": "aliases",
@@ -111,7 +112,20 @@ def _scope(template, original, entries):
                 value = []
         values[key].append((value, refs))
     scope = {"metadata": {"requirement_refs": [], "period_refs": []}}
+    declarations = [(label, value, refs) for label, items in values.items() if label in PERIOD_OPTIONS
+                    for value, refs in items]
+    try:
+        options = period_options((label, value) for label, value, _ in declarations)
+    except ValueError as exc:
+        issues.append({"category": "scope_ambiguous", "reason": str(exc)})
+        options = {}
+    # Keep the actual setting cells. Scope review must be able to reconstruct
+    # each date from citations without trusting the planner's normalized value.
+    if any(key in values for key in ("period", "period_start", "period_end")):
+        scope["metadata"]["period_refs"].extend(ref for _, _, group in declarations for ref in group)
     for key, entries_ in values.items():
+        if key in PERIOD_OPTIONS:
+            continue
         unique = {str(value) for value, _ in entries_}
         if len(unique) != 1:
             issues.append({"category": "scope_ambiguous", "reason": f"Conflicting current declarations for {key}."})
@@ -119,9 +133,9 @@ def _scope(template, original, entries):
         value = entries_[0][0]
         refs = [ref for _, group in entries_ for ref in group]
         if key in {"period", "period_start", "period_end"}:
-            parsed = parse_period(value)
+            parsed = parse_period(value, **options)
             if parsed["status"] != "resolved":
-                issues.append({"category": "scope_ambiguous", "reason": "The reporting date declaration is ambiguous or unsupported.", "declaration": value})
+                issues.append({"category": "scope_ambiguous", "reason": "The reporting date declaration is ambiguous or unsupported. " + parsed["reason"], "declaration": value})
                 continue
             if key == "period":
                 if any(scope.get(k) not in (None, parsed[v]) for k, v in (("period_start", "start"), ("period_end", "end"))):
@@ -133,7 +147,7 @@ def _scope(template, original, entries):
                     issues.append({"category": "scope_ambiguous", "reason": "A reporting endpoint conflicts with another current period declaration."})
                 scope[key] = bound
             # Only refs containing the original actual date expression establish dates.
-            scope["metadata"]["period_refs"].extend(ref for ref in refs if parse_period(ref["text"])["status"] == "resolved" and ref not in scope["metadata"]["period_refs"])
+            scope["metadata"]["period_refs"].extend(ref for ref in refs if parse_period(ref["text"], **options)["status"] == "resolved" and ref not in scope["metadata"]["period_refs"])
         else:
             if key == "companies":
                 scope[key] = [{"company": name, "metadata": {"requirement_refs": copy.deepcopy(refs)}} for name in value]
@@ -219,7 +233,7 @@ def _table_columns(ref, sheet, original, intent, target=None):
     return target, []
 
 
-MODIFIER = re.compile(r"^(?:where|having|with|filter|include|exclude|group by|sort by|order by|source\s*:|from\s*:|(?:company|branch|date) field|date basis|date format|as of|as at|source header|header row|detail records|calculate .+?=|compute .+?=|define .+?=|alias|field alias|map field|round|deduplicate|remove duplicates|(?:inner|left|full|semi|anti) join|join|normalize case|ignore case|unit of|.+? is (?:a )?fraction|.+? is percentage points)(?=\s|$)", re.I)
+MODIFIER = re.compile(r"^(?:where|having|with|filter|include|exclude|group by|sort by|order by|top|bottom|source\s*:|from\s*:|(?:company|branch|date) field|date basis|date format|as of|as at|source header|header row|detail records|calculate .+?=|compute .+?=|define .+?=|alias|field alias|map field|round|deduplicate|remove duplicates|(?:inner|left|right|full|semi|anti) join|join|normalize case|ignore case|unit of|.+? is (?:a )?fraction|.+? is percentage points)(?=\s|$)", re.I)
 
 
 def _following_modifiers(ref, sheet, original):

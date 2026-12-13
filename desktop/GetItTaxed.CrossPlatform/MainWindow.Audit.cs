@@ -32,6 +32,7 @@ public sealed partial class MainWindow
         var input = Section(page, "Current audit inputs");
         FileField(input, "Master template", templatePath, false, "*.xlsx", "*.xlsm", "*.xltx");
         FileField(input, "SOURCE folder, including nested folders", sourcePath, true);
+        BuildAuditDiscovery(input, templatePath);
         FileField(input, "Output folder", outputPath, true);
         var advanced = new StackPanel { Spacing = 8 };
         FileField(advanced, "Optional reviewed declarative plan", planPath, false, "*.json");
@@ -72,6 +73,7 @@ public sealed partial class MainWindow
             if (!Directory.Exists(Text(sourcePath))) throw new InvalidOperationException("Choose an existing SOURCE folder.");
             if (Text(outputPath).Length == 0) throw new InvalidOperationException("Choose an output folder.");
             input["source_path"] = Path.GetFullPath(Text(sourcePath)); input["output_dir"] = Path.GetFullPath(Text(outputPath));
+            AddAuditSources(input, WsText(extraSourceFolders));
             if (Text(planPath).Length > 0) input["plan_path"] = RequireFile(planPath, "reviewed plan");
         }
         var result = await RequestAsync(method, input);

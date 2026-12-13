@@ -1,0 +1,398 @@
+"""Template-free input contract: named records or tabular dumps with a heading row.
+
+Analytics explicitly treats the first populated row of an ordinary grid as field
+names. Other ambiguous structures are refused, not dropped. The audit reader and
+its stricter requirement-specific heading decisions remain unchanged.
+"""
+from __future__ import annotations
+
+from collections import Counter, defaultdict
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from decimal import Decimal
+from pathlib import Path
+import re
+from tempfile import TemporaryDirectory
+import unicodedata
+
+from . import sources
+from .numeric_literals import NUMBER
+
+
+# These are suggested semantic roles, not a required schema. Any named column
+# may be selected as a metric, dimension, date or explicit role by the caller.
+_ALIASES = {
+    "amount": ("amount", "value", "sales", "revenue", "sales amount", "sales value",
+               "net amount", "net sales", "sales revenue", "total sales", "turnover", "line amount", "amt"),
+    "quantity": ("qty", "quantity", "units", "units sold", "sales qty", "quantity sold"),
+    "customer": ("customer", "customer name", "customer id", "customer code", "client", "buyer"),
+    "area": ("area", "region", "territory", "district", "zone", "location"),
+    "product": ("item", "item name", "item code", "sku", "product", "product name", "product id"),
+    "seller": ("salesman", "sales man", "sales person", "salesperson", "sales rep", "representative",
+               "sales representative", "seller", "agent"),
+    "invoice": ("invoice", "invoice id", "invoice number", "invoice no", "bill no", "bill number"),
+    "occasion": ("visit id", "purchase occasion", "occasion id", "visit number"),
+    "transaction": ("transaction", "transaction id", "transaction no", "line id", "order id"),
+    "company": ("company", "company name", "company id", "organization"),
+    "branch": ("branch", "branch name", "branch id", "store"),
+    "currency": ("currency", "currency code"),
+    "unit": ("unit", "unit of measure", "uom"),
+    "target": ("sales target", "target", "quota", "target amount", "revenue target"),
+    "cost": ("cost", "total cost", "cost of goods sold", "cogs", "line cost"),
+    "returns": ("returns", "return amount", "return value", "sales returns"),
+    "return_qty": ("return quantity", "return qty", "returned units"),
+    "date": ("date", "sales date", "sale date", "transaction date", "invoice date",
+             "posting date", "period", "month", "timestamp"),
+}
+_MEASURES = {"amount", "quantity", "target", "cost", "returns", "return_qty"}
+_NUMBER = re.compile(NUMBER + r"(?:[eE][+-]?[0-9]+)?")
+
+
+def normalize(name):
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError("A field name must be nonempty text")
+    return " ".join(re.sub(r"[\W_]+", " ", unicodedata.normalize("NFKC", name).casefold()).split()) or name
+
+
+def resolve(columns, name):
+    if name in columns:
+        return name
+    matches = [c for c in columns if normalize(c) == normalize(name)]
+    if len(matches) != 1:
+        raise ValueError(f"Unknown or ambiguous field {name!r}. Choose one of {', '.join(columns)}.")
+    return matches[0]
+
+
+def roles_for(columns, overrides):
+    if not isinstance(overrides, dict) or set(overrides) - _ALIASES.keys():
+        raise ValueError("Unknown schema role")
+    roles = {}
+    for role, labels in _ALIASES.items():
+        matches = [c for c in columns if normalize(c) in labels]
+        if len(matches) == 1:
+            roles[role] = matches[0]
+    for role, name in overrides.items():
+        if name is None:
+            roles.pop(role, None)
+        elif name in columns:
+            roles[role] = name
+    if len(set(roles.values())) != len(roles):
+        raise ValueError("A physical field has conflicting schema roles")
+    return roles
+
+
+def decimal_value(raw, separator="."):
+    """Never infer decimal commas from ambiguous spellings. No float coercion."""
+    if raw is None or isinstance(raw, (bool, float)):
+        return None
+    token = str(raw).strip().replace("−", "-")
+    if len(token) > 160:
+        return None
+    if token.startswith("(") and token.endswith(")") and token[1:2] not in ("+", "-"):
+        token = "-" + token[1:-1]
+    if separator == ",":
+        token = token.translate(str.maketrans(".,", ",."))
+    if not _NUMBER.fullmatch(token):
+        return None
+    try:
+        value = Decimal(token.replace(",", ""))
+    except ArithmeticError:
+        return None
+    if not value.is_finite() or abs(value.as_tuple().exponent) > 300:
+        return None
+    return value
+
+
+def day(raw, pattern=None):
+    text = str(raw).strip()
+    if pattern:
+        if "%Y" not in pattern or "%y" in pattern:
+            raise ValueError("Choose a date pattern with the four-digit year %Y")
+        return datetime.strptime(text, pattern).date()
+    if re.fullmatch(r"[0-9]{4}-[0-9]{2}", text):
+        return date.fromisoformat(text + "-01")
+    if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}(?:[T ].*)?", text):
+        return datetime.fromisoformat(text).date()
+    if re.fullmatch(r"[0-9]{1,2}[- ]?[a-zA-Z]{3}[- ]?[0-9]{4}", text):
+        return datetime.strptime(re.sub("[- ]", "", text), "%d%b%Y").date()
+    raise ValueError("Supply ISO dates or an explicit date_format such as %d/%m/%Y")
+
+
+@dataclass(slots=True)
+class Record:
+    ref: str
+    fields: dict
+    links: list = field(default_factory=list)
+    amount: Decimal | None = None
+    when: date | None = None
+
+
+@dataclass
+class Table:
+    columns: list
+    records: list
+    info: dict
+    roles: dict
+
+
+def _read_table(inventory, table, index, overrides, melt):
+    meta = table["metadata"]
+    if (meta.get("record_type") == "text" or meta.get("unresolved_population_ranges")
+            or meta.get("preamble")):
+        raise ValueError(f"{table['path']}: supply named records or a table beginning with unique headings and no unresolved ranges")
+    columns = table["columns"]
+    names = {}
+    if meta.get("generated_headings"):
+        # A caller explicitly supplying every numeric month/category label
+        # can resolve an otherwise ambiguous mixed heading without losing data.
+        original = (meta.get("header_candidate") or {}).get("values", [])
+        headers = [str(x).strip() if x is not None else "" for x in original]
+        if (not melt or not isinstance(melt, list) or not set(melt).issubset(headers)
+                or len(columns) != len(headers) or not all(headers)):
+            raise ValueError(f"{table['path']}: supply unique named headings or identify the wide-format fields")
+        names = dict(zip(columns, headers))
+        columns = headers
+    if not columns or len({normalize(c) for c in columns}) != len(columns):
+        raise ValueError(f"{table['path']}: supply unique column names")
+    info = {"id": f"S{index}", "path": table["path"], "sheet": table["sheet"],
+            "sha256": table["sha256"], "reader": inventory["index_version"],
+            "table": table["table_no"], "columns": columns, "positions": meta.get("column_positions", {}),
+            "header_row": meta.get("header_row"), "source_rows": table["row_count"]}
+    if names:
+        info["positions"] = {names[k]: v for k, v in info["positions"].items()}
+    candidate = meta.get("header_candidate")
+    expected = candidate["row"] if candidate else None
+    records = []
+    skipped = 0
+    for row in sources.iter_records(inventory, table["id"]):
+        evidence, values = row["evidence"], row["values"]
+        if names:
+            values = {names[c]: v for c, v in values.items()}
+        ref = f"{info['id']}:{row['row']}"
+        if evidence.get("unavailable_cells"):
+            raise ValueError(f"{ref} has unavailable formulas or errors. Supply independently confirmed values.")
+        if expected is not None and row["row"] == expected and not records:
+            if (evidence.get("row_role") != "ambiguous_header" or skipped
+                    or any(str(values[c]).strip() != c for c in columns)):
+                raise ValueError(f"{ref} is not a unique named heading row")
+            info["header_row"] = expected
+            skipped += 1
+            continue
+        if evidence.get("row_role", "detail") != "detail":
+            raise ValueError(f"{ref} requires a structural decision ({evidence['row_role']})")
+        if any(isinstance(v, (dict, list, float)) for v in values.values()):
+            raise ValueError(f"{ref} requires flat text or exact numeric fields")
+        records.append(Record(ref, values))
+    if len(records) + skipped != table["row_count"] or (candidate and skipped != 1):
+        raise ValueError(f"{table['path']}: row inventory does not reconcile")
+    if not records:
+        raise ValueError(f"{table['path']}: no detail rows")
+    info["detail_rows"] = len(records)
+    return Table(columns, records, info, roles_for(columns, overrides))
+
+
+def read_tables(source, overrides, melt=None):
+    if not isinstance(source, (str, Path)) or not str(source).strip():
+        raise ValueError("Choose a source file or folder")
+    root = Path(source).expanduser().absolute()
+    if sources._redirected_source(root.stat(follow_symlinks=False)):
+        raise ValueError("Choose the source itself, not a link or reparse point")
+    with TemporaryDirectory(prefix="git-analytics-") as directory:
+        temp = Path(directory)
+        if root.is_file():
+            # Never enumerate the siblings of a selected document.
+            folder = temp / "input"
+            folder.mkdir()
+            _, captured = sources._snapshot(root, temp)
+            captured.rename(folder / root.name)
+        elif root.is_dir():
+            folder = root
+        else:
+            raise ValueError("Choose a regular file or folder")
+        inventory = sources.index_sources(folder, temp / "snapshot")
+        if inventory["errors"]:
+            error = inventory["errors"][0]
+            raise ValueError(f"{error['path']}: {error['category']} ({error['message']})")
+        if not inventory["tables"]:
+            raise ValueError("No readable tables in the selected source")
+        sources.verify_inventory_integrity(inventory, require_current_reader=True)
+        tables = [_read_table(inventory, t, i, overrides, melt) for i, t in enumerate(inventory["tables"], 1)]
+        return tables, inventory["sha256"]
+
+
+def _mapping(base, other):
+    """Match the complete heading set by names or uniquely evidenced roles."""
+    first = {normalize(c): c for c in base.columns}
+    mapped = {c: first[normalize(c)] for c in other.columns if normalize(c) in first}
+    for role, col in other.roles.items():
+        if role in base.roles and col not in mapped and role in {"quantity", "seller"}:
+            mapped[col] = base.roles[role]
+    if len(set(mapped.values())) != len(mapped):
+        raise ValueError("Conflicting aliases would collapse physical columns")
+    return mapped
+
+
+def _eligible(table, separator):
+    identifiers = {c for role, c in table.roles.items() if role not in _MEASURES}
+    return [c for c in table.columns if c not in identifiers and
+            not re.search(r"(?:^| )(?:id|no|code|number|sku|year|zip|postal|phone)$", normalize(c))
+            and all(decimal_value(r.fields[c], separator) is not None for r in table.records)]
+
+
+def _join(base, lookup, mapped):
+    """Infer a many-to-one enrichment, reject fanout and ambiguous keys."""
+    keys = list(mapped)
+    extras = [c for c in lookup.columns if c not in mapped]
+    if not keys or not extras or set(mapped.values()) & {base.roles.get(role) for role in _MEASURES}:
+        raise ValueError(f"{lookup.info['path']}: cannot establish a compatible partition or keyed relationship")
+    index = {}
+    for r in lookup.records:
+        key = tuple(r.fields[c] for c in keys)
+        if any(v in (None, "") for v in key) or key in index:
+            raise ValueError(f"{lookup.info['path']}: duplicate or missing lookup key. Multiplication is unsafe.")
+        index[key] = r
+    used = Counter()
+    for r in base.records:
+        key = tuple(r.fields[mapped[c]] for c in keys)
+        match = index.get(key)
+        if match is None:
+            raise ValueError(f"{r.ref}: missing lookup key in {lookup.info['path']}")
+        r.fields.update({c: match.fields[c] for c in extras})
+        r.links.append(match.ref)
+        used[match.ref] += 1
+    base.columns.extend(extras)
+    lookup.info.update(kind="lookup", keys=mapped, cardinality="many-to-one", matched=len(used),
+                       unmatched=len(index) - len(used), joined_lines=sum(used.values()))
+
+
+def combine(tables, params, warnings):
+    requested = "Value" if params.get("unpivot") else params.get("metric")
+    separator = params.get("decimal_separator", ".")
+    if separator not in (".", ","):
+        raise ValueError("decimal_separator must be '.' or ','")
+    candidates = []
+    for t in tables:
+        if requested:
+            if any(normalize(requested) == normalize(c) for c in t.columns):
+                candidates.append(t)
+        elif "amount" in t.roles:
+            candidates.append(t)
+    if not requested and not candidates:
+        candidates = [t for t in tables if set(_eligible(t, separator)) - {t.roles.get("target")}]
+    if not candidates:
+        raise ValueError("No matching complete numeric metric. Choose the exact heading of an additive field.")
+    base = candidates[0]
+    base.columns = base.columns.copy()
+    base.info.update(kind="facts", mapping={c: c for c in base.columns})
+    for other in candidates[1:]:
+        mapped = _mapping(base, other)
+        if set(mapped.values()) != set(base.columns) or set(mapped) != set(other.columns):
+            raise ValueError(f"{other.info['path']}: incompatible fact schemas. Align field names or narrow the source.")
+        for r in other.records:
+            r.fields = {mapped[c]: v for c, v in r.fields.items()}
+        base.records.extend(other.records)
+        other.info.update(kind="facts", mapping=mapped)
+    # Detect physical duplicate rows before enriching with lookup attributes.
+    duplicates, seen, kept = [], {}, []
+    policy = params.get("duplicates", "retain")
+    if policy not in ("retain", "exact", "reject"):
+        raise ValueError("Choose retain, exact or reject as duplicate policy")
+    for record in base.records:
+        key = tuple(record.fields[c] for c in base.columns)
+        if key in seen:
+            duplicates.append({"ref": record.ref, "original": seen[key], "policy": policy})
+            if policy == "reject":
+                raise ValueError(f"Duplicate row {record.ref} and {seen[key]}")
+            if policy == "exact":
+                continue
+        else:
+            seen[key] = record.ref
+        kept.append(record)
+    if duplicates:
+        warnings.append(f"{len(duplicates)} exact duplicate rows. Applied policy {policy}. Review for overlapping exports.")
+    base.records = kept
+    metrics = _eligible(base, separator)
+    if requested:
+        metric = resolve(base.columns, requested)
+        if metric not in metrics:
+            if not all(decimal_value(r.fields[metric], separator) is not None for r in kept):
+                raise ValueError(f"Missing or invalid amount in {metric}. Correct the source or decimal_separator.")
+            metrics.append(metric)
+    else:
+        metric = base.roles.get("amount") or next((c for c in metrics if c != base.roles.get("target")), None)
+        if metric not in metrics:
+            raise ValueError("Incomplete or invalid amount. No blanks are treated as zero.")
+        warnings.append(f"Summing {metric} by default. Confirm the measure and that it is additive.")
+    for lookup in tables:
+        if lookup.info.get("kind") == "facts":
+            continue
+        mapped = _mapping(base, lookup)
+        _join(base, lookup, mapped)
+        base.roles = roles_for(base.columns, params.get("roles", {}))
+    for role, field_name in params.get("roles", {}).items():
+        if field_name is not None and base.roles.get(role) != field_name:
+            raise ValueError(f"Unknown field for role {role}")
+    return base, metric, metrics, duplicates
+
+
+def scope(base, metric, params, warnings):
+    filters = params.get("filters", {})
+    if not isinstance(filters, dict):
+        raise ValueError("filters must map field names to exact values")
+    bound = {resolve(base.columns, key): value for key, value in filters.items()}
+    if len(bound) != len(filters):
+        raise ValueError("Multiple filters resolve to the same field")
+    dates = base.roles.get("date")
+    if params.get("date_column"):
+        dates = resolve(base.columns, params["date_column"])
+    if not dates:
+        possible = []
+        for c in base.columns:
+            if c in base.roles.values():
+                continue
+            try:
+                for r in base.records:
+                    day(r.fields[c], params.get("date_format"))
+            except ValueError:
+                continue
+            possible.append(c)
+        if len(possible) == 1:
+            dates = possible[0]
+        if len(possible) > 1:
+            raise ValueError("Multiple possible dates. Choose date_column.")
+    start = date.fromisoformat(params["start"]) if params.get("start") else date.min
+    end = date.fromisoformat(params["end"]) if params.get("end") else date.max
+    if start > end or (not dates and any(params.get(k) for k in ("start", "end", "current", "previous"))):
+        raise ValueError("The period needs a date column and ordered inclusive bounds")
+    chosen, excluded = [], []
+    for r in base.records:
+        if any(r.fields[c] != v for c, v in bound.items()):
+            excluded.append(r.ref)
+            continue
+        if dates:
+            try:
+                r.when = day(r.fields[dates], params.get("date_format"))
+            except ValueError as exc:
+                raise ValueError(f"Invalid or ambiguous date at {r.ref}. {exc}") from exc
+            if not start <= r.when <= end:
+                excluded.append(r.ref)
+                continue
+        r.amount = decimal_value(r.fields[metric], params.get("decimal_separator", "."))
+        if r.amount is None:
+            raise ValueError(f"Missing or invalid {metric} at {r.ref}")
+        chosen.append(r)
+    if not chosen:
+        raise ValueError("The selected scope has no observed rows")
+    for role in ("currency", "unit"):
+        field_name = base.roles.get(role)
+        if role == "currency" and params.get("currency_to"):
+            continue
+        if field_name and (role == "currency" or metric == base.roles.get("quantity")):
+            units = {r.fields[field_name] for r in chosen}
+            if len(units) != 1 or units.intersection({None, ""}):
+                raise ValueError(f"Mixed or missing {role}. Filter for a single verified unit first.")
+    if not dates:
+        warnings.append("No date field. Comparisons, inactivity and time series are unavailable.")
+    else:
+        base.roles["date"] = dates
+    return chosen, excluded

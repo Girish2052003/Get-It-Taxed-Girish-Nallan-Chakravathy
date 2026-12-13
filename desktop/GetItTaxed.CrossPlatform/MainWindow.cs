@@ -25,7 +25,7 @@ public sealed partial class MainWindow : Window
     private readonly TextBlock connection = Hint("Connecting to the private audit engine…");
     private readonly TextBlock notice = Hint("");
     private readonly DispatcherTimer pollTimer = new() { Interval = TimeSpan.FromSeconds(2) };
-    private string pageName = "Audit";
+    private string pageName = "Workspace";
     private JsonObject settings = new();
 
     public MainWindow(bool probe = false)
@@ -42,7 +42,7 @@ public sealed partial class MainWindow : Window
         heading.Children.Add(connection);
         header.Child = heading; Grid.SetColumnSpan(header, 2); layout.Children.Add(header);
         var nav = new StackPanel { Spacing = 8, Margin = new Thickness(16) };
-        foreach (string name in new[] { "Audit", "History", "Providers", "Local models", "Runtime", "Audit memory", "Learning", "Updates" })
+        foreach (string name in new[] { "Workspace", "Audit", "History", "Providers", "Local models", "Runtime", "Audit memory", "Learning", "Updates" })
         {
             var button = new Button { Content = name, HorizontalAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(16, 12) };
             button.Click += async (_, _) => await RunUiAsync(() => NavigateAsync(name));
@@ -51,7 +51,8 @@ public sealed partial class MainWindow : Window
         nav.Children.Add(Hint("Local files · explicit model choices\nNo account or cloud fallback required"));
         var reconnect = new Button { Content = "Reconnect engine", HorizontalAlignment = HorizontalAlignment.Stretch };
         reconnect.Click += async (_, _) => await RunUiAsync(ConnectAsync); nav.Children.Add(reconnect);
-        Grid.SetRow(nav, 1); layout.Children.Add(nav);
+        var navScroll = new ScrollViewer { Content = nav };
+        Grid.SetRow(navScroll, 1); layout.Children.Add(navScroll);
         var area = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,*"), Margin = new Thickness(12, 14, 24, 20) };
         notice.IsVisible = false; notice.Margin = new Thickness(8, 0, 8, 12); area.Children.Add(notice);
         var behaviorPanel = BuildBehaviorPanel(); Grid.SetRow(behaviorPanel, 1); area.Children.Add(behaviorPanel);
@@ -59,6 +60,7 @@ public sealed partial class MainWindow : Window
         Grid.SetRow(scroller, 2); area.Children.Add(scroller); Grid.SetColumn(area, 1); Grid.SetRow(area, 1); layout.Children.Add(area);
         Content = layout;
         BuildAuditPage(); BuildHistoryPage(); BuildProvidersPage(); BuildLocalModelsPage(); BuildRuntimePage(); BuildMemoryPage(); BuildIntelligencePage(); BuildUpdatesPage();
+        pages.Add("Workspace", workspacePanel); BuildWorkspace();
         pageHost.Content = pages[pageName];
         Opened += async (_, _) => { if (!probe) await RunUiAsync(ConnectAsync); };
         Closing += async (_, args) =>
@@ -99,7 +101,7 @@ public sealed partial class MainWindow : Window
     internal static bool IsActiveRun(string state) => state is "queued" or "running" or "planning" or "indexing" or "reporting" or "started" or "cancelling";
     internal static bool RunIsBusy(JsonObject record) => IsActiveRun(record.Text("status")) || record.Flag("invocation_active");
     private static bool CanResume(string state) => state is "interrupted" or "cancelled" or "waiting" or "partial" or "failed" or "verified";
-    private bool Idle => ready && !closing && !changingRun && !RunIsBusy(activeRun) && !intelligenceBusy
+    private bool Idle => ready && !workspaceBusy && !closing && !changingRun && !RunIsBusy(activeRun) && !intelligenceBusy
         && !mlProvisioningBusy && !mlProvisioningRunning && !correctionBusy && !aliaBusy;
 
     private async Task ConnectAsync()
@@ -125,6 +127,7 @@ public sealed partial class MainWindow : Window
         aliaDraftLoaded = false; aliaLoaded = false; await PollAliaAsync(true);
         await RefreshHistoryAsync();
         await NavigateAsync(pageName);
+        await RunUiAsync(LoadWorkspaceAsync);
         }
         finally { connecting = false; RefreshActions(); }
     }
@@ -218,6 +221,7 @@ public sealed partial class MainWindow : Window
         RefreshCorrectionAvailability();
         RefreshMlProvisioningAvailability();
         RefreshAliaAvailability();
+        RefreshWorkspaceAvailability();
     }
     private static long Integer(TextBox control, string label, long min = 1)
     {

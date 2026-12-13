@@ -42,6 +42,10 @@ jobs:
       run: python scripts/run_engine_checks.py --output artifacts/v06-requirements/engine-tests.json
       env:
         PYTHONPATH: engine
+    - name: Reconcile all 540 master obligations and the prior 145 gates
+      run: python scripts/verify_v07_requirements.py --suite artifacts/v06-requirements/engine-tests.json --output artifacts/v06-requirements/master-assessment.json
+    - name: Exercise post-checkout randomized financial oracles in each execution mode
+      run: python scripts/universal_acceptance.py --frozen-commit "$GITHUB_SHA" --output artifacts/v06-requirements/universal-acceptance.json
     - run: python -m getittaxed demo --data-dir artifacts/linux-demo
       env:
         PYTHONPATH: engine
@@ -595,6 +599,7 @@ jobs:
     - name: Validate exact native optional libraries and stage their catalogue
       run: |
         python -m pip install -r engine/requirements.txt -r engine/requirements-dev.txt
+        python scripts/verify_v07_requirements.py --require-complete --suite release-files/engine-tests.json --output release-files/master-assessment.json
         python scripts/build_optional_ml_catalogue.py --merge optional-ml-evidence/optional-ml-catalogue-*.json --require-model-assets --output release-files/ML-Catalogue.json
         python scripts/verify_pretrained_release.py --catalogue release-files/ML-Catalogue.json --directory optional-ml-evidence
         python - <<'PYCODE'

@@ -52,7 +52,7 @@ public partial class MainWindow
         public override string ToString() => JsonFields.Label(Value.Text("kind")) + " · " + JsonFields.Label(Value.Text("state"))
             + " · " + Value.NumberText("passes", "0") + " passes · " + Value.NumberText("failures", "0") + " failures";
     }
-    private string SelectedAuditMode => auditModeButtons.FirstOrDefault(item => item.Value.IsChecked is true).Key ?? "agentic";
+    private string SelectedAuditMode => auditModeButtons.FirstOrDefault(item => item.Value.IsChecked is true).Key ?? "deterministic";
     private static string AuditModeLabel(JsonNode? run)
     {
         if (run is null || run.Text("run_id").Length == 0) return "No audit selected";

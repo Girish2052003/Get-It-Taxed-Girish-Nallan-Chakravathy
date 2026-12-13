@@ -124,7 +124,8 @@ def _group_record(records, values, spec, unavailable=None):
         if unit is not None:
             units[field] = unit
     for measure in spec["measures"]:
-        if measure_fields(measure) and measure["heading"] not in (unavailable or {}):
+        if (measure_fields(measure) and measure["aggregate"] not in {"count_nonblank", "count_distinct"}
+                and measure["heading"] not in (unavailable or {})):
             if "expression" in measure:
                 candidates = {percentages.infer_expression_unit(measure["expression"], row.get("units", {})) for row in records}
                 demand(len(candidates) <= 1, "contradictory", "Grouped expression operands have inconsistent current units")

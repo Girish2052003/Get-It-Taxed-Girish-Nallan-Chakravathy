@@ -15,6 +15,8 @@ from pathlib import Path
 
 from source_identity import ROOT, capture, sha256
 
+CANDIDATE = json.loads((ROOT / "engine/getittaxed/__init__.py").read_text().split("=", 1)[1].strip())
+
 EXPECTED_IDS = [f"ALIA-{n:02d}" for n in range(1, 26)] + [f"MODE-{n:03d}" for n in range(1, 121)]
 REQUIREMENT_IDENTITY = "c076a820ce051d4329c902ac76cc1ba4f89ccfc26c46f38f27ff3efb8ba7abfc"
 DOCUMENTS = {"docs/specs/v06-alia-architecture.md": "f3abd0261b22c6bdca6a4dbc6f71b947121f8c1befc7df79049139b3bdc8aec4",
@@ -244,7 +246,7 @@ def engine_acceptance(register, suite, desktop, longitudinal, three_modes, *, so
     verify_benchmark(longitudinal, source_commit, kind="longitudinal")
     verify_benchmark(three_modes, source_commit, kind="three_modes", current=current)
     demand(desktop.get("passed") is True and desktop.get("real_engine") is True and desktop.get("headless_controls") is True
-           and desktop.get("hello", {}).get("version") == "0.6.0", "The actual current desktop/engine bindings did not pass")
+           and desktop.get("hello", {}).get("version") == CANDIDATE, "The actual current desktop/engine bindings did not pass")
     # Full control acceptance, not the focused --alia-only development shortcut.
     alia = desktop.get("bindings", {}).get("alia", {})
     demand(all(alia.get(check) is True for check in DESKTOP_CHECKS), "The full desktop run omitted a required ALIA/mode control")
@@ -267,7 +269,7 @@ def engine_acceptance(register, suite, desktop, longitudinal, three_modes, *, so
         output.append({"id": row["id"], "implementation": {path: sha256(ROOT / path) for path in row["implementation"]},
                        "engine_tests": modules, "other_engine_acceptance": sorted(set(observed)),
                        "release_gates_pending": sorted(set(pending)), "status": "engine_validated_release_pending"})
-    return {"schema_version": 1, "version": "0.6.0", "status": "engine_validated_release_pending", "passed": True,
+    return {"schema_version": 1, "version": CANDIDATE, "status": "engine_validated_release_pending", "passed": True,
             "publication_allowed": False, "source": current | {"git_head": source_commit}, "requirement_count": len(output),
             "requirements": output, "tests_run": suite["tests_run"], "skipped_tests": suite["skipped"],
             "limits": register.get("evidence_limits", []),
@@ -390,7 +392,7 @@ def verify_installed_alia_release(directory, source_commit):
                "Installed ALIA evidence belongs to different candidate source or acceptance code")
         # This validates measured registration, native identity and ordered
         # process/job observations. A passed flag or forms receipt is not enough.
-        validate_result(receipt, platform, "0.6.0", expected_source=expected_source)
+        validate_result(receipt, platform, CANDIDATE, expected_source=expected_source)
         verified[platform] = {"receipt_sha256": sha256(path), "execution_mode": receipt["execution_mode"],
                               "native_execution": receipt["native_execution"],
                               "private_runtime_sha256": receipt["private_runtime_sha256"],
@@ -407,7 +409,7 @@ def release_acceptance(engine, upgrades, financial, sources, *, source_commit, d
     current = capture()
     demand(engine["source"]["git_head"] == source_commit and engine["source"]["files_sha256"] == current["files_sha256"],
            "Release and accepted engine source differ")
-    demand(upgrades.get("schema") == 2 and upgrades.get("passed") is True and upgrades.get("to_version") == "0.6.0"
+    demand(upgrades.get("schema") == 2 and upgrades.get("passed") is True and upgrades.get("to_version") == CANDIDATE
            and upgrades.get("legacy_trust_chain_preserved") is True, "Actual preserved historical trust and migration evidence is required")
     migrations = upgrades.get("publisher_migrations", [])
     demand(len(migrations) == 5 and {row.get("platform") for row in migrations} == PLATFORMS,
@@ -415,8 +417,8 @@ def release_acceptance(engine, upgrades, financial, sources, *, source_commit, d
     from verify_publisher_migration import validate_migration_result
     from release_trust import upgrade_matrix
     for row in migrations:
-        validate_migration_result(row, row["platform"], "0.6.0", allow_wow64=row["platform"] == "win-x86")
-    expected = upgrade_matrix("0.6.0")["include"]
+        validate_migration_result(row, row["platform"], CANDIDATE, allow_wow64=row["platform"] == "win-x86")
+    expected = upgrade_matrix(CANDIDATE)["include"]
     demand(upgrades.get("expected_client_count") == len(expected)
            and {row.get("case") for row in upgrades.get("upgrades", [])} == {row["case"] for row in expected},
            "Historical upgrade evidence population is incomplete")

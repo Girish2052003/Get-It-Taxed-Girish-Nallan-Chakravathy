@@ -1,0 +1,327 @@
+"""Universal Business Analytics Engine, template-free and local.
+
+Decimal strings carry all numeric measures. Reconciliation covers calculations
+on the selected named records. It cannot certify that a chosen field is additive,
+that a business dump contains every event, or that a target's scope is correct.
+"""
+from __future__ import annotations
+
+from collections import Counter, defaultdict
+from decimal import Decimal, localcontext
+from fractions import Fraction
+from statistics import median
+
+from .analytics_transforms import unpivot, currency_conversion, pivot, ranked
+from .analytics_input import read_tables, combine, scope, resolve, decimal_value
+from .analytics_periods import comparison, periods, time_series, ratio, checked, text, total, frequency
+
+
+def _distinct(records, roles, role):
+    key = roles.get(role)
+    if not key or any(r.fields[key] in ("", None) for r in records):
+        return None
+    # Repeated invoice IDs in different branches do not mean one invoice.
+    context = [roles[k] for k in ("company", "branch") if k in roles and k != role]
+    if role in ("invoice", "occasion"):
+        context.extend([roles[k] for k in ("customer",) if k in roles])
+    return len({tuple(r.fields[k] for k in [*context, key]) for r in records})
+
+
+def _sum_field(records, key, separator):
+    if not key:
+        return None
+    values = [decimal_value(r.fields[key], separator) for r in records]
+    if None in values:
+        return None
+    return checked(sum(values, Decimal(0)), sum(Fraction(v) for v in reversed(values)))
+
+
+def _diagnostics(series, config):
+    """Optional current-input AICL advice. Scores cannot change quantities."""
+    if not config.get("enabled", True):
+        return {"status": "disabled", "models": []}
+    if len(series) < 3:
+        return {"status": "insufficient_data", "models": []}
+    from .intelligence.registry import AlgorithmRegistry
+
+    registry = AlgorithmRegistry()
+    values = [row["value"] for row in series]
+    choices = ["ewma", "cusum"]
+    if len(series) >= 6:
+        choices.append("isolation_forest")
+    results = []
+    for name in choices:
+        if name in config.get("disabled_algorithms", []):
+            continue
+        model = registry.get(name)
+        try:
+            settings = registry.execution_parameters(name, config)
+            payload = {"values": values} if name != "isolation_forest" else {"matrix": [[v] for v in values]}
+            recommendation = model.run(payload, config=settings)
+            item = {"id": name, "status": recommendation["status"], "kind": recommendation["score_kind"]}
+            scores = recommendation["scores"]
+            if scores and len(scores) == len(series) and min(scores) != max(scores):
+                largest = max(range(len(scores)), key=scores.__getitem__)
+                item.update(review_date=series[largest]["date"], review_score=scores[largest])
+            results.append(item)
+        except (ValueError, ArithmeticError) as exc:
+            results.append({"id": name, "status": "unavailable", "reason": str(exc)})
+    return {"status": "advisory", "models": results,
+            "note": "The strongest changes are investigation leads. Scores are not probabilities or financial amounts."}
+
+
+def _achievement(records, dimension, roles, metric, params, places):
+    if (params.get("currency_to") or not dimension or dimension != roles.get("seller") or metric != roles.get("amount")
+            or not roles.get("target") or any(params.get(k) for k in ("start", "end"))):
+        return None, None
+    if any(resolve_name != roles["seller"] for resolve_name in params.get("filters", {})):
+        return None, None
+    if any(len({r.fields[roles[role]] for r in records}) != 1
+           for role in ("company", "branch") if role in roles):
+        return None, None
+    # The default target grain is one value per salesperson over the requested
+    # dump. A supplied grain can disambiguate e.g. monthly versus annual goals.
+    grain = params.get("target_grain", [])
+    if not isinstance(grain, list) or not all(c in records[0].fields for c in grain):
+        raise ValueError("target_grain must name additional key fields in the current data")
+    goals = {}
+    for r in records:
+        key = tuple(r.fields[c] for c in grain)
+        goal = decimal_value(r.fields[roles["target"]], params.get("decimal_separator", "."))
+        if (goal is None or goal <= 0 or any(v in (None, "") for v in key)
+                or key in goals and goals[key] != goal):
+            return None, None
+        goals[key] = goal
+    target = checked(sum(goals.values()), sum(map(Fraction, goals.values())))
+    return text(target), ratio(total(records), target, places)
+
+
+def _retention(records, roles, windows, places):
+    if not roles.get("customer"):
+        return []
+    keys = [roles[k] for k in ("company", "branch", "customer") if k in roles]
+    if any(r.fields[c] in (None, "") for c in keys for r in records):
+        return []
+    results = []
+    for name, a, b, c, d in windows:
+        if name not in ("MoM", "YoY", "Custom"):
+            continue
+        current = {tuple(r.fields[k] for k in keys) for r in records if a <= r.when <= b}
+        previous = {tuple(r.fields[k] for k in keys) for r in records if c <= r.when <= d}
+        if current and previous:
+            results.append({"period": name, "retained": len(current & previous), "new_to_window": len(current - previous),
+                            "absent_from_window": len(previous - current), "previous": len(previous),
+                            "retention_pct": ratio(len(current & previous), len(previous), places)})
+    return results
+
+
+def _facts(records, dimension, base, metric, params, places, grand, anchor, eligible):
+    roles = base.roles
+    value = total(records)
+    separator = params.get("decimal_separator", ".")
+    result = {"lines": len(records), "value": text(value), "contribution_pct": ratio(value, grand, places),
+              "evidence": [r.ref for r in records],
+              "lookup_evidence": sorted({key for r in records for key in r.links})}
+    for role, name in (("invoice", "invoices"), ("customer", "customers"), ("area", "areas"),
+                       ("product", "products"), ("occasion", "occasions"), ("transaction", "transactions")):
+        result[name] = _distinct(records, roles, role)
+    if eligible and result["areas"] is not None:
+        served = {r.fields[roles["area"]] for r in records}
+        if not served <= eligible:
+            raise ValueError("Observed area missing from eligible_areas")
+        result["coverage_pct"] = ratio(len(served), len(eligible), places)
+    else:
+        result["coverage_pct"] = None
+    active_days = len({r.when for r in records}) if anchor else None
+    result.update(active_days=active_days, value_per_active_day=ratio(value, active_days, places, 1),
+                  value_per_invoice=ratio(value, result["invoices"], places, 1),
+                  invoices_per_customer=ratio(result["invoices"], result["customers"], places, 1))
+    if anchor:
+        result["last_activity"] = max(r.when for r in records).isoformat()
+        result["inactive_days"] = (anchor - max(r.when for r in records)).days
+    mixed_units = "unit" in roles and (len({r.fields[roles["unit"]] for r in records}) > 1
+                                      or records[0].fields[roles["unit"]] in (None, ""))
+    def field_sum(role):
+        name = roles.get(role)
+        if not name or name not in base.info["columns"]:
+            return None  # never multiply a many-to-one lookup amount
+        if mixed_units and role in ("quantity", "return_qty"):
+            return None
+        return _sum_field(records, name, separator)
+    result["quantity"] = text(field_sum("quantity"))
+    result["return_quantity"] = text(field_sum("return_qty"))
+    result["target"], result["achievement_pct"] = _achievement(records, dimension, roles, metric, params, places)
+    if metric == roles.get("amount") and not params.get("currency_to"):
+        cost, returns = field_sum("cost"), field_sum("returns")
+        if cost is not None:
+            profit = checked(value - cost, Fraction(value) - Fraction(cost))
+            result.update(cost=text(cost), gross_profit=text(profit), margin_pct=ratio(profit, value, places))
+        if returns is not None:
+            result.update(return_value=text(returns), return_to_sales_pct=ratio(returns, value, places),
+                          return_lines=sum(decimal_value(r.fields[roles["returns"]], separator) != 0 for r in records))
+    return result
+
+
+def _groups(records, dimension, windows, forecasts=None, **context):
+    by_key = defaultdict(list)
+    for r in records:
+        by_key[r.fields[dimension]].append(r)
+    groups = []
+    for key, members in by_key.items():
+        facts = _facts(members, dimension, **context)
+        row = {"dimension": dimension, "group": "" if key is None else str(key), "missing_group": key is None,
+               **facts}
+        if forecasts is not None and windows:
+            freq = frequency(context["params"].get("frequency", "monthly"))
+            points, lineage = time_series(members, freq)
+            forecasts.append({"dimension": dimension, "group": row["group"], "series": points,
+                              "series_lineage": lineage, "missing_group": key is None})
+        for window in windows:
+            if window[0] in ("MoM", "YoY", "Custom"):
+                cmp = comparison(members, window, context["places"], evidence=False)
+                prefix = window[0].lower()
+                for field in ("current", "previous", "difference", "change_pct"):
+                    row[prefix + "_" + field] = cmp[field]
+        groups.append(row)
+    groups.sort(key=lambda g: (-Decimal(g["value"]), g["group"], g["missing_group"]))
+    rank, prior = 0, None
+    for pos, group in enumerate(groups, 1):
+        amount = Decimal(group["value"])
+        if prior != amount:
+            rank = pos
+        prior = amount
+        group["rank"] = rank
+    return groups
+
+
+def _reconcile(records, rows, dimensions, grand):
+    """Independent keyed population reconstruction from the exact selected inputs."""
+    by_dimension = defaultdict(list)
+    for row in rows:
+        by_dimension[row["dimension"]].append(row)
+    if set(by_dimension) != set(dimensions):
+        raise ArithmeticError("Dimension reconciliation failed")
+    for dimension in dimensions:
+        partitions = defaultdict(dict)
+        for record in reversed(records):
+            raw = record.fields[dimension]
+            key = ("" if raw is None else str(raw), raw is None)
+            partitions[key][record.ref] = Fraction(record.amount)
+        amount = Fraction(0)
+        for row in by_dimension[dimension]:
+            expected = partitions.pop((row["group"], row["missing_group"]), None)
+            if (not expected or len(expected) != row["lines"] or
+                    Counter(row["evidence"]) != Counter(expected.keys()) or
+                    sum(expected.values()) != Fraction(row["value"])):
+                raise ArithmeticError("Independent group amounts or provenance disagree")
+            amount += Fraction(row["value"])
+        if partitions or amount != Fraction(grand):
+            raise ArithmeticError("A dimension does not reconcile to the selected population")
+
+
+def analyze(params: dict) -> dict:
+    """Analyze the selected source. No template, remote traffic or model is required."""
+    # Inputs have at most 160 characters and exponent magnitude 300. This
+    # precision preserves all their integer/decimal places through aggregation.
+    with localcontext() as ctx:
+        ctx.prec = 2400
+        return _analyze(params)
+
+
+def _analyze(params):
+    places = params.get("places", 2)
+    if type(places) is not int or not 0 <= places <= 100:
+        raise ValueError("Choose a display precision between 0 and 100 places")
+    freq = frequency(params.get("frequency", "monthly"))
+    warnings = []
+    tables, commitment = read_tables(params.get("source"), params.get("roles", {}), params.get("unpivot"))
+    unpivot(tables, params)
+    base, metric, metrics, duplicates = combine(tables, params, warnings)
+    roles = base.roles
+    records, excluded = scope(base, metric, params, warnings)
+    converted = currency_conversion(records, roles, metric, params)
+    if converted:
+        warnings.append("Only the selected amount was converted. Original currencies identify source rows. Margins, returns and targets are withheld.")
+    windows = periods(records, params)
+    anchor = max(r.when for r in records) if windows else None
+    available = [c for c in base.columns if c not in metrics and c != roles.get("date") and c != roles.get("target")]
+    selected = params.get("dimension")
+    dimensions = [resolve(base.columns, selected)] if selected else available
+    if selected and dimensions[0] not in available:
+        available.append(dimensions[0])
+    eligible = params.get("eligible_areas", [])
+    if (not isinstance(eligible, list) or any(not isinstance(a, str) or not a for a in eligible)
+            or len(eligible) != len(set(eligible))):
+        raise ValueError("Provide unique, nonempty eligible area names")
+    if roles.get("area") and not eligible:
+        warnings.append("Area counts are observed. Coverage percentage needs an eligible_areas list.")
+    if roles.get("seller"):
+        if roles.get("target"):
+            warnings.append("Check that each target covers the full sales scope. Conflicting or nonpositive targets are withheld.")
+        else:
+            warnings.append("No target field. Salesperson achievement percentage is unavailable.")
+    if roles.get("customer") and not roles.get("occasion"):
+        warnings.append("A line, an invoice and a visit are different. Visits need a distinct occasion identifier.")
+    if windows:
+        warnings.append("Windows use observed rows through the latest selected date. Missing periods are not zero.")
+    if "cost" in roles:
+        warnings.append("Profit uses total line costs, not unit costs. Confirm the basis before relying on margins.")
+    if roles.get("company") and len({r.fields[roles["company"]] for r in records}) > 1:
+        if params.get("consolidate") is not True:
+            raise ValueError("Multiple companies. Filter by company or explicitly request consolidation.")
+        warnings.append("Consolidated across companies by explicit request. No intercompany eliminations applied.")
+    grand = total(records)
+    context = dict(base=base, metric=metric, params=params, places=places, grand=grand,
+                   anchor=anchor, eligible=set(eligible))
+    overview = _facts(records, None, **context)
+    grouped = params.get("forecast_groups") is True or (params.get("action") == "forecast" and selected)
+    forecasts = [] if grouped else None
+    rows = [row for d in dimensions for row in _groups(records, d, windows, forecasts=forecasts, **context)]
+    _reconcile(records, rows, dimensions, grand)
+    cells, margins = pivot(records, dimensions, base.columns, params, grand)
+    rows, ranking = ranked(rows, params)
+    if ranking:
+        warnings.append("Ranking filters the displayed groups only. Overall and pivot totals include the entire selected population.")
+    series, lineage = time_series(records, freq)
+    values = [r.amount for r in records]
+    middle = median(values)
+    checked(middle, median([Fraction(v) for v in reversed(values)]))
+    comparisons = [comparison(records, w, places) for w in windows]
+    checks = ["snapshot and reader integrity", "named table row counts", "decimal totals versus exact rational sums",
+              "group identity, membership, totals and lineage", "half-even ratios versus integer arithmetic"]
+    if windows:
+        checks.append("series count and amount versus selected population")
+    if converted:
+        checks.append("dated direct currency rates and exact products")
+    if margins:
+        checks.append("pivot counts, both margins and grand total")
+    if ranking:
+        checks.append("shown and omitted groups reconcile to the full population")
+    if params.get("unpivot"):
+        checks.append("unpivot cardinality, field values and original coordinates")
+    suffix = " " + params["currency_to"] if converted else ""
+    result = {"summary": f"{len(records):,} lines · {metric} totals {text(grand)}{suffix} · {len(dimensions)} breakdowns",
+              "ranking": ranking, "pivot_cells": cells, "pivot_totals": margins,
+              "currency_conversions": converted, "currency_to": params.get("currency_to"),
+              "verified": True, "verification": {"passed": True, "checks": checks,
+                "scope": "Arithmetic and row membership for the selected named dumps. Business semantics and completeness beyond the supplied rows require review."},
+              "metric": metric, "metrics": metrics, "dimensions": available, "roles": roles,
+              "lines": len(records), "total": text(grand), "overview": overview,
+              "statistics": {"minimum": text(min(values)), "maximum": text(max(values)),
+                             "mean": ratio(grand, len(records), places, 1), "median": text(middle)},
+              "rows": rows, "series": series, "group_series": forecasts or [], "series_lineage": lineage, "frequency": freq,
+              "comparisons": comparisons, "retention": _retention(records, roles, windows, places),
+              "diagnostics": _diagnostics(series, params.get("_learning", {})),
+              "sources": [t.info for t in tables], "input_sha256": commitment,
+              "duplicates": duplicates, "excluded": excluded, "warnings": warnings,
+              "policy": {"dates": "inclusive", "week_start": "Monday", "anchor": anchor.isoformat() if anchor else None,
+                         "fiscal_month": params.get("fiscal_month", 1), "filters": params.get("filters", {}),
+                         "start": params.get("start"), "end": params.get("end"),
+                         "target_grain": params.get("target_grain", []), "eligible_areas": eligible,
+                         "rounding": "half_even", "ratio_places": places, "duplicates": params.get("duplicates", "retain"),
+                         "headers": "Named records, native headings or first populated row",
+                         "decimal_separator": params.get("decimal_separator", ".")}}
+    if params.get("export_path"):
+        from .analytics_export import save
+        result["export_path"] = save(params["export_path"], params["source"], result)
+    return result

@@ -353,6 +353,10 @@ def discover_scopes(plan, inventory, issues=None, *, context=None):
             return
         yield from body
     def applicable(record, operation, scope):
+        if operation.get("scope_values", {}).get("date", {}).get("mode") == "validity":
+            # A reference schedule can price an observed transaction. It cannot
+            # establish a reporting company or branch in the absence of one.
+            return False
         if operation.get("scope_values", {}).get("date"):
             from .relations import metadata_period_matches
             try:
@@ -812,6 +816,7 @@ class Application:
         from .model_catalog import ModelCatalog
         self.model_catalog = ModelCatalog(self.data_dir, lambda: ProviderGateway(self.store.get(), self.store.credentials))
         self.intelligence_busy = False
+        self.workspace_cancel = None
         self.report_reviews = None
         self.ml_provisioner = None
         self.alia = None
@@ -928,14 +933,24 @@ class Application:
         # Network-share stat/resolve calls can block indefinitely. The host only
         # checks lexical paths; all filesystem I/O is inside the watchdog below.
         template, source = (Path(os.path.abspath(params[key])) for key in ("template_path", "source_path"))
+        extras = params.get("extra_source_paths", [])
+        if not isinstance(extras, list) or not all(isinstance(item, str) and item.strip() for item in extras):
+            raise ValueError("Additional evidence roots must be a list of folder paths.")
+        extras = [os.path.abspath(item) for item in extras]
         if template.suffix.lower() not in {".xlsx", ".xlsm", ".xltx"}:
             raise ValueError("Choose an Excel master template.")
         output = Path(os.path.abspath(params["output_dir"]))
-        if output == source or source in output.parents or output == template:
+        if any(output.is_relative_to(root) for root in [source, *extras]) or output == template:
             raise ValueError("Choose an output folder outside SOURCE so generated reports cannot become input evidence.")
-        settings = self.store.get()
         from .modes.controller import capture_mode
+        settings = self.store.public_config() if params.get("execution_mode") == "deterministic" else self.store.get()
         execution_mode, settings = capture_mode(params, settings)
+        from .workspace_settings import Profiles, RUNTIME
+        profiles = Profiles(self)
+        include_hidden = profiles.values(execution_mode, {})[2]["include_hidden_sources"]
+        if profiles.path and profiles.path.exists():
+            effective = profiles.execution(execution_mode, {})
+            settings = {**settings, **{k: effective[k] for k in (*RUNTIME, "roles")}}
         from .hardware import select_execution_workers
         settings, resource_selection = select_execution_workers(settings)
         # A plan file is a developer/import feature, never a hidden automatic fallback.
@@ -951,6 +966,7 @@ class Application:
         out = output / (datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + identity[:8])
         intelligence_config, namespace_available = self._capture_learning()
         record = {"run_id": identity, "status": "queued", "created_at": now(), "template_path": str(template),
+                  "extra_source_paths": extras, "include_hidden_sources": include_hidden,
                   "source_path": str(source), "snapshot_path": str(snapshot), "output_dir": str(out),
                   "settings": settings, "initial_execution_settings": copy.deepcopy(settings),
                   "configuration_revisions": [], "resource_selection": resource_selection,
@@ -1418,6 +1434,11 @@ class Application:
                             or source_capture.get("path", str(source_directory)) != str(source_directory)):
                         raise PlanError("The retained source inventory has an invalid SOURCE folder.")
             protected = {source_selection, current_source, source_directory, template_selection, template_source}
+            extra_paths = [Path(p) for p in record.get("extra_source_paths", [])]
+            for root in extra_paths:
+                protected.update({root, root.resolve()})
+            if expected_inventory_digest:
+                protected.update(Path(path) for path in inventory.get("roots", {}).values())
             if source_directory != current_source:
                 protected.add(source_directory.resolve())
             if record.get("snapshot_source_path"):
@@ -1460,7 +1481,12 @@ class Application:
                 cache = directory / "evidence"
                 if cache.exists():
                     cache = Path(tempfile.mkdtemp(prefix="evidence-recapture-", dir=directory))
-                inventory = index_sources(str(source_directory), str(cache), lambda data: self._progress(run_id, data))
+                if extra_paths or not record.get("include_hidden_sources", True):
+                    from .workspace_discovery import index_roots
+                    inventory = index_roots([source_selection, *extra_paths], cache, lambda data: self._progress(run_id, data),
+                                            include_hidden=record.get("include_hidden_sources", True))
+                else:
+                    inventory = index_sources(str(source_directory), str(cache), lambda data: self._progress(run_id, data))
                 if Path(inventory["root"]) != source_directory:
                     raise PlanError("The selected SOURCE folder was redirected during capture.")
                 atomic_json(inventory_file, inventory)
@@ -1719,6 +1745,8 @@ class Application:
                                                 "reason": publication_hold["reason"]}} if publication_hold else {})})
                 self._write_evidence_index(output / evidence_file, name + "-accountability.json", plan, outcome, entries, inventory)
                 return {"report": str(report_path), "scope": scope, "summary": summary, "issues": issues, "index": index,
+                        "accountability": {"name": name + "-accountability.json",
+                                           "sha256": sha256_file(output / (name + "-accountability.json"))},
                         "status": status, "attempts": outcome["attempts"], "structure": structure}
             with ThreadPoolExecutor(max_workers=branch_workers) as pool:
                 futures = {pool.submit(branch_run, index, scope): (index, scope) for index, scope in enumerate(scopes)}
@@ -1957,6 +1985,15 @@ class Application:
                 writer.writerow({k: ("'"+str(v) if str(v).startswith(("=", "+", "-", "@")) else v) for k, v in issue.items()})
 
     def dispatch(self, method, params):
+        if method == "workspace.discover":
+            from .workspace_discovery import discover
+            return discover(params)
+        if method == "workspace.capabilities":
+            from .workspace_discovery import capabilities
+            return capabilities(self, params)
+        if method.startswith("workspace."):
+            from .workspace import dispatch as dispatch_workspace
+            return dispatch_workspace(self, method, params)
         if method in {"intelligence.alia.policy", "intelligence.alia.runtime.status", "intelligence.alia.runtime.start",
                       "intelligence.alia.runtime.stop", "intelligence.alia.onboard", "intelligence.alia.configure"} or method.startswith(
                           ("intelligence.alia.source.", "intelligence.alia.operations.")):
@@ -2181,6 +2218,8 @@ class Application:
 
     def shutdown(self):
         with self.lock:
+            if self.workspace_cancel is not None:
+                self.workspace_cancel.set()
             active = list(self.active.values())
             threads = set(self.supervisors) | {thread for _, thread in active}
             for cancel, _ in active:
@@ -2235,7 +2274,7 @@ def _serve_transport(data_dir, protocol_input):
                 request = json.loads(line)
                 if not isinstance(request, dict) or not isinstance(request.get("id"), str):
                     raise ValueError("Invalid application request.")
-                if request["method"].startswith(("corrections.", "intelligence.alia.", "intelligence.behavior.", "intelligence.provisioning.")) or request["method"] == "intelligence.label_candidates" or request["method"] in {"models.list", "models.test", "models.catalog", "models.capabilities", "models.local.recommendations", "hardware.discover", "credentials.unlock", "updates.check", "updates.download", "updates.inspect", "acceptance.compare", "audit.reconfigure", "memory.import_history", "memory.export", "memory.backup", "memory.import", "memory.approve", "memory.delete", "memory.feedback", "intelligence.train", "intelligence.evaluate", "intelligence.promote", "intelligence.rollback", "intelligence.export", "intelligence.import", "intelligence.forget", "intelligence.feedback", "intelligence.demo", "intelligence.runtime.import", "intelligence.runtime.status", "intelligence.recommendations", "intelligence.preference", "intelligence.status", "intelligence.algorithms"}:
+                if request["method"].startswith(("corrections.", "intelligence.alia.", "intelligence.behavior.", "intelligence.provisioning.")) or request["method"] == "intelligence.label_candidates" or request["method"] in {"workspace.discover", "workspace.run", "workspace.save", "workspace.reset", "workspace.settings", "models.list", "models.test", "models.catalog", "models.capabilities", "models.local.recommendations", "hardware.discover", "credentials.unlock", "updates.check", "updates.download", "updates.inspect", "acceptance.compare", "audit.reconfigure", "memory.import_history", "memory.export", "memory.backup", "memory.import", "memory.approve", "memory.delete", "memory.feedback", "intelligence.train", "intelligence.evaluate", "intelligence.promote", "intelligence.rollback", "intelligence.export", "intelligence.import", "intelligence.forget", "intelligence.feedback", "intelligence.demo", "intelligence.runtime.import", "intelligence.runtime.status", "intelligence.recommendations", "intelligence.preference", "intelligence.status", "intelligence.algorithms"}:
                     slow_requests.submit(respond, request)
                 else:
                     respond(request)

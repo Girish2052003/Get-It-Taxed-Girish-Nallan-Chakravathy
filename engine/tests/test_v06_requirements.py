@@ -123,7 +123,7 @@ class FormalReleaseGateTests(unittest.TestCase):
                   "requirements": [{"id": identity} for identity in EXPECTED_IDS], "source": identity}
         with self.assertRaisesRegex(ValueError, "migration evidence"):
             release_acceptance(engine, {"passed": True}, {}, {}, source_commit=identity["git_head"])
-        claimed = {"schema": 2, "passed": True, "to_version": "0.6.0", "legacy_trust_chain_preserved": True,
+        claimed = {"schema": 2, "passed": True, "to_version": "0.7.0", "legacy_trust_chain_preserved": True,
                    "publisher_migrations": [{"platform": platform} for platform in ("win-x64", "win-arm64", "linux-x64", "linux-arm64")]}
         with self.assertRaisesRegex(ValueError, "five actual"):
             release_acceptance(engine, claimed, {}, {}, source_commit=identity["git_head"])
@@ -166,7 +166,7 @@ class FormalReleaseGateTests(unittest.TestCase):
             for platform in PLATFORMS:
                 (directory / f"alia-installed-{platform}.json").write_text(json.dumps({
                     "schema_version": 1, "kind": "installed_alia_lifecycle", "passed": True,
-                    "application_version": "0.6.0", "platform": platform, "source_identity": source,
+                    "application_version": "0.7.0", "platform": platform, "source_identity": source,
                     "scope": "installed_command_and_process_loss", "synthetic_workload": True,
                     "os_login_event_observed": False, "os_reboot_observed": False, "gui_close_observed": False,
                     "registered": True, "persistent": True, "recovered": True, "cleaned_up": True}))
@@ -208,8 +208,8 @@ class FormalReleaseGateTests(unittest.TestCase):
         identity = capture()
         engine = {"status": "engine_validated_release_pending", "passed": True, "requirement_count": 145,
                   "requirements": [{"id": name} for name in EXPECTED_IDS], "source": identity}
-        historical = upgrade_matrix("0.6.0")["include"]
-        upgrades = {"schema": 2, "passed": True, "to_version": "0.6.0", "legacy_trust_chain_preserved": True,
+        historical = upgrade_matrix("0.7.0")["include"]
+        upgrades = {"schema": 2, "passed": True, "to_version": "0.7.0", "legacy_trust_chain_preserved": True,
                     "publisher_migrations": [{"platform": platform} for platform in PLATFORMS],
                     "expected_client_count": len(historical), "upgrades": [{"case": row["case"]} for row in historical]}
         # Isolate the final wiring from already independently tested migration,

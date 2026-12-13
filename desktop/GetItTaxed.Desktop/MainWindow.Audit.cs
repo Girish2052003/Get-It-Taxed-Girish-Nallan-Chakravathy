@@ -36,7 +36,7 @@ public partial class MainWindow
     private bool TrackedAuditActive => RunIsBusy(activeRun) || RunIsBusy(historyRun);
     private bool AuditOwnsWorkspace => startingRun || changingRuns.Count > 0 || TrackedAuditActive
         || activeRun.Flag("configuration_update_pending") || historyRun.Flag("configuration_update_pending");
-    private bool CanRunIdleOperation => ready && !closing && !AuditOwnsWorkspace && !savingSettings && !memoryBusy && !intelligenceBusy
+    private bool CanRunIdleOperation => ready && !workspaceBusy && !closing && !AuditOwnsWorkspace && !savingSettings && !memoryBusy && !intelligenceBusy
         && !localModelsBusy && !maintenanceBusy && !runningModelProbe && !mlProvisioningBusy && !mlProvisioningRunning && !correctionBusy && !aliaBusy;
 
     private void RequireIdleOperation()
@@ -152,11 +152,12 @@ public partial class MainWindow
         string source = SourcePath.Text;
         string output = OutputPath.Text;
         string plan = PlanPath.Text;
+        string roots = WsText(extraSourceFolders);
         string mode = SelectedAuditMode; ValidateAuditMode(mode, !string.IsNullOrWhiteSpace(plan));
-        return StartRunAsync("audit.start", () => Task.Run(() => BuildAuditParameters(template, source, output, plan, mode)));
+        return StartRunAsync("audit.start", () => Task.Run(() => BuildAuditParameters(template, source, output, plan, mode, roots)));
     }
 
-    private static JsonObject BuildAuditParameters(string templatePath, string sourcePath, string outputPath, string planPath, string mode = "agentic")
+    private static JsonObject BuildAuditParameters(string templatePath, string sourcePath, string outputPath, string planPath, string mode, string roots)
     {
         string template = RequireFile(templatePath, "Choose an existing template workbook.");
         string source = sourcePath.Trim();
@@ -180,6 +181,7 @@ public partial class MainWindow
         {
             parameters["plan_path"] = RequireFile(planPath, "Choose an existing audit plan or clear the plan path.");
         }
+        AddAuditSources(parameters, roots);
         return parameters;
     }
 

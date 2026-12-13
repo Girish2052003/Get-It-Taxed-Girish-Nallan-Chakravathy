@@ -215,7 +215,8 @@ class SettingsStore:
         self.path = self.directory / "settings.json"
         self.credentials = CredentialStore(self.directory / "credentials.dpapi")
 
-    def get(self) -> dict:
+    def public_config(self) -> dict:
+        """Read preferences without touching the platform credential service."""
         settings = copy.deepcopy(DEFAULTS)
         if self.path.exists():
             settings.update(json.loads(self.path.read_text(encoding="utf-8")))
@@ -226,6 +227,12 @@ class SettingsStore:
         if not updates.get("manifest_url") and not updates.get("feed_configured"):
             updates["manifest_url"] = STABLE_UPDATE_FEED
         settings["updates"] = migrate_builtin_update_settings(updates)
+        for profile in settings["profiles"]:
+            profile.pop("api_key", None)
+        return settings
+
+    def get(self) -> dict:
+        settings = self.public_config()
         credential_status = self.credentials.status()
         settings["credential_storage"] = credential_status
         for profile in settings["profiles"]:

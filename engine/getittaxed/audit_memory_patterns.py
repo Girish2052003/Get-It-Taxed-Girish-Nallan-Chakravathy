@@ -21,7 +21,7 @@ SLOTS = {
     "current_requirement_citation", "current_schema_mapping",
 }
 KINDS = {"aggregate", "table", "lookup", "expression", "observation", "historical_template_pattern", "historical_report_pattern"}
-AGGREGATES = {"sum", "count", "min", "max", "average", "single"}
+AGGREGATES = {"sum", "count", "min", "max", "average", "median", "single"}
 OPS = {"+", "-", "*", "/", "^", "%", "&", "=", "==", "!=", "<>", "<", ">", "<=", ">="}
 CORRECTIONS = {
     "source_population", "scope_mapping", "threshold", "formula", "dependency",
@@ -76,7 +76,7 @@ def relation_shape(node):
         return {"relation": "union", "inputs": [relation_shape(child) for child in node.get("inputs", [])]}
     if kind == "join":
         return {"relation": "join", "left": relation_shape(node.get("left")), "right": relation_shape(node.get("right")),
-                "how": node.get("how") if node.get("how") in {"inner", "left", "full", "semi", "anti"} else "inner",
+                "how": node.get("how") if node.get("how") in {"inner", "left", "right", "full", "semi", "anti"} else "inner",
                 "keys": [slot("current_join_key") for _ in node.get("on", [])],
                 "cardinality": node.get("cardinality") if node.get("cardinality") in {"one_to_one", "one_to_many", "many_to_one", "many_to_many"} else "many_to_many"}
     if kind == "group":
@@ -316,7 +316,7 @@ def validate_pattern(value, depth=0):
             "inputs", "left", "right", "how", "keys", "cardinality", "comparison", "formula_shapes", "mapping", "mapping_roles",
             "roles", "field_slots", "category", "method", "style", "disposition"}
     strings = SLOTS | KINDS | AGGREGATES | OPS | set(_FUNCTIONS) | CORRECTIONS | {
-        "source", "family", "union", "join", "group", "project", "inner", "left", "full", "semi", "anti",
+        "source", "family", "union", "join", "group", "project", "inner", "left", "right", "full", "semi", "anti",
         "one_to_one", "one_to_many", "many_to_one", "many_to_many", "company", "branch", "date", "previous_attempt_failed",
     }
     if isinstance(value, dict):

@@ -1,0 +1,195 @@
+"""Portable forecast receipts, independent scoring and read-after-write XLSX checks."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import tempfile
+from itertools import chain
+from decimal import Decimal as D, ROUND_HALF_EVEN
+from fractions import Fraction
+from pathlib import Path
+
+from .paths import normalize_system_path
+
+
+def digest(value):
+    content = json.dumps(value, sort_keys=True, allow_nan=False, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(content.encode("utf-8")).hexdigest()
+
+
+def number(value):
+    if (type(value) not in (str, int) or len(str(value)) > 100 or
+            not str(value).isascii() or any(char not in "+-.0123456789" for char in str(value))):
+        raise ValueError("Use a decimal string or integer for numeric input.")
+    raw = str(value).lstrip("+-").split(".")
+    if len(raw[0]) > 48 or (len(raw) > 1 and len(raw[1]) > 24):
+        raise ValueError("Observation exceeds 48 integer or 24 fractional digits.")
+    try:
+        return D(value)
+    except ArithmeticError as exc:
+        raise ValueError("Invalid decimal input.") from exc
+
+
+def rounded(value, places):
+    return value.quantize(D(1).scaleb(-places), rounding=ROUND_HALF_EVEN)
+
+
+def display(value, places=8):
+    text = format(rounded(value, places), "f")
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return "0" if text == "-0" else text
+
+
+def score(errors):
+    """Report one-step metrics in original units. Never divide by observed zero."""
+    return {"mae": display(sum(map(abs, errors)) / len(errors)),
+            "rmse": display((sum(e * e for e in errors) / len(errors)).sqrt()),
+            "bias": display(sum(errors) / len(errors)), "windows": len(errors)}
+
+
+def verify_scores(observed, folds, report, *, lead=1, predictor="prediction"):
+    """Reconstruct metrics with integer fractions from serialized, dated values.
+
+    Verify the nearest eight-decimal RMS by squaring the allowed bounds. This
+    intentionally does not reuse the model, score function or Decimal square root.
+    """
+    if not folds or len(folds) != report["windows"]:
+        raise ArithmeticError("Wrong number of dated evaluation windows.")
+    residuals = []
+    step = Fraction(1, 100000000)
+    for n, row in enumerate(folds, len(observed) - len(folds)):
+        if (n < lead or row["date"] != observed[n]["date"] or row["actual"] != observed[n]["value"] or
+                row["trained_through"] != observed[n - lead]["date"] or row["trained_through"] >= row["date"] or
+                row["baseline"] != observed[n - lead]["value"]):
+            raise ArithmeticError("Chronological evaluation record failed.")
+        residuals.append(Fraction(row["actual"]) - Fraction(row[predictor]))
+    count = len(residuals)
+    mae = sum(map(abs, residuals)) / count
+    bias = sum(residuals) / count
+    mse = sum(e ** 2 for e in residuals) / count
+    radius = Fraction(report["rmse"])
+    if (Fraction(report["mae"]) != round(mae / step) * step or
+            Fraction(report["bias"]) != round(bias / step) * step or radius < 0 or
+            not max(0, radius - step / 2) ** 2 <= mse <= (radius + step / 2) ** 2):
+        raise ArithmeticError("Independent holdout scoring failed.")
+
+
+def check_previous(previous, result):
+    """Score only newly observed periods, scoped to the same committed series."""
+    if not isinstance(previous, dict) or previous.get("status") != "ok":
+        raise ValueError("A completed prior forecast is required.")
+    if previous.get("receipt_sha256") != receipt(previous):
+        raise ValueError("Previous forecast commitment mismatch.")
+    if previous["scope_sha256"] != result["scope_sha256"]:
+        raise ValueError("The previous forecast belongs to a different scope.")
+    rows = result["observed"]
+    if previous["observed"] != rows[:len(previous["observed"])]:
+        raise ValueError("Changed historical observations require a fresh evaluation.")
+    actuals = {row["date"]: row["value"] for row in rows[len(previous["observed"]):]}
+    errors = [D(actuals[row["date"]]) - D(row["value"]) for row in previous["predictions"]
+              if row["date"] in actuals]
+    return {"previous_sha256": previous["receipt_sha256"], "model": previous["model"],
+            **(score(errors) if errors else {"windows": 0})}
+
+
+def receipt(result):
+    # This is an integrity commitment, not an authenticated user approval.
+    return digest({k: v for k, v in result.items() if k not in ("receipt_sha256", "export_path", "export_sha256")})
+
+
+def _tables(result):
+    meta = [(key, str(result[key])) for key in ("metric", "frequency", "model", "summary", "receipt_sha256",
+                                                "series_sha256", "scope_sha256", "sources_sha256")]
+    meta += [("Warning", text) for text in result["warnings"]]
+    meta += [(k, json.dumps(result[k], sort_keys=True, ensure_ascii=False)) for k in (
+        "settings", "interval", "diagnostics", "decisions", "evaluation", "verification")]
+    yield "Method and limits", ("Field", "Value"), meta
+    if result.get("groups"):
+        yield "Group evaluation", ("Dimension", "Group", "Status", "Summary", "Group input SHA256"), (
+            (g["dimension"], g["group"], g["status"], g["summary"], g["input_sha256"]) for g in result["groups"])
+        yield "Group forecasts", ("Dimension", "Group", "Model", "Period", "Estimate", "Lower", "Upper"), (
+            (g["dimension"], g["group"], g["model"], p["date"], p["value"], p["lower"], p["upper"])
+            for g in result["groups"] for p in g["predictions"])
+        yield "Bottom up", ("Dimension", "Period", "Sum of group estimates", "Difference from direct"), (
+            (b["dimension"], p["date"], p["value"], p["difference_from_direct"])
+            for b in result["bottom_up"] for p in b["predictions"])
+    if result.get("series_lineage"):
+        yield "Source rows", ("Period", "Source row"), (
+            (row["date"], ref) for row in result["series_lineage"] for ref in row["evidence"])
+    for name, items, columns in (
+        ("Observed", result["observed"], ("date", "value")),
+        ("Forecast", result["predictions"], ("date", "value", "lower", "upper")),
+        ("Hypothetical", result["scenario"], ("date", "value", "lower", "upper")),
+        ("Errors by lead", result["backtest"]["by_lead"], (
+            "lead", "windows", "mae", "rmse", "bias", "calibration_count", "empirical_radius", "holdout_coverage")),
+        ("Held out", result["backtest"]["folds"], ("trained_through", "date", "prediction", "actual", "baseline")),
+        ("Model trials", result["trials"], ("model", "family", "mae", "rmse", "windows", "trial_sha256")),
+        ("Sources", result["sources"], ("path", "sheet", "sha256")),
+    ):
+        if items:
+            yield name, columns, (tuple(str(row.get(key, "")) for key in columns) for row in items)
+
+
+def _path(raw, source):
+    path = normalize_system_path(raw)
+    if path.suffix.casefold() != ".xlsx" or not path.parent.is_dir():
+        raise ValueError("Choose a new .xlsx file in an existing report directory.")
+    if os.name == "nt" and (path.is_reserved() or ":" in str(path)[len(path.drive):]):
+        raise ValueError("A normal report filename is required.")
+    if any(p.is_symlink() or p.is_junction() for p in path.parents) or os.path.lexists(path):
+        raise ValueError("Existing files and linked report locations cannot be used.")
+    if source and path.is_relative_to(Path(source).resolve()):
+        raise ValueError("Choose a report destination outside the source.")
+    return path
+
+
+def export_workbook(result, raw, source):
+    """Write all cells as literal strings. Verify saved values before no-replace publication."""
+    from openpyxl import Workbook, load_workbook
+    from openpyxl.cell import WriteOnlyCell
+
+    target = _path(raw, source)
+    handle, staging = tempfile.mkstemp(suffix=".xlsx", dir=target.parent)
+    os.close(handle)
+    try:
+        workbook = Workbook(write_only=True)
+        for name, headings, rows in _tables(result):
+            sheet = workbook.create_sheet(name)
+            sheet.freeze_panes = "A2"
+            for col in range(len(headings)):
+                sheet.column_dimensions[chr(65 + col)].width = 28
+            for row_number, values in enumerate(chain([headings], rows), 1):
+                if row_number > 1048576:
+                    raise ValueError("This report exceeds Excel's worksheet row limit.")
+                cells = []
+                for item in values:
+                    if len(item) > 32767:
+                        raise ValueError("A report text field exceeds Excel's cell length.")
+                    cell = WriteOnlyCell(sheet, value=item)
+                    cell.data_type = "s"
+                    cells.append(cell)
+                sheet.append(cells)
+        workbook.save(staging)
+        saved = load_workbook(staging, read_only=True, data_only=False)
+        try:
+            if saved.sheetnames != [name for name, _, _ in _tables(result)]:
+                raise ArithmeticError("Forecast worksheet population changed.")
+            for name, headings, rows in _tables(result):
+                reader = saved[name].iter_rows()
+                for expected in chain([headings], rows):
+                    cells = next(reader, ())
+                    values = tuple(c.value if c.value is not None else "" for c in cells)
+                    if any(c.data_type == "f" for c in cells) or values != expected:
+                        raise ArithmeticError("Forecast workbook failed readback.")
+                if next(reader, None) is not None:
+                    raise ArithmeticError("Uncommitted rows in forecast workbook.")
+        finally:
+            saved.close()
+        with open(staging, "rb") as stream:
+            checksum = hashlib.file_digest(stream, "sha256").hexdigest()
+        os.link(staging, target)
+        return {"export_path": str(target), "export_sha256": checksum}
+    finally:
+        Path(staging).unlink(missing_ok=True)

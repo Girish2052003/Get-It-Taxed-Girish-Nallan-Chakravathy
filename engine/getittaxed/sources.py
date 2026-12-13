@@ -22,6 +22,7 @@ from openpyxl.styles.numbers import BUILTIN_FORMATS, is_date_format
 from openpyxl.utils.cell import get_column_letter
 from openpyxl.utils.datetime import CALENDAR_MAC_1904, CALENDAR_WINDOWS_1900, from_excel
 
+from . import source_snapshots
 from . import workbooks as wb
 from .source_grid import grid_tables as _grid_tables, retained_header_candidate
 from .source_store import ShardWriter, content_digest, iter_rows, publish_content
@@ -29,6 +30,7 @@ from .source_archives import ARCHIVE_CONTRACT, ArchiveBudget, archive_format, me
 
 INDEX_VERSION = "v18"
 FORMATS = {
+    *source_snapshots.FORMATS,
     ".xls",
     ".xlsb",
     ".xlsx",
@@ -611,6 +613,8 @@ def _text_tables(path, fmt):
 
 
 def _tables(path, fmt):
+    if fmt in source_snapshots.FORMATS:
+        return source_snapshots.read(path, fmt)
     if fmt in {".csv", ".tsv"}:
         return _csv_tables(path, fmt)
     if fmt == ".xls":
@@ -658,6 +662,7 @@ def _check_snapshot_source(path, source, handle_before, path_before):
 
 
 def _snapshot(path, cache, verified=None):
+    source_snapshots.check_single_database(path)
     # Hash each real source file, including equal-content copies. Only create a
     # retained file for new content; duplicate paths still get distinct IDs.
     with path.open("rb") as source:
@@ -705,6 +710,7 @@ def _snapshot(path, cache, verified=None):
         verified.move_to_end(sha)
         if len(verified) > 1024:
             verified.popitem(last=False)
+    source_snapshots.check_single_database(path)
     return sha, target
 
 
@@ -727,7 +733,7 @@ def _office_owner_record(name, snapshot):
         return False
 
 
-def index_sources(root, cache_dir, emit=None):
+def index_sources(root, cache_dir, emit=None, *, include_hidden=True):
     folder, cache = Path(root).resolve(), Path(cache_dir).resolve()
     if folder == cache:
         raise ValueError("Source and cache must be separate directories")
@@ -738,10 +744,10 @@ def index_sources(root, cache_dir, emit=None):
     # before the caller can consume the inventory. Failed shard publication
     # raises instead of returning tables with incomplete commitments.
     with ShardWriter(cache, INDEX_VERSION) as storage:
-        return _index_sources(folder, cache, storage, emit)
+        return _index_sources(folder, cache, storage, emit, include_hidden=include_hidden)
 
 
-def _index_sources(root, cache_dir, storage, emit=None):
+def _index_sources(root, cache_dir, storage, emit=None, *, include_hidden=True):
     folder = Path(root).resolve()
     cache = Path(cache_dir).resolve()
     cache.mkdir(parents=True, exist_ok=True)
@@ -823,7 +829,7 @@ def _index_sources(root, cache_dir, storage, emit=None):
         except Exception as exc:
             from .source_binary import UnsupportedBinaryWorkbook
             from .source_xlsb import UnsupportedXlsbWorkbook
-            entry.update(status="unsupported" if isinstance(exc, (UnsupportedBinaryWorkbook, UnsupportedXlsbWorkbook)) else "processing_failure", error=str(exc))
+            entry.update(status="unsupported" if isinstance(exc, (UnsupportedBinaryWorkbook, UnsupportedXlsbWorkbook, source_snapshots.UnsupportedSnapshot)) else "processing_failure", error=str(exc))
         report_entry(entry)
 
     def traversal_error(exc):
@@ -835,11 +841,24 @@ def _index_sources(root, cache_dir, storage, emit=None):
             }
         )
 
+    if type(include_hidden) is not bool:
+        raise ValueError("Hidden source inclusion must be boolean")
+    excluded_hidden = []
+
+    def hidden(path, attributes):
+        return not include_hidden and (path.name.startswith(".") or
+            bool(getattr(attributes, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_HIDDEN))
+
     for sub, dirs, names in os.walk(folder, onerror=traversal_error):
         for d in list(dirs):
             loc = Path(sub) / d
             try:
-                redirected = _redirected_source(loc.stat(follow_symlinks=False))
+                attributes = loc.stat(follow_symlinks=False)
+                if hidden(loc, attributes):
+                    excluded_hidden.append(loc.relative_to(folder).as_posix() + "/")
+                    dirs.remove(d)
+                    continue
+                redirected = _redirected_source(attributes)
             except OSError as exc:
                 dirs.remove(d)
                 traversal_error(exc)
@@ -870,6 +889,10 @@ def _index_sources(root, cache_dir, storage, emit=None):
             files.append(entry)
             try:
                 located = path.stat(follow_symlinks=False)
+                if hidden(path, located):
+                    files.pop()
+                    excluded_hidden.append(rel)
+                    continue
                 if _redirected_source(located) or not stat.S_ISREG(located.st_mode):
                     raise ValueError("Source is not a regular local file")
                 sha, snapshot = _snapshot(path, cache, verified_snapshots)
@@ -878,12 +901,13 @@ def _index_sources(root, cache_dir, storage, emit=None):
             except Exception as exc:
                 from .source_binary import UnsupportedBinaryWorkbook
                 from .source_xlsb import UnsupportedXlsbWorkbook
-                entry.update(status="unsupported" if isinstance(exc, (UnsupportedBinaryWorkbook, UnsupportedXlsbWorkbook)) else "processing_failure",
+                entry.update(status="unsupported" if isinstance(exc, (UnsupportedBinaryWorkbook, UnsupportedXlsbWorkbook, source_snapshots.UnsupportedSnapshot)) else "processing_failure",
                              error=str(exc))
             report_entry(entry)
     fingerprint = inventory_fingerprint(files, errors, INDEX_VERSION)
     return {
         "root": str(folder),
+        **({"excluded_hidden": excluded_hidden, "include_hidden_sources": False} if not include_hidden else {}),
         "index_version": INDEX_VERSION,
         **({"archive_contract": ARCHIVE_CONTRACT} if archive_budget is not None else {}),
         "sha256": fingerprint,

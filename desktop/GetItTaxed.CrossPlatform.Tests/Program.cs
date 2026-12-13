@@ -58,7 +58,9 @@ public sealed class ContractApp : Application
                 if (run.Text("status") != "verified" || run["summary"].Number("branches") != 2 || run["summary"].Number("repairs") != 0)
                     throw new InvalidOperationException("The real engine did not produce the expected verified demonstration.");
                 var observations = new JsonObject();
-                if (aliaOnly || provisioningOnly)
+                if (desktop.Args?.Contains("--workspace-only", StringComparer.Ordinal) is true)
+                    evidence["workspace"] = await window.ExerciseWorkspaceAsync(engine, run, data);
+                else if (aliaOnly || provisioningOnly)
                     evidence["alia_bindings"] = await window.ExerciseAliaBindingsAsync(engine, run, data, provisioningOnly);
                 else if (adaptiveOnly)
                     evidence["adaptive_workspace_bindings"] = await window.ExerciseAdaptiveWorkspaceBindingsAsync(engine, run);
