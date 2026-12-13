@@ -86,16 +86,38 @@ def _tabs(result):
 
 
 def _write(path, result):
+    return _write_tables(path, _tabs(result))
+
+
+def write_tabs(path, tabs, *, rows_per_part=1048575):
+    """Write and reopen a NEW private staged .xlsx, splitting only on complete rows.
+
+    The caller owns authorization, destination checks and atomic publication.
+    Each item is (sheet title, field names, row iterable). Values are inert text.
+    """
+    if type(rows_per_part) is not int or not 1 <= rows_per_part <= 1048575:
+        raise ValueError("Choose 1 to 1,048,575 data rows per worksheet part.")
+    path = Path(path)
+    with path.open("xb") as stream:
+        expected = _write_tables(stream, tabs, rows_per_part)
+    _verify(path, expected)
+    return expected
+
+
+def _write_tables(path, tables, rows_per_part=1048575):
+    """Stream checked, literal-only worksheets; return expected readback commitments."""
     workbook = Workbook(write_only=True)
     expected = {}
     try:
-        for name, fields, data in _tabs(result):
+        for name, fields, data in tables:
             count = 0
             part = 0
             for record in data:
-                if count % 1048575 == 0:
+                if count % rows_per_part == 0:
                     part += 1
                     title = name if part == 1 else f"{name} {part}"
+                    if len(title) > 31 or title.casefold() in {t.casefold() for t in workbook.sheetnames}:
+                        raise ValueError("Split sheet names exceed Excel limits or collide. Choose shorter unique names.")
                     sheet = workbook.create_sheet(title)
                     sheet.freeze_panes = "B2"
                     for i, key in enumerate(fields, 1):
@@ -106,6 +128,8 @@ def _write(path, result):
                     _digest(digest, [cell.value for cell in header])
                     sheet.append(header)
                 values = [_text(value) for value in record]
+                if len(values) != len(fields):
+                    raise ValueError("The submitted row width does not match the worksheet schema.")
                 cells = [WriteOnlyCell(sheet, value) for value in values]
                 for cell in cells:
                     # An untrusted label may start with =, +, -, @ or an Excel
@@ -115,8 +139,8 @@ def _write(path, result):
                 sheet.append(cells)
                 _digest(digest, values)
                 count += 1
-                rows = (count - 1) % 1048575 + 2
-                if rows == 1048576:
+                rows = (count - 1) % rows_per_part + 2
+                if rows == rows_per_part + 1:
                     sheet.auto_filter.ref = f"A1:{get_column_letter(len(fields))}{rows}"
                     expected[title] = len(fields), rows, digest.digest()
             if count:

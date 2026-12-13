@@ -1162,7 +1162,7 @@ def merge_scopes(declarations):
 
 
 
-def attach_formula_dependencies(plan, template):
+def attach_formula_dependencies(plan, template, *, revision=None):
     """Translate existing basic Excel formulas; unsupported functions stay explicit."""
     originals = all_cells(template)
     tasks_by_cell = {(task["sheet"], task["target"]): task for task in plan["tasks"]}
@@ -1196,16 +1196,39 @@ def attach_formula_dependencies(plan, template):
         entry = classified.get(key)
         if entry:
             entry.update({"kind": "formula", "task_id": task["id"], "reason": "Existing formula parsed and independently evaluated, or explicitly unresolved."})
+    from . import formula_arrays as arrays
+    literal_spills = {}
+    for key, cell in originals.items():
+        if not cell.get("formula"):
+            continue
+        extent = arrays.literal_sequence(key[1], cell["formula"])
+        if extent:
+            literal_spills.setdefault(key[0], []).append((*extent, tasks_by_cell[key]))
+        old = arrays.declared(cell)
+        if old:
+            for follower in arrays.positions(key[1], old)[1:]:
+                loc = (key[0], follower)
+                if loc in tasks_by_cell and tasks_by_cell[loc]["id"] != tasks_by_cell[key]["id"]:
+                    raise PlanError(f"Overlapping array output at {loc}.")
+                tasks_by_cell[loc] = tasks_by_cell[key]
+                if loc in classified and classified[loc]['kind'] in {'blank', 'static'}:
+                    classified[loc].update(kind='output', task_id=tasks_by_cell[key]['id'],
+                                           reason='Previous array cache owned by its formula anchor.')
     for key, cell in originals.items():
         if not cell.get("formula"):
             continue
         task = tasks_by_cell[key]
+        if revision is not None:
+            cached = revision.restore(task["id"])
+            if cached is not None:
+                task.update(cached)
+                continue
         raw = cell["formula"]
         formula = raw if raw.startswith("=") else "=" + raw
         effective = cell.get('formula_effective', formula)
         pieces, variables, dependencies = [], {}, set(task.get("depends_on", []))
         try:
-            for token in Tokenizer(effective).items:
+            for token in Tokenizer(arrays.normalize(effective)).items:
                 if token.type == "OPERAND" and token.subtype == "RANGE":
                     from .workbooks import resolve_formula_reference
                     resolved = resolve_formula_reference(template, token.value, key[0], key[1])
@@ -1220,12 +1243,17 @@ def attach_formula_dependencies(plan, template):
                     for row in range(r1, r2+1):
                         for col in range(c1, c2+1):
                             location = (name, f"{get_column_letter(col)}{row}")
+                            if revision is not None:
+                                revision.reads[task["id"]].add(location)
                             upstream = tasks_by_cell.get(location)
                             if upstream is None:
                                 # A table can grow beyond its anchor. Conservatively
                                 # wait for possible owners in its actual columns;
                                 # the actual verified write set selects the operand.
-                                candidates = []
+                                candidates = [
+                                    owner for top, left, bottom, right, owner in literal_spills.get(name, [])
+                                    if top <= row <= bottom and left <= col <= right
+                                ]
                                 for candidate in plan["tasks"]:
                                     if not query_is_tabular(candidate["operation"]) or candidate["sheet"] != name:
                                         continue
@@ -1234,7 +1262,7 @@ def attach_formula_dependencies(plan, template):
                                     if row >= ar and col - ac in offsets:
                                         candidates.append(candidate)
                                 if len(candidates) > 1:
-                                    raise ValueError(f"Ambiguous potential table ownership at {name}!{location[1]}.")
+                                    raise ValueError(f"Ambiguous potential output ownership at {name}!{location[1]}.")
                                 upstream = candidates[0] if candidates else None
                             if upstream:
                                 variable = "v" + str(len(variables))

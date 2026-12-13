@@ -557,14 +557,33 @@ def final_accountability(plan, template, outcome, *, provisional_task=None):
                 reject(owners[key], "output_conflict", f"Another task owns the same output {key[0]}!{key[1]}.")
             owners[key] = task_id
             classification = classifications.get(key)
+            operation = effective_tasks[task_id]["operation"]
+            if (kind == "table" and ("invoice_margin" in operation or "observed_scheme_listing" in operation)
+                    and table_contains(task_id, key) and write.get("kind") == "value"
+                    and classification and classification["kind"] == "blank" and not classification.get("task_id")
+                    and key in originals and originals[key].get("value") is None
+                    and not originals[key].get("formula")):
+                # Claim only concrete, verified writes beneath the cited output
+                # headings. Unused styled positions and spacers remain blank.
+                classifications[key] = classification = {**classification, "kind": "output", "task_id": task_id,
+                    "reason": "Verified report detail under its current cited heading."}
+            first = result["writes"][0] if result.get("writes") else {}
+            spill = (kind == "expression" and task["operation"].get("excel_formula")
+                     and write.get("spill_anchor") == task["target"] and key[0] == task["sheet"]
+                     and first.get("kind") == "formula" and first.get("cell") == task["target"]
+                     and first.get("sheet") == task["sheet"] and first.get("value") == task["operation"]["excel_formula"])
+            if (spill and classification and classification["kind"] == "blank" and not classification.get("task_id")
+                    and originals.get(key, {}).get("value") is None):
+                classifications[key] = classification = {**classification, "kind":"output", "task_id":task_id,
+                                                         "reason":"Dynamic array follower."}
             repaired_unresolved = (classification and classification["kind"] == "unresolved"
                                    and classification.get("task_id") == task_id and result.get("repair_receipt"))
             if classification and (classification.get("task_id") != task_id or
                                    classification["kind"] not in {"output", "formula", "observation"} and not repaired_unresolved):
                 reject(task_id, "output_ownership", f"Write to {key[0]}!{key[1]} conflicts with its declared cell purpose or owner.")
-            if not tabular(task_id) and key != (task["sheet"], task["target"]):
+            if not spill and not tabular(task_id) and key != (task["sheet"], task["target"]):
                 reject(task_id, "output_ownership", "A scalar task attempted to write outside its declared target.")
-            if classification is None and (not tabular(task_id) or key in originals):
+            if not spill and classification is None and (not tabular(task_id) or key in originals):
                 reject(task_id, "output_ownership", f"No explicit owner authorizes {key[0]}!{key[1]}.")
             if tabular(task_id):
                 if not table_contains(task_id, key):
@@ -606,6 +625,10 @@ def final_accountability(plan, template, outcome, *, provisional_task=None):
             results.pop(task_id, None)
 
     for task_id, result in results.items():
+        precision = result.get("evidence", {}).get("exact_decimal_text")
+        if precision and provisional_task is None:
+            issues.append({"sheet": tasks[task_id]["sheet"], "category": "exact_decimal_text",
+                           "reason": precision["notice"], "cells": [item["cell"] for item in precision["cells"]]})
         for issue in precision_issues(result.get("writes", [])):
             reject(task_id, issue["category"], issue["reason"],
                    **{k: value for k, value in issue.items() if k not in {"category", "reason", "task_id"}})
@@ -745,7 +768,8 @@ def final_accountability(plan, template, outcome, *, provisional_task=None):
     for key, task_id in occupied.items():
         if key not in seen:
             entries.append({"sheet": key[0], "cell": key[1], "kind": "output", "status": "verified", "task_id": task_id,
-                            "reason": "Dynamically generated table output", "evidence_ref": evidence_ref(task_id)})
+                            "reason": "Dynamically generated table output" if tabular(task_id) else "Dynamic array follower.",
+                            "evidence_ref": evidence_ref(task_id)})
     for key in partial_unknowns:
         if key not in seen:
             entries.append(unresolved_projection_entry(key))
@@ -784,7 +808,7 @@ def _network_policy(original, current):
     return {"network_mode": mode, "allow_remote_ai": bool(original.get("allow_remote_ai") and current.get("allow_remote_ai"))}
 
 
-def _run_process(data_dir, run_id, cancel, events):
+def _run_process(data_dir, run_id, cancel, events, revision_key=None):
     """Killable boundary covering parsing, model I/O, execution and report writing."""
     parent = mp.parent_process()
     if parent is not None:
@@ -793,7 +817,12 @@ def _run_process(data_dir, run_id, cancel, events):
             os._exit(3)
         threading.Thread(target=watch_parent, daemon=True).start()
     app = Application(data_dir, emit=events.put, recover=False)
+    if revision_key is not None:
+        app._revision_key = revision_key
     app._run(run_id, cancel)
+
+
+_production_worker = _run_process
 
 
 class Application:
@@ -803,6 +832,8 @@ class Application:
         self.fresh_install = not (self.data_dir / "settings.json").exists() and not (self.data_dir / "intelligence").exists()
         self.store = SettingsStore(self.data_dir)
         self.emit = emit or (lambda value: None)
+        # Only this application session can authenticate its planning fragments.
+        self._revision_key = os.urandom(32)
         self.active = {}
         self.supervisors = set()
         self.supervisor_failures = {}
@@ -999,6 +1030,7 @@ class Application:
             if self.active or self.reconfiguring:
                 raise ValueError("An audit is already active. Its branches and tasks execute concurrently; finish it before starting another run.")
             ctx = mp.get_context("spawn")
+            (self._run_path(run_id) / "active-scopes.json").unlink(missing_ok=True)
             cancel = ctx.Event()
             thread = threading.Thread(target=self._supervise, args=(run_id, cancel), daemon=True, name="audit-supervisor")
             foreground = self._foreground("audit")
@@ -1090,7 +1122,11 @@ class Application:
             except queue.Full:
                 pass
         threading.Thread(target=publish_events, daemon=True, name="audit-notifications").start()
-        process = ctx.Process(target=getattr(self, "_process_target", _run_process), args=(str(self.data_dir), run_id, cancel, events), name="audit-invocation")
+        target = getattr(self, "_process_target", _run_process)
+        args = (str(self.data_dir), run_id, cancel, events)
+        if target is _production_worker and record.get("execution_mode") == "deterministic":
+            args += (self._revision_key,)
+        process = ctx.Process(target=target, args=args, name="audit-invocation")
         reason = None
         optional_learning_stopped = False
         cancelled_at = None
@@ -1618,6 +1654,10 @@ class Application:
                            on_request=lambda value: atomic_json(budget_path, value)) if execution_mode != "deterministic" else None)
                 planner = planner_for(execution_mode, directory, lambda data: self._progress(run_id, data), cancel,
                                       gateway=gateway, memory_store=self.memory, settings=settings)
+                if (execution_mode == "deterministic" and record.get("intelligence_namespace_available")
+                        and not (directory / "deterministic-planning").exists()):
+                    from .deterministic.revisions import RevisionCache
+                    planner.revision = RevisionCache(directory, record, self._revision_key)
                 try:
                     plan = planner.build(template, inventory)
                 except (ProviderUnavailable, PlanningPaused):
@@ -1655,6 +1695,8 @@ class Application:
             discovery_issues = []
             scopes = discover_scopes(plan, inventory, discovery_issues,
                                     context={"template_path": record["snapshot_path"], "cell_input_policy": policy_receipt})
+            from . import audit_scopes
+            invocation = audit_scopes.publish(directory, scopes, plan)
             self._update(run_id, status="running")
             budget = max(1, settings["max_workers"])
             branch_workers = min(budget, max(1, len(scopes)))
@@ -1699,7 +1741,9 @@ class Application:
                 # independent accepted tasks are never executed again.
                 for gate_round in range(4):
                     outcome = run_tasks(self.ledger, run_id, plan, context, execute_task=execute_task, verify_task=verify_task,
-                                        branch_key=branch_key, cancel=cancel, emit=lambda data: self._progress(run_id, {**data, "branch": scope.get("branch"), "company": scope.get("company")}))
+                                        branch_key=branch_key, cancel=cancel,
+                                        scope_requests=lambda: audit_scopes.read(directory, invocation, index),
+                                        emit=lambda data: self._progress(run_id, {**data, "branch": scope.get("branch"), "company": scope.get("company")}))
                     entries, writes, issues, summary = final_accountability(plan, template, outcome)
                     if outcome["status"] == "waiting":
                         # Verified sibling receipts remain in the durable
@@ -1987,7 +2031,7 @@ class Application:
                 writer.writerow({k: ("'"+str(v) if str(v).startswith(("=", "+", "-", "@")) else v) for k, v in issue.items()})
 
     def dispatch(self, method, params):
-        if method in {"workspace.clarify", "audit.export", "workspace.ocr.inspect", "workspace.ocr.confirm"}:
+        if method in {"workspace.clarify", "workspace.bind_snapshot", "audit.export", "audit.consolidation.options", "audit.consolidate", "workspace.ocr.inspect", "workspace.ocr.confirm"}:
             with self.lock:
                 if self.active or self.intelligence_busy or self.local_models.is_busy or self.reconfiguring or (
                         self.ml_provisioner is not None and self.ml_provisioner.busy):
@@ -1995,9 +2039,15 @@ class Application:
                 self.intelligence_busy = True
             try:
                 with self._foreground("maintenance"):
+                    if method == "workspace.bind_snapshot":
+                        from .workspace_links import bind_snapshot
+                        return bind_snapshot(self, params)
                     if method == "workspace.clarify":
                         from .workspace_clarify import clarify
                         return clarify(self, params)
+                    if method in {"audit.consolidation.options", "audit.consolidate"}:
+                        from .consolidation import dispatch
+                        return dispatch(self, method, params)
                     if method == "audit.export":
                         from .audit_exports import export_report
                         return export_report(self, params)
@@ -2151,6 +2201,9 @@ class Application:
         if method == "audit.modes":
             from .modes.controller import catalog
             return catalog()
+        if method in {"audit.scopes", "audit.cancel_scope"}:
+            from . import audit_scopes
+            return audit_scopes.dispatch(self, method, params)
         if method == "audit.cancel":
             return self.cancel(params["run_id"])
         if method == "audit.resume":
@@ -2299,7 +2352,7 @@ def _serve_transport(data_dir, protocol_input):
                 request = json.loads(line)
                 if not isinstance(request, dict) or not isinstance(request.get("id"), str):
                     raise ValueError("Invalid application request.")
-                if request["method"].startswith(("corrections.", "intelligence.alia.", "intelligence.behavior.", "intelligence.provisioning.")) or request["method"] == "intelligence.label_candidates" or request["method"] in {"workspace.clarify", "audit.export", "workspace.ocr.inspect", "workspace.ocr.confirm", "workspace.discover", "workspace.run", "workspace.save", "workspace.reset", "workspace.settings", "models.list", "models.test", "models.catalog", "models.capabilities", "models.local.recommendations", "hardware.discover", "credentials.unlock", "updates.check", "updates.download", "updates.inspect", "acceptance.compare", "audit.reconfigure", "memory.import_history", "memory.export", "memory.backup", "memory.import", "memory.approve", "memory.delete", "memory.feedback", "intelligence.train", "intelligence.evaluate", "intelligence.promote", "intelligence.rollback", "intelligence.export", "intelligence.import", "intelligence.forget", "intelligence.feedback", "intelligence.demo", "intelligence.runtime.import", "intelligence.runtime.status", "intelligence.recommendations", "intelligence.preference", "intelligence.status", "intelligence.algorithms"}:
+                if request["method"].startswith(("corrections.", "intelligence.alia.", "intelligence.behavior.", "intelligence.provisioning.")) or request["method"] == "intelligence.label_candidates" or request["method"] in {"workspace.clarify", "workspace.bind_snapshot", "audit.export", "audit.consolidation.options", "audit.consolidate", "workspace.ocr.inspect", "workspace.ocr.confirm", "workspace.discover", "workspace.run", "workspace.save", "workspace.reset", "workspace.settings", "models.list", "models.test", "models.catalog", "models.capabilities", "models.local.recommendations", "hardware.discover", "credentials.unlock", "updates.check", "updates.download", "updates.inspect", "acceptance.compare", "audit.reconfigure", "memory.import_history", "memory.export", "memory.backup", "memory.import", "memory.approve", "memory.delete", "memory.feedback", "intelligence.train", "intelligence.evaluate", "intelligence.promote", "intelligence.rollback", "intelligence.export", "intelligence.import", "intelligence.forget", "intelligence.feedback", "intelligence.demo", "intelligence.runtime.import", "intelligence.runtime.status", "intelligence.recommendations", "intelligence.preference", "intelligence.status", "intelligence.algorithms"}:
                     slow_requests.submit(respond, request)
                 else:
                     respond(request)

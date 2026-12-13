@@ -85,12 +85,15 @@ jobs:
         export GETITTAXED_PYTHON="$(command -v python)"
         export GETITTAXED_ENGINE_DIR="$GITHUB_WORKSPACE/engine"
         dotnet run --project desktop/GetItTaxed.CrossPlatform.Tests/GetItTaxed.CrossPlatform.Tests.csproj --no-restore --configuration Release -- artifacts/desktop-form-validation
+        dotnet run --project desktop/GetItTaxed.CrossPlatform.Tests/GetItTaxed.CrossPlatform.Tests.csproj --no-build --configuration Release -- artifacts/desktop-form-validation/workspace --workspace-only
     - name: Preserve desktop form evidence
       if: always()
       uses: actions/upload-artifact@v4
       with:
         name: Desktop-form-validation
-        path: artifacts/desktop-form-validation/headless-*
+        path: |
+          artifacts/desktop-form-validation/headless-*
+          artifacts/desktop-form-validation/workspace/headless-*
         if-no-files-found: warn
     - name: Require traceable implementation and executed acceptance for all v0.6 requirements
       run: |

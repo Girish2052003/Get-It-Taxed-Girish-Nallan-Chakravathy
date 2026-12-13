@@ -7,7 +7,7 @@ import re
 
 from . import formula_functions as fx
 from . import formula_extended as extended
-from . import calendar_math
+from . import calendar_math, formula_arrays as arrays
 
 
 class ExpressionError(ValueError):
@@ -24,8 +24,8 @@ _TOKEN = re.compile(
 )
 _BP = {"=": 10, "==": 10, "!=": 10, "<>": 10, "<": 10, ">": 10, "<=": 10, ">=": 10,
        "&": 15, "+": 20, "-": 20, "*": 30, "/": 30, "^": 50}
-_FUNCTIONS = fx.EXTRA | extended.FUNCTIONS | {"ABS", "ROUND", "IF", "PERCENT_POINTS"}
-fx.RANGE_FUNCTIONS.update(extended.RANGE_FUNCTIONS)
+_FUNCTIONS = fx.EXTRA | extended.FUNCTIONS | arrays.FUNCTIONS | {"ABS", "ROUND", "IF", "PERCENT_POINTS"}
+fx.RANGE_FUNCTIONS.update(extended.RANGE_FUNCTIONS | arrays.FUNCTIONS)
 _MODES = {"half_even", "half_up", "down"}
 _MAX_BITS = 4096
 
@@ -77,14 +77,17 @@ class _Parser:
             left = ("variable", token[1:-1])
         elif kind in ("name", "excel"):
             if self.items[self.index][1] == "(":
-                function = token.upper().removeprefix("_XLFN.")
+                function = arrays.function_name(token)
                 if function not in _FUNCTIONS:
                     raise ExpressionError(f"Unsupported function {token}")
                 self.take()
                 args = []
                 if self.items[self.index][1] != ")":
                     while True:
-                        args.append(self.parse(0, depth + 1))
+                        if self.excel and function in arrays.OPTION_DEFAULTS and self.items[self.index][1] in (",", ")"):
+                            args.append(arrays.default_operand(function, len(args)))
+                        else:
+                            args.append(self.parse(0, depth + 1))
                         if self.items[self.index][1] != ",":
                             break
                         self.take()
@@ -233,6 +236,14 @@ class _Evaluator:
             raise ExpressionError("Unknown workbook date system")
         self.date_system = date_system
         self.excel = excel
+        self.arrays = False
+        self.generated_cells = 0
+
+    def array_result(self, value):
+        self.generated_cells += len(value.rows) * len(value.rows[0])
+        if self.generated_cells > 5 * arrays.LIMIT:
+            raise ExpressionError("Dynamic formula intermediate cell budget exceeded")
+        return value
 
     def finish(self, value, rounding=None):
         calculate = _finish_independent if self.independent else _finish
@@ -329,19 +340,27 @@ class _Evaluator:
             return self.bind(self.variables[value])
         if kind == "unary":
             number = child(node[2])
-            self.numbers([number])
-            if value == '%':
-                return self.arithmetic('/', number, self.number(100))
-            return number if value == "+" else self.arithmetic("-", self.number(0), number)
+            def unary(number):
+                self.numbers([number])
+                if value == '%':
+                    return self.arithmetic('/', number, self.number(100))
+                return number if value == "+" else self.arithmetic("-", self.number(0), number)
+            if self.arrays and isinstance(number, fx.Area):
+                return self.array_result(arrays.elementwise(number, self.number(0), lambda n, _: unary(n)))
+            return unary(number)
         if kind == "binary":
             a, b = child(node[2]), child(node[3])
-            if value in ("+", "-", "*", "/", "^"):
-                return self.arithmetic(value, a, b)
-            if value == "&":
-                return _bounded_text(fx.scalar_text(self, a) + fx.scalar_text(self, b))
-            cmp = self.compare(a, b)
-            return {"=": cmp == 0, "==": cmp == 0, "!=": cmp != 0, "<>": cmp != 0,
-                    "<": cmp < 0, "<=": cmp <= 0, ">": cmp > 0, ">=": cmp >= 0}[value]
+            def calculate(a, b):
+                if value in ("+", "-", "*", "/", "^"):
+                    return self.arithmetic(value, a, b)
+                if value == "&":
+                    return _bounded_text(fx.scalar_text(self, a) + fx.scalar_text(self, b))
+                cmp = self.compare(a, b)
+                return {"=": cmp == 0, "==": cmp == 0, "!=": cmp != 0, "<>": cmp != 0,
+                        "<": cmp < 0, "<=": cmp <= 0, ">": cmp > 0, ">=": cmp >= 0}[value]
+            if self.arrays and (isinstance(a, fx.Area) or isinstance(b, fx.Area)):
+                return self.array_result(arrays.elementwise(a, b, calculate))
+            return calculate(a, b)
         args = node[2]
         if value == "PERCENT_POINTS":
             if self.excel:
@@ -360,6 +379,13 @@ class _Evaluator:
         if value in extended.LAZY:
             return extended.lazy(self, value, args, child)
         values = [child(n) for n in args]
+        if value in arrays.FUNCTIONS:
+            try:
+                return self.array_result(arrays.apply(self, value, values))
+            except fx.FormulaError:
+                raise
+            except ValueError as exc:
+                raise ExpressionError(str(exc)) from exc
         if value in extended.FUNCTIONS:
             return _bounded_text(extended.apply(self, value, values))
         if value in fx.EXTRA:
@@ -394,11 +420,23 @@ def _evaluate(expression, variables, rounding, independent, date_system):
     if parser.items[parser.index][0] != "end":
         raise ExpressionError("Unexpected trailing tokens")
     try:
-        result = _Evaluator(variables, independent, date_system, parser.excel).visit(tree)
+        evaluator = _Evaluator(variables, independent, date_system, parser.excel)
+        evaluator.arrays = parser.excel and any(
+            t == "name" and arrays.function_name(name) in arrays.FUNCTIONS and parser.items[i+1][1] == "("
+            for i, (t, name) in enumerate(parser.items))
+        result = evaluator.visit(tree)
     except fx.FormulaError as exc:
         raise ExpressionError(exc.code + ': ' + str(exc)) from exc
     if isinstance(result, fx.Blank) and parser.excel:
         return Decimal(0)
+    if isinstance(result, fx.Area) and evaluator.arrays:
+        def finish_cell(v):
+            if isinstance(v, fx.Blank):
+                return Decimal(0)
+            if isinstance(v, (Fraction, _Ratio)):
+                return evaluator.finish(v, rounding)
+            return _bounded_text(v)
+        return fx.Area(tuple(tuple(finish_cell(v) for v in row) for row in result.rows))
     if isinstance(result, fx.Area):
         raise ExpressionError("A rectangular result needs explicit scalar selection")
     if isinstance(result, (Fraction, _Ratio)):

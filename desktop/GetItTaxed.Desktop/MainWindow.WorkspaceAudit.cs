@@ -42,6 +42,56 @@ public partial class MainWindow
             extraSourceFolders.Text = string.Join(Environment.NewLine, new[] { WsText(extraSourceFolders), WsText(input) }.Where(s => s.Length > 0));
         });
         BuildMasterClarification(host, master);
+        BuildSnapshotBinding(host, master);
+    }
+    private void BuildSnapshotBinding(Panel host, TextBox master)
+    {
+        var panel = new StackPanel();
+        host.Children.Add(new Expander { Header = "Use an approved snapshot for linked Excel formulas", Content = panel });
+        WsLabel(panel, "Select a separate XLSX source for the master above. Only direct numeric references to a single book can be copied. Confirm that the snapshot belongs to the correct company and reporting dates. Excel's stored link is never followed.");
+        var input = new TextBox();
+        WsField(panel, "Source snapshot", input);
+        var actions = WsRow(panel);
+        WsButton(actions, "Choose source workbook", () => WsBrowse(input));
+        var preview = new StackPanel(); panel.Children.Add(preview);
+        long revision = 0;
+        foreach (var box in new[] { master, input })
+            box.TextChanged += (_, _) => { revision++; preview.Children.Clear(); };
+        WsButton(actions, "Check linked formulas", async () =>
+        {
+            if (!CorrectionIdle || WsText(master).Length == 0 || WsText(input).Length == 0)
+                throw new UserInputException("Choose both files when the app is idle.");
+            var client = engine;
+            long generation = ++revision;
+            preview.Children.Clear();
+            var request = new JsonObject { ["template_path"] = WsText(master), ["source"] = WsText(input) };
+            var review = await RequestAsync("workspace.bind_snapshot", request, TimeSpan.FromMinutes(5));
+            if (closing || !ReferenceEquals(client, engine) || generation != revision) return;
+            if (review.Text("review_sha256").Length == 0) throw new UserInputException("The selected snapshot could not be verified.");
+            WsLabel(preview, review.Text("summary"), 16);
+            WsLabel(preview, review.Text("snapshot_sha256"));
+            WsField(preview, "Formula changes", WsReadout(WsDetails(review["edits"])));
+            WsField(preview, "Input tabs and cells", WsReadout(WsDetails(review["inputs"])));
+            var consent = new CheckBox { Content = "I approve these formulas and all copied numeric inputs." };
+            preview.Children.Add(consent);
+            WsButton(WsRow(preview), "Save a linked master with local inputs", async () =>
+            {
+                if (consent.IsChecked is not true || revision != generation)
+                    throw new UserInputException("Check and approve these inputs first.");
+                var target = await WsPath("Local-inputs.xlsx", "xlsx");
+                if (target is null) return;
+                if (closing || !ReferenceEquals(client, engine) || !CorrectionIdle || revision != generation || consent.IsChecked is not true)
+                    throw new UserInputException("The selection changed. Review it again.");
+                var approved = (JsonObject)request.DeepClone();
+                approved["review_sha256"] = review.Text("review_sha256");
+                approved["confirmed"] = true;
+                approved["export_path"] = target;
+                var result = await RequestAsync("workspace.bind_snapshot", approved, TimeSpan.FromMinutes(5));
+                if (closing || !ReferenceEquals(client, engine)) return;
+                if (revision == generation) master.Text = result.Text("export_path");
+                ShowNotice("Saved a separate master for a fresh audit at " + result.Text("export_path"));
+            });
+        });
     }
     private void BuildMasterClarification(Panel host, TextBox master)
     {

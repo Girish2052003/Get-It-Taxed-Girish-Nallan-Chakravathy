@@ -52,6 +52,7 @@ public partial class MainWindow : Window
         BuildWorkspace();
         BuildAuditDiscovery(AuditDiscoveryHost, TemplatePath);
         BuildResultExport(ResultExportHost);
+        BuildScopedCancellation(ScopedCancellationHost, () => activeRun.Text("run_id"));
         RefreshAvailability();
         if (!smokeTest)
         {

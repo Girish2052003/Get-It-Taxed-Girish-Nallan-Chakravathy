@@ -89,6 +89,12 @@ def _check_node(node):
     if kind in ("source", "family"):
         key = "table_id" if kind == "source" else "family_id"
         allowed = {"type", key, "fields", "scope_fields", "scope_evidence", "date_format", "date_basis", "detail_key", "context_fields", "header"}
+        if "conditional_fields" in node:
+            allowed.add("conditional_fields")
+            require(kind == "source" and isinstance(node["conditional_fields"], list)
+                    and set(node["conditional_fields"]) <= {"item_code", "party"}
+                    and not set(node["conditional_fields"]).intersection(node.get("fields", {})),
+                    "Unsupported conditional source fields")
         if kind == "family":
             allowed.add("member_label")
             if "member_label" in node:
@@ -287,6 +293,11 @@ def validate_relation_spec(op):
     require(("relation" in op) != ("table_id" in op), "Specify exactly one table_id or relation")
     if "relation" in op:
         _check_node(op["relation"])
+        require("observed_scheme_listing" in op or not any("conditional_fields" in s for s in relation_specs(op["relation"])),
+                "Only a grounded promotion issue listing can declare conditional item fields")
+        require("invoice_margin" in op or "observed_scheme_listing" in op or not any("window_start" in s.get("scope_evidence", {}).get("date", {})
+                                                  for s in relation_specs(op["relation"])),
+                "A source calendar anchor needs an independently bound reporting period")
         require(not any(node.get("partial_measure_contract") for node in relation_specs(op["relation"]))
                 or op.get("type") == "table" and op.get("partial_output_contract") == 1,
                 "Unavailable grouped measures require an explicitly partial final table")
@@ -482,7 +493,7 @@ def _build(spec, tables, scope_fields):
         )
         context_fields = spec.get("context_fields", {})
         demand(set(mapping).isdisjoint(context_fields), "ambiguous", "Context fields cannot replace physical source fields")
-        columns = [*mapping, *context_fields]
+        columns = [*mapping, *context_fields, *spec.get("conditional_fields", [])]
         demand(
             set(spec.get("detail_key", {}).get("fields", [])) <= set(mapping),
             "missing",

@@ -790,7 +790,15 @@ def compile_requirement(requirement, template, inventory, scope, *, intent=None,
                 intent.pop("field", None)
             reused_method = {"id": hint["id"], "version": hint.get("version"), "pattern_sha256": fingerprint(pattern),
                              "binding_policy": "All operands, predicates, scope and output are freshly bound from the current template and source."}
-        if intent["kind"] == "expression":
+        if intent["kind"] == "scheme_listing":
+            from ..scheme_reports import compile_report
+            operation = compile_report(requirement, intent, inventory, scope)
+            dependencies, bindings = [], []
+        elif intent["kind"] == "invoice_margin":
+            from ..invoice_reports import compile_report
+            operation = compile_report(requirement, inventory, scope)
+            dependencies, bindings = [], []
+        elif intent["kind"] == "expression":
             operation, dependencies = _expression_task(requirement, intent, template)
             bindings = []
         else:

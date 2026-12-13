@@ -1810,14 +1810,23 @@
       "implementation_refs": [
         "engine/getittaxed/sources.py",
         "engine/getittaxed/source_binary.py",
-        "engine/getittaxed/source_snapshots.py"
+        "engine/getittaxed/source_snapshots.py",
+        "engine/getittaxed/execution.py",
+        "engine/getittaxed/service.py",
+        "engine/getittaxed/invoice_reports.py"
       ],
       "test_refs": [
         "test_source_coverage_v3.SourceCoverageTests.test_excel_xml_sparse_coordinates_and_decimal_strings",
         "test_named_json_stream.NamedJsonStreamingTests.test_named_tables_preserve_order_empty_arrays_decimal_and_duplicate_records",
         "test_source_xls.BinarySourceTests.test_compound_binary_constants_dates_and_hidden_sheet_coordinates",
         "test_source_snapshots.SnapshotReaders.test_explicit_fixed_width_preserves_unicode_leading_zero_and_late_errors",
-        "test_source_snapshots.SnapshotReaders.test_parquet_exact_decimal_null_and_physical_order"
+        "test_source_snapshots.SnapshotReaders.test_parquet_exact_decimal_null_and_physical_order",
+        "test_universal_audit_publication.ReportPublication.test_blank_detail_cells_and_precision_policy_run_through_the_cli",
+        "test_universal_audit_reports.InvoiceSchedules.test_shifted_reordered_headings_branch_split_nested_rows_and_mutated_cutoff",
+        "test_universal_audit_reports.InvoiceSchedules.test_century_span_uses_explicit_years_and_refuses_ambiguous_details",
+        "test_universal_audit_reports.InvoiceSchedules.test_long_literal_is_text_only_in_verified_presentation_layout",
+        "test_universal_audit_reports.InvoiceSchedules.test_cross_export_invoice_conflict_blocks_even_a_second_record_below_cutoff",
+        "test_universal_audit_reports.InvoiceSchedules.test_contradictory_profit_or_ambiguous_line_cannot_be_published"
       ],
       "coverage": "direct"
     },
@@ -1979,12 +1988,17 @@
       "requirement": "The application shall reconcile each extracted table's original row population with its detail, structural, excluded and unresolved row counts.",
       "implementation_refs": [
         "engine/getittaxed/source_grid.py",
-        "engine/getittaxed/relation_schema.py"
+        "engine/getittaxed/relation_schema.py",
+        "engine/getittaxed/invoice_reports.py",
+        "engine/getittaxed/relations.py"
       ],
       "test_refs": [
         "test_source_header_decisions.SourceHeaderDecisions.test_verifier_reconstructs_header_decisions_in_the_saved_receipt",
         "test_evidence.EvidenceTests.test_scoped_threshold_duplicates_lineage",
-        "test_source_header_decisions.SourceHeaderDecisions.test_unqualified_population_cannot_verify_an_omitted_first_record"
+        "test_source_header_decisions.SourceHeaderDecisions.test_unqualified_population_cannot_verify_an_omitted_first_record",
+        "test_universal_audit_reports.InvoiceSchedules.test_shifted_reordered_headings_branch_split_nested_rows_and_mutated_cutoff",
+        "test_universal_audit_reports.InvoiceSchedules.test_century_span_uses_explicit_years_and_refuses_ambiguous_details",
+        "test_universal_audit_reports.InvoiceSchedules.test_contradictory_profit_or_ambiguous_line_cannot_be_published"
       ],
       "coverage": "partial",
       "outstanding": "Verify a complete partition of roles for every table."
@@ -2012,12 +2026,17 @@
       "requirement": "The application shall identify the target organization from the current template and independently evidenced source identity.",
       "implementation_refs": [
         "engine/getittaxed/source_scope.py",
-        "engine/getittaxed/planning.py"
+        "engine/getittaxed/planning.py",
+        "engine/getittaxed/invoice_reports.py",
+        "engine/getittaxed/relations.py"
       ],
       "test_refs": [
         "test_compiler_v2.Compiler.test_renamed_moved_scope_alias_period_changed_schema_and_threshold",
         "test_scope_detail_candidates.ScopeDetailCandidateTests.test_cited_positive_candidate_contributes_its_actual_company_and_branch",
-        "test_scope_reconciliation.ScopeReconciliation.test_distinct_companies_and_alias_overlap_are_never_silently_unified"
+        "test_scope_reconciliation.ScopeReconciliation.test_distinct_companies_and_alias_overlap_are_never_silently_unified",
+        "test_universal_audit_reports.InvoiceSchedules.test_shifted_reordered_headings_branch_split_nested_rows_and_mutated_cutoff",
+        "test_universal_audit_reports.InvoiceSchedules.test_century_span_uses_explicit_years_and_refuses_ambiguous_details",
+        "test_universal_audit_reports.InvoiceSchedules.test_contradictory_profit_or_ambiguous_line_cannot_be_published"
       ],
       "coverage": "direct"
     },
@@ -2070,11 +2089,17 @@
       "requirement": "The application shall infer branches from verified file content, sheet metadata or row fields rather than requiring branch names in paths.",
       "implementation_refs": [
         "engine/getittaxed/source_context.py",
-        "engine/getittaxed/source_scope.py"
+        "engine/getittaxed/source_scope.py",
+        "engine/getittaxed/invoice_reports.py"
       ],
       "test_refs": [
         "test_source_context.SectionContextTests.test_application_discovers_branches_from_the_same_declared_context",
-        "test_service_release.ServiceReleaseTests.test_scope_discovery_excludes_other_periods_and_normalizes_branches"
+        "test_service_release.ServiceReleaseTests.test_scope_discovery_excludes_other_periods_and_normalizes_branches",
+        "test_universal_audit_reports.InvoiceSchedules.test_shifted_reordered_headings_branch_split_nested_rows_and_mutated_cutoff",
+        "test_universal_audit_reports.InvoiceSchedules.test_century_span_uses_explicit_years_and_refuses_ambiguous_details",
+        "test_universal_audit_reports.InvoiceSchedules.test_long_literal_is_text_only_in_verified_presentation_layout",
+        "test_universal_audit_reports.InvoiceSchedules.test_cross_export_invoice_conflict_blocks_even_a_second_record_below_cutoff",
+        "test_universal_audit_reports.InvoiceSchedules.test_contradictory_profit_or_ambiguous_line_cannot_be_published"
       ],
       "coverage": "direct"
     },
@@ -2112,11 +2137,16 @@
       "requirement": "The application shall split a multi-company or multi-branch export into correctly scoped evidence populations.",
       "implementation_refs": [
         "engine/getittaxed/source_scope.py",
-        "engine/getittaxed/execution.py"
+        "engine/getittaxed/execution.py",
+        "engine/getittaxed/invoice_reports.py",
+        "engine/getittaxed/relations.py"
       ],
       "test_refs": [
         "test_evidence.EvidenceTests.test_scoped_threshold_duplicates_lineage",
-        "test_scope_reconciliation.ScopeReconciliation.test_coalesced_original_spellings_keep_both_actual_source_populations"
+        "test_scope_reconciliation.ScopeReconciliation.test_coalesced_original_spellings_keep_both_actual_source_populations",
+        "test_universal_audit_reports.InvoiceSchedules.test_shifted_reordered_headings_branch_split_nested_rows_and_mutated_cutoff",
+        "test_universal_audit_reports.InvoiceSchedules.test_century_span_uses_explicit_years_and_refuses_ambiguous_details",
+        "test_universal_audit_reports.InvoiceSchedules.test_contradictory_profit_or_ambiguous_line_cannot_be_published"
       ],
       "coverage": "direct"
     },
@@ -2125,12 +2155,17 @@
       "section": 7,
       "requirement": "The application shall keep ambiguous branch assignments unresolved when distributing them could change financial totals.",
       "implementation_refs": [
-        "engine/getittaxed/source_scope.py"
+        "engine/getittaxed/source_scope.py",
+        "engine/getittaxed/invoice_reports.py",
+        "engine/getittaxed/relations.py"
       ],
       "test_refs": [
         "test_scope_unknown_company.UnknownCompanyScopeTests.test_blank_company_cannot_silently_disappear_from_requested_all_branches",
         "test_scope_detail_candidates.ScopeDetailCandidateTests.test_unapproved_or_ungrounded_candidate_is_a_visible_scope_issue",
-        "test_scope_detail_candidates.ScopeDetailCandidateTests.test_partial_or_unavailable_candidate_identifiers_remain_scope_issues"
+        "test_scope_detail_candidates.ScopeDetailCandidateTests.test_partial_or_unavailable_candidate_identifiers_remain_scope_issues",
+        "test_universal_audit_reports.InvoiceSchedules.test_shifted_reordered_headings_branch_split_nested_rows_and_mutated_cutoff",
+        "test_universal_audit_reports.InvoiceSchedules.test_century_span_uses_explicit_years_and_refuses_ambiguous_details",
+        "test_universal_audit_reports.InvoiceSchedules.test_contradictory_profit_or_ambiguous_line_cannot_be_published"
       ],
       "coverage": "direct"
     },
@@ -2169,12 +2204,17 @@
       "requirement": "The application shall generate one separate final workbook per branch when the current template requests isolated branch reports.",
       "implementation_refs": [
         "engine/getittaxed/service.py",
-        "engine/getittaxed/publication.py"
+        "engine/getittaxed/publication.py",
+        "engine/getittaxed/invoice_reports.py",
+        "engine/getittaxed/relations.py"
       ],
       "test_refs": [
         "test_audit_memory.AuditMemoryTests.test_two_branch_service_learns_then_uses_current_threshold_and_current_amounts",
         "test_model_acceptance.ModelAcceptance.test_selected_model_protocol_double_passes_saved_two_branch_known_answer",
-        "test_model_acceptance.ModelAcceptance.test_missing_or_duplicate_branch_fails_known_answer"
+        "test_model_acceptance.ModelAcceptance.test_missing_or_duplicate_branch_fails_known_answer",
+        "test_universal_audit_reports.InvoiceSchedules.test_shifted_reordered_headings_branch_split_nested_rows_and_mutated_cutoff",
+        "test_universal_audit_reports.InvoiceSchedules.test_century_span_uses_explicit_years_and_refuses_ambiguous_details",
+        "test_universal_audit_reports.InvoiceSchedules.test_contradictory_profit_or_ambiguous_line_cannot_be_published"
       ],
       "coverage": "direct"
     },
@@ -2183,26 +2223,36 @@
       "section": 7,
       "requirement": "The application shall support both branch-level and consolidated deliverables in the same run when requested, with reconciliation between them.",
       "implementation_refs": [
-        "engine/getittaxed/service.py"
+        "engine/getittaxed/service.py",
+        "engine/getittaxed/consolidation.py",
+        "desktop/GetItTaxed.Desktop/MainWindow.WorkspaceConsolidation.cs"
       ],
       "test_refs": [
-        "test_audit_memory.AuditMemoryTests.test_two_branch_service_learns_then_uses_current_threshold_and_current_amounts"
+        "test_audit_memory.AuditMemoryTests.test_two_branch_service_learns_then_uses_current_threshold_and_current_amounts",
+        "test_consolidation.ConsolidationTests.test_same_run_verified_branches_and_consolidated_workbook",
+        "test_consolidation.ConsolidationTests.test_a_changed_branch_blocks_the_entire_consolidation",
+        "test_consolidation.ConsolidationTests.test_generated_headers_excluded_even_when_numeric"
       ],
-      "coverage": "gap",
-      "outstanding": "Simultaneous consolidated and isolated reconciliation is unproved."
+      "coverage": "partial",
+      "outstanding": "A confirmed secondary report reconciles selected additive outputs from the verified branches of a single run. Automatic in-run publication and nonadditive measures remain open."
     },
     {
       "id": "GIT-134",
       "section": 7,
       "requirement": "The application shall handle shared head-office or interbranch records using explicit allocation and elimination policies rather than duplicate attribution.",
       "implementation_refs": [
-        "engine/getittaxed/relation_stages.py"
+        "engine/getittaxed/relation_stages.py",
+        "engine/getittaxed/consolidation.py",
+        "desktop/GetItTaxed.Desktop/MainWindow.WorkspaceConsolidation.cs"
       ],
       "test_refs": [
-        "test_legacy_stock_expiry_recipes.CurrentStockExpiryTests.test_pending_credit_allocation_includes_nonselected_document_lines"
+        "test_legacy_stock_expiry_recipes.CurrentStockExpiryTests.test_pending_credit_allocation_includes_nonselected_document_lines",
+        "test_consolidation.ConsolidationTests.test_allocation_elimination_and_signed_branch_reconciliation",
+        "test_consolidation.ConsolidationTests.test_reject_ambiguous_stale_or_reused_source_and_bad_weights",
+        "test_consolidation.ConsolidationTests.test_independent_oracle_rejects_modified_branch_or_missing_posting"
       ],
-      "coverage": "gap",
-      "outstanding": "Document allocation does not implement interbranch eliminations."
+      "coverage": "partial",
+      "outstanding": "Explicit weights and paired eliminations are supported for selected same-unit measures. Multi-leg adjustments and foreign exchange reconciliation remain open."
     },
     {
       "id": "GIT-135",
@@ -2355,12 +2405,17 @@
       "requirement": "The application shall represent reporting periods with explicit inclusive or exclusive boundaries.",
       "implementation_refs": [
         "engine/getittaxed/calendar_math.py",
-        "engine/getittaxed/predicate_tree.py"
+        "engine/getittaxed/predicate_tree.py",
+        "engine/getittaxed/invoice_reports.py",
+        "engine/getittaxed/relations.py"
       ],
       "test_refs": [
         "test_deterministic_planner.DeterministicPlannerTests.test_day_offset_and_scope_dates_use_current_period",
         "test_deterministic_portable_operations.PortableOperationTests.test_leap_month_clamping_strict_boundary_and_word_day_duration",
-        "test_evidence.EvidenceTests.test_scoped_threshold_duplicates_lineage"
+        "test_evidence.EvidenceTests.test_scoped_threshold_duplicates_lineage",
+        "test_universal_audit_reports.InvoiceSchedules.test_shifted_reordered_headings_branch_split_nested_rows_and_mutated_cutoff",
+        "test_universal_audit_reports.InvoiceSchedules.test_century_span_uses_explicit_years_and_refuses_ambiguous_details",
+        "test_universal_audit_reports.InvoiceSchedules.test_contradictory_profit_or_ambiguous_line_cannot_be_published"
       ],
       "coverage": "direct"
     },
@@ -2740,13 +2795,15 @@
       "section": 9,
       "requirement": "The application shall use exact duplicates or an explicit business duplicate rule for deduplication; retain the removed row references and reason.",
       "implementation_refs": [
-        "engine/getittaxed/relations.py"
+        "engine/getittaxed/relations.py",
+        "engine/getittaxed/scheme_reports.py"
       ],
       "test_refs": [
         "test_evidence.EvidenceTests.test_scoped_threshold_duplicates_lineage",
         "test_deterministic_portable_operations.PortableOperationTests.test_explicit_deduplication_precedes_partitioned_control_totals",
         "test_relation_stages.RelationStageTests.test_exact_duplicates_require_available_values_in_all_compared_fields",
-        "test_universal_audit.DynamicAudit.test_exact_repeats_reconcile_complete_rows_before_projecting_amounts"
+        "test_universal_audit.DynamicAudit.test_exact_repeats_reconcile_complete_rows_before_projecting_amounts",
+        "test_universal_audit_scheme.SchemeReports.test_source_rows_and_exact_repeats_are_not_a_narrative_accounting_total"
       ],
       "coverage": "direct"
     },
@@ -3634,14 +3691,28 @@
       "section": 12,
       "requirement": "The application shall support dynamic array formulas and spill ranges with collision detection and correct result shape.",
       "implementation_refs": [
-        "engine/getittaxed/workbook_features.py"
+        "engine/getittaxed/workbook_features.py",
+        "engine/getittaxed/formula_arrays.py",
+        "engine/getittaxed/execution.py",
+        "engine/getittaxed/publication.py"
       ],
       "test_refs": [
         "test_workbook_computation_features.WorkbookComputationFeatureTests.test_array_and_data_table_follower_caches_are_unavailable",
-        "test_workbook_computation_features.WorkbookComputationFeatureTests.test_template_declares_calculated_ranges_even_without_follower_formulas"
+        "test_workbook_computation_features.WorkbookComputationFeatureTests.test_template_declares_calculated_ranges_even_without_follower_formulas",
+        "test_formula_arrays.SpillTests.test_numeric_spill_and_formula_references",
+        "test_formula_arrays.SpillTests.test_filtered_sort_unique",
+        "test_formula_arrays.SpillTests.test_refresh_cached_array_clears_stale_and_rebinds",
+        "test_formula_arrays.SpillTests.test_final_independent_gate_and_partial_publication",
+        "test_formula_arrays.SpillTests.test_static_or_merged_collision",
+        "test_formula_arrays.SpillTests.test_growing_declared_array_cannot_claim_neighbor",
+        "test_formula_arrays.SpillTests.test_boolean_spill_with_omitted_columns",
+        "test_formula_arrays.SpillTests.test_table_collision",
+        "test_formula_arrays.SpillTests.test_two_intersecting_dynamic_rectangles",
+        "test_formula_arrays.SpillTests.test_no_silent_scalar_or_shift",
+        "test_formula_arrays.SpillTests.test_repeated_stacking_and_broadcast"
       ],
-      "coverage": "gap",
-      "outstanding": "Array cache detection is distinct from dynamic spill execution."
+      "coverage": "partial",
+      "outstanding": "Fourteen dynamic array operations with bounded shapes and collision checks. General coercions, data-dependent follower addressing and native Excel compatibility remain open."
     },
     {
       "id": "GIT-230",
@@ -3675,13 +3746,18 @@
       "section": 12,
       "requirement": "The application shall resolve cross-workbook references from explicitly authorized source snapshots, never an arbitrary live external link.",
       "implementation_refs": [
-        "engine/getittaxed/workbook_references.py"
+        "engine/getittaxed/workbook_references.py",
+        "engine/getittaxed/workspace_links.py",
+        "desktop/GetItTaxed.Desktop/MainWindow.WorkspaceAudit.cs"
       ],
       "test_refs": [
-        "test_excel_references.WorkbookReferenceTests.test_recursive_names_and_external_references_are_not_fabricated"
+        "test_excel_references.WorkbookReferenceTests.test_recursive_names_and_external_references_are_not_fabricated",
+        "test_snapshot_binding.SnapshotBinding.test_numeric_range_multiple_absolute_references_and_formula_strings",
+        "test_snapshot_binding.SnapshotBinding.test_only_explicitly_supplied_bytes_for_indexed_office_link",
+        "test_snapshot_binding.SnapshotBinding.test_unselected_target_cached_formula_blank_or_changed_snapshot_refused"
       ],
-      "coverage": "gap",
-      "outstanding": "Rejecting external links does not implement authorized snapshot references."
+      "coverage": "partial",
+      "outstanding": "Explicit offline rebinding of one numeric snapshot into a new XLSX master. Multiple books, nonnumeric cells, shared formulas and external names remain unsupported."
     },
     {
       "id": "GIT-233",
@@ -3918,12 +3994,17 @@
       "requirement": "The application shall calculate gross margin and cost of goods sold using the current cost basis and signed sales/returns evidence.",
       "implementation_refs": [
         "engine/getittaxed/relation_stages.py",
-        "engine/getittaxed/analytics.py"
+        "engine/getittaxed/analytics.py",
+        "engine/getittaxed/invoice_reports.py",
+        "engine/getittaxed/relations.py"
       ],
       "test_refs": [
         "test_legacy_margin_cost_recipes.CurrentMarginCostRecipes.test_paid_plus_free_weighted_cost_and_signed_returns_use_gross_denominator",
         "test_legacy_margin_cost_recipes.CurrentMarginCostRecipes.test_saved_margin_report_retains_six_known_outputs_and_explicit_missing_net",
-        "test_analytics.AnalyticsTests.test_excel_and_csv_cross_format_master_relationship"
+        "test_analytics.AnalyticsTests.test_excel_and_csv_cross_format_master_relationship",
+        "test_universal_audit_reports.InvoiceSchedules.test_shifted_reordered_headings_branch_split_nested_rows_and_mutated_cutoff",
+        "test_universal_audit_reports.InvoiceSchedules.test_century_span_uses_explicit_years_and_refuses_ambiguous_details",
+        "test_universal_audit_reports.InvoiceSchedules.test_contradictory_profit_or_ambiguous_line_cannot_be_published"
       ],
       "coverage": "direct"
     },
@@ -3933,11 +4014,18 @@
       "requirement": "The application shall detect negative, low or exceptional margins according to dynamic template conditions rather than a predetermined margin threshold.",
       "implementation_refs": [
         "engine/getittaxed/deterministic/compiler.py",
-        "engine/getittaxed/relation_stages.py"
+        "engine/getittaxed/relation_stages.py",
+        "engine/getittaxed/invoice_reports.py",
+        "engine/getittaxed/relations.py"
       ],
       "test_refs": [
         "test_legacy_margin_cost_recipes.CurrentMarginCostRecipes.test_current_margin_boundary_and_missing_returns_preserve_proved_gross_margin",
-        "test_legacy_margin_cost_recipes.CurrentMarginCostRecipes.test_explicit_positive_revenue_guard_does_not_invent_nonnegative_cost_policy"
+        "test_legacy_margin_cost_recipes.CurrentMarginCostRecipes.test_explicit_positive_revenue_guard_does_not_invent_nonnegative_cost_policy",
+        "test_universal_audit_reports.InvoiceSchedules.test_shifted_reordered_headings_branch_split_nested_rows_and_mutated_cutoff",
+        "test_universal_audit_reports.InvoiceSchedules.test_century_span_uses_explicit_years_and_refuses_ambiguous_details",
+        "test_universal_audit_reports.InvoiceSchedules.test_contradictory_profit_or_ambiguous_line_cannot_be_published",
+        "test_universal_audit_reports.InvoiceSchedules.test_long_literal_is_text_only_in_verified_presentation_layout",
+        "test_universal_audit_reports.InvoiceSchedules.test_cross_export_invoice_conflict_blocks_even_a_second_record_below_cutoff"
       ],
       "coverage": "direct"
     },
@@ -4062,13 +4150,16 @@
       "requirement": "For historical 11.2 and 12.2 regressions, the application shall independently verify all eligible rows and correct date/field mappings rather than accepting a truncated or wrong data dump.",
       "implementation_refs": [
         "engine/getittaxed/deterministic/compiler.py",
-        "scripts/universal_acceptance.py"
+        "scripts/universal_acceptance.py",
+        "engine/getittaxed/scheme_reports.py",
+        "engine/getittaxed/relations.py"
       ],
       "test_refs": [
         "test_deterministic_planner.DeterministicPlannerTests.test_exact_snapshot_scope_cannot_reduce_missing_closing_data_to_zero",
         "test_deterministic_planner.DeterministicPlannerTests.test_snapshot_metadata_is_bound_to_exact_sample_end",
         "test_financial_execution_benchmark.FinancialExecutionBenchmark.test_complete_row_identity_oracle_rejects_a_duplicate_even_when_totals_are_unchanged",
-        "test_universal_acceptance.UniversalAcceptanceTests.test_complete_rebates_returns_credits_and_frequency_mutation"
+        "test_universal_acceptance.UniversalAcceptanceTests.test_complete_rebates_returns_credits_and_frequency_mutation",
+        "test_universal_audit_scheme.SchemeReports.test_source_rows_and_exact_repeats_are_not_a_narrative_accounting_total"
       ],
       "coverage": "external",
       "outstanding": "Verify untruncated detail and date binding against private source rows."
@@ -4081,14 +4172,17 @@
         "engine/getittaxed/relation_stages.py",
         "engine/getittaxed/deterministic/compiler.py",
         "engine/getittaxed/execution.py",
-        "scripts/universal_acceptance.py"
+        "scripts/universal_acceptance.py",
+        "engine/getittaxed/scheme_reports.py",
+        "engine/getittaxed/relations.py"
       ],
       "test_refs": [
         "test_deterministic_planner.DeterministicPlannerTests.test_grouped_multiple_measures_and_having",
         "test_deterministic_predicates.DeterministicPredicateTests.test_having_compares_named_group_measures_after_reduction",
         "test_universal_acceptance.UniversalAcceptanceTests.test_saved_mutations_and_metamorphic_invariants",
         "test_universal_acceptance.UniversalAcceptanceTests.test_complete_rebates_returns_credits_and_frequency_mutation",
-        "test_universal_audit.DynamicAudit.test_seeded_group_count_threshold_flips_only_newly_ineligible_groups"
+        "test_universal_audit.DynamicAudit.test_seeded_group_count_threshold_flips_only_newly_ineligible_groups",
+        "test_universal_audit_scheme.SchemeReports.test_source_rows_and_exact_repeats_are_not_a_narrative_accounting_total"
       ],
       "coverage": "direct"
     },
@@ -4226,13 +4320,23 @@
       "section": 14,
       "requirement": "The application shall replan only the affected dependency subgraph when an input revision changes a material rule or source.",
       "implementation_refs": [
-        "engine/getittaxed/planning.py"
+        "engine/getittaxed/planning.py",
+        "engine/getittaxed/deterministic/revisions.py",
+        "engine/getittaxed/deterministic/planner.py"
       ],
       "test_refs": [
-        "test_planning_contract_resume.PlanningContractResume.test_contract_or_input_change_preserves_pending_and_accepted_checkpoints"
+        "test_planning_contract_resume.PlanningContractResume.test_contract_or_input_change_preserves_pending_and_accepted_checkpoints",
+        "test_revision_planning.RevisionPlanning.test_material_rule_then_source_mutation_only_recompile_descendants",
+        "test_revision_planning.RevisionPlanning.test_formula_edit_static_input_and_removed_owner",
+        "test_revision_planning.RevisionPlanning.test_bound_cell_value_and_format_invalidate_filter_before_execution",
+        "test_revision_planning.RevisionPlanning.test_formula_cycle_cannot_reuse_old_edges",
+        "test_revision_planning.RevisionPlanning.test_signed_fragment_integrity_session_isolation_and_verified_parent",
+        "test_revision_planning.RevisionPlanning.test_new_matching_partition_and_duplicate_rebind",
+        "test_revision_planning.RevisionPlanning.test_only_automatic_worker_recommendations_may_vary_within_a_family",
+        "test_revision_planning.RevisionPlanning.test_application_worker_reuses_rules_and_verifies_new_saved_amounts"
       ],
-      "coverage": "gap",
-      "outstanding": "Safe invalidation does not establish minimal subgraph replanning across revisions."
+      "coverage": "partial",
+      "outstanding": "Authenticated deterministic recompilation within one session. Compound rules may invalidate more work. Other modes and session restarts use a fresh plan."
     },
     {
       "id": "GIT-270",
@@ -4323,13 +4427,18 @@
       "section": 14,
       "requirement": "The application shall support user cancellation of a branch or task scope while preserving unrelated completed evidence.",
       "implementation_refs": [
-        "engine/getittaxed/scheduler.py"
+        "engine/getittaxed/scheduler.py",
+        "engine/getittaxed/audit_scopes.py",
+        "desktop/GetItTaxed.Desktop/MainWindow.WorkspaceScopes.cs"
       ],
       "test_refs": [
-        "test_core.SchedulerTests.test_cancel_resume_and_deadline"
+        "test_core.SchedulerTests.test_cancel_resume_and_deadline",
+        "test_scope_control.ScopeControl.test_running_task_stops_dependents_and_resume_preserves_verified_receipts",
+        "test_scope_control.ScopeControl.test_whole_branch_without_claim_leaves_sibling_intact",
+        "test_scope_control.ScopeControl.test_stale_selection_invalid_identity_or_unknown_task_cannot_cancel_other_work"
       ],
-      "coverage": "gap",
-      "outstanding": "Run cancellation does not prove individual branch or task cancellation."
+      "coverage": "partial",
+      "outstanding": "Branch and task requests address outstanding scheduled work. Full installed cross-platform race and recovery coverage remains open."
     },
     {
       "id": "GIT-277",
@@ -4706,14 +4815,21 @@
       "requirement": "The application shall check semantic grounding against the exact template instruction and target before accepting a calculation result.",
       "implementation_refs": [
         "engine/getittaxed/requirements.py",
-        "engine/getittaxed/deterministic/language.py"
+        "engine/getittaxed/deterministic/language.py",
+        "engine/getittaxed/invoice_reports.py",
+        "engine/getittaxed/relations.py"
       ],
       "test_refs": [
         "test_output_contract.OutputContract.test_repair_cannot_shorten_reorder_relabel_or_replace_measures",
         "test_evidence_release.ReleaseEvidenceTests.test_projection_multiplier_and_threshold_need_template_grounding",
         "test_template_references.TemplateReferenceTests.test_wrong_selected_id_does_not_establish_scope_or_change_a_predicate",
         "test_universal_audit.DynamicAudit.test_verbs_and_comparator_mutations_cannot_turn_a_threshold_into_the_answer",
-        "test_universal_audit.DynamicAudit.test_ranked_outputs_tie_rules_order_and_cutoff_are_bound_to_actual_text"
+        "test_universal_audit.DynamicAudit.test_ranked_outputs_tie_rules_order_and_cutoff_are_bound_to_actual_text",
+        "test_universal_audit_reports.InvoiceSchedules.test_shifted_reordered_headings_branch_split_nested_rows_and_mutated_cutoff",
+        "test_universal_audit_reports.InvoiceSchedules.test_century_span_uses_explicit_years_and_refuses_ambiguous_details",
+        "test_universal_audit_reports.InvoiceSchedules.test_contradictory_profit_or_ambiguous_line_cannot_be_published",
+        "test_universal_audit_reports.InvoiceSchedules.test_long_literal_is_text_only_in_verified_presentation_layout",
+        "test_universal_audit_reports.InvoiceSchedules.test_cross_export_invoice_conflict_blocks_even_a_second_record_below_cutoff"
       ],
       "coverage": "direct"
     },
@@ -4769,12 +4885,17 @@
       "section": 16,
       "requirement": "The application shall require exact agreement with a trusted oracle for exact-valued operations and justified explicit tolerances only where the domain requires them.",
       "implementation_refs": [
-        "engine/getittaxed/acceptance.py"
+        "engine/getittaxed/acceptance.py",
+        "engine/getittaxed/invoice_reports.py",
+        "engine/getittaxed/relations.py"
       ],
       "test_refs": [
         "test_full_acceptance.FullAcceptance.test_exact_independent_workbook_and_scope_pass",
         "test_full_acceptance.FullAcceptance.test_wrong_amount_and_formula_cache_both_fail",
-        "test_full_acceptance.FullAcceptance.test_unexpected_populated_cell_is_not_silently_excluded"
+        "test_full_acceptance.FullAcceptance.test_unexpected_populated_cell_is_not_silently_excluded",
+        "test_universal_audit_reports.InvoiceSchedules.test_shifted_reordered_headings_branch_split_nested_rows_and_mutated_cutoff",
+        "test_universal_audit_reports.InvoiceSchedules.test_century_span_uses_explicit_years_and_refuses_ambiguous_details",
+        "test_universal_audit_reports.InvoiceSchedules.test_contradictory_profit_or_ambiguous_line_cannot_be_published"
       ],
       "coverage": "direct"
     },
@@ -5000,12 +5121,17 @@
       "requirement": "The application shall write only authorized output regions and preserve unrelated user-entered content.",
       "implementation_refs": [
         "engine/getittaxed/workbooks.py",
-        "engine/getittaxed/publication.py"
+        "engine/getittaxed/publication.py",
+        "engine/getittaxed/deterministic/planner.py",
+        "engine/getittaxed/service.py",
+        "engine/getittaxed/execution.py"
       ],
       "test_refs": [
         "test_service_release.ServiceReleaseTests.test_final_gate_rejects_writes_to_intentionally_preserved_cells",
         "test_noncontiguous_outputs.NoncontiguousOutputs.test_final_gate_rejects_a_write_in_a_static_spacer",
-        "test_noncontiguous_outputs.NoncontiguousOutputs.test_sparse_table_policy_preserves_a_static_spacer_input"
+        "test_noncontiguous_outputs.NoncontiguousOutputs.test_sparse_table_policy_preserves_a_static_spacer_input",
+        "test_instruction_preservation.UnresolvedText.test_partial_master_retains_instruction_but_clears_owned_stale_values",
+        "test_universal_audit_publication.ReportPublication.test_blank_detail_cells_and_precision_policy_run_through_the_cli"
       ],
       "coverage": "direct"
     },
@@ -5077,12 +5203,14 @@
       "implementation_refs": [
         "engine/getittaxed/execution.py",
         "engine/getittaxed/publication.py",
-        "scripts/universal_acceptance.py"
+        "scripts/universal_acceptance.py",
+        "engine/getittaxed/service.py"
       ],
       "test_refs": [
         "test_noncontiguous_outputs.NoncontiguousOutputs.test_exact_header_coordinates_publish_into_separated_columns",
         "test_service_release.ServiceReleaseTests.test_table_nonanchor_formula_and_shorter_output_are_published_consistently",
-        "test_universal_acceptance.UniversalAcceptanceTests.test_complete_rebates_returns_credits_and_frequency_mutation"
+        "test_universal_acceptance.UniversalAcceptanceTests.test_complete_rebates_returns_credits_and_frequency_mutation",
+        "test_universal_audit_publication.ReportPublication.test_blank_detail_cells_and_precision_policy_run_through_the_cli"
       ],
       "coverage": "direct"
     },
@@ -5091,13 +5219,18 @@
       "section": 17,
       "requirement": "The application shall expand output regions or split oversized tables only using an authorized layout policy that preserves every record and reference.",
       "implementation_refs": [
-        "engine/getittaxed/publication.py"
+        "engine/getittaxed/publication.py",
+        "engine/getittaxed/analytics_export.py",
+        "engine/getittaxed/audit_exports.py",
+        "desktop/GetItTaxed.Desktop/MainWindow.WorkspaceReview.cs"
       ],
       "test_refs": [
-        "test_partial_inventory_publication.PartialInventoryPublication.test_dynamic_table_headers_and_stale_tail_remain_unresolved_without_candidate_mutation"
+        "test_partial_inventory_publication.PartialInventoryPublication.test_dynamic_table_headers_and_stale_tail_remain_unresolved_without_candidate_mutation",
+        "test_consolidation.ConsolidationTests.test_split_workbook_readback_every_boundary_and_no_overwrite",
+        "test_audit_exports.AuditExportTests.test_authorized_split_preserves_complete_cells_references_and_formula_text"
       ],
-      "coverage": "gap",
-      "outstanding": "Rejecting over-capacity layouts is distinct from authorized split and expansion."
+      "coverage": "partial",
+      "outstanding": "An approved split policy handles new verified XLSX registers with repeated headers and complete row identities. In-place template region expansion and reference rewriting remain open."
     },
     {
       "id": "GIT-329",
@@ -5119,12 +5252,15 @@
       "section": 17,
       "requirement": "The application shall preserve or regenerate dependent formulas and remove invalid stale cached results when an upstream input is unresolved.",
       "implementation_refs": [
-        "engine/getittaxed/publication.py"
+        "engine/getittaxed/publication.py",
+        "engine/getittaxed/deterministic/planner.py",
+        "engine/getittaxed/service.py"
       ],
       "test_refs": [
         "test_excel_references.WorkbookReferenceTests.test_shared_formula_translation_and_cache_publication_preserve_definition",
         "test_service_release.ServiceReleaseTests.test_unresolved_template_operand_cannot_supply_a_verified_formula_value",
-        "test_partial_table_publication.PartialPersistenceAndPublication.test_actual_saved_report_keeps_known_values_and_clears_only_unknown_current_cells"
+        "test_partial_table_publication.PartialPersistenceAndPublication.test_actual_saved_report_keeps_known_values_and_clears_only_unknown_current_cells",
+        "test_instruction_preservation.UnresolvedText.test_partial_master_retains_instruction_but_clears_owned_stale_values"
       ],
       "coverage": "direct"
     },
@@ -5197,7 +5333,8 @@
         "test_audit_exports.AuditExportTests.test_completed_workbook_parity_consent_and_tampering",
         "test_audit_exports.AuditExportTests.test_quoted_text_and_unicode_survive_or_fail_explicitly",
         "test_audit_exports.AuditExportTests.test_no_missing_rows_at_pdf_page_boundaries",
-        "test_audit_exports.AuditExportTests.test_text_validation_cannot_share_writer_omissions"
+        "test_audit_exports.AuditExportTests.test_text_validation_cannot_share_writer_omissions",
+        "test_audit_exports.AuditExportTests.test_authorized_split_preserves_complete_cells_references_and_formula_text"
       ],
       "coverage": "partial",
       "outstanding": "Verified results registers round-trip across CSV, JSON, PDF and DOCX. PDF rejects characters outside the built-in font. Independent native readability and unrestricted layout parity need further evidence."
@@ -5413,12 +5550,14 @@
       "requirement": "The application shall record duplicate removal decisions and affected original row identities.",
       "implementation_refs": [
         "engine/getittaxed/execution.py",
-        "engine/getittaxed/relations.py"
+        "engine/getittaxed/relations.py",
+        "engine/getittaxed/scheme_reports.py"
       ],
       "test_refs": [
         "test_evidence.EvidenceTests.test_scoped_threshold_duplicates_lineage",
         "test_deterministic_portable_operations.PortableOperationTests.test_explicit_deduplication_precedes_partitioned_control_totals",
-        "test_universal_audit.DynamicAudit.test_exact_repeats_reconcile_complete_rows_before_projecting_amounts"
+        "test_universal_audit.DynamicAudit.test_exact_repeats_reconcile_complete_rows_before_projecting_amounts",
+        "test_universal_audit_scheme.SchemeReports.test_source_rows_and_exact_repeats_are_not_a_narrative_accounting_total"
       ],
       "coverage": "direct"
     },
@@ -6694,7 +6833,9 @@
       "test_refs": [
         "test_inventory_capacity.InventoryCapacity.test_allowed_large_pages_are_split_before_native_prompt_ceiling_without_losing_originals",
         "test_context_selection.ContextSelectionTests.test_selects_smaller_pages_by_counting_every_initial_request_and_preserves_input",
-        "test_template_references.TemplateReferenceTests.test_fragmented_record_requires_every_original_fragment"
+        "test_template_references.TemplateReferenceTests.test_fragmented_record_requires_every_original_fragment",
+        "test_planning_compaction.CompactPlanning.test_lossless_inverse_across_page_sizes_with_repeated_formats",
+        "test_planning_compaction.CompactPlanning.test_only_complete_delivered_originals_can_authorize_handles"
       ],
       "coverage": "direct"
     },

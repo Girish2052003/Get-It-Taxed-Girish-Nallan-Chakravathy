@@ -475,7 +475,7 @@ def _reconstruct_detail(mapped, rule):
     return [row for row in mapped if row["row"] in selected], removed
 
 
-def _mapped_source_records(table, mapping):
+def _mapped_source_records(table, mapping, *, physical_identity=False):
     """Map captured physical cells before any inferred context can affect a key."""
     from .source_headers import candidate_cells
 
@@ -489,6 +489,8 @@ def _mapped_source_records(table, mapping):
                 "refs": ref,
                 "values": {k: record["values"].get(v) for k, v in mapping.items()},
                 "evidence": {
+                    **({"physical_identity": hashlib.sha256(canonical(record["values"]).encode()).hexdigest()}
+                       if physical_identity else {}),
                     "row_role": record["evidence"].get("row_role", "detail"),
                     "role_reason": record["evidence"].get("role_reason"),
                     "unavailable_fields": {k: missing[v] for k, v in mapping.items() if v in missing},
@@ -659,6 +661,23 @@ def _source(node, op, context, verify, trace, files, checked, seen):
             # every physical row attributed to the actual scope exclusion.
             _, heading = interpret_header(table, mapped, node.spec["header"], verify=verify)
         kept, excluded = [], {"metadata_" + rejected: [r["row"] for r in mapped]}
+    elif "observed_scheme_listing" in op:
+        from .scheme_reports import records
+        from .source_headers import interpret_header
+        mapped = _mapped_source_records(table, node.mapping)
+        detail, heading = interpret_header(table, mapped, node.spec["header"], verify=verify)
+        kept, excluded, receipt = records(detail, dims["date"], verify)
+        excluded["source_header"] = [item["row"] for item in heading]
+        trace.setdefault("scheme_reports", []).append({"table_id": table["id"], **receipt})
+    elif "invoice_margin" in op:
+        from .invoice_reports import invoices
+        from .source_headers import interpret_header
+        mapped = _mapped_source_records(table, node.mapping, physical_identity=True)
+        detail, heading = interpret_header(table, mapped, node.spec["header"], verify=verify)
+        kept, excluded, receipt = invoices(detail, op["invoice_margin"], dims, verify,
+                                           seen.setdefault(("invoice_identities",), {}), trace.get("source_row_policy"))
+        excluded["source_header"] = [item["row"] for item in heading]
+        trace.setdefault("invoice_reports", []).append({"table_id": table["id"], **receipt})
     else:
         mapped, body, structural, section_context, heading = _source_population(
             table, node.mapping, node.spec.get("detail_key"), node.spec.get("context_fields"),

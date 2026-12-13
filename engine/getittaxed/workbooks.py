@@ -140,7 +140,8 @@ def read_cell(cell, strings):
 
 def formula_refs(formula, sheet, snapshot=None, cell=None):
     try:
-        tokens = Tokenizer(formula).items
+        from .formula_arrays import normalize
+        tokens = Tokenizer(normalize(formula)).items
     except (TokenizerError, IndexError, ValueError):
         return [], [formula]
     refs, unknown = [], []
@@ -501,6 +502,13 @@ def inspect_template(path):
                 except (ValueError, IndexError, TypeError) as exc:
                     unsupported.append({"feature": "defined_name_semantics", "name": defined["name"],
                                         "local_sheet_id": defined["local_sheet_id"], "reason": str(exc)})
+    # Keep declared range evidence in computation_features. Only template
+    # arrays recognized by our evaluator can proceed to task verification.
+    from .formula_arrays import declared
+    checked_arrays = {(s["name"], c["address"], declared(c)) for s in sheets for c in s["cells"]
+                      if c.get("formula_attributes", {}).get("t") == "array" and declared(c)}
+    unsupported = [f for f in unsupported if f.get("feature") != "array_formula" or
+                   (f.get("sheet"), f.get("anchor"), f.get("range")) not in checked_arrays]
     props = root.find(tag("workbookPr"))
     epoch = "1904" if props is not None and props.get("date1904") in ("1", "true") else "1900"
     return {
@@ -584,7 +592,9 @@ def patch_sheet(tree, writes, warnings):
                             and w['value'] == '=' + (previous_formula.text or '')
                             and previous_formula.get('t') == 'shared'
                             and all(kind == 'shared' and ident == previous_formula.get('si') for _, kind, ident in reservations))
-            if not (clear_cache or clear_value or shared_cache):
+            array_cache = all(kind == "array" and w.get("spill_anchor") == address(*area[:2])
+                              for area, kind, _ in reservations)
+            if not (clear_cache or clear_value or shared_cache or array_cache):
                 raise ValueError(f"Cannot overwrite array/shared formula range {loc}")
         if previous_formula is not None and w["kind"] != "formula":
             raise ValueError(f"Cannot replace existing formula with a scalar at {loc}")
@@ -605,6 +615,8 @@ def patch_sheet(tree, writes, warnings):
             if previous_formula is not None and value != "=" + (previous_formula.text or ""):
                 raise ValueError(f"Cannot change existing formula at {loc}")
             new = ET.Element(tag("f"), dict(previous_formula.attrib) if previous_formula is not None else {})
+            if w.get("spill_anchor") == loc:
+                new.attrib.update({"t": "array", "ref": w["spill_range"]})
             new.text = value[1:]
         elif value is None:
             # Only the caller's explicit owned-output clear reaches this branch.
@@ -840,6 +852,8 @@ def write_report(template_path, output_path, writes, annotations=None):
         snapshot = Path(temp) / "original"
         staged = Path(temp) / "report"
         shutil.copyfile(source, snapshot)
+        from .formula_arrays import check_writes
+        check_writes(snapshot, [w for group in groups.values() for w in group])
         with zipfile.ZipFile(snapshot) as package:
             _, links, layout = package_layout(package)
             number_formats = NumberFormatCatalog(package, links, xml)

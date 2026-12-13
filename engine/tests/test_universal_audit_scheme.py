@@ -1,0 +1,127 @@
+"""Synthetic source rows test exact repeats and quantity threshold accounting."""
+
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from getittaxed import execution, service, sources, workbooks
+from getittaxed.deterministic import DeterministicPlanner
+from openpyxl import Workbook, load_workbook
+
+
+class SchemeReports(unittest.TestCase):
+    def test_source_rows_and_exact_repeats_are_not_a_narrative_accounting_total(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            source = root / "source"
+            source.mkdir()
+            columns = [
+                "Date",
+                "Item code",
+                "Item",
+                "Pack",
+                "Bill no",
+                "Party Name",
+                "Batch",
+                "Qty",
+                "Free",
+                "Sale rate",
+                "Actual scheme",
+                "Actual Diff.SCM",
+                "Diff Amount",
+            ]
+
+            def save(path, rows):
+                book = Workbook()
+                for row in rows:
+                    book.active.append(row)
+                book.save(path)
+                book.close()
+
+            template = root / "plan.xlsx"
+            save(
+                template,
+                [
+                    ["Company: Wave"],
+                    ["Period: Q1 2126"],
+                    ["Repeated source rows", "Remove exact repeats"],
+                    ["Total value of invalid scheme products issued as scheme"],
+                    ["Sale quantity above 30 units shown below"],
+                    columns,
+                ],
+            )
+            for i in [1, 2]:
+                save(
+                    source / f"source{i}.xlsx",
+                    [
+                        ["Wave"],
+                        ["Branch: Harbor"],
+                        ["Invalid scheme issued"],
+                        ["Date : 01-Jan-26 To : 31-Mar-26"],
+                        [],
+                        columns,
+                        ["2126-02-01", "C", "Alpha", "box", "001", "Name", "B", 31, 3, 7, "5+1", 1, 7],
+                        ["2126-02-02", "C", "Alpha", "box", str(i), "Name", "B", 30, 3, 7, "5+1", 1, 7],
+                    ],
+                )
+            snapshot = workbooks.inspect_template(template)
+            inv = sources.index_sources(source, root / "cache")
+            plan = DeterministicPlanner(root / "run").build(snapshot, inv)
+            (task,) = plan["tasks"]
+            self.assertEqual("table", task["kind"], task["operation"].get("reason"))
+            self.assertTrue(any("accounting total" in issue["reason"] for issue in plan["issues"]))
+            ctx = {
+                "template_path": str(template),
+                "inventory": inv,
+                "upstream": {},
+                "cell_input_policy": execution.build_cell_input_policy(plan, snapshot),
+            }
+            ctx["scope"] = service.discover_scopes(plan, inv, context=ctx)[0]
+            result = execution.execute_task(task, ctx)
+            self.assertEqual("computed", result["status"], result.get("reason"))
+            self.assertEqual(13, len(result["writes"]))
+            self.assertTrue(execution.verify_task(task, result, ctx)["passed"])
+            task["operation"]["filters"][0]["op"] = "ge"
+            self.assertEqual("ungrounded_requirement", execution.execute_task(task, ctx)["category"])
+
+            book = load_workbook(template)
+            book.active["M7"].number_format = "0.00"
+            book.save(template)
+            book.close()
+            for path in source.glob("*.xlsx"):
+                book = load_workbook(path)
+                book.active["M7"] = "7.000000000000001"
+                book.save(path)
+                book.close()
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-B",
+                    "-m",
+                    "getittaxed",
+                    "run",
+                    "--mode",
+                    "deterministic",
+                    "--data-dir",
+                    str(root / "state"),
+                    "--source",
+                    str(source),
+                    "--template",
+                    str(template),
+                    "--output",
+                    str(root / "output"),
+                ],
+                capture_output=True,
+                timeout=60,
+            )
+            run = json.loads(next((root / "state").glob("runs/*/run.json")).read_text())
+            self.assertEqual("partial", run["status"])
+            self.assertTrue(any("significant" in i.get("reason", "") for i in run["issues"]), run["issues"][:4])
+            saved = load_workbook(run["reports"][0], data_only=True)
+            self.assertEqual("001", saved.active["E7"].value)
+            self.assertIsNone(saved.active["M7"].value)
+            self.assertEqual(12, run["summary"]["verified_cells"])
+            saved.close()

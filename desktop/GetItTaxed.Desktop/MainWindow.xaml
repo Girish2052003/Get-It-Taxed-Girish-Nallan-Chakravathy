@@ -129,6 +129,7 @@
                                     <Button x:Name="RefreshAuditButton" Content="Refresh status" Click="RefreshAudit_Click" Margin="0,0,8,6" />
                                     <Button x:Name="OpenActiveOutputButton" Content="Open output folder" Click="OpenActiveOutput_Click" Margin="0,0,8,6" />
                                 </WrapPanel>
+                                <StackPanel x:Name="ScopedCancellationHost" />
                             </StackPanel>
                         </Border>
                         <Border Style="{StaticResource Card}">

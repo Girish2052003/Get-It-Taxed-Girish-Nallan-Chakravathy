@@ -86,6 +86,41 @@ class AuditExportTests(unittest.TestCase):
                 call("audit.export", **request, output_path=str(pending))
             self.assertFalse(pending.exists())
 
+    def test_authorized_split_preserves_complete_cells_references_and_formula_text(self):
+        from openpyxl import load_workbook
+        case = challenge(self.root / "fixture", 118, "base")
+        with host(self.root / "state") as call:
+            configure(call)
+            record = run_audit(call, case, self.root / "reports", "deterministic")
+            path = self.root / "parts.xlsx"
+            args = {"run_id": record["run_id"], "report_path": record["reports"][0],
+                    "confirmed": True, "output_path": str(path)}
+            for layout in [None, {"split": False, "rows_per_part": 2}, {"split": True, "rows_per_part": True},
+                           {"split": True, "rows_per_part": 1048576}]:
+                with self.assertRaisesRegex(ValueError, "split layout"):
+                    call("audit.export", **args, layout=layout)
+                self.assertFalse(path.exists())
+            saved = call("audit.export", **args, layout={"split": True, "rows_per_part": 2})
+            self.assertEqual(saved["parts"], ["Results", "Results 2"])
+            book = load_workbook(path)
+            rows = []
+            for sh in book:
+                self.assertFalse(any(c.data_type == "f" for row in sh for c in row))
+                it = sh.values
+                header = next(it)
+                rows.extend(dict(zip(header, row)) for row in it)
+            self.assertEqual([x["Ordinal"] for x in rows], ["1", "2", "3"])
+            from decimal import Decimal
+            self.assertEqual({x["Cell"]: Decimal(x["Value"]) for x in rows},
+                             {k: Decimal(v) for k,v in case["expected"].items()})
+            original = self.root / "register.json"
+            call("audit.export", **{**args, "output_path": str(original)})
+            raw = json.loads(original.read_text(encoding="utf-8"))
+            self.assertEqual([(x["Cell"], x["Value"], x["Formula"]) for x in rows],
+                             [(x["cell"], x["value"], x["formula"]) for x in raw["cells"]])
+            self.assertEqual({x["Report sha256"] for x in rows}, {saved["report_sha256"]})
+            self.assertEqual(next(x["Formula"] for x in rows if x["Cell"] == "N8"), "="+case["targets"][0]+"*2")
+
     def test_quoted_text_and_unicode_survive_or_fail_explicitly(self):
         data = {"scope": {"company": "அறம்", "branch": "B"}, "cells": [
             {"sheet": "தமிழ்", "cell": "D3", "value": "=1+2", "task_id": "@example", "status": "verified",

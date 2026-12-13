@@ -25,6 +25,7 @@ class DeterministicPlanner:
         self.memory_store = memory_store
         self.settings = settings or {}
         self._discovery = None
+        self.revision = None
         self._guidance = None
         self._advice = None
         self.reviewed_scope = {}
@@ -77,12 +78,16 @@ class DeterministicPlanner:
                     "guidance_sha256": fingerprint(self._guidance), "advice_sha256": fingerprint(self._advice)}
         path = self.run_dir / "deterministic-planning" / (fingerprint([requirement["sheet"], requirement["target"], getattr(self, "active_manifest_sha256", None)]) + ".json")
         if path.exists():
+            if self.revision is not None:
+                raise PlanError("An unexpected task checkpoint appeared during revision planning.")
             retained = json.loads(path.read_text(encoding="utf-8"))
             body = {key: value for key, value in retained.items() if key != "sha256"}
             if retained.get("sha256") != fingerprint(body) or retained.get("identity") != identity:
                 raise PlanError("The retained deterministic compilation differs from the current committed contract or inputs.")
             return retained["task"]
-        task = self.compile_task(requirement, template, inventory, scope)
+        task = self.revision.restore(requirement["sheet"] + "!" + requirement["target"]) if self.revision else None
+        if task is None:
+            task = self.compile_task(requirement, template, inventory, scope)
         body = {"identity": identity, "task": task, "attempts": 1,
                 "policy": "Current immutable inputs. Replays do not create a new logical attempt or consult newer learned state."}
         atomic_json(path, {**body, "sha256": fingerprint(body)})
@@ -118,6 +123,8 @@ class DeterministicPlanner:
         grouped = {}
         for requirement in manifest["requirements"]:
             grouped.setdefault((requirement["sheet"], requirement["target"]), []).append(requirement)
+        if self.revision:
+            self.revision.prepare(self, template, inventory, scope, grouped, original, issues)
         uncertain_scope = any(issue.get("category") == "scope_ambiguous" for issue in issues)
         for index, (key, requirements) in enumerate(grouped.items(), 1):
             self._active()
@@ -147,7 +154,15 @@ class DeterministicPlanner:
                 classification = "unresolved" if key in unknown else "static" if cell.get("value") not in (None, "") else "blank"
                 plan["cells"].append({"sheet": key[0], "cell": key[1], "kind": classification,
                                       "reason": "Current material wording remains unresolved." if key in unknown else "Preserve the current non-output cell and its original formatting."})
-        attach_formula_dependencies(plan, template)
+                # A non-output instruction can require investigation while its
+                # text remains part of the master. The final gate still clears
+                # every required target and every owned but unresolved result.
+                if (key in unknown and not cell.get("formula") and cell.get("data_type") in {"s", "inlineStr", "str"}
+                        and isinstance(cell.get("value"), str) and any(ch.isalpha() for ch in cell["value"])):
+                    plan["cells"][-1]["classification_unknown"] = True
+        attach_formula_dependencies(plan, template, revision=self.revision)
+        if self.revision:
+            self.revision.retain(plan["tasks"])
         for req in manifest["requirements"]:
             if not original.get((req["sheet"], req["target"]), {}).get("formula"):
                 continue
@@ -178,6 +193,8 @@ class DeterministicPlanner:
             "template_sha256": template["sha256"], "source_sha256": inventory.get("sha256"),
             "manifest_sha256": manifest["sha256"], "plan_sha256": fingerprint(plan),
             **plan["deterministic"]})
+        if self.revision:
+            self.revision.publish(plan)
         self.reviewed_fragments = [{"tasks": copy.deepcopy(plan["tasks"]), "cells": copy.deepcopy(plan["cells"]), "issues": copy.deepcopy(plan["issues"])}]
         return plan
 

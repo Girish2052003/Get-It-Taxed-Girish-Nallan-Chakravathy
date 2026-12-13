@@ -52,6 +52,7 @@ public sealed partial class MainWindow
         Action(operations, "Choose models for this audit", () => NavigateAsync("Providers"),
             () => ready && (RunIsBusy(activeRun) || AuditModelRouting.IsPaused(activeRun)));
         Action(operations, "Open output folder", () => { OpenLocal(activeRun.Text("output_dir")); return Task.CompletedTask; }, () => ready && Directory.Exists(activeRun.Text("output_dir")));
+        BuildScopedCancellation(progress, () => activeRun.Text("run_id"));
         progress.Children.Add(auditActivity);
         progress.Children.Add(Hint("Rechecking uses the current verifier. Earlier reports remain historical until the checks finish; original attempts and spent budgets are retained."));
         refreshers["Audit"] = RefreshActiveAsync;

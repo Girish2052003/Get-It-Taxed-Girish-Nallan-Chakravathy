@@ -29,10 +29,10 @@ def _load_bound(path, digest):
     return json.loads(raw)
 
 
-def _records(app, record, report):
+def _records(app, record, report, *, validated=None):
     from .service import final_accountability
     run_id = record["run_id"]
-    result = app.memory._validated_run(app._run_path(run_id), record)
+    result = validated if validated is not None else app.memory._validated_run(app._run_path(run_id), record)
     if result is None:
         raise ValueError("Demonstrations and model samples are ineligible for verified audit exports.")
     directory, _, template, inventory, manifest, branches, hashes = result
@@ -293,8 +293,16 @@ def export_report(app, params):
     report = checked_path(params["report_path"])
     target = checked_path(params["output_path"], must_exist=False)
     suffix = target.suffix.lower()
-    if suffix not in _WRITERS:
-        raise ValueError("Supported audit result exports are CSV, PDF, DOCX and JSON.")
+    if suffix not in _WRITERS and suffix != ".xlsx":
+        raise ValueError("Supported audit result exports are XLSX, CSV, PDF, DOCX and JSON.")
+    layout = params.get("layout")
+    if suffix == ".xlsx":
+        if (not isinstance(layout, dict) or set(layout) != {"split", "rows_per_part"}
+                or layout["split"] is not True or type(layout["rows_per_part"]) is not int
+                or not 1 <= layout["rows_per_part"] <= 1048575):
+            raise ValueError("Confirm the split layout and choose 1 to 1,048,575 records per worksheet.")
+    elif layout is not None:
+        raise ValueError("Use the split layout only with an XLSX results register.")
     protected = [app.data_dir, record["source_path"], *record.get("extra_source_paths", [])]
     if target.exists() or any(target.is_relative_to(Path(p).resolve()) for p in protected):
         raise ValueError("Choose a new file outside the source and private application folders.")
@@ -302,7 +310,20 @@ def export_report(app, params):
     data = _records(app, record, report)
     with tempfile.TemporaryDirectory(prefix=".audit-export-", dir=target.parent) as temp:
         staged = Path(temp) / ("report" + suffix)
-        _WRITERS[suffix](staged, data)
+        if suffix == ".xlsx":
+            from .analytics_export import write_tabs
+            fields = ["ordinal", *data["cells"][0], *data["scope"]]
+            def values():
+                for index, cell in enumerate(data["cells"], 1):
+                    complete = {"ordinal": index, **cell, **data["scope"]}
+                    if set(complete) != set(fields):
+                        raise ValueError("The audit cells do not share the selected register schema.")
+                    yield [complete[key] for key in fields]
+            parts = write_tabs(staged, [("Results", fields, values())], rows_per_part=layout["rows_per_part"])
+            if sum(item[1]-1 for item in parts.values()) != len(data["cells"]):
+                raise ValueError("The split workbook does not account for all verified results.")
+        else:
+            _WRITERS[suffix](staged, data)
         if os.name != "nt":
             staged.chmod(0o600)
         digest = wb.digest_file(staged)
@@ -318,4 +339,5 @@ def export_report(app, params):
     count = len(data["cells"])
     return {"summary": f"Reopened and checked {count} saved result cells in {suffix[1:].upper()}.",
             "export_path": str(target), "sha256": digest, "format": suffix[1:], "cells": count,
-            "report_sha256": data["scope"]["report_sha256"], "verified": True}
+            "report_sha256": data["scope"]["report_sha256"], "verified": True,
+            **({"layout": layout, "parts": list(parts)} if suffix == ".xlsx" else {})}

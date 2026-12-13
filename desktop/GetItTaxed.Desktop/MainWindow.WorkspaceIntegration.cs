@@ -7,6 +7,7 @@ using System.Windows.Controls;
 #else
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using Avalonia.VisualTree;
 #endif
 
 namespace GetItTaxed.Desktop;
@@ -39,6 +40,31 @@ public partial class MainWindow
                 button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await (wsProbeClick ?? throw new InvalidOperationException("Workspace button did not dispatch " + button.Content));
             }
+#if !WINDOWS
+            async Task RequestTheme(string buttonLabel, string expectedTheme)
+            {
+                wsPrompt.Text = "Set theme to dark";
+                var sending = Click(wsSend);
+                if (Avalonia.Application.Current?.ApplicationLifetime is not Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime app)
+                    throw new InvalidOperationException("The dialog probe requires an active desktop lifetime.");
+                Button? choice = null;
+                for (int attempt = 0; attempt < 100 && !sending.IsCompleted && choice is null; attempt++)
+                {
+                    await Task.Delay(20);
+                    choice = app.Windows.SingleOrDefault(w => w.Title == "Confirm changes")?
+                        .GetVisualDescendants().OfType<Button>().SingleOrDefault(b => (string?)b.Content == buttonLabel);
+                }
+                if (choice is null) throw new InvalidOperationException("The preference command did not request confirmation.");
+                choice.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await sending;
+                var stored = await RequestAsync("workspace.settings", new() { ["mode"] = "deterministic" });
+                LearningRequire(stored["effective"].Text("theme") == expectedTheme, "The confirmed theme and the stored preference disagree.");
+            }
+            await RequestTheme("Cancel", "system");
+            await RequestTheme("Continue", "dark");
+            await WriteWorkspaceAsync("workspace.reset", new() { ["key"] = "theme" });
+            wsPrompt.Text = "";
+#endif
             templateFolder.Text = Path.GetDirectoryName(demo.Text("template_path"));
             await DiscoverTemplatesAsync();
             LearningRequire(discoveredMasters.ItemsSource!.Cast<string>().Any(path => Path.GetFullPath(path) == Path.GetFullPath(demo.Text("template_path"))),

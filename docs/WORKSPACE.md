@@ -37,3 +37,27 @@ Conversation history and tracking are opt-in. Clear them separately. Workspace b
 Scanned documents require a separate local review. OCR uses system-installed Tesseract and language data. Scanned PDFs also need Poppler. Compare words, coordinates and amounts to the original and correct any errors before confirming the new JSONL evidence file. OCR alone cannot verify amounts.
 
 See the [acceptance procedure](specs/v07-acceptance.md) for what has to be tested before publication. A historical report for another period cannot prove the current figures.
+
+## Review a linked master or a revised audit
+
+**Use an approved snapshot** creates a new local copy of a master that refers to a second Excel file. Choose both XLSX files independently. Check the source hash, worksheet names, dates, company, example cells and every proposed formula change. Approval copies the referenced numeric constants into visible input tabs in the new master. A link stored by Excel as a numeric index depends on your explicit choice of file. The engine never follows the stored link. This operation handles one workbook and direct A1 cells or rectangles. It rejects missing values, cached calculations and unsupported references. Run a fresh audit on the saved copy.
+
+When repeating a deterministic audit in the same session, the planner can reuse verified planning work. It checks which rules depend on the revisions, then executes and verifies all amounts again. See [revision planning](specs/revision-planning.md) and [dynamic formulas](specs/dynamic-arrays.md) for the applicable limits.
+
+While tasks are running, refresh the branch list, select a branch and optionally choose one task. Confirm the scope before stopping it. A request can stop only outstanding work. A task that depends on a stopped result cannot be published as verified. Already started attempts count against the same repair limit on resume. The separate whole-run stop remains available.
+
+## Combine verified branch results
+
+After all branches in a run verify, select the measures you want to add. Check units and scope. A percentage, average or point-in-time balance cannot generally be added across populations. For shared amounts, specify a complete set of positive allocation weights that total one. For an interbranch elimination, identify the two matching entries and supply a reason. Review every proposed adjustment before saving. Keep the original branch reports with the new workbook. It records source references, postings and a reconciliation for the selected measures. It cannot certify the economic intent of an allocation or establish that the source omitted no transactions.
+
+To split a long results register, choose XLSX, set the number of records per sheet and approve the split. Every part repeats the header. Check the ordinal column, original sheet and cell, and commitments to the report and its evidence. Formulas are displayed as text. The original workbook is unchanged.
+
+## Invoice losses
+
+For supported invoice-level schedules the engine checks the current labels, office, report dates and percentage threshold. It distinguishes per-item lines from invoice totals and preserves the reported percentage. The diagnostic checks for ordinary spreadsheet serialization and display rounding use a 0.000001 profit residual and 0.0051 percentage points. Those checks cannot change the measured input, the threshold comparison or the saved output. Evidence records nonzero profit residuals. Review the supplied percentage basis, any residuals and the separate claim documents. This calculation alone cannot verify a claim reimbursement.
+
+A standalone list may contain reported amounts longer than Excel's 15 significant digits. If the target is an eligible blank General or text cell and the listing has no downstream financial consumers, a marked partial report can preserve the original decimal as text. The accountability record identifies those cells. The app blocks publication as a verified financial workbook when it cannot guarantee numeric use. Review those values in the original evidence.
+
+For quantity exceptions in promotion exports, the current comparison and quantity field control the observed list. Exact repeats require the current duplicate policy and a matching full record. A listing cannot answer an independent request for an accounting total, a different promotion category or an absent branch.
+
+For detailed coverage, see the [interface and settings](specs/aiux-acceptance.md), [business analytics](specs/ubae-acceptance.md) and [forecasting](specs/ufe-acceptance.md) acceptance guides.

@@ -424,7 +424,11 @@ def build_cell_input_policy(plan, template):
             bands.append({"sheet": task["sheet"].casefold(), "row": row, "column": col,
                           "width": query_output_width(task["operation"]), "task_id": task["id"],
                           **({"column_offsets": offsets} if offsets != list(range(len(offsets))) else {})})
+    dependent = {name for t in plan["tasks"] for name in t.get("depends_on", [])}
+    presentation = [t["id"] for t in plan["tasks"] if t["id"] not in dependent
+                    and ("invoice_margin" in t["operation"] or "observed_scheme_listing" in t["operation"])]
     return {"version": 1, "template_sha256": template["sha256"], "static_cells": sorted(set(static)),
+            **({"presentation_tables": presentation} if presentation else {}),
             "verified_blank_cells": sorted(set(verified_blanks)),
             "table_bands": bands, "written_cells": []}
 
@@ -529,6 +533,18 @@ def validate_task_grounding(task, context=None, *, template_cells=None, cell_pol
     policy = load_cell_input_policy(context, cell_policy)
     if kind == "unresolved":
         return
+    if "observed_scheme_listing" in op or kind == "table" and any(
+        re.match(r"\s*sales? (?:quantity|qty\.?)\s+(?:having )?(?:more than|above|at least|>=|>)",
+                 ref.get("text", ""), re.I) for ref in task.get("requirement_refs", [])
+    ):
+        from .scheme_reports import check_grounding
+        check_grounding(task, _template_cells(context, template_cells), context)
+    if "invoice_margin" in op or kind == "table" and any(
+        re.match(r"\s*[*•]?\s*(?:gross loss|loss percentage)\s+(?:more than|above|at least|>=|>)",
+                 ref.get("text", ""), re.I) for ref in task.get("requirement_refs", [])
+    ):
+        from .invoice_reports import check_grounding
+        check_grounding(task, _template_cells(context, template_cells), context)
     if kind == "expression" and "excel_formula" in op:
         cells = _template_cells(context, template_cells)
         stored = cells.get((task["sheet"], task["target"].upper()), {})
@@ -1105,6 +1121,7 @@ def formula_result(task, context, evaluate):
     """Evaluate the stored formula from its real references, binding verified writes or static cells."""
     op = task["operation"]
     policy = load_cell_input_policy(context)
+    from . import formula_arrays as arrays
     raw = op["excel_formula"]
     snapshot = inspect_template(context["template_path"])
     cells = {
@@ -1120,12 +1137,12 @@ def formula_result(task, context, evaluate):
         "Requested formula differs from template",
     )
     need(
-        not cell.get("formula_attributes") or
+        not cell.get("formula_attributes") or arrays.declared(cell) or
         (cell.get('formula_attributes', {}).get('t') == 'shared' and cell.get('formula_effective')),
         "unsupported",
         "Array or unrecognized special formula semantics require separate support",
     )
-    verified = {}
+    verified, spills = {}, {}
     for dep in task.get("depends_on", []):
         receipt = context.get("upstream", {}).get(dep, {})
         if receipt.get("status") == "verified" and "result" in receipt:
@@ -1159,6 +1176,8 @@ def formula_result(task, context, evaluate):
                 elif isinstance(val, str):
                     typ = "text"
             verified[pos] = (val, dep, typ)
+            if w.get("spill_anchor") == pos[1] and w["kind"] == "formula":
+                spills[pos] = w["spill_range"]
     from .formula_functions import Area, RANGE_FUNCTIONS, Scalar
 
     bindings = {}
@@ -1167,14 +1186,17 @@ def formula_result(task, context, evaluate):
     stack = []
     definitions = []
     effective = cell.get('formula_effective', raw)
-    tokens = Tokenizer(effective).items
+    tokens = Tokenizer(arrays.normalize(effective)).items
     for index, tok in enumerate(tokens):
         if tok.type == "WSPACE":
             # Whitespace between operands can mean reference intersection in Excel.
             pieces.append(" ")
             continue
         if tok.type == "FUNC" and tok.subtype == "OPEN":
-            stack.append(tok.value[:-1].upper().removeprefix("_XLFN."))
+            stack.append(arrays.function_name(tok.value[:-1]))
+            if stack[-1] == "ANCHORARRAY":
+                need(index+2 < len(tokens) and tokens[index+1].subtype == "RANGE" and
+                     tokens[index+2].subtype == "CLOSE", "unsupported", "Spill references need a single anchor.")
         elif tok.type == "FUNC" and tok.subtype == "CLOSE":
             stack.pop()
         if tok.type != "OPERAND" or tok.subtype != "RANGE":
@@ -1191,6 +1213,15 @@ def formula_result(task, context, evaluate):
             pieces.append(name)
             continue
         sheet, area = reference['sheet'], reference['range']
+        if stack and stack[-1] == "ANCHORARRAY":
+            anchor_key = (sheet.casefold(), area)
+            need(tokens[index-1].subtype == 'OPEN' and index+1 < len(tokens)
+                 and tokens[index+1].subtype == 'CLOSE' and anchor_key in spills,
+                 "dependency_blocked", "#REF! Spill needs a verified anchor.")
+            extent = spills[anchor_key]
+            need(all(verified.get((anchor_key[0], pos), (None, None))[1] == verified[anchor_key][1]
+                     for pos in arrays.positions(area, extent)), "dependency_blocked", "Incomplete upstream spill.")
+            area = extent
         r1, c1, r2, c2 = bounds(area)
         if ":" in area:
             need(stack and stack[-1] in RANGE_FUNCTIONS, "unsupported",
@@ -1228,6 +1259,19 @@ def formula_result(task, context, evaluate):
         pieces.append(name)
     val = evaluate("=" + "".join(pieces), bindings, rounding=op.get("rounding"),
                    date_system=snapshot["metadata"]["date_system"])
+    spill = None
+    if isinstance(val, Area):
+        matrix = val.rows
+        from .workbooks import coordinates
+        r, c = coordinates(target[1])
+        nr, nc = len(matrix), len(matrix[0])
+        extent = target[1] + ":" + address(r + nr - 1, c + nc - 1)
+        sheet = next(s for s in snapshot["sheets"] if s["name"] == task["sheet"])
+        current, stale = arrays.geometry(sheet, snapshot["metadata"]["tables"], target[1], extent)
+        spill = {"range": extent, "rows": nr, "columns": nc, "cleared": stale}
+        val = matrix[0][0]
+    else:
+        need(not arrays.declared(cell), "unsupported", "Declared array formula returned a scalar.")
     result = decimal_string(val) if isinstance(val, Decimal) else val
     typ = (
         "decimal"
@@ -1246,11 +1290,22 @@ def formula_result(task, context, evaluate):
             "value_type": typ,
         }
     ]
+    if spill:
+        meta = {"sheet": task["sheet"], "spill_anchor": target[1], "spill_range": extent}
+        writes[0].update(meta)
+        for i, pos in enumerate(current[1:], 1):
+            item = matrix[i // nc][i % nc]
+            writes.append({**meta, "cell": pos, "kind": "value",
+                           "value": decimal_string(item) if isinstance(item, Decimal) else item,
+                           "value_type": "decimal" if isinstance(item, Decimal) else "boolean" if isinstance(item, bool) else "text"})
+        for pos in stale:
+            writes.append({**meta, "cell": pos, "kind": "value", "value": None, "spill_clear": True})
     return (
         result,
         writes,
         {
             "formula": raw,
+            **({"spill": spill} if spill else {}),
             **({'effective_formula': effective} if effective != raw else {}),
             **({'defined_names': definitions} if definitions else {}),
             "references": lineage_rows,
@@ -1370,6 +1425,69 @@ def _known_order_keys(matrix, operation):
         for row in matrix[int(operation.get("include_headers", True)):]:
             need(not _unknown_projection_value(row[positions[order["field"]]]), "missing",
                  "Output ordering has an unresolved key; the complete table order cannot be proved")
+
+
+def _observed_decimal_text(task, context, writes, evidence):
+    """Preserve long observed decimals only in standalone, General-format listings."""
+    from .workbooks import precision_issues
+    issues = precision_issues(writes)
+    if not issues or task["id"] not in (load_cell_input_policy(context) or {}).get("presentation_tables", []):
+        return
+    template = inspect_template(context["template_path"])
+    if any(c.get("formula") for s in template["sheets"] for c in s["cells"]):
+        return
+    page = next(s for s in template["sheets"] if s["name"] == task["sheet"])
+    if page.get("data_validations"):
+        return
+    cells = {c["address"]: c for c in page["cells"]}
+    by_address = {w["cell"]: w for w in writes}
+    notices = []
+    for issue in issues:
+        write = by_address[issue["cell"]]
+        original = cells.get(write["cell"], {})
+        unit = write.get("unit")
+        if unit:
+            row, col = coordinates(write["cell"])
+            start, _ = coordinates(task["target"])
+            heading = cells.get(address(start - 1, col), {}).get("value")
+            if (unit != "percent_points" or "invoice_margin" not in task["operation"] or row < start
+                    or not isinstance(heading, str) or "%" not in heading):
+                continue
+        if (write["kind"] != "value" or original.get("value") is not None
+                or original.get("number_format") not in {"General", "@"}
+                or "15 significant" not in issue["reason"]):
+            continue
+        write["value_type"] = "text"
+        if unit:
+            write["observed_unit"] = write.pop("unit")
+        notices.append({"cell": write["cell"], "observed_decimal": write["value"], "published_type": "text",
+                        **({"observed_unit": unit} if unit else {})})
+    if notices:
+        evidence["exact_decimal_text"] = {"cells": notices, "notice":
+            "Source decimals exceeding Excel's 15 significant digits are preserved as exact text. "
+            "Reported percentages under % headings remain in percentage points without rescaling. "
+            "These cells are for display and must not be used as numeric operands."}
+
+
+def _withhold_unrepresentable_amounts(task, rows, matrix, writes, evidence):
+    """Keep independently proved scheme fields when Excel cannot store a numeric value."""
+    from .workbooks import precision_issues
+    op = task["operation"]
+    if not op.get("observed_scheme_listing") or op.get("partial_output_contract") != 1:
+        return
+    issues = precision_issues(writes)
+    if not issues:
+        return
+    top, left = coordinates(task["target"])
+    offsets = query_output_offsets(op)
+    for issue in issues:
+        row, col = coordinates(issue["cell"])
+        i, j = row-top, offsets.index(col-left)
+        error = EvidenceError("unsupported", issue["reason"] + " The original decimal remains in the evidence.")
+        matrix[i][j] = _unavailable_projection(rows[i], op["columns"][j], op, error)
+    unavailable = {issue["cell"] for issue in issues}
+    writes[:] = [write for write in writes if write["cell"] not in unavailable]
+    evidence["unrepresentable_decimals"] = issues
 
 
 def table_output(task, op, rows, evaluator):
@@ -1833,6 +1951,9 @@ def execute_task(task, context):
                     evidence["population_exclusions"] = exclusions
             groups = []
             value, writes = query_output(task, op, rows, aggregate, expressions.evaluate, group_evidence=groups, scope=scope)
+            if "invoice_margin" in op or "observed_scheme_listing" in op:
+                _observed_decimal_text(task, context, writes, evidence)
+                _withhold_unrepresentable_amounts(task, rows, value, writes, evidence)
             if op.get("group_by"):
                 evidence.update(groups=groups, output_records=sum(g["included"] for g in groups))
             if "ranking" in op:
@@ -1963,6 +2084,9 @@ def verify_task(task, result, context):
                     evidence["population_exclusions"] = exclusions
             groups = []
             expected, writes = rebuild_query_writes(task, op, rows, group_evidence=groups, scope=scope)
+            if "invoice_margin" in op or "observed_scheme_listing" in op:
+                _observed_decimal_text(task, context, writes, evidence)
+                _withhold_unrepresentable_amounts(task, rows, expected, writes, evidence)
             unknown = partial_output_cells(task, op, expected)
             check("partial_output_completeness", partial == bool(unknown))
             if unknown:
@@ -2077,6 +2201,8 @@ def final_formula_issues(template_path, results, tasks, *, cell_policy=None):
                     {"template_path": str(template_path), "upstream": {"__final_workbook__": global_result}, "cell_input_policy": policy},
                     expressions.evaluate_independent,
                 )
+                if expected_writes[0].get("spill_anchor") or any(w.get("spill_anchor") for w in receipt["writes"]):
+                    need(expected_writes == receipt["writes"], "final_formula_mismatch", "Final spill range or values differ.")
                 cached = actual.get("cached_value")
                 expected_type = expected_writes[0]["value_type"]
                 if expected_type == "decimal":

@@ -12,33 +12,63 @@ namespace GetItTaxed.Desktop;
 
 public partial class MainWindow
 {
+    private string ReviewedRunId
+    {
+        get
+        {
+#if WINDOWS
+            string? selected = SelectedHistoryId;
+#else
+            string? selected = (historyList.SelectedItem as HistoryItem)?.Id;
+#endif
+            return selected == CorrectionRunId ? CorrectionRunId : "";
+        }
+    }
+
     private void BuildResultExport(Panel parent)
     {
         var row = WsRow(parent);
-        var format = new ComboBox { ItemsSource = new[] { "pdf", "docx", "csv", "json" }, SelectedIndex = 0 };
+        var format = new ComboBox { ItemsSource = new[] { "pdf", "docx", "csv", "json", "xlsx" }, SelectedIndex = 0 };
         WsField(row, "Verified result register", format, 210);
+        var layout = new StackPanel();
+        var rowsPerPart = new TextBox { Text = "1048575" };
+        WsField(layout, "Data rows per part (1–1,048,575)", rowsPerPart, 235);
+        row.Children.Add(layout);
+        WsVisible(layout, false);
+        format.SelectionChanged += (_, _) => WsVisible(layout, format.SelectedItem?.ToString() == "xlsx");
         WsButton(row, "Export selected report", async () =>
         {
-            string run = CorrectionRunId, report = CorrectionReportPath;
+            string run = ReviewedRunId, report = CorrectionReportPath;
             if (run.Length == 0 || report.Length == 0) throw new UserInputException("Choose a verified audit and one of its workbooks first.");
             string extension = format.SelectedItem?.ToString() ?? "pdf";
+            int rows = extension == "xlsx" ? WsPositive(rowsPerPart, "Data rows per part") : 0;
+            if (rows > 1048575) throw new UserInputException("Choose at most 1,048,575 data rows per part. One row is reserved for the header.");
             var target = await WsPath("Verified-results." + extension, extension);
             if (target is null) return;
             if (File.Exists(target) || !Path.GetExtension(target).Equals("." + extension, StringComparison.OrdinalIgnoreCase))
                 throw new UserInputException("Choose a new file with the selected extension.");
-            if (!await WsConfirm($"Export the verified result register from {Path.GetFileName(report)}? It includes business values, company, branch and cell references. The original workbook layout is omitted.")) return;
-            if (!CorrectionIdle || run != CorrectionRunId || report != CorrectionReportPath)
+            string splitNote = rows == 0 ? "" : $" The register will split after {rows} data rows when necessary. Each part repeats the header.";
+            if (!await WsConfirm($"Export the verified result register from {Path.GetFileName(report)}? It includes business values, company, branch and cell references. The original workbook layout is omitted.{splitNote}")) return;
+            if (!CorrectionIdle || run != ReviewedRunId || report != CorrectionReportPath || format.SelectedItem?.ToString() != extension
+                || (rows > 0 && rows != WsPositive(rowsPerPart, "Data rows per part")))
                 throw new UserInputException("The selected report or workspace state changed. Review your selection again.");
-            var response = await RequestAsync("audit.export", new JsonObject
+            var request = new JsonObject
             {
                 ["run_id"] = run, ["report_path"] = report, ["output_path"] = target, ["confirmed"] = true
-            }, TimeSpan.FromMinutes(10));
-            if (!response.Flag("verified")) throw new UserInputException("Register verification did not pass. Review the report before continuing.");
-            ShowNotice(response.Text("summary") + "   " + response.Text("export_path"));
+            };
+            if (rows > 0) request["layout"] = new JsonObject { ["split"] = true, ["rows_per_part"] = rows };
+            SetWorkspaceBusy(true);
+            try
+            {
+                var response = await RequestAsync("audit.export", request, TimeSpan.FromMinutes(10));
+                if (!response.Flag("verified")) throw new UserInputException("Register verification did not pass. Review the report before continuing.");
+                ShowNotice(response.Text("summary") + "   " + response.Text("export_path"));
+            }
+            finally { SetWorkspaceBusy(false); }
         });
         WsButton(row, "Explore cell evidence", async () =>
         {
-            string id = CorrectionRunId;
+            string id = ReviewedRunId;
             if (id.Length == 0) throw new UserInputException("Choose an audit first.");
             await NavigateBehaviorPageAsync("Workspace");
             ClearWorkspaceResults();
@@ -47,6 +77,8 @@ public partial class MainWindow
             wsStatus.Text = $"Audit {id} selected. Send this question or add a worksheet and cell address.";
             wsPrompt.Focus(); wsPrompt.BringIntoView();
         });
+        BuildScopedCancellation(parent, () => ReviewedRunId);
+        BuildConsolidation(parent);
     }
 
     private readonly TextBox wsLanguage = new() { Text = "eng" }, wsConfidenceLimit = new() { Text = "90" };

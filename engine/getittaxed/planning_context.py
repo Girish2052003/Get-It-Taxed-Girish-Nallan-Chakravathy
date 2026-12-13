@@ -2,6 +2,7 @@
 
 import json
 from collections import Counter, defaultdict
+from itertools import groupby
 
 from openpyxl.utils.cell import coordinate_to_tuple, get_column_letter
 
@@ -124,6 +125,117 @@ def sheet_records(sheet, references=None):
             yield references.annotate(sheet["name"], entry) if references is not None else entry
 
 
+def _large_style_inventory(template):
+    """Keep normal workbooks on the existing per-cell wire and checkpoint format.
+
+    Use a table encoding only when formatting keys alone occupy more than
+    a whole native request. Ignore evidence text length in this decision.
+    """
+    used = 0
+    for sheet in template["sheets"]:
+        for cell in sheet.get("cells", []):
+            if "number_format_style" in cell:
+                used += sum(len(key) for key in cell if key.startswith("number_format"))
+                if used > REQUEST_BYTES:
+                    return True
+    return False
+
+
+def _style_fields(record):
+    """Only captured formatting records are encoded. Keep references as separate fields."""
+    root = next(iter(record))
+    nested = "attributes" if root in {"blank_areas", "formatted_rows"} else root
+    fields = record.get(nested)
+    if (root not in {"cell", "formatted_ranges", "formatted_rows", "blank_areas"}
+            or not isinstance(fields, dict) or "number_format_style" not in fields
+            or not all(isinstance(k, str) and "." not in k for k in (*fields, *record))):
+        return None
+    return tuple([nested + "." + k for k in fields] + [k for k in record if k != nested])
+
+
+def _layout(record, *, expand=False):
+    """Keep ordered column defaults (including overlaps) and row defaults intact."""
+    if "layout" not in record:
+        return record
+    layout = record["layout"]
+    defaults = layout.get("number_format_defaults")
+    if not isinstance(defaults, dict):
+        return record
+    result = dict(defaults)
+    for name in ("columns", "rows"):
+        values = defaults.get(name)
+        if expand:
+            if isinstance(values, dict) and set(values) == {"fields", "values"}:
+                result[name] = [dict(zip(values["fields"], row, strict=True)) for row in values["values"]]
+        elif (isinstance(values, list) and values and isinstance(values[0], dict)
+              and all(isinstance(v, dict) and v.keys() == values[0].keys() for v in values)):
+            fields = list(values[0])
+            compact = {"fields": fields, "values": [[row[k] for k in fields] for row in values]}
+            if wire_size(compact) < wire_size(values):
+                result[name] = compact
+    return {"layout": {**layout, "number_format_defaults": result}}
+
+
+def expand_sheet_entry(entry):
+    """Reconstruct exact individual records before allowing a citation."""
+    if "fields" not in entry or "rows" not in entry:
+        yield _layout(entry, expand=True)
+        return
+    for row in entry["rows"]:
+        record = {}
+        values = {**entry.get("shared", {}), **dict(zip(entry["fields"], row, strict=True))}
+        for name, value in values.items():
+            root, dot, field = name.partition(".")
+            if dot:
+                record.setdefault(root, {})[field] = value
+            else:
+                record[root] = value
+        yield record
+
+
+def compact_sheet_records(records, limit):
+    """Factor repeated field names, never text or coordinates, into self-contained tables.
+
+    Keep oversize originals in the normal fragment path. Each table is delivered
+    in full within one page, including its field names and all original ref IDs.
+    """
+    for fields, items in groupby(records, _style_fields):
+        if not fields:
+            for item in items:
+                yield _layout(item)
+            continue
+        def emit():
+            varying = [i for i, column in enumerate(zip(*rows))
+                       if any(type(x) is not type(column[0]) or x != column[0] for x in column[1:])]
+            table = {"shared": {k: rows[0][i] for i, k in enumerate(fields) if i not in varying},
+                     "fields": [fields[i] for i in varying],
+                     "rows": [[row[i] for i in varying] for row in rows]}
+            if len(rows) < 3 or wire_size(table) + 4 > limit or wire_size(table) >= original_size:
+                yield from originals
+            else:
+                if canonical(list(expand_sheet_entry(table))) != canonical(originals):
+                    raise PlanError("Worksheet table does not reconstruct the original evidence.")
+                yield table
+
+        rows, originals, original_size = [], [], 0
+        overhead = wire_size({"fields": list(fields), "rows": []}) + 4
+        size = overhead
+        for record in items:
+            row = [record[k][sub] if dot else record[k] for k, dot, sub in
+                   (field.partition(".") for field in fields)]
+            cost = wire_size(row) + 2
+            if rows and size + cost > limit:
+                yield from emit()
+                rows, originals, original_size = [], [], 0
+                size = overhead
+            rows.append(row)
+            originals.append(record)
+            original_size += wire_size(record)
+            size += cost
+        if rows:
+            yield from emit()
+
+
 class PlanningDocuments:
     def __init__(self, template, inventory, limit=PAGE_BYTES, *, lazy_table_details=False):
         self.limit = limit
@@ -139,8 +251,10 @@ class PlanningDocuments:
         self.references = TemplateReferences(template.get("sha256"))
         self.template_documents = {"sheet:" + sheet["name"] for sheet in template["sheets"]}
         self.table_count = len(inventory.get("tables", []))
+        compact_styles = _large_style_inventory(template)
         for sheet in template["sheets"]:
-            self.add("sheet:" + sheet["name"], sheet_records(sheet, self.references))
+            records = sheet_records(sheet, self.references)
+            self.add("sheet:" + sheet["name"], compact_sheet_records(records, limit) if compact_styles else records)
             self.workbook.append({"name": sheet["name"], "pages": len(self.docs["sheet:" + sheet["name"]])})
         self.add("workbook-index", self.workbook)
         self.add(
@@ -276,7 +390,8 @@ class PlanningDocuments:
                 and self.references.is_template_record(name.removeprefix("record:"))
             ):
                 pages.add((name, number))
-        records = (entry for name, number in pages for entry in self.read(name, number)["entries"])
+        records = (entry for name, number in pages for raw in self.read(name, number)["entries"]
+                   for entry in expand_sheet_entry(raw))
         return self.references.resolve_inventory(proposal, self.references.available(records))
 
     def sources(self):

@@ -363,6 +363,15 @@ def discover(template):
     entries = list(records(template))
     scope, consumed, issues = _scope(template, original, entries)
     intents, requirements, used_labels = {}, [], set(consumed)
+    from ..invoice_reports import discover as invoice_reports
+    from ..scheme_reports import discover as scheme_reports
+    for requirement, intent, review in (*invoice_reports(entries), *scheme_reports(entries)):
+        requirements.append(requirement)
+        intents[requirement["sheet"],requirement["target"]] = intent
+        used_labels.update((item["sheet"], item["cell"]) for item in requirement["refs"])
+        used_labels.update((item["sheet"], item["cell"]) for col in requirement["output_columns"] for item in col["refs"])
+        if review:
+            issues.append(review)
     for ref, cell in entries:
         key = (ref["sheet"], ref.get("cell") or ref.get("instruction_id"))
         if key in consumed or key in used_labels or cell.get("formula"):

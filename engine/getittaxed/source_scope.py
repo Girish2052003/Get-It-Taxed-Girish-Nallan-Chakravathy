@@ -36,7 +36,9 @@ def validate_scope_evidence(evidence):
             "Invalid metadata label delimiter",
         )
         if dim == "date":
-            fields.add("mode")
+            fields.update(("mode", "window_start"))
+            require("window_start" not in locator or type(locator["window_start"]) is int and
+                    1 <= locator["window_start"] <= 9900, "Invalid source reporting calendar anchor")
             require(
                 locator.get("mode") in ("interval", "as_of", "as_of_start", "as_of_end"),
                 "Invalid source date coverage mode",
@@ -78,7 +80,8 @@ def metadata_scope(table, evidence):
         demand(text, "missing", "Source metadata yields an empty scope identity")
         if dim == "date":
             period = parse_period(
-                re.sub(r"\b(from|to|through|until)\s*:\s*", r"\1 ", text, flags=re.IGNORECASE)
+                re.sub(r"\b(from|to|through|until)\s*:\s*", r"\1 ", text, flags=re.IGNORECASE),
+                window_start=loc.get("window_start")
             )
             demand(
                 period["status"] == "resolved",

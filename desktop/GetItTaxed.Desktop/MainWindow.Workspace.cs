@@ -328,6 +328,7 @@ public partial class MainWindow
     private async Task SubmitWorkspaceAsync(string action, bool export = false)
     {
         if (workspaceBusy || !ready || closing) return;
+        if (action == "ask" && !export && await TryWorkspacePreferenceAsync(WsText(wsPrompt))) return;
         var client = engine;
         SetWorkspaceBusy(true);
         try
@@ -342,7 +343,6 @@ public partial class MainWindow
             if (action == "ask" && !export)
             {
                 var query = WsText(wsPrompt);
-                if (await TryWorkspacePreferenceAsync(query)) return;
                 if (wsAuditId is null && (query.Contains("audit", StringComparison.OrdinalIgnoreCase) || query.Contains("unresolved", StringComparison.OrdinalIgnoreCase)
                     || query.Contains("annexure", StringComparison.OrdinalIgnoreCase)))
                 {

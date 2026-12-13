@@ -94,6 +94,8 @@ def _geometry_issues(template, writes, task_id):
                     loc = wb.address(row, col)
                     original = formula_cells.get(loc)
                     write = requested_writes.get((name, loc), {})
+                    if not merged and formula_kind == 'array' and write.get('spill_anchor') == wb.address(top, left):
+                        continue
                     if (not merged and formula_kind == 'shared' and original
                             and original['formula_attributes'].get('si') == group and write.get('kind') == 'formula'
                             and write.get('value') == original['formula']):
@@ -196,7 +198,10 @@ def _sheet_values(name, before, after, writes, strings):
             _check(all(len(node.findall(tag)) <= 1 for tag in payload), "Duplicate cell payload.")
             if loc in old and (orig := old[loc].find(wb.tag("f"))) is not None:
                 saved = node.find(wb.tag("f"))
-                _check(saved is not None and orig.attrib == saved.attrib and orig.text == saved.text,
+                expected_attrs = dict(orig.attrib)
+                if w.get("spill_anchor") == loc:
+                    expected_attrs.update({"t": "array", "ref": w["spill_range"]})
+                _check(saved is not None and expected_attrs == saved.attrib and orig.text == saved.text,
                        f"Original formula definition changed at {name}!{loc}.")
         value = w.get("cached_value") if formula else w["value"]
         observed = actual["value"]
