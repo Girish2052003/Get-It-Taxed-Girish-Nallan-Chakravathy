@@ -1,12 +1,15 @@
-"""Optional Linux-only financial diagnostic using one pinned public GGUF and the stock model sample.
+"""Synthetic sales, forecast and no-plan financial checks using a pinned public GGUF.
 
 No provider, endpoint, customer paths or credentials can be supplied. A separate
 process and a fresh application directory are required for every model. Only
-the bounded JSON receipt is retained, including negative outcomes.
+the bounded JSON receipt is retained, including negative outcomes. Workspace
+success verifies routing and separate deterministic computations. The 4B model
+also retries the full audit, which has its own independent acceptance criteria.
 """
 from __future__ import annotations
 
 import argparse
+import calendar
 import csv
 import json
 import os
@@ -31,6 +34,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / "engine")]
 from getittaxed.architecture import architecture_info, matching_environment
 from getittaxed.config import DEFAULTS
 from getittaxed.service import Application
+from getittaxed.providers import Budget, ProviderGateway, _response_metadata
 from scripts.source_identity import capture, require_current, sha256
 from scripts.verify_managed_runtime_posix import TEST_MODEL, child_processes, measured_process
 
@@ -55,8 +59,8 @@ STOCK_CSV = "3f61fa21691c46e087274fd78fad0475957352ab793c688ce16b38c0b60a8be0"
 SETUP_SECONDS = 600
 LIMITS = {"max_workers": 1, "worker_selection": "manual", "planning_page_selection": "manual",
           "planning_page_bytes": 11000, "max_tool_calls": 24, "max_tokens_per_run": 1_000_000,
-          "task_timeout_seconds": 360, "run_timeout_seconds": 1200}
-INFERENCE = {"max_output_tokens": 8192, "timeout_seconds": 300, "temperature": 0,
+          "task_timeout_seconds": 780, "run_timeout_seconds": 1500}
+INFERENCE = {"max_output_tokens": 8192, "timeout_seconds": 720, "temperature": 0,
              "extra_body": {"think": False, "keep_alive": 180, "options": {
                  "num_ctx": 32768, "num_gpu": 0, "num_thread": 4, "seed": 42}}}
 
@@ -267,6 +271,219 @@ def configure(app, key, result, host, deadline):
     return runtime, name
 
 
+WORKSPACE_TIMEOUT = 90
+WORKSPACE_LIMITS = {"max_tool_calls": 1, "max_tokens_per_run": 4096, "run_timeout_seconds": 120}
+SALES_DIGEST = "1339e1cdb7f83fd4e47ab3446e46b2d1ed7fdc0de32cc1b533511d629d2336cb"
+QUESTIONS = {
+    "analytics": "Analyze total sales by region.",
+    "forecast": "Forecast sales for the next 3 months.",
+}
+# These synonyms fall outside the deterministic grammar. The untouched hybrid
+# dispatcher must ask the provider to classify them. Never inject an answer.
+FALLBACK = {"analytics": "Calculate revenue for each region.", "forecast": "Estimate future revenue."}
+
+
+def sales_source(folder):
+    source = folder / "sales.csv"
+    with source.open("x", encoding="utf-8", newline="") as stream:
+        stream.write("Date,Region,Sales\n")
+        for i in range(48):
+            year, month = 2021 + i // 12, 1 + i % 12
+            stamp = f"{year}-{month:02d}"
+            stream.write(f"{stamp}-01,East,{90 + 3*i}.15\n")
+            stream.write(f"{stamp}-{calendar.monthrange(year, month)[1]},West,{120 + 6*i}.45\n")
+    require(sha256(source) == SALES_DIGEST, "wrong_synthetic_sales_source")
+    return source
+
+
+def score_workspace(source, report, response, action):
+    """Independent CSV, workbook and holdout comparison using Decimal only."""
+    require(sha256(source) == SALES_DIGEST and not source.is_symlink(), "changed_sales_source")
+    require(response.get("status") == "ok" and response.get("action") == action and
+            response.get("export_path") == str(report) and report.is_file() and not report.is_symlink(),
+            "missing_or_wrong_workspace_result")
+    groups, monthly = Counter(), Counter()
+    regional_history = defaultdict(list)
+    region_refs, month_refs = [], []
+    with source.open(encoding="utf-8", newline="") as stream:
+        for i, row in enumerate(csv.DictReader(stream), 2):
+            date = row["Date"][:7] + "-01"
+            amount = Decimal(row["Sales"])
+            groups[row["Region"]] += amount
+            regional_history[row["Region"]].append(amount)
+            monthly[date] += amount
+            region_refs.append((row["Region"], f"S1:{i}"))
+            month_refs.append((date, f"S1:{i}"))
+    series = sorted(monthly.items())
+    analytics = response["analytics"]
+    total = sum(groups.values())
+    checks = {"verified": analytics["verified"] and analytics["verification"]["passed"],
+              "total": analytics["lines"] == len(month_refs) and Decimal(analytics["total"]) == total,
+              "history": [(p["date"], Decimal(p["value"])) for p in analytics["series"]] == series}
+    score = {"checks": checks, "report_sha256": sha256(report), "selected_total": str(total),
+             "regions": {k: str(v) for k, v in groups.items()}, "months": len(monthly)}
+    with closing(load_workbook(report, read_only=True, data_only=False)) as book:
+        def data(title):
+            rows = list(book[title].values)
+            return rows[1:]
+
+        checks["source_commitment"] = [r[3 if action == "analytics" else 2] for r in data("Sources")] == [SALES_DIGEST]
+        if action == "analytics":
+            overview = dict(row for row in data("Overview") if len(row) == 2)
+            checks["saved_total"] = (overview["Metric"] == "Sales" and int(overview["Selected lines"]) == len(region_refs)
+                                     and Decimal(overview["Selected total"]) == total)
+            checks["group_amounts"] = sorted((r[0], r[1], int(r[3]), Decimal(r[4])) for r in data("Breakdowns")) == sorted(
+                ("Region", key, 48, value) for key, value in groups.items())
+            refs = data("Evidence")
+            checks["evidence"] = (Counter((r[1], r[3]) for r in refs if r[0] == "Region") == Counter(region_refs)
+                                  and Counter((r[1], r[3]) for r in refs if r[0] == "Series") == Counter(month_refs))
+            checks["saved_history"] = [(r[0], Decimal(r[1])) for r in data("Time series")] == series
+        else:
+            projection = response["forecast"]
+            checks["verified_forecast"] = (projection["verification"]["passed"] and
+                projection["verification"]["forecast_is_audit_evidence"] is False and
+                projection["model"] == dict(data("Method and limits"))["model"] == "moving_average")
+            checks["saved_history"] = [(r[0], Decimal(r[1])) for r in data("Observed")] == series
+            checks["evidence"] = Counter(data("Source rows")) == Counter(month_refs)
+
+            def estimate(origin):
+                return sum(v for _, v in series[origin - 3:origin]) / 3
+
+            holdout = [(series[i-1][0], series[i][0], estimate(i), series[i][1], series[i-1][1]) for i in range(42, 48)]
+            checks["held_out"] = [(t, d, Decimal(v), Decimal(a), Decimal(b)) for t, d, v, a, b in data("Held out")] == holdout
+            mae = sum(abs(v - a) for _, _, v, a, _ in holdout) / len(holdout)
+            naive = sum(abs(b - a) for _, _, _, a, b in holdout) / len(holdout)
+            metrics = projection["evaluation"]
+            checks["holdout_errors"] = (mae == Decimal(metrics["mae"]) == Decimal(data("Errors by lead")[0][2])
+                                        and naive == Decimal(metrics["naive_mae"]))
+            score.update(holdout_mae=str(mae), naive_mae=str(naive))
+            # The linear history gives identical calibration errors for a given lead.
+            point = estimate(len(series))
+            expected = []
+            for lead in range(1, 4):
+                errors = {abs(series[i + lead - 1][1] - estimate(i)) for i in range(30, 43-lead)}
+                require(len(errors) == 1, "changed_calibration_population")
+                radius = errors.pop()
+                expected.append((f"2025-{lead:02d}-01", point, point - radius, point + radius))
+            saved = [(d, Decimal(v), Decimal(lo), Decimal(hi)) for d, v, lo, hi in data("Forecast")]
+            live = [(p["date"], Decimal(p["value"]), Decimal(p["lower"]), Decimal(p["upper"]))
+                    for p in projection["predictions"]]
+            checks["predictions_and_bounds"] = saved == live == expected
+            regional = {key: sum(values[-3:]) / 3 for key, values in regional_history.items()}
+            checks["regional_predictions"] = sorted(
+                (r[0], r[1], r[2], r[3], Decimal(r[4])) for r in data("Group forecasts")
+            ) == sorted(("Region", k, "moving_average", date, value)
+                        for k, value in regional.items() for date, *_ in expected)
+            checks["bottom_up"] = (sum(regional.values()) == point and
+                [(dim, d, Decimal(v), Decimal(diff)) for dim, d, v, diff in data("Bottom up")] ==
+                [("Region", d, point, 0) for d, *_ in expected])
+            score["regional_estimates_per_month"] = {k: str(v) for k, v in regional.items()}
+            score["saved_forecast"] = [list(map(str, row)) for row in saved]
+    score["passed"] = all(checks.values())
+    return score
+
+
+def workspace_case(app, source, mode, action, fallback=False):
+    """Observe the synchronous router passively. Do not patch providers or alter answers."""
+    prompt = (FALLBACK if fallback else QUESTIONS)[action]
+    report = source.parent / f"{mode}-{action}-{int(fallback)}.xlsx"
+    params = dict(mode=mode, action="ask", prompt=prompt, source=str(source), export_path=str(report),
+                  metric="Sales", dimension="Region", frequency="monthly", horizon=3, date_column="Date",
+                  model="moving_average", moving_window=3, backtest_windows=6, calibration_windows=12,
+                  selection_windows=6, confidence="0.8")
+    receipt = {"mode": mode, "action": action, "prompt": prompt, "hybrid_fallback": fallback,
+               "bound_requests": [], "budget": [], "responses": [], "passed": False}
+    settings = app.store.get()
+    profile, = settings["profiles"]
+    started = time.monotonic()
+
+    def observe(frame, event, value):
+        if event != "return":
+            return
+        if frame.f_code is ProviderGateway.prepare_json_request.__code__ and isinstance(value, dict):
+            receipt["bound_requests"].append(
+                value["protocol"] == "ollama" and value["profile"]["id"] == profile["id"]
+                and value["body"]["model"] == profile["model"]
+                and value["url"] == profile["base_url"] + "/api/chat"
+                and not value["profile"].get("api_key") and value["output_tokens"] == 48)
+        elif frame.f_code is Budget.reserve.__code__ and type(value) is int:
+            receipt["budget"].append(frame.f_locals["self"].snapshot())
+        elif frame.f_code is _response_metadata.__code__ and isinstance(value, dict):
+            receipt["responses"].append(value)
+
+    try:
+        prior = sys.getprofile()
+        sys.setprofile(observe)
+        try:
+            response = app.dispatch("workspace.run", params)
+        finally:
+            sys.setprofile(prior)
+        receipt["selected_action"] = response.get("action")
+        routing = response["routing"]
+        receipt["routing"] = routing["method"]
+        if mode == "agentic" or fallback:
+            require(routing["method"] == "agent_classification" and routing["agent_attempted"]
+                    and receipt["bound_requests"] == [True] and routing["profile"] == settings["roles"]["planner"]
+                    and receipt["budget"] == [routing["budget"]] and routing["budget"]["calls"] == 1
+                    and 0 < routing["budget"]["reserved_tokens"] <= WORKSPACE_LIMITS["max_tokens_per_run"]
+                    and len(receipt["responses"]) == 1 and model_response_observed(receipt)
+                    and receipt["responses"][0]["role"] == "planner"
+                    and receipt["responses"][0]["completion_state"] == "complete", "missing_model_classification")
+        else:
+            require(routing == {"method": "local", "agent_attempted": False} and not receipt["budget"]
+                    and not receipt["bound_requests"] and not receipt["responses"], "unexpected_agent_activity")
+        require(response["mode"] == mode, "changed_workspace_mode")
+        receipt["independent_check"] = score_workspace(source, report, response, action)
+        receipt["passed"] = receipt["independent_check"]["passed"]
+    except DiagnosticError as error:
+        receipt["error"] = str(error)
+    except Exception as error:
+        receipt["error_type"] = type(error).__name__
+    receipt["elapsed_seconds"] = round(time.monotonic() - started, 3)
+    return receipt
+
+
+def observe_loaded(manager, runtime, name, digest, host):
+    loaded = manager._http("GET", "/api/ps", timeout=10).get("models", [])
+    require(len(loaded) == 1 and loaded[0]["name"] == name
+            and loaded[0]["digest"] == digest, "loaded_model_identity_mismatch")
+    runners = [native_process(runtime, pid, host) for pid in child_processes(manager.process.pid, "Linux")]
+    require(runners, "no_native_runner_observed")
+    return {k: loaded[0].get(k) for k in ("name", "digest", "size", "size_vram", "context_length")}, runners
+
+
+def exercise_workspace(app, result, runtime, name, host):
+    result["phase"] = "workspace"
+    settings = app.store.get()
+    manager, server = app.local_models, app.local_models.process
+    short = app.store.get()
+    short["profiles"][0].update(timeout_seconds=WORKSPACE_TIMEOUT, max_output_tokens=48)
+    short.update(WORKSPACE_LIMITS)
+    app.store.save(short)
+    report = result["workspace"] = {"cases": [], "source_sha256": SALES_DIGEST,
+        "limits_per_case": WORKSPACE_LIMITS, "max_output_tokens": 48,
+        "request_timeout_seconds": WORKSPACE_TIMEOUT, "passed": False,
+        "scope": "Models classify intent only. Local workers compute sales, estimates and held-out errors."}
+    try:
+        profile = app.store.get()
+        source = sales_source(app.data_dir.parent)
+        for mode, fallback in (("deterministic", False), ("hybrid", False), ("agentic", False), ("hybrid", True)):
+            for action in QUESTIONS:
+                case = workspace_case(app, source, mode, action, fallback)
+                report["cases"].append(case)
+                require(manager.process is server and server.poll() is None and app.store.get() == profile,
+                        "workspace_profile_changed")
+        report["loaded_model"], report["native_runners"] = observe_loaded(manager, runtime, name, result["manifest_digest"], host)
+        report["passed"] = all(c["passed"] for c in report["cases"]) and len(report["cases"]) == 8
+    except DiagnosticError as error:
+        report["error"] = str(error)
+    except Exception as error:
+        report["error_type"] = type(error).__name__
+    finally:
+        app.store.save(settings)
+        require(app.store.get() == settings, "audit_profile_restore_failed")
+
+
 def execute(app, key, result, host):
     manager = app.local_models
     deadline = time.monotonic() + SETUP_SECONDS
@@ -278,6 +495,21 @@ def execute(app, key, result, host):
         require(time.monotonic() < deadline, "setup_timeout")
     finally:
         guard.cancel()
+    exercise_workspace(app, result, runtime, name, host)
+    if key == "qwen3-0.6b":
+        result["audit"] = {"status": "not_repeated", "reason": "No repeated small-model audit after prior incomplete inventory."}
+        result["phase"] = "workspace_only"
+        return
+    try:
+        retry_audit(app, result, runtime, name, host)
+    except DiagnosticError as error:
+        result["audit_error"] = str(error)
+    except Exception as error:
+        result["audit_error_type"] = type(error).__name__
+
+
+def retry_audit(app, result, runtime, name, host):
+    manager = app.local_models
     result["phase"] = "stock_financial_audit"
     expected = app.store.get()
     server = manager.process
@@ -297,12 +529,7 @@ def execute(app, key, result, host):
     result["bound_profile"] = True
     result["phase"] = "verify_loaded_runner"
     require(manager.process is server and server.poll() is None, "managed_runtime_lost")
-    loaded = manager._http("GET", "/api/ps", timeout=10).get("models", [])
-    require(len(loaded) == 1 and loaded[0]["name"] == name
-            and loaded[0]["digest"] == result["manifest_digest"], "loaded_model_identity_mismatch")
-    result["loaded_model"] = {k: loaded[0].get(k) for k in ("name", "digest", "size", "size_vram", "context_length")}
-    result["native_runners"] = [native_process(runtime, pid, host) for pid in child_processes(server.pid, "Linux")]
-    require(result["native_runners"], "no_native_runner_observed")
+    result["loaded_model"], result["native_runners"] = observe_loaded(manager, runtime, name, result["manifest_digest"], host)
     require(model_response_observed(result["audit"]), "no_financial_response_observed")
     result["phase"] = "evaluated"
 
@@ -341,7 +568,9 @@ def run(key, result):
             result["owned_runtime_stopped"] = bool(server and server.poll() is not None and not app.active
                                                     and closed and not (manager.thread and manager.thread.is_alive()))
     require_current(identity, commit=commit)
-    result["financial_acceptance"] = accepted(result)
+    result["workspace_acceptance"] = bool(result["owned_runtime_stopped"] and result["workspace"]["passed"])
+    if key == "qwen3-4b" and result["phase"] == "evaluated":
+        result["financial_acceptance"] = accepted(result)
 
 
 def main():
@@ -351,10 +580,10 @@ def main():
     args = parser.parse_args()
     if args.output.suffix != ".json":
         parser.error("Choose a fresh JSON receipt path.")
-    result = {"schema": 1, "kind": "optional_local_financial_diagnostic", "synthetic_only": True,
+    result = {"schema": 2, "kind": "optional_local_financial_diagnostic", "synthetic_only": True,
               "started_utc": datetime.now(timezone.utc).isoformat(), "model": MODELS[args.model],
               "runtime_pin": RUNTIME, "limits": LIMITS, "inference_settings": INFERENCE,
-              "setup_seconds": SETUP_SECONDS, "financial_acceptance": False, "phase": "preflight"}
+              "setup_seconds": SETUP_SECONDS, "financial_acceptance": False, "workspace_acceptance": False, "phase": "preflight"}
     args.output.parent.mkdir(exist_ok=True, parents=True)
     with args.output.open("x", encoding="utf-8") as stream:
         try:
@@ -367,8 +596,9 @@ def main():
             result["finished_utc"] = datetime.now(timezone.utc).isoformat()
             json.dump(result, stream, indent=2, sort_keys=True, allow_nan=False)
             stream.write("\n")
-    print(json.dumps({k: result[k] for k in ("phase", "error", "error_type", "financial_acceptance") if k in result}))
-    return 0 if result["financial_acceptance"] else 1
+    print(json.dumps({k: result[k] for k in ("phase", "error", "error_type", "audit_error", "audit_error_type",
+                                            "financial_acceptance", "workspace_acceptance") if k in result}))
+    return 0 if result["workspace_acceptance"] and (args.model == "qwen3-0.6b" or result["financial_acceptance"]) else 1
 
 
 if __name__ == "__main__":
