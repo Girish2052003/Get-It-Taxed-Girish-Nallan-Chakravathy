@@ -12,7 +12,7 @@ from fractions import Fraction
 from statistics import median
 
 from .analytics_transforms import unpivot, currency_conversion, pivot, ranked
-from .analytics_input import read_tables, combine, scope, resolve, decimal_value
+from .analytics_input import COUNT_METRIC, read_tables, combine, scope, resolve, decimal_value
 from .analytics_periods import comparison, periods, time_series, ratio, checked, text, total, frequency
 
 
@@ -43,8 +43,11 @@ def _diagnostics(series, config):
     if len(series) < 3:
         return {"status": "insufficient_data", "models": []}
     from .intelligence.registry import AlgorithmRegistry
+    from .diagnostic_parameters import ObservedControls
+    from .contracts import fingerprint
 
     registry = AlgorithmRegistry()
+    input_digest = fingerprint([[row["date"], str(row["value"])] for row in series])
     values = [row["value"] for row in series]
     choices = ["ewma", "cusum"]
     if len(series) >= 6:
@@ -54,18 +57,24 @@ def _diagnostics(series, config):
         if name in config.get("disabled_algorithms", []):
             continue
         model = registry.get(name)
+        item = {"id": name, "implementation_version": model.spec.implementation_version,
+                "backend": model.spec.backend, "input_sha256": input_digest,
+                "observations": len(values), "fit_scope": "current_series", "parameters": {}}
         try:
-            settings = registry.execution_parameters(name, config)
+            settings = ObservedControls(registry.execution_parameters(name, config))
+            item["parameters"] = settings.observed
             payload = {"values": values} if name != "isolation_forest" else {"matrix": [[v] for v in values]}
             recommendation = model.run(payload, config=settings)
-            item = {"id": name, "status": recommendation["status"], "kind": recommendation["score_kind"]}
             scores = recommendation["scores"]
+            item.update(status=recommendation["status"], kind=recommendation["score_kind"],
+                        score_count=len(scores), scores_sha256=fingerprint(scores))
             if scores and len(scores) == len(series) and min(scores) != max(scores):
                 largest = max(range(len(scores)), key=scores.__getitem__)
                 item.update(review_date=series[largest]["date"], review_score=scores[largest])
-            results.append(item)
-        except (ValueError, ArithmeticError) as exc:
-            results.append({"id": name, "status": "unavailable", "reason": str(exc)})
+        except (ValueError, ArithmeticError, TypeError):
+            item.update(status="unavailable", reason="Review the numeric input and the selected algorithm limits.")
+        item["receipt_sha256"] = fingerprint(item)
+        results.append(item)
     return {"status": "advisory", "models": results,
             "note": "The strongest changes are investigation leads. Scores are not probabilities or financial amounts."}
 
@@ -256,6 +265,7 @@ def _analyze(params):
     tables, commitment = read_tables(params.get("source"), params.get("roles", {}), params.get("unpivot"))
     unpivot(tables, params)
     base, metric, metrics, duplicates = combine(tables, params, warnings)
+    structural = [row for table in tables for row in table.info.pop("structural_evidence", [])]
     roles = base.roles
     records, excluded = scope(base, metric, params, warnings)
     converted = currency_conversion(records, roles, metric, params)
@@ -312,6 +322,12 @@ def _analyze(params):
         warnings.append("Weights sum to zero. Weighted mean is undefined.")
     checks = ["snapshot and reader integrity", "named table row counts", "decimal totals versus exact rational sums",
               "group identity, membership, totals and lineage", "half-even ratios versus integer arithmetic"]
+    if structural:
+        checks.append("Report title spans, unique fields, source SUM coordinates, numeric operands and physical row coverage")
+    if params.get("metric") == COUNT_METRIC:
+        checks.append("One observation per selected physical detail row including duplicates")
+        if grand != len(records):
+            raise ArithmeticError("Physical count and selected row count differ.")
     if windows:
         checks.append("series count and amount versus selected population")
     if params.get("weight_column"):
@@ -332,6 +348,8 @@ def _analyze(params):
               "currency_conversions": converted, "currency_to": params.get("currency_to"),
               "verified": True, "verification": {"passed": True, "checks": checks,
                 "scope": "Arithmetic and row membership for the selected named dumps. Business semantics and completeness beyond the supplied rows require review."},
+              "metric_type": "physical_row_count" if params.get("metric") == COUNT_METRIC else "field",
+              "structural_evidence": structural,
               "metric": metric, "metrics": metrics, "dimensions": available, "roles": roles,
               "lines": len(records), "total": text(grand), "overview": overview,
               "statistics": {"minimum": text(min(values)), "maximum": text(max(values)),
@@ -347,7 +365,7 @@ def _analyze(params):
                          "start": params.get("start"), "end": params.get("end"),
                          "target_grain": params.get("target_grain", []), "eligible_areas": eligible,
                          "rounding": "half_even", "ratio_places": places, "duplicates": params.get("duplicates", "retain"),
-                         "headers": "Named records, native headings or first populated row",
+                         "headers": "Full-column SUM coverage and recorded report structure" if structural else "Named records, native headings or first populated row",
                          "decimal_separator": params.get("decimal_separator", ".")}}
     if params.get("export_path"):
         from .analytics_export import save

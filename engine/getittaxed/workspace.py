@@ -11,6 +11,7 @@ import threading
 import time
 from decimal import Decimal
 
+from .analytics_input import COUNT_METRIC
 from .config import atomic_json
 from .intelligence.store import digest
 from .modes import execution_boundary, mode_of
@@ -32,8 +33,51 @@ training_budget_seconds risk_threshold stock_on_hand service_level profit_scenar
 """.split())
 
 
-def interpret(text):
+_COUNT_QUERY = re.compile(
+    r"(?:(?P<action>show|analy[sz]e|forecast|predict)\s+(?:the\s+)?)?"
+    r"(?P<count>(?:count(?: of| the)?|number of|how many) (?:physical |data )?rows|(?:physical |data )?row count)?"
+    r'(?:\s+by\s+(?:"(?P<quoted>[^"]+)"|\[(?P<bracket>[^\]]+)\]))?'
+    r"(?:\s+(?:for\s+)?(?:the\s+)?(?:next\s+)?(?P<periods>[1-9][0-9]{0,6}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)"
+    r"\s+(?P<unit>day|week|month|quarter|year)s?)?", re.I)
+
+
+def _count_query(text, metric):
+    """Use a closed grammar so a qualifier cannot silently disappear from a physical count."""
+    phrase = text.strip().rstrip("?.!").strip()
+    if not phrase or phrase.casefold() == "help":
+        return None
+    # Quoted column names can themselves contain the word "count".
+    words = re.sub(r'"[^"]*"|\[[^\]]*\]', "", phrase)
+    if metric != COUNT_METRIC and not re.search(r"\b(?:counts?|counting|how many|number of)\b", words, re.I):
+        return None
+    if metric == COUNT_METRIC and re.fullmatch(r"(?:forecast|predict|analy[sz]e|show)(?: (?:for )?(?:the )?next .+)?", phrase, re.I):
+        verb, _, tail = phrase.partition(" ")
+        phrase = (verb + " row count " + tail).strip()
+    match = _COUNT_QUERY.fullmatch(phrase)
+    if not match or (not match["count"] and metric != COUNT_METRIC):
+        raise ValueError('Use “Count rows” or “Forecast row count for the next six months”. '
+                         'Use controls for filters and dates. Distinct counts require a separate measure.')
+    if metric not in (None, "", COUNT_METRIC):
+        raise ValueError("The chosen measure conflicts with counting rows. Clear it or select Count data rows.")
+    edits = {"metric": COUNT_METRIC}
+    group = match["quoted"] or match["bracket"]
+    if group:
+        edits["dimension"] = group
+    forecast = (match["action"] or "").casefold() in ("forecast", "predict")
+    if periods := match["periods"]:
+        if not forecast:
+            raise ValueError("Use the date controls to limit an observed row count.")
+        numbers = "one two three four five six seven eight nine ten eleven twelve".split()
+        edits.update(frequency=_UNITS[match["unit"].casefold()],
+                     horizon=int(periods) if periods.isdigit() else numbers.index(periods.casefold()) + 1)
+    return ("forecast" if forecast else "analytics"), edits
+
+
+def interpret(text, *, metric=None):
     """No executable grammar. A date count and its unit are always bound together."""
+    count = _count_query(text, metric)
+    if count is not None:
+        return count
     command = text.casefold().strip().rstrip("?.!")
     if re.search(r"\b(?:not|never|don't|except|exclude)\b", command):
         return "help", {}
@@ -56,6 +100,8 @@ def interpret(text):
         name = re.search(r'\b' + keyword + r'\s+(?:"([^"]+)"|\[([^\]]+)\])', text, re.I)
         if name:
             edits[field] = name[1] or name[2]
+    if edits.get("metric") == COUNT_METRIC:
+        raise ValueError("Use Count data rows or ask “Count rows” to select the built-in measure.")
     return ("forecast" if forecast else "analytics" if analysis else "help"), edits
 
 
@@ -63,7 +109,12 @@ def _route(app, profiles, mode, params, text):
     explicit = params.get("action", "ask")
     if explicit not in (*_ROUTES, "ask"):
         raise ValueError("Choose Ask, Analyze or Forecast.")
-    action, edits = interpret(text)
+    action, edits = interpret(text, metric=params.get("metric"))
+    if edits.get("metric") == COUNT_METRIC:
+        if explicit != "ask" and action != explicit:
+            raise ValueError("The selected operation conflicts with the row count question.")
+        if params.get("dimension") and edits.get("dimension", params["dimension"]) != params["dimension"]:
+            raise ValueError("The selected grouping column conflicts with the row count question.")
     if explicit != "ask":
         action = explicit
     elif action == "help" and (not text or text.casefold().strip() == "help"):
@@ -172,14 +223,14 @@ def _worker(directory, payload):
     """Isolate long input I/O and numerical work from the private protocol host."""
     try:
         from .analytics import analyze
-        from .forecast import forecast
+        from .forecast import _forecast
         with execution_boundary(payload["mode"]):
             observed = analyze({k: v for k, v in payload.items() if not (k == "export_path" and payload["action"] == "forecast")})
             if observed.get("verified") is not True or observed.get("verification", {}).get("passed") is not True:
                 raise ValueError("Analytics did not verify. A forecast cannot use the unverified population.")
             response = {"analytics": observed, "message": observed["summary"], "status": "ok"}
             if payload["action"] == "forecast":
-                projection = forecast({**payload, "group_series": observed.get("group_series", []), **{k: observed[k] for k in ("metric", "series", "frequency", "warnings", "sources", "series_lineage")}})
+                projection = _forecast(payload, observed)
                 response.update(forecast=projection, status=projection["status"], message=projection["summary"])
             export = response.get("forecast", observed).get("export_path")
             if export:
@@ -246,7 +297,7 @@ def run(app, profiles, params, cancel):
     payload.update(model=values["forecast_model"], confidence=str(Decimal(values["confidence_pct"]) / 100),
                    scenario_pct=str(values["scenario_pct"]))
     payload.update({k: v for k, v in params.items() if k in _FIELDS and v not in (None, "")})
-    if params.get("action", "ask") == "ask":
+    if params.get("action", "ask") == "ask" or edits.get("metric") == COUNT_METRIC:
         payload.update(edits)
     if not payload.get("source"):
         raise ValueError("Choose the file or folder to analyze.")

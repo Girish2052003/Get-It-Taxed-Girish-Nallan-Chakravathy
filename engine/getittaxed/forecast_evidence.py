@@ -42,6 +42,23 @@ def display(value, places=8):
     return "0" if text == "-0" else text
 
 
+def verify_row_counts(observed, lineage):
+    """Reconcile the intrinsic count with disjoint physical rows for each observed period."""
+    if not isinstance(lineage, list) or len(lineage) != len(observed):
+        raise ValueError("Count observations require verified row lineage for each period.")
+    seen = set()
+    for period, row in zip(observed, lineage):
+        refs = row.get("evidence") if isinstance(row, dict) else None
+        if (not refs or not isinstance(refs, list) or period["date"] != row.get("date")
+                or type(row.get("lines")) is not int or len(refs) != row["lines"]
+                or Fraction(period["value"]) != len(refs)):
+            raise ValueError("Count observations do not match dated row membership.")
+        for ref in refs:
+            if not isinstance(ref, str) or not ref or ref in seen:
+                raise ValueError("A physical row must be identified exactly once per series.")
+            seen.add(ref)
+
+
 def score(errors):
     """Report one-step metrics in original units. Never divide by observed zero."""
     return {"mae": display(sum(map(abs, errors)) / len(errors)),

@@ -36,6 +36,24 @@ public partial class MainWindow
         panel.Children.Add(expander);
     }
 
+    private void ShowSourceBoundaries(Panel card, JsonObject analytics)
+    {
+        if (analytics.Text("metric_type") == "physical_row_count")
+            WsLabel(card, $"Counted detail rows   {WsValue(analytics["total"])}   ·   One per retained record, including repeats. This counts neither unique entities nor stock units.", 16);
+        var grids = analytics["sources"].Entries().Where(s => s["layout"].Text("kind") == "sum_bounded").ToArray();
+        if (grids.Length == 0) return;
+        WsLabel(card, "Source rows and exclusions", 18);
+        foreach (var source in grids)
+        {
+            var layout = source["layout"]!;
+            WsLabel(card, $"{source.Text("id")}   ·   {source.Text("sheet")}   ·   Header row {WsValue(layout["header_row"])}   ·   Detail rows {WsValue(layout["first_row"])}–{WsValue(layout["last_row"])}   ·   Total row {WsValue(layout["footer_row"])}");
+            WsLabel(card, $"Excluded from detail   ·   {WsValue(layout["preamble_rows"])} opening rows, header and total. SUM columns   ·   {WsDetails(layout["sum_columns"])}");
+            if (layout["unbound_columns"] is JsonArray { Count: > 0 } unbound)
+                WsLabel(card, "Columns without a usable header   ·   " + WsDetails(unbound));
+        }
+        WsTable(card, "Structural evidence", analytics["structural_evidence"], "cell", "role", ["source","sheet","value","formula","merge"]);
+    }
+
     private void RenderWorkspaceResults(JsonObject response, string action)
     {
         var analytics = response["analytics"] as JsonObject ?? (response["rows"] is JsonArray ? response : null);
@@ -56,6 +74,7 @@ public partial class MainWindow
         }
         foreach (var warning in response["warnings"].Entries()) WsLabel(card, warning.ToString());
         if (response["routing"] is JsonObject ai) WsDetail(card, "Assistance and routing", ai);
+        if (analytics is not null) ShowSourceBoundaries(card, analytics);
         if (forecast is not null)
         {
             var section = WsCard(wsResults);
@@ -146,7 +165,8 @@ public partial class MainWindow
             {
                 if (select.SelectedItem is string field)
                 {
-                    target.Text = field;
+                    if (target == wsMetric) wsCountRows.IsChecked = field == RowCountMetric;
+                    if (target != wsMetric || field != RowCountMetric) target.Text = field;
                     if (target == wsDimension) wsFilter.Text = "";
                 }
             };

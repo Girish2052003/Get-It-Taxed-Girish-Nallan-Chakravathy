@@ -710,7 +710,11 @@
         "engine/getittaxed/source_grid.py",
         "engine/getittaxed/deterministic/template_semantics.py",
         "engine/getittaxed/source_headers.py",
-        "engine/getittaxed/source_signatures.py"
+        "engine/getittaxed/source_signatures.py",
+        "engine/getittaxed/analytics_input.py",
+        "engine/getittaxed/analytics_layout.py",
+        "engine/getittaxed/analytics.py",
+        "engine/getittaxed/analytics_export.py"
       ],
       "test_refs": [
         "test_source_grid_roles.SourceGridTests.test_short_and_empty_reports_with_longer_preambles",
@@ -719,10 +723,14 @@
         "test_late_grid_headings.LateGridHeadings.test_spilled_preamble_needs_every_exact_grounded_decision",
         "test_late_grid_headings.LateGridHeadings.test_late_mixed_row_is_never_skipped_for_a_nicer_heading",
         "test_source_signatures.SourceSignatures.test_prior_short_probe_and_unqualified_merged_headers_require_reindex",
-        "test_late_grid_headings.LateGridHeadings.test_spilled_single_column_source_is_replayed_without_claiming_a_later_header"
+        "test_late_grid_headings.LateGridHeadings.test_spilled_single_column_source_is_replayed_without_claiming_a_later_header",
+        "test_analytics_layout.ReportBodyTests.test_exact_signed_values_physical_rows_and_saved_structural_evidence",
+        "test_analytics_layout.ReportBodyTests.test_reject_ambiguous_partial_or_nonlocal_boundaries",
+        "test_analytics_layout.ReportBodyTests.test_no_invented_business_fields_or_compaction_of_unknown_columns",
+        "test_analytics_layout.ReportBodyTests.test_banners_and_body_must_be_contiguous_and_unmerged"
       ],
       "coverage": "partial",
-      "outstanding": "Late headings behind long one-column preambles are checked. Arbitrary multi-table segmentation remains open."
+      "outstanding": "Late headings behind long preambles and SUM-bounded reports with merged titles are checked. Arbitrary multi-table segmentation remains open."
     },
     {
       "id": "GIT-035",
@@ -1806,14 +1814,19 @@
       "requirement": "The application shall use contextual preambles to bind report company, branch, date range and other metadata to the appropriate table.",
       "implementation_refs": [
         "engine/getittaxed/source_context.py",
-        "engine/getittaxed/source_scope.py"
+        "engine/getittaxed/source_scope.py",
+        "engine/getittaxed/analytics_input.py",
+        "engine/getittaxed/analytics_layout.py"
       ],
       "test_refs": [
         "test_source_context.SectionContextTests.test_exact_section_values_follow_each_record_and_keep_physical_provenance",
         "test_source_context.SectionContextTests.test_context_can_supply_scope_without_counting_a_section_as_a_transaction",
-        "test_deterministic_planner.DeterministicPlannerTests.test_source_preamble_scope_is_bound_to_retained_original_cells"
+        "test_deterministic_planner.DeterministicPlannerTests.test_source_preamble_scope_is_bound_to_retained_original_cells",
+        "test_analytics_layout.ReportBodyTests.test_multiple_reports_cannot_be_combined_even_with_explicit_consolidation",
+        "test_analytics_layout.ReportBodyTests.test_conflicting_banners_and_subtotals_are_not_detail_records"
       ],
-      "coverage": "direct"
+      "coverage": "partial",
+      "outstanding": "Selected scope declarations and contradictory banners are checked. Date range binding and reconciliation across several reports remain open."
     },
     {
       "id": "GIT-105",
@@ -2062,7 +2075,11 @@
         "engine/getittaxed/source_grid.py",
         "engine/getittaxed/relation_schema.py",
         "engine/getittaxed/invoice_reports.py",
-        "engine/getittaxed/relations.py"
+        "engine/getittaxed/relations.py",
+        "engine/getittaxed/analytics_input.py",
+        "engine/getittaxed/analytics_layout.py",
+        "engine/getittaxed/analytics.py",
+        "engine/getittaxed/analytics_export.py"
       ],
       "test_refs": [
         "test_source_header_decisions.SourceHeaderDecisions.test_verifier_reconstructs_header_decisions_in_the_saved_receipt",
@@ -2070,10 +2087,14 @@
         "test_source_header_decisions.SourceHeaderDecisions.test_unqualified_population_cannot_verify_an_omitted_first_record",
         "test_universal_audit_reports.InvoiceSchedules.test_shifted_reordered_headings_branch_split_nested_rows_and_mutated_cutoff",
         "test_universal_audit_reports.InvoiceSchedules.test_century_span_uses_explicit_years_and_refuses_ambiguous_details",
-        "test_universal_audit_reports.InvoiceSchedules.test_contradictory_profit_or_ambiguous_line_cannot_be_published"
+        "test_universal_audit_reports.InvoiceSchedules.test_contradictory_profit_or_ambiguous_line_cannot_be_published",
+        "test_analytics_layout.ReportBodyTests.test_exact_signed_values_physical_rows_and_saved_structural_evidence",
+        "test_analytics_layout.ReportBodyTests.test_reject_ambiguous_partial_or_nonlocal_boundaries",
+        "test_analytics_layout.ReportBodyTests.test_no_invented_business_fields_or_compaction_of_unknown_columns",
+        "test_analytics_layout.ReportBodyTests.test_banners_and_body_must_be_contiguous_and_unmerged"
       ],
       "coverage": "partial",
-      "outstanding": "Verify a complete partition of roles for every table."
+      "outstanding": "Selected contiguous report bodies retain structural rows separately and validate population counts. Verify a complete partition of roles across other source layouts."
     },
     {
       "id": "GIT-120",
@@ -3668,15 +3689,20 @@
       "section": 12,
       "requirement": "The application shall evaluate supported arithmetic and comparison operators with correct Excel precedence and coercion rules.",
       "implementation_refs": [
-        "engine/getittaxed/expressions.py"
+        "engine/getittaxed/expressions.py",
+        "engine/getittaxed/execution.py"
       ],
       "test_refs": [
         "test_core.ExpressionTests.test_decimal_math_references_lazy_if_string_and_independent_check",
         "test_excel_extended.ExtendedFormulaTests.test_loan_and_depreciation_functions",
-        "test_excel_extended.ExtendedFormulaTests.test_only_explicit_verified_blanks_receive_excel_blank_semantics"
+        "test_excel_extended.ExtendedFormulaTests.test_only_explicit_verified_blanks_receive_excel_blank_semantics",
+        "test_universal_audit_literals.ExcelLiteralTests.test_literal_arithmetic_counts_and_comparisons",
+        "test_universal_audit_literals.ExcelLiteralTests.test_only_direct_formula_operands_can_be_coerced",
+        "test_universal_audit_literals.ExcelLiteralTests.test_generated_scalar_and_table_cannot_smuggle_uncited_constants_in_excel_mode",
+        "test_universal_audit_literals.ExcelLiteralTests.test_actual_xlsx_roundtrip_mutation_and_typed_reference_distinction"
       ],
       "coverage": "partial",
-      "outstanding": "Exercise all supported coercion and precedence combinations."
+      "outstanding": "Direct Boolean and integer text literals and saved formulas are checked. Verify other coercion types, referenced values, locale boundaries and complete operator precedence."
     },
     {
       "id": "GIT-223",
@@ -5555,13 +5581,26 @@
       "implementation_refs": [
         "engine/getittaxed/execution.py",
         "engine/getittaxed/relations.py",
-        "engine/getittaxed/analytics.py"
+        "engine/getittaxed/analytics.py",
+        "engine/getittaxed/analytics_input.py",
+        "engine/getittaxed/forecast.py",
+        "engine/getittaxed/forecast_evidence.py",
+        "engine/getittaxed/workspace.py",
+        "engine/getittaxed/analytics_layout.py",
+        "engine/getittaxed/analytics_export.py"
       ],
       "test_refs": [
         "test_evidence.EvidenceTests.test_scoped_threshold_duplicates_lineage",
         "test_deterministic_portable_operations.PortableOperationTests.test_composite_join_and_source_specific_filter_preserve_full_row_identity",
         "test_relations.RelationCases.test_join_scope_proof_and_independent_reconstruction",
-        "test_analytics.AnalyticsTests.test_lineage_mutation_fails_independent_reconciliation"
+        "test_analytics.AnalyticsTests.test_lineage_mutation_fails_independent_reconciliation",
+        "test_forecast_counts.ForecastCountTests.test_missing_period_bad_lineage_and_inapplicable_stock_are_refused",
+        "test_forecast_counts.ForecastCountTests.test_positive_history_and_even_a_forged_label_do_not_constrain_signed_measures",
+        "test_workspace_row_count.WorkspaceRowCountTests.test_real_count_filter_and_forecast_without_an_amount_column",
+        "test_analytics_layout.ReportBodyTests.test_exact_signed_values_physical_rows_and_saved_structural_evidence",
+        "test_analytics_layout.ReportBodyTests.test_reject_ambiguous_partial_or_nonlocal_boundaries",
+        "test_analytics_layout.ReportBodyTests.test_no_invented_business_fields_or_compaction_of_unknown_columns",
+        "test_analytics_layout.ReportBodyTests.test_banners_and_body_must_be_contiguous_and_unmerged"
       ],
       "coverage": "direct"
     },
@@ -6027,15 +6066,19 @@
       "requirement": "The application shall record each actual algorithm execution, model version, configuration, selected candidate and measured outcome.",
       "implementation_refs": [
         "engine/getittaxed/intelligence/orchestrator.py",
-        "engine/getittaxed/intelligence/store.py"
+        "engine/getittaxed/intelligence/store.py",
+        "engine/getittaxed/analytics.py",
+        "engine/getittaxed/diagnostic_parameters.py"
       ],
       "test_refs": [
         "test_continual_source_strategy.StrategyAttributionTests.test_only_actual_aligned_use_receives_distinct_credit_and_receipt_is_idempotent",
         "test_alia_cognitive.CognitiveIntegration.test_task_portfolio_learns_only_actual_per_algorithm_attribution_receipts",
-        "test_continual_source_strategy.StrategyAttributionTests.test_request_retry_cannot_rebind_inputs_or_stochastic_results_to_old_receipt"
+        "test_continual_source_strategy.StrategyAttributionTests.test_request_retry_cannot_rebind_inputs_or_stochastic_results_to_old_receipt",
+        "test_analytics_diagnostics.DiagnosticAttribution.test_consumed_defaults_overrides_and_adapter_identity_bind_actual_scores",
+        "test_analytics_diagnostics.DiagnosticAttribution.test_rejected_budget_and_invalid_input_never_expose_arbitrary_configuration"
       ],
       "coverage": "partial",
-      "outstanding": "Check model version, effective configuration and outcome for each diagnostic execution, including unavailable models."
+      "outstanding": "EWMA, CUSUM and isolation forest change scores record consulted numeric controls, version and digests. Execution history for other algorithms and selected candidates remains open."
     },
     {
       "id": "GIT-377",

@@ -51,3 +51,34 @@ evidence and review the exact register diff. Recompute the commitment using
 `identity(load(REGISTER))` in the verification module and update
 `REGISTER_IDENTITY` as part of the reviewed change. A changed source bundle
 requires new evidence. Report synthetic and professional outcomes separately.
+
+## Review selected input decisions
+
+* When a report has introductory rows, inspect the detected headings, physical
+  detail range, footer formulas and unbound columns. The analytics reader
+  recognizes a single contiguous body under merged banners with a final total.
+  At least one uniquely named numeric column must have complete source values
+  and a matching full-body SUM range. The reader recalculates from detail
+  rows. Cached totals have no authority over the result. Unresolved cells,
+  conflicting ranges and unsupported layouts still require review. Analyze one
+  such report at a time. Combining reports with unverified company or currency
+  scope, or accepting embedded subtotal lines, can double count amounts.
+* To count selected physical records, choose **Count data rows**. This mode
+  keeps duplicates. A transaction ID count can give a different result.
+  The forecast checks lineage for this built-in measure before enforcing
+  nonnegative support. A positive history alone cannot justify clipping
+  a signed measure. See the [forecast guide](ufe-acceptance.md) for the
+  evaluation and uncertainty limits.
+* For local analytics change scores, inspect the diagnostic model entries.
+  They identify the adapter, implementation version, numeric controls it
+  consulted, ordered input digest and successful score digest. Recompute
+  using the same ordered observations and controls. A matching receipt hash
+  checks consistency only. It supplies neither a signature nor causation.
+  The checks in `test_analytics_diagnostics.py` cover EWMA, CUSUM and
+  isolation forest. Other algorithm families require separate evidence.
+* The workbook evaluator accepts direct Boolean and canonical unsigned integer
+  text literals in selected Excel arithmetic and COUNT expressions. It retains
+  referenced text identifiers as text. Use `test_universal_audit_literals.py`
+  for saved-formula verification, the independent recalculation check and
+  cases the engine deliberately refuses. Sign conventions for debit and
+  credit labels require explicit interpretation.

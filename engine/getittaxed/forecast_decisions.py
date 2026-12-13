@@ -57,6 +57,10 @@ def scenarios(params, predictions, residuals, cfg):
         decisions["simulation"] = {
             "assumptions": "Next period only. Signed calibration errors resampled independently with replacement.",
             "draws": len(draws), "residual_count": len(residuals), "seed": cfg["seed"]}
+        if cfg.get("metric_type") == "physical_row_count":
+            decisions["simulation"]["assumptions"] += " Physical row counts have a zero floor."
+            decisions["simulation"]["draws_limited_to_zero"] = sum(x < 0 for x in draws)
+            draws = [max(D(0), x) for x in draws]
         if params.get("risk_threshold") not in (None, ""):
             target = number(params["risk_threshold"])
             misses = sum(x < target for x in draws)

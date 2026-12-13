@@ -16,7 +16,7 @@ from decimal import Decimal as D, ROUND_CEILING, ROUND_HALF_EVEN, localcontext
 from .calendar_math import add_months, iso_day
 from .forecast_decisions import scenarios
 from .forecast_evidence import (check_previous, digest, display, export_workbook, number,
-                                receipt, rounded, score, verify_scores)
+                                receipt, rounded, score, verify_row_counts, verify_scores)
 from .forecast_models import MODELS, candidates
 
 
@@ -145,7 +145,11 @@ def _estimate(y, origin, methods, cfg, horizon=1):
     models = [MODELS[name][0](train, horizon, cfg) for name in methods]
     if any(len(values) != horizon or not all(v.is_finite() for v in values) for values in models):
         raise ArithmeticError("Incomplete or non-finite forecast.")
-    return [rounded(sum(values) / len(values), cfg["places"]) for values in zip(*models)]
+    estimates = [rounded(sum(values) / len(values), cfg["places"]) for values in zip(*models)]
+    # Apply the same decision rule at selection, calibration, test and projection.
+    if cfg.get("metric_type") == "physical_row_count":
+        return [max(D(0), point) for point in estimates]
+    return estimates
 
 
 def _group_forecasts(params, result, deadline):
@@ -200,7 +204,8 @@ def _group_forecasts(params, result, deadline):
                 if not child["series"] or max(v["date"] for v in child["series"]) != result["observed"][-1]["date"]:
                     raise Insufficient("The group has no observations in the last selected period.")
                 run = _execute(dict(common, series=child["series"], series_lineage=child.get("series_lineage", []),
-                                    scope_id=digest([result["scope_sha256"], dimension, group])), deadline)
+                                    scope_id=digest([result["scope_sha256"], dimension, group])), deadline,
+                               row_count=cfg.get("metric_type") == "physical_row_count")
                 if [x["date"] for x in run["predictions"]] != [x["date"] for x in result["predictions"]]:
                     raise Insufficient("The group has a different projection calendar.")
                 count += 1
@@ -231,7 +236,7 @@ def _group_forecasts(params, result, deadline):
         result["summary"] += f" Group estimates available for {sum(g['status'] == 'ok' for g in entries)} of {len(entries)} groups."
 
 
-def _execute(params, deadline=None):
+def _execute(params, deadline=None, *, row_count=False):
     data = params.get("series")
     metric = params.get("metric") or "Value"
     if not isinstance(metric, str):
@@ -255,6 +260,11 @@ def _execute(params, deadline=None):
             raise Rejected("Training budget exhausted. No late projection was published.")
 
     observed = _series(params, cfg)
+    if row_count:
+        verify_row_counts(observed, params.get("series_lineage"))
+        if params.get("stock_on_hand") not in (None, ""):
+            raise ValueError("A physical row count does not establish stock demand. Choose a demand measure.")
+        cfg.update(metric_type="physical_row_count", minimum="0")
     values = [D(row["value"]) for row in observed]
     test_at = n - cfg["backtest_windows"]
     calibrate_at = test_at - cfg["calibration_windows"]
@@ -276,6 +286,10 @@ def _execute(params, deadline=None):
     if scope["source"] is not None:
         scope["source"] = str(scope["source"])
     scope.update(metric=metric, frequency=cfg["frequency"])
+    if row_count:
+        scope.update(metric_type=cfg["metric_type"])
+        warnings.append("Workload counts selected physical rows per period. Forecast means may be "
+                        "fractional. Estimates, ranges and simulated counts have a zero floor.")
     series_sha256 = digest(observed)
     trials, losses = [], {}
     for name in admitted:
@@ -336,12 +350,24 @@ def _execute(params, deadline=None):
             return widths[lead]
         return width * D(lead).sqrt()
 
+    def bounds(point, radius):
+        low = point - radius
+        if row_count:
+            low = max(D(0), low)
+        return display(low, cfg["places"]), display(point + radius, cfg["places"])
+
     lead_scores = []
     for lead, rows in tests.items():
         residuals = [D(row["actual"]) - D(row["prediction"]) for row in rows]
         baseline = [D(row["actual"]) - D(row["baseline"]) for row in rows]
         radius = half_width(lead)
-        covered = sum(abs(e) <= radius for e in residuals)
+        if row_count:
+            # Report coverage for the same rounded, constrained bounds a reader sees.
+            limits = [bounds(D(row["prediction"]), radius) for row in rows]
+            covered = sum(D(low) <= D(row["actual"]) <= D(high)
+                          for row, (low, high) in zip(rows, limits))
+        else:
+            covered = sum(abs(e) <= radius for e in residuals)
         evaluation = {"lead": lead, **score(residuals), "baseline": score(baseline),
                       "covered": covered, "empirical_radius": lead in widths,
                       "calibration_count": len(calibration_by_lead.get(lead, [])),
@@ -383,11 +409,17 @@ def _execute(params, deadline=None):
     budget()
     projected = _estimate(values, n, selected, cfg, cfg["horizon"])
     predictions = []
+    limited = 0
     for i, point in enumerate(projected, 1):
         radius = half_width(i)
+        if row_count and point < radius:
+            limited += 1
+        low, high = bounds(point, radius)
         predictions.append({"date": _shift(observed[0]["date"], cfg["frequency"], n - 1 + i),
-                            "value": display(point, cfg["places"]), "lower": display(point - radius, cfg["places"]),
-                            "upper": display(point + radius, cfg["places"])})
+                            "value": display(point, cfg["places"]), "lower": low, "upper": high})
+    if row_count:
+        interval["method"] += " Intersect displayed ranges with the nonnegative count domain."
+        interval["lower_bounds_limited_to_zero"] = limited
     scenario, decisions = scenarios(params, predictions, calibration, cfg)
     if "inventory" in decisions and min(values) < 0:
         raise ValueError("Inventory simulation requires a nonnegative demand history.")
@@ -410,6 +442,9 @@ def _execute(params, deadline=None):
                          "projection_rounding": "half_even", "rounding_places": cfg["places"],
                          "forecast_is_audit_evidence": False},
     }
+    if row_count:
+        result["verification"]["count_basis"] = "One unit per distinct selected source row reference."
+        result["verification"]["units"] = "physical rows"
     _group_forecasts(params, result, deadline)
     if "previous_forecast" in params:
         if not cfg["learning_enabled"]:
@@ -424,10 +459,15 @@ def _execute(params, deadline=None):
 
 def forecast(params: dict) -> dict:
     """Forecast a UBAE source or a caller-provided list of dated decimal observations."""
+    return _forecast(params, None)
+
+
+def _forecast(params, analysis):
+    """The worker passes verified analytics separately. Caller-supplied series stay signed."""
     try:
         if not isinstance(params, dict):
             raise ValueError("Forecast settings must be an object.")
-        if "series" not in params and params.get("source"):
+        if analysis is None and "series" not in params and params.get("source"):
             from .analytics import analyze
             request = {k: v for k, v in params.items() if k != "export_path"}
             if "learning_enabled" in params:
@@ -435,13 +475,16 @@ def forecast(params: dict) -> dict:
                                         "disabled_algorithms": params.get("disabled_algorithms", [])}
             request["action"] = "forecast"
             analysis = analyze(request)
-            if analysis.get("verified") is not True:
+        row_count = False
+        if analysis is not None:
+            if analysis.get("verified") is not True or analysis.get("verification", {}).get("passed") is not True:
                 raise Insufficient("Analysis must complete before forecasting.")
+            row_count = analysis.get("metric_type") == "physical_row_count"
             params = {**params, **{k: analysis[k] for k in ("metric", "frequency", "series", "sources", "warnings", "series_lineage", "group_series")}}
         with localcontext() as ctx:
             ctx.prec = 256
             ctx.rounding = ROUND_HALF_EVEN
-            return _execute(params)
+            return _execute(params, row_count=row_count)
     except Insufficient as exc:
         status, message = "insufficient_evidence", str(exc)
     except Rejected as exc:

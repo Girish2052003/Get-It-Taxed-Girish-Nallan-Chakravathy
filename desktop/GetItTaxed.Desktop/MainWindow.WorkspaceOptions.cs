@@ -106,6 +106,7 @@ public partial class MainWindow
     }
     private void ClearAnalysisOptions()
     {
+        wsCountRows.IsChecked = false;
         foreach (var input in wsOptions.Values) input.Text = "";
         wsConsolidate.IsChecked = false; wsTies.IsChecked = true; wsExchangeRates.Text = "";
         wsRankOrder.SelectedIndex = wsDecimal.SelectedIndex = wsDuplicates.SelectedIndex = wsDateFormat.SelectedIndex = 0;

@@ -243,14 +243,19 @@ public partial class MainWindow
         File.WriteAllText(Path.Combine(directory, "source", "current.json"), """
             [{"Company":"Cedar","Branch":"North","Date":"2026-04-15","Amount":"8.25"},{"Company":"Cedar","Branch":"North","Date":"2026-04-20","Amount":"1.75"}]
             """);
-        using var archive = ZipFile.Open(Path.Combine(directory, "master.xlsx"), ZipArchiveMode.Create);
+        WriteProbeWorkbook(Path.Combine(directory, "master.xlsx"),
+            """<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dimension ref="A1:C7"/><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Company: Cedar</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>Period: 2026-04-01 to 2026-04-30</t></is></c></row><row r="3"><c r="A3" t="inlineStr"><is><t>Branches: North</t></is></c></row><row r="5"><c r="A5" t="inlineStr"><is><t>Sum of Amount in C7</t></is></c></row></sheetData></worksheet>""");
+    }
+    private static void WriteProbeWorkbook(string destination, string worksheet)
+    {
+        using var archive = ZipFile.Open(destination, ZipArchiveMode.Create);
         var entries = new Dictionary<string, string>
         {
             ["[Content_Types].xml"] = """<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>""",
             ["_rels/.rels"] = """<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>""",
             ["xl/workbook.xml"] = """<?xml version="1.0"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Current report" sheetId="1" r:id="rId1"/></sheets></workbook>""",
             ["xl/_rels/workbook.xml.rels"] = """<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>""",
-            ["xl/worksheets/sheet1.xml"] = """<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dimension ref="A1:C7"/><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Company: Cedar</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>Period: 2026-04-01 to 2026-04-30</t></is></c></row><row r="3"><c r="A3" t="inlineStr"><is><t>Branches: North</t></is></c></row><row r="5"><c r="A5" t="inlineStr"><is><t>Sum of Amount in C7</t></is></c></row></sheetData></worksheet>"""
+            ["xl/worksheets/sheet1.xml"] = worksheet
         };
         foreach (var (path, xml) in entries) { using var writer = new StreamWriter(archive.CreateEntry(path).Open()); writer.Write(xml); }
     }

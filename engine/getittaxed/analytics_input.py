@@ -48,6 +48,7 @@ _ALIASES = {
              "posting date", "period", "month", "timestamp"),
 }
 _MEASURES = {"amount", "quantity", "target", "cost", "returns", "return_qty", "movement"}
+COUNT_METRIC = "Count of rows"
 _NUMBER = re.compile(NUMBER + r"(?:[eE][+-]?[0-9]+)?")
 
 
@@ -158,6 +159,22 @@ def _read_table(inventory, table, index, overrides, melt):
     prefix = meta.get("preamble", [])
     has_separator = bool(directive and len(prefix) == 1 and prefix[0].get("row") == 1
                          and prefix[0].get("line_end") == 1 and (meta.get("header_candidate") or {}).get("row") == 2)
+    if prefix and not has_separator and not melt and meta.get("format") in {"xlsx", "xlsm", "xltx", "xltm"}:
+        from .analytics_layout import report_table
+        info = {"id": f"S{index}", "path": table["path"], "sheet": table["sheet"],
+                "sha256": table["sha256"], "reader": inventory["index_version"], "format": meta["format"],
+                "table": table["table_no"], "source_rows": table["row_count"]}
+        protected = {phrase for role in ("company", "branch", "currency", "unit", "date") for phrase in _ALIASES[role]}
+        protected.add(normalize(COUNT_METRIC))
+        columns, records = report_table(inventory, table, info, normalize, Record, decimal_value, protected)
+        roles = roles_for(columns, overrides)
+        for role, value in info["layout"]["declared_scope"].items():
+            matches = {c for c in columns if normalize(c) in _ALIASES[role]}
+            if role in roles:
+                matches.add(roles[role])
+            if any(row.fields[key] != value for row in records for key in matches):
+                raise ValueError(f"A {role} banner conflicts with one or more detail records.")
+        return Table(columns, records, info, roles)
     if (meta.get("record_type") == "text" or meta.get("unresolved_population_ranges")
             or (prefix and not has_separator)):
         raise ValueError(f"{table['path']}: supply named records or a table beginning with unique headings and no unresolved ranges")
@@ -304,6 +321,23 @@ def _join(base, lookup, mapped):
 
 
 def combine(tables, params, warnings):
+    if params.get("metric") == COUNT_METRIC:
+        if params.get("duplicates", "retain") != "retain" or any(params.get(k) for k in ("unpivot", "currency_to", "exchange_rates")):
+            raise ValueError("Physical row counts require duplicate retention, no unpivot and no currency conversion.")
+        for table in tables:
+            if any(normalize(c) == normalize(COUNT_METRIC) for c in table.columns):
+                raise ValueError("A physical column conflicts with the built-in Count of rows metric.")
+            table.columns = [*table.columns, COUNT_METRIC]
+            for row in table.records:
+                row.fields[COUNT_METRIC] = "1"
+    for table in tables:
+        layout = table.info.get("layout")
+        if layout:
+            warnings.append("Report detail is limited to the exact full-column SUM ranges. Banners, headings and totals are retained separately. Formula caches are unused.")
+            if layout["unbound_columns"]:
+                if params.get("duplicates", "retain") != "retain":
+                    raise ValueError("Unbound report fields require duplicate retention.")
+                warnings.append("Unnamed or ambiguous fields are preserved by coordinate and excluded from calculations.")
     requested = "Value" if params.get("unpivot") else params.get("metric")
     separator = params.get("decimal_separator", ".")
     if separator not in (".", ","):

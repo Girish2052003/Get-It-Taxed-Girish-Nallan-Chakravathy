@@ -599,7 +599,7 @@ def validate_task_grounding(task, context=None, *, template_cells=None, cell_pol
             need(_authorized_text_consensus(measure, cited),
                  "ungrounded_requirement", "Text consensus normalization needs the current field and an explicit case/whitespace comparison instruction")
     if kind == "expression":
-        info = expressions.inspect_expression(op["expression"])
+        info = expressions.inspect_expression(op["expression"], generated=True)
         percentage_function = "PERCENT_POINTS" in info["functions"]
         used.update(info["variables"])
         if set(info.get("functions", ())) - {"ABS", "ROUND", "IF", "SUM", "MIN", "MAX"}:
@@ -624,7 +624,7 @@ def validate_task_grounding(task, context=None, *, template_cells=None, cell_pol
                        for measure in stage.get("measures", []) if "expression" in measure)]
         for column in projected:
             if column.get("expression"):
-                info = expressions.inspect_expression(column["expression"])
+                info = expressions.inspect_expression(column["expression"], generated=True)
                 percentage_function |= "PERCENT_POINTS" in info["functions"]
                 used.update(info["variables"])
                 if set(info.get("functions", ())) - {"ABS", "ROUND", "IF", "SUM", "MIN", "MAX"}:

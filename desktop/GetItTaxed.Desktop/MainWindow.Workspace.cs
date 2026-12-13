@@ -30,6 +30,8 @@ public partial class MainWindow
         wsFilter = new(), wsDateColumn = new(), wsHorizon = new(), wsScenario = new(), wsConfidence = new(),
         wsStart = new(), wsEnd = new(), wsPriorStart = new(), wsPriorEnd = new(), wsSearch = new();
     private readonly ComboBox wsFrequency = new(), wsMode = new();
+    private const string RowCountMetric = "Count of rows";
+    private readonly CheckBox wsCountRows = new() { Content = "Count data rows" };
     private readonly StackPanel wsResults = new(), wsConversation = new(), wsSettings = new(), wsSuggestions = new();
     private readonly Expander wsPreferences = new(), wsHistory = new();
     private readonly TextBlock wsStatus = new(), wsModeHint = new();
@@ -228,13 +230,23 @@ public partial class MainWindow
             return Task.CompletedTask;
         });
         wsSource.TextChanged += (_, _) => { ClearWorkspaceResults(); wsStatus.Text = ""; };
+        var measure = WsRow(composer);
+        AutomationProperties.SetName(wsCountRows, "Count data rows");
+        measure.Children.Add(wsCountRows);
+        WsLabel(measure, "Count each retained detail row once. Try “Count rows” or “Forecast row count for the next six months”.").MaxWidth = 570;
+#if WINDOWS
+        wsCountRows.Checked += (_, _) => wsMetric.IsEnabled = false;
+        wsCountRows.Unchecked += (_, _) => wsMetric.IsEnabled = true;
+#else
+        wsCountRows.IsCheckedChanged += (_, _) => wsMetric.IsEnabled = wsCountRows.IsChecked != true;
+#endif
         var options = new StackPanel();
         composer.Children.Add(new Expander { Header = "Measures, filters, comparisons and what-if assumptions", Content = options });
         options.Children.Add(wsSuggestions);
         var fields = WsRow(options);
         WsField(fields, "Measure column", wsMetric, 185); WsField(fields, "Group by column", wsDimension, 185);
         WsField(fields, "Keep group value", wsFilter, 165); WsField(fields, "Date column", wsDateColumn, 155);
-        WsLabel(options, "Leave columns blank for automatic discovery. A group filter requires a grouping column.");
+        WsLabel(options, "Leave columns blank for automatic discovery. Row counting ignores the measure column and needs duplicate handling set to retain. A group filter requires a grouping column.");
         var comparison = WsRow(options);
         WsField(comparison, "Current start", wsStart, 152); WsField(comparison, "Current end", wsEnd, 152);
         WsField(comparison, "Earlier start", wsPriorStart, 152); WsField(comparison, "Earlier end", wsPriorEnd, 152);
@@ -297,7 +309,16 @@ public partial class MainWindow
         if (export is not null) data["export_path"] = export;
         if (action == "ask" && wsAuditId is not null)
             return new JsonObject { ["action"] = action, ["mode"] = WorkspaceMode, ["run_id"] = wsAuditId, ["prompt"] = WsText(wsPrompt) };
-        foreach (var (key, box) in new[] { ("metric",wsMetric), ("dimension",wsDimension), ("date_column",wsDateColumn) })
+        if (wsCountRows.IsChecked == true)
+        {
+            if (wsDuplicates.SelectedIndex != 0 || WsText(wsOptions["unpivot"]).Length > 0)
+                throw new UserInputException("Counting data rows requires retaining duplicates and leaving Unpivot columns blank.");
+            if (action != "analytics" && WsText(wsOptions["stock_on_hand"]).Length > 0)
+                throw new UserInputException("Clear Stock on hand before forecasting row counts. Use a demand measure for inventory simulations.");
+            data["metric"] = RowCountMetric;
+        }
+        else if (WsText(wsMetric).Length > 0) data["metric"] = WsText(wsMetric);
+        foreach (var (key, box) in new[] { ("dimension",wsDimension), ("date_column",wsDateColumn) })
             if (WsText(box).Length > 0) data[key] = WsText(box);
         if (WsText(wsFilter).Length > 0)
         {
@@ -368,7 +389,9 @@ public partial class MainWindow
             if (response["resolved"] is JsonObject bound)
             {
                 wsDimension.Text = bound.Text("dimension", WsText(wsDimension));
-                wsMetric.Text = bound.Text("metric", WsText(wsMetric));
+                bool count = response["analytics"].Text("metric_type") == "physical_row_count";
+                wsCountRows.IsChecked = count;
+                if (!count) wsMetric.Text = bound.Text("metric", WsText(wsMetric));
                 wsFrequency.SelectedItem = bound.Text("frequency", wsFrequency.SelectedItem?.ToString() ?? "monthly");
             }
             if (response.Text("action") == "audit") wsAuditId = input.Text("run_id");

@@ -77,7 +77,7 @@ def _tabs(result):
             ("Comparisons", result["comparisons"]),
             ("Time series", [{**p, **s} for p, s in zip(result["series"], result["series_lineage"], strict=True)]),
             ("Retention", result["retention"]), ("Advisory", result["diagnostics"]["models"]),
-            ("Sources", result["sources"]), ("Duplicates", result["duplicates"])]
+            ("Sources", result["sources"]), ("Report structure", result.get("structural_evidence")), ("Duplicates", result["duplicates"])]
     for name, data in tabs:
         if data:
             fields = list(dict.fromkeys(k for row in data for k in row if not k.endswith("evidence")))

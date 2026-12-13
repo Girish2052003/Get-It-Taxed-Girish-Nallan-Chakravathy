@@ -6,7 +6,7 @@ This guide follows the twelve sections of the forecasting specification. It dist
 
 ## 1. Introduce a Universal Forecasting Engine (UFE)
 
-`workspace.run` in `workspace.py` resolves intent and settings, requests analysis and checks `verified` before passing the selected dated series, source references, warnings and groups to `forecast.forecast`. The Python entry point also accepts a list of dated values or a metric-keyed mapping. Caller-supplied values require independent provenance checks. They do not inherit source verification.
+`workspace.run` in `workspace.py` resolves intent and settings, requests analysis and checks both `verified` and `verification.passed` before passing the analysis to the forecasting engine. The Python entry point `forecast.forecast` also accepts a list of dated values or a metric-keyed mapping. Caller-supplied values require independent provenance checks. They do not inherit source verification.
 
 - **Discovery and relationships.** UBAE identifies candidate dates, measures and dimensions from supported files or folders. Resolve ambiguous columns, units, row grain, duplicates, conversions and time boundaries before forecasting. A folder may supply several compatible sources. This path does not learn a multivariate dependency graph.
 - **Sales, financial, inventory, customer, operational, risk, demand and custom forecasts.** All share a numerical time-series path. Each run selects one measure, optionally partitioned by a dimension. Section 2 identifies additional inputs and missing domain logic.
@@ -42,6 +42,10 @@ The model accepts a regular sequence of numerical observations. Each row describ
 | Audit operations | Measured completion time or processing workload | Supply comparable duration or volume records. No job scheduler simulation. |
 | Business risks | Measured indicators, outlier dates, change signals and threshold sensitivity | These signals do not establish cause or predict a specific event with certainty. |
 | Custom variables | A dated numeric series, with sufficient consecutive observations | Check units, bounds and meaning. General models may produce negative estimates or values outside a valid percentage range. |
+
+**Physical row workload.** Select `Count of rows` with duplicate retention, a date field and a frequency. Each selected detail row contributes one unit. Distinct rows with identical values are still separate pieces of work. A physical row need not correspond to a unique transaction, customer or stock unit. Unpivoting and conflicting source headings block this metric. Confirm explicit consolidation for multiple companies. A period without observed rows remains missing and cannot supply a zero.
+
+Only verified analytics can supply `metric_type=physical_row_count`. The forecasting engine matches each observed count to the number of unique source row references for its period and rejects reuse across periods in the same series. A manual series remains signed even if its label matches the built-in metric or all its observed values are positive.
 
 ## 3. Forecasting should be interactive like ChatGPT
 
@@ -111,6 +115,8 @@ A registry entry elsewhere in the application does not establish a callable fore
 **Worked example.** With 24 consecutive monthly points and automatic windows, the first fit has 13 observations. Four targets select the model, four calibrate it and three test it. The neural candidate is ineligible. A six-month forecast extends beyond the three tested leads. Read the per-lead sample count alongside its score.
 
 **Intervals.** For a lead with `m` calibration residuals at requested coverage `p`, use the absolute error at one-based rank `ceil(p × (m + 1))` when available. Otherwise the one-step radius uses the largest observed one-step error. Longer unsupported leads use that one-step radius multiplied by the square root of the lead. At 90% and four residuals the requested rank is five, so the approximate-range warning matters. `empirical_through` and `tested_through` are different limits. Zero calibration error can produce identical bounds.
+
+**Count bounds.** For physical row counts only, the engine applies a zero minimum to point estimates during model selection, calibration, evaluation and projection, including grouped estimates. Means can be fractional. It intersects displayed ranges with the nonnegative domain and measures held-out coverage using the same displayed precision. Proportional scenarios preserve this minimum. Signed residuals still measure errors, while simulated counts are floored at zero. Inspect `settings.minimum`, `interval.lower_bounds_limited_to_zero` and, for threshold simulations, `decisions.simulation.draws_limited_to_zero`. This support constraint gives no extra coverage guarantee. Stock reorder calculations require a separate demand measure.
 
 **Independent checks.** `forecast_evidence.verify_scores` reconstructs dated targets, training cutoffs, naive values, MAE, signed bias and the RMSE rounding bounds with rational arithmetic for each evaluated lead. This verifies scoring of the recorded forecasts. It does not supply a second independent implementation of every fitted model. The neural and AICL regression paths use floating point. Output rounding uses decimal half-even.
 
@@ -234,10 +240,10 @@ From the repository root, use a Python 3.12 environment with the dependencies in
 
 ```sh
 export PYTHONPATH="$PWD/engine:$PWD"
-python -B -m unittest -v engine.tests.test_forecast engine.tests.test_forecast_feedback engine.tests.test_workspace_discovery
+python -B -m unittest -v engine.tests.test_forecast engine.tests.test_forecast_feedback engine.tests.test_forecast_counts engine.tests.test_workspace_discovery
 ```
 
-The verification run completed **22 tests**, including 14 core forecasts, one restart and feedback test and seven workspace discovery and configuration tests. The following references identify the checks most relevant to each claim.
+The verification run completed **26 tests**, including 14 core forecasts, one restart and feedback test, four physical count tests and seven workspace discovery and configuration tests. The following references identify the checks most relevant to each claim.
 
 | Evidence | Test method in `engine/tests/test_forecast.py` unless stated |
 |---|---|
@@ -245,6 +251,7 @@ The verification run completed **22 tests**, including 14 core forecasts, one re
 | Chronology and leakage probes | `test_chronological_embargo_between_selection_calibration_and_holdout` and `test_no_model_receives_a_future_point` |
 | Independent scoring and tampering | `test_seeded_randomized_oracle_permutation_and_tamper` |
 | Bounds and acceptance threshold | `test_uncertainty_bounds_and_manual_rejection` |
+| Count support, error calibration, group scenarios, export, refusals and signed controls | `test_forecast_counts.py` |
 | Model execution, ensemble and opt-out | `test_real_bundled_models_and_ensemble` and `test_disabling_learning_or_specific_models_prevents_execution` |
 | Calendar and resource rejection | `test_calendar_century_both_directions_period_boundaries_and_budget` |
 | Profit and simulated decisions | `test_scenario_profit_independent_calculation_and_bootstrap` |

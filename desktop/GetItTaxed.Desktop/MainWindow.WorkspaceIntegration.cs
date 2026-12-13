@@ -7,6 +7,7 @@ using System.Windows.Controls;
 #else
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using Avalonia.LogicalTree;
 using Avalonia.VisualTree;
 #endif
 
@@ -14,6 +15,26 @@ namespace GetItTaxed.Desktop;
 
 public partial class MainWindow
 {
+    private static void CreateWorkspaceReport(string path)
+    {
+        // Twenty-four months with one, two or three identical detail rows.
+        // A count of 48, a sum of 96 and a footer outside the body distinguish the operations.
+        var records = Enumerable.Range(0, 24).SelectMany(month => Enumerable.Repeat(
+            new DateTime(2020, 1, 1).AddMonths(month).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), 1 + month % 3));
+        string body = string.Concat(records.Select((date, index) =>
+            $"""<row r="{index+4}"><c r="A{index+4}" t="inlineStr"><is><t>{date}</t></is></c><c r="B{index+4}" t="inlineStr"><is><t>Desk</t></is></c><c r="C{index+4}"><v>2</v></c></row>"""));
+        WriteProbeWorkbook(path, $"""
+            <?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+            <dimension ref="A1:C52"/><sheetData>
+            <row r="1"><c r="A1" t="inlineStr"><is><t>Intake overview</t></is></c></row>
+            <row r="2"><c r="A2" t="inlineStr"><is><t>All channels</t></is></c></row>
+            <row r="3"><c r="A3" t="inlineStr"><is><t>Date</t></is></c><c r="B3" t="inlineStr"><is><t>Channel</t></is></c><c r="C3" t="inlineStr"><is><t>Amount</t></is></c></row>
+            {body}
+            <row r="52"><c r="A52" t="inlineStr"><is><t>Total</t></is></c><c r="C52"><f>SUM(C4:C51)</f></c></row>
+            </sheetData><mergeCells count="2"><mergeCell ref="A1:C1"/><mergeCell ref="A2:C2"/></mergeCells></worksheet>
+            """);
+    }
+
     // Only the explicit synthetic probe can exercise these production controls.
     internal async Task<JsonObject> ExerciseWorkspaceAsync(EngineClient client, JsonObject demo, string data)
     {
@@ -99,7 +120,35 @@ public partial class MainWindow
             await Click(wsPredict);
             LearningRequire(wsLast["forecast"]?["predictions"].Entries().LastOrDefault().Text("date") == "2121-12-01"
                 && wsLast["forecast"]?["scenario"].Entries().Count() == 1200, "The 100-year monthly calculation failed. " + wsStatus.Text);
+            string raw = Path.Combine(folder, "intake.xlsx");
+            CreateWorkspaceReport(raw);
+            wsSource.Text = raw; wsHorizon.Text = "6"; wsScenario.Text = "0";
+            await Click(wsAnalyze);
+            LearningRequire(wsLast["analytics"].Text("total") == "96"
+                && wsLast["analytics"]?["structural_evidence"].Entries().Any(row =>
+                    row.Text("cell") == "C52" && row.Text("role") == "footer" && row.Text("formula") == "=SUM(C4:C51)") == true,
+                "The raw report did not reconcile to its physical body and total. " + wsStatus.Text);
+#if !WINDOWS
+            LearningRequire(wsResults.GetLogicalDescendants().OfType<TextBlock>().Any(label =>
+                label.Text?.Contains("Header row 3   ·   Detail rows 4–51   ·   Total row 52") == true),
+                "The source boundary was absent from the workspace.");
+#endif
+            wsCountRows.IsChecked = true;
+            await Click(wsAnalyze);
+            LearningRequire(!wsMetric.IsEnabled && wsLast["analytics"].Text("metric_type") == "physical_row_count"
+                && wsLast["analytics"].Text("total") == "48", "Physical row counting failed. " + wsStatus.Text);
+            await Click(wsPredict);
+            LearningRequire(wsLast["forecast"]?["settings"].Text("minimum") == "0"
+                && wsLast["forecast"]?["predictions"].Entries().Count() == 6
+                && BuildWorkspaceRequest("forecast", Path.Combine(folder, "review.xlsx")).Text("metric") == RowCountMetric,
+                "The forecast did not retain the selected physical count. " + wsStatus.Text);
+            wsCountRows.IsChecked = false; wsMetric.Text = ""; wsPrompt.Text = "Forecast row count for the next three months";
+            await Click(wsSend);
+            LearningRequire(wsCountRows.IsChecked == true && wsLast["forecast"]?["predictions"].Entries().Count() == 3
+                && wsLast["forecast"]?["settings"].Text("metric_type") == "physical_row_count",
+                "The row count question did not resolve to a three-month forecast. " + wsStatus.Text);
             return new JsonObject { ["synthetic_only"] = true, ["actual_button_clicks"] = true, ["discover_templates"] = true, ["capabilities"] = true, ["forecast_periods"] = 1200,
+                ["physical_row_count"] = 48, ["raw_sum"] = "96", ["raw_body"] = "4–51", ["count_forecast_periods"] = 3,
                 ["mode_profile_isolation"] = true, ["deterministic_no_provider"] = true, ["analytical_total"] = "2676",
                 ["group_count"] = 3, ["local_question_periods"] = 6, ["scenario_pct"] = "-20" };
         }
