@@ -9,6 +9,7 @@ import re
 import tempfile
 import threading
 import time
+import unicodedata
 from decimal import Decimal
 
 from .paths import within_protected_path
@@ -81,10 +82,19 @@ def _count_query(text, metric):
     return ("forecast" if forecast else "analytics"), edits
 
 
+_LIMIT = re.compile(
+    r"\b(?:not|no|never|don['’ʼ]?t|except|exclud(?:e|ing)|without|avoid|refrain|skip|cancel|stop)\b",
+    re.I,
+)
+
+
 def _restricted_request(text):
     """Keep negations and unsupported exclusions out of every execution route."""
     words = re.sub(r'\b(?:by|metric)\s+(?:"[^"]+"|\[[^\]]+\])', " ", text, flags=re.I)
-    return bool(re.search(r"\b(?:not|never|don['’]t|except|exclud(?:e|ing))\b", words, re.I))
+    # Normalize only the routing guard. Original identifiers and prompts stay intact.
+    normalized = unicodedata.normalize("NFKC", words)
+    visible = "".join(c for c in normalized if unicodedata.category(c) != "Cf")
+    return bool(_LIMIT.search(normalized) or _LIMIT.search(visible))
 
 
 def interpret(text, *, metric=None):
