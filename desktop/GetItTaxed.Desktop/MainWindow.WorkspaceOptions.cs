@@ -13,6 +13,11 @@ public partial class MainWindow
     private readonly CheckBox wsConsolidate = new() { Content = "Combine multiple companies for this calculation" };
     private readonly CheckBox wsTies = new() { Content = "Include ties at the cutoff", IsChecked = true };
     private readonly ComboBox wsRankOrder = new() { ItemsSource = new[] { "top", "bottom" }, SelectedIndex = 0 };
+    private readonly ComboBox wsAccountingSign = new()
+    {
+        ItemsSource = new[] { "Require a sign convention", "Debit is positive", "Credit is positive" },
+        SelectedIndex = 0
+    };
     private readonly ComboBox wsDecimal = new() { ItemsSource = new[] { ".", "," }, SelectedIndex = 0 };
     private readonly ComboBox wsDuplicates = new() { ItemsSource = new[] { "retain", "exact", "reject" }, SelectedIndex = 0 };
     private readonly ComboBox wsDateFormat = new() { ItemsSource = new[] { "Auto / ISO", "DD/MM/YYYY", "MM/DD/YYYY", "DD-MM-YYYY", "YYYYMMDD" }, SelectedIndex = 0 };
@@ -24,23 +29,27 @@ public partial class MainWindow
     private void BuildProfileScope(Panel panel)
     {
         var row = WsRow(panel);
-        wsLayer.ItemsSource = new[] { "mode", "company", "global" };
+        wsLayer.ItemsSource = new[] { "mode", "company", "global", "workspace" };
         wsLayer.SelectedIndex = 0;
         WsField(row, "Save changes to", wsLayer, 155);
         WsField(row, "Company profile name", wsCompany, 220);
+        WsField(row, "Workspace profile name", wsScopeName, 225);
         WsButton(row, "Load scope", async () =>
         {
             if (wsDirty && !await WsConfirm("Discard unsaved edits and load this scope?")) return;
             var target = wsLayer.SelectedItem?.ToString() ?? "mode";
-            var company = target == "company" ? WsText(wsCompany) : "";
+            var company = target is "company" or "workspace" ? WsText(wsCompany) : "";
+            var space = target == "workspace" ? WsText(wsScopeName) : "";
+            if (target == "workspace" && space.Length == 0) throw new UserInputException("Enter a workspace profile name.");
             if (target == "company" && company.Length == 0) throw new UserInputException("Enter a company profile name.");
             var request = new JsonObject { ["mode"] = WorkspaceMode, ["scope"] = target };
             if (company.Length > 0) request["company"] = company;
+            if (space.Length > 0) request["workspace_id"] = space;
             SetWorkspaceBusy(true);
             try
             {
                 var response = await RequestAsync("workspace.settings", request);
-                wsProfileScope = target; wsSelectedCompany = company;
+                wsProfileScope = target; wsSelectedCompany = company; wsSelectedWorkspace = space;
                 AdoptWorkspaceProfile(wsModeIndex, response);
             }
             finally { SetWorkspaceBusy(false); }
@@ -52,6 +61,7 @@ public partial class MainWindow
     {
         request["scope"] = wsProfileScope;
         if (wsSelectedCompany.Length > 0) request["company"] = wsSelectedCompany;
+        if (wsSelectedWorkspace.Length > 0) request["workspace_id"] = wsSelectedWorkspace;
         return request;
     }
     private void WsOptions(Panel parent, params (string Key, string Label)[] fields)
@@ -79,6 +89,7 @@ public partial class MainWindow
         var ranking = WsRow(advanced);
         WsField(ranking, "Ranking direction", wsRankOrder, 170);
         WsField(ranking, "Decimal separator", wsDecimal, 145);
+        WsField(ranking, "DR / CR amounts", wsAccountingSign, 250);
         WsField(ranking, "Duplicate rows", wsDuplicates, 145);
         WsField(ranking, "Date format", wsDateFormat, 182);
         ranking.Children.Add(wsTies);
@@ -109,11 +120,12 @@ public partial class MainWindow
         wsCountRows.IsChecked = false;
         foreach (var input in wsOptions.Values) input.Text = "";
         wsConsolidate.IsChecked = false; wsTies.IsChecked = true; wsExchangeRates.Text = "";
-        wsRankOrder.SelectedIndex = wsDecimal.SelectedIndex = wsDuplicates.SelectedIndex = wsDateFormat.SelectedIndex = 0;
+        wsRankOrder.SelectedIndex = wsAccountingSign.SelectedIndex = wsDecimal.SelectedIndex = wsDuplicates.SelectedIndex = wsDateFormat.SelectedIndex = 0;
     }
     private void ApplyAnalysisOptions(JsonObject request, string action)
     {
         if (wsSelectedCompany.Length > 0) request["company"] = wsSelectedCompany;
+        if (wsSelectedWorkspace.Length > 0) request["workspace_id"] = wsSelectedWorkspace;
         string Read(string key) => WsText(wsOptions[key]);
         string companyField = Read("company_key"), companyValue = Read("company_value");
         if (companyField.Length > 0 || companyValue.Length > 0)
@@ -150,6 +162,8 @@ public partial class MainWindow
         if (wsDuplicates.SelectedIndex > 0) request["duplicates"] = wsDuplicates.SelectedItem?.ToString();
         if (wsDateFormat.SelectedIndex > 0)
             request["date_format"] = new[] { "", "%d/%m/%Y", "%m/%d/%Y", "%d-%m-%Y", "%Y%m%d" }[wsDateFormat.SelectedIndex];
+        if (wsAccountingSign.SelectedIndex > 0)
+            request["accounting_sign"] = wsAccountingSign.SelectedIndex == 1 ? "debit_positive" : "credit_positive";
         if (wsDecimal.SelectedIndex == 1) request["decimal_separator"] = ",";
         if (Read("places").Length > 0)
             request["places"] = Read("places") == "0" ? 0 : WsPositive(wsOptions["places"], "Decimal places");

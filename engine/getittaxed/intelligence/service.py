@@ -10,6 +10,7 @@ import threading
 from contextlib import closing
 from pathlib import Path
 
+from ..paths import within_protected_path
 from ..config import atomic_json
 from .contracts import CAPABILITIES
 from .learning import LearningManager
@@ -406,7 +407,7 @@ class IntelligenceService:
     def export(self, company, path):
         scope = self.store.scope(company)
         destination = Path(path).expanduser().absolute()
-        if destination.is_relative_to(self.store.root) or destination.is_symlink() or destination.exists():
+        if within_protected_path(destination, self.store.root) or destination.is_symlink() or destination.exists():
             raise ValueError("Choose an export file outside the active learning store.")
         feedback = []
         for capability in self.store.capabilities_with_feedback(scope["key"]):

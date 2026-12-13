@@ -4,13 +4,21 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import sys
 import tempfile
 from itertools import chain
 from decimal import Decimal as D, ROUND_HALF_EVEN
 from fractions import Fraction
 from pathlib import Path
 
-from .paths import normalize_system_path
+from .paths import normalize_system_path, within_protected_path
+
+
+def available_forecast_bytes(memory_mb):
+    """Admission ceiling from the selected budget, address space and OS headroom."""
+    from .hardware import _measure_resources
+    available = _measure_resources()["memory"]["available_bytes"]
+    return min(memory_mb * 1024**2, sys.maxsize, available if available is not None else sys.maxsize)
 
 
 def digest(value):
@@ -42,21 +50,27 @@ def display(value, places=8):
     return "0" if text == "-0" else text
 
 
-def verify_row_counts(observed, lineage):
-    """Reconcile the intrinsic count with disjoint physical rows for each observed period."""
+def verify_row_counts(observed, lineage, rolling_days=0):
+    """Reconcile counts. Overlapping windows may reuse a row only on consecutive dates."""
     if not isinstance(lineage, list) or len(lineage) != len(observed):
         raise ValueError("Count observations require verified row lineage for each period.")
-    seen = set()
-    for period, row in zip(observed, lineage):
+    seen = {}
+    for i, (period, row) in enumerate(zip(observed, lineage)):
         refs = row.get("evidence") if isinstance(row, dict) else None
         if (not refs or not isinstance(refs, list) or period["date"] != row.get("date")
                 or type(row.get("lines")) is not int or len(refs) != row["lines"]
                 or Fraction(period["value"]) != len(refs)):
             raise ValueError("Count observations do not match dated row membership.")
         for ref in refs:
-            if not isinstance(ref, str) or not ref or ref in seen:
-                raise ValueError("A physical row must be identified exactly once per series.")
-            seen.add(ref)
+            if not isinstance(ref, str) or not ref:
+                raise ValueError("Each physical row requires a source reference.")
+            if ref in seen:
+                first, previous = seen[ref]
+                if previous != i - 1 or i - first >= rolling_days:
+                    raise ValueError("Physical row reuse exceeds the declared window overlap.")
+            else:
+                first = i
+            seen[ref] = first, i
 
 
 def score(errors):
@@ -116,13 +130,21 @@ def receipt(result):
     return digest({k: v for k, v in result.items() if k not in ("receipt_sha256", "export_path", "export_sha256")})
 
 
-def _tables(result):
+def _tables(result, accounting=None):
     meta = [(key, str(result[key])) for key in ("metric", "frequency", "model", "summary", "receipt_sha256",
                                                 "series_sha256", "scope_sha256", "sources_sha256")]
     meta += [("Warning", text) for text in result["warnings"]]
     meta += [(k, json.dumps(result[k], sort_keys=True, ensure_ascii=False)) for k in (
         "settings", "interval", "diagnostics", "decisions", "evaluation", "verification")]
     yield "Method and limits", ("Field", "Value"), meta
+    if result.get("calendar"):
+        yield "Calendar", ("Field", "Position", "Value"), (
+            (key, str(i), str(value))
+            for key, values in result["calendar"].items()
+            for i, value in enumerate(values if isinstance(values, list) else [values], 1))
+    if result.get("multiresolution"):
+        from .multiresolution import tables
+        yield from tables(result)
     if result.get("groups"):
         yield "Group evaluation", ("Dimension", "Group", "Status", "Summary", "Group input SHA256"), (
             (g["dimension"], g["group"], g["status"], g["summary"], g["input_sha256"]) for g in result["groups"])
@@ -132,6 +154,11 @@ def _tables(result):
         yield "Bottom up", ("Dimension", "Period", "Sum of group estimates", "Difference from direct"), (
             (b["dimension"], p["date"], p["value"], p["difference_from_direct"])
             for b in result["bottom_up"] for p in b["predictions"])
+    if accounting:
+        headings = ("ref", "field", "original", "indicator_field", "indicator_original", "direction",
+                    "accounting_sign", "signed_value")
+        yield "Accounting signs", headings, (
+            tuple(str(row[col]) if row.get(col) is not None else "" for col in headings) for row in accounting)
     if result.get("series_lineage"):
         yield "Source rows", ("Period", "Source row"), (
             (row["date"], ref) for row in result["series_lineage"] for ref in row["evidence"])
@@ -157,13 +184,15 @@ def _path(raw, source):
         raise ValueError("A normal report filename is required.")
     if any(p.is_symlink() or p.is_junction() for p in path.parents) or os.path.lexists(path):
         raise ValueError("Existing files and linked report locations cannot be used.")
-    if source and path.is_relative_to(Path(source).resolve()):
+    if source and within_protected_path(path, source):
         raise ValueError("Choose a report destination outside the source.")
     return path
 
 
-def export_workbook(result, raw, source):
-    """Write all cells as literal strings. Verify saved values before no-replace publication."""
+def export_workbook(result, raw, source, *, accounting=None):
+    """Write literal strings and confirm every value before publication."""
+    if (digest(accounting) if accounting else None) != result["verification"].get("accounting_evidence_sha256"):
+        raise ArithmeticError("The forecast sign convention evidence changed before export.")
     from openpyxl import Workbook, load_workbook
     from openpyxl.cell import WriteOnlyCell
 
@@ -172,7 +201,7 @@ def export_workbook(result, raw, source):
     os.close(handle)
     try:
         workbook = Workbook(write_only=True)
-        for name, headings, rows in _tables(result):
+        for name, headings, rows in _tables(result, accounting):
             sheet = workbook.create_sheet(name)
             sheet.freeze_panes = "A2"
             for col in range(len(headings)):
@@ -191,9 +220,9 @@ def export_workbook(result, raw, source):
         workbook.save(staging)
         saved = load_workbook(staging, read_only=True, data_only=False)
         try:
-            if saved.sheetnames != [name for name, _, _ in _tables(result)]:
+            if saved.sheetnames != [name for name, _, _ in _tables(result, accounting)]:
                 raise ArithmeticError("Forecast worksheet population changed.")
-            for name, headings, rows in _tables(result):
+            for name, headings, rows in _tables(result, accounting):
                 reader = saved[name].iter_rows()
                 for expected in chain([headings], rows):
                     cells = next(reader, ())

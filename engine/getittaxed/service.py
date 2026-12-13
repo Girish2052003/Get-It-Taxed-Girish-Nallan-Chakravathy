@@ -25,6 +25,7 @@ from datetime import date, datetime, timezone
 from multiprocessing.connection import wait
 from pathlib import Path
 
+from .paths import within_protected_path
 from . import __version__
 from .config import SettingsStore, atomic_json, redact
 from .contracts import PlanError, empty_table_result, fingerprint, validate_plan, query_is_tabular, query_output_offsets
@@ -100,7 +101,7 @@ def _withheld_notice_process(record, result):
             path = Path(value)
             if not path.is_absolute():
                 raise PlanError("A retained protected input path is invalid.")
-            if output.is_relative_to(path) or output.is_relative_to(path.resolve()):
+            if within_protected_path(output, path):
                 raise PlanError("The retained output folder overlaps protected audit inputs.")
 
         def recheck():
@@ -1486,7 +1487,7 @@ class Application:
                 raise PlanError("The retained template path failed the run's input integrity commitment.")
             output_selection = output
             output = output.resolve()
-            if any(output.is_relative_to(path) or output_selection.is_relative_to(path) for path in protected):
+            if any(output.is_relative_to(path) or within_protected_path(output_selection, path) for path in protected):
                 raise PlanError("Choose an output folder outside SOURCE and outside the template path.")
             if not record.get("snapshot_sha256"):
                 if not template_source.is_file():
@@ -2056,7 +2057,7 @@ class Application:
                     from .source_ocr import inspect_scan, confirm_scan
                     if method == "workspace.ocr.inspect":
                         return inspect_scan(params)
-                    if Path(params["export_path"]).resolve().is_relative_to(self.data_dir):
+                    if within_protected_path(params["export_path"], self.data_dir):
                         raise ValueError("Choose an evidence folder outside private application data.")
                     return confirm_scan(params)
             finally:

@@ -1,0 +1,45 @@
+name: Optional local financial diagnostic
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - 'diagnostics/local-financial/**'
+
+permissions:
+  contents: read
+
+jobs:
+  financial:
+    name: Synthetic financial sample on ${{ matrix.model }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 39
+    strategy:
+      fail-fast: false
+      matrix:
+        model: ['qwen3-0.6b', 'qwen3-4b']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r engine/requirements.txt
+      - name: Check stock fixture and independent scoring offline
+        env:
+          PYTHONPATH: engine
+        run: python -B -m unittest -v scripts.test_financial_local_model engine.tests.test_model_acceptance
+      - name: Run stock financial sample on verified native runtime
+        timeout-minutes: 33
+        run: >-
+          python -B scripts/financial_local_model.py
+          --model "${{ matrix.model }}"
+          --output "artifacts/financial-local-model-${{ matrix.model }}.json"
+      - name: Retain only the synthetic diagnostic receipt, including negative outcomes
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: financial-local-model-${{ matrix.model }}
+          path: artifacts/financial-local-model-${{ matrix.model }}.json
+          if-no-files-found: warn
+          retention-days: 7

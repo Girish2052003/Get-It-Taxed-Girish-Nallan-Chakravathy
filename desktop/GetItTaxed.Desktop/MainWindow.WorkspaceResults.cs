@@ -1,11 +1,9 @@
-using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Text.Json.Nodes;
 #if WINDOWS
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Media;
 #else
 using Avalonia;
 using Avalonia.Controls;
@@ -32,7 +30,13 @@ public partial class MainWindow
     {
         if (data is not JsonObject { Count: > 0 } && data is not JsonArray { Count: > 0 }) return;
         var expander = new Expander { Header = title };
-        expander.Expanded += (_, _) => expander.Content ??= WsReadout(WsDetails(data));
+        expander.Expanded += (_, _) =>
+        {
+            if (expander.Content is not null) return;
+            var details = WsReadout(WsDetails(data));
+            AdaptiveName(details, title + " details");
+            expander.Content = details;
+        };
         panel.Children.Add(expander);
     }
 
@@ -60,7 +64,8 @@ public partial class MainWindow
         var forecast = response["forecast"] as JsonObject ?? (response["predictions"] is JsonArray ? response : null);
         var card = WsCard(wsResults);
         WsLabel(card, $"Results   ·   {WorkspaceMode}   ·   {WsText(wsSource)}", 17);
-        if (action == "ask") WsLabel(card, WsText(wsPrompt));
+        lastSubmittedQuestion = DraftFor(response).Question ??= action == "ask" ? WsText(wsPrompt) : "";
+        if (lastSubmittedQuestion.Length > 0) WsLabel(card, lastSubmittedQuestion);
         if (wsAuditId is not null)
             WsButton(WsRow(card), "Leave this audit", () => { ClearWorkspaceResults(); wsStatus.Text = "Audit selection cleared."; return Task.CompletedTask; });
         var exported = response.Text("export_path", analytics.Text("export_path", forecast.Text("export_path")));
@@ -74,73 +79,93 @@ public partial class MainWindow
         }
         foreach (var warning in response["warnings"].Entries()) WsLabel(card, warning.ToString());
         if (response["routing"] is JsonObject ai) WsDetail(card, "Assistance and routing", ai);
-        if (analytics is not null) ShowSourceBoundaries(card, analytics);
-        if (forecast is not null)
-        {
-            var section = WsCard(wsResults);
-            WsLabel(section, "Forecast   ·   estimates only", 20);
-            WsLabel(section, forecast.Text("summary"), 16);
-            foreach (var warning in forecast["warnings"].Entries()) WsLabel(section, warning.ToString());
-            if (forecast.Text("status") == "ok")
-            {
-                WsLabel(section, $"Holdout MAE   {WsValue(forecast["evaluation"]?["mae"])}     Baseline MAE   {WsValue(forecast["evaluation"]?["naive_mae"])}     RMSE   {WsValue(forecast["evaluation"]?["rmse"])}");
-                WsTable(section, "Projected values and intervals", forecast["predictions"], "date", "value", ["lower","upper"]);
-                WsTable(section, "Hypothetical scenario", forecast["scenario"], "date", "value", ["lower","upper"]);
-                WsTable(section, "Observed history", forecast["observed"], "date", "value", []);
-                WsTable(section, "Group forecasts", forecast["groups"], "group", "status", ["dimension", "model", "summary"]);
-                WsDetail(section, "Combined group projections", forecast["bottom_up"]);
-                WsDetail(section, "Scenario assumptions and decisions", forecast["decisions"]);
-                WsDetail(section, "Prediction interval and calibration", forecast["interval"]);
-                WsDetail(section, "Model selection trials", forecast["trials"]);
-                WsDetail(section, "Backtesting and error metrics", forecast["backtest"]);
-                WsDetail(section, "Methods skipped", forecast["skipped"]);
-                WsDetail(section, "Diagnostics and evidence checks", forecast["diagnostics"]);
-                WsDetail(section, "Outcomes since the previous forecast", forecast["outcome"]);
-                WsDetail(section, "Sources", forecast["sources"]);
-            }
-        }
         if (analytics is not null)
         {
-            var section = WsCard(wsResults);
-            WsLabel(section, "Observed data", 20);
-            WsLabel(section, analytics.Text("summary"), 16);
-            WsLabel(section, analytics["verification"].Text("scope"));
-            foreach (var warning in analytics["warnings"].Entries()) WsLabel(section, warning.ToString());
-            WsDetail(section, "Totals and distributions", analytics["overview"]);
-            WsDetail(section, "Statistics", analytics["statistics"]);
-            WsDetail(section, "Interpreted columns", analytics["roles"]);
-            WsDetail(section, "Applied scope and assumptions", analytics["policy"]);
-            RenderDiscoveredFields(analytics);
-            var allRows = analytics["rows"].Entries().OfType<JsonObject>().ToArray();
-            string[] dimensions = allRows.Select(row => row.Text("dimension")).Distinct().ToArray();
-            if (dimensions.Length > 0)
-            {
-                var choose = new ComboBox { ItemsSource = dimensions, SelectedIndex = 0 };
-                WsField(section, "Change breakdown", choose);
-                var view = new StackPanel(); section.Children.Add(view);
-                void Draw()
-                {
-                    view.Children.Clear();
-                    string group = choose.SelectedItem?.ToString() ?? "";
-                    WsTable(view, group + "   ·   " + analytics.Text("metric"), null, "group", "value",
-                        ["lines", "quantity", "invoices", "customers", "contribution_pct", "achievement_pct"],
-                        allRows.Where(item => item.Text("dimension") == group).ToArray());
-                    ApplyWorkspaceAppearance();
-                }
-                choose.SelectionChanged += (_, _) => Draw(); Draw();
-            }
-            WsTable(section, "Period comparisons", analytics["comparisons"], "period", "current", ["previous","difference","change_pct"]);
-            WsTable(section, "Historical series", analytics["series"], "date", "value", []);
-            WsTable(section, "Pivot cells", analytics["pivot_cells"], "row", "value", ["column", "lines"]);
-            WsDetail(section, "Pivot totals", analytics["pivot_totals"]);
-            WsDetail(section, "Duplicate decisions", analytics["duplicates"]);
-            WsDetail(section, "Excluded records", analytics["excluded"]);
-            WsDetail(section, "Period evidence", analytics["series_lineage"]);
-            WsDetail(section, "Customer retention", analytics["retention"]);
-            WsDetail(section, "Advisory anomaly checks", analytics["diagnostics"]);
-            WsDetail(section, "Calculation checks", analytics["verification"]);
-            WsDetail(section, "Source IDs, paths, sheets and hashes", analytics["sources"]);
+            WsLabel(card, analytics.Text("summary"), 17);
+            WsLabel(card, analytics["verification"].Text("scope"));
+            foreach (var warning in analytics["warnings"].Entries()) WsLabel(card, warning.ToString());
+            ShowSourceBoundaries(card, analytics);
         }
+        if (forecast is not null)
+        {
+            WsLabel(card, "Forecast   ·   estimates only", 17);
+            WsLabel(card, forecast.Text("summary"));
+            foreach (var warning in forecast["warnings"].Entries()) WsLabel(card, warning.ToString());
+        }
+        // Scope, uncertainty and material warnings always precede the customizable dashboard.
+        if (analytics is not null && (!analytics.Flag("verified") || !analytics["verification"].Flag("passed")))
+        {
+            WsLabel(card, "Analysis has no successful independent check. Calculated visuals are unavailable.");
+            WsDetail(card, "Calculation checks", analytics["verification"]);
+            return;
+        }
+        if (analytics is not null && DynamicEnabled) RenderDiscoveredFields(analytics);
+        ComposeAdaptiveResults(card, response, analytics, forecast);
+    }
+
+    private void ForecastTable(StackPanel section, JsonObject forecast)
+    {
+        BuildResolutionResults(section, forecast);
+        WsLabel(section, $"Holdout MAE   {WsValue(forecast["evaluation"]?["mae"])}     Baseline MAE   {WsValue(forecast["evaluation"]?["naive_mae"])}     RMSE   {WsValue(forecast["evaluation"]?["rmse"])}");
+        WsTable(section, "Projected values and intervals", forecast["predictions"], "date", "value", ["lower","upper"]);
+        WsTable(section, "Hypothetical scenario", forecast["scenario"], "date", "value", ["lower","upper"]);
+        WsTable(section, "Observed history", forecast["observed"], "date", "value", []);
+        WsTable(section, "Group forecasts", forecast["groups"], "group", "status", ["dimension", "model", "summary"]);
+        WsDetail(section, "Combined group projections", forecast["bottom_up"]);
+        WsDetail(section, "Scenario assumptions and decisions", forecast["decisions"]);
+        WsDetail(section, "Prediction interval and calibration", forecast["interval"]);
+        WsDetail(section, "Model selection trials", forecast["trials"]);
+        WsDetail(section, "Backtesting and error metrics", forecast["backtest"]);
+        WsDetail(section, "Methods skipped", forecast["skipped"]);
+        WsDetail(section, "Diagnostics and evidence checks", forecast["diagnostics"]);
+        WsDetail(section, "Outcomes since the previous forecast", forecast["outcome"]);
+        WsDetail(section, "Sources", forecast["sources"]);
+    }
+
+    private void ObservedTable(StackPanel section, JsonObject analytics)
+    {
+        WsDetail(section, "Totals and distributions", analytics["overview"]);
+        WsDetail(section, "Statistics", analytics["statistics"]);
+        WsDetail(section, "Interpreted columns", analytics["roles"]);
+
+        var allRows = analytics["rows"].Entries().OfType<JsonObject>().ToArray();
+        string[] dimensions = allRows.Select(row => row.Text("dimension")).Distinct().ToArray();
+        if (dimensions.Length > 0)
+        {
+            var choose = new ComboBox { ItemsSource = dimensions, SelectedIndex = 0 };
+            WsField(section, "Change breakdown", choose);
+            var view = new StackPanel(); section.Children.Add(view);
+            void Draw()
+            {
+                view.Children.Clear();
+                string group = choose.SelectedItem?.ToString() ?? "";
+                WsTable(view, group + "   ·   " + analytics.Text("metric"), null, "group", "value",
+                    ["lines", "quantity", "invoices", "customers", "contribution_pct", "achievement_pct"],
+                    allRows.Where(item => item.Text("dimension") == group).ToArray());
+                ApplyWorkspaceAppearance();
+            }
+            choose.SelectionChanged += (_, _) => Draw(); Draw();
+        }
+        WsTable(section, "Period comparisons", analytics["comparisons"], "period", "current", ["previous","difference","change_pct"]);
+        WsTable(section, "Historical series", analytics["series"], "date", "value", []);
+        WsTable(section, "Pivot cells", analytics["pivot_cells"], "row", "value", ["column", "lines"]);
+        WsDetail(section, "Pivot totals", analytics["pivot_totals"]);
+    }
+
+    private void ResultEvidence(StackPanel section, JsonObject analytics)
+    {
+        WsDetail(section, "Applied scope and assumptions", analytics["policy"]);
+        WsDetail(section, "Duplicate decisions", analytics["duplicates"]);
+        WsDetail(section, "Excluded records", analytics["excluded"]);
+        WsDetail(section, "Period evidence", analytics["series_lineage"]);
+        WsDetail(section, "Customer retention", analytics["retention"]);
+        WsDetail(section, "Advisory anomaly checks", analytics["diagnostics"]);
+        WsDetail(section, "Calculation checks", analytics["verification"]);
+        WsDetail(section, "Source IDs, paths, sheets and hashes", analytics["sources"]);
+    }
+
+    private void AuditEvidence(StackPanel card, JsonObject response)
+    {
         if (response["populations"] is JsonArray { Count: > 0 } inputs)
         {
             WsLabel(card, "Select a source to inspect included rows and exclusions by reason. These are branch inputs before joins or later task filters. A dash means unavailable. Truncated exclusions show examples only.");
@@ -151,7 +176,7 @@ public partial class MainWindow
         WsTable(card, "Cell evidence", response["evidence"], "sheet", "cell", ["status","branch","reason"]);
         WsTable(card, "Unresolved issues", response["issues"], "category", "reason", ["sheet","branch","cell"]);
         if (response["audit"] is JsonObject audit) WsDetail(card, "Audit evidence", audit);
-        if (analytics is null && forecast is null && response["evidence"] is not JsonArray) WsDetail(card, "Response details", response);
+        if (response["evidence"] is not JsonArray) WsDetail(card, "Response details", response);
     }
     private void RenderDiscoveredFields(JsonObject data)
     {
@@ -175,7 +200,7 @@ public partial class MainWindow
     }
 
     // Only the visible page creates native controls. Exact values are retained
-    // as strings. Floating point is restricted to drawing bar lengths.
+    // as strings, including during sorting and filtering.
     private void WsTable(Panel parent, string title, JsonNode? rows, string labelKey, string amountKey, string[] extra,
                          JsonObject[]? records = null, Func<JsonObject, Task>? select = null)
     {
@@ -189,6 +214,8 @@ public partial class MainWindow
         var metrics = new[] { amountKey }.Concat(extra).Where(key => source.Any(x => x[key] is not null)).ToArray();
         var metricBox = new ComboBox { ItemsSource = metrics, SelectedIndex = metrics.Length > 0 ? 0 : -1 };
         if (metrics.Length > 1) WsField(tools, "Display measure", metricBox, 178);
+        var order = new ComboBox { ItemsSource = new[] { "Source order", "Label A–Z", "Label Z–A", "Measure ascending", "Measure descending" }, SelectedIndex = 0 };
+        WsField(tools, "Sort " + title, order, 205);
         var body = new StackPanel(); var details = new StackPanel();
         block.Children.Add(body); block.Children.Add(details);
         int page = 0;
@@ -207,10 +234,7 @@ public partial class MainWindow
             var visible = filtered.Skip(first).Take(pageSize).ToArray();
             position.Text = visible.Length == 0 ? "No matching rows" : $"{first + 1:N0}–{first + visible.Length:N0} of {filtered.Length:N0}";
             WsVisible(previous, first > 0); WsVisible(next, first + pageSize < filtered.Length);
-            static double Value(JsonNode? number) => double.TryParse(number?.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out double result)
-                && double.IsFinite(result) ? result : 0;
-            double scale = filtered.Select(row => Math.Abs(Value(row[key]))).DefaultIfEmpty().Max();
-            WsLabel(body, JsonFields.Label(labelKey) + "   /   " + JsonFields.Label(key) + (scale > 0 && WsEffective.Flag("show_charts") ? "    ·    Bars show magnitude, red indicates negative" : ""));
+            WsLabel(body, JsonFields.Label(labelKey) + "   /   " + JsonFields.Label(key));
             foreach (JsonObject item in visible)
             {
                 var line = WsRow(body);
@@ -219,38 +243,37 @@ public partial class MainWindow
                 {
                     details.Children.Clear();
                     WsLabel(details, title + "   ·   " + name, 16);
-                    details.Children.Add(WsReadout(WsDetails(item)));
+                    var exact = WsReadout(WsDetails(item));
+                    AdaptiveName(exact, title + " details and evidence for " + name);
+                    details.Children.Add(exact);
+                    if (item.ContainsKey("evidence")) DrillThrough(details, item);
                     if (select is not null) await select(item);
                     ApplyWorkspaceAppearance(); details.BringIntoView();
                 });
                 inspect.Content = new TextBlock { Text = name.Length == 0 ? "(empty)" : name, MaxWidth = 210, TextWrapping = TextWrapping.Wrap };
-                if (WsEffective.Flag("show_charts") && scale > 0)
-                {
-                    double number = Value(item[key]);
-                    var track = new StackPanel { Width = 160, Margin = new Thickness(0, 13, 10, 0) };
-                    track.Children.Add(new Border { Width = 160 * (Math.Abs(number) / scale), Height = 9,
-#if WINDOWS
-                        HorizontalAlignment = HorizontalAlignment.Left,
-#else
-                        HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left,
-#endif
-                        CornerRadius = new CornerRadius(4), Background = WsColor(number < 0 ? "#DB6855" : "#189B82") });
-                    line.Children.Add(track);
-                }
+                AdaptiveName(inspect, $"Inspect {title} · {name} · {JsonFields.Label(key)} {value}");
                 WsLabel(line, value, 15).MaxWidth = 280;
                 WsLabel(line, string.Join("   ·   ", extra.Where(k => k != key && item[k] is not null)
                     .Select(k => JsonFields.Label(k) + " " + WsValue(item[k])))).MaxWidth = 495;
             }
             ApplyWorkspaceAppearance();
         }
-        find.TextChanged += (_, _) =>
+        void UpdateRows()
         {
             string term = WsText(find);
             filtered = term.Length == 0 ? source : source.Where(item => item.Any(pair => pair.Value is JsonValue scalar
                 && scalar.ToString().Contains(term, StringComparison.OrdinalIgnoreCase))).ToArray();
+            if (order.SelectedIndex > 0)
+            {
+                bool reversed = order.SelectedIndex is 2 or 4;
+                string key = order.SelectedIndex <= 2 ? labelKey : metricBox.SelectedItem?.ToString() ?? amountKey;
+                filtered = SortAdaptiveRows(filtered, key, reversed, order.SelectedIndex >= 3);
+            }
             page = 0; Draw();
-        };
-        metricBox.SelectionChanged += (_, _) => Draw();
+        }
+        find.TextChanged += (_, _) => UpdateRows();
+        order.SelectionChanged += (_, _) => UpdateRows();
+        metricBox.SelectionChanged += (_, _) => UpdateRows();
         Draw();
     }
 

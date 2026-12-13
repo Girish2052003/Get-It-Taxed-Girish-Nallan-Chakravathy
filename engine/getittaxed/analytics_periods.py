@@ -1,21 +1,14 @@
 """Calendar windows and two-path arithmetic for the template-free workspace."""
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict, deque
 from datetime import date, timedelta
 from decimal import Decimal, ROUND_HALF_EVEN
 from fractions import Fraction
 
+from .analytics_clock import ending_day
 from .calendar_math import add_months
-
-_FREQUENCIES = {"day": "daily", "week": "weekly", "month": "monthly", "quarter": "quarterly", "year": "yearly"}
-
-
-def frequency(value):
-    resolved = _FREQUENCIES.get(value, value)
-    if resolved not in _FREQUENCIES.values():
-        raise ValueError(f"Unknown frequency {value}")
-    return resolved
+from .forecast_calendar import calendar_for, frequency as frequency
 
 
 def text(value):
@@ -102,9 +95,22 @@ def _periods(anchor, params):
 def periods(records, params):
     if not records[0].when:
         return []
-    anchor = max(r.when for r in records)
+    anchor = max(ending_day(r) for r in records)
+    spans = {(r.when, ending_day(r)) for r in records if r.precision in ("month", "year")}
     try:
-        return list(_periods(anchor, params))
+        windows = list(_periods(anchor, params))
+        if not spans:
+            return windows
+        usable = []
+        for window in windows:
+            name, a, b, c, d = window
+            if any(first < x <= last or first <= y < last
+                   for first, last in spans for x, y in ((a, b), (c, d))):
+                if name == "Custom":
+                    raise ValueError("Custom comparisons cannot split an observed month or year.")
+                continue
+            usable.append(window)
+        return usable
     except OverflowError as exc:
         raise ValueError("Comparison exceeds the calendar range") from exc
 
@@ -130,20 +136,86 @@ def comparison(records, window, places, evidence=True):
     return data
 
 
-def time_series(records, freq):
+def check_rolling_budget(records, cal, dimensions, memory_mb):
+    """Count complete-window memberships before expanding any repeated lineage.
+
+    Distinct-day counts suffice. An absent open date resets the window. The
+    estimate includes list slots, JSON output, separate group metadata and
+    per-window objects. It never multiplies an unobserved, user-supplied span.
+    """
+    if not cal or not cal.rolling_days:
+        return
+    if type(memory_mb) is not int or memory_mb < 1:
+        raise ValueError("max_memory_mb must be a positive whole number")
+    width = cal.rolling_days
+    if width > len(records):
+        return
+    limit = memory_mb * 1024**2
+    member_bytes = 64 + max(len(r.ref) for r in records)
+    estimate = 0
+    for dimension in (None, *dimensions):
+        by_group = defaultdict(Counter)
+        for record in records:
+            key = record.fields[dimension] if dimension is not None else None
+            by_group[key][record.when] += 1
+        for counts in by_group.values():
+            if len(counts) < width:
+                continue
+            window, refs, previous = deque(), 0, None
+            for day, count in sorted(counts.items()):
+                if previous and cal.distance(previous, day) != 1:
+                    window.clear()
+                    refs = 0
+                previous = day
+                window.append(count)
+                refs += count
+                if len(window) > width:
+                    refs -= window.popleft()
+                if len(window) == width:
+                    estimate += refs * member_bytes + 2048
+                    if estimate > limit:
+                        raise ValueError("Rolling window evidence exceeds the estimated memory budget. "
+                                         "Reduce the selected history or increase max_memory_mb.")
+
+
+def time_series(records, cal):
+    """Build a partition, or a sequence of fully observed trailing windows."""
     if not records[0].when:
+        return [], []
+    if isinstance(cal, str):
+        cal = calendar_for({"frequency": cal}, [r.instant or r.when for r in records])
+    if cal.rolling_days > len(records):
         return [], []
     bins = defaultdict(list)
     for r in records:
-        bins[bucket(r.when, freq)].append(r)
+        bins[cal.bucket(r.instant or r.when)].append(r)
     result, lineage = [], []
     running = Decimal(0)
+    window = deque()
     for start, rows in sorted(bins.items()):
+        if cal.rolling_days:
+            if window and cal.distance(window[-1][0], start) != 1:
+                window.clear()
+            window.append((start, rows))
+            if len(window) > cal.rolling_days:
+                window.popleft()
+            if len(window) < cal.rolling_days:
+                continue
+            rows = [r for _, block in window for r in block]
+            if (cal.shift(start, 1 - cal.rolling_days) != window[0][0]
+                    or len({r.when for r in rows}) != cal.rolling_days
+                    or any(not window[0][0] <= r.when <= start for r in rows)):
+                raise ArithmeticError("Rolling window has missing or out-of-range observations")
         value = total(rows)
         running += value
         result.append({"date": start.isoformat(), "value": text(value)})
-        lineage.append({"date": start.isoformat(), "lines": len(rows),
-                        "evidence": [r.ref for r in rows], "cumulative": text(running)})
-    if running != total(records) or sum(row["lines"] for row in lineage) != len(records):
+        item = {"date": start.isoformat(), "lines": len(rows),
+                "evidence": [r.ref for r in rows], "cumulative": None if cal.rolling_days else text(running)}
+        if cal.rolling_days:
+            item["window_start"] = window[0][0].isoformat()
+            item["window_end"] = start.isoformat()
+        lineage.append(item)
+    if not cal.rolling_days and (running != total(records) or
+            Counter(ref for row in lineage for ref in row["evidence"]) != Counter(r.ref for r in records)):
         raise ArithmeticError("Time series does not reconcile to the selected rows")
     return result, lineage

@@ -12,6 +12,8 @@ from openpyxl.cell import WriteOnlyCell
 from openpyxl.styles import Font, PatternFill
 from openpyxl.utils import get_column_letter
 
+from .paths import within_protected_path
+
 
 def _text(value):
     if isinstance(value, (list, dict)):
@@ -70,12 +72,26 @@ def _tabs(result):
                *result["policy"].items(),
                *(("Assumption or limitation", w) for w in result["warnings"])]
     yield "Overview", ["measure", "result"], summary
+    profile = result.get("temporal_profile", {})
+    if profile.get("status") == "observed":
+        calendar = result["calendar"]
+        yield "Calendar", ["setting", "value"], [
+            *((k, v) for k, v in calendar.items() if not isinstance(v, list)),
+            *((k, v) for k, values in calendar.items() if isinstance(values, list) for v in values)]
+        yield "Time profile", ["measure", "result"], [
+            (k, v) for k, v in profile.items() if k not in {"missing_ranges", "configured_holidays", "missing_date_ranges", "missing_source_ranges"}]
     margins = result["pivot_totals"]
     tabs = [("Breakdowns", result["rows"]), ("Ranking", result["ranking"]),
             ("Pivot cells", result["pivot_cells"]), ("Pivot rows", margins.get("rows")),
             ("Pivot columns", margins.get("columns")), ("Conversions", result["currency_conversions"]),
             ("Comparisons", result["comparisons"]),
             ("Time series", [{**p, **s} for p, s in zip(result["series"], result["series_lineage"], strict=True)]),
+            ("Accounting signs", result.get("accounting_evidence")),
+            ("Original observations", result.get("time_evidence")),
+            ("Calendar exclusions", result.get("calendar_exclusions")),
+            ("Missing intervals", profile.get("missing_ranges")),
+            ("Unobserved dates", profile.get("missing_date_ranges")),
+            ("Source gaps", profile.get("missing_source_ranges")),
             ("Retention", result["retention"]), ("Advisory", result["diagnostics"]["models"]),
             ("Sources", result["sources"]), ("Report structure", result.get("structural_evidence")), ("Duplicates", result["duplicates"])]
     for name, data in tabs:
@@ -179,7 +195,7 @@ def save(target, source, result):
         raise ValueError("Choose an Excel .xlsx filename")
     if path.exists() or path.is_symlink():
         raise ValueError("Choose a new export filename. Existing files are never replaced.")
-    if root.is_dir() and path.resolve().is_relative_to(root):
+    if root.is_dir() and within_protected_path(path, root):
         raise ValueError("Choose an export destination outside the source folder")
     if not result["verification"]["passed"]:
         raise ValueError("Analysis checks failed. No export allowed.")

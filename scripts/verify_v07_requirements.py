@@ -7,18 +7,21 @@ from __future__ import annotations
 
 import argparse
 import ast
-from collections import Counter
 import hashlib
 import json
-from pathlib import Path
 import sys
 import unittest
+from collections import Counter
+from pathlib import Path
 
 from source_identity import ROOT, capture
-from verify_v06_requirements import CANDIDATE, EXPECTED_IDS, demand, load, verify_register as verify_prior
+from verify_v06_requirements import CANDIDATE, EXPECTED_IDS, demand, load
+from verify_v06_requirements import verify_register as verify_prior
 
 REGISTER = ROOT / "docs/specs/v07-traceability.json"
-REGISTER_IDENTITY = "bd9a4202d17e8d0b23923da36cb43c813b936ca09ed5de0edbdc3b25815a7d5c"
+REGISTER_IDENTITY = "b731f18790fd2e6fb051f089d7c50c00591ed6396845e9cb42b164b6ebd83031"
+ADDITIONS = ROOT / "docs/specs/v07-additions.json"
+ADDITIONS_IDENTITY = "f5262c66654687d927c4d908e5d2bd76227f2388d0297c0e518d826d15331941"
 PASS = "PASS (declared scope)"
 WAIT = "WAITING FOR EXTERNAL EVIDENCE"
 GAP = "NOT IMPLEMENTED"
@@ -44,6 +47,23 @@ def verify_register(register):
            "Every prior obligation must have a valid master link")
     demand(identity(register) == REGISTER_IDENTITY, "Master wording, mapping or acceptance scope changed")
     prior = verify_prior(load(ROOT / register["prior_register"]))
+    verify_links(rows)
+    return rows, prior
+
+
+def verify_additions(data):
+    ids = [f"AIUX-{i:03d}" for i in range(1, 101)]
+    ids.extend(f"{scope}-{i:02d}" for scope, size in (("UIRUN", 15), ("FREQ", 10), ("MAX", 10))
+               for i in range(1, size + 1))
+    rows = data.get("requirements", [])
+    demand([r.get("id") for r in rows] == ids, "Incomplete or reordered supplemental requirements")
+    demand(data.get("release") == CANDIDATE and identity(data) == ADDITIONS_IDENTITY,
+           "Supplemental wording, settings catalog or acceptance scope changed")
+    verify_links(rows)
+    return rows
+
+
+def verify_links(rows):
     methods = {}
     for row in rows:
         key = row["id"]
@@ -65,7 +85,6 @@ def verify_register(register):
                                    if isinstance(c, ast.ClassDef) for m in c.body
                                    if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef)) and m.name.startswith("test_")}
             demand((cls, name) in methods[module], f"{key} missing test method {test}")
-    return rows, prior
 
 
 def discover_ids():
@@ -125,10 +144,13 @@ def assess(row, statuses):
 def reconcile(register, receipt=None):
     before = capture()
     rows, prior = verify_register(register)
+    additional = verify_additions(load(ADDITIONS))
     statuses = bind_suite(receipt, before, discover_ids()) if receipt is not None else {}
     output = [assess(row, statuses) for row in rows]
+    supplemental = [assess(row, statuses) for row in additional]
+    counts = dict(Counter(row["status"] for row in supplemental))
     if receipt is not None:
-        demand(all("unexecuted" not in row["actual"].values() for row in output),
+        demand(all("unexecuted" not in row["actual"].values() for row in output + supplemental),
                "Mapped test missing from complete engine execution")
     demand(before == capture(), "Inputs changed during verification")
     summary = dict(Counter(row["status"] for row in output))
@@ -140,6 +162,9 @@ def reconcile(register, receipt=None):
             "scope": "Only the exact named synthetic engine tests and their assertions. "
                      "Prior release gates, independent post-freeze challenges and real audit evidence remain separate.",
             "tests_run": len(statuses), "summary": summary, "requirements": output,
+            "amendments_sha256": ADDITIONS_IDENTITY,
+            "amendment_summary": counts, "amendments": supplemental,
+            "amendments_complete": counts == {PASS: len(additional)} and set(statuses.values()) == {SUCCESS},
             "nonpassing_tests": {k: v for k, v in statuses.items() if v != SUCCESS},
             "prior_register": register["prior_register"],
             "prior_gates": [{"id": item["id"], "expected": item["behavior"],
@@ -153,7 +178,7 @@ def main():
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--suite", type=Path, help="Receipt from scripts/run_engine_checks.py")
     source.add_argument("--inventory-only", action="store_true", help="Validate references without making pass claims")
-    parser.add_argument("--require-complete", action="store_true", help="Fail for any pending master item or skipped test")
+    parser.add_argument("--require-complete", action="store_true", help="Fail for any pending master item, amendment or skipped test")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     report = reconcile(load(REGISTER), load(args.suite) if args.suite else None)
@@ -161,10 +186,11 @@ def main():
         parser.error("Use a separate output file")
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    print(json.dumps({key: report[key] for key in ("tests_run", "summary", "master_complete")}))
+    print(json.dumps({key: report[key] for key in ("tests_run", "summary", "master_complete",
+                                                     "amendment_summary", "amendments_complete")}))
     if set(report["nonpassing_tests"].values()) & FAILURES:
         return 1
-    return 2 if args.require_complete and not report["master_complete"] else 0
+    return 2 if args.require_complete and not (report["master_complete"] and report["amendments_complete"]) else 0
 
 
 if __name__ == "__main__":

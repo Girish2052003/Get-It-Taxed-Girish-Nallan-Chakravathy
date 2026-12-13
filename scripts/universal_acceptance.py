@@ -441,7 +441,7 @@ def profile_case(root):
         call("workspace.save", mode="deterministic", values={"horizon": 1200, "density": "compact"})
         call("workspace.save", mode="deterministic", company="Harbor", values={"horizon": 1201})
         try:
-            call("workspace.save", mode="deterministic", values={"horizon": 0})
+            call("workspace.save", mode="deterministic", values={"horizon": -1})
         except ValueError:
             pass
         else:
@@ -460,7 +460,9 @@ def profile_case(root):
         check(inherited["effective"]["horizon"] == 1200, "Company reset lost mode inheritance")
         reset = call("workspace.reset", mode="deterministic", category="Forecast")["effective"]
         check(reset["horizon"] == factory["horizon"] and reset["density"] == "compact", "Wrong category reset")
-        all_modes = call("workspace.reset", mode="deterministic", all_modes=True)
+        review = call("workspace.reset", mode="deterministic", all_modes=True, preview=True)
+        check(review["preview"]["token"] and review["preview"]["changes"], "Reset preview incomplete")
+        all_modes = call("workspace.reset", mode="deterministic", all_modes=True, confirmation=review["preview"]["token"])
         check(all_modes["effective"]["density"] == factory["density"], "Factory reset left an override")
     return {"status": "verified", "variant": "workspace.settings", "persisted_horizon": restored["horizon"],
             "restored_horizon": reset["horizon"], "company_horizon": local["horizon"]}

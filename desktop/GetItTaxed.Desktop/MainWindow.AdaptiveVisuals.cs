@@ -1,0 +1,352 @@
+using System.Globalization;
+using System.Runtime.CompilerServices;
+using System.Text.Json.Nodes;
+#if WINDOWS
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Automation;
+using System.Windows.Media;
+using Element = System.Windows.FrameworkElement;
+using Widget = System.Windows.Controls.Control;
+#else
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Media;
+using Avalonia.Automation;
+using Element = Avalonia.Controls.Control;
+using Widget = Avalonia.Controls.Primitives.TemplatedControl;
+#endif
+
+namespace GetItTaxed.Desktop;
+
+public partial class MainWindow
+{
+    private sealed record VisualPalette(string Background, string Surface, string Text, string Muted, string Border,
+        string Accent, string OnAccent, string Focus, string Warning, string Good, bool Dark, bool HighContrast);
+
+    private VisualPalette Palette { get; set; } = new("#F1F5F6", "#FFFFFF", "#16313B", "#455965", "#718187",
+        "#096658", "#FFFFFF", "#096658", "#A33528", "#105846", false, false);
+    private CultureInfo VisualCulture { get; set; } = CultureInfo.CurrentCulture;
+    private static readonly ConditionalWeakTable<object, object> Charts = new();
+    private static void PreserveChart(object node) => Charts.GetOrCreateValue(node);
+    private static void AdaptiveName(Element node, string name) => AutomationProperties.SetName(node, name);
+    private JsonObject? visualPreview;
+    private VisualDesign? visualDesign;
+    private string SeriesColor(int index, string? palette = null) => ChartInk(index, palette);
+    private int visualRevision;
+    private bool fontUnavailable;
+    private string? lastFont;
+    private FontFamily? visualFont;
+    private readonly Dictionary<string, SolidColorBrush> visualBrushes = new();
+    private SolidColorBrush BrushFor(string key)
+    {
+        if (!visualBrushes.TryGetValue(key, out var value)) visualBrushes[key] = value = WsColor(key);
+        return value;
+    }
+
+    private void PreviewAdaptiveVisuals(JsonObject? values)
+    {
+        visualPreview = values?.DeepClone().AsObject();
+        ApplyAdaptiveVisuals();
+    }
+
+    private void ResolveFont(string requested)
+    {
+        if (lastFont == requested) return;
+        lastFont = requested;
+        bool useSystem = string.IsNullOrWhiteSpace(requested) || requested.Equals("system", StringComparison.OrdinalIgnoreCase);
+#if WINDOWS
+        visualFont = useSystem ? null : Fonts.SystemFontFamilies.FirstOrDefault(x => string.Equals(x.Source, requested, StringComparison.OrdinalIgnoreCase));
+        fontUnavailable = !useSystem && visualFont is null;
+        visualFont ??= SystemFonts.MessageFontFamily;
+#else
+        visualFont = null;
+        if (!useSystem)
+        {
+            // Some Linux system font catalogs contain web-only fonts that the
+            // renderer cannot parse. Validate the family before styling controls.
+            try
+            {
+                visualFont = FontManager.Current.SystemFonts.FirstOrDefault(x => string.Equals(x.Name, requested, StringComparison.OrdinalIgnoreCase));
+                if (visualFont is not null)
+                    foreach (var weight in new[] { FontWeight.Normal, FontWeight.Medium, FontWeight.SemiBold, FontWeight.Bold })
+                        _ = new Typeface(visualFont, FontStyle.Normal, weight).GlyphTypeface;
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException) { visualFont = null; }
+        }
+        fontUnavailable = !useSystem && visualFont is null;
+        visualFont ??= new FontFamily("avares://Avalonia.Fonts.Inter/Assets#Inter");
+#endif
+    }
+
+    private static FontWeight Weight(VisualDesign style) => style.Weight switch
+    {
+#if WINDOWS
+        "medium" => FontWeights.Medium, "bold" => FontWeights.Bold, _ => FontWeights.Normal
+#else
+        "medium" => FontWeight.Medium, "bold" => FontWeight.Bold, _ => FontWeight.Normal
+#endif
+    };
+
+    private static string WithAlpha(string value, int percent) => $"#{(int)Math.Ceiling(percent * 2.55):X2}{value[1..]}";
+    private int MaterialOpacity(VisualDesign style) => glassActive || style.Material == "tint" ? style.Opacity : 100;
+
+    private void ConfigureWindow(VisualDesign style)
+    {
+        Palette = style.Colors;
+        visualRevision++;
+        visualBrushes.Clear();
+        ResolveFont(style.Family);
+        try { VisualCulture = style.Locale == "system" ? CultureInfo.CurrentCulture : CultureInfo.GetCultureInfo(style.Locale); }
+        catch (CultureNotFoundException) { VisualCulture = CultureInfo.CurrentCulture; }
+        FlowDirection = style.Direction == "rtl" || (style.Direction == "auto" && VisualCulture.TextInfo.IsRightToLeft)
+            ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
+#if WINDOWS
+        if (!string.IsNullOrEmpty(VisualCulture.Name)) Language = System.Windows.Markup.XmlLanguage.GetLanguage(VisualCulture.IetfLanguageTag);
+#endif
+        NativeTheme();
+        glassActive = NativeBackdrop(style);
+        FontFamily = visualFont!;
+        FontSize = style.Size;
+        FontWeight = Weight(style);
+        Foreground = BrushFor(Palette.Text);
+        // Diffusion is selectable on native systems through material family
+        // and tint strength. Unavailable backdrop support means opaque paint.
+        int opacity = glassActive ? Math.Max(style.Opacity, 100 - style.Blur / 4) : 100;
+        string canvas = WithAlpha(Palette.Background, opacity);
+        if (style.Gradient)
+        {
+            var fill = new LinearGradientBrush();
+#if WINDOWS
+            fill.StartPoint = new Point(0, 0); fill.EndPoint = new Point(1, 1);
+#else
+            fill.StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative);
+            fill.EndPoint = new RelativePoint(1, 1, RelativeUnit.Relative);
+#endif
+            fill.GradientStops.Add(new GradientStop(BrushFor(canvas).Color, 0));
+            fill.GradientStops.Add(new GradientStop(BrushFor(WithAlpha(Palette.Surface, opacity)).Color, 1));
+            Background = fill;
+        }
+        else Background = BrushFor(canvas);
+        if (style.Motion == 0 || Palette.HighContrast) FinishTransition();
+        UpdateResponsiveLayout();
+        string material = glassActive ? "native glass" : style.Material == "tint" ? "tinted" : "opaque";
+        if (!glassActive && style.Blur > 0 && style.Material is "auto" or "glass") material = "opaque fallback";
+        if (style.Constrained) material = "reduced effects under load";
+        var words = LanguageForShell();
+        LocalizeShell(words);
+        string theme = Palette.Dark ? words.Dark : words.Light;
+        VisualStatus.Text = $"{theme} · {material} · {style.Scale}%" + (Palette.HighContrast ? " · " + words.HighContrast : "") +
+            (fontUnavailable ? " · font unavailable, using system" : "");
+        string hint = $"Text contrast {Math.Min(Contrast(Palette.Text, Palette.Background), Contrast(Palette.Text, Palette.Surface)):F1} to 1. " +
+            $"Regional formats   {DateTime.Today.ToString("d", VisualCulture)} · {12345.67m.ToString("N2", VisualCulture)}. " +
+            "Control F6 toggles navigation. Control 1–9 opens a page. Control comma opens settings.";
+#if WINDOWS
+        VisualStatus.ToolTip = hint;
+#else
+        ToolTip.SetTip(VisualStatus, hint);
+#endif
+        AdaptiveName(VisualStatus, VisualStatus.Text + ". " + hint);
+        RefreshAdaptiveCharts();
+    }
+
+    private void ApplyAdaptiveVisuals()
+    {
+        if (!visualReady || closing || visualApplying) return;
+        visualApplying = true;
+        try
+        {
+            var next = ResolveDesign(visualPreview ?? WsEffective, systemPreview ?? ObserveSystem(), (timePreview ?? DateTime.Now).Hour);
+            if (next != visualDesign)
+            {
+                visualDesign = next;
+                ConfigureWindow(next);
+            }
+            RestoreWindowPosition();
+            ApplyVisualTree(VisualShell);
+#if WINDOWS
+            NoticeText.Foreground = BrushFor(visualError ? Palette.Warning : Palette.Text);
+            NoticeBar.Background = BrushFor(Palette.Surface);
+            ConnectionStatus.Foreground = BrushFor(Palette.Text);
+#else
+            notice.Foreground = BrushFor(visualError ? Palette.Warning : Palette.Text);
+            VisualSidebar.Background = BrushFor(Palette.Surface);
+            HighlightPage();
+#endif
+        }
+        finally { visualApplying = false; }
+    }
+
+    private sealed class Baseline(Element node)
+    {
+        // An inherited enlarged size is already scaled. Only rescale headings
+        // with their own typography, even when generated during live preview.
+        public readonly double Size = node switch
+        {
+#if WINDOWS
+            TextBlock b when b.ReadLocalValue(TextBlock.FontSizeProperty) != DependencyProperty.UnsetValue || b.Style != null => b.FontSize,
+#else
+            TextBlock b when b.IsSet(TextBlock.FontSizeProperty) => b.FontSize,
+#endif
+            _ => 0
+        };
+        public readonly double Width = node.Width, MinHeight = node.MinHeight, MinWidth = node.MinWidth;
+        public readonly Thickness Margin = node.Margin;
+        public readonly bool Primary = node is Button { Background: SolidColorBrush bg } &&
+            (bg.Color.ToString().EndsWith("096658", StringComparison.OrdinalIgnoreCase)
+             || bg.Color.ToString().EndsWith("087265", StringComparison.OrdinalIgnoreCase));
+        public int Revision;
+    }
+
+    private readonly ConditionalWeakTable<Element, Baseline> visualBaselines = new();
+
+    // Walk only the application-owned logical content. Platform templates,
+    // popups, list virtualization and chart geometry retain their own lifecycle.
+    private void ApplyVisualTree(Element element, bool onAccent = false)
+    {
+        if (visualDesign is not { } style || Charts.TryGetValue(element, out _)) return;
+        var basis = visualBaselines.GetValue(element, static e => new Baseline(e));
+        bool first = basis.Revision == 0;
+        if (basis.Revision != visualRevision)
+        {
+            basis.Revision = visualRevision;
+            double size = style.Size;
+            if (basis.Size > 15 && element is TextBlock)
+                size = Math.Max(size, basis.Size * style.Scale / 100.0);
+            if (element is TextBlock label)
+            {
+                label.FontSize = size;
+                label.TextWrapping = TextWrapping.Wrap;
+                label.FontFamily = visualFont!;
+                label.Foreground = BrushFor(onAccent ? Palette.OnAccent : Palette.Text);
+                if (basis.Size <= 15) label.FontWeight = Weight(style);
+            }
+            else if (element is Border border) StyleSurface(border, style);
+            else if (element is Widget widget) StyleWidget(widget, style, basis, first);
+            if (element is StackPanel or Button or TextBox or CheckBox or ComboBox or TextBlock)
+            {
+                var old = basis.Margin;
+                element.Margin = new Thickness(old.Left, old.Top, old.Right > 0 ? style.Spacing : 0,
+                    old.Bottom > 0 ? Math.Max(1, style.Spacing * .65) : 0);
+                if (double.IsFinite(basis.Width) && basis.Width >= 80)
+                    element.Width = Math.Min(650, basis.Width * Math.Max(1, style.Size / 16.0));
+            }
+        }
+        switch (element)
+        {
+            case Panel p:
+                foreach (Element child in p.Children.OfType<Element>()) ApplyVisualTree(child, onAccent);
+                break;
+            case Border { Child: Element child }: ApplyVisualTree(child, onAccent); break;
+            case ContentControl { Content: Element child }: ApplyVisualTree(child, basis.Primary); break;
+        }
+    }
+
+    private void StyleSurface(Border border, VisualDesign style)
+    {
+        if (border.Child is null) return;
+        if (border.Child is not StackPanel && !ReferenceEquals(VisualSidebar, border))
+        {
+            if (border.Background is not null) border.Background = BrushFor(Palette.Surface);
+            return;
+        }
+        int opacity = MaterialOpacity(style);
+        border.Background = BrushFor(WithAlpha(Palette.Surface, opacity));
+        border.CornerRadius = new CornerRadius(style.Radius);
+        border.BorderBrush = BrushFor(Palette.Border);
+        border.BorderThickness = new Thickness(style.Line);
+        border.Padding = new Thickness(style.Padding);
+#if WINDOWS
+        border.Effect = style.Depth > 0 ? new System.Windows.Media.Effects.DropShadowEffect
+        { BlurRadius = style.Depth * 2.0, Direction = 270, ShadowDepth = style.Depth * .45, Opacity = .15 } : null;
+#else
+        border.BoxShadow = style.Depth > 0 ? new BoxShadows(new BoxShadow
+        { Blur = style.Depth * 2, OffsetY = style.Depth * .45, Color = Color.FromArgb(38, 0, 0, 0) }) : default;
+#endif
+    }
+
+    private void StyleWidget(Widget control, VisualDesign style, Baseline basis, bool first)
+    {
+        control.FontFamily = visualFont!;
+        control.FontSize = style.Size;
+        control.FontWeight = Weight(style);
+        control.Foreground = BrushFor(basis.Primary ? Palette.OnAccent : Palette.Text);
+        if (control is GridSplitter) return;
+        if (control is ScrollViewer or Expander || control.GetType() == typeof(ContentControl))
+        {
+            if (control is Expander expander)
+            {
+                control.Background = BrushFor(Palette.Surface);
+                if (expander.Header is string header) AdaptiveName(control, header);
+            }
+            return;
+        }
+        bool interactive = control is TextBox or ComboBox or Button or CheckBox or RadioButton or ListBox or Slider;
+#if WINDOWS
+        interactive |= control is PasswordBox or DataGrid;
+        if (control is DataGrid grid)
+        {
+            grid.RowBackground = grid.Background = BrushFor(Palette.Surface);
+            grid.AlternatingRowBackground = BrushFor(Palette.Background);
+            grid.HorizontalGridLinesBrush = BrushFor(Palette.Border);
+            grid.RowHeight = Math.Max(style.Target, style.Size * 1.8);
+        }
+#endif
+        if (control is ProgressBar bar)
+        {
+            bar.Foreground = BrushFor(Palette.Accent); bar.Background = BrushFor(Palette.Background);
+        }
+        if (!interactive) return;
+        if (first)
+        {
+            control.GotFocus += (_, _) => MarkFocus(control, true);
+            control.LostFocus += (_, _) => MarkFocus(control, false);
+            NameInteractive(control);
+        }
+        control.MinHeight = Math.Max(basis.MinHeight, Math.Max(style.Target,
+            style.Size * 1.55 + Math.Max(4, style.Padding * .9) + Math.Max(style.FocusWidth, style.Line) * 2));
+        control.MinWidth = Math.Max(basis.MinWidth, style.Target);
+        if (control is Button or TextBox or ComboBox)
+            control.Padding = new Thickness(style.Padding, Math.Max(2, style.Padding * .45), style.Padding, Math.Max(2, style.Padding * .45));
+        if (control is not (CheckBox or RadioButton or Slider))
+            control.Background = BrushFor(basis.Primary ? Palette.Accent : Palette.Surface);
+#if WINDOWS
+        if (control is Button button && button.Tag is null or Brush) button.Tag = BrushFor(basis.Primary ? Palette.Accent : Palette.Background);
+        if (control is RadioButton { GroupName: "Page" } nav)
+        {
+            nav.ClearValue(ForegroundProperty);
+            nav.ClearValue(BackgroundProperty);
+        }
+#else
+        control.CornerRadius = new CornerRadius(style.Radius / 2);
+#endif
+        MarkFocus(control, control.IsKeyboardFocusWithin);
+    }
+
+    private void MarkFocus(Widget control, bool active)
+    {
+        if (visualDesign is not { } style) return;
+        bool colored = control.Background is SolidColorBrush fill && fill.Color == BrushFor(Palette.Accent).Color;
+        control.BorderBrush = BrushFor(active ? colored ? Palette.OnAccent : Palette.Focus : Palette.Border);
+        control.BorderThickness = new Thickness(active ? style.FocusWidth : Math.Max(1, style.Line));
+    }
+
+    private static void NameInteractive(Widget control)
+    {
+        if (!string.IsNullOrWhiteSpace(AutomationProperties.GetName(control))) return;
+        if (control is ContentControl content)
+        {
+            string? label = content.Content switch { string s => s, TextBlock b => b.Text, _ => null };
+            if (!string.IsNullOrWhiteSpace(label)) { AdaptiveName(control, label.Replace("_", "")); return; }
+        }
+        if (control.Parent is Panel panel)
+        {
+            string? caption = panel.Children.OfType<Element>().TakeWhile(node => node != control)
+                .OfType<TextBlock>().LastOrDefault()?.Text;
+            if (!string.IsNullOrWhiteSpace(caption)) { AdaptiveName(control, caption); return; }
+        }
+        if (!string.IsNullOrWhiteSpace(control.Name)) AdaptiveName(control, control.Name);
+        else if (control is TextBox { IsReadOnly: true }) AdaptiveName(control, "Read-only details");
+    }
+
+}

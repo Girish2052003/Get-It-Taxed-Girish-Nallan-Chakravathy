@@ -11,9 +11,14 @@ from decimal import Decimal, localcontext
 from fractions import Fraction
 from statistics import median
 
+from . import analytics_accounting
+from .analytics_clock import ending_day
+from .analytics_temporal import select_calendar, profile, evidence
 from .analytics_transforms import unpivot, currency_conversion, pivot, ranked
-from .analytics_input import COUNT_METRIC, read_tables, combine, scope, resolve, decimal_value
-from .analytics_periods import comparison, periods, time_series, ratio, checked, text, total, frequency
+from .analytics_input import COUNT_METRIC, read_tables, combine, scope, resolve, normalize, decimal_value, verify_units
+from .analytics_periods import (
+    check_rolling_budget, comparison, periods, time_series, ratio, checked, text, total, frequency,
+)
 
 
 def _distinct(records, roles, role):
@@ -80,7 +85,8 @@ def _diagnostics(series, config):
 
 
 def _achievement(records, dimension, roles, metric, params, places):
-    if (params.get("currency_to") or not dimension or dimension != roles.get("seller") or metric != roles.get("amount")
+    if (params.get("currency_to") or analytics_accounting.policy(params) != "reject" or
+            not dimension or dimension != roles.get("seller") or metric != roles.get("amount")
             or not roles.get("target") or any(params.get(k) for k in ("start", "end"))):
         return None, None
     if any(resolve_name != roles["seller"] for resolve_name in params.get("filters", {})):
@@ -151,13 +157,14 @@ def _facts(records, dimension, base, metric, params, places, grand, anchor, elig
         result["coverage_pct"] = ratio(len(served), len(eligible), places)
     else:
         result["coverage_pct"] = None
-    active_days = len({r.when for r in records}) if anchor else None
+    day_known = anchor and not any(r.precision in ("year", "month") for r in records)
+    active_days = len({r.when for r in records}) if day_known else None
     result.update(active_days=active_days, value_per_active_day=ratio(value, active_days, places, 1),
                   value_per_invoice=ratio(value, result["invoices"], places, 1),
                   invoices_per_customer=ratio(result["invoices"], result["customers"], places, 1))
     if dimension and dimension == roles.get("customer") and result["invoices"] is not None:
         result["repeat_invoices"] = max(0, result["invoices"]-1)
-    if anchor:
+    if day_known:
         result["last_activity"] = max(r.when for r in records).isoformat()
         result["inactive_days"] = (anchor - max(r.when for r in records)).days
     mixed_units = "unit" in roles and (len({r.fields[roles["unit"]] for r in records}) > 1
@@ -173,7 +180,7 @@ def _facts(records, dimension, base, metric, params, places, grand, anchor, elig
     result["return_quantity"] = text(field_sum("return_qty"))
     result["stock_movement"] = text(field_sum("movement"))
     result["target"], result["achievement_pct"] = _achievement(records, dimension, roles, metric, params, places)
-    if metric == roles.get("amount") and not params.get("currency_to"):
+    if metric == roles.get("amount") and not params.get("currency_to") and analytics_accounting.policy(params) == "reject":
         cost, returns = field_sum("cost"), field_sum("returns")
         if cost is not None:
             profit = checked(value - cost, Fraction(value) - Fraction(cost))
@@ -190,7 +197,7 @@ def _facts(records, dimension, base, metric, params, places, grand, anchor, elig
     return result
 
 
-def _groups(records, dimension, windows, forecasts=None, **context):
+def _groups(records, dimension, windows, calendar, forecasts=None, **context):
     by_key = defaultdict(list)
     for r in records:
         by_key[r.fields[dimension]].append(r)
@@ -199,9 +206,8 @@ def _groups(records, dimension, windows, forecasts=None, **context):
         facts = _facts(members, dimension, **context)
         row = {"dimension": dimension, "group": "" if key is None else str(key), "missing_group": key is None,
                **facts}
-        if forecasts is not None and windows:
-            freq = frequency(context["params"].get("frequency", "monthly"))
-            points, lineage = time_series(members, freq)
+        if forecasts is not None and calendar:
+            points, lineage = time_series(members, calendar)
             forecasts.append({"dimension": dimension, "group": row["group"], "series": points,
                               "series_lineage": lineage, "missing_group": key is None})
         for window in windows:
@@ -268,11 +274,16 @@ def _analyze(params):
     structural = [row for table in tables for row in table.info.pop("structural_evidence", [])]
     roles = base.roles
     records, excluded = scope(base, metric, params, warnings)
+    records, calendar, closed = select_calendar(records, params, excluded, warnings)
+    verify_units(base, records, metric, params)
+    if calendar:
+        freq = calendar.frequency
+    accounting = analytics_accounting.reconcile(records, params, metric, base, normalize)
     converted = currency_conversion(records, roles, metric, params)
     if converted:
         warnings.append("Only the selected amount was converted. Original currencies identify source rows. Margins, returns and targets are withheld.")
     windows = periods(records, params)
-    anchor = max(r.when for r in records) if windows else None
+    anchor = max(ending_day(r) for r in records) if calendar else None
     available = [c for c in base.columns if c not in metrics and c != roles.get("date") and c != roles.get("target")]
     selected = params.get("dimension")
     dimensions = [resolve(base.columns, selected)] if selected else available
@@ -306,14 +317,18 @@ def _analyze(params):
                    anchor=anchor, eligible=set(eligible))
     overview = _facts(records, None, **context)
     grouped = params.get("forecast_groups") is True or (params.get("action") == "forecast" and selected)
+    check_rolling_budget(records, calendar, dimensions if grouped else [], params.get("max_memory_mb", 256))
     forecasts = [] if grouped else None
-    rows = [row for d in dimensions for row in _groups(records, d, windows, forecasts=forecasts, **context)]
+    rows = [row for d in dimensions for row in _groups(records, d, windows, calendar, forecasts=forecasts, **context)]
     _reconcile(records, rows, dimensions, grand)
     cells, margins = pivot(records, dimensions, base.columns, params, grand)
     rows, ranking = ranked(rows, params)
     if ranking:
         warnings.append("Ranking filters the displayed groups only. Overall and pivot totals include the entire selected population.")
-    series, lineage = time_series(records, freq)
+    series, lineage = time_series(records, calendar)
+    observed = evidence(records, dimensions if grouped else [])
+    temporal = profile(records, series, calendar, closed, params, lineage, forecasts)
+    warnings.extend(temporal["warnings"])
     values = [r.amount for r in records]
     middle = median(values)
     checked(middle, median([Fraction(v) for v in reversed(values)]))
@@ -328,12 +343,15 @@ def _analyze(params):
         checks.append("One observation per selected physical detail row including duplicates")
         if grand != len(records):
             raise ArithmeticError("Physical count and selected row count differ.")
-    if windows:
-        checks.append("series count and amount versus selected population")
+    if calendar:
+        checks.append("complete trailing windows and exact observations" if calendar.rolling_days else
+                      "series count, membership and amount versus selected population")
     if params.get("weight_column"):
         checks.append("nonnegative weights, weighted sum and denominator versus exact rational products")
     if any(t.info.get("kind") == "lookup" for t in tables):
         checks.append("one lookup match per fact, key equality and linked source values")
+    if accounting:
+        checks.append("declared accounting polarity and original indicators versus independent signed fractions")
     if converted:
         checks.append("dated direct currency rates and exact products")
     if margins:
@@ -345,11 +363,13 @@ def _analyze(params):
     suffix = " " + params["currency_to"] if converted else ""
     result = {"summary": f"{len(records):,} lines · {metric} totals {text(grand)}{suffix} · {len(dimensions)} breakdowns",
               "ranking": ranking, "pivot_cells": cells, "pivot_totals": margins,
+              "accounting_evidence": accounting,
               "currency_conversions": converted, "currency_to": params.get("currency_to"),
               "verified": True, "verification": {"passed": True, "checks": checks,
                 "scope": "Arithmetic and row membership for the selected named dumps. Business semantics and completeness beyond the supplied rows require review."},
               "metric_type": "physical_row_count" if params.get("metric") == COUNT_METRIC else "field",
-              "structural_evidence": structural,
+              "structural_evidence": structural, "calendar": calendar.settings if calendar else {},
+              "time_evidence": observed, "temporal_profile": temporal, "calendar_exclusions": closed,
               "metric": metric, "metrics": metrics, "dimensions": available, "roles": roles,
               "lines": len(records), "total": text(grand), "overview": overview,
               "statistics": {"minimum": text(min(values)), "maximum": text(max(values)),
@@ -366,6 +386,7 @@ def _analyze(params):
                          "target_grain": params.get("target_grain", []), "eligible_areas": eligible,
                          "rounding": "half_even", "ratio_places": places, "duplicates": params.get("duplicates", "retain"),
                          "headers": "Full-column SUM coverage and recorded report structure" if structural else "Named records, native headings or first populated row",
+                         "accounting_sign": analytics_accounting.policy(params),
                          "decimal_separator": params.get("decimal_separator", ".")}}
     if params.get("export_path"):
         from .analytics_export import save

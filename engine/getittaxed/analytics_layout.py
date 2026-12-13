@@ -11,6 +11,7 @@ from lxml import etree as ET
 from openpyxl.utils import get_column_letter
 
 from . import sources, workbooks as wb
+from .analytics_accounting import indicator_heading
 
 _SUM = re.compile(r"=SUM\s*\(\s*\$?([A-Z]{1,3})\$?([1-9]\d*)\s*:\s*\$?([A-Z]{1,3})\$?([1-9]\d*)\s*\)", re.I)
 _TOTAL = re.compile(r"(?:grand\s+)?totals?\s*[:.]?", re.I)
@@ -153,8 +154,9 @@ def report_table(inventory, table, info, normalize, record_type, decimal_value, 
                      "A complete textual heading row is required.")
             labels = {key: str(v).strip() for key, v in values.items() if v is not None and str(v).strip()}
             counts = Counter(normalize(v) for v in labels.values())
-            _require(not any(counts[key] > 1 for key in protected),
-                     "Binding several possible scope, date or unit fields would be ambiguous.")
+            _require(not any(count > 1 and (key in protected or indicator_heading(key))
+                             for key, count in counts.items()),
+                     "Binding several possible scope, date, unit or accounting fields would be ambiguous.")
             for key in positions:
                 label = labels.get(key)
                 if label and counts[normalize(label)] == 1 and any(c.isalpha() for c in label):

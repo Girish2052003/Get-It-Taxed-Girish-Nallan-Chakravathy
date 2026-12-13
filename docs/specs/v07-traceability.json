@@ -1938,15 +1938,31 @@
         "engine/getittaxed/expressions.py",
         "engine/getittaxed/numeric_literals.py",
         "engine/getittaxed/execution.py",
-        "engine/getittaxed/formula_extended.py"
+        "engine/getittaxed/formula_extended.py",
+        "engine/getittaxed/analytics_accounting.py",
+        "engine/getittaxed/analytics_input.py",
+        "engine/getittaxed/forecast_evidence.py",
+        "desktop/GetItTaxed.Desktop/MainWindow.WorkspaceOptions.cs",
+        "engine/getittaxed/analytics_layout.py"
       ],
       "test_refs": [
         "test_evidence_release.ReleaseEvidenceTests.test_signed_and_grouped_template_literals_keep_their_whole_value",
         "test_legacy_stock_expiry_recipes.CurrentStockExpiryTests.test_adjustment_sign_and_explicit_duplicate_policy_follow_current_instruction",
-        "test_reduction_units.ReductionUnits.test_accounting_negatives_do_not_reverse_math_or_assume_credit_policy"
+        "test_reduction_units.ReductionUnits.test_accounting_negatives_do_not_reverse_math_or_assume_credit_policy",
+        "test_analytics_accounting.AccountingSignTests.test_explicit_context_scopes_the_marker_and_preserves_all_identifiers",
+        "test_analytics_accounting.AccountingSignTests.test_agreeing_signs_parentheses_and_exponents_are_applied_exactly_once",
+        "test_analytics_accounting.AccountingSignTests.test_unknown_ambiguous_malformed_and_unmarked_values_fail_closed",
+        "test_analytics_accounting.AccountingSignTests.test_direction_column_xlsx_numeric_amounts_literal_export_and_source_references",
+        "test_analytics_accounting.AccountingSignTests.test_companion_conflict_coverage_and_no_coercion_of_code_or_counts",
+        "test_analytics_accounting.AccountingSignTests.test_locale_fraction_identity_and_signed_exchange_conversion",
+        "test_analytics_accounting.AccountingSignTests.test_tampered_signed_evidence_prevents_publication",
+        "test_analytics_accounting.AccountingSignTests.test_worker_uses_checked_signed_facts_for_forecasting",
+        "test_forecast_signs.ForecastSigns.test_receipt_and_saved_polarity_for_single_and_multiple_resolutions",
+        "test_forecast_signs.ForecastSigns.test_explicit_series_cannot_fabricate_source_markers",
+        "test_analytics_accounting.AccountingSignTests.test_sum_report_cannot_hide_duplicate_indicator_headings"
       ],
       "coverage": "partial",
-      "outstanding": "Complete accounting amounts with parentheses are checked. Debit and credit conventions still need explicit, scoped policy."
+      "outstanding": "Explicit debit-positive and credit-positive conventions cover the selected marked analytics or forecast measure. Extend the sign declaration to arbitrary audit schedules and reconcile mixed postings independently. Context-free amounts with DR or CR remain blocked."
     },
     {
       "id": "GIT-111",

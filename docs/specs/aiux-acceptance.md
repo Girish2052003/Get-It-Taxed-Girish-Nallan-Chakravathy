@@ -2,7 +2,7 @@
 
 This guide follows the twelve sections of the Adaptive Intelligent User Experience specification. It supplements the master requirements register. It describes the candidate source and the limits of the checks. A build, a visible control and a verified financial result provide different evidence. Record the commit, OS, CPU architecture and actual test outputs separately for each release candidate.
 
-Paths below are relative to the repository root. Shared desktop code is under `desktop/GetItTaxed.Desktop/`. The Avalonia project links its `MainWindow.Workspace*.cs` files. Engine modules are under `engine/getittaxed/` and test modules under `engine/tests/`. The last section gives reproducible checks and open acceptance tasks.
+Paths below are relative to the repository root. Shared desktop code is under `desktop/GetItTaxed.Desktop/`. The Avalonia project links the shared `MainWindow.Workspace*.cs` and `MainWindow.Adaptive*.cs` files. Engine modules are under `engine/getittaxed/` and test modules under `engine/tests/`. The last section gives reproducible checks and open acceptance tasks.
 
 ## 1. Current verdict
 
@@ -19,6 +19,22 @@ The 0.6.0 baseline already had execution modes, persistent settings, hardware re
 | History and maintenance | History retains review, report and evidence workflows. Model, learning, runtime and update pages remain specialized. Navigation labels and locations for local models, memory and diagnostics differ between frameworks. |
 
 A selected workspace mode and a prepared audit are separate drafts. Review the audit selector before starting. Resuming a retained run uses its recorded mode and budgets.
+
+### 2.1. Adaptive visual design and accessibility
+
+The two desktops share the profile resolver and presentation logic. Inspect the active mode and scope in **Settings and profiles** before changing a setting. A preview is temporary. Save it to retain profile choices. Use **Save sidebar** after dragging the divider or changing navigation visibility. Window placement belongs to the device and is separate from the profile.
+
+| Requirements | Implementation and expected behavior | Acceptance boundary |
+| --- | --- | --- |
+| AIUX-001–007 | [Platform observations](../../desktop/GetItTaxed.Desktop/MainWindow.AdaptiveVisualPlatform.cs) and [the shell](../../desktop/GetItTaxed.Desktop/MainWindow.AdaptiveVisualShell.cs) apply light, dark, OS or scheduled appearance in place. Platform events and a two-second refresh observe appearance and the local clock. The light interval includes its start and excludes the dark start, including overnight intervals. Equal hours fall back to OS appearance. | Verify actual OS theme and accent changes in each supported session. Windows uses system settings and the window accent. Avalonia uses its platform color service. Available signals depend on the desktop environment. |
+| AIUX-008–010, AIUX-020, AIUX-083 | [Palette resolver](../../desktop/GetItTaxed.Desktop/MainWindow.AdaptiveVisualPalette.cs) checks sRGB luminance ratios against application surfaces, including extreme backing colors. Custom text, accent and surface colors may be adjusted for readability. Normal text targets at least 4.5 to 1, high contrast 7 to 1 and control boundaries 3 to 1. | The randomized probe checks resolved colors. Inspect rendered text, disabled controls, native popups, financial values and focus states separately. Pixel contrast on every graphics stack is unproven. |
+| AIUX-011–018 | [Surface styling](../../desktop/GetItTaxed.Desktop/MainWindow.AdaptiveVisuals.cs) applies opacity, gradients, borders, corners, elevation and tint. Compatible Windows 11 builds use DWM backdrop choices. Avalonia requests blur or acrylic and checks the actual transparency level. Unavailable glass falls back to opaque rendering. Explicit tint works inside the application without a compositor. | Blur intensity controls material selection and tint strength. The compositor controls the actual blur radius. Confirm the effective material in the header and inspect native rendering in a supported session. |
+| AIUX-019, AIUX-027–028, AIUX-087 | With adaptive effects enabled, high managed-memory load or sustained process CPU use suppresses motion and expensive effects. OS accessibility preferences, high contrast and user controls further constrain rendering. Windows observes text scaling, contrast, transparency and client animation. Linux can additionally read GNOME animation and text scaling preferences where available. | This is a local load heuristic. It does not measure GPU utilization. Synthetic inputs test the policy. Check an actual constrained machine and each accessibility setting on target systems. |
+| AIUX-021–026, AIUX-029–030, AIUX-084 | Change family, weight, text scale, density, spacing and padding. An unavailable font falls back to a supported face. WPF uses the system message font and Avalonia bundles Inter. Resize the window, adjust navigation, enable or disable layout adaptation and reopen a saved profile. Device geometry is stored in `display-v1.json` with malformed-state fallback. | Test mixed DPI, disconnecting a monitor, cross-version restore and large text on installed builds. The probe checks 200% sizing and a synthetic placement round trip. It cannot certify every control at every font and resolution. |
+| AIUX-081–082, AIUX-085–086, AIUX-089–090 | Use Tab and Shift+Tab, Ctrl+F6 for navigation visibility, Ctrl+1 through Ctrl+9 for available pages and Ctrl+comma for settings. Check the focus width, target size, explicit warning text, accessible field names and native control roles. Compare generated chart content to its exact table and evidence. | Test with a real screen reader and keyboard on each platform. Verify dialogs, learning panels, keyboard operation of generated components, and missing-renderer fallbacks. See section 10.1 for chart checks. |
+| AIUX-088 | [Regional shell captions](../../desktop/GetItTaxed.Desktop/MainWindow.AdaptiveVisualLanguage.cs) support English, Finnish, French, German, Spanish, Arabic, Hindi and Japanese. The locale sets regional formatting and automatic text direction, with manual direction choices. The header tooltip previews local dates and numbers. | Translation covers navigation and primary workspace actions. Detailed instructions and many operational labels remain English. Check installed glyph coverage and mixed-direction data. Source headers, report values and operation identifiers retain their original meaning. |
+
+Run the focused `--visual-only` check in section 12 and inspect `adaptive_visuals` and `visual_live_audit` in `headless-bindings.json`. The [visual probe](../../desktop/GetItTaxed.Desktop/MainWindow.AdaptiveVisualTests.cs) exercises live controls with simulated system observations, 512 deterministic palette trials, a synthetic audit and a temporary placement file. The `overlapped` field states whether the audit was still pending at preview time. The `--workspace-only` run additionally checks preservation of the active analytical result and draft inputs. Both checks use headless Avalonia. A WPF compile alone cannot demonstrate Windows runtime behavior.
 
 ## 3. Existing settings and candidate additions
 
@@ -38,7 +54,7 @@ The following groups cover the settings inventory. A reference identifies where 
 
 ## 4. Factory defaults
 
-Compare `config.DEFAULTS`, the fresh-file branch in `SettingsStore`, `workspace_settings.schema` and `LoadWorkspaceAsync`. A pre-existing configuration can legitimately differ.
+The Maximum Experience policy in `v07-amendments.md` governs a new installation. Profile factory version `0.7.0-maximum.1` is defined by `workspace_catalog.schema`. Compare its defaults with `config.DEFAULTS`, the fresh-file branch in `SettingsStore` and `LoadWorkspaceAsync`. The user’s saved choices, hardware, accessibility preferences and permissions determine the effective experience.
 
 | New interactive installation | Expected value |
 | --- | --- |
@@ -52,9 +68,11 @@ Compare `config.DEFAULTS`, the fresh-file branch in `SettingsStore`, `workspace_
 | Model catalogue and capability detection | Automatic refresh and detection enabled, interval 60 minutes |
 | Update check and download | Both off |
 | Persistent ALIA runtime and automatic ML provisioning | Require separate authorization |
-| Workspace appearance | System choice, size 14, comfortable spacing, charts enabled |
+| Workspace appearance | Follow system appearance, accent and scaling. Adaptive contrast and effects, automatic surface material and motion, size 14, comfortable spacing and charts are enabled. |
+| Adaptation | Maximum, dynamic components and layouts enabled, automatic component and chart choice, frequent contextual recommendations, automatic evidence presentation |
+| Personalized component suggestions | Off until enabled by the user. Local history, authorized behavioral learning and unlocked components are also required. |
 | Conversation retention and forecast tracking | Both off |
-| Analysis and forecast | Monthly, six future periods, 90% requested interval, zero scenario change, automatic model selection |
+| Analysis and forecast | Infer granularity from observations. Horizon zero requests an automatic period count. Automatic model selection, 90% requested interval and zero scenario change. |
 
 ## 5. Intelligent workspace
 
@@ -72,7 +90,7 @@ The first page offers **Send**, **Analyze**, **Forecast**, **Review audits**, **
 | Settings | Search filters profile entries and links to specialist panels. Section 7 covers the gaps. |
 | Personalization | Explicit profiles, optional question replay and permissioned learning. There is no guarantee of better recommendations for a given user. |
 | Recovery | Validation messages, explicit mode choice, provider reconfiguration and retained audit recovery. Arbitrary error diagnosis remains manual. |
-| Visualization | `MainWindow.WorkspaceResults.cs` renders searchable, paged tables, selectable metrics, magnitude bars, warnings, backtests and evidence details. Decimal strings supply labels. Floating point is used for bar lengths. |
+| Visualization | Search, sort and page through tables, select a metric, inspect a numbered chart point or review the source rows. Section 10.1 covers chart types, controls, precision and the current evidence. |
 | Reports | Inspect rows, open workbooks and export verified registers. Analysis export recalculates from current inputs. An earlier displayed result can differ after inputs change. |
 | Evidence | `workspace._audit_review` checks the current namespace and ledger hashes. Matching published rows include cell, branch, status and available task information. A ledger may be missing for an unfinished run. |
 | Adaptation across the application | Shared workspace controls and activity suggestions span several flows. Full application-wide dynamic composition remains unverified. |
@@ -93,37 +111,23 @@ Exercise the following prompts literally. A plausible reply alone is insufficien
 
 The command vocabulary also includes theme selection and settings search. Verify persisted state after every confirmed change. The profile editor is the direct route for checking and correcting a value.
 
-## 7. Settings centre, all 25 requested categories
+## 7. Settings centre and category registry
 
-The requested taxonomy and implemented editor categories differ. In the reviewed schema, deterministic mode exposes 29 fields across ten categories. Hybrid and agentic each expose 36 across eleven. `RenderWorkspaceSettings` displays factory and effective values, labels, descriptions, choices or numeric limits and an editable draft. A separate value for each inherited layer and a complete list of affected components are missing. Search also returns links by curated keywords.
+`workspace.settings` returns the 50-category index, mode-specific schema and current values. `workspace_catalog.py` registers 91 editable workspace fields for deterministic mode and 98 each for hybrid and agentic mode. Provider routes, tool and token limits and planning page controls are available only in the two agent-capable modes. A category may link to an existing specialist editor. Financial verification and credential protection are mandatory.
 
-| # | Requested category | Coverage and remaining work |
-| --- | --- | --- |
-| 1 | General | Global default mode and workspace profile actions. |
-| 2 | Appearance and themes | Theme, density and chart visibility in Workspace. The system choice uses the light workspace branch in `ApplyWorkspaceAppearance`. Full OS theme synchronization remains open. |
-| 3 | Language and regional formats | Analysis date format and decimal separator, OCR language code. Interface translation and application-wide regional preferences remain open. |
-| 4 | Accessibility | Text sizing, wrapping, keyboard send and accessible field names. Full keyboard, screen reader, contrast and high-DPI acceptance needs direct testing. |
-| 5 | Navigation and workspace personalization | Learned suggestions, profile selection and optional question replay. Arbitrary sidebar customization remains open. |
-| 6 | Notifications | Inline status, activity and errors. A unified notification policy editor remains open. |
-| 7 | Full Deterministic configuration | Local-only intent branch, hidden agent route fields, separate performance profile. |
-| 8 | Partial Agentic configuration | Separate runtime and role overrides. Selective escalation policy remains largely prescribed. |
-| 9 | Full Agentic configuration | Separate budgets and routes referencing configured providers. Requires the appropriate roles. |
-| 10 | Audit and verification policies | Mode, retained budgets, evidence review, corrections and recheck. Verification invariants remain enforced. |
-| 11 | Source discovery and indexing | Master search, extra roots, hidden-source policy and source preparation authorizations. |
-| 12 | Report generation and publication | Audit destination, register format, workbook split controls and reviewed branch consolidation. Publication checks are enforced by the engine. |
-| 13 | AI providers and credentials | Provider settings and protected storage workflow. Secrets are outside the profile editor. |
-| 14 | Model selection and role routing | Runtime assignments and per-mode role references. |
-| 15 | Reasoning and generation parameters | Provider-specific controls. Some expert parameters require structured editing. |
-| 16 | Local models and runtimes | Dedicated local model controls and reviewed optional installations. |
-| 17 | AICL algorithms | Learning dashboard, selection, evaluation and resource controls. Exhaustive graphical policy exposure remains open. |
-| 18 | ALIA autonomous intelligence | Onboarding, pause, permissions, source preparation and guidance. Some internal policies lack independent graphical editors. |
-| 19 | Memory and lifelong learning | Memory and Learning pages, scoped retention and forgetting, conversation and forecast deletion. |
-| 20 | Hardware and performance | Hardware discovery, automatic/manual resource selection and captured limits. |
-| 21 | Storage and cache management | Learning and model controls cover specific assets and caches. A unified disk and retention manager remains open. |
-| 22 | Privacy and security | Network permission, scoped learning, activity, retained questions and forecast permissions. Confirm each permission independently. |
-| 23 | Updates and maintenance | Update discovery, signed installation, diagnostics and recovery workflows. |
-| 24 | Settings profiles and backup | Per-mode, company and shared preferences, versioned JSON export and import. A backup carries merged profile overrides for the selected mode. It is not a full application backup. |
-| 25 | Factory defaults and recovery | Individual, category, profile and all-workspace-profile reset. Full application configuration reset remains open. |
+| Categories | What to exercise |
+| --- | --- |
+| 01–10 | General defaults, themes, colors, materials, typography, spacing, motion, accessibility, regional display and window restoration |
+| 11–20 | Adaptation level, generated components, answer preferences, personalization, recommendations, navigation, charts, dashboards, visible evidence and history |
+| 21–30 | Three execution modes, audit budgets, source discovery, verification, report publication, analytics, forecasts and scenarios |
+| 31–40 | Provider configuration, protected credentials, role routing, generation limits, local models, algorithm and agent policies, training, memory and background learning |
+| 41–50 | Device capabilities, worker limits, storage, network policy, privacy, diagnostics, signed updates, profile backups, restoration and recovery |
+
+`MainWindow.WorkspaceProfileTools.cs` and `MainWindow.WorkspaceSettings.cs` provide search and simple, advanced and expert views. The schema describes types, options, units, dependencies, applicable modes and valid ranges. The editor distinguishes the factory value, inherited value, selected layer’s saved value, configured value and effective result. Check the reason shown when a lock or permission suppresses an otherwise configured feature. The category index exposes selected scalar values from specialized controls without embedding credentials or account identifiers. The index alone does not establish full graphical coverage of every specialized parameter.
+
+For AIUX-041 through AIUX-050, switch through all five adaptation levels and check the lock, frequency and permission controls. Static adaptation disables dynamic components, automatic layout changes, evidence expansion and suggestions. Lowering the level retains the user’s underlying choices for a later switch. A rejected personal suggestion stays suppressed for that task and scope until undone or reset. No acceptance or rejection changes an audit rule.
+
+For AIUX-061 through AIUX-070, try “Make the interface dark, use a blue accent, reduce visual animations, increase the text size, make tables more compact and remember these settings for future audits.” The bounded local grammar proposes a dark theme, blue accent, reduced motion, one larger base font size and compact interface density. Review the full change list. Saving the profile grants no activity collection permissions. A conflicting, partially recognized or out-of-range request should fail without saving any part.
 
 ## 8. Separate profiles for three modes
 
@@ -140,19 +144,19 @@ Inspect `workspace._route`, `modes/controller.py`, `modes/hybrid.py` and `servic
 
 Check `test_execution_modes.py` for nested deterministic isolation, `test_three_mode_application.py` for saved-report equivalence and hybrid escalation, and `test_workspace_discovery.py` for local recognition and actual mode budgets. A controlled provider fixture cannot establish the quality of arbitrary live models. Forecasts are estimates with measured errors and remain distinct from verified financial observations.
 
-## 9. Defaults, recommendations and customization
+## 9. Defaults, recommendations and recovery
 
-| Layer | Actual resolution |
-| --- | --- |
-| 01 Factory | Versioned profile schema and base settings supply initial values. |
-| 02 Hardware | The engine evaluates automatic choices using device measurements. A recommendation alone does not save a preference. |
-| 03 Global | Shared runtime settings supply a base. Explicit global workspace overrides can replace applicable fields. The default mode is global within the current user and organization. |
-| 04 Mode | Mode-specific overrides supersede applicable shared choices. AI routes can inherit shared assignments. |
-| 05 Company and workspace | An explicitly loaded company profile specializes the selected workspace mode. This does not filter business records. Apply an explicit company filter. The audit start path resolves mode settings without a company argument. |
-| 06 Current operation | Workspace fields override saved assumptions. Recognized question parameters can refine them. Audit starts capture settings and resource decisions. Retained runs have their own reconfiguration rules. |
-| 07 Effective | `Profiles.values` merges the layers and validates types, options and bounds. Check the effective profile and the actual operation record, especially after automatic selection. |
+**Resolution order.** Begin with the versioned schema and shared runtime settings. Apply explicit global overrides, then mode, company and finally named workspace preferences in the current user and organization namespace. The resulting configuration remains visible even when an adaptation limit or lock prevents its use. A company preference scope does not filter source rows. Apply an explicit filter for company-specific financial results. Audit starts use their captured mode and settings. Recognized workspace requests can override forecast assumptions for a single operation.
 
-**Recovery check.** Save different horizons in global, mode and company scopes. Reset the most specific setting and verify inheritance, then reset a category and profile. Reset all workspace profiles and verify audit reports, credentials and learned knowledge survive. Clear conversations and tracked forecasts separately. History retention is opt-in and keeps up to 50 question/summary entries per mode and company scope. Tracking additionally requires learning and automatic learning. Backups exclude both privacy switches. Import checks mode, schema and checksum. A checksum does not authenticate the author.
+**Hardware advice.** Inspect the recommended worker count against observed CPU and available memory. Below 2 GiB available memory the recommendation can also suggest solid surfaces, reduced motion and disabling gradients when adaptive effects are allowed. A recommendation alone makes no change. Applying recommendations preserves explicit overrides. Automatic worker selection independently checks capacity when a new audit starts.
+
+**Persistence and recovery.** AIUX-071 through AIUX-080 use `workspace_settings.Profiles`. A legacy profile is read without rewriting it. The next preference transaction writes version 2 separately, retaining the older profile file for the earlier reader. The current snapshot and one prior preference snapshot are written together through an atomic file replacement. A stale preview cannot confirm a different transaction. Reset a setting, a category, appearance, adaptation, the active layer or all workspace profiles. Undo the latest saved preference transaction from its original scope. An all-profile reset removes global, mode, company and workspace overrides for the active account. Centrally managed provider, network, update and learning settings use their own editors. A whole-application reset across those stores remains open.
+
+**Shared execution limits.** The separate **Restore shared runtime limits** action uses `workspace_runtime.py`. It affects the shared worker policy and count, two timeouts, planning page policy and size, tool call limit and token budget. Check the preview even when the current profile overrides those settings. The command applies across modes and users on the installation. Profiles, in-progress work, providers, discovery, network policy, account identity, permissions and updates stay unchanged. A recovery record containing prior limits and configuration checksums is written before the atomic replacement. **Undo last shared runtime reset** works across restarts in the original account while the current settings match that record. Editing any shared setting invalidates the recovery check.
+
+**Backups and data boundaries.** Export copies compatible non-sensitive overrides for the selected mode and scope. Credentials, privacy permissions, default mode and provider bindings are excluded. Review imported values and verify the mode, format version and checksum. A checksum cannot identify the author. Profile restoration preserves original data, audit reports, credentials, learned knowledge, saved questions and tracked forecasts. Clear history and tracked forecasts separately. History retention is opt-in and limited to the latest 50 entries for the selected scope.
+
+Run `engine/tests/test_workspace_maximum.py` alongside `test_workspace_runtime.py`, `test_workspace_discovery.py` and `test_forecast_feedback.py`. Check the first-launch values in every mode, reject stale confirmations, interrupt a reset before and after atomic replacement, verify recovery and repeat after restarting the service. Installed Windows and Linux testing remains a separate requirement.
 
 ## 10. Architecture and safe composition
 
@@ -163,6 +167,29 @@ Check `test_execution_modes.py` for nested deterministic isolation, `test_three_
 5. The engine retains scope-specific profiles, audit records, evidence, models and reports. Provider secrets have a separate storage path. Model output has no general desktop-code execution interface.
 
 The capability registry and native renderers are bounded. Adding a new component requires implementation and tests. A registry entry alone cannot establish that a specific input will work.
+
+### 10.1. Adaptive components and visualization checks
+
+The supplemental AIUX-031–060 requirements apply to the WPF and Avalonia workspace. The following table maps each group to the code and to a meaningful check. A successful synthetic run covers the exercised paths only.
+
+| IDs | What to exercise | Scope and limitations |
+| --- | --- | --- |
+| AIUX-031–034 | Compare a grouped analysis, a forecast and an audit review in [the component registry](../../desktop/GetItTaxed.Desktop/MainWindow.AdaptiveComponents.cs). Inspect the selected cards, chart, timeline, table, evidence and follow-up form. | The desktop chooses built-in components from the actual result shape, task and settings. Verified calculations require both analytical verification flags. A forecast needs a successful estimate. Summary warnings stay outside the rearrangeable panels. |
+| AIUX-035–037 | Select a group in the chart, inspect its exact value and evidence, choose **Use this group as a filter** and send a follow-up. Change the breakdown or displayed measure and sort the table. Inspect [contextual actions](../../desktop/GetItTaxed.Desktop/MainWindow.AdaptiveComponents.Context.cs) and [result tables](../../desktop/GetItTaxed.Desktop/MainWindow.WorkspaceResults.cs). | Follow-ups use the current measure, filters, source or selected audit. A suggested question fills an editable draft. A new calculation requires explicit submission. The local grammar and available dimensions limit exploration. There is no general conversational reasoning guarantee. |
+| AIUX-038–040 | Use **Arrange** to pin, move, resize, collapse and dismiss a panel. Restore it and save the layout. Withhold an expected field in a synthetic component test and inspect the fallback. | Panel sizes have three width choices. A pin keeps the component's priority when compatible data is available. The registry admits named native renderers. An unsupported chart falls back to exact tables, and a failed renderer offers the underlying engine fields. The normal probe exercises valid charts. Fault-injection coverage of every renderer remains open. |
+| AIUX-041–044 | Switch among static, minimal, balanced, advanced and maximum adaptation. Disable dynamic components and check that tables and warnings remain. Change automatic layout, recommendation frequency, relevance and presentation. | [Profile policy](../../engine/getittaxed/workspace_settings.py) resolves requested and effective values. Static mode disables generation and suggestions. Maximum is the new factory choice. Styles include inline, card and compact suggestions. |
+| AIUX-045–050 | Check the preferred component, layout and component locks, recommendation reasons and scope inheritance. With the required permissions, reject a learned favorite and undo the rejection. Reset the intelligence group. | [Profile tests](../../engine/tests/test_workspace_maximum.py) cover absence of permission, saved history, scope isolation, rejection, undo and reset. Company and workspace preferences do not restrict business rows. History, personalization and learning each require authorization. Navigation locking belongs to the desktop shell. |
+| AIUX-051–054 | Compare automatic bars for groups and lines for dated records. Change the theme and select accessible or monochrome colors. Compare the legend, shapes and exact names of the estimate and both bounds. | [Plot drawing](../../desktop/GetItTaxed.Desktop/MainWindow.AdaptiveComponents.Plot.cs) uses numbered points and distinct marks. Category positions and returned dates have equal spacing. Missing periods are not interpolated into the data. Test color distinction, screen readers and keyboard focus on installed targets. |
+| AIUX-055–058 | In [chart controls](../../desktop/GetItTaxed.Desktop/MainWindow.AdaptiveComponents.Chart.cs), choose bars, line or dots. Change axis, legend, labels, series, precision and units. Zoom, pan, filter and inspect a point. Compare history, verified groups, estimates and a hypothetical scenario. | Bars include zero. Precision uses half-even rounding for display. A currency caption does not change exchange rates. Actual conversion requires a valid business calculation. [Exact-number handling](../../desktop/GetItTaxed.Desktop/MainWindow.AdaptiveComponents.Data.cs) keeps original strings and integer-scaled values separate from the bounded drawing coordinates. |
+| AIUX-059–060 | Save the chart style and dashboard order, disable and restore dynamic generation, and check the same view and draft. Export and reimport a chart style. Inspect the original result before and after each display change. | The chart redraws as settings, filters, view or results change. The style file carries validated presentation options only. It excludes rows, paths, filters, layout and execution permissions. Save the dashboard separately. A fresh calculation gets a fresh viewport. No continuous external data feed is implied. |
+
+**Reproducing the component checks.** Use the environment and `--workspace-only` command in section 12. Run `python -B -m unittest -v test_workspace_maximum` for the policy and preference checks. In `headless-bindings.json`, inspect `workspace.adaptive_analysis` and `workspace.adaptive_forecast`. The [component probe](../../desktop/GetItTaxed.Desktop/MainWindow.AdaptiveComponents.Integration.cs) uses ordinary controls with a private engine and disposable demonstration data.
+
+- Check that the three-group analysis totals **2,676**. Its first displayed group, Item-2, totals **900**. Drilling into that group and submitting a follow-up must return **900** again with the same filter and successful verification.
+- Check **1,200** forecast periods, the first estimate of **124** for **2022-01-01**, a separately labeled hypothetical scenario, accessible point names, zooming, panning and filtering. Inspect the exact first value independently of the indicator flags.
+- Confirm that saving and restoring a style preserves the checked result and follow-up draft. The export round trip uses an in-memory stream. Native file dialogs, screen-reader announcements and installed upgrade behavior require additional exercises.
+
+The chart and drill-through probe exercises deterministic operation. The three-mode profile checks establish which controls and defaults are available. They do not establish end-to-end rendering with every provider or native Windows and Linux accessibility behavior.
 
 ## 11. Learning milestones
 
@@ -191,6 +218,7 @@ dotnet restore desktop/GetItTaxed.CrossPlatform.Tests --locked-mode
 dotnet build desktop/GetItTaxed.CrossPlatform.Tests -c Release --no-restore
 dotnet restore desktop/GetItTaxed.Desktop --locked-mode
 dotnet build desktop/GetItTaxed.Desktop -c Release --no-restore
+dotnet run --no-build -c Release --project desktop/GetItTaxed.CrossPlatform.Tests -- "$out/visual" --visual-only
 dotnet run --no-build -c Release --project desktop/GetItTaxed.CrossPlatform.Tests -- "$out/workspace" --workspace-only
 dotnet run --no-build -c Release --project desktop/GetItTaxed.CrossPlatform.Tests -- "$out/full"
 python scripts/benchmark_alia_longitudinal.py --output "$out/longitudinal.json"

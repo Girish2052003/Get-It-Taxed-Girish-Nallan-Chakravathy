@@ -96,6 +96,8 @@ def currency_conversion(records, roles, metric, params):
         amount = r.amount
         if source == target:
             quote_ref, rate = None, Decimal(1)
+        elif r.precision in ("year", "month"):
+            raise ValueError("Dated exchange rates require a transaction date. A whole month or year is insufficient.")
         elif (source, target, r.when) in lookup:
             quote_ref, rate = lookup[(source, target, r.when)]
         else:
@@ -159,6 +161,7 @@ def ranked(rows, params):
         sign = -1 if direction == "top" else 1
         ordered = sorted(groups, key=lambda g: (sign*Decimal(g["value"]), g["group"], g["missing_group"]))
         boundary = Decimal(ordered[min(limit, len(ordered))-1]["value"])
+        prior, rank = None, 0
         chosen = []
         for position, row in enumerate(ordered, 1):
             value = Decimal(row["value"])

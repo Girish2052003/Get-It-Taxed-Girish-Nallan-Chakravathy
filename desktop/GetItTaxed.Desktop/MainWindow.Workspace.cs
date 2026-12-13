@@ -115,7 +115,11 @@ public partial class MainWindow
             Task operation = GuardWorkspaceAsync(command);
             if (IntelligenceProbe) wsProbeClick = operation;
             try { await operation; }
-            finally { button.IsEnabled = true; RefreshWorkspaceAvailability(); }
+            finally
+            {
+                button.IsEnabled = !ReferenceEquals(button, wsRuntimeUndo) || wsConfig.Flag("runtime_undo_available");
+                RefreshWorkspaceAvailability();
+            }
         };
         panel.Children.Add(button);
         return button;
@@ -229,7 +233,11 @@ public partial class MainWindow
             ClearWorkspaceResults(); ClearAnalysisOptions(); LoadWorkspaceOverrides(); wsStatus.Text = "Inputs cleared. Saved conversation history has its own delete control.";
             return Task.CompletedTask;
         });
-        wsSource.TextChanged += (_, _) => { ClearWorkspaceResults(); wsStatus.Text = ""; };
+        wsSource.TextChanged += (_, _) =>
+        {
+            wsAccountingSign.SelectedIndex = 0;
+            ClearWorkspaceResults(); wsStatus.Text = "";
+        };
         var measure = WsRow(composer);
         AutomationProperties.SetName(wsCountRows, "Count data rows");
         measure.Children.Add(wsCountRows);
@@ -251,11 +259,12 @@ public partial class MainWindow
         WsField(comparison, "Current start", wsStart, 152); WsField(comparison, "Current end", wsEnd, 152);
         WsField(comparison, "Earlier start", wsPriorStart, 152); WsField(comparison, "Earlier end", wsPriorEnd, 152);
         WsLabel(options, "For a custom comparison enter all four dates as YYYY-MM-DD.");
-        wsFrequency.ItemsSource = new[] { "daily", "weekly", "monthly", "quarterly", "yearly" }; wsFrequency.SelectedIndex = 2;
+        wsFrequency.ItemsSource = ForecastIntervals; wsFrequency.SelectedItem = "auto";
         BuildAnalysisOptions(options);
         var forecastRow = WsRow(options);
-        WsField(forecastRow, "Frequency", wsFrequency, 145); WsField(forecastRow, "Periods ahead", wsHorizon, 145);
+        WsField(forecastRow, "Output frequency", wsFrequency, 165); WsField(forecastRow, "Periods ahead · 0 auto", wsHorizon, 165);
         WsField(forecastRow, "Interval (%)", wsConfidence, 145); WsField(forecastRow, "Scenario change (%)", wsScenario, 175);
+        BuildCalendarControls(options);
         BuildDecisionOptions(options);
         BuildRecognition(composer);
         WsButton(WsRow(options), "Restore saved assumptions", () => { LoadWorkspaceOverrides(); return Task.CompletedTask; });
@@ -273,7 +282,8 @@ public partial class MainWindow
     {
         if (!wsBuilt) return;
         foreach (var child in workspacePanel.Children.OfType<Element>())
-            child.IsEnabled = ready && !closing && (!workspaceBusy || ReferenceEquals(child, wsCancel));
+            child.IsEnabled = ready && !closing && !(savingWorkspace && ReferenceEquals(child, adaptiveSettingsHost)) && (!workspaceBusy || ReferenceEquals(child, wsCancel) ||
+                (wsRunning && ReferenceEquals(child, adaptiveSettingsHost)));
         WsVisible(wsCancel, wsRunning);
 #if WINDOWS
         bool available = CanRunIdleOperation;
@@ -293,7 +303,7 @@ public partial class MainWindow
     }
     private void ClearWorkspaceResults()
     {
-        wsAuditId = null; wsResults.Children.Clear(); wsSuggestions.Children.Clear(); wsLast = new();
+        ClearAdaptiveComponents(); wsAuditId = null; wsResults.Children.Clear(); wsSuggestions.Children.Clear(); wsLast = new();
     }
     private static int WsPositive(TextBox box, string label)
     {
@@ -304,7 +314,7 @@ public partial class MainWindow
     private JsonObject BuildWorkspaceRequest(string action, string? export = null)
     {
         var data = new JsonObject { ["mode"] = WorkspaceMode, ["action"] = action, ["source"] = WsText(wsSource),
-            ["prompt"] = action == "ask" ? WsText(wsPrompt) : "", ["frequency"] = wsFrequency.SelectedItem?.ToString() ?? "monthly" };
+            ["prompt"] = action == "ask" ? WsText(wsPrompt) : "", ["frequency"] = wsFrequency.SelectedItem?.ToString() ?? "auto" };
         if (action == "ask" && WsText(wsPrompt).Length == 0) throw new UserInputException("Enter a question or choose Analyze or Forecast.");
         if (export is not null) data["export_path"] = export;
         if (action == "ask" && wsAuditId is not null)
@@ -337,13 +347,14 @@ public partial class MainWindow
         }
         if (action != "analytics")
         {
-            data["horizon"] = WsPositive(wsHorizon, "Periods ahead");
+            data["horizon"] = ReadFuturePeriods(wsHorizon, allowAuto: true);
             int confidence = WsPositive(wsConfidence, "Interval");
             if (confidence >= 100) throw new UserInputException("Interval must be below 100%.");
             data["confidence"] = (confidence / 100m).ToString(CultureInfo.InvariantCulture);
             if (WsText(wsScenario).Length > 0) data["scenario_pct"] = WsText(wsScenario);
         }
         ApplyAnalysisOptions(data, action);
+        ApplyCalendarControls(data);
         return data;
     }
     private async Task SubmitWorkspaceAsync(string action, bool export = false)
@@ -392,18 +403,22 @@ public partial class MainWindow
                 bool count = response["analytics"].Text("metric_type") == "physical_row_count";
                 wsCountRows.IsChecked = count;
                 if (!count) wsMetric.Text = bound.Text("metric", WsText(wsMetric));
-                wsFrequency.SelectedItem = bound.Text("frequency", wsFrequency.SelectedItem?.ToString() ?? "monthly");
+                if (action == "ask" || input.Text("frequency") != "auto")
+                    wsFrequency.SelectedItem = bound.Text("frequency", wsFrequency.SelectedItem?.ToString() ?? "auto");
+                if (action == "ask" && response["analytics"]?["calendar"] is JsonObject schedule)
+                    AdoptRequestedCalendar(schedule);
             }
             if (response.Text("action") == "audit") wsAuditId = input.Text("run_id");
             if (action == "ask" && response["forecast"] is JsonObject { Count: > 0 } projection && projection["settings"] is JsonObject actual)
             {
                 wsHorizon.Text = actual.NumberText("horizon", WsText(wsHorizon));
-                wsFrequency.SelectedItem = actual.Text("frequency", wsFrequency.SelectedItem?.ToString() ?? "monthly");
+                wsFrequency.SelectedItem = actual.Text("frequency", wsFrequency.SelectedItem?.ToString() ?? "auto");
                 if (projection["decisions"]?["scenario_pct"] is JsonValue percentage) wsScenario.Text = percentage.ToString();
             }
             wsStatus.Text = response.Text("message", response.Text("summary"));
             if (response["history"] is JsonArray history) RenderWorkspaceHistory(history);
             RenderWorkspaceResults(response, action);
+            ShowPeriodEvidence(response);
             ApplyWorkspaceAppearance();
         }
         finally { SetWorkspaceBusy(false); }

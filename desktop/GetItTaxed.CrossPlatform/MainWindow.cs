@@ -33,15 +33,20 @@ public sealed partial class MainWindow : Window
     {
         this.probe = probe;
         Title = "Get It Taxed";
-        Width = 1180; Height = 850; MinWidth = 800; MinHeight = 600;
+        Width = 1180; Height = 850; MinWidth = 520; MinHeight = 410;
         Background = new SolidColorBrush(Color.Parse("#F5F7FA"));
-        var layout = new Grid { ColumnDefinitions = new ColumnDefinitions("220,*"), RowDefinitions = new RowDefinitions("Auto,*") };
+        var layout = VisualShell = new Grid { ColumnDefinitions = new ColumnDefinitions("220,6,*"), RowDefinitions = new RowDefinitions("Auto,*") };
         var header = new Border { Padding = new Thickness(24, 18), Background = Brushes.White, BorderBrush = Brushes.LightGray,
             BorderThickness = new Thickness(0, 0, 0, 1) };
         var heading = new StackPanel { Spacing = 3 };
         heading.Children.Add(new TextBlock { Text = "Get It Taxed", FontSize = 24, FontWeight = FontWeight.SemiBold });
         heading.Children.Add(connection);
-        header.Child = heading; Grid.SetColumnSpan(header, 2); layout.Children.Add(header);
+        var tools = new WrapPanel();
+        tools.Children.Add(VisualToggle); tools.Children.Add(VisualPin); tools.Children.Add(VisualStatus);
+        heading.Children.Add(tools);
+        header.Child = heading;
+        VisualHeader = new ScrollViewer { Content = header };
+        Grid.SetColumnSpan(VisualHeader, 3); layout.Children.Add(VisualHeader);
         var nav = new StackPanel { Spacing = 8, Margin = new Thickness(16) };
         foreach (string name in new[] { "Workspace", "Audit", "History", "Providers", "Local models", "Runtime", "Audit memory", "Learning", "Updates" })
         {
@@ -56,18 +61,24 @@ public sealed partial class MainWindow : Window
         var reconnect = new Button { Content = "Reconnect engine", HorizontalAlignment = HorizontalAlignment.Stretch,
             Foreground = WsColor("#FFFFFF"), Background = WsColor("#2D565D"), BorderBrush = WsColor("#588187") };
         reconnect.Click += async (_, _) => await RunUiAsync(ConnectAsync); nav.Children.Add(reconnect);
-        var navScroll = new ScrollViewer { Content = nav, Background = WsColor("#142D35") };
+        var navScroll = VisualSidebar = new ScrollViewer { Content = nav, Background = WsColor("#142D35") };
+        AdaptiveName(VisualSplitter, "Resize navigation panel");
+        Grid.SetRow(VisualSplitter, 1); Grid.SetColumn(VisualSplitter, 1); layout.Children.Add(VisualSplitter);
         HighlightPage();
         Grid.SetRow(navScroll, 1); layout.Children.Add(navScroll);
-        var area = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,*"), Margin = new Thickness(12, 14, 24, 20) };
-        notice.IsVisible = false; notice.Margin = new Thickness(8, 0, 8, 12); area.Children.Add(notice);
-        var behaviorPanel = BuildBehaviorPanel(); Grid.SetRow(behaviorPanel, 1); area.Children.Add(behaviorPanel);
-        var scroller = new ScrollViewer { Content = pageHost, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled };
-        Grid.SetRow(scroller, 2); area.Children.Add(scroller); Grid.SetColumn(area, 1); Grid.SetRow(area, 1); layout.Children.Add(area);
+        var area = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), Margin = new Thickness(12, 14, 24, 20) };
+        var alerts = new StackPanel();
+        notice.IsVisible = false; notice.Margin = new Thickness(8, 0, 8, 12); alerts.Children.Add(notice);
+        alerts.Children.Add(BuildBehaviorPanel());
+        VisualAlerts = new ScrollViewer { Content = alerts };
+        area.Children.Add(VisualAlerts);
+        var scroller = ContentScroller = new ScrollViewer { Content = pageHost, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled };
+        Grid.SetRow(scroller, 1); area.Children.Add(scroller); Grid.SetColumn(area, 2); Grid.SetRow(area, 1); layout.Children.Add(area);
         Content = layout;
         BuildAuditPage(); BuildHistoryPage(); BuildProvidersPage(); BuildLocalModelsPage(); BuildRuntimePage(); BuildMemoryPage(); BuildIntelligencePage(); BuildUpdatesPage();
         pages.Add("Workspace", workspacePanel); BuildWorkspace();
         pageHost.Content = pages[pageName];
+        InitializeAdaptiveVisuals();
         Opened += async (_, _) => { if (!probe) await RunUiAsync(ConnectAsync); };
         Closing += async (_, args) =>
         {
@@ -168,8 +179,9 @@ public sealed partial class MainWindow : Window
 
     private void ShowNotice(string message, bool error = false)
     {
-        notice.Text = message; notice.IsVisible = message.Length > 0;
-        notice.Foreground = new SolidColorBrush(Color.Parse(error ? "#9C2525" : "#18543E"));
+        visualError = error;
+        notice.Text = error ? "Attention · " + message : message; notice.IsVisible = message.Length > 0;
+        notice.Foreground = WsColor(error ? Palette.Warning : Palette.Text);
     }
 
     private void HighlightPage()
@@ -177,17 +189,18 @@ public sealed partial class MainWindow : Window
         foreach (var (name, button) in navigation)
         {
             bool current = pageName == name;
-            button.Background = WsColor(current ? "#2D565D" : "#142D35");
-            button.Foreground = WsColor(current ? "#FFFFFF" : "#DCE8EB");
-            button.FontWeight = current ? FontWeight.SemiBold : FontWeight.Normal;
-            button.BorderBrush = button.Background;
+            button.Background = BrushFor(current ? Palette.Accent : Palette.Surface);
+            button.Foreground = BrushFor(current ? Palette.OnAccent : Palette.Text);
+            button.FontWeight = current ? FontWeight.SemiBold : FontWeight;
+            button.BorderBrush = button.IsKeyboardFocusWithin ? BrushFor(current ? Palette.OnAccent : Palette.Focus) : button.Background;
+            Avalonia.Automation.AutomationProperties.SetHelpText(button, current ? "Current page" : "Open page");
         }
     }
 
     private async Task NavigateAsync(string name)
     {
         pageName = name; pageHost.Content = pages[name]; HighlightPage(); RefreshActions();
-        BehaviorNavigated(name);
+        BehaviorNavigated(name); ApplyAdaptiveVisuals(); AnimateNavigation();
         if (ready && refreshers.TryGetValue(name, out var refresh)) await refresh();
         if (ready && !probe) _ = PollBehaviorAsync();
     }
@@ -221,6 +234,7 @@ public sealed partial class MainWindow : Window
     private static string Text(TextBox control) => (control.Text ?? "").Trim();
     private static void Field(Panel parent, string label, Control control)
     {
+        AdaptiveName(control, label);
         var group = new StackPanel { Spacing = 4 }; group.Children.Add(Hint(label)); group.Children.Add(control); parent.Children.Add(group);
     }
     private static WrapPanel Row(Panel parent) { var row = new WrapPanel { Orientation = Orientation.Horizontal }; parent.Children.Add(row); return row; }
@@ -293,14 +307,19 @@ public sealed partial class MainWindow : Window
     }
     private async Task<bool> ConfirmAsync(string title, string message)
     {
-        var dialog = new Window { Title = title, Width = 540, SizeToContent = SizeToContent.Height, CanResize = false,
+        var dialog = new Window { Title = title, Width = Math.Min(630, Bounds.Width), MaxHeight = Math.Max(240, Bounds.Height * .85), SizeToContent = SizeToContent.Height, CanResize = true,
             WindowStartupLocation = WindowStartupLocation.CenterOwner };
         var content = new StackPanel { Margin = new Thickness(22), Spacing = 15 };
         content.Children.Add(Hint(message)); var buttons = Row(content);
         var cancel = new Button { Content = "Cancel", Margin = new Thickness(0, 0, 8, 0) };
         var confirm = new Button { Content = "Continue" };
         cancel.Click += (_, _) => dialog.Close(false); confirm.Click += (_, _) => dialog.Close(true);
-        buttons.Children.Add(cancel); buttons.Children.Add(confirm); dialog.Content = content;
+        cancel.IsCancel = true;
+        buttons.Children.Add(cancel); buttons.Children.Add(confirm); dialog.Content = new ScrollViewer { Content = content };
+        dialog.RequestedThemeVariant = RequestedThemeVariant;
+        dialog.Background = WsColor(Palette.Background); dialog.Foreground = WsColor(Palette.Text);
+        dialog.FlowDirection = FlowDirection;
+        ApplyVisualTree(content);
         return await dialog.ShowDialog<bool>(this);
     }
 }

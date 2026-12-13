@@ -16,7 +16,8 @@ import re
 from tempfile import TemporaryDirectory
 import unicodedata
 
-from . import sources
+from . import analytics_accounting, sources
+from .analytics_clock import as_clock, as_day, clock_bound, in_bounds, observation
 from .numeric_literals import NUMBER
 
 
@@ -45,7 +46,7 @@ _ALIASES = {
     "returns": ("returns", "return amount", "return value", "sales returns"),
     "return_qty": ("return quantity", "return qty", "returned units"),
     "date": ("date", "sales date", "sale date", "transaction date", "invoice date",
-             "posting date", "period", "month", "timestamp"),
+             "posting date", "period", "month", "year", "timestamp", "datetime", "date time", "transaction timestamp"),
 }
 _MEASURES = {"amount", "quantity", "target", "cost", "returns", "return_qty", "movement"}
 COUNT_METRIC = "Count of rows"
@@ -120,18 +121,7 @@ def decimal_value(raw, separator="."):
 
 
 def day(raw, pattern=None):
-    text = str(raw).strip()
-    if pattern:
-        if "%Y" not in pattern or "%y" in pattern:
-            raise ValueError("Choose a date pattern with the four-digit year %Y")
-        return datetime.strptime(text, pattern).date()
-    if re.fullmatch(r"[0-9]{4}-[0-9]{2}", text):
-        return date.fromisoformat(text + "-01")
-    if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}(?:[T ].*)?", text):
-        return datetime.fromisoformat(text).date()
-    if re.fullmatch(r"[0-9]{1,2}[- ]?[a-zA-Z]{3}[- ]?[0-9]{4}", text):
-        return datetime.strptime(re.sub("[- ]", "", text), "%d%b%Y").date()
-    raise ValueError("Supply ISO dates or an explicit date_format such as %d/%m/%Y")
+    return as_day(observation(raw, pattern)[0])
 
 
 @dataclass(slots=True)
@@ -140,7 +130,12 @@ class Record:
     fields: dict
     links: list = field(default_factory=list)
     amount: Decimal | None = None
+    accounting: dict | None = None
     when: date | None = None
+    instant: date | datetime | None = None
+    precision: str = ""
+    original: str = ""
+    midnight: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -263,6 +258,9 @@ def read_tables(source, overrides, melt=None):
             raise ValueError("No readable tables in the selected source")
         sources.verify_inventory_integrity(inventory, require_current_reader=True)
         tables = [_read_table(inventory, t, i, overrides, melt) for i, t in enumerate(inventory["tables"], 1)]
+        from .analytics_native_clock import restore_midnight
+        for table in tables:
+            restore_midnight(inventory, table, normalize)
         return tables, inventory["sha256"]
 
 
@@ -321,6 +319,9 @@ def _join(base, lookup, mapped):
 
 
 def combine(tables, params, warnings):
+    signed = analytics_accounting.policy(params) != "reject"
+    if signed and (params.get("metric") == COUNT_METRIC or params.get("unpivot")):
+        raise ValueError("Choose one original monetary field for the accounting_sign convention.")
     if params.get("metric") == COUNT_METRIC:
         if params.get("duplicates", "retain") != "retain" or any(params.get(k) for k in ("unpivot", "currency_to", "exchange_rates")):
             raise ValueError("Physical row counts require duplicate retention, no unpivot and no currency conversion.")
@@ -351,6 +352,8 @@ def combine(tables, params, warnings):
                 candidates.append(t)
         elif "amount" in t.roles:
             candidates.append(t)
+    if signed and not requested and not candidates:
+        raise ValueError("Select the exact monetary field to apply accounting_sign.")
     if not requested and not candidates:
         candidates = [t for t in tables if set(_eligible(t, separator)) - {t.roles.get("target")}]
     if not candidates:
@@ -395,11 +398,13 @@ def combine(tables, params, warnings):
         if metric in {base.roles.get("target"), base.roles.get("average_inventory")}:
             raise ValueError("This non-additive field requires its own grain. Choose an additive metric.")
         if metric not in metrics:
-            if not all(decimal_value(r.fields[metric], separator) is not None for r in kept):
+            if not signed and not all(decimal_value(r.fields[metric], separator) is not None for r in kept):
                 raise ValueError(f"Missing or invalid amount in {metric}. Correct the source or decimal_separator.")
             metrics.append(metric)
     else:
         metric = base.roles.get("amount") or next((c for c in metrics if c != base.roles.get("target")), None)
+        if signed and metric and metric not in metrics:
+            metrics.append(metric)
         if metric not in metrics:
             raise ValueError("Incomplete or invalid amount. No blanks are treated as zero.")
         warnings.append(f"Summing {metric} by default. Confirm the measure and that it is additive.")
@@ -416,6 +421,14 @@ def combine(tables, params, warnings):
     for sensitive in ("company", "currency", "unit", "branch"):
         if sensitive not in base.roles and sum(normalize(c) in _ALIASES[sensitive] for c in base.columns) > 1:
             raise ValueError(f"Multiple possible {sensitive} fields. Select its exact role.")
+    if signed or metric not in (COUNT_METRIC, base.roles.get("quantity"), base.roles.get("return_qty"),
+                                base.roles.get("movement")):
+        analytics_accounting.bind(base, metric, params, normalize, decimal_value, tables)
+    if signed:
+        if params.get("weight_column") and resolve(base.columns, params["weight_column"]) == metric:
+            raise ValueError("An accounting amount cannot also serve as its own weight.")
+        warnings.append("Applied " + params["accounting_sign"] + " to " + metric +
+                        " only. Check the original accounting evidence. Margin and target comparisons are withheld.")
     metrics = [c for c in metrics if c != base.roles.get("target")]
     return base, metric, metrics, duplicates
 
@@ -445,9 +458,11 @@ def scope(base, metric, params, warnings):
             dates = possible[0]
         if len(possible) > 1:
             raise ValueError("Multiple possible dates. Choose date_column.")
-    start = date.fromisoformat(params["start"]) if params.get("start") else date.min
-    end = date.fromisoformat(params["end"]) if params.get("end") else date.max
-    if start > end or (not dates and any(params.get(k) for k in ("start", "end", "current", "previous"))):
+    start, end = clock_bound(params.get("start")), clock_bound(params.get("end"))
+    if isinstance(start, datetime) and isinstance(end, datetime) and start.utcoffset() != end.utcoffset():
+        raise ValueError("Timestamp filters require the same UTC offset.")
+    reversed_range = start and end and as_clock(start).replace(tzinfo=None) > as_clock(end, True).replace(tzinfo=None)
+    if reversed_range or (not dates and any(params.get(k) for k in ("start", "end", "current", "previous"))):
         raise ValueError("The period needs a date column and ordered inclusive bounds")
     chosen, excluded = [], []
     for r in base.records:
@@ -456,18 +471,38 @@ def scope(base, metric, params, warnings):
             continue
         if dates:
             try:
-                r.when = day(r.fields[dates], params.get("date_format"))
+                r.original = str(r.fields[dates])
+                r.instant, r.precision = observation(r.original, params.get("date_format"), allow_year=True)
+                if params.get("unpivot") and dates == "Period":
+                    r.original = r.fields["Category"]
+                    r.instant, r.precision = observation(r.original, allow_year=True)
+                r.when = as_day(r.instant)
+                if normalize(dates) == "month" and r.precision == "day":
+                    r.instant = r.when = r.when.replace(day=1)
+                    r.precision = "month"
+                if normalize(dates) == "year" and r.precision in ("day", "month"):
+                    r.instant = r.when = r.when.replace(day=1, month=1)
+                    r.precision = "year"
             except ValueError as exc:
                 raise ValueError(f"Invalid or ambiguous date at {r.ref}. {exc}") from exc
-            if not start <= r.when <= end:
+            if not in_bounds(r, start, end):
                 excluded.append(r.ref)
                 continue
-        r.amount = decimal_value(r.fields[metric], params.get("decimal_separator", "."))
+        if r.accounting is None:
+            r.amount = decimal_value(r.fields[metric], params.get("decimal_separator", "."))
         if r.amount is None:
             raise ValueError(f"Missing or invalid {metric} at {r.ref}")
         chosen.append(r)
     if not chosen:
         raise ValueError("The selected scope has no observed rows")
+    if not dates:
+        warnings.append("No date field. Comparisons, inactivity and time series are unavailable.")
+    else:
+        base.roles["date"] = dates
+    return chosen, excluded
+
+
+def verify_units(base, chosen, metric, params):
     for role in ("currency", "unit"):
         field_name = base.roles.get(role)
         if role == "currency" and params.get("currency_to"):
@@ -477,8 +512,3 @@ def scope(base, metric, params, warnings):
             units = {r.fields[field_name] for r in chosen}
             if len(units) != 1 or units.intersection({None, ""}):
                 raise ValueError(f"Mixed or missing {role}. Filter for a single verified unit first.")
-    if not dates:
-        warnings.append("No date field. Comparisons, inactivity and time series are unavailable.")
-    else:
-        base.roles["date"] = dates
-    return chosen, excluded

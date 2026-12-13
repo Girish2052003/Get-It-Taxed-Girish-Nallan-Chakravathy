@@ -45,7 +45,7 @@ The model accepts a regular sequence of numerical observations. Each row describ
 
 **Physical row workload.** Select `Count of rows` with duplicate retention, a date field and a frequency. Each selected detail row contributes one unit. Distinct rows with identical values are still separate pieces of work. A physical row need not correspond to a unique transaction, customer or stock unit. Unpivoting and conflicting source headings block this metric. Confirm explicit consolidation for multiple companies. A period without observed rows remains missing and cannot supply a zero.
 
-Only verified analytics can supply `metric_type=physical_row_count`. The forecasting engine matches each observed count to the number of unique source row references for its period and rejects reuse across periods in the same series. A manual series remains signed even if its label matches the built-in metric or all its observed values are positive.
+Only verified analytics can supply `metric_type=physical_row_count`. The forecasting engine matches each observed count to the number of unique source row references for its period. Reuse across periods is allowed only in consecutive overlapping windows within the declared rolling length. A manual series remains signed even if its label matches the built-in metric or all its observed values are positive.
 
 ## 3. Forecasting should be interactive like ChatGPT
 
@@ -168,16 +168,16 @@ The seeded simulation adds signed one-step calibration residuals sampled with re
 
 ## 8. Additional forecasting settings
 
-The profile schema is in `workspace_settings.py`. `workspace.run` applies settings and request overrides, then applies recognized Ask edits. Learning and memory policy come from the intelligence configuration. Request-only fields differ from persistent settings.
+The profile schema is in `workspace_catalog.py` and `workspace_settings.py`. `workspace.run` applies settings and request overrides, then applies recognized Ask edits. Learning and memory policy come from the intelligence configuration. Request-only fields differ from persistent settings.
 
 | Category | Defaults and controls | Limits |
 |---|---|---|
-| Forecast duration | Monthly, `horizon=6`. Daily, weekly, monthly, quarterly or yearly | Custom positive count up to 3,652,059 periods, subject to calendar, memory and runtime. Irregular custom calendars are unsupported. |
+| Forecast duration | `frequency=auto`, `horizon=0`. Set each independently. | A positive horizon is a number of output periods. Calendar range, available history, memory and training time can restrict it. |
 | Model selection | `forecast_model=auto`, named model or ensemble | Request key `model`. Eligible methods only. |
 | Training | `training_window=0` uses available history. `moving_window=3`, `ml_window=256`, `epochs=5`, `training_budget_seconds=120` | Training window at least four when specified. No unattended retraining schedule. |
 | Evaluation | `error_metric=mae` or `rmse`. Zero profile windows select automatic behavior. Optional request `max_mae` | Explicit selection, calibration and holdout windows are 2–256. The profile converts zero selection and calibration to omitted fields. |
 | Uncertainty | `confidence_pct=90` in profile, fractional `confidence` in requests. `service_level` defaults to 0.95 | Requested coverage can exceed available calibration evidence. |
-| Seasonality | `season_length=0` selects frequency defaults of 7, 52, 12, 4 and 0 respectively | Manual cycle available. No automated spectral cycle search. |
+| Seasonality | `season_length=0` selects the calendar cycle. A positive override supplies the number of periods in one cycle. | The earliest training fold must contain a complete cycle to admit the seasonal baseline. Lag comparisons are descriptive. |
 | Data preparation | Metric, dates, filters, dimensions, duplicate handling, conversion and source transformation choices | Missing periods stop forecasting. Outliers remain. No automatic imputation or fitted transformation search. |
 | Hardware | `max_memory_mb` from learning preferences, run timeout and training deadline | Estimated memory guard, no dedicated GPU fitting or CPU/concurrency optimizer for UFE. |
 | Scenarios | `scenario_pct=0`, `simulations=1000`, `seed=17`, risk and profit inputs per request | 1–100,000 draws. No general optimization solver. |
@@ -186,6 +186,33 @@ The profile schema is in `workspace_settings.py`. `workspace.run` applies settin
 | Configuration | Factory defaults, global, mode and company profiles, individual and category resets | Effective settings apply to new requests. Some parameters are per-run only. |
 
 For `n` observations the automatic selection window is `max(2, min(12, floor(n/5)))`, calibration uses the same rule capped at 24, and holdout uses `max(2, min(12, floor(n/8)))`. Four earlier observations must remain. At default settings the shortest qualifying series has ten observations.
+
+### Forecast calendars and granularity
+
+`forecast_calendar.py` provides the period grid for both analytics and forecasting. In the workspace, choose the measure and frequency separately from the number of future periods. The engine can recommend a frequency from observation times and a horizon from the length of the eligible history. Explicit choices take precedence. Check the returned frequency, horizon, calendar, missing ranges and warnings.
+
+| Frequency | Period construction | Default seasonal cycle |
+|---|---|---|
+| `minutely`, `hourly` | Starts of recorded calendar minutes or hours | One day, respectively 1,440 or 24 periods |
+| `daily`, `rolling` | A date or a trailing sum ending on that date | Number of open weekdays |
+| `weekly`, `fortnightly` | Monday start. The default fortnight starts on the Monday containing the first eligible observation. An explicit `interval_anchor` can set fortnight alignment. | 52 or 26 periods |
+| `monthly` | First day of each calendar month | 12 periods |
+| `quarterly`, `half_yearly` | Three or six months aligned to `fiscal_month`, default January | Four or two periods |
+| `yearly`, `financial_year` | Calendar year from January or year starting in the declared fiscal month | No assumed annual series cycle |
+| `custom` | Positive `interval_size` with `interval_unit` or an explicit sequence of `custom_boundaries` | A whole cycle where the regular stride divides the standard cycle. Otherwise choose a lag explicitly. |
+| `auto` | Detect repeated clock steps, weekdays, whole-day gaps, matching calendar dates or month ends. Irregular event times receive an aggregation recommendation. | Resolved frequency |
+
+The automatic horizon starts at one future period per four observed periods, rounded down with a minimum of one. For a seasonal calendar the recommendation spans at most one default cycle. The remaining explicit boundary grid can shorten it further. This is a planning recommendation. A long request does not increase the number of independent test observations. The direct application interface accepts counts within the number of minutes representable by the underlying Gregorian calendar. The desktop uses 32-bit period counts. Both check applicable calendar, timing and memory limits before publishing. A century of minute estimates can exceed the available memory budget.
+
+**Working dates and clocks.** `working_days` uses ISO weekday numbers 1 through 7 for Monday through Sunday. All seven are open by default. Supply `holidays` as ISO dates. Day and clock steps skip closures. Week and month boundaries remain civil dates. The source population identifies excluded rows. Possible holidays, recurring weekdays and possible fiscal starts are clues for review. They do not authorize omitting actual rows. Use a single local wall clock or a consistent explicit UTC offset. Different offsets, mixed timezone awareness and uncompensated daylight-saving transitions need normalization before use.
+
+**Custom intervals.** Use minute, hour, day, week, month, quarter or year as the unit. For a 15-minute grid, choose `custom`, `interval_size=15` and `interval_unit=minute`. A fixed grid can use an ISO `interval_anchor`. Without it, custom subday aggregation starts at local midnight of the earliest eligible date. A detected regular custom clock can preserve the first observed minute. For a variable calendar, supply a strictly increasing list of date or timestamp edges. Each period includes its start and excludes its end. Include every future edge and the exclusive end of the last projected period. Values are totals per period. Unequal durations can affect comparability.
+
+**Evidence limits.** The workspace forms a dated series from supported source rows and keeps the original timestamps and references in analytics. Disjoint periods use their start labels. Complete trailing totals use the ending open date and `rolling_days`, default seven. Overlap induces correlated errors. A missing open date interrupts the window. An incomplete latest window or unreconciled rolling group cannot issue a projection. For a single direct rolling call, supply ungrouped daily totals. For other direct calls supply one observation per requested period. A manual series cannot establish its own provenance. Missing dates are never inserted with a default value.
+
+**Simultaneous requests.** Choose multiple `frequencies` or supply `multiresolution=true`. Set `resolution_horizons` to override the count for a named resolution. Each admitted resolution independently fits its chronological windows and reports errors and ranges. The first successful frequency provides the primary display. Check `multiresolution.skipped` for rejected requests. Only complete child intervals contribute reconciled point sums. Crossing boundaries, partial history and overlapping rolling windows limit reconciliation. Direct model uncertainty does not describe the joint distribution of child estimates. The forecast workbook includes the effective calendar, forecast rows, dated holdouts and any applicable resolution reports.
+
+**Partly observed final period.** For simultaneous coarser estimates, suppose the last complete month is December and observations continue through mid-January. The monthly fit ends in December and displays February first. Selection, calibration, evaluation, threshold simulation and grouped projections use lead two. A one-period gap between consecutive target sets prevents later outcomes from influencing model choice or calibration at an earlier forecast origin. With automatic windows this case needs at least 13 complete observations. Inspect `evaluation.selection_end`, `evaluation.calibration_end`, `evaluation.first_lead` and `interval.first_lead_radius`. Uncalibrated later leads use the lead-two radius scaled by the square root of the lead divided by two. The skipped period has unknown stock movements, so it cannot support a reorder recommendation. For a single source aggregation, review the first and last periods for completeness before relying on its forecast.
 
 ## 9. Our new complete architecture
 
@@ -243,7 +270,7 @@ export PYTHONPATH="$PWD/engine:$PWD"
 python -B -m unittest -v engine.tests.test_forecast engine.tests.test_forecast_feedback engine.tests.test_forecast_counts engine.tests.test_workspace_discovery
 ```
 
-The verification run completed **26 tests**, including 14 core forecasts, one restart and feedback test, four physical count tests and seven workspace discovery and configuration tests. The following references identify the checks most relevant to each claim.
+The core verification run completed **26 tests**, including 14 core forecasts, one restart and feedback test, four physical count tests and seven workspace discovery and configuration tests. The following references identify the checks most relevant to each claim.
 
 | Evidence | Test method in `engine/tests/test_forecast.py` unless stated |
 |---|---|
@@ -259,6 +286,20 @@ The verification run completed **26 tests**, including 14 core forecasts, one re
 | Invalid and sparse inputs | `test_missing_duplicate_irregular_and_unsupported_are_not_zero` |
 | UBAE handoff and workbook readback | `test_verified_analytics_to_xlsx_literal_text_and_no_overwrite` |
 | Group completeness and conflicting totals | `test_group_forecasts_reconcile_and_incomplete_groups_withhold_totals` and `test_duplicate_group_or_changed_historical_total_rejected` |
+
+Run the calendar supplement in the same shell.
+
+```sh
+python -B -m unittest -v engine.tests.test_forecast_calendar engine.tests.test_analytics_temporal engine.tests.test_multiresolution engine.tests.test_workspace_periods
+```
+
+`test_forecast_calendar.py` exercises the following requests in each execution mode through the application protocol. These are synthetic linear examples with exactly known outcomes. The controlled provider tests routing. It supplies no forecast values. The checks include date labels, selected frequency, output count, held-out errors, receipt integrity and final point estimates. Additional tests cover the independent workday oracle, a century in each direction, holiday boundaries, custom clocks and grids, month ends, explicit fiscal alignment, signed and count windows, later outcome comparison, saved workbook readback, mixed clock refusal and unsupported precision.
+
+| Measure | Observed history | Requested projection |
+|---|---:|---:|
+| Sales | 90 daily observations | Next 90 days |
+| Collections | 26 weekly observations | Next 26 weeks |
+| Expenses | 60 monthly observations | Next five years |
 
 Run the following probe in the same shell. `scripts/universal_acceptance.py` supplies a temporary application host, a loopback intent fixture and a generated business dataset. Its independently tallied monthly observations check the measured series and month-over-month comparison.
 
@@ -303,3 +344,9 @@ PY
 | Full Agentic | 1,200 | 3 | 2 | Agent classification | 12 |
 
 For the seeded 120-month probe the prediction arrays, decision outputs and backtest records matched across all three modes. This comparison checks the same model on the same inputs in one runtime. It does not establish identical numerical behavior on every hardware platform.
+
+### Source sign conventions and calendar questions
+
+For original ledgers, select the amount and its explicit debit or credit convention for this source. The chosen convention changes the forecast scope. Each verified workbook includes the original markers and their signed values. The forecast receipt binds this evidence by its digest. A standalone series without original markers cannot be relabeled as checked debit or credit postings. The regression module is `test_forecast_signs.py`.
+
+The local question parser distinguishes **every 15 minutes for two hours** (eight future intervals) from **every two weeks for 26 periods** (26 future intervals). A **rolling 7-day total for the next four weeks** requests 28 daily points. Use the calendar panel for nonuniform boundaries and simultaneous schedules with independent period counts. Exact conversion between a number of days and a calendar month requires boundaries. Ambiguous conversions are rejected.

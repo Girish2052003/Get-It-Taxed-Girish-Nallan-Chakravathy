@@ -2,7 +2,7 @@
 
 A desktop application for template-driven, evidence-accountable audit execution. Current development and release acceptance focus on Windows and Linux; historical Apple packages remain available.
 
-**Version 0.7.0 is a development candidate.** The [workspace guide](docs/WORKSPACE.md) covers the new desktop tools and their limits. The [540-item register](docs/specs/v07-traceability.json) and [verification procedure](docs/specs/v07-acceptance.md) track exact requirements, open work and source-bound checks. This branch does not establish professional acceptance or a signed deployment.
+**Version 0.7.0 is a development candidate.** The [workspace guide](docs/WORKSPACE.md) covers the new desktop tools and their limits. The [new acceptance rules](docs/specs/v07-amendments.md) cover calendar forecasts and Maximum Experience. The [540-item register](docs/specs/v07-traceability.json), [135 amendments](docs/specs/v07-additions.json) and [verification procedure](docs/specs/v07-acceptance.md) track exact requirements, open work and source-bound checks. This branch does not establish professional acceptance or a signed deployment.
 
 **Version 0.6.0 is the preceding stable release.** AICL remains the central machine-learning service. ALIA adds an authorized persistent runtime, proactive source preparation, scoped knowledge graphs, evaluated AutoML, workflow guidance and optional capability provisioning. The original 63 algorithm adapters are retained, with six additional executable methods: **69 adapters, including 51 bundled methods and 18 optional adapters**. All three audit modes use the same intelligence, current-source evidence, exact calculations and independent publication checks.
 

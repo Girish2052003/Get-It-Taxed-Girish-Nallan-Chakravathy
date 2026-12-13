@@ -21,12 +21,14 @@ public partial class MainWindow
     private readonly Dictionary<string, Element> wsEditors = new();
     private readonly List<(Element Row, string Search)> wsSearchIndex = new();
     private Button wsSaveButton = null!;
-    private bool wsDirty;
+    private bool wsDirty, savingWorkspace;
+    private JsonObject WsConfigured => wsConfig["configured"] as JsonObject ?? WsEffective;
 
     private async Task SwitchWorkspaceNamespaceAsync()
     {
         if (!wsBuilt || !wsConfig.ContainsKey("effective")) return;
-        wsConfig = new(); wsProfileScope = "mode"; wsSelectedCompany = "";
+        ResetAdaptiveDrafts(); PreviewAdaptiveVisuals(null); wsScopeName.Text = "";
+        wsInstruction.Text = ""; wsChangeReview.Text = ""; wsSelectedWorkspace = ""; wsConfig = new(); wsProfileScope = "mode"; wsSelectedCompany = "";
         wsLayer.SelectedIndex = 0; wsCompany.Text = ""; wsSearch.Text = "";
         foreach (var box in new[] { wsSource, wsPrompt, wsDimension, wsMetric, wsFilter, wsDateColumn, wsStart, wsEnd, wsPriorStart, wsPriorEnd })
             box.Text = "";
@@ -41,6 +43,7 @@ public partial class MainWindow
     private void BuildWorkspaceSettings()
     {
         var card = WsCard(workspacePanel);
+        adaptiveSettingsHost = workspacePanel.Children.OfType<Element>().Last();
         wsPreferences.Header = "Settings and profiles";
         var body = new StackPanel();
         wsPreferences.Content = body; card.Children.Add(wsPreferences);
@@ -48,6 +51,8 @@ public partial class MainWindow
         WsField(body, "Search settings by name, category or purpose", wsSearch);
         wsSearch.TextChanged += (_, _) => FilterWorkspaceSettings();
         BuildProfileScope(body);
+        BuildProfileTools(body);
+        BuildTransactionReview(body);
         var actions = WsRow(body);
         wsSaveButton = WsButton(actions, "Save changes", SaveWorkspaceAsync, true);
         WsButton(actions, "Reset profile", () => ResetWorkspaceAsync(new(), "Remove this profile’s overrides for the active scope?"));
@@ -67,7 +72,7 @@ public partial class MainWindow
         {
             var chosen = new TextBox(); await WsBrowse(chosen);
             if (WsText(chosen).Length == 0 || !await WsConfirm("Replace saved workspace settings and discard unsaved profile changes with this backup?")) return;
-            await WriteWorkspaceAsync("workspace.save", new() { ["import_path"] = WsText(chosen) });
+            await ReviewWorkspaceAsync("workspace.save", new() { ["import_path"] = WsText(chosen) }, "Review profile import");
         });
         body.Children.Add(wsSettings);
     }
@@ -109,8 +114,13 @@ public partial class MainWindow
 
     private async Task ResetWorkspaceAsync(JsonObject request, string message)
     {
-        if (await WsConfirm(message + (wsDirty ? " Unsaved profile edits will be discarded." : "")))
-            await WriteWorkspaceAsync("workspace.reset", request);
+        if (request.Flag("clear_history") || request.Flag("clear_forecasts"))
+        {
+            if (await WsConfirm(message + (wsDirty ? " Unsaved profile edits will be discarded." : "")))
+                await WriteWorkspaceAsync("workspace.reset", request);
+            return;
+        }
+        await ReviewWorkspaceAsync("workspace.reset", request, message);
     }
     private Task SaveWorkspaceAsync()
     {
@@ -118,40 +128,74 @@ public partial class MainWindow
         foreach (var (key, read) in wsReaders)
         {
             var value = read();
-            if (!JsonNode.DeepEquals(value, WsEffective[key])) values[key] = value;
+            if (!JsonNode.DeepEquals(value, WsConfigured[key])) values[key] = value;
         }
         if (values.Count == 0) { wsStatus.Text = "No profile changes to save."; wsDirty = false; return Task.CompletedTask; }
         return WriteWorkspaceAsync("workspace.save", new() { ["values"] = values });
     }
     private async Task WriteWorkspaceAsync(string method, JsonObject request)
     {
-        if (workspaceBusy || !ready || closing) return;
+        if (SharedReset(method, request))
+        {
+            CheckSharedRuntimeIdle();
+            await WithSettingsWriteAsync(() => WriteWorkspaceCoreAsync(method, request));
+        }
+        else await WriteWorkspaceCoreAsync(method, request);
+    }
+    private async Task WriteWorkspaceCoreAsync(string method, JsonObject request)
+    {
+        bool concurrent = wsRunning && method == "workspace.save" && request["values"] is JsonObject;
+        if (savingWorkspace || (workspaceBusy && !concurrent) || !ready || closing)
+            throw new UserInputException("Finish the current operation before changing these settings.");
         var client = engine;
-        SetWorkspaceBusy(true);
+        savingWorkspace = true;
+        if (concurrent) RefreshWorkspaceAvailability();
+        else SetWorkspaceBusy(true);
         try
         {
             request["mode"] = WorkspaceMode;
             var response = await RequestAsync(method, ScopedProfile(request));
             if (closing || !ReferenceEquals(client, engine)) return;
-            AdoptWorkspaceProfile(wsModeIndex, response);
-            wsStatus.Text = request.Flag("clear_history") ? "Conversation history cleared." :
+            if (SharedReset(method, request))
+            {
+                await RefreshSharedRuntimeAsync();
+                if (closing || !ReferenceEquals(client, engine)) return;
+            }
+            else if (method == "workspace.reset" || request.ContainsKey("import_path")) ResetAdaptiveDrafts();
+            AdoptWorkspaceProfile(wsModeIndex, response, preserveSession: true);
+            wsStatus.Text = SharedReset(method, request) ? "Shared runtime limits updated. Profile overrides remain in effect." :
+                request.Flag("clear_history") ? "Conversation history cleared." :
                 method == "workspace.save" ? "Profile saved. New work will use the displayed values." : "Overrides removed. The displayed values include any inherited settings.";
         }
-        finally { SetWorkspaceBusy(false); }
+        finally
+        {
+            savingWorkspace = false;
+            if (concurrent) RefreshWorkspaceAvailability();
+            else SetWorkspaceBusy(false);
+        }
     }
 
-    private void AdoptWorkspaceProfile(int index, JsonObject response)
+    private void AdoptWorkspaceProfile(int index, JsonObject response, bool preserveSession = false)
     {
         if (response["effective"] is not JsonObject || response["schema"] is not JsonArray)
             throw new UserInputException("The private engine did not provide the settings schema. Reconnect and try again.");
         wsLoading = true;
         try
         {
-            ClearWorkspaceResults();
+            var before = WsEffective;
+            if (!preserveSession) ClearWorkspaceResults();
+            visualPreview = null; wsReviewApply = null; wsChangeReview.Text = ""; wsChangeSummary.IsExpanded = false;
             wsConfig = response; wsModeIndex = index; wsMode.SelectedIndex = index;
-            wsScopeNote.Text = "Active settings scope   " + wsProfileScope + "   " + wsSelectedCompany;
+            wsScopeNote.Text = "Active settings scope   " + wsProfileScope + "   " + wsSelectedCompany + "   " + wsSelectedWorkspace;
             wsModeHint.Text = AuditModes[index].Description;
-            LoadWorkspaceOverrides(); RenderWorkspaceSettings();
+            if (!preserveSession) LoadWorkspaceOverrides();
+            else RefreshSavedAssumptions(before);
+            RenderWorkspaceSettings();
+            if (preserveSession && wsLast.Count > 0 && AdaptiveResultsChanged(before))
+            {
+                ClearAdaptiveComponents(); wsResults.Children.Clear(); wsSuggestions.Children.Clear();
+                RenderWorkspaceResults(wsLast, wsLast.Text("action")); ShowPeriodEvidence(wsLast);
+            }
             RenderWorkspaceHistory(response["history"] as JsonArray ?? new());
             ApplyWorkspaceAppearance();
             wsDirty = false;
@@ -160,10 +204,11 @@ public partial class MainWindow
     }
     private void LoadWorkspaceOverrides()
     {
-        wsFrequency.SelectedItem = WsEffective.Text("frequency", "monthly");
-        wsHorizon.Text = WsEffective.NumberText("horizon", "6");
+        wsFrequency.SelectedItem = WsEffective.Text("frequency", "auto");
+        wsHorizon.Text = WsEffective.NumberText("horizon", "0");
         wsConfidence.Text = WsEffective.NumberText("confidence_pct", "90");
         wsScenario.Text = WsEffective["scenario_pct"]?.ToString() ?? "";
+        ResetCalendarControls();
     }
     private void RenderWorkspaceHistory(JsonArray items)
     {
@@ -185,6 +230,7 @@ public partial class MainWindow
     private void RenderWorkspaceSettings()
     {
         wsSettings.Children.Clear(); wsReaders.Clear(); wsEditors.Clear(); wsSearchIndex.Clear();
+        BuildSettingsIndex();
         foreach (var section in wsConfig["schema"].Entries().OfType<JsonObject>().GroupBy(row => row.Text("category", "General")))
         {
             string category = section.Key;
@@ -196,12 +242,19 @@ public partial class MainWindow
             {
                 string key = item.Text("key"), label = item.Text("label", JsonFields.Label(key)), description = item.Text("description");
                 var wrap = new StackPanel();
+                if (key == "dashboard_layout")
+                {
+                    WsLabel(wrap, "Dashboard layout   ·   Arrange, pin or reset the cards on a results dashboard.");
+                    wsSearchIndex.Add((wrap, "dashboard layout visualization"));
+                    wsSettings.Children.Add(wrap);
+                    continue;
+                }
                 var row = WsRow(wrap);
-                var value = WsEffective[key];
+                var value = WsConfigured[key];
                 Element editor;
                 if (item.Text("type") == "bool")
                 {
-                    var toggle = new CheckBox { Content = "Enabled", IsChecked = WsEffective.Flag(key), Foreground = WsColor("#172E39") };
+                    var toggle = new CheckBox { Content = "Enabled", IsChecked = WsConfigured.Flag(key), Foreground = WsColor("#172E39") };
 #if WINDOWS
                     toggle.Checked += (_, _) => wsDirty = true; toggle.Unchecked += (_, _) => wsDirty = true;
 #else
@@ -224,6 +277,14 @@ public partial class MainWindow
                     editor = input;
                     wsReaders[key] = () =>
                     {
+                        if (item.Text("type") == "number")
+                        {
+                            if (WsText(input) == value?.ToString()) return value.DeepClone();
+                            if (!decimal.TryParse(WsText(input), NumberStyles.AllowDecimalPoint | NumberStyles.AllowLeadingSign,
+                                    CultureInfo.InvariantCulture, out decimal amount))
+                                throw new UserInputException("Use a decimal number with a dot for " + label);
+                            return JsonValue.Create(amount);
+                        }
                         if (item.Text("type") != "int") return JsonValue.Create(WsText(input));
                         if (!long.TryParse(WsText(input), NumberStyles.Integer, CultureInfo.InvariantCulture, out long number))
                             throw new UserInputException("Use a whole number for " + label);
@@ -237,10 +298,13 @@ public partial class MainWindow
                 var limits = item["min"] is null && item["max"] is null ? "" : $"   ·   Range {item["min"] ?? "…"} – {item["max"] ?? "…"}";
                 var help = new StackPanel { MaxWidth = 390 };
                 WsLabel(help, description);
-                WsLabel(help, $"Factory {WsValue(wsConfig["defaults"]?[key])}   ·   Effective {WsValue(value)}{limits}");
+                WsLabel(help, $"Factory {WsValue(wsConfig["defaults"]?[key])}   ·   Effective {WsValue(WsEffective[key])}{limits}");
+                DescribeSetting(help, item, key);
                 row.Children.Add(help);
+                wsEditorLevels[wrap] = item.Text("level", "advanced");
                 WsButton(row, "Reset", () => ResetWorkspaceAsync(new() { ["key"] = key }, $"Reset {label}?"));
                 string keywords = $"{label} {key} {description} {category} {WsDetails(item["options"])}";
+                if (wsSearchCatalog.TryGetValue(WsValue(item["category_id"]), out string? more)) keywords += " " + more;
                 terms.Add(keywords); wsSearchIndex.Add((wrap, keywords)); wsSettings.Children.Add(wrap);
             }
             wsSearchIndex.Add((heading, string.Join(" ", terms)));
@@ -271,48 +335,10 @@ public partial class MainWindow
     }
     private void FilterWorkspaceSettings()
     {
-        string[] words = WsText(wsSearch).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        string[] words = SearchWords(WsText(wsSearch));
         foreach (var (row, search) in wsSearchIndex)
-            WsVisible(row, words.All(word => search.Contains(word, StringComparison.OrdinalIgnoreCase)));
+            WsVisible(row, ShowSetting(row, words, search));
     }
 
-    private void ApplyWorkspaceAppearance()
-    {
-        bool dark = WsEffective.Text("theme") == "dark";
-        int size = Math.Clamp(WsEffective.Number("font_size", 14), 10, 40);
-        bool compact = WsEffective.Text("density") == "compact";
-        void Apply(Element node)
-        {
-            switch (node)
-            {
-                case Border { Child: StackPanel child } border:
-                    border.Background = WsColor(dark ? "#172C36" : "#FFFFFF");
-                    border.Padding = new Thickness(compact ? 9 : 18);
-                    Apply(child);
-                    break;
-                case Panel panel:
-                    foreach (Element item in panel.Children.OfType<Element>()) Apply(item);
-                    break;
-                case Expander { Content: Element content } expander:
-                    expander.Foreground = WsColor(dark && !ReferenceEquals(expander, wsHistory) ? "#F1FAFC" : "#172C36");
-                    Apply(content);
-                    break;
-                case TextBlock block:
-                    block.Foreground = WsColor(dark ? "#F3FBFF" : "#1C3845");
-                    block.FontSize = block.Tag is int n && n > 0 ? Math.Max(n, size) : size;
-                    break;
-                case CheckBox toggle:
-                    toggle.Foreground = WsColor(dark ? "#F3FBFF" : "#1C3845");
-                    break;
-                #if WINDOWS
-                case Control control:
-#else
-                case Avalonia.Controls.Primitives.TemplatedControl control:
-#endif
-                    control.FontSize = size;
-                    break;
-            }
-        }
-        Apply(workspacePanel);
-    }
+    private void ApplyWorkspaceAppearance() => ApplyAdaptiveVisuals();
 }

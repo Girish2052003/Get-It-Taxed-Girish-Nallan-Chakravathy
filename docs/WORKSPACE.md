@@ -8,9 +8,15 @@
 4. Choose a breakdown to inspect its transactions. Counts of invoice numbers, line items and visits have different meanings. A coverage percentage needs a complete list of eligible areas. A target achievement percentage requires actual target data for the same scope.
 5. For a comparison, use **Compare this quarter with the previous quarter**, or enter the two exact date ranges. Grouping by a named field can be requested with brackets, for example **Compare by [Service team]**. Choose a new Excel filename when exporting. Check the reopened values and their references before sharing them.
 
+For a ledger with debit and credit indicators, select the amount and choose **Debit is positive** or **Credit is positive** under **DR / CR amounts**. Confirm that the convention applies to this entire source before calculating. Changing the source clears this choice. Keep the original text with the signed results for review.
+
 Two years is just an example. The calendar calculations can use more than a century of observations. The analysis works in memory and needs space for the selected rows, groups and evidence. Large unsupported populations must be partitioned with their coverage checked. A calculation check cannot determine whether a business export omitted transactions.
 
 ## Forecast and try a scenario
+
+Set **Frequency** for the spacing of results and **Horizon** for the number of future periods. The automatic choices use available history. Try **Forecast daily sales for the next 90 days**, **Forecast weekly collections for 26 weeks** or **Forecast monthly expenses for five years**. For several frequencies, inspect each model’s test errors, calendar, available history and the totals for fully covered intervals. An incomplete week or month can prevent reconciliation. Verify any suggested holiday or fiscal calendar against the business calendar.
+
+Use a dated source at least as detailed as the requested result. Monthly totals cannot reveal historical daily sales. The engine can decline a forecast when coverage, model evidence or available memory is insufficient. Read the [forecast boundaries](specs/ufe-acceptance.md) before relying on a long horizon.
 
 Select a date field and a measure that can be added over time. Ask **Forecast the next six months**. The forecast needs at least ten consecutive observations and can require more for the chosen settings. Missing periods require investigation. An absent observation does not establish zero activity.
 
@@ -20,9 +26,13 @@ A grouping column enables separate estimates and a check of whether the group fo
 
 ## Settings and privacy
 
+New profiles use Maximum Experience. The app follows the system appearance and adapts available effects to resources and accessibility choices. This grants no additional cloud access or consent to retain data. See the [appearance and settings guide](specs/aiux-acceptance.md) for native limitations.
+
 Search for a setting by name or purpose. Check the factory and effective values. Profiles can inherit shared preferences and override them by mode and company. Profile scopes identify preferences. Select explicit data filters for financial scope. A saved company preference alone does not filter source rows.
 
 Full deterministic keeps inference local without generative AI. Hybrid classifies supported questions locally and can ask the configured planner to resolve an unknown intent. Full agentic workspace routing needs an authorized planner. Its structured response can select an allowed operation. Financial calculations and forecast evaluation stay local. The audit planner has its own evidence retrieval and verification workflow. Local mode never automatically upgrades to a cloud endpoint.
+
+Use **Restore shared runtime limits** to review and reset the eight shared execution settings. It respects profile overrides. **Undo last shared runtime reset** requires an unchanged post-reset configuration. The application stores these limits separately from workspace profiles. The reset leaves provider and learning settings untouched.
 
 Conversation history and tracking are opt-in. Clear them separately. Workspace backups exclude provider credentials, history and tracking permissions. Resetting workspace profiles leaves audited reports, learned knowledge, global provider configuration and credentials intact. Use the existing provider, learning and maintenance panels for their separate controls.
 

@@ -17,6 +17,7 @@ import tempfile
 
 from openpyxl.styles.numbers import is_date_format
 
+from .paths import within_protected_path
 from . import analytics_export as xlsx
 from .audit_exports import _records
 from .audit_memory import checked_path
@@ -322,7 +323,7 @@ def _save(app, record, params, result):
     path = checked_path(params["output_path"], must_exist=False)
     excluded = [app.data_dir, record["source_path"], *record.get("extra_source_paths", [])]
     require(path.suffix.lower() == ".xlsx" and not path.exists()
-            and not any(path.is_relative_to(Path(p).resolve()) for p in excluded),
+            and not any(within_protected_path(path, p) for p in excluded),
             "Choose a new .xlsx workbook outside private data and source directories.")
     checked_path(path.parent, directory=True)
     with tempfile.TemporaryDirectory(prefix=".consolidation-", dir=path.parent) as temp:

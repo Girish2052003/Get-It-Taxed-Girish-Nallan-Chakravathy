@@ -36,7 +36,7 @@ public partial class MainWindow
     }
 
     // Only the explicit synthetic probe can exercise these production controls.
-    internal async Task<JsonObject> ExerciseWorkspaceAsync(EngineClient client, JsonObject demo, string data)
+    internal async Task<JsonObject> ExerciseWorkspaceAsync(EngineClient client, JsonObject demo, string data, JsonObject? cleanSettings = null)
     {
         if (!IntelligenceProbe || !demo.Flag("demonstration") || demo.Text("status") != "verified" || RunIsBusy(demo))
             throw new InvalidOperationException("The business workspace probe requires a completed synthetic demonstration.");
@@ -101,16 +101,17 @@ public partial class MainWindow
             await Click(wsSaveButton);
             var profile = await RequestAsync("workspace.settings", new() { ["mode"] = "deterministic" });
             var alternative = await RequestAsync("workspace.settings", new() { ["mode"] = "hybrid" });
-            LearningRequire(profile["effective"].Number("horizon") == 8 && alternative["effective"].Number("horizon") == 6,
+            LearningRequire(profile["effective"].Number("horizon") == 8 && alternative["effective"].Number("horizon", -1) == 0 && alternative["effective"].Text("frequency") == "auto",
                 "The saved profile leaked across modes or did not reach the engine. " + wsStatus.Text);
             await WriteWorkspaceAsync("workspace.reset", new() { ["key"] = "horizon" });
-            LearningRequire(WsText(wsHorizon) == "6", "Single-setting restore did not reach the displayed forecast horizon.");
+            LearningRequire(WsText(wsHorizon) == "0", "Single-setting restore did not reach the displayed forecast horizon.");
             wsSearch.Text = ""; wsPreferences.IsExpanded = false;
             wsSource.Text = file; wsMetric.Text = "Amount"; wsDimension.Text = "Item";
             await Click(wsAnalyze);
             LearningRequire(wsLast["analytics"].Flag("verified") && wsLast["analytics"].Text("total") == "2676"
                 && wsLast["analytics"]?["rows"].Entries().Count() == 3 && wsResults.Children.Count > 0,
                 "Business analysis did not match the independent synthetic total and three item groups. " + wsStatus.Text);
+            JsonObject adaptiveAnalysis = await ExerciseAdaptiveComponentsAsync(Click, false);
             wsDimension.Text = "";
             wsPrompt.Text = "Forecast the next six months";
             await Click(wsSend);
@@ -120,6 +121,7 @@ public partial class MainWindow
             await Click(wsPredict);
             LearningRequire(wsLast["forecast"]?["predictions"].Entries().LastOrDefault().Text("date") == "2121-12-01"
                 && wsLast["forecast"]?["scenario"].Entries().Count() == 1200, "The 100-year monthly calculation failed. " + wsStatus.Text);
+            JsonObject adaptiveForecast = await ExerciseAdaptiveComponentsAsync(Click, true);
             string raw = Path.Combine(folder, "intake.xlsx");
             CreateWorkspaceReport(raw);
             wsSource.Text = raw; wsHorizon.Text = "6"; wsScenario.Text = "0";
@@ -147,11 +149,142 @@ public partial class MainWindow
             LearningRequire(wsCountRows.IsChecked == true && wsLast["forecast"]?["predictions"].Entries().Count() == 3
                 && wsLast["forecast"]?["settings"].Text("metric_type") == "physical_row_count",
                 "The row count question did not resolve to a three-month forecast. " + wsStatus.Text);
-            return new JsonObject { ["synthetic_only"] = true, ["actual_button_clicks"] = true, ["discover_templates"] = true, ["capabilities"] = true, ["forecast_periods"] = 1200,
+            JsonObject calendars = await ExerciseWorkspaceCalendarAsync(Click, folder);
+            JsonObject avde = await ExerciseAdaptiveVisualsAsync();
+            var bookkeeping = await ExerciseWorkspaceSignsAsync(Click, folder);
+            JsonObject firstRun = await ExerciseMaximumProfilesAsync(Click);
+            var runtimeReset = await ExerciseSharedRuntimeAsync(cleanSettings);
+            return new JsonObject { ["accounting_signs"] = bookkeeping, ["runtime_reset"] = runtimeReset, ["adaptive_visuals"] = avde, ["calendars"] = calendars, ["factory"] = firstRun,
+                ["adaptive_analysis"] = adaptiveAnalysis, ["adaptive_forecast"] = adaptiveForecast, ["synthetic_only"] = true, ["actual_button_clicks"] = true, ["discover_templates"] = true, ["capabilities"] = true, ["forecast_periods"] = 1200,
                 ["physical_row_count"] = 48, ["raw_sum"] = "96", ["raw_body"] = "4–51", ["count_forecast_periods"] = 3,
                 ["mode_profile_isolation"] = true, ["deterministic_no_provider"] = true, ["analytical_total"] = "2676",
                 ["group_count"] = 3, ["local_question_periods"] = 6, ["scenario_pct"] = "-20" };
         }
         finally { engine = savedClient; ready = wasReady; RefreshWorkspaceAvailability(); }
+    }
+}
+
+public partial class MainWindow
+{
+    private async Task<JsonObject> ExerciseWorkspaceSignsAsync(Func<Button,Task> click, string folder)
+    {
+        if (!IntelligenceProbe) throw new InvalidOperationException("Synthetic test only.");
+        var file = Path.Combine(folder, "Ledger.csv");
+        File.WriteAllLines(file, ["Date,Amount", "2024-01-03,150.25 DR", "2024-01-04,25.50 CR"]);
+        ClearAnalysisOptions(); LoadWorkspaceOverrides();
+        wsMetric.Text = "Amount"; wsDimension.Text = ""; wsDateColumn.Text = "Date";
+        wsSource.Text = file; wsPrompt.Text = "";
+        var request = BuildWorkspaceRequest("analytics", "");
+        LearningRequire(!request.ContainsKey("accounting_sign"), "A new input inherited a sign convention.");
+        foreach (var (index, expected) in new[] { (1, 124.75m), (2, -124.75m) })
+        {
+            wsAccountingSign.SelectedIndex = index;
+            await click(wsAnalyze);
+            var report = wsLast["analytics"];
+            LearningRequire(report.Flag("verified") && report?["accounting_evidence"].Entries().Count() == 2 &&
+                decimal.TryParse(report.Text("total"), NumberStyles.Number, CultureInfo.InvariantCulture, out var actual) && actual == expected,
+                "The saved sign choice did not reproduce the independent ledger total. " + wsStatus.Text);
+        }
+        wsSource.Text = ""; await Task.Yield();
+        LearningRequire(wsAccountingSign.SelectedIndex == 0, "Sign convention leaked to the next source.");
+        ClearAnalysisOptions(); LoadWorkspaceOverrides();
+        return new JsonObject { ["debit_positive"] = "124.75", ["credit_positive"] = "-124.75", ["evidence_rows"] = 2 };
+    }
+
+    private async Task<JsonObject> ExerciseWorkspaceCalendarAsync(Func<Button,Task> click, string folder)
+    {
+        if (!IntelligenceProbe) throw new InvalidOperationException("Synthetic test only.");
+        var file = Path.Combine(folder, "Forecast-calendar.csv");
+        var origin = new DateTime(2023,1,2);
+        File.WriteAllLines(file, Enumerable.Range(0,364).Select(n => origin.AddDays(n)
+            .ToString("yyyy-MM-dd",CultureInfo.InvariantCulture) + ",5").Prepend("Date,Amount"));
+        ClearAnalysisOptions(); LoadWorkspaceOverrides();
+        wsSource.Text = file; wsMetric.Text = "Amount"; wsDimension.Text = ""; wsDateColumn.Text = "Date";
+        wsFrequency.SelectedItem = "daily"; wsHorizon.Text = "91";
+        extraIntervals["weekly"].pick.IsChecked = true;
+        extraIntervals["weekly"].horizon.Text = "13";
+        await click(wsPredict);
+        var forecasts = wsLast["forecast"]?["multiresolution"] as JsonObject;
+        var days = forecasts?["results"].Entries().SingleOrDefault(x => x.Text("frequency") == "daily");
+        var weeks = forecasts?["results"].Entries().SingleOrDefault(x => x.Text("frequency") == "weekly");
+        LearningRequire(days?["predictions"].Entries().Count() == 91 && weeks?["predictions"].Entries().Count() == 13,
+            "The simultaneous output horizons did not reach both fits. " + wsStatus.Text);
+        var sums = forecasts!["reconciliation"].Entries().SelectMany(r => r["predictions"].Entries()).ToArray();
+        LearningRequire(sums.Length == 13 && sums.All(r => decimal.Parse(WsValue(r["value"]), CultureInfo.InvariantCulture) == 35m),
+            "Complete daily periods did not reproduce 13 weekly totals.");
+        ResetCalendarControls();
+        wsFrequency.SelectedItem = "hourly"; wsHorizon.Text = "24";
+        await click(wsPredict);
+        LearningRequire(wsLast["forecast"]?["predictions"].Entries().Any() != true && !wsLast.Flag("verified"),
+            "A daily source was accepted as observed hours.");
+        wsFrequency.SelectedItem = "custom"; periodLength.Text = "2"; periodUnit.SelectedItem = "day";
+        await click(wsPredict);
+        LearningRequire(wsLast["forecast"]?["predictions"].Entries().Count() == 24,
+            "The custom two-day forecast failed. " + wsStatus.Text);
+        LoadWorkspaceOverrides();
+        return new JsonObject { ["daily"] = 91, ["weekly"] = 13, ["complete_weekly_totals"] = sums.Length,
+            ["two_day_intervals"] = 24, ["finer_history_refused"] = true };
+    }
+}
+
+public partial class MainWindow
+{
+    private async Task<JsonObject> ExerciseMaximumProfilesAsync(Func<Button,Task> click)
+    {
+        if (!IntelligenceProbe) throw new InvalidOperationException("Synthetic test only.");
+        var checks = new JsonObject();
+        int originalMode = wsModeIndex;
+        try
+        {
+            for (int i = 0; i < AuditModes.Length; i++)
+            {
+                string mode = AuditModes[i].Id;
+                var args = new JsonObject { ["mode"] = mode };
+                var factory = await RequestAsync("workspace.settings", args);
+                var defaults = factory["defaults"]!;
+                LearningRequire(defaults.Text("adaptation_level") == "maximum" && defaults.Flag("dynamic_components")
+                    && defaults.Flag("adaptive_layout") && defaults.Flag("adaptive_contrast")
+                    && defaults.Flag("show_charts") && defaults.Text("forecast_model") == "auto"
+                    && defaults.Text("frequency") == "auto" && defaults.Number("horizon", -1) == 0
+                    && defaults.Text("theme") == "system" && !defaults.Flag("remember_history"),
+                    "Factory policy failed for " + mode);
+                AdoptWorkspaceProfile(i, factory);
+                var registered = factory["schema"].Entries().Select(s => s.Text("key")).ToArray();
+                LearningRequire(registered.Distinct().Count() == registered.Length && registered.All(key =>
+                    key == "dashboard_layout" || wsEditors.ContainsKey(key) && wsReaders.ContainsKey(key))
+                    && wsSearchCatalog.Count >= 50, "A setting or category has no control.");
+                var before = factory.Number("revision", -1);
+                var draft = (ComboBox)wsEditors["theme"];
+                draft.SelectedItem = "dark";
+                await click(wsPreview);
+                LearningRequire(visualPreview.Text("theme") == "dark", "Appearance preview did not use the draft.");
+                var stillSaved = await RequestAsync("workspace.settings", new() { ["mode"] = mode });
+                LearningRequire(stillSaved.Number("revision", -2) == before, "Preview committed a profile.");
+                await click(wsRevertPreview);
+                LearningRequire(visualPreview is null && draft.SelectedItem?.ToString() == "dark",
+                    "Ending a preview erased the edit.");
+                var proposed = await RequestAsync("workspace.save", new()
+                {
+                    ["mode"] = mode, ["preview"] = true,
+                    ["instruction"] = "Make the interface dark, use a blue accent, reduce visual animations, increase the text size, make tables more compact and remember these settings for future audits."
+                });
+                var changes = proposed["preview"]?["changes"].Entries().Select(c => c.Text("key")).ToHashSet();
+                LearningRequire(changes is not null && changes.IsSupersetOf(["theme", "accent", "motion", "font_size", "density"]),
+                    "The settings sentence did not reach all five controls.");
+                var checkReset = await RequestAsync("workspace.reset",
+                    new() { ["mode"] = mode, ["preview"] = true, ["all_modes"] = true });
+                LearningRequire(checkReset["preview"].Text("token").Length == 64 && checkReset.Number("revision", -2) == before,
+                    "Factory review changed saved settings or lacked a change token.");
+                checks[mode] = new JsonObject { ["categories"] = wsSearchCatalog.Count, ["registered"] = registered.Length,
+                    ["editor_coverage"] = true, ["preview_preserved_draft"] = true, ["local_preferences"] = changes!.Count,
+                    ["maximum"] = true, ["reset_preview"] = true };
+            }
+        }
+        finally
+        {
+            var restored = await RequestAsync("workspace.settings", new() { ["mode"] = AuditModes[originalMode].Id });
+            AdoptWorkspaceProfile(originalMode, restored);
+        }
+        return checks;
     }
 }

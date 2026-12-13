@@ -15,6 +15,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 from lxml import etree as ET
 
+from .paths import within_protected_path
 from . import workbooks as wb
 from .audit_memory import checked_path
 from .config import atomic_json
@@ -171,7 +172,7 @@ def _prepare(path, snapshot, source, digest):
 
 def bind_snapshot(app, params):
     master, source = (checked_path(params[k]) for k in ("template_path", "source"))
-    if master == source or any(p.suffix.lower() != ".xlsx" or p.is_relative_to(app.data_dir) for p in (master, source)):
+    if master == source or any(p.suffix.lower() != ".xlsx" or within_protected_path(p, app.data_dir) for p in (master, source)):
         raise ValueError("Choose two separate local XLSX files outside private application state.")
     original, snapshot = wb.inspect_template(master), wb.inspect_template(source)
     if original["metadata"]["date_system"] != snapshot["metadata"]["date_system"]:
@@ -195,7 +196,7 @@ def bind_snapshot(app, params):
     if params.get("review_sha256") != review:
         raise ValueError("Snapshot, master or user changed. Preview the references again.")
     target = checked_path(params["export_path"], must_exist=False)
-    if target.exists() or target.suffix.lower() != ".xlsx" or target.is_relative_to(app.data_dir):
+    if target.exists() or target.suffix.lower() != ".xlsx" or within_protected_path(target, app.data_dir):
         raise ValueError("Select a new XLSX file outside private application state.")
     with tempfile.TemporaryDirectory(dir=target.parent) as temp:
         staged = Path(temp) / "master.xlsx"

@@ -50,7 +50,13 @@ class WorkspaceDiscoveryTests(unittest.TestCase):
             archive.writestr("same.csv", "Size,Shade\n40,Green\n")
         inventory = index_roots(roots, self.root / "cache", include_hidden=False)
         self.assertEqual(inventory["errors"], [])
-        self.assertEqual(inventory["roots"], {"R1": str(roots[0]), "R2": str(roots[1])})
+        # Windows temporary paths may use short names. The manifest commits
+        # the resolved names, which must each identify the exact input folder.
+        expected = {f"R{i}": str(path.resolve(strict=True)) for i, path in enumerate(roots, 1)}
+        self.assertEqual(inventory["roots"], expected)
+        for i, path in enumerate(roots, 1):
+            self.assertTrue(path.samefile(inventory["roots"][f"R{i}"]))
+        self.assertEqual(inventory["root"], expected["R1"])
         self.assertEqual(inventory["excluded_hidden"], ["R1/.other.csv", "R2/.other.csv"])
         self.assertEqual({t["path"] for t in inventory["tables"]},
                          {"R1/same.csv", "R2/same.csv", "R2/extra.zip!/same.csv"})
@@ -62,6 +68,22 @@ class WorkspaceDiscoveryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "output folder"):
             self.call("audit.start", dict(template_path="t.xlsx", source_path=str(roots[0]),
                                           extra_source_paths=[str(roots[1])], output_dir=str(roots[1] / "out")))
+
+    def test_names_with_parent_segments_cannot_duplicate_or_redirect_a_root(self):
+        base = self.root / "documents"
+        child = base / "child"
+        child.mkdir(parents=True)
+        (base / "source.csv").write_text("Units,Group\n18,D\n", encoding="utf-8")
+        alias = child / ".."
+        indexed = index_roots([alias], self.root / "index")
+        self.assertEqual(indexed["roots"], {"R1": str(base.resolve(strict=True))})
+        self.assertTrue(base.samefile(indexed["root"]))
+        self.assertEqual([f["path"] for f in indexed["files"]], ["source.csv"])
+        with self.assertRaisesRegex(ValueError, "overlapping"):
+            index_roots([base, alias], self.root / "invalid")
+        with self.assertRaisesRegex(ValueError, "outside"):
+            index_roots([base], alias / "new-cache")
+        self.assertFalse((base / "new-cache").exists())
 
     def test_settings_validate_and_export_no_private_fields(self):
         p = {"mode": "deterministic"}

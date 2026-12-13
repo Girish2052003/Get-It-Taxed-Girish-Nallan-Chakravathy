@@ -53,6 +53,7 @@ public partial class MainWindow : Window
         BuildAuditDiscovery(AuditDiscoveryHost, TemplatePath);
         BuildResultExport(ResultExportHost);
         BuildScopedCancellation(ScopedCancellationHost, () => activeRun.Text("run_id"));
+        InitializeAdaptiveVisuals();
         RefreshAvailability();
         if (!smokeTest)
         {
@@ -243,8 +244,9 @@ public partial class MainWindow : Window
 
     private void ShowNotice(string message, bool error = false)
     {
-        NoticeText.Text = message;
-        NoticeText.Foreground = (System.Windows.Media.Brush)FindResource(error ? "Danger" : "Ink");
+        visualError = error;
+        NoticeText.Text = error ? "Attention · " + message : message;
+        NoticeText.Foreground = WsColor(error ? Palette.Warning : Palette.Text);
         NoticeBar.Visibility = Visibility.Visible;
     }
 
@@ -263,6 +265,7 @@ public partial class MainWindow : Window
         currentPage = page;
         BehaviorNavigated(page);
         ContentScroller.ScrollToTop();
+        ApplyAdaptiveVisuals(); AnimateNavigation();
         if (page == "History" && ready)
         {
             await ExecuteUiAsync(() => RefreshHistoryAsync(), RefreshHistoryButton);

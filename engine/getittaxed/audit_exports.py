@@ -16,6 +16,7 @@ import zipfile
 
 from lxml import etree as ET
 
+from .paths import within_protected_path
 from . import workbooks as wb
 from .audit_memory import checked_path
 from .contracts import fingerprint
@@ -304,7 +305,7 @@ def export_report(app, params):
     elif layout is not None:
         raise ValueError("Use the split layout only with an XLSX results register.")
     protected = [app.data_dir, record["source_path"], *record.get("extra_source_paths", [])]
-    if target.exists() or any(target.is_relative_to(Path(p).resolve()) for p in protected):
+    if target.exists() or any(within_protected_path(target, p) for p in protected):
         raise ValueError("Choose a new file outside the source and private application folders.")
     checked_path(target.parent, directory=True)
     data = _records(app, record, report)

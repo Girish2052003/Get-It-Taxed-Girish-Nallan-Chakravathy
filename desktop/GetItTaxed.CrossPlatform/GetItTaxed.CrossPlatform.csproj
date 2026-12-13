@@ -33,6 +33,7 @@
     <Compile Include="../GetItTaxed.Desktop/MainWindow.Corrections.Shared.cs" Link="Shared/MainWindow.Corrections.Shared.cs" />
     <Compile Include="../GetItTaxed.Desktop/MainWindow.Provisioning.Shared.cs" Link="Shared/MainWindow.Provisioning.Shared.cs" />
     <Compile Include="../GetItTaxed.Desktop/MainWindow.Workspace*.cs" Link="Shared/%(Filename)%(Extension)" />
+    <Compile Include="../GetItTaxed.Desktop/MainWindow.Adaptive*.cs" Link="Shared/%(Filename)%(Extension)" />
     <InternalsVisibleTo Include="GetItTaxed.CrossPlatform.Tests" />
   </ItemGroup>
 </Project>

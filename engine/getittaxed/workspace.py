@@ -11,24 +11,26 @@ import threading
 import time
 from decimal import Decimal
 
+from .paths import within_protected_path
 from .analytics_input import COUNT_METRIC
 from .config import atomic_json
 from .intelligence.store import digest
 from .modes import execution_boundary, mode_of
 from .providers import ProviderGateway, ProviderError
-from .workspace_settings import Profiles, FREQUENCIES
+from .workspace_settings import Profiles
+from .workspace_periods import UNITS as _UNITS, resolve as resolve_periods
 
 _ROUTES = ("analytics", "forecast", "help")
 _SCHEMA = {"type": "object", "properties": {"action": {"type": "string", "enum": list(_ROUTES)}},
            "required": ["action"], "additionalProperties": False}
-_UNITS = dict(zip(("day", "week", "month", "quarter", "year"), FREQUENCIES))
 _SECRET = re.compile(r"(?i)\b(?:api[ _-]?key|password|passphrase|access[ _-]?token|bearer|private key)\b|\bsk-[\w-]{12,}")
 _HELP = ('Choose a file or folder, then ask “Compare sales by product” or “Forecast the next 6 months”. '
          'Use metric and dimension controls to select exact fields. Ask “show unresolved” with a run selected to review evidence.')
 _FIELDS = frozenset("""
 weight_column forecast_groups rank_limit rank_direction include_ties pivot unpivot currency_to exchange_rates source metric dimension frequency filters start end date_column date_format fiscal_month rolling_days current previous
-roles target_grain eligible_areas consolidate duplicates decimal_separator places horizon model error_metric season_length
+roles target_grain eligible_areas consolidate duplicates decimal_separator accounting_sign places horizon model error_metric season_length
 training_window moving_window backtest_windows calibration_windows selection_windows ml_window epochs seed simulations
+interval_size interval_unit interval_anchor working_days holidays custom_boundaries frequencies resolution_horizons multiresolution
 training_budget_seconds risk_threshold stock_on_hand service_level profit_scenario scenario_pct confidence max_mae unit
 """.split())
 
@@ -38,7 +40,7 @@ _COUNT_QUERY = re.compile(
     r"(?P<count>(?:count(?: of| the)?|number of|how many) (?:physical |data )?rows|(?:physical |data )?row count)?"
     r'(?:\s+by\s+(?:"(?P<quoted>[^"]+)"|\[(?P<bracket>[^\]]+)\]))?'
     r"(?:\s+(?:for\s+)?(?:the\s+)?(?:next\s+)?(?P<periods>[1-9][0-9]{0,6}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)"
-    r"\s+(?P<unit>day|week|month|quarter|year)s?)?", re.I)
+    r"\s+(?P<unit>minute|hour|day|week|fortnight|month|quarter|half-year|financial year|fiscal year|year)s?)?", re.I)
 
 
 def _count_query(text, metric):
@@ -89,15 +91,7 @@ def interpret(text, *, metric=None):
         return "help", {}
     forecast = re.search(r"\b(?:forecast\w*|predict\w*|project(?:ion|ed)?s?|what if|outlook)\b", command)
     analysis = re.search(r"\b(?:analy[sz]\w*|compare|sales|total|summary|summari[sz]e|breakdown|trends?|growth|coverage|frequency|amounts?)\b", command)
-    edits = {}
-    duration = re.search(r"\b(?:next|for|over)\s+(?:the\s+next\s+)?(\d{1,7}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(day|week|month|quarter|year)s?\b", command)
-    if duration and forecast:
-        count = duration[1]
-        words = "one two three four five six seven eight nine ten eleven twelve".split()
-        edits.update(horizon=int(count) if count.isdigit() else words.index(count) + 1,
-                     frequency=_UNITS[duration[2]])
-    elif period := re.search(r"\b(day|week|month|quarter|year)\b", command):
-        edits["frequency"] = _UNITS[period[1]]
+    edits = resolve_periods(command, forecast is not None)
     change = re.search(r"\b(increase|rise|grow|drop|fall|decrease|decline)\w*\s+(?:by\s+)?(\d+(?:\.\d+)?)\s*%", command)
     if forecast and change:
         edits["scenario_pct"] = ("-" if change[1] in {"drop", "fall", "decrease", "decline"} else "") + change[2]
@@ -302,9 +296,20 @@ def run(app, profiles, params, cancel):
             payload[key] = values[key]
     payload.update(model=values["forecast_model"], confidence=str(Decimal(values["confidence_pct"]) / 100),
                    scenario_pct=str(values["scenario_pct"]))
+    from .workspace_settings import forecast_options
     payload.update({k: v for k, v in params.items() if k in _FIELDS and v not in (None, "")})
     if params.get("action", "ask") == "ask" or edits.get("metric") == COUNT_METRIC:
         payload.update(edits)
+    # Determine the active calendar after explicit controls and prompt edits.
+    # An empty selection explicitly clears saved simultaneous resolutions.
+    active_options = {**values, "frequency": payload["frequency"]}
+    if isinstance(payload.get("frequencies"), list):
+        if not all(isinstance(item, str) for item in payload["frequencies"]):
+            raise ValueError("Select forecast interval names.")
+        active_options["frequencies"] = ",".join(payload["frequencies"])
+    payload = {**forecast_options(active_options), **payload}
+    if payload.get("frequencies") == [] and payload.get("multiresolution") is False:
+        del payload["frequencies"]
     if not payload.get("source"):
         raise ValueError("Choose the file or folder to analyze.")
     from .sources import _redirected_source
@@ -316,7 +321,8 @@ def run(app, profiles, params, cancel):
     export = params.get("export_path")
     if export:
         target = Path(export).resolve()
-        if target == source or source in target.parents or target.is_relative_to(app.data_dir) or target.suffix.casefold() != ".xlsx":
+        if (within_protected_path(target, source) or within_protected_path(target, app.data_dir)
+                or target.suffix.casefold() != ".xlsx"):
             raise ValueError("Choose a new Excel file outside the source and private application data.")
         if target.exists() or Path(export).is_symlink():
             raise ValueError("Choose an unused export filename.")
@@ -327,11 +333,14 @@ def run(app, profiles, params, cancel):
     track = (action == "forecast" and profiles.available and learning["enabled"] and
              learning["auto_learn"] and values["track_forecasts"])
     if action == "forecast":
-        payload["scope_id"] = digest([mode, params.get("company"), str(source),
+        payload["scope_id"] = digest([mode, params.get("company"), params.get("workspace_id"), str(source),
                            {k: payload.get(k) for k in ("metric", "frequency", "filters", "date_column", "roles",
-                                                        "start", "unit", "duplicates", "decimal_separator", "date_format",
+                                                        "start", "unit", "duplicates", "decimal_separator", "accounting_sign", "date_format",
                                                         "currency_to", "exchange_rates", "unpivot", "consolidate",
-                                                        "dimension", "weight_column", "target_grain")}])
+                                                        "dimension", "weight_column", "target_grain", "interval_size",
+                                                        "interval_unit", "interval_anchor", "working_days", "holidays",
+                                                        "custom_boundaries", "frequencies", "resolution_horizons",
+                                                        "multiresolution", "fiscal_month", "rolling_days")}])
     if track:
         previous = profiles.outlook_dir(mode, params) / (payload["scope_id"] + ".json")
         if previous.exists():
@@ -340,13 +349,38 @@ def run(app, profiles, params, cancel):
     result.update(mode=mode, action=action, routing=routing, elapsed_ms=int((time.monotonic() - started) * 1000))
     result["resolved"] = {k: payload[k] for k in ("metric", "dimension", "frequency", "horizon", "scenario_pct") if k in payload}
     result["resolved"]["metric"] = result["analytics"]["metric"]
+    result["requested_periods"] = {k: payload[k] for k in ("frequency", "horizon") if k in payload}
+    projection = result.get("forecast") or {}
+    period = projection.get("frequency") or result["analytics"].get("frequency")
+    if period:
+        result["resolved"]["frequency"] = period
+    if "horizon" in projection.get("settings", {}):
+        result["resolved"]["horizon"] = projection["settings"]["horizon"]
     current = Profiles(app)
     if profiles.root is not None and current.root == profiles.root:
         if (track and current.learning["enabled"] and current.learning["auto_learn"] and
                 current.values(mode, params)[2]["track_forecasts"] and result.get("status") == "ok"):
             atomic_json(previous, result["forecast"])
-        result["history"] = current.history(mode, params, {"prompt": text or action, "message": result["message"]})
+        result["history"] = current.history(mode, params, {"prompt": text or action, "message": result["message"], "action": action})
+        if suggestion := current.suggest(mode, params, action):
+            result["suggestion"] = suggestion
     return result
+
+
+def _concurrent_preferences(app, method, params):
+    # Only independently saved display and future forecast controls. Runs use
+    # their existing captured payload. Keep credentials, learning permissions,
+    # default execution mode, imports and all reset operations locked.
+    from .workspace_catalog import APPEARANCE, schema
+    if not (app.active or app.workspace_cancel is not None) or method != "workspace.save":
+        return False
+    if set(params) - {"mode", "company", "scope", "workspace_id", "values"}:
+        return False
+    changes = params.get("values")
+    if not isinstance(changes, dict) or not changes:
+        return False
+    fields = schema(mode_of(params.get("mode", "deterministic")), app.store.public_config())
+    return all(key in fields and fields[key]["category_id"] in APPEARANCE | {29, 30} for key in changes)
 
 
 def dispatch(app, method, params):
@@ -359,9 +393,10 @@ def dispatch(app, method, params):
     with app.lock:
         if method != "workspace.run" and method not in {"workspace.settings", "workspace.save", "workspace.reset"}:
             raise ValueError("Unknown workspace operation.")
-        if method != "workspace.settings" and (app.active or app.reconfiguring or app.local_models.is_busy or
-                app.intelligence_busy or (app.ml_provisioner is not None and app.ml_provisioner.busy)):
-            raise ValueError("Finish or cancel the current audit, workspace task or maintenance first.")
+        if method != "workspace.settings":
+            maintenance = app.reconfiguring or app.local_models.is_busy or (app.ml_provisioner is not None and app.ml_provisioner.busy)
+            if maintenance or ((app.active or app.intelligence_busy) and not _concurrent_preferences(app, method, params)):
+                raise ValueError("Finish or cancel the current audit, workspace task or maintenance first.")
         profiles = Profiles(app)
         if method != "workspace.run":
             return profiles.dispatch(method, params)

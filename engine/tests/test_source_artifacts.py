@@ -1,6 +1,7 @@
 """Generated deliveries and SQLite stores are not a second input population."""
 from __future__ import annotations
 
+from contextlib import closing
 import hashlib
 import json
 from pathlib import Path
@@ -105,9 +106,12 @@ class ArtifactTests(unittest.TestCase):
     def test_similar_names_and_unrelated_sidecars_still_admitted(self):
         fake = self.src / "previous-cache"
         fake.mkdir()
-        with sqlite3.connect(fake / "source-index-locations.sqlite3") as db:
+        # The SQLite context manager commits the transaction but leaves the file open.
+        with closing(sqlite3.connect(fake / "source-index-locations.sqlite3")) as db, db:
             db.execute("create table locations (group_id text, result text)")
             db.execute("insert into locations values ('t','4')")
+        with self.assertRaises(sqlite3.ProgrammingError):
+            db.execute("select 1")
         for name in ("run-manifest.json", "audit-plan.json", "Report status.json", "source-inventory.json"):
             (fake / name).write_text(json.dumps([{"Amount":"6"}]), encoding="utf-8")
         book = Workbook()

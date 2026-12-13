@@ -34,6 +34,7 @@ public sealed class ContractApp : Application
     {
         string output = Path.GetFullPath(desktop.Args?.FirstOrDefault() ?? throw new InvalidOperationException("Pass a new isolated test output directory."));
         string data = Path.Combine(output, "state");
+        bool visualsOnly = desktop.Args?.Contains("--visual-only", StringComparer.Ordinal) is true;
         bool learningOnly = desktop.Args?.Contains("--learning-only", StringComparer.Ordinal) is true;
         bool adaptiveOnly = desktop.Args?.Contains("--adaptive-only", StringComparer.Ordinal) is true;
         bool aliaOnly = desktop.Args?.Contains("--alia-only", StringComparer.Ordinal) is true;
@@ -49,6 +50,8 @@ public sealed class ContractApp : Application
             {
                 evidence["hello"] = (await engine.RequestAsync("hello")).DeepClone();
                 var started = await engine.RequestAsync("demo.start"); string id = started.Text("run_id");
+                if (visualsOnly || desktop.Args?.Contains("--workspace-only", StringComparer.Ordinal) is true)
+                    evidence["visual_live_audit"] = await window.ExerciseVisualDuringAuditAsync(engine, id);
                 var elapsed = Stopwatch.StartNew(); JsonObject run;
                 do
                 {
@@ -58,7 +61,9 @@ public sealed class ContractApp : Application
                 if (run.Text("status") != "verified" || run["summary"].Number("branches") != 2 || run["summary"].Number("repairs") != 0)
                     throw new InvalidOperationException("The real engine did not produce the expected verified demonstration.");
                 var observations = new JsonObject();
-                if (desktop.Args?.Contains("--workspace-only", StringComparer.Ordinal) is true)
+                if (visualsOnly)
+                    evidence["adaptive_visuals"] = await window.ExerciseAdaptiveVisualsAsync();
+                else if (desktop.Args?.Contains("--workspace-only", StringComparer.Ordinal) is true)
                     evidence["workspace"] = await window.ExerciseWorkspaceAsync(engine, run, data);
                 else if (aliaOnly || provisioningOnly)
                     evidence["alia_bindings"] = await window.ExerciseAliaBindingsAsync(engine, run, data, provisioningOnly);
@@ -85,6 +90,7 @@ public sealed class ContractApp : Application
                 evidence["memory_retrieval"] = observations;
                 evidence["audit_status"] = run.Text("status"); evidence["audit_branches"] = run["summary"].Number("branches");
                 evidence["audit_repairs"] = run["summary"].Number("repairs");
+                await Dispatcher.UIThread.InvokeAsync(window.UpdateLayout, DispatcherPriority.ApplicationIdle);
                 using var rendered = new RenderTargetBitmap(new PixelSize(1180, 850), new Vector(96, 96));
                 rendered.Render(window); rendered.Save(Path.Combine(output, "headless-layout.png"), PngBitmapEncoderOptions.Default);
             }

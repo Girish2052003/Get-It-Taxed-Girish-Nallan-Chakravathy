@@ -41,6 +41,10 @@ The [relational audit API](relational-api.md) also supports declared calculation
 
 A request to `workspace.run` selects `action=analytics`, a source and optionally a metric, dimension and scope. [Workspace routing](../../engine/getittaxed/workspace.py) passes supported fields to a separate worker. The reader snapshots the selected source and checks inventory integrity. A single chosen file does not pull in sibling files. A folder with unreadable inputs, unresolved structure, repeated headers or unavailable formulas can stop analysis. See `test_partial_sources_formula_caches_and_repeated_headers_fail_closed`.
 
+For a single ordinary Excel report with title rows, [report layout checks](../../engine/getittaxed/analytics_layout.py) can establish a contiguous body. Each banner must span the report, a heading row must identify usable columns and a final total must contain same-column SUM ranges covering every detail row. The reader independently checks worksheet XML and numeric operands. Formula caches never supply amounts. Conflicting scope declarations, subtotals within detail, gaps, ambiguous structures and combinations with other tables are refused. Review **Report structure** for original banners, headings, footers and unbound columns. [Report tests](../../engine/tests/test_analytics_layout.py) exercise these conditions.
+
+To count retained physical lines, select `Count of rows`. The built-in measure counts each retained detail line once, including exact repeats, without needing a numeric source field. It requires the retain policy. A collision with an actual column name, unpivot or currency conversion stops this operation. Invoice, visit and transaction identities still require their own keys.
+
 | Input family | Supported use | What still requires evidence |
 | --- | --- | --- |
 | Sales | Additive revenue, quantity, invoices, comparisons and seller targets | Gross versus net basis, event identity, returns sign and target period |
@@ -70,7 +74,7 @@ The result contains `overview`, `rows`, `comparisons`, `series`, `retention`, `d
 | Brand | Growth, quantity, rank and share of the selected dump | Popularity is a chosen observed proxy. External market share requires market data. |
 | Category | Value, contribution and category-by-product pivot | A product mix requires a product key and an explicit pivot for cross-tabulation. |
 | Invoice | Distinct invoices, invoices per customer, value per invoice and line count | A reused invoice label can combine groups. Review company, branch and customer keys. |
-| Time | Daily, Monday-based weekly, monthly, calendar-quarter and yearly series | One frequency per request. Missing periods are absent. |
+| Time | One source-backed series per analysis and optional group histories. The forecast worker also accepts multiple resolutions. | See §6 for calendar scope, unsupported finer detail and missing observations. |
 | Profitability | Gross profit equals selected sales less total line cost. Margin divides profit by sales. | Cost must be an additive line total. Unit cost alone is insufficient. |
 | Returns | Return quantity, return amount, nonzero return lines and return value divided by sales | Return lines count observations, not distinct return documents. Preserve the source sign convention. |
 | Inventory | Stock movement and product cost divided by average inventory | Turnover requires one consistent positive average value per product, cost and an unrestricted full dump. No stock history is reconstructed. |
@@ -104,6 +108,27 @@ Each overall comparison provides both values, signed difference, percentage chan
 
 `test_calendar_clamping_fiscal_and_custom_century_spans` checks observed dates in 1924, 2024 and 2124, leap-day clamping, April fiscal start and a custom 11-day window. The sidecar test checks 1,200 future monthly forecast periods through December 2126. These examples exercise both century directions without asserting complete historical coverage or prediction reliability.
 
+### Historical series, business calendars and timestamp evidence
+
+The workspace starts with `frequency=auto`. The [shared calendar](../../engine/getittaxed/forecast_calendar.py) infers spacing from distinct timestamps, aligned days of the month, month ends and observed gaps. An explicit frequency takes precedence for a single series. A direct analytics API call without a frequency retains the monthly default, or yearly for an explicit source year. A simultaneous forecast uses an automatically resolved source series and passes its observations to the [resolution checks](../../engine/getittaxed/multiresolution.py). Review the [forecast acceptance guide](ufe-acceptance.md) for forecast horizons, backtesting and reconciliation.
+
+| Choice | Interpretation and controls |
+| --- | --- |
+| `minutely`, `hourly` | Preserve local clock time and label each bucket by its start. Supply ISO timestamps or a four-digit-year `date_format`. All selected timestamps must use a consistent explicit UTC offset or one local wall clock. Mixed offsets and inferred daylight-saving transitions are unsupported. |
+| `daily`, `weekly`, `fortnightly` | Civil dates, Monday-based weeks and consecutive two-week intervals. An explicit `interval_anchor` can set the fortnight boundary. |
+| `monthly`, `quarterly`, `half_yearly`, `yearly`, `financial_year` | Calendar months and years. Quarter, half-year and financial-year boundaries use `fiscal_month` from 1 through 12. Repeated non-January annual starts can suggest a fiscal month. Confirm that basis before relying on it. |
+| `custom` | Supply a positive `interval_size`, an `interval_unit` such as minute, hour, day, week, month, quarter or year and optionally an aligned `interval_anchor`. Alternatively give strictly increasing `custom_boundaries` including a final exclusive end. The history must fit these boundaries. |
+| `rolling` | Each point sums the last `rolling_days` open dates through its label. A gap resets the window. Only fully observed windows appear. Overlap makes their sum unsuitable as a grand total. The overall total counts each selected source line once. The engine estimates membership storage before expanding repeated evidence and refuses an over-budget result. |
+| Business calendar | `working_days` lists ISO weekdays 1 through 7, Monday first. `holidays` lists explicit ISO dates. Review omitted event rows in **Calendar exclusions**. An already aggregated month or year cannot be divided into open and closed dates. |
+
+[Observation parsing](../../engine/getittaxed/analytics_clock.py) preserves original date text, precision, source reference and local time. For a typed Excel midnight, [workbook checks](../../engine/getittaxed/analytics_native_clock.py) require a time-bearing cell style and a matching stored serial and epoch. Date-only cells cannot provide subday detail. A month or year label, including an unpivoted heading, denotes a whole source period. The engine refuses finer intervals, partial date filters and custom windows that would divide it. Automatic comparisons requiring such a split are withheld, as are active-day rates and exact-day currency conversion when the underlying day is unknown.
+
+The [temporal profile](../../engine/getittaxed/analytics_temporal.py) reports suggested and selected frequencies separately. It records repeated timestamps, irregular spacing, merged instants and gaps between the first and last observed buckets. The **Original observations**, **Source gaps**, **Missing intervals** and **Unobserved dates** sheets preserve applicable evidence. Even when monthly totals conceal a missing week, the gap remains visible at the suggested source frequency. A missing observation stays unknown. An explicit zero remains an observation.
+
+Weekdays with at least four opportunities and 75% observed coverage can suggest working days. Repeated absences on supported weekdays can flag possible closures. These suggestions never exclude records. Seasonal candidates require two cycles and a reduction of at least 20% in absolute error relative to a one-period lag over the same pairs. Open gaps withhold that comparison. These descriptive signals cannot establish holiday causes, fiscal policy, complete trading hours or future accuracy.
+
+[Temporal regressions](../../engine/tests/test_analytics_temporal.py) exercise 90 daily observations, 26 weekly collections and 60 monthly periods in reverse order. They also cover missing weeks behind monthly totals, explicit dates across 200 years, minute intervals, fractional seconds, fixed offsets, native Excel midnight, fiscal boundaries, sparse and overlapping windows, repeated physical lines, grouped coverage, closed-day exclusions and saved evidence readback.
+
 ## 7. Financial interpretation and negative cases
 
 - **Achievement** uses actual sales divided by target times 100. Only seller groups using the amount metric qualify. The default assumes one target per seller across the selected dump. Supply `target_grain` for repeated goals such as months. Missing, conflicting or nonpositive goals, mixed company or branch groups, date restrictions, non-seller filters and converted amounts withhold this result.
@@ -111,6 +136,14 @@ Each overall comparison provides both values, signed difference, percentage chan
 - **Frequency** separates lines, transaction IDs, invoice IDs and occasion IDs. Distinct identifiers include available company and branch context. Invoices and occasions also include customer context. A ten-line invoice alone cannot establish ten visits.
 - **Units and currencies** require a consistent basis. Direct positive exchange rates must match the transaction date and direction. Conversion affects the selected amount and withholds margins, return-value ratios and targets. Review `test_currency_effective_rate` and `test_no_mixed_currencies_or_contaminated_companies`.
 - **Duplicate policy** defaults to retaining exact repeats with warnings. `exact` removes identical complete records before enrichment and `reject` stops the run. Review `test_duplicate_policy_keeps_distinct_events` and `test_missing_and_zero_are_distinct`.
+
+### Explicit debit and credit conventions
+
+Use `accounting_sign` only for an original, additive monetary field. The default `reject` retains ordinary numeric signs and parentheses-based negatives and refuses recognized debit or credit markings without a declared convention. With `debit_positive`, a debit increases the selected total and a credit decreases it. With `credit_positive`, those directions reverse.
+
+The [accounting parser](../../engine/getittaxed/analytics_accounting.py) requires exactly one direction per retained fact before filtering. Put `DR`, `CR`, `Debit` or `Credit` before or after the amount, or use one companion field such as `Dr/Cr` or `Debit/Credit`. Explicit indicator headings also support D and C. A type or direction field containing a full marker must identify every fact consistently. Matching explicit signs and parentheses apply once. For example, under `debit_positive`, both `Cr 25` and `(25) Cr` yield −25. A literal `+25 Cr` conflicts with that convention and stops the operation.
+
+Unknown, repeated, mixed or missing markers stop the run. Joined indicators, identifier fields, unpivoted amounts and physical row counts cannot acquire this convention. Choose a separate verified monetary field when a source stores debit and credit amounts in different columns. No implicit netting is performed. The chosen policy applies solely to the selected measure. The engine withholds margins and achievement and checks every signed amount against an independently reconstructed fraction before exchange conversion. The [accounting tests](../../engine/tests/test_analytics_accounting.py) exercise both directions, conflicting signs, exact decimals, identifier preservation, duplicate report headings, tamper rejection and actual forecast input. The **Accounting signs** worksheet links original literals and directions to source rows in analytical and forecast exports. Context-free audit calculations continue to require unambiguous numeric inputs.
 
 ## 8. Three execution modes
 
@@ -134,12 +167,12 @@ From the repository root in an isolated Python 3.12 environment, run the followi
 ```bash
 python -m pip install -r engine/requirements.txt -r engine/requirements-dev.txt
 export PYTHONPATH="$PWD/engine:$PWD/engine/tests:$PWD"
-python -m unittest -v test_analytics \
+python -m unittest -v test_analytics test_analytics_layout test_analytics_temporal test_analytics_accounting \
   test_universal_acceptance.UniversalAcceptanceTests.test_template_free_sales_and_century_forecasts_through_sidecar \
   test_forecast
 ```
 
-The candidate source run completed **38 tests** across those three selections, comprising 23 analytics regressions, one three-mode sidecar case and 14 forecast regressions. For separate evidence on the existing audit infrastructure, run the following additional tests.
+The candidate source run completed **71 tests** in this selection. These covered 23 core analytics regressions, eight report-layout regressions, 16 temporal regressions, nine accounting regressions, one three-mode sidecar case and 14 forecast regressions. For separate evidence on the existing audit infrastructure, run the following additional tests.
 
 ```bash
 python -m unittest -v test_relation_stages test_deterministic_portable_operations \

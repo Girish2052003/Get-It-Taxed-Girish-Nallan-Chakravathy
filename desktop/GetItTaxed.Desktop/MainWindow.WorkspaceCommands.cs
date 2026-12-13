@@ -32,7 +32,13 @@ public partial class MainWindow
         }
         var mode = Regex.Match(request, @"^(?:remember that i prefer|use|set default mode to) (?:full )?(deterministic|partial agentic|hybrid|agentic)(?: mode)?(?: for routine audits)?$");
         var theme = Regex.Match(request, @"^(?:set theme to|use|switch to) (dark|light|system)(?: theme)?$");
-        if (!mode.Success && !theme.Success) return false;
+        if (!mode.Success && !theme.Success)
+        {
+            if (!Regex.IsMatch(request, @"^(?:make (?:my |the )?(?:interface|theme)|set (?:my |the )?(?:appearance|accent|density|theme|text)|use (?:a |an )?\w+ accent)\b"))
+                return false;
+            await ReviewWorkspaceAsync("workspace.save", new() { ["instruction"] = text }, "Review the proposed preference changes");
+            return true;
+        }
         string key = mode.Success ? "default_mode" : "theme";
         string value = mode.Success ? mode.Groups[1].Value : theme.Groups[1].Value;
         if (value == "partial agentic") value = "hybrid";

@@ -45,6 +45,8 @@ grant permission to publish. The independent prior gates and expanded acceptance
 criteria must also be satisfied. Keep any private baseline, client workbooks
 and provider credentials outside the public repository.
 
+The [supplemental register](v07-additions.json) covers the 135 additional claims and the first 50 settings categories. Its separately checked identity is `ADDITIONS_IDENTITY`. Both registers are required by the same strict command. See the [amendments](v07-amendments.md) for mode, calendar and native interaction evidence.
+
 The register commitment covers wording, scope, paths and all links. When a
 capability changes, add a positive and a negative regression, inspect the
 evidence and review the exact register diff. Recompute the commitment using

@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import tempfile
 
+from .paths import within_protected_path
 from .config import atomic_json
 from .deterministic.language import RuleError, parse_instruction, field_key
 from .intelligence.store import digest
@@ -60,7 +61,7 @@ def clarify(app, params):
         raise ValueError("The template, explanation or user scope changed after review. Preview again.")
     destination = Path(params["export_path"]).absolute()
     if (source.suffix.casefold() != destination.suffix.casefold() or destination.exists() or destination.is_symlink()
-            or destination.resolve().is_relative_to(app.data_dir)):
+            or within_protected_path(destination, app.data_dir)):
         raise ValueError("Choose a new file of the same type outside private application data.")
     with tempfile.TemporaryDirectory(dir=destination.parent) as temp:
         staged = Path(temp) / destination.name
