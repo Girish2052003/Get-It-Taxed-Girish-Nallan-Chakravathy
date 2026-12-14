@@ -190,8 +190,8 @@ def _tables(result, accounting=None):
 
     if result.get("measure_forecasts"):
         bundle = result["measure_forecasts"]
-        yield "Measure forecast status", ("Measure", "Status", "Coverage", "Sheet prefix", "Unit basis", "Summary"), (
-            (row["metric"], row["status"], row["coverage"], f"M{i}" if row["status"]=="ok" else "", row["unit_basis"], row["summary"])
+        yield "Measure forecast status", ("Measure", "Status", "Coverage", "Sheet prefix", "Unit basis", "Summary", "Requested choices"), (
+            (row["metric"], row["status"], row["coverage"], f"M{i}" if row["status"]=="ok" else "", row["unit_basis"], row["summary"], json.dumps(row.get("requested_options",{}), sort_keys=True))
             for i,row in enumerate(bundle["results"],1))
         for i,entry in enumerate(bundle["results"],1):
             if entry["status"] != "ok":

@@ -194,6 +194,17 @@ public partial class MainWindow
                     decimal.Parse(row.Text("baseline"),CultureInfo.InvariantCulture)*1.25m,"Additional measure scenario arithmetic disagreed.");
             scenario.Choice.SelectedItem=scenario.Choice.ItemsSource!.Cast<ScenarioChoice>().Single(x=>x.Primary);
             LearningRequire(WsText(scenario.Percent)=="-20","Switching forecast measures lost the previous scenario draft.");
+            await Click(probeMeasureChoices ?? throw new InvalidOperationException("The per-measure options control was absent."));
+            var quantityChoices=wsMeasureEditors["Quantity"];
+            quantityChoices.Model.SelectedItem="trend";
+            quantityChoices.Horizon.Text="4";
+            quantityChoices.Confidence.Text="80";
+            await Click(wsPredict);
+            var customMeasure=wsLast["forecast"]?["measure_forecasts"]?["results"].Entries().Single()["report"];
+            LearningRequire(wsLast["forecast"]?["predictions"].Entries().Count()==6
+                && customMeasure.Text("status")=="ok" && customMeasure?["predictions"].Entries().Count()==4
+                && customMeasure?["settings"].Text("confidence")=="0.8" && customMeasure.Text("model")=="trend",
+                "The per-measure forecast options did not reach the private engine.");
             string scopedFile = Path.Combine(folder,"scoped-business.csv");
             await File.WriteAllLinesAsync(scopedFile, ["Date,Product,Region,Sales,Quantity",
                 "2024-12-31,A,East,1000,100","2025-01-01,A,East,12,2","2025-01-02,A,West,999,99",
@@ -218,7 +229,8 @@ public partial class MainWindow
                 ["total"] = "8496", ["dimensions"] = 2, ["comparison_driver_rows"] = drivers,
                 ["forecast_periods"] = 6, ["scenario_pct"] = "-20", ["scenario_rows"] = rows.Length,
                 ["forecast_unchanged"] = true, ["receipt_bound"] = true, ["guided_action"] = true, ["deferred_panel"] = true,
-                ["multiple_measure_forecasts"]=true, ["measure_chart_selection"]=true, ["measure_scenario_receipt"]=true, ["separate_scenario_drafts"]=true };
+                ["multiple_measure_forecasts"]=true, ["measure_chart_selection"]=true, ["measure_scenario_receipt"]=true, ["separate_scenario_drafts"]=true,
+                ["independent_measure_options"]=true };
         }
         finally { engine = savedClient; ready = wasReady; RefreshWorkspaceAvailability(); }
     }

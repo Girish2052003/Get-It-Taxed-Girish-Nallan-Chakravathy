@@ -32,7 +32,7 @@ _SECRET = re.compile(r"(?i)\b(?:api[ _-]?key|password|passphrase|access[ _-]?tok
 _HELP = ('Choose a file or folder, then ask “Compare sales by product” or “Forecast the next 6 months”. '
          'Use metric and dimension controls to select exact fields. Ask “show unresolved” with a run selected to review evidence.')
 _FIELDS = frozenset("""
-weight_column forecast_groups rank_limit rank_direction include_ties pivot unpivot currency_to exchange_rates source metric additional_metrics dimension dimensions frequency filters start end date_column date_format fiscal_month rolling_days current previous analytics_change_drivers analytics_distribution
+weight_column forecast_groups rank_limit rank_direction include_ties pivot unpivot currency_to exchange_rates source metric additional_metrics measure_forecast_options dimension dimensions frequency filters start end date_column date_format fiscal_month rolling_days current previous analytics_change_drivers analytics_distribution
 roles target_grain eligible_areas consolidate duplicates decimal_separator accounting_sign places horizon model error_metric season_length
 training_window moving_window backtest_windows calibration_windows selection_windows ml_window epochs seed simulations
 interval_size interval_unit interval_anchor working_days holidays custom_boundaries frequencies resolution_horizons multiresolution
@@ -377,7 +377,7 @@ def run(app, profiles, params, cancel):
              learning["auto_learn"] and values["track_forecasts"])
     if action == "forecast":
         payload["scope_id"] = digest([mode, params.get("company"), params.get("workspace_id"), str(source),
-                           {k: payload.get(k) for k in ("metric", "additional_metrics", "frequency", "filters", "date_column", "roles",
+                           {k: payload.get(k) for k in ("metric", "additional_metrics", "measure_forecast_options", "frequency", "filters", "date_column", "roles",
                                                         "start", "unit", "duplicates", "decimal_separator", "accounting_sign", "date_format",
                                                         "currency_to", "exchange_rates", "unpivot", "consolidate",
                                                         "dimension", "dimensions", "_intent_fields", "weight_column", "target_grain", "interval_size",

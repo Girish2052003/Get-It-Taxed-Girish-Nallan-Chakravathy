@@ -12,6 +12,7 @@ import time
 
 from .contracts import fingerprint
 from .forecast_evidence import available_forecast_bytes, digest, export_workbook, receipt
+from .forecast_measure_options import validate as validate_options, apply as apply_options
 
 
 def _revalue(lineage, values, rolling):
@@ -119,6 +120,7 @@ def run(params, analysis, single, *, deadline=None):
     if not isinstance(names, list) or not 1 <= len(names) <= 8 or len(set(names)) != len(names):
         raise ValueError("Choose distinct additional forecast measures.")
     primary = analysis["metric"]
+    overrides = validate_options(params.get("measure_forecast_options", {}), names, analysis["frequency"])
     if primary in names:
         raise ValueError("A forecast measure must not be repeated.")
     limit = _int(params, "training_budget_seconds", 120, 1, 86400)
@@ -129,7 +131,7 @@ def run(params, analysis, single, *, deadline=None):
     memory -= _bytes(analysis["additional_measures"].get("forecast_basis", {}))
     if memory < 1024**2:
         raise ValueError("The additional measure evidence exceeds the shared forecast memory budget.")
-    base = {k: v for k, v in params.items() if k not in ("export_path", "additional_metrics", "_intent_fields")}
+    base = {k: v for k, v in params.items() if k not in ("export_path", "additional_metrics", "_intent_fields", "measure_forecast_options")}
     base["max_memory_mb"] = memory // 1024**2
     previous = base.get("previous_forecast")
     past = {}
@@ -161,6 +163,7 @@ def run(params, analysis, single, *, deadline=None):
                        "stock_on_hand", "profit_scenario", "scenario_pct", "max_mae", "unit")}
             options.update(metric=name, max_memory_mb=memory // 1024**2,
                            scope_id=digest([base.get("scope_id"), "additional-measure", name]))
+            options = apply_options(options, overrides.get(name, {}))
             if name in past:
                 options["previous_forecast"] = past[name]
             report = single(options, child, allow_bundle=False, deadline=deadline)
@@ -177,7 +180,8 @@ def run(params, analysis, single, *, deadline=None):
             else:
                 memory -= retained
         results.append({"metric": name, "unit_basis": units, "status": report["status"],
-                        "coverage": _coverage(report), "summary": report["summary"], "report": report})
+                        "coverage": _coverage(report), "summary": report["summary"], "report": report,
+                        "requested_options": overrides.get(name, {})})
         del child
     count = int(main["status"] == "ok") + sum(row["status"] == "ok" for row in results)
     complete = (_coverage(main) == "complete" and all(row["coverage"] == "complete" for row in results))
@@ -186,7 +190,7 @@ def run(params, analysis, single, *, deadline=None):
               "status": "complete" if complete else "partial" if count else "unavailable",
               "results": results, "population_sha256": fingerprint(sorted(analysis["overview"]["evidence"])),
               "method": "Independent forecasts; common source membership; shared resource budget; no combined units. "
-                        "Unit-specific decision assumptions apply only to the primary measure."}
+                        "Shared unit-specific decision assumptions apply only to the primary measure; explicit additional choices apply to their own measure."}
     main["measure_forecasts"] = bundle
     main["summary"] += f" {count} of {len(names)+1} measures fitted. Bundle {bundle['status']}."
     if main["status"] == "ok":

@@ -18,6 +18,7 @@ public partial class MainWindow
         if (wsOptions.TryGetValue("additional_metrics", out var editor)
             && WsText(editor) == AdditionalNamesCaption) editor.Text = "";
         wsAdditionalNames = []; additionalNamesContext = "";
+        ClearMeasureForecastEditors();
     }
 
     private void AdoptAdditionalMeasures(JsonNode? supplied)
@@ -30,10 +31,8 @@ public partial class MainWindow
     private void ApplyAdditionalMeasures(JsonObject request)
     {
         if (additionalNamesContext != QuestionScopeContext() && wsAdditionalNames.Length>0) ClearAdditionalMeasureDraft();
-        string value = WsText(wsOptions["additional_metrics"]);
-        if (value.Length==0) return;
-        var names = value==AdditionalNamesCaption && wsAdditionalNames.Length>0 ? wsAdditionalNames
-            : value.Split('|', StringSplitOptions.TrimEntries);
+        var names = AdditionalMeasureNames();
+        if (names.Length==0) return;
         if (names.Length>8 || names.Any(string.IsNullOrWhiteSpace))
             throw new UserInputException("Enter up to eight other exact additive column headings, separated by |.");
         request["additional_metrics"] = new JsonArray(names.Select(name => (JsonNode?)JsonValue.Create(name)).ToArray());

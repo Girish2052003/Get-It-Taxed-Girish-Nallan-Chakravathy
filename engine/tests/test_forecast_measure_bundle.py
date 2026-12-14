@@ -146,6 +146,43 @@ class MeasureBundle(unittest.TestCase):
         finally:
             app.shutdown()
 
+    def test_independent_explicit_measure_choices_and_scope(self):
+        choices={"Quantity":{"model":"trend","frequencies":["quarterly"],"horizon":2,
+                             "confidence":"0.8","scenario_pct":"25","risk_threshold":"100"},
+                 "Expenses":{"model":"trend","horizon":4,"max_mae":"0"}}
+        result=forecast({**self.params,"measure_forecast_options":choices})
+        self.assertEqual(result["status"],"ok",result["summary"])
+        self.assertEqual(result["frequency"],"monthly")
+        self.assertEqual(len(result["predictions"]),3)
+        by_name={r["metric"]:r for r in result["measure_forecasts"]["results"]}
+        quantity=by_name["Quantity"]["report"]
+        self.assertEqual(quantity["status"],"ok",quantity["summary"])
+        self.assertEqual(quantity["frequency"],"quarterly")
+        self.assertEqual(len(quantity["predictions"]),2)
+        self.assertEqual(quantity["settings"]["confidence"],"0.8")
+        self.assertEqual(Fraction(quantity["scenario"][0]["value"]),Fraction(quantity["predictions"][0]["value"])*Fraction(5,4))
+        self.assertEqual(quantity["decisions"]["threshold"]["threshold"],"100")
+        self.assertEqual(by_name["Quantity"]["requested_options"],choices["Quantity"])
+        expenses=by_name["Expenses"]["report"]
+        self.assertEqual(expenses["status"],"ok",expenses["summary"])
+        self.assertEqual(len(expenses["predictions"]),4)
+        self.assertEqual(expenses["settings"]["max_mae"],"0")
+        self.assertFalse(expenses["scenario"])
+        self.assertEqual(result["receipt_sha256"],receipt(result))
+        self.assertNotEqual(quantity["scope_sha256"],result["scope_sha256"])
+
+    def test_invalid_measure_choices_are_rejected_before_publication(self):
+        for choices in ({"Sales":{"model":"trend"}},{"Unknown":{"horizon":1}},
+                        {"Quantity":{"source":"/other"}},{"Quantity":{"horizon":True}},
+                        {"Quantity":{"frequencies":["weekly","week"]}},
+                        {"Quantity":{"frequencies":["monthly"],"resolution_horizons":{"weekly":4}}},
+                        {"Quantity":{"scenario_pct":"-101"}},
+                        {"Quantity":{"model":"unknown"}},[]):
+            with self.subTest(choices=choices):
+                result=forecast({**self.params,"measure_forecast_options":choices})
+                self.assertEqual(result["status"],"invalid",result["summary"])
+                self.assertFalse(result["predictions"])
+
     def test_unavailable_primary_does_not_replace_it_with_another_measure(self):
         self.source.write_text("Month,Sales,Quantity\n"+"".join(
             f"{2020+i//12:04}-{i%12+1:02},100,{4 if i%3==0 else 0}\n"

@@ -494,8 +494,11 @@ def _forecast(params, analysis, *, allow_bundle=True, deadline=None):
                                         "disabled_algorithms": params.get("disabled_algorithms", [])}
             request["action"] = "forecast"
             analysis = analyze(request)
-        if analysis is None and params.get("additional_metrics"):
+        if analysis is None and (params.get("additional_metrics") or params.get("measure_forecast_options")):
             raise ValueError("Additional forecasts require a verified source population and named additive measures.")
+        if allow_bundle and "measure_forecast_options" in params and (not isinstance(params["measure_forecast_options"],dict)
+                or (params["measure_forecast_options"] and not (analysis or {}).get("additional_metrics"))):
+            raise ValueError("Separate forecast choices need named additional measures.")
         if allow_bundle and analysis is not None and analysis.get("additional_metrics"):
             if analysis.get("verified") is not True or analysis.get("verification", {}).get("passed") is not True:
                 raise Insufficient("Analysis must complete before forecasting multiple measures.")
