@@ -28,7 +28,7 @@ _TOKEN = re.compile(
 )
 _BP = {"=": 10, "==": 10, "!=": 10, "<>": 10, "<": 10, ">": 10, "<=": 10, ">=": 10,
        "&": 15, "+": 20, "-": 20, "*": 30, "/": 30, "^": 50}
-_FUNCTIONS = fx.EXTRA | extended.FUNCTIONS | arrays.FUNCTIONS | {"ABS", "ROUND", "IF", "PERCENT_POINTS", "POSTING_AMOUNT"}
+_FUNCTIONS = fx.EXTRA | extended.FUNCTIONS | arrays.FUNCTIONS | {"ABS", "ROUND", "IF", "PERCENT_POINTS", "POSTING_AMOUNT", "FX_CONVERT", "UNIT_CONVERT"}
 fx.RANGE_FUNCTIONS.update(extended.RANGE_FUNCTIONS | arrays.FUNCTIONS)
 _MODES = {"half_even", "half_up", "down"}
 _MAX_BITS = 4096
@@ -101,6 +101,11 @@ class _Parser:
                     if self.excel:
                         raise ExpressionError("POSTING_AMOUNT is an audit primitive, not a native Excel function")
                     validate_args(args)
+                elif function in {"FX_CONVERT", "UNIT_CONVERT"}:
+                    from .audit_conversion import validate_args as validate_conversion
+                    if self.excel:
+                        raise ExpressionError("Conversion primitives are audit expressions, not native Excel functions")
+                    validate_conversion(function, args)
                 left = ("call", function, args)
             elif token.upper() in ("TRUE", "FALSE"):
                 left = ("bool", token.upper() == "TRUE")
@@ -405,6 +410,15 @@ class _Evaluator:
                 return self.array_result(arrays.elementwise(a, b, calculate))
             return calculate(a, b)
         args = node[2]
+        if value in {"FX_CONVERT", "UNIT_CONVERT"}:
+            from .audit_conversion import evaluate, validate_args as validate_conversion
+            binding = validate_conversion(value, args)
+            if not all(name in self.variables for name in binding[1]):
+                raise ExpressionError("A conversion has an unbound observed input")
+            try:
+                return evaluate(self, binding)
+            except ValueError as exc:
+                raise ExpressionError(str(exc)) from exc
         if value == "POSTING_AMOUNT":
             from .audit_posting import normalize, validate_args
             amount, marker, policy = validate_args(args)

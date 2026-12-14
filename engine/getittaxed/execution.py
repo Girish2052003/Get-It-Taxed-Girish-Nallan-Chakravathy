@@ -637,6 +637,13 @@ def validate_task_grounding(task, context=None, *, template_cells=None, cell_pol
     posting_expressions.extend(column["expression"] for holder in [op, *stages]
                                for column in [*holder.get("columns", []), *holder.get("measures", [])]
                                if column.get("expression"))
+    from .audit_conversion import cites_conversion, verify_contract as verify_conversion
+    if (any(cites_conversion(text) for text in posting_expressions)
+            or any(cites_conversion(ref.get("text", "")) for ref in task.get("requirement_refs", []))):
+        try:
+            verify_conversion(task, _template_cells(context, template_cells))
+        except ValueError as exc:
+            raise EvidenceError("ungrounded_requirement", str(exc)) from exc
     if (any("POSTING_AMOUNT" in text.upper() for text in posting_expressions)
             or any("POSTING_AMOUNT" in ref.get("text", "").upper() for ref in task.get("requirement_refs", []))):
         from .audit_posting import cited_bindings
@@ -1039,7 +1046,12 @@ def currency_basis(records, *, joined=False):
     return tuple(sorted(codes))
 
 
-def _require_currency_basis(records):
+def _require_currency_basis(records, field=None):
+    from .audit_conversion import reduction_basis
+    if field is not None and reduction_basis(records, field) is not None:
+        # Only the specifically converted field has the verified target
+        # basis. Other raw amounts continue to use original currency checks.
+        return
     codes = currency_basis(records)
     need(not codes or (len(codes) == 1 and codes[0]), "ambiguous",
          "Mixed or missing currency declarations. Filter or group by one currency before combining "
@@ -1055,7 +1067,7 @@ def aggregate(rows, op):
         present = [canonical([value, unit]) for value, unit in values if value is not None and value != ""]
         return str(len(set(present)) if which == "count_distinct" else len(present))
     need(rows, "missing", "No matching source records")
-    _require_currency_basis(rows)
+    _require_currency_basis(rows, op.get("field"))
     vals = [Fraction(number(require_value(r, op["field"]))) for r in rows]
     if which == "sum":
         val = sum(vals)
@@ -1101,7 +1113,7 @@ def independently_total(rows, op):
             count = sum(index == 0 or token != ordered[index - 1] for index, token in enumerate(ordered))
         return str(count)
     need(rows, "missing", "No records available for arithmetic reconstruction")
-    _require_currency_basis(rows)
+    _require_currency_basis(rows, op.get("field"))
     vals = [number(require_value(r, op["field"])) for r in rows]
     # Align source coefficients using integer decimal scales, avoiding production Fraction reduction.
     scale = max([0] + [-v.as_tuple().exponent for v in vals])
@@ -1238,6 +1250,9 @@ def expression_output_unit(task, context):
 
 
 def projection_output_unit(row, column):
+    if column.get("expression") and row.get("conversion_basis"):
+        from .audit_conversion import expression_guard
+        expression_guard(row, column["expression"])
     inferred = (row.get("units", {}).get(column["field"]) if column.get("field") else
                 percentages.infer_expression_unit(column["expression"], row.get("units", {})))
     return percentages.checked_unit(column.get("unit"), inferred)

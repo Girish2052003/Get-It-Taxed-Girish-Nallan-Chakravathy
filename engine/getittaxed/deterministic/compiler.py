@@ -14,7 +14,7 @@ from .language import RuleError, aggregate, expression, field_key, heading_defin
 from .source_binding import SourceBinder
 
 
-COMPILER_CONTRACT = 10
+COMPILER_CONTRACT = 11
 
 
 def unresolved(requirement, category, reason, *, clause=None, candidates=None):
@@ -578,6 +578,10 @@ def _queries(requirement, intent, template, inventory, scope, guidance, advice, 
         # calculation remains material; it cannot quietly disappear.
         referenced = set().union(*(_required_expression_fields(value) for value in pending.values()))
         selection.update(set(pending) - set(output_labels.values()) - referenced)
+        # Conversion results need a real typed projection with retained
+        # physical basis, even when displayed directly in the final report.
+        from ..audit_conversion import cites_conversion
+        selection.update(label for label, expr in pending.items() if cites_conversion(expr))
         while True:
             expanded = set().union(*(_required_expression_fields(pending[name]) for name in selection if name in pending))
             if expanded <= selection:
