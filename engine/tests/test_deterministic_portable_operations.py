@@ -110,6 +110,16 @@ class PortableOperationTests(unittest.TestCase):
         self.sheet["K2"] = 19
         plan, context = self.compile(caption, ["Code", "Rate"])
         self.assertEqual([["B", "5"]], self.checked(plan, context)["value"])
+        from getittaxed.relation_schema import relation_specs
+        original = plan["tasks"][0]
+        forged = copy.deepcopy(original)
+        calculated = next(column for node in relation_specs(forged["operation"]["relation"])
+                          for column in node.get("columns", [])
+                          if column.get("heading", "").startswith("selection_") and column.get("expression"))
+        calculated["expression"] = calculated["expression"].replace("*", "+")
+        denied = execution.execute_task(forged, context)
+        self.assertEqual(("unresolved", "ungrounded_requirement", []),
+                         (denied["status"], denied["category"], denied["writes"]))
 
     def test_declared_text_and_decimal_source_parsing_use_existing_expression_contract(self):
         self.rows([{"Code": "mixed case", "Formatted amount": "1.234,50"}])

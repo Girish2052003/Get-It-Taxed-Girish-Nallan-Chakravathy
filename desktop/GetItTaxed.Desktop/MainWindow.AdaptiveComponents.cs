@@ -22,7 +22,7 @@ public partial class MainWindow
         public int Width;
         public string Encode() => $"{Id}:{(Pinned ? 1 : 0) + (Collapsed ? 2 : 0) + (Dismissed ? 4 : 0)}{Width},";
     }
-    private static readonly string[] ComponentIds = ["cards", "chart", "projection", "table", "evidence", "audit", "followup"];
+    private static readonly string[] ComponentIds = ["cards", "chart", "comparison", "projection", "scenario", "table", "evidence", "audit", "followup"];
     private List<PanelChoice> panelChoices = [];
     private Action? redrawChart;
     private ChartOptions? chartDraft;
@@ -41,6 +41,8 @@ public partial class MainWindow
         public double Zoom = 10;
         public int? RecommendationIndex;
         public bool ResolvedSuggestion;
+        public string? ComparisonPeriod, ComparisonDimension, ComparisonView, ScenarioReceipt;
+        public readonly Dictionary<string,ScenarioDraft> Scenarios=new();
     }
     private readonly ConditionalWeakTable<JsonObject, ResultDraft> resultDrafts = new();
     private ResultDraft DraftFor(JsonObject response) => resultDrafts.GetValue(response, static _ => new ResultDraft());
@@ -53,7 +55,8 @@ public partial class MainWindow
     {
         string[] fields = ["adaptation_level", "adaptive_layout", "dynamic_components", "show_charts", "lock_layout",
             "lock_components", "auto_evidence", "dashboard_layout", "personalize_ui", "preferred_component",
-            "recommendation_frequency", "recommendation_relevance", "recommendation_style"];
+            "recommendation_frequency", "recommendation_relevance", "recommendation_style",
+            "show_comparison_component", "show_scenario_component", "guided_actions", "adaptive_result_focus"];
         return fields.Concat(ChartOptions.Read(previous).Export().Select(k => k.Key))
             .Any(key => !JsonNode.DeepEquals(previous[key], WsEffective[key]));
     }
@@ -64,6 +67,7 @@ public partial class MainWindow
         redrawChart = null;
         probeChart = null;
         probeDeck = null;
+        probeComparison = null; probeScenario = null;
     }
     private void ResetAdaptiveDrafts()
     {
@@ -90,9 +94,40 @@ public partial class MainWindow
         return result;
     }
 
+    // The engine proposes only an order for existing registered renderers. A
+    // stale plan, unknown component, changed preference or older engine keeps
+    // the local fallback. Saved panel pins and manual choices remain authoritative.
+    private bool PresentationMatches(JsonObject result, string[] ids)
+    {
+        if (result["presentation"] is not JsonObject plan || plan["version"]?.ToJsonString() != "1"
+            || plan.Text("mode") != result.Text("mode") || plan.Text("action") != result.Text("action")
+            || plan["preferences"] is not JsonObject preferences || plan["components"] is not JsonArray components)
+            return false;
+        string[] fields = ["adaptation_level", "dynamic_components", "adaptive_layout",
+            "show_charts", "lock_layout", "lock_components", "preferred_component",
+            "show_comparison_component", "show_scenario_component", "guided_actions", "adaptive_result_focus",
+            "recommendation_frequency", "recommendation_relevance"];
+        if (preferences.Count != fields.Length || fields.Any(key => !preferences.ContainsKey(key)
+            || !JsonNode.DeepEquals(preferences[key], WsEffective[key])))
+            return false;
+        var proposed = components.Select(item => item.Text("id")).ToArray();
+        if (proposed.Length != ids.Length || proposed.Distinct().Count() != ids.Length
+            || proposed.Except(ids).Any() || proposed.Except(ComponentIds).Any())
+            return false;
+        return true;
+    }
+
+    private string? EnginePresentationPrimary(JsonObject result, string[] ids)
+    {
+        if (!PresentationMatches(result, ids)) return null;
+        string first = result["presentation"].Text("primary");
+        return ids.Contains(first) ? first : null;
+    }
+
     private void ComposeAdaptiveResults(StackPanel summary, JsonObject result, JsonObject? analysis, JsonObject? forecast)
     {
-        bool projection = forecast.Text("status") == "ok";
+        bool projection = forecast.Text("status") == "ok" && forecast?["verification"].Flag("passed") == true
+            && forecast?["verification"].Flag("forecast_is_audit_evidence") == false;
         bool audit = result.Text("action") == "audit";
         var blocks = new List<AdaptiveBlock>();
         var context = new JsonArray(WorkspaceMode, wsProfileScope, wsSelectedCompany, wsSelectedWorkspace).ToJsonString();
@@ -119,8 +154,23 @@ public partial class MainWindow
                     || analysis["series"] is JsonArray { Count: > 0 } || projection))
                     blocks.Add(new("chart", "Explore values", host => BuildAdaptiveChart(host, analysis, projection ? forecast : null, DraftFor(result))));
             }
-            if (projection) blocks.Add(new("projection", "Forecast estimates and tests", host => ForecastTable(host, forecast!)));
-            blocks.Add(new("table", "Observed data", host => ObservedTable(host, analysis)));
+            if (DynamicEnabled && WsEffective.Flag("show_comparison_component") && analysis["comparisons"] is JsonArray { Count: > 0 })
+                blocks.Add(new("comparison", "Compare periods", host => BuildComparisonBoard(host, result, analysis, DraftFor(result))));
+            if (projection)
+            {
+                blocks.Add(new("projection", "Forecast estimates and tests", host =>
+                {
+                    ForecastTable(host, forecast!);
+                    BuildMeasureForecasts(host, forecast!);
+                }));
+                if (DynamicEnabled && WsEffective.Flag("show_scenario_component") && result["scenario_preview"].Flag("available"))
+                    blocks.Add(new("scenario", "Explore a what-if", host => BuildScenarioBoard(host, result, forecast!, DraftFor(result))));
+            }
+            blocks.Add(new("table", "Observed data", host =>
+            {
+                ObservedTable(host, analysis);
+                if (!projection && forecast is not null) BuildMeasureForecasts(host, forecast);
+            }));
             blocks.Add(new("evidence", "Evidence and exclusions", host =>
             {
                 if (DynamicEnabled && WsEffective.Flag("auto_evidence"))
@@ -144,12 +194,13 @@ public partial class MainWindow
         if (first == "table" && projection) first = "projection";
         if (first == "auto" && Contextual && (analysis is not null || audit))
         {
-            first = audit ? "audit" : projection ? ids.Contains("chart") ? "chart" : "projection"
+            first = EnginePresentationPrimary(result, ids) ?? (audit ? "audit" : projection ? ids.Contains("chart") ? "chart" : "projection"
                 : analysis?["pivot_cells"] is JsonArray { Count: > 0 }
-                || analysis?["ranking"] is JsonObject { Count: > 0 } ? "table" : "cards";
-            if (panelChoices.Count == 0) WsLabel(summary, first == "chart" ? "Forecast timeline selected because the engine returned dated estimates."
+                || analysis?["ranking"] is JsonObject { Count: > 0 } ? "table" : "cards");
+            if (panelChoices.Count == 0) WsLabel(summary, first == "chart" ? projection ? "Forecast timeline selected because the engine returned dated estimates." : "Showing the checked values over time."
                 : first == "projection" ? "Showing forecast estimates and uncertainty by period."
-                : first == "table" ? "Tables selected for ranked or pivoted results."
+                : first == "comparison" ? "Showing the requested period comparison first."
+                : first == "table" ? "Showing exact results and group comparisons."
                 : audit ? "Showing evidence for the selected audit." : "Showing the checked total and its contributing rows.");
         }
         if (!DynamicEnabled)
@@ -168,8 +219,14 @@ public partial class MainWindow
         var board = new StackPanel();
         wsResults.Children.Add(board);
         var panels = order.ToDictionary(x => x.Id, x => new StackPanel());
-        foreach (var component in order) RenderOrFallback(component, panels[component.Id], result);
-        var active = order.Select(b => panelChoices.FirstOrDefault(c => c.Id == b.Id) ?? new PanelChoice(b.Id))
+        var initialExpanded = InitialExpanded(result, ids, first);
+        var built = new HashSet<string>();
+        void EnsureBuilt(string id)
+        {
+            if (built.Add(id)) RenderOrFallback(blocks.Single(b => b.Id == id), panels[id], result);
+        }
+        PanelChoice DefaultChoice(string id) => new(id) { Collapsed = !initialExpanded.Contains(id) };
+        var active = order.Select(b => panelChoices.FirstOrDefault(c => c.Id == b.Id) ?? DefaultChoice(b.Id))
             .OrderByDescending(c => c.Pinned)
             .ThenBy(c => panelChoices.Contains(c) ? panelChoices.IndexOf(c) : int.MaxValue).ToList();
         void CaptureOrder()
@@ -180,6 +237,13 @@ public partial class MainWindow
         {
             run(); CaptureOrder(); Arrange(); ApplyWorkspaceAppearance(); return Task.CompletedTask;
         });
+        void Reveal(string id)
+        {
+            var choice = active.SingleOrDefault(p => p.Id == id);
+            if (choice is null) return;
+            choice.Dismissed = choice.Collapsed = false;
+            Arrange(); ApplyWorkspaceAppearance(); panels[id].BringIntoView();
+        }
         void Arrange()
         {
             // Detach the inner controls before reparenting to preserve the
@@ -196,8 +260,11 @@ public partial class MainWindow
             Command(controls, "Reset panel order and sizes", () =>
             {
                 panelChoices.Clear();
-                active = order.Select(b => new PanelChoice(b.Id)).ToList();
+                active = order.Select(b => DefaultChoice(b.Id)).ToList();
             });
+            Command(controls, "Show all sections", () => { foreach (var c in active) c.Dismissed = c.Collapsed = false; });
+            BuildGuidedActions(controls, result, ids, Reveal);
+            BuildLearnedViewControls(controls, result, ids, Reveal);
             foreach (var c in active)
             {
                 var spec = blocks.Single(b => b.Id == c.Id);
@@ -209,6 +276,8 @@ public partial class MainWindow
                 var header = WsCard(board);
                 var toolbar = WsRow(header);
                 WsLabel(toolbar, (c.Pinned ? "Pinned   ·   " : "") + spec.Title, 18);
+                if (c.Collapsed)
+                    AdaptiveName(Command(toolbar, "Show", () => c.Collapsed = false), "Show " + spec.Title);
                 var settings = new Expander { Header = "Arrange" };
                 AdaptiveName(settings, "Arrange " + spec.Title);
                 toolbar.Children.Add(settings);
@@ -240,6 +309,7 @@ public partial class MainWindow
                 body.MaxWidth = c.Width switch { 1 => 480, 2 => 740, _ => double.PositiveInfinity };
                 WsVisible(body, !c.Collapsed);
                 header.Children.Add(body);
+                if (!c.Collapsed) EnsureBuilt(c.Id);
             }
         }
         Arrange();

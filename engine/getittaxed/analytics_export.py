@@ -75,6 +75,8 @@ def _tabs(result):
                *result["policy"].items(),
                *(("Assumption or limitation", w) for w in result["warnings"])]
     yield "Overview", ["measure", "result"], summary
+    if result.get("distribution"):
+        yield "Distribution", ["measure", "result"], list(result["distribution"].items())
     profile = result.get("temporal_profile", {})
     if profile.get("status") == "observed":
         calendar = result["calendar"]
@@ -89,6 +91,14 @@ def _tabs(result):
             ("Pivot columns", margins.get("columns")), ("Conversions", result["currency_conversions"]),
             ("Comparisons", result["comparisons"]),
             ("Group comparisons", result.get("group_comparisons")),
+            ("Comparative KPIs", result.get("period_kpis")),
+            ("Change attribution", result.get("change_attribution")),
+            ("Change drivers", result.get("change_drivers")),
+            ("Additional measures", result.get("additional_measures",{}).get("totals")),
+            ("Measure groups", result.get("additional_measures",{}).get("groups")),
+            ("Measure partitions", result.get("additional_measures",{}).get("partitions")),
+            ("Measure history", result.get("additional_measures",{}).get("series")),
+            ("Measure periods", result.get("additional_measures",{}).get("comparisons")),
             ("Lookup evidence", result.get("relationship_evidence")),
             ("Time series", [{**p, **s} for p, s in zip(result["series"], result["series_lineage"], strict=True)]),
             ("Accounting signs", result.get("accounting_evidence")),

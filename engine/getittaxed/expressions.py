@@ -28,7 +28,7 @@ _TOKEN = re.compile(
 )
 _BP = {"=": 10, "==": 10, "!=": 10, "<>": 10, "<": 10, ">": 10, "<=": 10, ">=": 10,
        "&": 15, "+": 20, "-": 20, "*": 30, "/": 30, "^": 50}
-_FUNCTIONS = fx.EXTRA | extended.FUNCTIONS | arrays.FUNCTIONS | {"ABS", "ROUND", "IF", "PERCENT_POINTS"}
+_FUNCTIONS = fx.EXTRA | extended.FUNCTIONS | arrays.FUNCTIONS | {"ABS", "ROUND", "IF", "PERCENT_POINTS", "POSTING_AMOUNT", "FX_CONVERT", "UNIT_CONVERT"}
 fx.RANGE_FUNCTIONS.update(extended.RANGE_FUNCTIONS | arrays.FUNCTIONS)
 _MODES = {"half_even", "half_up", "down"}
 _MAX_BITS = 4096
@@ -96,6 +96,16 @@ class _Parser:
                             break
                         self.take()
                 self.expect(")")
+                if function == "POSTING_AMOUNT":
+                    from .audit_posting import validate_args
+                    if self.excel:
+                        raise ExpressionError("POSTING_AMOUNT is an audit primitive, not a native Excel function")
+                    validate_args(args)
+                elif function in {"FX_CONVERT", "UNIT_CONVERT"}:
+                    from .audit_conversion import validate_args as validate_conversion
+                    if self.excel:
+                        raise ExpressionError("Conversion primitives are audit expressions, not native Excel functions")
+                    validate_conversion(function, args)
                 left = ("call", function, args)
             elif token.upper() in ("TRUE", "FALSE"):
                 left = ("bool", token.upper() == "TRUE")
@@ -400,6 +410,22 @@ class _Evaluator:
                 return self.array_result(arrays.elementwise(a, b, calculate))
             return calculate(a, b)
         args = node[2]
+        if value in {"FX_CONVERT", "UNIT_CONVERT"}:
+            from .audit_conversion import evaluate, validate_args as validate_conversion
+            binding = validate_conversion(value, args)
+            if not all(name in self.variables for name in binding[1]):
+                raise ExpressionError("A conversion has an unbound observed input")
+            try:
+                return evaluate(self, binding)
+            except ValueError as exc:
+                raise ExpressionError(str(exc)) from exc
+        if value == "POSTING_AMOUNT":
+            from .audit_posting import normalize, validate_args
+            amount, marker, policy = validate_args(args)
+            if amount not in self.variables or marker is not None and marker not in self.variables:
+                raise ExpressionError("Posting amount or indicator has no current bound operand")
+            return self.number(normalize(self.variables[amount], self.variables.get(marker), policy,
+                                         inline=marker is None, independent=self.independent))
         if value == "PERCENT_POINTS":
             if self.excel:
                 raise ExpressionError("PERCENT_POINTS is an audit-expression primitive, not an Excel function")
@@ -530,3 +556,22 @@ def inspect_expression(expression, *, generated=False):
             functions.add(node[1])
             pending.extend(node[2])
     return {"variables": variables, "numbers": numbers, "strings": strings, "functions": functions}
+
+
+def posting_bindings(expression):
+    """Return every explicit posting contract, including inactive expression arms."""
+    from .audit_posting import validate_args
+    parser = _Parser(expression)
+    pending = [parser.parse()]
+    if parser.items[parser.index][0] != "end":
+        raise ExpressionError("Unexpected trailing tokens")
+    bindings = set()
+    while pending:
+        node = pending.pop()
+        if node[0] == "call":
+            if node[1] == "POSTING_AMOUNT":
+                bindings.add(validate_args(node[2]))
+            pending.extend(node[2])
+        elif node[0] in ("unary", "binary"):
+            pending.extend(node[2:])
+    return bindings

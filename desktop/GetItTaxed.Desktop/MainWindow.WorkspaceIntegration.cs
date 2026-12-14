@@ -188,13 +188,17 @@ public partial class MainWindow
         IEnumerable<T> Results<T>() => wsResults.GetLogicalDescendants().OfType<T>();
 #endif
         string id = demo.Text("run_id"), name = Path.GetFileName(demo.Text("template_path"));
+        var priorScope = wsQuestionScope.DeepClone();
+        AdoptQuestionScope(new JsonObject { ["rank_limit"] = 3 });
+        LearningRequire(wsQuestionScopeHost.IsVisible && wsQuestionScopeHost.Children.Count > 0,
+            "The file limits are missing from the question box.");
         await ShowAuditsAsync("");
         Results<TextBox>().Single(box => AutomationProperties.GetName(box) == "Find in Past audits").Text = id;
         await AwaitProbeLayoutAsync();
         await click(Results<Button>().Single(b => b.Content is TextBlock title && title.Text == name));
         await AwaitProbeLayoutAsync();
         LearningRequire(wsAuditId == id && wsSourceName.Text?.Contains(name) == true &&
-            !wsOpenTools.IsVisible && !wsAttach.IsVisible && !wsAnalyze.IsVisible && !wsPredict.IsVisible,
+            !wsOpenTools.IsVisible && !wsAttach.IsVisible && !wsQuestionScopeHost.IsVisible && !wsAnalyze.IsVisible && !wsPredict.IsVisible,
             "The selected audit and the previously attached file shared controls.");
         var details = Results<Expander>().Single(group => group.Header as string == "Technical details");
         LearningRequire(!details.IsExpanded && details.Content is null &&
@@ -216,7 +220,7 @@ public partial class MainWindow
             "A rejected audit question lost the draft or switched back to the file.");
         wsPrompt.Text = "Show audit evidence";
         var retry = BuildWorkspaceRequest("ask");
-        LearningRequire(retry.Text("run_id") == id && !retry.ContainsKey("source"),
+        LearningRequire(retry.Text("run_id") == id && !retry.ContainsKey("source") && !retry.ContainsKey("rank_limit"),
             "The retry included the previous file or a different audit.");
         await click(wsSend);
         LearningRequire(wsAuditId == id && wsLast.Text("action") == "audit" &&
@@ -227,7 +231,10 @@ public partial class MainWindow
         LearningRequire(wsAuditId is null && WsText(wsSource) == file && wsOpenTools.IsVisible &&
             wsAnalyze.IsVisible && wsSourceName.Text == Path.GetFileName(file),
             "Leaving the audit failed to restore the previous file.");
-        return new() { ["details_on_request"] = true, ["engine_rejection"] = true,
+        LearningRequire(wsQuestionScopeHost.IsVisible && wsQuestionScope.Number("rank_limit") == 3,
+            "Returning to the file lost its question limits.");
+        ClearQuestionScope(); AdoptQuestionScope(priorScope);
+        return new() { ["file_filters_separate"] = true, ["details_on_request"] = true, ["engine_rejection"] = true,
             ["retry_bound_to_audit"] = true, ["file_restored_on_exit"] = true };
     }
 }

@@ -19,6 +19,8 @@ from .forecast_decisions import scenarios
 from .forecast_evidence import (available_forecast_bytes, check_previous, digest, display, export_workbook,
                                 number, receipt, rounded, score, verify_row_counts, verify_scores)
 from .forecast_models import MODELS, candidates
+from .forecast_quality import POLICIES, relative_scores, gate as quality_gate
+from .forecast_selection import evaluate as selection_evaluate, selected_leads
 
 
 class Rejected(ValueError):
@@ -46,6 +48,9 @@ def _settings(params, calendar, stamps, lead_offset):
     criterion = params.get("error_metric", "mae")
     if criterion not in ("mae", "rmse"):
         raise ValueError("Choose mae or rmse for model selection.")
+    quality_policy = params.get("forecast_baseline_policy", "report")
+    if quality_policy not in POLICIES:
+        raise ValueError("Choose a supported forecast baseline policy.")
     ml = params.get("learning_enabled", True)
     disabled = params.get("disabled_algorithms", [])
     if type(ml) is not bool or not isinstance(disabled, list) or not all(isinstance(s, str) for s in disabled):
@@ -68,8 +73,18 @@ def _settings(params, calendar, stamps, lead_offset):
     if n < required:
         raise Insufficient(f"Need at least {required} consecutive observations "
                            "for training, model selection, interval calibration and independent evaluation.")
+    requested_leads = _int(params, "forecast_selection_leads", 0, 0, 256)
+    lead_count = selected_leads(requested_leads, horizon, selection)
+    if n * 2048 + (horizon + lead_offset) * 3072 + selection * lead_count * 640 > available_forecast_bytes(memory):
+        raise Rejected("Model selection lead population exceeds the estimated memory budget.")
     return {"frequency": frequency, "horizon": horizon, "confidence": str(confidence),
+            "forecast_selection_leads": requested_leads, "selection_leads": lead_count,
             "model": model, "error_metric": criterion, "learning_enabled": ml,
+            "forecast_baseline_policy": quality_policy,
+            "forecast_min_coverage_pct": _int(params, "forecast_min_coverage_pct", 0, 0, 100),
+            "forecast_lag_count": _int(params, "forecast_lag_count", 3, 1, 12),
+            "forecast_neighbors": _int(params, "forecast_neighbors", 5, 1, 32),
+            "forecast_ridge_pct": _int(params, "forecast_ridge_pct", 5, 1, 100),
             "disabled_algorithms": sorted(disabled), "max_memory_mb": memory,
             "season_length": _int(params, "season_length", calendar.season, 0, MAX_PERIODS),
             "training_window": _int(params, "training_window", n, 4, MAX_PERIODS),
@@ -273,11 +288,9 @@ def _execute(params, deadline=None, *, row_count=False, lead_offset=0):
     for name in admitted:
         if model not in ("auto", "ensemble", name, "naive"):
             continue
-        forecasts = []
         try:
-            for origin in range(start, selection_end - lead_offset):
-                budget()
-                forecasts.append(_estimate(values, origin, [name], cfg, first_lead)[-1])
+            selection = selection_evaluate(observed, start, selection_end, lead_offset, cfg["selection_leads"],
+                lambda origin, count: _estimate(values, origin, [name], cfg, count), budget)
         except Rejected:
             raise
         except (ValueError, ArithmeticError, ImportError) as exc:
@@ -285,13 +298,18 @@ def _execute(params, deadline=None, *, row_count=False, lead_offset=0):
                 raise Rejected(f"{name} could not complete its evaluation.") from exc
             skipped[name] = "Failed training or evaluation"
             continue
-        errors = [known - estimate for known, estimate in zip(values[select_at:selection_end], forecasts)]
-        # Selection uses unrounded total losses on a common population. Division
-        # and the square root are monotone and applied only for presentation.
-        losses[name] = sum(map(abs, errors)) if cfg["error_metric"] == "mae" else sum(e * e for e in errors)
-        trials.append({"model": name, "selection_loss_sum": format(losses[name], "f"), "family": MODELS[name][2], "version": 1, **score(errors),
-                       "trial_sha256": digest([name, cfg, observed[:selection_end], [str(p) for p in forecasts]])})
+        # Every candidate receives the same triangular population; longer
+        # leads have fewer observed targets. Compare exact pooled losses.
+        losses[name] = selection["absolute_loss" if cfg["error_metric"] == "mae" else "squared_loss"]
+        trials.append({"model": name, "selection_loss_sum": format(losses[name], "f"), "family": MODELS[name][2], "version": 2,
+                       **selection["scores"], "origins": selection["origins"], "by_lead": selection["by_lead"],
+                       "selection_population_sha256": selection["population_sha256"],
+                       "trial_sha256": digest([name, cfg, observed[:selection_end], selection["by_lead"], selection["population_sha256"]])})
+    if len({trial["selection_population_sha256"] for trial in trials}) != 1:
+        raise ArithmeticError("Model candidates were evaluated on different populations.")
     trials.sort(key=lambda trial: losses[trial["model"]])
+    warnings.append(f"Selection compared {cfg['selection_leads']} displayed lead(s) on a shared chronological population. "
+                    "Longer leads have fewer observed validation targets; no holdout outcomes enter selection.")
     if model == "ensemble":
         selected = [row["model"] for row in trials[:3]]
         if len(selected) < 2:
@@ -354,11 +372,14 @@ def _execute(params, deadline=None, *, row_count=False, lead_offset=0):
                       "holdout_coverage": display(D(covered) / len(rows))}
         verify_scores(observed, rows, evaluation, lead=lead)
         verify_scores(observed, rows, evaluation["baseline"], lead=lead, predictor="baseline")
+        evaluation.update(relative_scores(rows))
         lead_scores.append(evaluation)
     folds = tests[first_lead]
     errors = [D(row["actual"]) - D(row["prediction"]) for row in folds]
     baseline_errors = [D(row["actual"]) - D(row["baseline"]) for row in folds]
     backtest = {**lead_scores[0], "folds": folds, "by_lead": lead_scores}
+    if reason := quality_gate(folds, backtest, cfg):
+        raise Rejected(reason)
     if params.get("max_mae") not in (None, ""):
         threshold = number(params["max_mae"])
         if threshold < 0:
@@ -418,9 +439,16 @@ def _execute(params, deadline=None, *, row_count=False, lead_offset=0):
                     f"Holdout MAE {backtest['mae']} vs naive {backtest['baseline']['mae']}."),
         "interval": interval, "trials": trials, "skipped": skipped, "diagnostics": diagnostics,
         "backtest": backtest, "warnings": warnings, "sources": sources, "sources_sha256": digest(sources),
+        "quality": {"status": "accepted", "baseline_policy": cfg["forecast_baseline_policy"],
+                    "minimum_coverage_pct": cfg["forecast_min_coverage_pct"],
+                    "lead": first_lead, "baseline_comparison": backtest["baseline_comparison"],
+                    "mae_skill_pct": backtest["mae_skill_pct"], "wape_pct": backtest["wape_pct"],
+                    "basis": backtest["relative_error_basis"]},
         "series_sha256": series_sha256, "scope_sha256": digest(scope),
         "series_lineage": params.get("series_lineage", []),
-        "evaluation": {"selection_start": observed[select_at]["date"], "calibration_start": observed[calibrate_at]["date"],
+        "evaluation": {"selection_start": observed[select_at]["date"], "selection_last_target": observed[selection_end-1]["date"],
+                       "selection_leads": cfg["selection_leads"], "selection_pairs": trials[0]["windows"],
+                       "calibration_start": observed[calibrate_at]["date"],
                        "holdout_start": observed[test_at]["date"], "mae": backtest["mae"], "rmse": backtest["rmse"],
                        "naive_mae": backtest["baseline"]["mae"]},
         "verification": {"passed": True, "holdout_score": "independent rational recomputation", "units": "original measure",
@@ -452,7 +480,7 @@ def forecast(params: dict) -> dict:
     return _forecast(params, None)
 
 
-def _forecast(params, analysis):
+def _forecast(params, analysis, *, allow_bundle=True, deadline=None):
     """The worker passes verified analytics separately. Caller-supplied series stay signed."""
     try:
         if not isinstance(params, dict):
@@ -466,6 +494,16 @@ def _forecast(params, analysis):
                                         "disabled_algorithms": params.get("disabled_algorithms", [])}
             request["action"] = "forecast"
             analysis = analyze(request)
+        if analysis is None and (params.get("additional_metrics") or params.get("measure_forecast_options")):
+            raise ValueError("Additional forecasts require a verified source population and named additive measures.")
+        if allow_bundle and "measure_forecast_options" in params and (not isinstance(params["measure_forecast_options"],dict)
+                or (params["measure_forecast_options"] and not (analysis or {}).get("additional_metrics"))):
+            raise ValueError("Separate forecast choices need named additional measures.")
+        if allow_bundle and analysis is not None and analysis.get("additional_metrics"):
+            if analysis.get("verified") is not True or analysis.get("verification", {}).get("passed") is not True:
+                raise Insufficient("Analysis must complete before forecasting multiple measures.")
+            from .forecast_measure_bundle import run as run_measures
+            return run_measures(params, analysis, _forecast, deadline=deadline)
         row_count = False
         if analysis is not None:
             if analysis.get("verified") is not True or analysis.get("verification", {}).get("passed") is not True:
@@ -480,6 +518,10 @@ def _forecast(params, analysis):
             params = {**params, **{k: analysis[k] for k in ("metric", "frequency", "series", "sources", "warnings", "series_lineage", "group_series")}}
             if "calendar" in analysis:
                 params["calendar"] = analysis["calendar"]
+            # Use the actually bound restrictions, including exact question
+            # filters, when building forecast scope and resolution inputs.
+            policy = analysis.get("policy", {})
+            params.update({k: policy[k] for k in ("filters", "start", "end") if k in policy and policy[k] is not None})
         evidence = (analysis or {}).get("accounting_evidence", [])
         if params.get("accounting_sign", "reject") != "reject" and not evidence:
             raise ValueError("A debit or credit convention requires original source amounts and indicators.")
@@ -491,7 +533,7 @@ def _forecast(params, analysis):
             ctx.rounding = ROUND_HALF_EVEN
             from .multiresolution import complete_source, requested, run
             if requested(params):
-                report = run(params, analysis, _execute)
+                report = run(params, analysis, _execute, deadline=deadline)
             else:
                 lead_offset = 0
                 if analysis is not None:
@@ -499,7 +541,7 @@ def _forecast(params, analysis):
                     params = check_group_periods(params, analysis)
                 elif "series" in params and frequency(params.get("frequency", "monthly")) == "rolling":
                     params = rolling_input(params)
-                report = _execute(params, row_count=row_count, lead_offset=lead_offset)
+                report = _execute(params, deadline, row_count=row_count, lead_offset=lead_offset)
             if evidence and report["status"] == "ok":
                 report["verification"] = {**report["verification"], "accounting_evidence_sha256": digest(evidence)}
                 report["receipt_sha256"] = receipt(report)

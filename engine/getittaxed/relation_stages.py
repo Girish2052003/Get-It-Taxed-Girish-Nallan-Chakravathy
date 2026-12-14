@@ -45,6 +45,9 @@ def _group_selection(rows, spec, scope, independent):
 
 def _measure(records, measure, rounding, independent):
     if "expression" in measure:
+        from .audit_conversion import expression_guard
+        for row in records:
+            expression_guard(row, measure["expression"])
         evaluator = expressions.evaluate_independent if independent else expressions.evaluate
         fields = measure_fields(measure)
         # A group rounding policy applies to the aggregate once. Per-row
@@ -135,7 +138,16 @@ def _group_record(records, values, spec, unavailable=None):
             if unit is not None:
                 ev.number(values[measure["heading"]])
                 units[measure["heading"]] = unit
+    from .audit_conversion import reduction_basis
+    converted = {field: basis for field in spec["group_by"] if (basis := reduction_basis(records, field)) is not None}
+    for measure in spec["measures"]:
+        if ("field" in measure and measure["aggregate"] not in {"count_nonblank", "count_distinct"}
+                and measure["heading"] not in (unavailable or {})):
+            basis = reduction_basis(records, measure["field"])
+            if basis is not None:
+                converted[measure["heading"]] = basis
     return {"row": refs, "refs": refs, "values": values, "currency_basis": ev.currency_basis(records),
+            **({"conversion_basis": converted} if converted else {}),
             "units": units, "evidence": {"unavailable_fields": unavailable or {}}}
 
 
@@ -147,6 +159,8 @@ def _group_receipt(spec, rows, selected, excluded, groups, output):
             "excluded_rows": excluded, "groups": groups,
             "output_rows": [row["refs"] for row in output], "output_count": len(output),
             "units": [row.get("units", {}) for row in output],
+            **({"conversion_basis": [row.get("conversion_basis", {}) for row in output]}
+               if any(row.get("conversion_basis") for row in output) else {}),
             **({"partial_measure_contract": 1, "unavailable_measures": [row["evidence"]["unavailable_fields"] for row in output]}
                if spec.get("partial_measure_contract") == 1 else {})}
 
@@ -214,6 +228,8 @@ def _project_value(row, column, constants, rounding, independent, preserve_field
         else:
             value = ev.projected_field(row, column)
     else:
+        from .audit_conversion import expression_guard
+        expression_guard(row, column["expression"])
         info = expressions.inspect_expression(column["expression"])
         # A nullable outer join value or an unavailable formula is not a numeric
         # default. Every referenced source operand must be observed before math.
@@ -253,7 +269,12 @@ def _project_record(original, values, columns, unavailable=None):
     carried = {column["heading"]: original["evidence"]["unavailable_fields"][column["field"]]
                    for column in columns if column.get("field") in original.get("evidence", {}).get("unavailable_fields", {})
                    and original["evidence"]["unavailable_fields"][column["field"]].get("partial_measure_contract")}
+    from .audit_conversion import projection_basis
+    converted = {col["heading"]: basis for col in columns
+                 if col["heading"] not in (unavailable or {}) and values[col["heading"]] not in (None, "")
+                 and (basis := projection_basis(original, col)) is not None}
     return {"row": original["refs"], "refs": original["refs"], "values": values, "units": units,
+            **({"conversion_basis": converted} if converted else {}),
             "currency_basis": ev.observed_currencies(original), "outer_nulls": nulls, "evidence": {"unavailable_fields": {**carried, **(unavailable or {})}}}
 
 
@@ -262,6 +283,8 @@ def _project_receipt(spec, rows, output, selected=None, excluded=None):
             "input_count": len(rows), "input_rows": [row["refs"] for row in rows],
             "output_count": len(output), "output_rows": [row["refs"] for row in output],
             "values": [row["values"] for row in output], "units": [row.get("units", {}) for row in output]}
+    if any(row.get("conversion_basis") for row in output):
+        receipt["conversion_basis"] = [row.get("conversion_basis", {}) for row in output]
     if any(row["evidence"]["unavailable_fields"] for row in output):
         receipt["unavailable_measures"] = [row["evidence"]["unavailable_fields"] for row in output]
     if any(key in spec for key in ("filters", "where", "deduplicate", "deduplicate_by")):

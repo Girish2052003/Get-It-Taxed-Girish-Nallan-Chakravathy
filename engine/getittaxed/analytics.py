@@ -16,6 +16,12 @@ from .analytics_clock import ending_day
 from .analytics_temporal import select_calendar, profile, evidence
 from .analytics_relationships import evidence as relationship_evidence
 from .analytics_windows import group_comparisons, verify_running
+from .analytics_period_kpis import period_kpis
+from .analytics_change_drivers import change_drivers
+from .analytics_distribution import describe as describe_distribution
+from .workspace_task_fields import bind_measure, bind_dimensions, validate as validate_field_plan
+from .workspace_scope_intent import bind_scope
+from .analytics_multi_measures import analyze_measures
 from .analytics_transforms import unpivot, currency_conversion, pivot, ranked
 from .analytics_input import (
     COUNT_METRIC, read_tables, combine, scope, resolve, normalize, decimal_value, verify_units, missing,
@@ -336,6 +342,18 @@ def _analyze(params):
     warnings = []
     tables, commitment = read_tables(params.get("source"), params.get("roles", {}), params.get("unpivot"))
     unpivot(tables, params)
+    plan = params.get("_intent_fields", {})
+    validate_field_plan(plan)
+    if "metric" in plan:
+        bound = bind_measure(tables, plan["metric"])
+        if params.get("unpivot") and normalize(bound) != normalize("Value"):
+            raise ValueError("Choose the unpivoted Value measure or remove the unpivot option.")
+        params = {**params, "metric": bound}
+    if "measures" in plan:
+        requested = [bind_measure(tables, item) for item in plan["measures"]]
+        if params.get("additional_metrics") and params["additional_metrics"] != requested:
+            raise ValueError("Additional measures conflict with the current controls. Review or clear them first.")
+        params = {**params,"additional_metrics":requested}
     check_radix = params.get("decimal_separator") == "check"
     if check_radix:
         params = dict(params)
@@ -343,6 +361,10 @@ def _analyze(params):
     base, metric, metrics, duplicates = combine(tables, params, warnings, check_radix=check_radix)
     structural = [row for table in tables for row in table.info.pop("structural_evidence", [])]
     roles = base.roles
+    prior_filters = params.get("filters", {})
+    question_scope = {}
+    if "scope" in plan:
+        params, question_scope = bind_scope(params, base.columns, plan["scope"])
     named_date = roles.get("date")
     records, excluded = scope(base, metric, params, warnings)
     date_basis = None
@@ -364,9 +386,29 @@ def _analyze(params):
     anchor = max(ending_day(r) for r in records) if calendar else None
     available = [c for c in base.columns if c not in metrics and c != roles.get("date") and c != roles.get("target")]
     selected = params.get("dimension")
-    dimensions = [resolve(base.columns, selected)] if selected else available
-    if selected and dimensions[0] not in available:
-        available.append(dimensions[0])
+    explicit_list = params.get("dimensions")
+    if explicit_list is not None and (not isinstance(explicit_list, list) or not 1 <= len(explicit_list) <= 16
+            or not all(isinstance(value, str) and value.strip() for value in explicit_list)):
+        raise ValueError("Choose one to 16 named grouping dimensions.")
+    if selected and explicit_list and "dimensions" not in plan:
+        raise ValueError("Choose a single grouping field or a list of grouping fields, not both.")
+    if "dimensions" in plan:
+        dimensions = bind_dimensions(base.columns, roles, plan["dimensions"])
+        prior = [selected] if selected else (explicit_list or [])
+        filters = prior_filters
+        if any(normalize(name) in {normalize(key) for key in filters}
+               and resolve(base.columns, name) not in dimensions for name in prior):
+            raise ValueError("Clear or review the previous grouping filter before changing grouping fields.")
+        selected = True
+    elif explicit_list:
+        dimensions = [resolve(base.columns, value) for value in explicit_list]
+        selected = True
+    else:
+        dimensions = [resolve(base.columns, selected)] if selected else available.copy()
+    if len(set(dimensions)) != len(dimensions):
+        raise ValueError("Grouping dimensions must be distinct physical fields.")
+    if selected:
+        available.extend(d for d in dimensions if d not in available)
     eligible = params.get("eligible_areas", [])
     if (not isinstance(eligible, list) or any(not isinstance(a, str) or missing(a) for a in eligible)
             or len(eligible) != len(set(eligible))):
@@ -423,6 +465,14 @@ def _analyze(params):
     comparisons = [comparison(records, w, places, calendar=calendar) for w in windows]
     verify_latest_window(series, lineage, comparisons, calendar)
     group_windows = group_comparisons(records, rows, windows, comparisons, calendar, params, warnings)
+    comparative_kpis = period_kpis(records, base, comparisons, group_windows, params, warnings)
+    attribution, drivers = change_drivers(records, rows, comparisons, ranking, params, warnings)
+    distribution_enabled = params.get("analytics_distribution", True)
+    if type(distribution_enabled) is not bool:
+        raise ValueError("analytics_distribution must be true or false.")
+    distribution = describe_distribution(values, places) if distribution_enabled else {}
+    multi = analyze_measures(records,base,tables,metric,metrics,rows,ranking,lineage,comparisons,group_windows,params,warnings,
+                             check_radix=check_radix,rolling=bool(calendar and calendar.rolling_days))
     if params.get("weight_column") and overview["weighted_mean"] is None:
         warnings.append("Weights sum to zero. Weighted mean is undefined.")
     checks = ["snapshot and reader integrity", "named table row counts", "decimal totals versus exact rational sums",
@@ -442,6 +492,14 @@ def _analyze(params):
         checks.append("one lookup match per fact and step, scoped key equality, row identity and linked values")
     if group_windows:
         checks.append("group period membership, sums, changes and contributions versus full period totals")
+    if comparative_kpis:
+        checks.append("comparative business KPIs on reconciled period populations; exact quantities and scoped identity counts")
+    if attribution:
+        checks.append("observed change attribution; independent group membership and exact partition margins")
+    if multi["names"]:
+        checks.append("additional additive measures; exact common row membership, separate units, period sums and rank residuals")
+    if distribution:
+        checks.append("inclusive quantiles, median absolute deviation and exact distribution fences")
     if accounting:
         checks.append("declared accounting polarity and original indicators versus independent signed fractions")
     if converted:
@@ -464,12 +522,18 @@ def _analyze(params):
               "date_basis": date_basis,
               "time_evidence": observed, "temporal_profile": temporal, "calendar_exclusions": closed,
               "metric": metric, "metrics": metrics, "dimensions": available, "roles": roles,
+              "selected_dimensions": dimensions if selected else [],
+              "additional_metrics": multi["names"], "additional_measures":multi,
+              "field_binding": {"metric": metric, "dimensions": dimensions if selected else [],
+                                "focus": plan.get("focus", "default"), "question_scope": question_scope,
+                                "basis": "named source headings and unique declared semantic roles"},
               "lines": len(records), "total": text(grand), "overview": overview,
               "statistics": {"minimum": text(min(values)), "maximum": text(max(values)),
                              "mean": ratio(grand, len(records), places, 1), "median": text(middle),
                              "weighted_mean": overview.get("weighted_mean")},
               "rows": rows, "series": series, "group_series": forecasts or [], "series_lineage": lineage, "frequency": freq,
-              "comparisons": comparisons, "group_comparisons": group_windows,
+              "comparisons": comparisons, "group_comparisons": group_windows, "period_kpis": comparative_kpis,
+              "change_attribution": attribution, "change_drivers": drivers, "distribution": distribution,
               "relationship_evidence": relationship_evidence(records, tables),
               "retention": _retention(records, roles, windows, places),
               "diagnostics": _diagnostics(series, params.get("_learning", {})),

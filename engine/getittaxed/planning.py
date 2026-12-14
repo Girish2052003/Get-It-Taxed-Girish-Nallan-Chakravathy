@@ -240,7 +240,8 @@ def structural_plan_check(plan, template, inventory, *, require_coverage=True, c
             if source_id not in task["depends_on"]:
                 raise PlanError("Every computed variable must have a declared dependency.")
         try:
-            validate_task_grounding(task, template_cells=grounding, cell_policy=cell_policy)
+            validate_task_grounding(task, {"template_snapshot": template, "inventory": inventory, "scope": plan.get("scope", {})},
+                                    template_cells=grounding, cell_policy=cell_policy)
         except ValueError as exc:
             raise PlanError(str(exc)) from exc
     covered = {(cell["sheet"], cell["cell"]): cell for cell in plan["cells"]}

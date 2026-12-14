@@ -79,6 +79,12 @@ public partial class MainWindow
         LearningRequire(panelChoices.First().Id == "chart" && panelChoices.First().Pinned, "The pinned chart did not move to the front.");
         await click(Arrange("Collapse"));
         LearningRequire(panelChoices.First().Collapsed, "Chart did not collapse.");
+        var show = ((StackPanel)panel.Parent!).Children.OfType<WrapPanel>().Single().Children.OfType<Button>()
+            .Single(button => button.Content?.ToString() == "Show");
+        LearningRequire(AutomationProperties.GetName(show) == "Show Explore values", "The chart has no direct, named Show action.");
+        await click(show);
+        LearningRequire(!panelChoices.First().Collapsed && ReferenceEquals(probeChart, chart), "Show lost the chart or its state.");
+        await click(Arrange("Collapse"));
         await click(Arrange("Expand"));
         await click(Arrange("Narrow"));
         LearningRequire(panel.MaxWidth == 480, "Chart did not resize.");

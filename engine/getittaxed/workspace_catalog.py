@@ -6,8 +6,9 @@ import re
 
 from .config import DEFAULTS
 from .modes import MODES, mode_name
+from .forecast_models import MODELS
 
-FACTORY_VERSION = "0.7.0-maximum.1"
+FACTORY_VERSION = "0.7.1-maximum.4"
 RUNTIME = (
     "worker_selection",
     "max_workers",
@@ -224,6 +225,7 @@ def schema(mode, config):
         add(key, default, 4, desc, bounds=(low, high), unit="%" if key.endswith("_pct") else "px")
     add("gradients", True, 4, "Use subtle transitions between surface colours.")
     add("adaptive_effects", True, 4, "Reduce optional visual effects under resource pressure.")
+    add("adaptive_ui_latency", True, 4, "Adjust optional effects after repeated measured interface delays; restore visual quality when responsive.", dependencies=("adaptive_effects",))
     add("font_family", "system", 5, "Use system or the name of an installed font.")
     add("font_size", 14, 5, "Base interface text size before scaling.", bounds=(10, 40), unit="px", level="simple")
     add("font_weight", "normal", 5, "Default emphasis for interface text.", ("normal", "medium", "bold"))
@@ -286,12 +288,16 @@ def schema(mode, config):
         "Adapt unlocked layouts to the current task.",
         dependencies=("adaptation_level", "lock_layout"),
     )
+    add("adaptive_result_focus", True, 12, "Start with task-relevant result sections; open others when needed.", dependencies=("adaptive_layout",))
+    add("guided_actions", True, 15, "Show context-aware shortcuts to applicable result sections.", dependencies=("dynamic_components",))
+    add("show_comparison_component", True, 12, "Generate a period-comparison workspace when checked comparisons exist.", dependencies=("dynamic_components",))
+    add("show_scenario_component", True, 12, "Offer receipt-bound what-if previews when a checked forecast is available.", dependencies=("dynamic_components",))
     add(
         "preferred_component",
         "auto",
         13,
         "Preferred presentation when compatible with the result.",
-        ("auto", "table", "chart", "cards"),
+        ("auto", "table", "chart", "cards", "comparison", "scenario"),
         dependencies=("dynamic_components",),
     )
     add(
@@ -379,25 +385,15 @@ def schema(mode, config):
         unit="periods",
         level="simple",
     )
+    add("analytics_change_drivers", True, 28, "Explain observed period changes using exact group contributions.", level="advanced")
+    add("analytics_distribution", True, 28, "Show exact quantiles, variability and review leads.", level="advanced")
     add("confidence_pct", 90, 29, "Requested prediction interval. Coverage is estimated.", bounds=(1, 99), unit="%")
     add(
         "forecast_model",
         "auto",
         29,
         "Compare eligible models chronologically or choose a method.",
-        (
-            "auto",
-            "ensemble",
-            "naive",
-            "seasonal",
-            "trend",
-            "holt",
-            "moving_average",
-            "sba",
-            "ridge",
-            "quantile_regression",
-            "neural",
-        ),
+        ("auto", "ensemble", *MODELS),
     )
     add("fiscal_month", 1, 29, "First month of the financial year.", bounds=(1, 12))
     add(
@@ -433,7 +429,13 @@ def schema(mode, config):
     add(
         "simulations", 1000, 30, "Number of simulated paths for risk estimates.", bounds=(1, 100000), unit="simulations"
     )
-    add("error_metric", "mae", 38, "Rank forecast candidates by holdout error.", ("mae", "rmse"))
+    add("error_metric", "mae", 38, "Rank forecast candidates by chronological selection error, before the independent holdout.", ("mae", "rmse"))
+    add("forecast_selection_leads", 0, 38, "Model selection across multiple forecast leads. Zero selects an evidence-aware range; explicit values are limited by observed selection targets.", bounds=(0, 256), unit="leads")
+    add("forecast_baseline_policy", "report", 38, "Show all evaluated estimates or require the final holdout to equal or beat the naive baseline.", ("report", "not_worse_than_baseline"))
+    add("forecast_min_coverage_pct", 0, 38, "Optional minimum final holdout interval coverage at the first forecast lead. Zero reports without rejecting.", bounds=(0, 100), unit="%")
+    add("forecast_lag_count", 3, 38, "Number of preceding observations used by fitted lag models.", bounds=(1, 12), unit="periods")
+    add("forecast_neighbors", 5, 38, "Number of nearest observed analogs for lag KNN.", bounds=(1, 32))
+    add("forecast_ridge_pct", 5, 38, "Regularization strength for the multi-lag ridge model.", bounds=(1, 100), unit="%")
     for key, low, high, default, minimum, unit, desc in (
         ("backtest_windows", 0, 256, 0, 2, "periods", "Rolling validation periods."),
         ("calibration_windows", 0, 256, 0, 2, "periods", "Periods reserved for interval calibration."),

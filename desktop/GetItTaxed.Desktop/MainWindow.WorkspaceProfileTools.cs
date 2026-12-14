@@ -64,11 +64,22 @@ public partial class MainWindow
         var resets = WsRow(body);
         WsButton(resets, "Reset appearance", () => ResetWorkspaceAsync(new() { ["group"] = "appearance" }, "Restore appearance defaults?"));
         WsButton(resets, "Reset adaptation", () => ResetWorkspaceAsync(new() { ["group"] = "intelligence" }, "Restore adaptive settings?"));
+        WsButton(resets, "Reset app settings", () => ResetWorkspaceAsync(new() { ["group"] = "maximum_application" },
+            "Reset all workspace profiles, shared limits and learning settings? Review all four steps first. This keeps your saved audits and permissions."));
         WsButton(resets, "Restore shared runtime limits", () => ResetWorkspaceAsync(new() { ["group"] = "runtime" },
             "Restore shared limits for every mode? Your profile overrides will remain in effect."));
         wsRuntimeUndo = WsButton(resets, "Undo shared limit reset", () => ResetWorkspaceAsync(new() { ["group"] = "runtime_undo" },
             "Restore the previous shared limits for every mode?"));
         wsRuntimeUndo.IsEnabled = false;
+        WsButton(resets, "Forget learned views in this workspace", async () =>
+        {
+            if (!await WsConfirm("Clear the learned view choices for this mode and workspace? Your saved settings, reports and other learning stay unchanged.")) return;
+            var request = new JsonObject { ["mode"] = WorkspaceMode };
+            if (wsSelectedCompany.Length > 0) request["company"] = wsSelectedCompany;
+            if (wsSelectedWorkspace.Length > 0) request["workspace_id"] = wsSelectedWorkspace;
+            await RequestAsync("workspace.ui.forget", request);
+            wsStatus.Text = "Learned view choices cleared for this workspace. Saved preferences are unchanged.";
+        });
         WsButton(resets, "Maximum Experience", () => ReviewWorkspaceAsync("workspace.save",
             new() { ["preset"] = "maximum" }, "Apply Maximum Experience within the current permissions?"));
     }
@@ -79,7 +90,9 @@ public partial class MainWindow
         wsEditorLevels.Clear();
         wsSearchCatalog.Clear();
         var categories = wsConfig["categories"].Entries().ToArray();
-        wsFactoryNote.Text = "Start with simple settings. Search to find any option, including advanced ones.";
+        wsFactoryNote.Text = "Search by name to find a setting, including advanced options.";
+        if (wsConfig["factory_reset_progress"].Text("status") is "running" or "incomplete")
+            wsFactoryNote.Text += " A reset stopped early. Choose Reset app settings to review what is left.";
         var list = new StackPanel();
         var picker = new Expander { Header = "Browse all settings categories", Content = list };
         wsSettings.Children.Add(picker);
@@ -109,6 +122,116 @@ public partial class MainWindow
                 row.Children.Add(new Expander { Header = "Shared settings", Content = details });
             }
             wsSearchIndex.Add((row, label + " " + description + " " + destination));
+        }
+    }
+
+    // Read the current controls before a profile reload. This also catches unfinished
+    // numeric edits and the method list, which has no text-change event.
+    private readonly Dictionary<string, List<Func<bool>>> wsSharedDrafts = new();
+    private TextBox? probeSharedInput;
+    private bool HasSharedDrafts(string? except = null) =>
+        wsSharedDrafts.Any(section => section.Key != except && section.Value.Any(changed => changed()));
+
+    // These controls are delegated to the owning stores, not saved as workspace
+    // overrides. The existing reviewed-change dialog handles exact confirmation.
+    private void RenderSharedTuning()
+    {
+        wsSharedDrafts.Clear();
+        probeSharedInput = null;
+        foreach (var section in wsConfig["shared_configuration"].Entries())
+        {
+            string subsystem = section.Text("id"), label = section.Text("label");
+            if (subsystem is not ("aicl" or "alia")) continue;
+            var body = OptionalSection(wsSettings, label, out var group);
+            WsLabel(body, "These shared settings apply to all modes. Review and apply here, separately from profile changes. Permissions and installed assets stay unchanged.");
+            wsEditorLevels[group] = "expert";
+            var terms = new List<string> { label, subsystem, "learning intelligence resources settings" };
+            if (!section.Flag("available"))
+            {
+                WsLabel(body, section.Text("reason"));
+                wsSearchIndex.Add((group, string.Join(" ", terms)));
+                continue;
+            }
+            var readers = new Dictionary<string, Func<JsonNode?>>();
+            var initial = new JsonObject();
+            var edits = wsSharedDrafts[subsystem] = new List<Func<bool>>();
+            foreach (var item in section["fields"].Entries())
+            {
+                string key = item.Text("key"), title = item.Text("label"), kind = item.Text("type");
+                var wrap = new StackPanel();
+                var row = WsRow(wrap);
+                initial[key] = item["current"]?.DeepClone();
+                Element editor;
+                if (kind == "algorithm_exclusions")
+                {
+                    editor = BuildAlgorithmExclusions(item, out var read);
+                    readers[key] = read;
+                    edits.Add(() => !JsonNode.DeepEquals(read(), initial[key]));
+                }
+                else if (kind == "choice")
+                {
+                    var choices = item["options"].Entries().Select(WsValue).ToArray();
+                    var choice = new ComboBox { ItemsSource = choices, SelectedItem = WsValue(item["current"]) };
+                    edits.Add(() => choice.SelectedItem?.ToString() != WsValue(initial[key]));
+                    editor = choice;
+                    readers[key] = () => JsonValue.Create(choice.SelectedItem?.ToString()
+                        ?? throw new UserInputException("Choose a value for " + title));
+                }
+                else if (kind == "bool")
+                {
+                    var toggle = new CheckBox { Content = "Enabled", IsChecked = item.Flag("current") };
+                    edits.Add(() => toggle.IsChecked != item.Flag("current"));
+                    editor = toggle; readers[key] = () => JsonValue.Create(toggle.IsChecked is true);
+                }
+                else
+                {
+                    var input = new TextBox { Text = WsValue(item["current"]) };
+                    if (IntelligenceProbe) probeSharedInput ??= input;
+                    edits.Add(() => WsText(input) != WsValue(initial[key]));
+                    editor = input;
+                    readers[key] = () =>
+                    {
+                        if (kind == "int" && long.TryParse(WsText(input), System.Globalization.NumberStyles.Integer,
+                                System.Globalization.CultureInfo.InvariantCulture, out long whole))
+                            return JsonValue.Create(whole);
+                        if (kind == "number" && decimal.TryParse(WsText(input), System.Globalization.NumberStyles.AllowDecimalPoint |
+                                System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out decimal amount))
+                            return JsonValue.Create(amount);
+                        throw new UserInputException("Use a valid number for " + title);
+                    };
+                }
+                WsField(row, title, editor, 255);
+                var help = new StackPanel { MaxWidth = 390 };
+                WsLabel(help, item.Text("description"));
+                WsLabel(help, $"Factory {WsValue(item["factory"])} · Current {WsValue(item["current"])} {item.Text("unit")}");
+                if (item["min"] is not null) WsLabel(help, $"Range {item["min"]} – {item["max"]}");
+                row.Children.Add(help);
+                body.Children.Add(wrap);
+                string words = $"{label} {key} {title} {item.Text("description")} {item.Text("unit")}";
+                terms.Add(words); wsSearchIndex.Add((wrap, words));
+            }
+            var controls = WsRow(body);
+            WsButton(controls, "Review shared tuning", () =>
+            {
+                var values = new JsonObject();
+                foreach (var (key, read) in readers)
+                {
+                    JsonNode? value = read();
+                    if (!JsonNode.DeepEquals(value, initial[key])) values[key] = value;
+                }
+                if (values.Count == 0) { wsStatus.Text = "No shared tuning changes to review."; return Task.CompletedTask; }
+                return ReviewWorkspaceAsync("workspace.save", new() { ["shared_settings"] = new JsonObject
+                    { ["subsystem"] = subsystem, ["values"] = values } }, "Apply these shared intelligence settings?");
+            });
+            WsButton(controls, "Restore shared defaults", () => ReviewWorkspaceAsync("workspace.reset",
+                new() { ["group"] = subsystem == "aicl" ? "aicl_tuning" : "alia_resources" },
+                "Restore this subsystem's tuning defaults without changing permissions?"));
+            var permissions = OptionalSection(body, "Permissions (managed separately)");
+            foreach (var item in section["permissions"].Entries())
+                WsLabel(permissions, $"{JsonFields.Label(item.Text("key"))}: {WsValue(item["current"])}");
+            WsButton(WsRow(permissions), "Open Learning", () => NavigateBehaviorPageAsync("Learning"));
+            wsSearchIndex.Add((group, string.Join(" ", terms)));
+            wsSearchIndex.Add((controls, string.Join(" ", terms)));
         }
     }
 
@@ -161,7 +284,7 @@ public partial class MainWindow
     }
 
     private static bool SharedReset(string method, JsonObject request) =>
-        method == "workspace.reset" && request.Text("group") is "runtime" or "runtime_undo";
+        method == "workspace.reset" && request.Text("group") is "runtime" or "runtime_undo" or "maximum_application";
 
     private async Task ReviewWorkspaceAsync(string method, JsonObject request, string title)
     {
@@ -183,7 +306,9 @@ public partial class MainWindow
                 throw new UserInputException("The private engine could not validate the proposed changes.");
             var changes = review["changes"].Entries().Select(change =>
                 JsonFields.Label(change.Text("key")) + "   " + WsValue(change["before"]) + " → " + WsValue(change["after"])).ToArray();
-            string warning = wsDirty ? "Unsaved profile edits will be discarded." : "";
+            string warning = HasSharedDrafts(request["shared_settings"].Text("subsystem"))
+                ? "Other unsaved settings, including shared changes, will be discarded."
+                : wsProfileDirty ? "Unsaved profile edits will be discarded." : "";
             string overview = string.Join(Environment.NewLine, changes.Take(12));
             if (changes.Length > 12) overview += Environment.NewLine + $"Plus {changes.Length - 12} more settings. See full review in Settings.";
             wsChangeReview.Text = string.Join(Environment.NewLine, changes) + Environment.NewLine + WsDetails(review["consequences"]);
@@ -212,7 +337,7 @@ public partial class MainWindow
         WsButton(buttons, "Apply reviewed batch", async () =>
         {
             if (wsReviewApply is not { } batch) throw new UserInputException("Review a new batch first.");
-            if (!await WsConfirm("Apply all these changes? Unsaved profile edits will be discarded.")) return;
+            if (!await WsConfirm("Apply all reviewed changes? Other unsaved settings will be discarded.")) return;
             wsReviewApply = null;
             await WriteWorkspaceAsync(batch.method, batch.parameters);
         });

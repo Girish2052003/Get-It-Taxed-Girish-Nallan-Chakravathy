@@ -21,7 +21,8 @@ public partial class MainWindow
     private readonly Dictionary<string, Element> wsEditors = new();
     private readonly List<(Element Row, string Search)> wsSearchIndex = new();
     private Button wsSaveButton = null!;
-    private bool wsDirty, savingWorkspace;
+    private bool wsProfileDirty, savingWorkspace;
+    private bool wsDirty => wsProfileDirty || HasSharedDrafts();
     private JsonObject WsConfigured => wsConfig["editing"] as JsonObject ?? wsConfig["configured"] as JsonObject ?? WsEffective;
 
     private async Task SwitchWorkspaceNamespaceAsync()
@@ -35,7 +36,9 @@ public partial class MainWindow
             box.Text = "";
         ClearWorkspaceResults(); ClearAnalysisOptions();
         wsConversation.Children.Clear(); wsSettings.Children.Clear(); wsEditors.Clear(); wsReaders.Clear(); wsSearchIndex.Clear();
-        wsDirty = false;
+        wsSharedDrafts.Clear();
+        probeSharedInput = null;
+        wsProfileDirty = false;
         wsStatus.Text = "Workspace changed. Select the data to use here.";
         RefreshWorkspaceAvailability();
         await LoadWorkspaceAsync();
@@ -100,7 +103,7 @@ public partial class MainWindow
         var client = engine;
         try
         {
-            if (wsDirty && !await WsConfirm("Discard unsaved profile changes and switch modes?")) return;
+            if (wsDirty && !await WsConfirm("Discard unsaved settings and switch modes?")) return;
             var response = await RequestAsync("workspace.settings", ScopedProfile(new() { ["mode"] = AuditModes[next].Id }));
             if (closing || !ReferenceEquals(client, engine)) return;
             AdoptWorkspaceProfile(next, response);
@@ -117,13 +120,13 @@ public partial class MainWindow
     {
         if (request.Flag("clear_history") || request.Flag("clear_forecasts"))
         {
-            if (await WsConfirm(message + (wsDirty ? " Unsaved profile edits will be discarded." : "")))
+            if (await WsConfirm(message + (wsDirty ? " Unsaved settings will be discarded." : "")))
                 await WriteWorkspaceAsync("workspace.reset", request);
             return;
         }
         await ReviewWorkspaceAsync("workspace.reset", request, message);
     }
-    private Task SaveWorkspaceAsync()
+    private async Task SaveWorkspaceAsync()
     {
         var values = new JsonObject();
         foreach (var (key, read) in wsReaders)
@@ -131,8 +134,14 @@ public partial class MainWindow
             var value = read();
             if (!JsonNode.DeepEquals(value, WsConfigured[key])) values[key] = value;
         }
-        if (values.Count == 0) { wsStatus.Text = "No profile changes to save."; wsDirty = false; return Task.CompletedTask; }
-        return WriteWorkspaceAsync("workspace.save", new() { ["values"] = values });
+        if (values.Count == 0)
+        {
+            wsProfileDirty = false;
+            wsStatus.Text = HasSharedDrafts() ? "Choose Review shared tuning to save your shared changes." : "No profile changes to save.";
+            return;
+        }
+        if (HasSharedDrafts() && !await WsConfirm("Save the profile and discard unsaved shared settings? Cancel to keep editing.")) return;
+        await WriteWorkspaceAsync("workspace.save", new() { ["values"] = values });
     }
     private async Task WriteWorkspaceAsync(string method, JsonObject request)
     {
@@ -162,9 +171,12 @@ public partial class MainWindow
                 await RefreshSharedRuntimeAsync();
                 if (closing || !ReferenceEquals(client, engine)) return;
             }
-            else if (method == "workspace.reset" || request.ContainsKey("import_path")) ResetAdaptiveDrafts();
+            if ((method == "workspace.reset" && (!SharedReset(method, request) || request.Text("group") == "maximum_application")) || request.ContainsKey("import_path")) ResetAdaptiveDrafts();
             AdoptWorkspaceProfile(wsModeIndex, response, preserveSession: true);
-            wsStatus.Text = SharedReset(method, request) ? "Shared runtime limits updated. Profile overrides remain in effect." :
+            wsStatus.Text = response["factory_reset"] is JsonObject factory ?
+                (factory.Text("status") == "complete" ? "All four groups of settings were reset." : "The reset stopped early. Open Settings to check what is left.") :
+                response["shared_applied"] is JsonObject ? "Learning settings saved for all modes. Your permissions stayed the same." :
+                SharedReset(method, request) ? "Shared runtime limits updated. Profile overrides remain in effect." :
                 request.Flag("clear_history") ? "Conversation history cleared." :
                 method == "workspace.save" ? "Profile saved. New work will use the displayed values." : "Overrides removed. The displayed values include any inherited settings.";
         }
@@ -199,7 +211,7 @@ public partial class MainWindow
             }
             RenderWorkspaceHistory(response["history"] as JsonArray ?? new());
             ApplyWorkspaceAppearance();
-            wsDirty = false;
+            wsProfileDirty = false;
         }
         finally { wsLoading = false; RefreshWorkspaceAvailability(); }
     }
@@ -232,6 +244,7 @@ public partial class MainWindow
     {
         wsSettings.Children.Clear(); wsReaders.Clear(); wsEditors.Clear(); wsSearchIndex.Clear();
         BuildSettingsIndex();
+        RenderSharedTuning();
         foreach (var section in wsConfig["schema"].Entries().OfType<JsonObject>().GroupBy(row => row.Text("category", "General")))
         {
             string category = section.Key;
@@ -258,16 +271,16 @@ public partial class MainWindow
                 {
                     var toggle = new CheckBox { Content = "Enabled", IsChecked = WsConfigured.Flag(key), Foreground = WsColor("#172E39") };
 #if WINDOWS
-                    toggle.Checked += (_, _) => wsDirty = true; toggle.Unchecked += (_, _) => wsDirty = true;
+                    toggle.Checked += (_, _) => wsProfileDirty = true; toggle.Unchecked += (_, _) => wsProfileDirty = true;
 #else
-                    toggle.IsCheckedChanged += (_, _) => wsDirty = true;
+                    toggle.IsCheckedChanged += (_, _) => wsProfileDirty = true;
 #endif
                     editor = toggle; wsReaders[key] = () => JsonValue.Create(toggle.IsChecked is true);
                 }
                 else if (item["options"] is JsonArray options)
                 {
                     var choice = new ComboBox { ItemsSource = options.Entries().Select(WsValue).ToArray(), SelectedItem = WsValue(value) };
-                    choice.SelectionChanged += (_, _) => { if (!wsLoading) wsDirty = true; };
+                    choice.SelectionChanged += (_, _) => { if (!wsLoading) wsProfileDirty = true; };
                     editor = choice;
                     wsReaders[key] = () => options.Entries().FirstOrDefault(option => WsValue(option) == choice.SelectedItem?.ToString())?.DeepClone()
                         ?? throw new UserInputException("Choose a value for " + label);
@@ -275,7 +288,7 @@ public partial class MainWindow
                 else
                 {
                     var input = new TextBox { Text = value?.ToString() ?? "" };
-                    input.TextChanged += (_, _) => { if (!wsLoading && WsText(input) != (value?.ToString() ?? "")) wsDirty = true; };
+                    input.TextChanged += (_, _) => { if (!wsLoading && WsText(input) != (value?.ToString() ?? "")) wsProfileDirty = true; };
                     editor = input;
                     wsReaders[key] = () =>
                     {

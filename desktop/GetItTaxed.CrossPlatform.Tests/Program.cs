@@ -14,8 +14,11 @@ namespace GetItTaxed.CrossPlatform.Tests;
 internal static class Program
 {
     [STAThread]
-    public static int Main(string[] args) => AppBuilder.Configure<ContractApp>().UseSkia().WithInterFont()
-        .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).StartWithClassicDesktopLifetime(args);
+    public static int Main(string[] args) => args.Contains("--resource-policy-only", StringComparer.Ordinal)
+        ? ResourcePolicyChecks.Run()
+        : AppBuilder.Configure<ContractApp>().UseSkia().WithInterFont()
+            .With(new Avalonia.Media.FontManagerOptions { DefaultFamilyName = "avares://Avalonia.Fonts.Inter/Assets#Inter" })
+            .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).StartWithClassicDesktopLifetime(args);
 }
 
 public sealed class ContractApp : Application
@@ -65,6 +68,8 @@ public sealed class ContractApp : Application
                     evidence["adaptive_visuals"] = await window.ExerciseAdaptiveVisualsAsync();
                 else if (desktop.Args?.Contains("--workspace-only", StringComparer.Ordinal) is true)
                     evidence["workspace"] = await window.ExerciseWorkspaceAsync(engine, run, data);
+                else if (desktop.Args?.Contains("--intelligence-round2-only", StringComparer.Ordinal) is true)
+                    evidence["intelligence_round2"] = await window.ExerciseRound2WorkspaceAsync(engine, run, data);
                 else if (aliaOnly || provisioningOnly)
                     evidence["alia_bindings"] = await window.ExerciseAliaBindingsAsync(engine, run, data, provisioningOnly);
                 else if (adaptiveOnly)

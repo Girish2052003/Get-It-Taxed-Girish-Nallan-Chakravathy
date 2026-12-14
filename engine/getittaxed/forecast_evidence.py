@@ -141,6 +141,8 @@ def _tables(result, accounting=None):
     meta += [(k, json.dumps(result[k], sort_keys=True, ensure_ascii=False)) for k in (
         "settings", "interval", "diagnostics", "decisions", "evaluation", "verification")]
     yield "Method and limits", ("Field", "Value"), meta
+    if result.get("quality"):
+        yield "Forecast quality", ("Field", "Value"), ((k, "" if v is None else str(v)) for k, v in result["quality"].items())
     if result.get("calendar"):
         yield "Calendar", ("Field", "Position", "Value"), (
             (key, str(i), str(value))
@@ -165,6 +167,10 @@ def _tables(result, accounting=None):
                     "accounting_sign", "signed_value")
         yield "Accounting signs", headings, (
             tuple(str(row[col]) if row.get(col) is not None else "" for col in headings) for row in accounting)
+    if any(trial.get("by_lead") for trial in result["trials"]):
+        yield "Selection by lead", ("model", "lead", "windows", "mae", "rmse", "bias", "absolute_loss_sum", "squared_loss_sum", "folds_sha256"), (
+            (trial["model"], *(str(row[k]) for k in ("lead", "windows", "mae", "rmse", "bias", "absolute_loss_sum", "squared_loss_sum", "folds_sha256")))
+            for trial in result["trials"] for row in trial.get("by_lead", []))
     if result.get("series_lineage"):
         yield "Source rows", ("Period", "Source row"), (
             (row["date"], ref) for row in result["series_lineage"] for ref in row["evidence"])
@@ -173,13 +179,33 @@ def _tables(result, accounting=None):
         ("Forecast", result["predictions"], ("date", "value", "lower", "upper")),
         ("Hypothetical", result["scenario"], ("date", "value", "lower", "upper")),
         ("Errors by lead", result["backtest"]["by_lead"], (
-            "lead", "windows", "mae", "rmse", "bias", "calibration_count", "empirical_radius", "holdout_coverage")),
+            "lead", "windows", "mae", "rmse", "bias", "calibration_count", "empirical_radius", "holdout_coverage",
+            "wape_pct", "baseline_wape_pct", "mae_skill_pct", "baseline_comparison")),
         ("Held out", result["backtest"]["folds"], ("trained_through", "date", "prediction", "actual", "baseline")),
-        ("Model trials", result["trials"], ("model", "family", "mae", "rmse", "windows", "trial_sha256")),
+        ("Model trials", result["trials"], ("model", "family", "mae", "rmse", "windows", "origins", "selection_population_sha256", "trial_sha256")),
         ("Sources", result["sources"], ("path", "sheet", "sha256")),
     ):
         if items:
-            yield name, columns, (tuple(str(row.get(key, "")) for key in columns) for row in items)
+            yield name, columns, (tuple("" if row.get(key) is None else str(row[key]) for key in columns) for row in items)
+
+    if result.get("measure_forecasts"):
+        bundle = result["measure_forecasts"]
+        yield "Measure forecast status", ("Measure", "Status", "Coverage", "Sheet prefix", "Unit basis", "Summary", "Requested choices"), (
+            (row["metric"], row["status"], row["coverage"], f"M{i}" if row["status"]=="ok" else "", row["unit_basis"], row["summary"], json.dumps(row.get("requested_options",{}), sort_keys=True))
+            for i,row in enumerate(bundle["results"],1))
+        for i,entry in enumerate(bundle["results"],1):
+            if entry["status"] != "ok":
+                continue
+            child=entry["report"]
+            if child["receipt_sha256"] != receipt(child):
+                raise ArithmeticError("An additional forecast changed before export.")
+            names=set()
+            for title, headings, rows in _tables(child):
+                name=(f"M{i} "+title)[:31]
+                if name in names:
+                    raise ArithmeticError("Additional forecast worksheet names collide.")
+                names.add(name)
+                yield name,headings,rows
 
 
 def _path(raw, source):

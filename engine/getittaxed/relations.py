@@ -758,7 +758,7 @@ def _source(node, op, context, verify, trace, files, checked, seen):
 def _join_row(left, right, left_cols, right_cols, how):
     if how in ("semi", "anti"):
         return {**left}
-    values, blank, unavailable, refs, units = {}, [], {}, [], {}
+    values, blank, unavailable, refs, units, converted = {}, [], {}, [], {}, {}
     for row, columns in ((left, left_cols), (right, right_cols)):
         if row is None:
             values.update(dict.fromkeys(columns))
@@ -766,6 +766,7 @@ def _join_row(left, right, left_cols, right_cols, how):
         else:
             values.update(row["values"])
             units.update(row.get("units", {}))
+            converted.update(row.get("conversion_basis", {}))
             blank.extend(row.get("outer_nulls", []))
             unavailable.update(row["evidence"].get("unavailable_fields", {}))
             refs.extend(row["refs"])
@@ -775,6 +776,7 @@ def _join_row(left, right, left_cols, right_cols, how):
         "outer_nulls": blank,
         "refs": refs,
         "units": units,
+        **({"conversion_basis": converted} if converted else {}),
         "evidence": {"unavailable_fields": unavailable},
     }
 

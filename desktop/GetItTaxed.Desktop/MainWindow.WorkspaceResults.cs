@@ -84,6 +84,8 @@ public partial class MainWindow
         {
             WsLabel(card, analytics.Text("summary"), 17);
             ShowEventDateBasis(card, analytics);
+            if (analytics["selected_dimensions"] is JsonArray { Count: > 1 } groups)
+                WsLabel(card, "Separate breakdowns by " + string.Join(", ", groups.Entries().Select(x => x.TextValue())) + ". Follow-up questions keep these fields until you change the grouping or source.");
             WsLabel(card, analytics["verification"].Text("scope"));
             foreach (var warning in analytics["warnings"].Entries()) WsLabel(card, warning.ToString());
             ShowSourceBoundaries(card, analytics);
@@ -134,7 +136,10 @@ public partial class MainWindow
         WsDetail(section, "Combined group projections", forecast["bottom_up"]);
         WsDetail(section, "Scenario assumptions and decisions", forecast["decisions"]);
         WsDetail(section, "Prediction interval and calibration", forecast["interval"]);
-        WsDetail(section, "Model selection trials", forecast["trials"]);
+        WsDetail(section, "Forecast quality and relative errors", forecast["quality"]);
+        if (forecast["evaluation"]?["selection_leads"] is JsonValue leads)
+            WsLabel(section, $"Model selection checked {WsValue(leads)} lead(s) and {WsValue(forecast["evaluation"]?["selection_pairs"])} forecast/actual pairs before the independent holdout.");
+        WsDetail(section, "Model selection trials by lead", forecast["trials"]);
         WsDetail(section, "Backtesting and error metrics", forecast["backtest"]);
         WsDetail(section, "Methods skipped", forecast["skipped"]);
         WsDetail(section, "Diagnostics and evidence checks", forecast["diagnostics"]);
@@ -146,8 +151,12 @@ public partial class MainWindow
     {
         WsDetail(section, "Totals and distributions", analytics["overview"]);
         WsDetail(section, "Statistics", analytics["statistics"]);
+        WsDetail(section, "Distribution and unusual observations", analytics["distribution"]);
         WsDetail(section, "Interpreted columns", analytics["roles"]);
+        BuildAdditionalMeasures(section, analytics);
 
+        bool hasComparisonBoard = WsEffective.Flag("dynamic_components") && WsEffective.Flag("show_comparison_component")
+            && analytics["comparisons"].Entries().Any();
         var allRows = analytics["rows"].Entries().OfType<JsonObject>().ToArray();
         string[] dimensions = allRows.Select(row => row.Text("dimension")).Distinct().ToArray();
         if (dimensions.Length > 0)
@@ -162,11 +171,27 @@ public partial class MainWindow
                 WsTable(view, group + "   ·   " + analytics.Text("metric"), null, "group", "value",
                     ["lines", "quantity", "invoices", "customers", "contribution_pct", "achievement_pct"],
                     allRows.Where(item => item.Text("dimension") == group).ToArray());
+                var details = hasComparisonBoard ? OptionalSection(view, "All group comparison records") : view;
+                WsTable(details, "Comparative business KPIs", null, "kpi", "current",
+                    ["group", "period", "previous", "difference", "change_pct", "unit"],
+                    analytics["period_kpis"].Entries().OfType<JsonObject>().Where(item => item.Text("dimension") == group).ToArray());
+                var changes = OptionalSection(details, "What drove the recorded change?");
+                WsLabel(changes, "These are arithmetic contributions, not causes. A blank side means there were no observed records for that group, not proven zero activity.");
+                WsTable(changes, "Change attribution", null, "period", "net_change",
+                    ["positive_contributions", "negative_contributions", "omitted_groups_with_observations"],
+                    analytics["change_attribution"].Entries().OfType<JsonObject>().Where(item => item.Text("dimension") == group).ToArray());
+                WsTable(changes, "Change drivers", null, "group", "observed_change",
+                    ["period", "current", "previous", "observed_in", "absolute_movement_share_pct"],
+                    analytics["change_drivers"].Entries().OfType<JsonObject>().Where(item => item.Text("dimension") == group).ToArray());
                 ApplyWorkspaceAppearance();
             }
             choose.SelectionChanged += (_, _) => Draw(); Draw();
         }
-        WsTable(section, "Period comparisons", analytics["comparisons"], "period", "current", ["previous","difference","change_pct"]);
+        var comparisons = hasComparisonBoard ? OptionalSection(section, "All period comparison records") : section;
+        WsTable(comparisons, "Period comparisons", analytics["comparisons"], "period", "current", ["previous","difference","change_pct"]);
+        WsTable(comparisons, "Overall comparative business KPIs", null, "kpi", "current",
+            ["period", "previous", "difference", "change_pct", "unit"],
+            analytics["period_kpis"].Entries().OfType<JsonObject>().Where(item => item["dimension"] is null).ToArray());
         WsTable(section, "Historical series", analytics["series"], "date", "value", []);
         WsTable(section, "Pivot cells", analytics["pivot_cells"], "row", "value", ["column", "lines"]);
         WsDetail(section, "Pivot totals", analytics["pivot_totals"]);

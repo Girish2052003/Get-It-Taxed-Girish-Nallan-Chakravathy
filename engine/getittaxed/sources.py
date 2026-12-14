@@ -24,12 +24,13 @@ from openpyxl.utils.datetime import CALENDAR_MAC_1904, CALENDAR_WINDOWS_1900, fr
 
 from . import source_snapshots
 from .source_signatures import detected_workbook
+from .source_tree import walk_topdown
 from . import workbooks as wb
 from .source_grid import grid_tables as _grid_tables, retained_header_candidate
 from .source_store import ShardWriter, content_digest, iter_rows, publish_content
 from .source_archives import ARCHIVE_CONTRACT, ArchiveBudget, archive_format, members as archive_members, retain_member, verify_membership
 
-INDEX_VERSION = "v19"
+INDEX_VERSION = "v24"
 FORMATS = {
     *source_snapshots.FORMATS,
     ".xls",
@@ -575,29 +576,50 @@ def _load_json(text):
 
 
 def _json_tables(path, fmt):
+    from .source_json import nested_scalar_fields
+
     def table(name, rows):
         columns, seen = [], set()
+        original_names, derived_names = set(), {}
+        metadata = {
+            "format": fmt[1:],
+            "record_type": "table",
+            "position": "line" if fmt != ".json" else "one_based_item",
+        }
+
+        def admit(key):
+            if key not in seen:
+                seen.add(key)
+                columns.append(key)
 
         def records():
             for i, val in rows:
                 if not isinstance(val, dict):
                     raise ValueError(f"Expected an object at record {i}")
+                # Keep the original value and record grain. A reversible
+                # JSON Pointer exposes nested object scalars; arrays are not
+                # exploded, copied into other rows or silently summed.
                 for key in val:
-                    if key not in seen:
-                        seen.add(key)
-                        columns.append(key)
-                yield i, val, {}
+                    if key in derived_names:
+                        raise ValueError("A literal JSON field collides with a derived JSON Pointer column")
+                    original_names.add(key)
+                    admit(key)
+                fields, pointers = {}, {}
+                for key, pointer, value in nested_scalar_fields(val):
+                    if key in original_names:
+                        raise ValueError("A derived JSON Pointer column collides with a literal JSON field")
+                    if derived_names.setdefault(key, pointer) != pointer:
+                        raise ValueError("Ambiguous nested JSON field identity")
+                    admit(key)
+                    fields[key] = value
+                    pointers[key] = pointer
+                if pointers:
+                    metadata["json_pointer_columns"] = derived_names
+                    yield i, {**val, **fields}, {"json_pointers": pointers}
+                else:
+                    yield i, val, {}
 
-        return (
-            name,
-            columns,
-            {
-                "format": fmt[1:],
-                "record_type": "table",
-                "position": "line" if fmt != ".json" else "one_based_item",
-            },
-            records(),
-        )
+        return name, columns, metadata, records()
 
     with open(path, encoding="utf-8-sig") as source:
         if fmt != ".json":
@@ -709,6 +731,9 @@ def _tables(path, fmt):
         from .source_interchange import interchange_tables
 
         return interchange_tables(path, fmt)
+    if fmt == ".docx":
+        from .source_word import word_tables
+        return word_tables(path)
     return _text_tables(path, fmt)
 
 
@@ -911,7 +936,7 @@ def _index_sources(root, cache_dir, storage, emit=None, *, include_hidden=True, 
                 entry["table_ids"].append(table_id)
             if not details:
                 entry.update(status="empty", error="No table or text records available")
-            elif fmt in {".pdf", ".docx", ".txt"}:
+            elif all(description["metadata"].get("record_type") == "text" for _, description in details):
                 entry.update(status="text_only")
 
     def report_entry(entry):
@@ -946,7 +971,7 @@ def _index_sources(root, cache_dir, storage, emit=None, *, include_hidden=True, 
         return not include_hidden and (path.name.startswith(".") or
             bool(getattr(attributes, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_HIDDEN))
 
-    for sub, dirs, names in os.walk(folder, onerror=traversal_error):
+    for sub, dirs, names in walk_topdown(folder, onerror=traversal_error):
         for d in list(dirs):
             loc = Path(sub) / d
             try:
@@ -1210,6 +1235,8 @@ def verify_inventory_integrity(inventory, *, require_current_reader=False):
         from .workbook_features import first_snapshot_computation, first_snapshot_text_difference
 
         inspected = set()
+        word_populations = {t["path"] for t in inventory.get("tables", [])
+                            if t.get("metadata", {}).get("word_table_contract") == 1}
         for source in files:
             fmt = Path(source["path"]).suffix.lower()
             snapshot = source.get("snapshot_path")
@@ -1218,6 +1245,39 @@ def verify_inventory_integrity(inventory, *, require_current_reader=False):
                     raise SourceCompatibilityError(inventory.get("index_version"), source["path"],
                                                    {"feature": "workbook_signature_under_other_name"})
                 fmt = source.get("detected_format", fmt)
+                if fmt == ".docx" and source["path"] not in word_populations:
+                    from .source_word import has_word_tables
+                    try:
+                        has_tables = has_word_tables(snapshot)
+                    except (ValueError, KeyError, OSError, ET.XMLSyntaxError, zipfile.BadZipFile):
+                        has_tables = source.get("status") in {"indexed", "text_only"}
+                    if has_tables:
+                        raise SourceCompatibilityError(inventory.get("index_version"), source["path"],
+                                                       {"feature": "word_table_population"})
+                if fmt in {".html", ".htm"} and source.get("status") in {"processing_failure", "unsupported"}:
+                    # An older flat-header reader could refuse an otherwise
+                    # valid explicit spanning header. Check the first current
+                    # table descriptor; late failures still need full indexing.
+                    try:
+                        with closing(source_snapshots.read(snapshot, fmt)) as current:
+                            _, _, metadata, _ = next(current)
+                        expanded_html = metadata.get("html_header_contract") == 1
+                    except (ValueError, StopIteration, OSError, ET.XMLSyntaxError):
+                        expanded_html = False
+                    if expanded_html:
+                        raise SourceCompatibilityError(inventory.get("index_version"), source["path"],
+                                                       {"feature": "html_header_geometry"})
+                if fmt in {".xml", ".xmlrecords"} and source.get("status") in {"processing_failure", "unsupported"}:
+                    # Older record readers refused large or nested XML.
+                    # Re-extract instead of relying on an old refusal.
+                    from .source_interchange import xml_kind
+                    try:
+                        new_xml_reader = xml_kind(snapshot) == "records"
+                    except (ValueError, OSError, ET.XMLSyntaxError):
+                        new_xml_reader = False
+                    if new_xml_reader:
+                        raise SourceCompatibilityError(inventory.get("index_version"), source["path"],
+                                                       {"feature": "xml_record_dispatch"})
                 if fmt in {".csv", ".tsv"} and source.get("table_ids"):
                     try:
                         with open(snapshot, encoding=_csv_encoding(snapshot), newline="") as text:
@@ -1246,6 +1306,22 @@ def verify_inventory_integrity(inventory, *, require_current_reader=False):
             if feature is not None:
                 raise SourceCompatibilityError(inventory.get("index_version"), source["path"], feature)
         for table in inventory.get("tables", []):
+            if table.get("metadata", {}).get("format") in {"json", "jsonl", "ndjson"}:
+                from .source_json import nested_scalar_fields
+                pointers = table["metadata"].get("json_pointer_columns", {})
+                # Read only retained indexed bytes. Preserve historical
+                # readback, but do not execute against an older incomplete
+                # column catalogue when nested scalar evidence now has a
+                # distinct executable identity.
+                with closing(iter_rows(table, "records")) as records:
+                    for _, payload, _ in records:
+                        values = json.loads(payload)
+                        if any(pointers.get(key) != pointer or key not in values
+                               or values[key] != value
+                               for key, pointer, value in nested_scalar_fields(values)):
+                            raise SourceCompatibilityError(inventory.get("index_version"), table["path"],
+                                                           {"feature": "nested_json_scalar_columns",
+                                                            "table_id": table["id"]})
             with closing(_retained_grid_rows(inventory, table)) as rows:
                 candidate = retained_header_candidate(table.get("metadata", {}), rows)
             if candidate is not None:

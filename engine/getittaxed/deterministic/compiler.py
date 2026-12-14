@@ -14,7 +14,7 @@ from .language import RuleError, aggregate, expression, field_key, heading_defin
 from .source_binding import SourceBinder
 
 
-COMPILER_CONTRACT = 6
+COMPILER_CONTRACT = 16
 
 
 def unresolved(requirement, category, reason, *, clause=None, candidates=None):
@@ -83,6 +83,7 @@ def _expression_task(requirement, intent, template):
 def _schema_fields(inventory, intent, guidance):
     fields = {field for table in inventory.get("tables", []) for field in table.get("columns", [])}
     fields.update(intent.get("aliases", {}))
+    fields.update(m["heading"] for spec in intent.get("source_groups", {}).values() for m in spec["measures"])
     for hint in (guidance or {}).get("hints", []):
         if hint.get("trust") in {"user_approved", "engine_verified"}:
             fields.update(label["logical"] for label in hint.get("labels", []) if label.get("mapping_kind") == "field")
@@ -221,7 +222,16 @@ def _filter_reference(template, ref, owner):
     """Resolve the current workbook name in the requesting sheet's scope."""
     from ..workbook_references import resolve_formula_reference
     if "name" not in ref:
-        return {"sheet": ref.get("sheet") or owner, "cell": ref["cell"]}
+        from ..workbooks import bounds
+        sheet = ref.get("sheet") or owner
+        matches = [item["name"] for item in template["sheets"] if item["name"].casefold() == sheet.casefold()]
+        try:
+            bounds(ref["cell"])
+        except ValueError as exc:
+            raise RuleError("dependency_blocked", "The filter input is outside the workbook grid.", clause=ref["cell"]) from exc
+        if len(matches) != 1:
+            raise RuleError("dependency_blocked", "The filter input worksheet is absent or ambiguous.", clause=sheet)
+        return {"sheet": matches[0], "cell": ref["cell"]}
     name = ref["name"]
     try:
         resolved = resolve_formula_reference(template, name, owner)
@@ -236,38 +246,80 @@ def _filter_reference(template, ref, owner):
 
 
 def _bound_filter_cells(intent, requirement, template):
+    from decimal import Decimal
+    from ..percentages import percentage_literal
     cells = {(sheet["name"], cell["address"]): cell for sheet in template["sheets"] for cell in sheet["cells"]}
     refs = copy.deepcopy(requirement["refs"])
     for selection in [intent, *intent.get("source_selections", {}).values()]:
+        ranges = {}
         for clause in _selection_leaves(selection):
-            if "value_cell" not in clause:
-                continue
-            ref = _filter_reference(template, clause.pop("value_cell"), requirement["sheet"])
-            sheet, address = ref["sheet"], ref["cell"]
-            cell = cells.get((sheet, address), {})
-            if cell.get("formula") or cell.get("data_type") != "n" or cell.get("value") is None:
-                raise RuleError("dependency_blocked", "A filter bound needs a current numeric input cell; formulas and output dependencies require their verified results.", clause=sheet + "!" + address)
-            from ..numeric_literals import parse_number_literal
-            value = parse_number_literal(str(cell["value"]))
-            if value is None:
-                raise RuleError("ambiguous", "The referenced threshold is not a finite exact numeric input.")
-            current_sheet = next(item for item in template["sheets"] if item["name"] == sheet)
-            formats = SnapshotNumberFormats(current_sheet, template.get("metadata", {}).get("number_formats", {}))
-            format_fields = formats.fields(address)
-            if format_fields.get("number_format_status") != "resolved":
-                raise RuleError("unsupported", "The referenced threshold's current number format is unresolved.")
-            semantics = analyze_number_format(format_fields.get("number_format"), value)
-            if semantics.get("status") != "resolved":
-                raise RuleError("unsupported", "The referenced threshold's current numeric display semantics are unresolved.")
-            if semantics.get("percentage_scaling") and intent.get("units", {}).get(clause["field"]) != "fraction":
-                raise RuleError("ambiguous", "A percentage-formatted threshold cell requires a current fraction unit declaration for its compared field.")
-            original = {"sheet": sheet, "cell": address, "text": str(cell["value"])}
-            if original not in refs:
-                refs.append(original)
-            if "name" in ref:
+            if "value_cell" in clause:
+                from openpyxl.styles.numbers import is_datetime, is_timedelta_format
+                requested = clause.pop("value_cell")
+                mode = requested.get("value_type", "decimal")
+                ref = _filter_reference(template, requested, requirement["sheet"])
+                sheet, address = ref["sheet"], ref["cell"]
+                cell = cells.get((sheet, address), {})
+                current_sheet = next(item for item in template["sheets"] if item["name"] == sheet)
+                formats = SnapshotNumberFormats(current_sheet, template.get("metadata", {}).get("number_formats", {}))
+                format_fields = formats.fields(address)
+                if mode == "date":
+                    from ..template_calendar_input import date_input
+                    try:
+                        value = date_input(cell, format_fields, current_sheet, address, template)
+                    except (ValueError, OverflowError) as exc:
+                        raise RuleError("dependency_blocked", str(exc), clause=sheet + "!" + address) from exc
+                else:
+                    if cell.get("formula") or cell.get("data_type") != "n" or cell.get("value") is None:
+                        raise RuleError("dependency_blocked", "A filter bound needs a current numeric input cell; formulas and output dependencies require their verified results.", clause=sheet + "!" + address)
+                    from ..numeric_literals import parse_number_literal
+                    value = parse_number_literal(str(cell["value"]))
+                    if value is None:
+                        raise RuleError("ambiguous", "The referenced threshold is not a finite exact numeric input.")
+                    if format_fields.get("number_format_status") != "resolved":
+                        raise RuleError("unsupported", "The referenced threshold's current number format is unresolved.")
+                    semantics = analyze_number_format(format_fields.get("number_format"), value)
+                    if semantics.get("status") != "resolved":
+                        raise RuleError("unsupported", "The referenced threshold's current numeric display semantics are unresolved.")
+                    code = semantics.get("section_code")
+                    if code and (is_datetime(code) or is_timedelta_format(code)):
+                        raise RuleError("ambiguous", "A date/time-formatted cell is not an ordinary numeric threshold; declare the intended calendar comparison.")
+                    if semantics.get("percentage_scaling") and intent.get("units", {}).get(clause["field"]) != "fraction":
+                        raise RuleError("ambiguous", "A percentage-formatted threshold cell requires a current fraction unit declaration for its compared field.")
+                original = {"sheet": sheet, "cell": address, "text": str(cell["value"])}
+                if original not in refs:
+                    refs.append(original)
                 intent.setdefault("filter_parameters", []).append({**ref, "field": clause["field"],
-                                                                    "op": clause["op"], "value": value})
-            clause.update(value=value, value_type="decimal")
+                                                                    "op": clause["op"], "value": value,
+                                                                    **({"value_type": "date"} if mode == "date" else {})})
+                clause.update(value=value, value_type=mode)
+            if pair := clause.pop("range_pair", None):
+                unit = intent.get("units", {}).get(clause["field"])
+                kind = clause["value_type"]
+                if kind == "date":
+                    from ..calendar_math import resolve_date_bound
+                    try:
+                        magnitude = resolve_date_bound(clause["value"], {})
+                    except ValueError as exc:
+                        raise RuleError("unsupported", "Mixed workbook date ranges need a fixed calendar-day endpoint.", clause=pair) from exc
+                elif kind == "percentage":
+                    if unit not in {"fraction", "percent_points"}:
+                        raise RuleError("ambiguous", "A mixed percentage range needs an explicit fraction or percentage-point field unit.")
+                    magnitude = percentage_literal(clause["value"])
+                    if unit == "percent_points":
+                        sign, digits, exponent = magnitude.as_tuple()
+                        magnitude = Decimal((sign, digits, exponent + 2))
+                elif kind == "percent_points":
+                    if unit != "percent_points":
+                        raise RuleError("contradictory", "A percentage-point range requires a percentage-point source field.")
+                    magnitude = Decimal(clause["value"])
+                else:
+                    magnitude = Decimal(clause["value"])
+                ranges.setdefault(pair, {})[clause["op"]] = magnitude
+        for pair, endpoints in ranges.items():
+            if (set(endpoints) != {"ge", "le"} or type(endpoints["ge"]) != type(endpoints["le"])
+                    or endpoints["ge"] > endpoints["le"]):
+                raise RuleError("contradictory", "The current workbook range has reversed or missing bounds.", clause=pair)
     return {**requirement, "refs": refs}
 
 
@@ -291,9 +343,28 @@ def _rename_relation(relation, mapping):
                     leaf[key] = mapping.get(leaf[key], leaf[key])
 
 
+def _relation_output_fields(node):
+    """Logical output grain of compiler-built finite relation stages."""
+    kind = node["type"]
+    if kind == "source":
+        return list(node["fields"])
+    if kind == "union":
+        return _relation_output_fields(node["inputs"][0])
+    if kind == "group":
+        return [*node["group_by"], *(m["heading"] for m in node["measures"])]
+    if kind == "project":
+        return [column["heading"] for column in node["columns"]]
+    if kind == "join":
+        left = _relation_output_fields(node["left"])
+        return left if node["how"] in {"semi", "anti"} else [*left, *_relation_output_fields(node["right"])]
+    raise RuleError("unsupported", "Unrecognized compiler relation output grain.")
+
+
 def _bind_population(required, intent, binder, refs):
     joins = intent.get("joins", [])
     if not joins:
+        if intent.get("source_groups"):
+            raise RuleError("unsupported", "Source-local reduction requires an explicit join.")
         return binder.bind(sorted(required), intent, refs)
     if not intent.get("source"):
         raise RuleError("unsupported", "A typed join needs an explicit current left dataset.")
@@ -302,12 +373,44 @@ def _bind_population(required, intent, binder, refs):
     populations = [[table for table in binder.inventory.get("tables", []) if binder._label(table, title)] for title in titles]
     if any(not tables for tables in populations):
         raise RuleError("missing", "A named join input is not present in the current source catalog.")
+    groups = {}
+    for population, spec in intent.get("source_groups", {}).items():
+        matches = [index for index, title in enumerate(titles) if normalized(title) == normalized(population)]
+        if len(matches) != 1 or matches[0] in groups:
+            raise RuleError("ambiguous", "A source summary must identify exactly one named join input.", clause=population)
+        groups[matches[0]] = spec
+    if groups:
+        if any(join.get("as_of") for join in joins) or intent.get("window_groups"):
+            raise RuleError("unsupported", "Source-local summaries cannot silently change effective-date or window semantics.")
+        ids = [table["id"] for tables in populations for table in tables]
+        if len(set(ids)) != len(ids):
+            raise RuleError("ambiguous", "Pre-join summaries require distinct physical input populations.")
+        headings = [m["heading"] for spec in groups.values() for m in spec["measures"]]
+        if len(set(map(field_key, headings))) != len(headings):
+            raise RuleError("ambiguous", "Pre-join measure names must distinguish their source populations.")
     assignments = [set() for _ in titles]
-    def belongs(field, tables):
+    def group_fields(spec):
+        return [*spec["group_by"], *(m["heading"] for m in spec["measures"])]
+    def belongs(field, index):
+        if index in groups:
+            return field in group_fields(groups[index])
         try:
-            return all(binder.bind_field(field, table, intent.get("aliases")) for table in tables)
+            return all(binder.bind_field(field, table, intent.get("aliases")) for table in populations[index])
         except RuleError:
             return False
+    def bind_input(index):
+        group = groups.get(index)
+        fields = assignments[index]
+        if group:
+            if not fields <= set(group_fields(group)):
+                raise RuleError("missing", "A join or output uses a field outside its declared pre-join grain.",
+                                candidates=sorted(fields - set(group_fields(group))))
+            fields = set(group["group_by"]) | set().union(*(measure_fields(m) for m in group["measures"]))
+        relation, excluded = binder.bind(sorted(fields), {**intent, "source": titles[index],
+                                         "validity_master": bool(index and joins[index-1].get("as_of"))}, refs)
+        if group:
+            relation = {"type": "group", "input": relation, **copy.deepcopy(group)}
+        return relation, excluded
     for index, join in enumerate(joins, 1):
         if validity := join.get("as_of"):
             if index != 1:
@@ -315,7 +418,7 @@ def _bind_population(required, intent, binder, refs):
             assignments[0].add(validity["event"])
             assignments[index].update((validity["start"], validity["end"]))
         for key in join["on"]:
-            eligible = [i for i in range(index) if belongs(key["left"], populations[i])]
+            eligible = [i for i in range(index) if belongs(key["left"], i)]
             prior = [i for i in eligible if key["left"] in assignments[i]]
             if prior:
                 eligible = [prior[0]]
@@ -327,7 +430,7 @@ def _bind_population(required, intent, binder, refs):
         prior = [i for i, assigned in enumerate(assignments) if field in assigned]
         if prior:
             continue
-        eligible = [index for index, tables in enumerate(populations) if belongs(field, tables)]
+        eligible = [index for index in range(len(populations)) if belongs(field, index)]
         if len(eligible) != 1:
             raise RuleError("ambiguous" if eligible else "missing", "A joined field must bind to exactly one named current input: " + field)
         assignments[eligible[0]].add(field)
@@ -337,13 +440,15 @@ def _bind_population(required, intent, binder, refs):
         if specific.setdefault(titles[0], {}).setdefault("date", event) != event:
             raise RuleError("contradictory", "The reporting date conflicts with the validity-join event date.")
         intent = {**intent, "scope_fields_by_source": specific}
-    relation, exclusions = binder.bind(sorted(assignments[0]), intent, refs)
-    available = set(next(node for node in relation_specs(relation) if node.get("type") == "source")["fields"])
+    relation, exclusions = bind_input(0)
+    available = set(_relation_output_fields(relation))
     for index, join in enumerate(joins, 1):
-        right, additional = binder.bind(sorted(assignments[index]), {**intent, "source": titles[index],
-                                         "validity_master": bool(join.get("as_of"))}, refs)
-        right_leaves = [node for node in relation_specs(right) if node.get("type") == "source"]
-        renames = {name: "join" + str(index) + "." + name for name in right_leaves[0]["fields"] if name in available}
+        right, additional = bind_input(index)
+        right_fields = _relation_output_fields(right)
+        if index in groups and set(right_fields) & available:
+            raise RuleError("ambiguous", "A pre-join summary needs distinct output names from its previous inputs.",
+                            candidates=sorted(set(right_fields) & available))
+        renames = {name: "join" + str(index) + "." + name for name in right_fields if name in available}
         _rename_relation(right, renames)
         keys = [{**key, "right": renames.get(key["right"], key["right"])} for key in join["on"]]
         if not all(key["left"] in available for key in keys):
@@ -354,7 +459,7 @@ def _bind_population(required, intent, binder, refs):
                 raise RuleError("ambiguous", "Name distinct validity fields on the effective-dated source.")
             relation["as_of"] = {**validity, "source": titles[index]}
         if join["how"] not in {"semi", "anti"}:
-            available.update(right_leaves[0]["fields"])
+            available.update(_relation_output_fields(right))
         exclusions.extend(additional)
     selected = {node["table_id"] for node in relation_specs(relation) if node.get("type") == "source"}
     # Each named input proposes exclusions relative to itself. After all
@@ -384,6 +489,9 @@ def _queries(requirement, intent, template, inventory, scope, guidance, advice, 
         raise RuleError("ambiguous", "The current output headings define duplicate logical labels.")
     intent = {**intent, "definitions": definitions}
     schema = _schema_fields(inventory, intent, guidance)
+    source_group_measures = {m["heading"] for spec in intent.get("source_groups", {}).values() for m in spec["measures"]}
+    if source_group_measures & set(definitions):
+        raise RuleError("contradictory", "A pre-join measure cannot also have a separate current calculation definition.")
     definitions = _prepare_definitions(intent, schema)
     for leaf in _selection_leaves(intent):
         field = leaf["field"]
@@ -434,7 +542,10 @@ def _queries(requirement, intent, template, inventory, scope, guidance, advice, 
                     columns.append({"heading": heading, "field": label, "value_type": definition_types[label]})
                 else:
                     required.add(label)
-                    columns.append({"heading": heading, "field": label})
+                    # Source-local reductions are computed numeric measures,
+                    # unlike raw source identifiers whose text must survive.
+                    columns.append({"heading": heading, "field": label,
+                                    **({"value_type": "decimal"} if label in source_group_measures else {})})
     elif kind == "aggregate":
         if intent.get("field"):
             raw = intent["field"]
@@ -479,7 +590,8 @@ def _queries(requirement, intent, template, inventory, scope, guidance, advice, 
                        *intent.get("source_selections", {}), *intent.get("date_format_by_source", {})}:
         if not any(binder._label(table, population) for table in selected_tables):
             raise RuleError("missing", "A current source-specific declaration names an unselected or unavailable population: " + population)
-    available = list(dict.fromkeys(field for node in leaves for field in node["fields"]))
+    available = (_relation_output_fields(relation) if intent.get("source_groups")
+                 else list(dict.fromkeys(field for node in leaves for field in node["fields"])))
     pending = {label: item["expression"] for label, item in definitions.items() if "expression" in item}
     units = dict(declared_units)
     for index, column in enumerate(outputs):
@@ -502,6 +614,10 @@ def _queries(requirement, intent, template, inventory, scope, guidance, advice, 
         # calculation remains material; it cannot quietly disappear.
         referenced = set().union(*(_required_expression_fields(value) for value in pending.values()))
         selection.update(set(pending) - set(output_labels.values()) - referenced)
+        # Conversion results need a real typed projection with retained
+        # physical basis, even when displayed directly in the final report.
+        from ..audit_conversion import cites_conversion
+        selection.update(label for label, expr in pending.items() if cites_conversion(expr))
         while True:
             expanded = set().union(*(_required_expression_fields(pending[name]) for name in selection if name in pending))
             if expanded <= selection:

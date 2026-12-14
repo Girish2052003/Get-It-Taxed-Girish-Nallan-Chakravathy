@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import errno
 import hashlib
-import itertools
 import json
 import os
 import re
@@ -27,12 +26,40 @@ BACKEND = "sqlite-shard-v1"
 APPLICATION_ID = 0x47495453
 SHARD_MEMBERS = 256
 SHARD_ROWS = 100_000
+ROW_BATCH_BYTES = 4 * 1024**2
+ROW_BATCH_ROWS = 2048
 _HEX = re.compile(r"[0-9a-f]{64}\Z")
 _WINDOWS = os.name == "nt"
 
 
 def encoded(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+
+
+def _encoded_batches(records, key, number):
+    """Bound the batch by payload as well as row count.
+
+    A single valid oversized record stays intact, but cannot accumulate with
+    thousands of other large records. Four bytes per Unicode code point is a
+    conservative bound for its encoded content; include per-row overhead.
+    """
+    body, structural, count, size = [], [], 0, 0
+    for row_no, values, evidence in records:
+        payload, proof = encoded(values), encoded(evidence)
+        weight = 4 * (len(payload) + len(proof)) + 256
+        if count and (size + weight > ROW_BATCH_BYTES or count >= ROW_BATCH_ROWS):
+            yield body, structural, count
+            body, structural, count, size = [], [], 0, 0
+        item = (key, number, row_no, payload, proof)
+        role = evidence.get("row_role", "detail")
+        if role != "detail":
+            structural.append(item)
+        if role == "detail" or role.startswith("ambiguous_"):
+            body.append(item)
+        count += 1
+        size += weight
+    if count:
+        yield body, structural, count
 
 
 def member_key(source_sha256, source_format, index_version):
@@ -352,20 +379,12 @@ class ShardWriter:
             db.execute("INSERT INTO members VALUES(?,?,?,?)", (key, source_sha256, source_format, self.index_version))
             for number, (sheet, columns, metadata, records) in enumerate(tables):
                 count = 0
-                for chunk in iter(lambda: list(itertools.islice(records, 2048)), []):
-                    body, structural = [], []
-                    for row_no, values, evidence in chunk:
-                        item = (key, number, row_no, encoded(values), encoded(evidence))
-                        role = evidence.get("row_role", "detail")
-                        if role != "detail":
-                            structural.append(item)
-                        if role == "detail" or role.startswith("ambiguous_"):
-                            body.append(item)
+                for body, structural, physical_count in _encoded_batches(records, key, number):
                     for relation, batch in (("records", body), ("structural", structural)):
                         if batch:
                             db.executemany(f"INSERT INTO {relation} VALUES(?,?,?,?,?)", batch)
                     count += len(body)
-                    added_rows += len(chunk)
+                    added_rows += physical_count
                 if len(columns) != len(set(columns)):
                     raise ValueError("Ambiguous column names")
                 description = {"sheet": sheet, "columns": columns, "metadata": metadata, "row_count": count}

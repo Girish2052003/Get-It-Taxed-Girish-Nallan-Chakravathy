@@ -28,6 +28,8 @@ from .workspace_catalog import (
     search,
 )
 from .workspace_runtime import RuntimeChange, can_recover
+from .workspace_shared import catalog as shared_catalog, reviewed_change
+from .workspace_factory import restore as restore_application, progress as factory_progress
 
 
 def forecast_options(values):
@@ -61,7 +63,7 @@ def forecast_options(values):
     return result
 
 
-def _validate_text(key, value):
+def _validate_text(key, value, *, persisted=False):
     if not value.isprintable() or value != value.strip() or len(value) > 262144:
         return False
     if key in {"accent", "surface_color", "background_color", "text_color"}:
@@ -72,7 +74,9 @@ def _validate_text(key, value):
         return len(value) <= 8 and all(c.isascii() and c.isalpha() or unicodedata.category(c) == "Sc" for c in value)
     if key == "dashboard_layout":
         keys = re.findall(r"([a-z]+):", value)
-        return re.fullmatch(r"(?:[a-z]{3,15}:[0-7][0-2],){0,12}", value) and len(keys) == len(set(keys))
+        from .workspace_presentation import COMPONENTS
+        return (re.fullmatch(r"(?:[a-z]{3,15}:[0-7][0-2],){0,12}", value)
+                and len(keys) == len(set(keys)) and (persisted or set(keys) <= COMPONENTS.keys()))
     parts = [piece.strip() for piece in value.split(",")] if value else []
     if len(parts) != len(set(parts)) or "" in parts:
         return False
@@ -115,7 +119,7 @@ def _validate(profile, fields, *, persisted=False):
                 and ("options" not in field or value in field["options"])
                 and ("min" not in field or field["min"] <= value <= field["max"])
                 and ("min_nonzero" not in field or value == 0 or value >= field["min_nonzero"])
-                and (field["type"] != "str" or _validate_text(key, value))
+                and (field["type"] != "str" or _validate_text(key, value, persisted=persisted))
             )
         except (ValueError, TypeError, OverflowError):
             ok = False
@@ -556,12 +560,19 @@ class Profiles:
             maximize = {
                 "adaptation_level",
                 "dynamic_components",
+                "show_comparison_component",
+                "show_scenario_component",
+                "guided_actions",
+                "adaptive_result_focus",
+                "analytics_change_drivers",
+                "analytics_distribution",
                 "adaptive_layout",
                 "recommendation_frequency",
                 "recommendation_relevance",
                 "auto_evidence",
                 "show_charts",
                 "adaptive_effects",
+                "adaptive_ui_latency",
                 "adaptive_contrast",
                 "gradients",
                 "material",
@@ -827,7 +838,7 @@ class Profiles:
         }
         supported = {
             "workspace.settings": {"export_path"},
-            "workspace.save": {"values", "preset", "action", "import_path", "copy_from_mode", "instruction"},
+            "workspace.save": {"values", "preset", "action", "import_path", "copy_from_mode", "instruction", "shared_settings"},
             "workspace.reset": {"key", "category", "all_modes", "clear_history", "clear_forecasts", "group"},
         }
         if (
@@ -837,6 +848,11 @@ class Profiles:
         ):
             raise ValueError("Unknown or incompatible workspace operation.")
         mode = requested_mode(params, self.default_mode)
+        if method == "workspace.reset" and params.get("group") == "maximum_application":
+            return restore_application(self, params, mode)
+        if ((method == "workspace.save" and "shared_settings" in params)
+                or (method == "workspace.reset" and params.get("group") in ("aicl_tuning", "alia_resources"))):
+            return reviewed_change(self, method, params, mode)
         before = self._view(mode, params, self.data)
         fields = before["fields"]
         items, sections = search(
@@ -933,11 +949,14 @@ class Profiles:
             mode=mode,
             revision=self.data["revision"],
             runtime_undo_available=can_recover(self.app.store.path, self.root),
+            factory_reset_progress=factory_progress(self),
             undo_available=bool(
                 undo and undo["context"] == self._context_key(mode, params) and undo["scope"] == view["scope"]
             ),
             schema=items,
             categories=sections,
+            shared_configuration=shared_catalog(self.app, self.learning, self.available,
+                                               policy=getattr(self, "_shared_policy_preview", None)),
             recommended=advice,
             recommendation_reasons=explanations,
             history=self.history(mode, params),

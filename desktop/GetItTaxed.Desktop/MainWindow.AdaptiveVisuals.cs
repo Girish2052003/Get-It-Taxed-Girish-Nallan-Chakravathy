@@ -132,7 +132,8 @@ public partial class MainWindow
         UpdateResponsiveLayout();
         string material = glassActive ? "native glass" : style.Material == "tint" ? "tinted" : "opaque";
         if (!glassActive && style.Blur > 0 && style.Material is "auto" or "glass") material = "opaque fallback";
-        if (style.Constrained) material = "reduced effects under load";
+        if (style.Constrained) material = systemPreview is null && (visualPreview ?? WsEffective).Flag("adaptive_ui_latency") && uiResponsiveness.Constrained
+            ? "optional effects reduced to keep the interface responsive" : "reduced effects under load";
         var words = LanguageForShell();
         LocalizeShell(words);
         string theme = Palette.Dark ? words.Dark : words.Light;
@@ -171,7 +172,11 @@ public partial class MainWindow
         visualApplying = true;
         try
         {
-            var next = ResolveDesign(visualPreview ?? WsEffective, systemPreview ?? ObserveSystem(), (timePreview ?? DateTime.Now).Hour);
+            var values = visualPreview ?? WsEffective;
+            var system = systemPreview ?? ObserveSystem();
+            if (systemPreview is null && values.Flag("adaptive_ui_latency") && uiResponsiveness.Constrained)
+                system = system with { Constrained = true };
+            var next = ResolveDesign(values, system, (timePreview ?? DateTime.Now).Hour);
             next = FitTypography(next);
             if (next != visualDesign)
             {

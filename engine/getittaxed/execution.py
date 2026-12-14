@@ -592,6 +592,29 @@ def validate_task_grounding(task, context=None, *, template_cells=None, cell_pol
     policy = load_cell_input_policy(context, cell_policy)
     if kind == "unresolved":
         return
+    from .bound_parameters import cites_reference, verify_bound_parameters
+    verified_bound_days = set()
+    if kind in {"aggregate", "table", "lookup"} and cites_reference(task):
+        current = context or {}
+        snapshot = current.get("template_snapshot")
+        if snapshot is None and current.get("template_path"):
+            snapshot = inspect_template(current["template_path"])
+        if snapshot is not None or task.get("deterministic", {}).get("filter_parameters"):
+            try:
+                verified_bound_days.update(verify_bound_parameters(task, snapshot, current.get("inventory"), current.get("scope"), policy) or ())
+            except ValueError as exc:
+                raise EvidenceError("ungrounded_requirement", str(exc)) from exc
+    from .source_grouping import cites_source_summary, verify_source_summaries
+    if cites_source_summary(task):
+        try:
+            current = context or {}
+            snapshot = current.get("template_snapshot")
+            if snapshot is None and current.get("template_path"):
+                snapshot = inspect_template(current["template_path"])
+            verify_source_summaries(task, _template_cells(context, template_cells), current.get("inventory"),
+                                    template=snapshot, scope=current.get("scope"))
+        except PlanError as exc:
+            raise EvidenceError("ungrounded_requirement", str(exc)) from exc
     from .sales_return_reports import check_grounding as check_returns, cites_report
     if "sales_return_report" in op or kind == "table" and cites_report(task):
         check_returns(task, _template_cells(context, template_cells), context)
@@ -620,6 +643,40 @@ def validate_task_grounding(task, context=None, *, template_cells=None, cell_pol
     from .relation_schema import relation_specs
 
     stages = list(relation_specs(op.get("relation")))
+    # Enforce the exact posting operands and polarity from original citations,
+    # even if a proposed plan removed the operation entirely.
+    posting_expressions = ([op["expression"]] if kind == "expression" and op.get("expression") else [])
+    posting_expressions.extend(column["expression"] for holder in [op, *stages]
+                               for column in [*holder.get("columns", []), *holder.get("measures", [])]
+                               if column.get("expression"))
+    from .audit_conversion import cites_conversion, verify_contract as verify_conversion
+    if (any(cites_conversion(text) for text in posting_expressions)
+            or any(cites_conversion(ref.get("text", "")) for ref in task.get("requirement_refs", []))):
+        try:
+            verify_conversion(task, _template_cells(context, template_cells))
+        except ValueError as exc:
+            raise EvidenceError("ungrounded_requirement", str(exc)) from exc
+    if (any("POSTING_AMOUNT" in text.upper() for text in posting_expressions)
+            or any("POSTING_AMOUNT" in ref.get("text", "").upper() for ref in task.get("requirement_refs", []))):
+        from .audit_posting import cited_bindings
+        actual = set().union(*(expressions.posting_bindings(text) for text in posting_expressions
+                               if "POSTING_AMOUNT" in text.upper()))
+        expected, originals = set(), _template_cells(context, template_cells)
+        for ref in task.get("requirement_refs", []):
+            if "POSTING_AMOUNT" not in ref.get("text", "").upper():
+                continue
+            location = ref.get("instruction_id") or str(ref.get("cell", "")).upper()
+            original = originals.get((ref.get("sheet"), location), {})
+            text = original.get("formula") or original.get("value")
+            if ref["text"] in original.get("instruction_texts", []):
+                text = ref["text"]
+            need(text is not None and str(text) == ref["text"], "ungrounded_requirement",
+                 "Posting amount citation differs from the original template")
+            bindings = cited_bindings(ref["text"])
+            need(bindings, "ungrounded_requirement", "Use an explicit posting amount with bracketed source fields and one polarity")
+            expected.update(bindings)
+        need(actual and actual == expected, "ungrounded_requirement",
+             "Posting amount fields or debit/credit polarity differ from the current instruction")
     unavailable_columns = [column for column in op.get("columns", []) if "unresolved" in column]
     intentional_unknowns = [column for column in op.get("columns", [])
         if op.get("partial_output_contract") == 1 and column.get("expression")
@@ -768,7 +825,7 @@ def validate_task_grounding(task, context=None, *, template_cells=None, cell_pol
              "A percentage threshold differs from all cited template percentage values")
     if fixed_dates:
         periods = [parse_period(text) for text in cited_text]
-        cited_days = {p[k] for p in periods if p["status"] == "resolved" for k in ("start","end")}
+        cited_days = {p[k] for p in periods if p["status"] == "resolved" for k in ("start","end")} | verified_bound_days
         for bound in fixed_dates:
             need(bound in cited_days or any(re.search(r"(?<![0-9])" + re.escape(bound) + r"(?![0-9])", text) for text in cited_text),
                  "ungrounded_requirement", "Fixed calendar date differs from all cited template dates")
@@ -1001,7 +1058,12 @@ def currency_basis(records, *, joined=False):
     return tuple(sorted(codes))
 
 
-def _require_currency_basis(records):
+def _require_currency_basis(records, field=None):
+    from .audit_conversion import reduction_basis
+    if field is not None and reduction_basis(records, field) is not None:
+        # Only the specifically converted field has the verified target
+        # basis. Other raw amounts continue to use original currency checks.
+        return
     codes = currency_basis(records)
     need(not codes or (len(codes) == 1 and codes[0]), "ambiguous",
          "Mixed or missing currency declarations. Filter or group by one currency before combining "
@@ -1017,7 +1079,7 @@ def aggregate(rows, op):
         present = [canonical([value, unit]) for value, unit in values if value is not None and value != ""]
         return str(len(set(present)) if which == "count_distinct" else len(present))
     need(rows, "missing", "No matching source records")
-    _require_currency_basis(rows)
+    _require_currency_basis(rows, op.get("field"))
     vals = [Fraction(number(require_value(r, op["field"]))) for r in rows]
     if which == "sum":
         val = sum(vals)
@@ -1063,7 +1125,7 @@ def independently_total(rows, op):
             count = sum(index == 0 or token != ordered[index - 1] for index, token in enumerate(ordered))
         return str(count)
     need(rows, "missing", "No records available for arithmetic reconstruction")
-    _require_currency_basis(rows)
+    _require_currency_basis(rows, op.get("field"))
     vals = [number(require_value(r, op["field"])) for r in rows]
     # Align source coefficients using integer decimal scales, avoiding production Fraction reduction.
     scale = max([0] + [-v.as_tuple().exponent for v in vals])
@@ -1200,6 +1262,9 @@ def expression_output_unit(task, context):
 
 
 def projection_output_unit(row, column):
+    if column.get("expression") and row.get("conversion_basis"):
+        from .audit_conversion import expression_guard
+        expression_guard(row, column["expression"])
     inferred = (row.get("units", {}).get(column["field"]) if column.get("field") else
                 percentages.infer_expression_unit(column["expression"], row.get("units", {})))
     return percentages.checked_unit(column.get("unit"), inferred)

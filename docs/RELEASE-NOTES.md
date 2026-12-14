@@ -1,5 +1,18 @@
 # Get It Taxed 0.7.1
 
+## Combined installer for Windows and Linux
+
+Use the [combined installation steps](FIRST-START.md#installing-the-combined-071-release) to get the desktop changes and both engineering updates in one installation. This build still reports 0.7.1.
+
+* Ask for several figures in one question. For example, try “Forecast sales and quantity for the next six months” with a file that has both columns and enough dated history. Check the units and results separately. Choose a figure to try a what-if change without changing its original forecast.
+* Review the filters the app understood from your question. These stay with the selected data. Opening a saved audit hides the file filters until you return to your data.
+* Check the new date, financial and statistical calculations. The source reader can also handle more structured documents, including some Word, HTML and XML tables. Check the evidence in each report. Unsupported layouts and ambiguous calculations can still require review.
+* Search for a page with **Ctrl+K**. Choose **Show** to reopen a collapsed result. Review unsaved changes before switching settings.
+
+The original signed update and the earlier desktop installers remain available. Their receipts apply only to those earlier builds. The combined package has its own test receipt and checksums. User acceptance testing remains open.
+
+## Earlier desktop improvements
+
 This Windows and Linux update focuses on screen fit and making common tasks easier to find.
 
 * The window uses the space available on your display at startup and when you move it between screens. Default text size adjusts with the window. Your own font size or text scale takes priority.

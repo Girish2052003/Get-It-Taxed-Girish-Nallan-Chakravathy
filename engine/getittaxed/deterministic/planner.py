@@ -263,7 +263,8 @@ class DeterministicPlanner:
             if task["kind"] == "unresolved":
                 continue
             try:
-                validate_task_grounding(task, template_cells=grounded, cell_policy=policy)
+                validate_task_grounding(task, {"template_snapshot": template, "inventory": inventory, "scope": scope},
+                                        template_cells=grounded, cell_policy=policy)
             except ValueError as exc:
                 task.update(kind="unresolved", depends_on=[], operation={"type": "unresolved", "category": getattr(exc, "category", "ungrounded_requirement"), "reason": str(exc)})
         owner_by_id = {task["id"]: task for task in plan["tasks"]}

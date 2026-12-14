@@ -1,6 +1,6 @@
 # Get It Taxed 0.7.1 for Windows and Linux
 
-Download the installer for your system from the [latest stable release](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/latest). Check the version on that page and its `BUILD-RECEIPT.txt` and `SHA256SUMS.txt`. If you already use 0.7.0, open **Updates** to check for an update.
+For the combined build, choose the installer with **Combined** in the name on the [0.7.1 release page](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/tag/v0.7.1). Check its `COMBINED-071-RECEIPT.json` and `COMBINED-071-SHA256SUMS.txt`. The original signed updater will only offer a newer version. Install the combined build manually even if the app already says 0.7.1.
 
 ## Pick a first task
 
@@ -20,15 +20,15 @@ Open **Learning** to review what the app may remember. Select the options you wa
 
 Choose the installation section for your operating system. Each package includes the application runtimes and private audit engine. Model weights are a separate choice. Microsoft Excel is not required for the implemented calculations, but unsupported Excel/VBA features do not become supported merely because a workbook opens.
 
-### Installing the 0.7.1 desktop refresh
+### Installing the combined 0.7.1 release
 
-Look for **Desktop** in the installer name. The signed in-app updater only offers newer versions. The original 0.7.1 installers are described below.
+Look for **Combined** in the installer name. The signed in-app updater only offers newer versions. The original 0.7.1 installers are described below.
 
-* On Windows, finish any audit and close Get It Taxed. Open `GetItTaxed-0.7.1-Desktop-Setup.exe` and keep your usual installation folder.
-* On a new Linux installation, use `GetItTaxed-0.7.1-Desktop-Linux.deb` or extract `GetItTaxed-0.7.1-Desktop-Linux.tar.gz` and run **Install Get It Taxed.sh**.
-* On Linux, an existing private copy is kept. To open the refresh alongside it, install the new Debian package, close the app and run `/usr/bin/get-it-taxed --destination "$HOME/.local/opt/get-it-taxed-desktop-071"` as your regular user. Choose a new folder for the refresh. The launcher registers the new copy. Keep the old folder until you have checked your saved work.
+* On Windows, finish any audit and close Get It Taxed. Open `GetItTaxed-0.7.1-Combined-Setup.exe` and keep your usual installation folder.
+* On a new Linux installation, use `GetItTaxed-0.7.1-Combined-Linux.deb` or extract `GetItTaxed-0.7.1-Combined-Linux.tar.gz` and run **Install Get It Taxed.sh**.
+* On Linux, an existing private copy is kept. To open the combined build alongside it, install the new Debian package, close the app and run `/usr/bin/get-it-taxed --destination "$HOME/.local/opt/get-it-taxed-combined-071"` as your regular user. Choose a new folder for the combined build. The launcher registers the new copy. Keep the old folder until you have checked your saved work.
 
-### Windows
+### Original Windows installers
 
 Open `GetItTaxed-0.7.1-Setup.exe` or its identical download alias `GetItTaxed-Setup.exe`. Keep **Automatically select the native application (recommended)** for native x64 or ARM64 Windows. The installer creates your shortcut and includes the matching private Python, .NET desktop runtime, and native dependencies. The default installation folder is `%LOCALAPPDATA%\Programs\Get It Taxed`.
 
@@ -38,7 +38,7 @@ Dedicated installers are `GetItTaxed-0.7.1-Windows-x64-Setup.exe`, `GetItTaxed-0
 
 Choose a dedicated program folder, separate from audit data. Reinstalling into a recorded Get It Taxed installation replaces its application binaries, including old native dependencies; settings, credentials, history and learning remain in their separate data directory. An architecture change uses the installer explicitly. Ordinary in-app updates and rollback keep the installed architecture.
 
-### Linux
+### Original Linux installers
 
 Use the system package installer to open `GetItTaxed-0.7.1-Linux-Universal.deb` or its identical alias `GetItTaxed-Linux.deb`. The package includes x64 and ARM64 builds and adds a desktop shortcut. Open that shortcut as your usual desktop user. The app chooses the matching build, checks it and copies it to `~/.local/opt/get-it-taxed`, where in-app updates can operate without changing system files. Installing the package may require administrator permission. The app runs under your own account.
 

@@ -85,6 +85,8 @@ public partial class MainWindow
         controls.Children.Add(wsConsolidate);
         var advanced = new StackPanel();
         options.Children.Add(new Expander { Header = "Ranks, pivots, currencies and formats", Content = advanced });
+        WsOptions(advanced, ("additional_metrics", "Other additive measures, use |"));
+        BuildMeasureForecastChoices(advanced);
         WsOptions(advanced, ("rank_limit", "Number of ranks"), ("pivot", "Pivot column"), ("unpivot", "Unpivot columns, use |"));
         var ranking = WsRow(advanced);
         WsField(ranking, "Ranking direction", wsRankOrder, 170);
@@ -116,6 +118,9 @@ public partial class MainWindow
     }
     private void ClearAnalysisOptions()
     {
+        ClearQuestionScope(); ClearAdditionalMeasureDraft();
+        if (wsMultiDimensions.Length > 1 && WsText(wsDimension) == MultiDimensionCaption) wsDimension.Text = "";
+        wsMultiDimensions = []; wsMultiDimensionSource = "";
         wsCountRows.IsChecked = false;
         foreach (var input in wsOptions.Values) input.Text = "";
         wsConsolidate.IsChecked = false; wsTies.IsChecked = true; wsExchangeRates.Text = "";
@@ -126,6 +131,7 @@ public partial class MainWindow
         if (wsSelectedCompany.Length > 0) request["company"] = wsSelectedCompany;
         if (wsSelectedWorkspace.Length > 0) request["workspace_id"] = wsSelectedWorkspace;
         string Read(string key) => WsText(wsOptions[key]);
+        ApplyAdditionalMeasures(request);
         string companyField = Read("company_key"), companyValue = Read("company_value");
         if (companyField.Length > 0 || companyValue.Length > 0)
         {
@@ -178,6 +184,7 @@ public partial class MainWindow
             request["exchange_rates"] = rates;
         }
         if (action == "analytics") return;
+        ApplyMeasureForecastChoices(request);
         var scenario = new JsonObject();
         foreach (string key in new[] { "revenue", "procurement", "expenses", "volume_pct", "unit_cost_pct", "expense_pct" })
             if (Read(key).Length > 0) scenario[key] = Read(key);

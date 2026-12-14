@@ -479,12 +479,13 @@ def _hierarchy(results, calendars):
     return links, nested
 
 
-def run(params, analysis, execute):
+def run(params, analysis, execute, *, deadline=None):
     """Run independent chronological evaluations within one time and memory budget."""
     from .forecast import Insufficient, Rejected, _int
 
     params = dict(params)
-    deadline = time.monotonic() + _int(params, "training_budget_seconds", 120, 1, 86400)
+    local_deadline = time.monotonic() + _int(params, "training_budget_seconds", 120, 1, 86400)
+    deadline = min(deadline, local_deadline) if deadline is not None else local_deadline
     memory = available_forecast_bytes(_int(params, "max_memory_mb", 256, 1, 2**31 - 1))
     origin, ordered = _input(params, analysis, memory)
     row_count = analysis is not None and analysis.get("metric_type") == "physical_row_count"

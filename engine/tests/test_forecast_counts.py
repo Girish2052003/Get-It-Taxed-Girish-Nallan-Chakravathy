@@ -52,7 +52,28 @@ class ForecastCountTests(unittest.TestCase):
         # Six selection origins. The first three project 3, 2, 1 exactly.
         # The next three predict zero after projection onto the count domain.
         trial = next(t for t in out["trials"] if t["model"] == "trend")
-        self.assertEqual(Decimal(trial["selection_loss_sum"]), 3)
+        # Retain the original first-lead regression, then independently
+        # verify the additional selection pairs in the new horizon policy.
+        self.assertEqual(Decimal(trial["by_lead"][0]["absolute_loss_sum"]), 3)
+        from fractions import Fraction
+        cfg = out["settings"]
+        end = len(self.declining) - cfg["backtest_windows"] - cfg["calibration_windows"]
+        start = end - cfg["selection_windows"]
+        exact = []
+        for lead in range(1, cfg["selection_leads"] + 1):
+            errors = []
+            for origin in range(start, end - lead + 1):
+                values = list(map(Fraction, self.declining[:origin]))
+                xbar = Fraction(origin-1, 2)
+                ybar = sum(values) / origin
+                slope = sum((i-xbar)*(y-ybar) for i,y in enumerate(values)) / sum((i-xbar)**2 for i in range(origin))
+                estimate = max(Fraction(0), ybar + slope*(origin+lead-1-xbar))
+                estimate = Fraction(round(estimate*10**cfg["places"]), 10**cfg["places"])
+                errors.append(Fraction(self.declining[origin+lead-1])-estimate)
+            self.assertEqual(Fraction(trial["by_lead"][lead-1]["absolute_loss_sum"]), sum(map(abs, errors)))
+            self.assertEqual(Fraction(trial["by_lead"][lead-1]["squared_loss_sum"]), sum(e*e for e in errors))
+            exact.extend(errors)
+        self.assertEqual(Fraction(trial["selection_loss_sum"]), sum(map(abs, exact)))
         self.assertEqual(out["interval"]["one_step_radius"], "1")
         self.assertEqual(out["interval"]["lower_bounds_limited_to_zero"], 7)
         self.assertEqual(out["backtest"]["holdout_coverage"], "1")

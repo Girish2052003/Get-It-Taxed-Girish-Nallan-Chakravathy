@@ -193,6 +193,7 @@ class RevisionCache:
                                 continue
                             if "name" in ref:
                                 extra.append(ref)
+                            extra.append(template.get("metadata", {}).get("date_system"))
                             sheet = ref["sheet"]
                             self.reads[ident].add((sheet, ref["cell"]))
                             if sheet in formats:

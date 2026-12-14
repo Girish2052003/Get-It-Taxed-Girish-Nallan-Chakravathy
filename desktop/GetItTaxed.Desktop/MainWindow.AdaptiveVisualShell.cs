@@ -40,6 +40,8 @@ public partial class MainWindow
     private bool compactSidebar;
     private bool glassActive;
     private readonly DispatcherTimer appearanceTimer = new() { Interval = TimeSpan.FromSeconds(2) };
+    private readonly AdaptiveResponsiveness uiResponsiveness = new();
+    private long previousAppearanceTick;
     private readonly DispatcherTimer transitionTimer = new() { Interval = TimeSpan.FromMilliseconds(20) };
     private long motionStarted;
     private string? sidebarScope;
@@ -92,7 +94,17 @@ public partial class MainWindow
             if (visualReady && responsiveFont != AutomaticTextSize(ShellWidth, ShellHeight)) ApplyAdaptiveVisuals();
             UpdateResponsiveLayout();
         };
-        appearanceTimer.Tick += (_, _) => ApplyAdaptiveVisuals();
+        appearanceTimer.Tick += (_, _) =>
+        {
+            long now = Environment.TickCount64;
+            double interval = previousAppearanceTick == 0 ? double.NaN : now - previousAppearanceTick;
+            previousAppearanceTick = now;
+            var elapsed = System.Diagnostics.Stopwatch.StartNew();
+            ApplyAdaptiveVisuals();
+            if (!IntelligenceProbe && systemPreview is null)
+                uiResponsiveness.Observe(interval, elapsed.Elapsed.TotalMilliseconds, appearanceTimer.Interval.TotalMilliseconds,
+                    IsActive && WindowState != WindowState.Minimized);
+        };
         transitionTimer.Tick += (_, _) =>
         {
             double progress = (Environment.TickCount64 - motionStarted) / 190.0;

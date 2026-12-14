@@ -2,6 +2,15 @@
 
 This update changes how the Windows and Linux desktop displays pages, text and navigation. The checks below describe what to verify. Use the build receipt and test results for the exact release to determine what passed.
 
+## Check the combined build
+
+Use the installer named **Combined**. Match the file with `COMBINED-071-SHA256SUMS.txt`. The source revision and both engineering commits appear in `COMBINED-071-RECEIPT.json`. Read the combined assessment for the current limits. Original signed updates and earlier Desktop downloads have separate receipts.
+
+1. Choose two figures in a dated file and forecast both. Preview a different percentage for each figure. Switch back to the first figure and confirm its draft was retained.
+2. Apply a question filter, review a past audit and return to the file. The filter should disappear during audit review and return with the file.
+3. Collapse a result and select **Show**. Edit a shared option, change profiles and check for a warning before discarding the edit.
+4. Check a date range and a financial calculation against the original worksheet. Review report cells and supporting evidence before relying on any result.
+
 ## Check the desktop
 
 1. Start at 1366 × 768 with the taskbar or desktop panel visible. Check that the title bar and window controls are reachable. Maximize the window, restore it and repeat on a larger display.

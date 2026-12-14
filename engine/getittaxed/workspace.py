@@ -20,6 +20,10 @@ from .modes import execution_boundary, requested_mode
 from .providers import ProviderGateway, ProviderError
 from .workspace_settings import Profiles
 from .workspace_periods import UNITS as _UNITS, resolve as resolve_periods
+from .workspace_presentation import attach as present
+from .workspace_task_fields import plan_fields
+from .workspace_scenario import retain as retain_projection, preview as preview_scenario
+from .workspace_ui_learning import attach as attach_ui_learning, dispatch as dispatch_ui_learning
 
 _ROUTES = ("analytics", "forecast", "help")
 _SCHEMA = {"type": "object", "properties": {"action": {"type": "string", "enum": list(_ROUTES)}},
@@ -28,11 +32,11 @@ _SECRET = re.compile(r"(?i)\b(?:api[ _-]?key|password|passphrase|access[ _-]?tok
 _HELP = ('Choose a file or folder, then ask “Compare sales by product” or “Forecast the next 6 months”. '
          'Use metric and dimension controls to select exact fields. Ask “show unresolved” with a run selected to review evidence.')
 _FIELDS = frozenset("""
-weight_column forecast_groups rank_limit rank_direction include_ties pivot unpivot currency_to exchange_rates source metric dimension frequency filters start end date_column date_format fiscal_month rolling_days current previous
+weight_column forecast_groups rank_limit rank_direction include_ties pivot unpivot currency_to exchange_rates source metric additional_metrics measure_forecast_options dimension dimensions frequency filters start end date_column date_format fiscal_month rolling_days current previous analytics_change_drivers analytics_distribution
 roles target_grain eligible_areas consolidate duplicates decimal_separator accounting_sign places horizon model error_metric season_length
 training_window moving_window backtest_windows calibration_windows selection_windows ml_window epochs seed simulations
 interval_size interval_unit interval_anchor working_days holidays custom_boundaries frequencies resolution_horizons multiresolution
-training_budget_seconds risk_threshold stock_on_hand service_level profit_scenario scenario_pct confidence max_mae unit
+training_budget_seconds risk_threshold stock_on_hand service_level profit_scenario scenario_pct confidence max_mae unit forecast_baseline_policy forecast_min_coverage_pct forecast_lag_count forecast_neighbors forecast_ridge_pct forecast_selection_leads
 """.split())
 
 
@@ -102,7 +106,7 @@ def interpret(text, *, metric=None):
     count = _count_query(text, metric)
     if count is not None:
         return count
-    command = text.casefold().strip().rstrip("?.!")
+    command = re.sub(r'"[^"]*"|\[[^\]]*\]', " ", text).casefold().strip().rstrip("?.!")
     if _restricted_request(text):
         return "help", {}
     forecast = re.search(r"\b(?:forecast\w*|predict\w*|project(?:ion|ed)?s?|what if|outlook)\b", command)
@@ -252,6 +256,7 @@ def _worker(directory, payload):
             response = {"analytics": observed, "message": observed["summary"], "status": "ok"}
             if payload["action"] == "forecast":
                 projection = _forecast(payload, observed)
+                observed.get("additional_measures", {}).pop("forecast_basis", None)
                 response.update(forecast=projection, status=projection["status"], message=projection["summary"])
             export = response.get("forecast", observed).get("export_path")
             if export:
@@ -303,16 +308,21 @@ def run(app, profiles, params, cancel):
         raise ValueError("Use a short question without secrets. Manage credentials under AI providers.")
     if (params.get("action", "ask") == "ask" and not _restricted_request(text)
             and (params.get("run_id") or re.search(r"\b(annexure|unresolved)\b", text, re.I))):
-        return {**_audit_review(app, params, text), "mode": mode, "action": "audit", "method": "local"}
+        response = present({**_audit_review(app, params, text), "mode": mode, "action": "audit", "method": "local"}, values)
+        return attach_ui_learning(app, profiles, Profiles(app), mode, params, response)
     with execution_boundary(mode) as actual:
         if actual != mode:
             raise ValueError("The active execution boundary prevents this mode.")
         action, edits, routing = _route(app, profiles, mode, params, text)
     if action == "help":
-        return {"action": action, "mode": mode, "message": _HELP, "routing": routing}
+        return present({"action": action, "mode": mode, "message": _HELP, "routing": routing}, values)
     payload = {k: values[k] for k in ("frequency", "horizon", "season_length", "training_window",
                                      "backtest_windows", "error_metric", "moving_window", "ml_window",
                                      "epochs", "seed", "simulations", "training_budget_seconds")}
+    payload.update(analytics_change_drivers=values["analytics_change_drivers"],
+                   analytics_distribution=values["analytics_distribution"])
+    payload.update({key: values[key] for key in ("forecast_baseline_policy", "forecast_min_coverage_pct",
+                   "forecast_lag_count", "forecast_neighbors", "forecast_ridge_pct", "forecast_selection_leads")})
     for key in ("calibration_windows", "selection_windows"):
         if values[key]:
             payload[key] = values[key]
@@ -322,6 +332,17 @@ def run(app, profiles, params, cancel):
     payload.update({k: v for k, v in params.items() if k in _FIELDS and v not in (None, "")})
     if params.get("action", "ask") == "ask" or edits.get("metric") == COUNT_METRIC:
         payload.update(edits)
+    if params.get("action", "ask") == "ask" and edits.get("metric") != COUNT_METRIC:
+        field_plan = plan_fields(text, action)
+        if field_plan:
+            payload["_intent_fields"] = field_plan
+            # Quoted dimension edits from the older parser must not obscure
+            # the original UI grouping/filter when the full list is resolved.
+            if "dimensions" in field_plan:
+                if params.get("dimension"):
+                    payload["dimension"] = params["dimension"]
+                else:
+                    payload.pop("dimension", None)
     # Determine the active calendar after explicit controls and prompt edits.
     # An empty selection explicitly clears saved simultaneous resolutions.
     active_options = {**values, "frequency": payload["frequency"]}
@@ -356,10 +377,10 @@ def run(app, profiles, params, cancel):
              learning["auto_learn"] and values["track_forecasts"])
     if action == "forecast":
         payload["scope_id"] = digest([mode, params.get("company"), params.get("workspace_id"), str(source),
-                           {k: payload.get(k) for k in ("metric", "frequency", "filters", "date_column", "roles",
+                           {k: payload.get(k) for k in ("metric", "additional_metrics", "measure_forecast_options", "frequency", "filters", "date_column", "roles",
                                                         "start", "unit", "duplicates", "decimal_separator", "accounting_sign", "date_format",
                                                         "currency_to", "exchange_rates", "unpivot", "consolidate",
-                                                        "dimension", "weight_column", "target_grain", "interval_size",
+                                                        "dimension", "dimensions", "_intent_fields", "weight_column", "target_grain", "interval_size",
                                                         "interval_unit", "interval_anchor", "working_days", "holidays",
                                                         "custom_boundaries", "frequencies", "resolution_horizons",
                                                         "multiresolution", "fiscal_month", "rolling_days")}])
@@ -371,6 +392,14 @@ def run(app, profiles, params, cancel):
     result.update(mode=mode, action=action, routing=routing, elapsed_ms=int((time.monotonic() - started) * 1000))
     result["resolved"] = {k: payload[k] for k in ("metric", "dimension", "frequency", "horizon", "scenario_pct") if k in payload}
     result["resolved"]["metric"] = result["analytics"]["metric"]
+    result["resolved"]["additional_metrics"] = result["analytics"].get("additional_metrics",[])
+    actual_dimensions = result["analytics"].get("selected_dimensions", [])
+    if actual_dimensions:
+        result["resolved"]["dimensions"] = actual_dimensions
+        result["resolved"]["dimension"] = actual_dimensions[0] if len(actual_dimensions) == 1 else ""
+    result["task_context"] = result["analytics"].get("field_binding", {})
+    if result["task_context"].get("question_scope"):
+        result["resolved"]["question_scope"] = result["task_context"]["question_scope"]
     result["requested_periods"] = {k: payload[k] for k in ("frequency", "horizon") if k in payload}
     projection = result.get("forecast") or {}
     period = projection.get("frequency") or result["analytics"].get("frequency")
@@ -386,7 +415,8 @@ def run(app, profiles, params, cancel):
         result["history"] = current.history(mode, params, {"prompt": text or action, "message": result["message"], "action": action})
         if suggestion := current.suggest(mode, params, action):
             result["suggestion"] = suggestion
-    return result
+    retain_projection(app, profiles, current, mode, params, result)
+    return attach_ui_learning(app, profiles, current, mode, params, present(result, values))
 
 
 def _concurrent_preferences(app, profiles, method, params):
@@ -406,6 +436,14 @@ def _concurrent_preferences(app, profiles, method, params):
 
 
 def dispatch(app, method, params):
+    if method in {"workspace.ui.feedback", "workspace.ui.recommend", "workspace.ui.forget"}:
+        with app.lock:
+            if app.active or app.intelligence_busy or app.reconfiguring:
+                raise ValueError("Finish the current operation before changing or evaluating learned views.")
+            return dispatch_ui_learning(app, Profiles(app), method, params)
+    if method == "workspace.scenario.preview":
+        with app.lock:
+            return preview_scenario(app, Profiles(app), params)
     if method == "workspace.cancel":
         with app.lock:
             if app.workspace_cancel is None:
@@ -422,6 +460,8 @@ def dispatch(app, method, params):
                 raise ValueError("Finish or cancel the current audit, workspace task or maintenance first.")
         if method != "workspace.run":
             return profiles.dispatch(method, params)
+        app.workspace_projection = None
+        app.workspace_ui_opportunity = None
         app.intelligence_busy = True
         cancel = app.workspace_cancel = threading.Event()
     try:

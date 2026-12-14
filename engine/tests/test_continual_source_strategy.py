@@ -75,10 +75,22 @@ class SourceCoverageTests(unittest.TestCase):
         self.assertFalse(first["sampling"]["complete"])
         initial_tables = {item["id"] for item in first["tables"]}
         self.assertIn(inventory["tables"][12]["id"], initial_tables)
+        # An extraction-contract upgrade changes reservoir seeds. Measure
+        # actual late-row coverage across the bounded observation sequence.
+        observed = [row["row"] for row in first["rows"]]
+        previous = first["sampling"]["cumulative_sequential_rows"]
         for _ in range(8):
             later = self.sample(inventory, maximum=4, per_table=4, budget=20)
+            self.assertLessEqual(len(later["rows"]), 4)
+            self.assertLessEqual(later["sampling"]["rows_examined"], 20)
+            self.assertGreaterEqual(later["sampling"]["cumulative_sequential_rows"], previous)
+            previous = later["sampling"]["cumulative_sequential_rows"]
+            observed.extend(row["row"] for row in later["rows"])
         self.assertGreater(later["sampling"]["cumulative_sequential_rows"], first["sampling"]["cumulative_sequential_rows"])
         self.assertEqual(16, later["sampling"]["metadata_tables_covered"])
+        self.assertGreater(max(observed), 32)
+        # Epoch eight is an even epoch: its quota-one reserved probe must
+        # itself reach a late row, regardless of the changed catalogue hash.
         self.assertGreater(max(row["row"] for row in later["rows"]), 32)
         reopened = LearningStore(self.root / "private")
         self.assertEqual(self.scope, reopened.scope("Synthetic firm")["key"])

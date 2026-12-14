@@ -45,12 +45,13 @@ class ReportingCalendar(unittest.TestCase):
             ("FY 2099-00 starting April", "2099-04-01", "2100-03-31"),
             ("Q4 FY 1999/2000 starting March", "1999-12-01", "2000-02-29"),
             ("Financial year starting 1 April 2026", "2026-04-01", "2027-03-31"),
-            ("Q1 fiscal year starting December 2099", "2099-12-01", "2100-02-28")):
+            ("Q1 fiscal year starting December 2099", "2099-12-01", "2100-02-28"),
+            ("FY 2028 starting 2 May 2028", "2028-05-02", "2029-05-01")):
             with self.subTest(text=text):
                 actual = dates.parse_period(text)
                 self.assertEqual((first, last), (actual["start"], actual["end"]), actual)
         for text in ("FY 2025-26", "Q5 2026", "Quarter 1 or Quarter 2 of 2026",
-                     "FY 1999-01 starting May", "FY 2028 starting 2 May 2028"):
+                     "FY 1999-01 starting May", "FY 2028 starting 31 February 2028"):
             self.assertNotEqual("resolved", dates.parse_period(text)["status"])
         for shift in (-1200, 1200):
             bound = {"base": "period_end", "months": shift}

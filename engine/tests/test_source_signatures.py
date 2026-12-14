@@ -179,3 +179,60 @@ class SourceSignatures(unittest.TestCase):
                 sources.verify_inventory_integrity(prior, require_current_reader=True)
             current = self.index()
             sources.verify_inventory_integrity(current, require_current_reader=True)
+
+    def test_renamed_binary_excel_word_and_opendocument_use_actual_readers(self):
+        from engine.tests.xls_fixture import workbook_bytes
+        from engine.tests.test_source_xlsb import package as binary_package, sheet, row, text, real
+        from engine.tests.test_word_sources import package as word_package, grid
+        cfb = self.folder / "historic.dat"
+        cfb.write_bytes(workbook_bytes([{"name": "Old", "cells": [
+            ("text", 0, 0, "ID"), ("text", 0, 1, "Amount"),
+            ("text", 1, 0, "001"), ("number", 1, 1, 3.25)]}]))
+        binary_package(self.folder / "binary.unknown", [sheet(
+            row(0, 0, 1) + text(0, "ID") + text(1, "Amount") +
+            row(1, 0, 1) + text(0, "002") + real(1, 4.25))])
+        word_package(self.folder / "document.bin", grid([["ID", "Amount"], ["003", "5.25"]], caption="Word data"))
+        odf = '''<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+             xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"
+             xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:spreadsheet>
+             <table:table table:name="Open data"><table:table-row>
+             <table:table-cell office:value-type="string"><text:p>ID</text:p></table:table-cell>
+             <table:table-cell office:value-type="string"><text:p>Amount</text:p></table:table-cell>
+             </table:table-row><table:table-row>
+             <table:table-cell office:value-type="string"><text:p>004</text:p></table:table-cell>
+             <table:table-cell office:value-type="float" office:value="6.25"/>
+             </table:table-row></table:table></office:spreadsheet></office:body></office:document-content>'''
+        with zipfile.ZipFile(self.folder / "open.data", "w") as archive:
+            archive.writestr("mimetype", "application/vnd.oasis.opendocument.spreadsheet")
+            archive.writestr("content.xml", odf)
+        inv = self.index()
+        self.assertEqual([], inv["errors"])
+        self.assertEqual({"historic.dat": ".xls", "binary.unknown": ".xlsb",
+                          "document.bin": ".docx", "open.data": ".ods"},
+                         {f["path"]: f["detected_format"] for f in inv["files"]})
+        tables = {t["path"]: t for t in inv["tables"] if t["metadata"]["record_type"] == "table"}
+        for path, expected in (("historic.dat", ("001", "3.25")), ("binary.unknown", ("002", "4.25")),
+                               ("document.bin", ("003", "5.25")), ("open.data", ("004", "6.25"))):
+            records = list(sources.iter_records(inv, tables[path]["id"]))
+            self.assertEqual(expected, (records[-1]["values"]["ID"], records[-1]["values"]["Amount"]))
+        sources.verify_inventory_integrity(inv, require_current_reader=True)
+        self.assertEqual(inv["sha256"], self.index()["sha256"])
+
+    def test_false_office_signatures_are_not_admitted_as_financial_tables(self):
+        from engine.tests.test_source_xlsb import package, sheet, row, text, real
+        from engine.tests.test_word_sources import package as word_package
+        with zipfile.ZipFile(self.folder / "impostor.odf", "w") as archive:
+            archive.writestr("mimetype", "application/vnd.oasis.opendocument.spreadsheet")
+            archive.writestr("content.xml", '<document/>')
+        word_package(self.folder / "impostor.word", "<w:tbl/>")
+        # A document body is genuine Word routing evidence, but an empty
+        # table is not a successful financial population.
+        package(self.folder / "impostor.binary", [sheet(row(0, 0, 0) + text(0, "ID"))],
+                workbook_override=b"not a workbook")
+        (self.folder / "impostor.cfb").write_bytes(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + bytes(512))
+        inv = self.index()
+        self.assertEqual([], inv["tables"])
+        self.assertEqual(4, len(inv["errors"]))
+        by_path = {f["path"]: f for f in inv["files"]}
+        self.assertEqual(".docx", by_path["impostor.word"]["detected_format"])
+        self.assertTrue(all("detected_format" not in f for path, f in by_path.items() if path != "impostor.word"))

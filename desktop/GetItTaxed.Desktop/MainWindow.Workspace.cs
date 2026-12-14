@@ -194,6 +194,7 @@ public partial class MainWindow
 
         var composer = WsCard(home);
         wsSourceName = WsLabel(composer, "", 15);
+        composer.Children.Add(wsQuestionScopeHost);
         wsPrompt.AcceptsReturn = true; wsPrompt.TextWrapping = TextWrapping.Wrap;
         wsPrompt.MinHeight = 64; wsPrompt.MaxHeight = 150;
         AutomationProperties.SetName(wsPrompt, "Ask a question. Enter to send, Shift and Enter for a new line.");
@@ -254,18 +255,19 @@ public partial class MainWindow
         wsPrompt.LostFocus += (_, _) => WsVisible(wsPlaceholder, string.IsNullOrEmpty(wsPrompt.Text));
         void ResetSourceOptions()
         {
+            ClearAdditionalMeasureDraft();
             wsAccountingSign.SelectedIndex = 0;
             wsDateColumn.Text = ""; wsDateFormat.SelectedIndex = 0;
             ClearWorkspaceResults(); wsStatus.Text = "";
         }
 #if WINDOWS
-        wsSource.TextChanged += (_, _) => ResetSourceOptions();
+        wsSource.TextChanged += (_, _) => { ClearPreviousGrouping(); ResetSourceOptions(); };
 #else
         // Avalonia queues TextChanged. Clear file-specific choices synchronously
         // so an immediate calculation cannot use the previous file's signs or dates.
         wsSource.PropertyChanged += (_, change) =>
         {
-            if (change.Property == TextBox.TextProperty) ResetSourceOptions();
+            if (change.Property == TextBox.TextProperty) { ClearPreviousGrouping(); ResetSourceOptions(); }
         };
 #endif
 
@@ -435,6 +437,7 @@ public partial class MainWindow
     private void RefreshComposerContext()
     {
         if (!wsBuilt) return;
+        if (questionScopeContext != QuestionScopeContext()) ClearQuestionScope();
         bool audit = wsAuditId is not null;
         string path = WsText(wsSource);
         bool hasSource = !audit && path.Length > 0;
@@ -445,6 +448,7 @@ public partial class MainWindow
         WsVisible(wsRemove, audit || hasSource);
         WsVisible(wsAttach, !audit); WsVisible(wsPickFolder, !audit);
         WsVisible(wsOpenTools, !audit);
+        WsVisible(wsQuestionScopeHost, !audit);
         WsVisible(wsQuestionExamples, !writing && wsLast.Count == 0);
         wsPlaceholder.Text = audit ? "Ask about this audit" : hasSource ? "Ask a question about this data" : "Ask a question";
         WsVisible(wsPlaceholder, string.IsNullOrEmpty(wsPrompt.Text) && !wsPrompt.IsKeyboardFocusWithin);
@@ -498,6 +502,18 @@ public partial class MainWindow
             throw new UserInputException($"{label} needs a positive whole number.");
         return amount;
     }
+    private string[] wsMultiDimensions = [];
+    private string wsMultiDimensionSource = "";
+    private string MultiDimensionCaption => string.Join(" | ", wsMultiDimensions);
+    private void ClearPreviousGrouping()
+    {
+        if (wsMultiDimensions.Length > 1 && WsText(wsSource) != wsMultiDimensionSource)
+        {
+            if (WsText(wsDimension) == MultiDimensionCaption) wsDimension.Text = "";
+            wsMultiDimensions = []; wsMultiDimensionSource = "";
+        }
+    }
+
     private JsonObject BuildWorkspaceRequest(string action, string? export = null)
     {
         var data = new JsonObject { ["mode"] = WorkspaceMode, ["action"] = action, ["source"] = WsText(wsSource),
@@ -519,10 +535,15 @@ public partial class MainWindow
             data["metric"] = RowCountMetric;
         }
         else if (WsText(wsMetric).Length > 0) data["metric"] = WsText(wsMetric);
-        foreach (var (key, box) in new[] { ("dimension",wsDimension), ("date_column",wsDateColumn) })
-            if (WsText(box).Length > 0) data[key] = WsText(box);
+        bool multi = wsMultiDimensions.Length > 1 && WsText(wsSource) == wsMultiDimensionSource
+            && WsText(wsDimension) == MultiDimensionCaption;
+        if (multi)
+            data["dimensions"] = new JsonArray(wsMultiDimensions.Select(value => (JsonNode)JsonValue.Create(value)!).ToArray());
+        else if (WsText(wsDimension).Length > 0) data["dimension"] = WsText(wsDimension);
+        if (WsText(wsDateColumn).Length > 0) data["date_column"] = WsText(wsDateColumn);
         if (WsText(wsFilter).Length > 0)
         {
+            if (multi) throw new UserInputException("Choose a single grouping column before using the group filter.");
             if (WsText(wsDimension).Length == 0) throw new UserInputException("Choose a grouping column to filter on.");
             data["filters"] = new JsonObject { [WsText(wsDimension)] = WsText(wsFilter) };
         }
@@ -545,6 +566,7 @@ public partial class MainWindow
             if (WsText(wsScenario).Length > 0) data["scenario_pct"] = WsText(wsScenario);
         }
         ApplyAnalysisOptions(data, action);
+        ApplyQuestionScope(data);
         ApplyCalendarControls(data);
         return data;
     }
@@ -593,7 +615,11 @@ public partial class MainWindow
             wsLast = response;
             if (response["resolved"] is JsonObject bound)
             {
-                wsDimension.Text = bound.Text("dimension", WsText(wsDimension));
+                AdoptQuestionScope(bound["question_scope"]);
+                AdoptAdditionalMeasures(bound["additional_metrics"]);
+                wsMultiDimensions = bound["dimensions"].Entries().Select(value => value.TextValue()).Where(value => value.Length > 0).ToArray();
+                wsMultiDimensionSource = WsText(wsSource);
+                wsDimension.Text = wsMultiDimensions.Length > 1 ? MultiDimensionCaption : bound.Text("dimension", WsText(wsDimension));
                 bool count = response["analytics"].Text("metric_type") == "physical_row_count";
                 wsCountRows.IsChecked = count;
                 if (!count) wsMetric.Text = bound.Text("metric", WsText(wsMetric));

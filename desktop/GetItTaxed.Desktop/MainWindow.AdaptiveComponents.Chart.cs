@@ -37,6 +37,11 @@ public partial class MainWindow
                 [("value", "Estimate"), ("lower", "Lower bound"), ("upper", "Upper bound")]);
             Add("Hypothetical scenario", "date", forecast["scenario"], true,
                 [("value", "Scenario"), ("lower", "Scenario low"), ("upper", "Scenario high")]);
+            foreach (var entry in forecast["measure_forecasts"]?["results"].Entries() ?? [])
+                if (entry["report"] is JsonObject child && child.Text("status")=="ok"
+                    && child["verification"].Flag("passed") && !child["verification"].Flag("forecast_is_audit_evidence"))
+                    Add("Forecast · "+entry.Text("metric")+" · estimates", "date", child["predictions"], true,
+                        [("value","Estimate"),("lower","Lower bound"),("upper","Upper bound")]);
         }
         foreach (var group in analysis["rows"].Entries().OfType<JsonObject>().GroupBy(r => r.Text("dimension")))
         {
@@ -45,6 +50,8 @@ public partial class MainWindow
             views.Add(new("Verified · " + group.Key, "group", group.ToArray(), false, [("value", "Calculated total")]));
         }
         Add("Observed history", "date", analysis["series"], true, [("value", "Observed")], analysis["series_lineage"] as JsonArray);
+        foreach (var metric in analysis["additional_measures"]?["series"].Entries().OfType<JsonObject>().GroupBy(row=>row.Text("metric")) ?? [])
+            if (metric.Key.Length>0) views.Add(new("Observed · "+metric.Key,"date",metric.ToArray(),true,[("value","Observed "+metric.Key)]));
         Add("Period comparison", "period", analysis["comparisons"], false, [("current", "Current"), ("previous", "Previous")]);
         if (views.Count == 0) throw new FormatException("No chartable data.");
         return views;

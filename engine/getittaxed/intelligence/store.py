@@ -43,6 +43,33 @@ DEFAULTS = {
 }
 
 
+# One authoritative schema for validation and the shared settings editor.
+INTEGER_TUNING_LIMITS = {"max_runtime_ms": (20, 60000), "training_timeout_ms": (100, 300000), "worker_startup_timeout_ms": (100, 60000),
+          "max_items": (2, 4096), "max_training_samples": (8, 100000),
+          "min_training_samples": (4, 100000), "max_models": (2, 1000),
+          "replay_groups": (3, 1000),
+          "max_events": (100, 1000000), "max_state_bytes": (65536, 128 * 1024 * 1024),
+          "max_algorithms": (1, 16), "drift_window": (4, 10000)}
+INTEGER_TUNING_LIMITS.update({"max_memory_mb": (16, 65536), "memory_reserve_mb": (0, 65536)})
+INTEGER_TUNING_LIMITS.update({"max_vram_mb": (64, 65536), "vram_reserve_mb": (0, 65536), "gpu_min_batch_items": (1, 4096)})
+INTEGER_TUNING_LIMITS.update({"background_idle_seconds": (1, 86400), "background_poll_seconds": (1, 60),
+               "background_max_cpu_percent": (1, 100), "background_min_battery_percent": (0, 100),
+               "background_min_memory_mb": (16, 65536), "background_retry_seconds": (1, 86400),
+               "background_max_attempts": (1, 100), "sample_rows_per_table": (1, 4096),
+               "max_text_chars": (64, 8192), "max_numeric_groups": (1, 128),
+               "source_scan_rows": (16, 1000000), "source_index_max_items": (128, 1000000),
+               "source_index_timeout_ms": (20, 60000), "strategy_max_candidates": (1, 128)})
+
+REAL_TUNING_LIMITS = {"holdout_fraction": (.1, .5), "min_improvement": (0., 1.),
+                      "exploration": (0., 10.), "latency_weight": (0., 10.),
+                      "drift_tolerance": (0., 1.)}
+SELECTION_MODES = ("adaptive", "single", "ensemble", "sequence")
+TUNING_CHOICES = frozenset(INTEGER_TUNING_LIMITS) | frozenset(REAL_TUNING_LIMITS) | {
+    "selection_mode", "resource_adaptation", "neural_acceleration", "disabled_algorithms"}
+# Identity, permissions, assets and model-specific parameters are deliberately
+# excluded from this transaction. They remain in their specialized editors.
+
+
 def now():
     return datetime.now(timezone.utc).isoformat()
 
@@ -84,33 +111,16 @@ def validate_config(updates, current=None):
     for key in ("organization_id", "user_id"):
         if not normalized(result[key]):
             raise ValueError(key + " must not be empty.")
-    if result["selection_mode"] not in {"adaptive", "single", "ensemble", "sequence"}:
+    if result["selection_mode"] not in SELECTION_MODES:
         raise ValueError("Choose adaptive, single, ensemble or sequence selection.")
-    bounds = {"max_runtime_ms": (20, 60000), "training_timeout_ms": (100, 300000), "worker_startup_timeout_ms": (100, 60000),
-              "max_items": (2, 4096), "max_training_samples": (8, 100000),
-              "min_training_samples": (4, 100000), "max_models": (2, 1000),
-              "replay_groups": (3, 1000),
-              "max_events": (100, 1000000), "max_state_bytes": (65536, 128 * 1024 * 1024),
-              "max_algorithms": (1, 16), "drift_window": (4, 10000)}
-    bounds.update({"max_memory_mb": (16, 65536), "memory_reserve_mb": (0, 65536)})
-    bounds.update({"max_vram_mb": (64, 65536), "vram_reserve_mb": (0, 65536), "gpu_min_batch_items": (1, 4096)})
-    bounds.update({"background_idle_seconds": (1, 86400), "background_poll_seconds": (1, 60),
-                   "background_max_cpu_percent": (1, 100), "background_min_battery_percent": (0, 100),
-                   "background_min_memory_mb": (16, 65536), "background_retry_seconds": (1, 86400),
-                   "background_max_attempts": (1, 100), "sample_rows_per_table": (1, 4096),
-                   "max_text_chars": (64, 8192), "max_numeric_groups": (1, 128),
-                   "source_scan_rows": (16, 1000000), "source_index_max_items": (128, 1000000),
-                   "source_index_timeout_ms": (20, 60000), "strategy_max_candidates": (1, 128)})
-    for key, (low, high) in bounds.items():
+    for key, (low, high) in INTEGER_TUNING_LIMITS.items():
         if type(result[key]) is not int or not low <= result[key] <= high:
             raise ValueError(f"{key} must be a whole number between {low} and {high}.")
     if result["min_training_samples"] > result["max_training_samples"]:
         raise ValueError("The minimum training population exceeds its storage budget.")
     if result["max_events"] < 2 * result["drift_window"]:
         raise ValueError("The event budget must retain at least two drift windows; interleaved models and decisions can require more history.")
-    for key, low, high in (("holdout_fraction", .1, .5), ("min_improvement", 0., 1.),
-                           ("exploration", 0., 10.), ("latency_weight", 0., 10.),
-                           ("drift_tolerance", 0., 1.)):
+    for key, (low, high) in REAL_TUNING_LIMITS.items():
         value = result[key]
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not low <= value <= high:
             raise ValueError(f"{key} must be between {low} and {high}.")
@@ -232,10 +242,12 @@ class LearningStore:
         self._remember_asset_paths(configured)
         return configured
 
-    def configure(self, updates):
+    def configure(self, updates, *, expected=None):
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
             current = json.loads(db.execute("SELECT value FROM meta WHERE key='config'").fetchone()[0])
+            if expected is not None and validate_config(current) != expected:
+                raise ValueError("Shared learning settings changed. Review the current values again.")
             configured = validate_config(updates, current)
             db.execute("UPDATE meta SET value=? WHERE key='config'", (canonical(configured),))
         self._remember_asset_paths(configured)

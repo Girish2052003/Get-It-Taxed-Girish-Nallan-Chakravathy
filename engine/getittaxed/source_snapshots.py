@@ -161,66 +161,13 @@ def _document(path):
 
 
 def _html(path):
-    # No browser, script runtime, resource loading, CSS interpretation or remote requests.
-    data = _document(path)
-    data.decode("utf-8-sig", errors="strict")
-    if b"\0" in data:
-        raise ValueError("Invalid NUL in HTML source")
-    parser = etree.HTMLParser(no_network=True, recover=False, encoding="utf-8")
-    page = etree.fromstring(data, parser)
-    tables = [] if page is None else page.xpath("//table")
-    if not tables:
-        raise UnsupportedSnapshot("No explicit HTML tables")
-    for number, table in enumerate(tables, 1):
-        if table.xpath(".//table|.//tfoot|.//script|.//style|.//template|.//input|.//noscript|.//select|.//textarea"):
-            raise UnsupportedSnapshot("Supply flat HTML tables without dynamic cells, nested tables or footers")
-        rows = table.xpath("./tr|./thead/tr|./tbody/tr")
-        if not rows or len(rows) != len(table.xpath(".//tr")):
-            raise UnsupportedSnapshot("Unsupported HTML row layout")
-
-        def fields(row, tag):
-            cells = row.xpath("./th|./td")
-            if not cells or any(c.tag != tag or c.get("rowspan", "1") != "1" or c.get("colspan", "1") != "1"
-                                or c.xpath(".//br|.//img|.//object|.//iframe") for c in cells):
-                raise UnsupportedSnapshot("Expected one TH row and rectangular text-only TD rows")
-            return ["".join(cell.itertext()).strip() for cell in cells]
-
-        names = fields(rows[0], "th")
-        metadata = _schema(names, "html", table_number=number, position="one-based table row", header_row=1,
-                           encoding="utf-8", interpretation="DOM text, including CSS-hidden rows")
-
-        def records():
-            for index, row in enumerate(rows[1:], 2):
-                values = fields(row, "td")
-                if len(values) != len(names):
-                    raise ValueError(f"HTML table {number} row {index} is not rectangular")
-                yield _record(index, names, values, html_table=number, line=row.sourceline)
-
-        yield f"Table {number}", names, metadata, records()
+    from .source_html_tables import tables
+    yield from tables(path)
 
 
 def _xml(path):
-    parser = etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False,
-                             remove_comments=True, remove_pis=True, recover=False)
-    root = etree.fromstring(_document(path), parser=parser)
-    if root.getroottree().docinfo.doctype:
-        raise UnsupportedSnapshot("XML record exports must not contain a DTD")
-    if root.attrib or (root.text or "").strip() or not len(root):
-        raise UnsupportedSnapshot("Expected an XML root containing only records")
-    record_tag = root[0].tag
-    names = [cell.tag for cell in root[0]]
-    metadata = _schema(names, "xmlrecords", root=root.tag, position="one-based record", field_names="expanded XML names")
-
-    def records():
-        for number, row in enumerate(root, 1):
-            if (row.tag != record_tag or row.attrib or (row.text or "").strip() or (row.tail or "").strip()
-                    or len(row) != len(names) or {c.tag for c in row} != set(names)
-                    or any(len(c) or c.attrib or (c.tail or "").strip() for c in row)):
-                raise UnsupportedSnapshot("XML records must have the same unique flat named text fields")
-            values = {c.tag: c.text or "" for c in row}
-            yield number, values, {"line": row.sourceline, "field_lines": {c.tag: c.sourceline for c in row}}
-
-    yield record_tag, names, metadata, records()
+    from .source_xml_records import tables
+    yield from tables(path)
 
 
 def _quoted(identifier):
