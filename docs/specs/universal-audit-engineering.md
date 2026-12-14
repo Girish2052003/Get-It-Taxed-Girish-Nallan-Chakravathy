@@ -37,3 +37,7 @@ boundaries. Scope is related to GIT-061, GIT-065, GIT-087, GIT-088 and
 GIT-341–360, without automatically marking any broad obligation complete.
 The branch-specific focused workflow is not a substitute for the full native
 and release gates.
+
+### Workbook-controlled ranges
+
+An explicit inclusive range can use two current workbook cell or fixed named-cell operands. Sheet spelling follows workbook-local case-insensitive identity, both endpoints retain exact current-cell citations, and a reversed range is unresolved rather than reported as a verified empty population. Percent-formatted inputs require the existing fraction-unit declaration. Reversed literal numeric, percentage and ISO-date bounds are also contradictory. Mixed reference/literal ranges, formula-produced limits and nonlocal or dynamic named ranges are not silently inferred.

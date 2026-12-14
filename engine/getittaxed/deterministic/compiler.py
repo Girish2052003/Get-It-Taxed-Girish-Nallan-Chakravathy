@@ -221,7 +221,16 @@ def _filter_reference(template, ref, owner):
     """Resolve the current workbook name in the requesting sheet's scope."""
     from ..workbook_references import resolve_formula_reference
     if "name" not in ref:
-        return {"sheet": ref.get("sheet") or owner, "cell": ref["cell"]}
+        from ..workbooks import bounds
+        sheet = ref.get("sheet") or owner
+        matches = [item["name"] for item in template["sheets"] if item["name"].casefold() == sheet.casefold()]
+        try:
+            bounds(ref["cell"])
+        except ValueError as exc:
+            raise RuleError("dependency_blocked", "The filter input is outside the workbook grid.", clause=ref["cell"]) from exc
+        if len(matches) != 1:
+            raise RuleError("dependency_blocked", "The filter input worksheet is absent or ambiguous.", clause=sheet)
+        return {"sheet": matches[0], "cell": ref["cell"]}
     name = ref["name"]
     try:
         resolved = resolve_formula_reference(template, name, owner)
@@ -239,6 +248,7 @@ def _bound_filter_cells(intent, requirement, template):
     cells = {(sheet["name"], cell["address"]): cell for sheet in template["sheets"] for cell in sheet["cells"]}
     refs = copy.deepcopy(requirement["refs"])
     for selection in [intent, *intent.get("source_selections", {}).values()]:
+        ranges = {}
         for clause in _selection_leaves(selection):
             if "value_cell" not in clause:
                 continue
@@ -264,10 +274,15 @@ def _bound_filter_cells(intent, requirement, template):
             original = {"sheet": sheet, "cell": address, "text": str(cell["value"])}
             if original not in refs:
                 refs.append(original)
-            if "name" in ref:
-                intent.setdefault("filter_parameters", []).append({**ref, "field": clause["field"],
-                                                                    "op": clause["op"], "value": value})
+            intent.setdefault("filter_parameters", []).append({**ref, "field": clause["field"],
+                                                                "op": clause["op"], "value": value})
+            if pair := clause.pop("range_pair", None):
+                ranges.setdefault(pair, {})[clause["op"]] = value
             clause.update(value=value, value_type="decimal")
+        for pair, endpoints in ranges.items():
+            from decimal import Decimal
+            if set(endpoints) != {"ge", "le"} or Decimal(endpoints["ge"]) > Decimal(endpoints["le"]):
+                raise RuleError("contradictory", "The current workbook range has reversed or missing bounds.", clause=pair)
     return {**requirement, "refs": refs}
 
 

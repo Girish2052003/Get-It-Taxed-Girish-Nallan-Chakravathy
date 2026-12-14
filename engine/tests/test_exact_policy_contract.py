@@ -229,3 +229,59 @@ class AuthoredCalculations(VerifiedOutputCase):
                 self.assertEqual(("unresolved", "missing", None, []),
                                  (result["status"], result["category"], result["value"], result["writes"]))
                 self.assertIn("No matching source records", result["reason"])
+
+    def test_current_cell_and_named_range_bounds_mutate_inclusive_population(self):
+        from openpyxl.workbook.defined_name import DefinedName
+        from getittaxed.deterministic.language import condition, RuleError
+        from getittaxed.deterministic.compiler import _bound_filter_cells
+        from getittaxed import workbooks
+
+        self.records([{"Units": "24.99", "Amount": 1}, {"Units": "25", "Amount": 2},
+                      {"Units": "50", "Amount": 4}, {"Units": "50.01", "Amount": 8}])
+        settings = self.book.create_sheet("Range Inputs")
+        self.book.defined_names.add(DefinedName("UpperBound", attr_text="'Range Inputs'!$B$3"))
+        self.book.active["A1"] = "Write sum of Amount where [Units] between cell 'range inputs'!$B$2 and named cell UpperBound in C5"
+        for lower, upper, expected in ((25, 50, 6), (50, 50.01, 12), (24.99, 25, 3)):
+            settings["B2"], settings["B3"] = lower, upper
+            saved = load_workbook(self.checked_report(), data_only=True)
+            try:
+                self.assertEqual(expected, saved.active["C5"].value)
+            finally:
+                saved.close()
+            task, = self.plan["tasks"]
+            self.assertCountEqual([("Range Inputs", "B2"), ("Range Inputs", "B3")],
+                                  [(r["sheet"], r["cell"]) for r in task["deterministic"]["filter_parameters"]])
+            self.assertTrue(all(any(ref["sheet"] == "Range Inputs" and ref["cell"] == address
+                                    for ref in task["requirement_refs"]) for address in ("B2", "B3")))
+        settings["B2"], settings["B3"] = 51, 50
+        self.book.save(self.master)
+        manifest = workbooks.inspect_template(self.master)
+        intent = {"filters": condition("[Units] between cell 'range inputs'!B2 and named cell UpperBound", {})}
+        with self.assertRaisesRegex(RuleError, "reversed"):
+            _bound_filter_cells(intent, {"sheet": self.book.active.title, "refs": []}, manifest)
+        for wording in ("[Rate] between 50% and 25%", "[Rate] between 50 percentage points and 25 percentage points",
+                        "[Date] between 2026-06-30 and 2026-04-01"):
+            with self.subTest(wording=wording), self.assertRaisesRegex(RuleError, "lower range"):
+                condition(wording, {})
+
+    def test_percentage_formatted_reference_requires_current_fraction_semantics(self):
+        from getittaxed import workbooks
+        from getittaxed.deterministic.compiler import _bound_filter_cells
+        from getittaxed.deterministic.language import condition, RuleError
+
+        settings = self.book.create_sheet("Rates")
+        settings["B2"], settings["B3"] = 0.125, 0.25
+        settings["B2"].number_format = settings["B3"].number_format = "0.0%"
+        self.book.save(self.master)
+        manifest = workbooks.inspect_template(self.master)
+        requirement = {"sheet": self.book.active.title, "refs": []}
+        wording = "Rate between cell Rates!B2 and cell Rates!B3"
+        with self.assertRaisesRegex(RuleError, "fraction unit"):
+            _bound_filter_cells({"filters": condition(wording, {})}, requirement, manifest)
+        intent = {"filters": condition(wording, {}), "units": {"Rate": "fraction"}}
+        bound = _bound_filter_cells(intent, requirement, manifest)
+        self.assertEqual([("ge", Decimal("0.125")), ("le", Decimal("0.25"))],
+                         [(item["op"], Decimal(item["value"])) for item in intent["filters"]])
+        self.assertCountEqual([("Rates", "B2"), ("Rates", "B3")],
+                              [(ref["sheet"], ref["cell"]) for ref in bound["refs"]])
+        self.assertTrue(all("range_pair" not in item and "value_cell" not in item for item in intent["filters"]))

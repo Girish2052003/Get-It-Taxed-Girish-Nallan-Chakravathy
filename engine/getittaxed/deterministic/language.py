@@ -209,6 +209,19 @@ def literal(text, field, scope):
     raise RuleError("unsupported", "The complete comparison value was not understood.", clause=text)
 
 
+def filter_cell_reference(text):
+    """Recognize only explicit workbook-local cell and defined-name operands."""
+    cell = re.fullmatch(r"(?:cell|value in cell|value at)\s+((?:'(?:[^']|'')+'|[A-Za-z_][\w .-]*)!)?(\$?[A-Za-z]{1,3}\$?[1-9][0-9]{0,6})", text.strip(), re.I)
+    if cell:
+        return {"sheet": cell[1][:-1].strip("'").replace("''", "'") if cell[1] else None,
+                "cell": cell[2].replace("$", "").upper()}
+    parameter = re.fullmatch(r"(?:named cell|defined name|named range)\s+([^\W\d][\w.]{0,254})",
+                             text.strip(), re.I)
+    if parameter:
+        return {"name": parameter[1]}
+    return None
+
+
 def condition(text, scope):
     raw = text.strip().rstrip(".").strip()
     month_policy = None
@@ -249,13 +262,28 @@ def condition(text, scope):
     between = re.fullmatch(r"(.+?)\s+(?:is\s+)?between\s+(.+?)\s+and\s+(.+)", raw, re.I)
     if between and len(split_outside(between[3], r"\band\b|\bor\b")) == 1:
         field = clean_field(between[1])
+        low_ref, high_ref = filter_cell_reference(between[2]), filter_cell_reference(between[3])
+        if low_ref is not None or high_ref is not None:
+            if low_ref is None or high_ref is None:
+                raise RuleError("unsupported", "A workbook-bound range needs two explicit current cell or named-cell bounds.", clause=raw)
+            # Keep a pairing marker until the compiler checks both current
+            # values. It never enters the executable predicate contract.
+            return [{"field": field, "op": "ge", "value_cell": low_ref, "range_pair": raw},
+                    {"field": field, "op": "le", "value_cell": high_ref, "range_pair": raw}]
         low, low_type = literal(between[2], field, scope)
         high, high_type = literal(between[3], field, scope)
         if high_type == "percentage" and low_type == "decimal":
             low, low_type = low + "%", high_type
         if low_type != high_type:
             raise RuleError("ambiguous", "Range endpoints use different units.", clause=raw)
-        if low_type == "decimal" and Decimal(low) > Decimal(high):
+        if low_type == "percentage":
+            from ..percentages import percentage_literal
+            reversed_range = percentage_literal(low) > percentage_literal(high)
+        elif low_type in {"decimal", "percent_points"}:
+            reversed_range = Decimal(low) > Decimal(high)
+        else:
+            reversed_range = low_type == "date" and isinstance(low, str) and isinstance(high, str) and low > high
+        if reversed_range:
             raise RuleError("contradictory", "The lower range bound exceeds the upper bound.", clause=raw)
         return [{"field": field, "op": "ge", "value": low, "value_type": low_type},
                 {"field": field, "op": "le", "value": high, "value_type": high_type}]
@@ -285,16 +313,9 @@ def condition(text, scope):
             # before emitting a shared field-based predicate.
             expression(raw_field, [])
             field = raw_field
-        cell = re.fullmatch(r"(?:cell|value in cell|value at)\s+((?:'(?:[^']|'')+'|[A-Za-z_][\w .-]*)!)?(\$?[A-Za-z]{1,3}\$?[1-9][0-9]{0,6})", match[3].strip(), re.I)
-        if cell:
-            return [{"field": field, "op": COMPARISONS[normalized(match[2])],
-                     "value_cell": {"sheet": cell[1][:-1].strip("'").replace("''", "'") if cell[1] else None,
-                                    "cell": cell[2].replace("$", "").upper()}}]
-        parameter = re.fullmatch(r"(?:named cell|defined name|named range)\s+([^\W\d][\w.]{0,254})",
-                                 match[3].strip(), re.I)
-        if parameter:
-            return [{"field": field, "op": COMPARISONS[normalized(match[2])],
-                     "value_cell": {"name": parameter[1]}}]
+        reference = filter_cell_reference(match[3])
+        if reference is not None:
+            return [{"field": field, "op": COMPARISONS[normalized(match[2])], "value_cell": reference}]
         operand = re.fullmatch(r"\[([^\[\]\r\n]+)\](?:\s+as\s+(exact|text|decimal|date))?", match[3].strip(), re.I)
         if operand:
             operator = COMPARISONS[normalized(match[2])]
