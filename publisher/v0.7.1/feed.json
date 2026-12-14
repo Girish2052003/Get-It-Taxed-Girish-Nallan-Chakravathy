@@ -1,0 +1,61 @@
+{
+  "release": {
+    "version": "0.7.1",
+    "sha256": "cbdf74d58d5359783e478c69c7fcd2fbdc971a8e1ae23ad5c822749e4c340469",
+    "download_url": "https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.7.1/GetItTaxed-0.7.1.gitu",
+    "release_notes": "Get It Taxed 0.7.1. See the bundled docs/RELEASE-NOTES.md and docs/RELEASE-VALIDATION.md for changes, measured acceptance and remaining limitations."
+  },
+  "signature": "RWAjcQm/Ulnk5qlMfnC2Omm5H5E5sIhbMZOYi197e9Anzw/ME33Zkaxl79nbaFbSOeeVP0nUel1wQ9WVON/0Cw==",
+  "releases": {
+    "win-x64": {
+      "release": {
+        "version": "0.7.1",
+        "platform": "win-x64",
+        "sha256": "cbdf74d58d5359783e478c69c7fcd2fbdc971a8e1ae23ad5c822749e4c340469",
+        "download_url": "https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.7.1/GetItTaxed-0.7.1.gitu",
+        "release_notes": "Get It Taxed 0.7.1. See the bundled docs/RELEASE-NOTES.md and docs/RELEASE-VALIDATION.md for changes, measured acceptance and remaining limitations."
+      },
+      "signature": "32y09aqR4r3eXOpJGNpifJw8R4f/qDt9RpS8MqOXFSQ00hWpV9i+JrZDoAd/3NwpU8DDLaJq55QgSFNtqTnIDA=="
+    },
+    "win-arm64": {
+      "release": {
+        "version": "0.7.1",
+        "platform": "win-arm64",
+        "sha256": "fef38f9197d0531046026a5502817bad406fca42a34e250c9b46d749d7bc17de",
+        "download_url": "https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.7.1/GetItTaxed-0.7.1-Windows-arm64.gitu",
+        "release_notes": "Get It Taxed 0.7.1. See the bundled docs/RELEASE-NOTES.md and docs/RELEASE-VALIDATION.md for changes, measured acceptance and remaining limitations."
+      },
+      "signature": "WxCa92Pzkhtv1SyzsP/QuE23BNnzenvzoX8xPbYeGKvwFheNMA0YOX1xvBgTAkxiwk6y29z58on/xmOj/HjmAw=="
+    },
+    "win-x86": {
+      "release": {
+        "version": "0.7.1",
+        "platform": "win-x86",
+        "sha256": "3999107179921f9036589a6c428fc1796c09ae0f8a1160025181abaaf96d15f1",
+        "download_url": "https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.7.1/GetItTaxed-0.7.1-Windows-x86.gitu",
+        "release_notes": "Get It Taxed 0.7.1. See the bundled docs/RELEASE-NOTES.md and docs/RELEASE-VALIDATION.md for changes, measured acceptance and remaining limitations."
+      },
+      "signature": "HcvDVfibWAwsROxlHQQqjTmfpZ/I35U8HSD9BayWyh7bS2t8AJsF1y2OhxOYW59Vqs6q78AHUFJg2TJu9LWyAQ=="
+    },
+    "linux-x64": {
+      "release": {
+        "version": "0.7.1",
+        "platform": "linux-x64",
+        "sha256": "03d608cf8b8db66ae9f287cc6aaa41359b0ba2fbd17cd59d74e355f91adc2c1e",
+        "download_url": "https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.7.1/GetItTaxed-0.7.1-Linux-x64.gitu",
+        "release_notes": "Get It Taxed 0.7.1. See the bundled docs/RELEASE-NOTES.md and docs/RELEASE-VALIDATION.md for changes, measured acceptance and remaining limitations."
+      },
+      "signature": "aaoG7jemHy4A+xdKi7DMiO2JDZ84IdLffES2yUqt0CKBqWfDRPkORPlmf53E8d5CIvVpYaYSQMVgUQmyW7sEDg=="
+    },
+    "linux-arm64": {
+      "release": {
+        "version": "0.7.1",
+        "platform": "linux-arm64",
+        "sha256": "7d9e08a6b594b81607e6d6df78912e1e7391bd98496d73dcbdb1c5e023ff00bc",
+        "download_url": "https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.7.1/GetItTaxed-0.7.1-Linux-arm64.gitu",
+        "release_notes": "Get It Taxed 0.7.1. See the bundled docs/RELEASE-NOTES.md and docs/RELEASE-VALIDATION.md for changes, measured acceptance and remaining limitations."
+      },
+      "signature": "gzNMaUPrr6J3Soukx8g8H77jK0feyP/k9Ou2zMVTgX3oDFbXZch5DqgCXTXzjTqKpjZ5RbZ17sxbiJbZ7VYvAQ=="
+    }
+  }
+}
