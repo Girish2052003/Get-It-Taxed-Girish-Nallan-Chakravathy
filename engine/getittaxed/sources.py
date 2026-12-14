@@ -30,7 +30,7 @@ from .source_grid import grid_tables as _grid_tables, retained_header_candidate
 from .source_store import ShardWriter, content_digest, iter_rows, publish_content
 from .source_archives import ARCHIVE_CONTRACT, ArchiveBudget, archive_format, members as archive_members, retain_member, verify_membership
 
-INDEX_VERSION = "v20"
+INDEX_VERSION = "v21"
 FORMATS = {
     *source_snapshots.FORMATS,
     ".xls",
@@ -731,6 +731,9 @@ def _tables(path, fmt):
         from .source_interchange import interchange_tables
 
         return interchange_tables(path, fmt)
+    if fmt == ".docx":
+        from .source_word import word_tables
+        return word_tables(path)
     return _text_tables(path, fmt)
 
 
@@ -933,7 +936,7 @@ def _index_sources(root, cache_dir, storage, emit=None, *, include_hidden=True, 
                 entry["table_ids"].append(table_id)
             if not details:
                 entry.update(status="empty", error="No table or text records available")
-            elif fmt in {".pdf", ".docx", ".txt"}:
+            elif all(description["metadata"].get("record_type") == "text" for _, description in details):
                 entry.update(status="text_only")
 
     def report_entry(entry):
@@ -1232,6 +1235,8 @@ def verify_inventory_integrity(inventory, *, require_current_reader=False):
         from .workbook_features import first_snapshot_computation, first_snapshot_text_difference
 
         inspected = set()
+        word_populations = {t["path"] for t in inventory.get("tables", [])
+                            if t.get("metadata", {}).get("word_table_contract") == 1}
         for source in files:
             fmt = Path(source["path"]).suffix.lower()
             snapshot = source.get("snapshot_path")
@@ -1240,6 +1245,15 @@ def verify_inventory_integrity(inventory, *, require_current_reader=False):
                     raise SourceCompatibilityError(inventory.get("index_version"), source["path"],
                                                    {"feature": "workbook_signature_under_other_name"})
                 fmt = source.get("detected_format", fmt)
+                if fmt == ".docx" and source["path"] not in word_populations:
+                    from .source_word import has_word_tables
+                    try:
+                        has_tables = has_word_tables(snapshot)
+                    except (ValueError, KeyError, OSError, ET.XMLSyntaxError, zipfile.BadZipFile):
+                        has_tables = source.get("status") in {"indexed", "text_only"}
+                    if has_tables:
+                        raise SourceCompatibilityError(inventory.get("index_version"), source["path"],
+                                                       {"feature": "word_table_population"})
                 if fmt == ".xml" and source.get("status") in {"processing_failure", "unsupported"}:
                     # An earlier reader only attempted Excel XML. A fresh
                     # audit must try the new record reader, rather than reuse

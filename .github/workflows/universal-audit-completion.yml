@@ -44,6 +44,7 @@ jobs:
           engine.tests.test_exact_policy_contract
           engine.tests.test_relation_stages
           engine.tests.test_source_group_reconciliation
+          engine.tests.test_word_sources
           engine.tests.test_legacy_population_compatibility
           engine.tests.test_workbook_computation_features
           engine.tests.test_continual_source_strategy

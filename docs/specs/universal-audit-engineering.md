@@ -59,3 +59,9 @@ Compiler contract 7 invalidates older cached deterministic compilation decisions
 | GIT-241, GIT-244–247, GIT-254 | Reusable source-local grouped reductions before ordinary joins; partial/full credits and independently reduced payment/adjustment populations | Full stock, ledger, tax, invoice allocation and private historical audit acceptance are still required. |
 
 The shared master register is deliberately left unchanged until these evidence links and any coverage promotions can be reconciled with the other engineering branch. None of the 675 obligations or the prior gates has been waived.
+
+## Second engineering round: Word sources and cache migration
+
+Reader v21 admits static rectangular Word main-body tables as separate record populations with physical table, row, column and paragraph coordinates. An explicit leading Word repeat-header declaration is a header; ordinary unmarked tables retain their uncertain header and require the existing source-header decision. Paragraph text remains separate non-executable evidence. Nested or merged, tracked/revised, dynamic, wrapped and unsupported table content rejects the complete document rather than admitting a partial financial population. Previous text-only captures of documents containing tables remain historically readable but require re-extraction for current financial execution. This extends GIT-094, GIT-101 and GIT-100 within this stated scope; it is not unrestricted Word layout or native rendering compatibility.
+
+Full-suite results on c3691dd exposed two stale exact reader-version assertions and a source advisory sampling check coupled to one arbitrary random epoch. Updated the exact version assertions, retained historical-cache and row-population checks, and assess late-row sampling over the actual nine bounded observations with per-pass budgets and monotonic durable progress. No production intelligence component was changed.
