@@ -146,6 +146,7 @@ public partial class MainWindow
     {
         WsDetail(section, "Totals and distributions", analytics["overview"]);
         WsDetail(section, "Statistics", analytics["statistics"]);
+        WsDetail(section, "Distribution and unusual observations", analytics["distribution"]);
         WsDetail(section, "Interpreted columns", analytics["roles"]);
 
         var allRows = analytics["rows"].Entries().OfType<JsonObject>().ToArray();
@@ -165,6 +166,14 @@ public partial class MainWindow
                 WsTable(view, "Comparative business KPIs", null, "kpi", "current",
                     ["group", "period", "previous", "difference", "change_pct", "unit"],
                     analytics["period_kpis"].Entries().OfType<JsonObject>().Where(item => item.Text("dimension") == group).ToArray());
+                var changes = OptionalSection(view, "What drove the recorded change?");
+                WsLabel(changes, "These are arithmetic contributions, not causes. A blank side means there were no observed records for that group, not proven zero activity.");
+                WsTable(changes, "Change attribution", null, "period", "net_change",
+                    ["positive_contributions", "negative_contributions", "omitted_groups_with_observations"],
+                    analytics["change_attribution"].Entries().OfType<JsonObject>().Where(item => item.Text("dimension") == group).ToArray());
+                WsTable(changes, "Change drivers", null, "group", "observed_change",
+                    ["period", "current", "previous", "observed_in", "absolute_movement_share_pct"],
+                    analytics["change_drivers"].Entries().OfType<JsonObject>().Where(item => item.Text("dimension") == group).ToArray());
                 ApplyWorkspaceAppearance();
             }
             choose.SelectionChanged += (_, _) => Draw(); Draw();

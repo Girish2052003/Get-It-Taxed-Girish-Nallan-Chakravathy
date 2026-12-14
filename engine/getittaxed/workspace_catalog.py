@@ -380,6 +380,8 @@ def schema(mode, config):
         unit="periods",
         level="simple",
     )
+    add("analytics_change_drivers", True, 28, "Explain observed period changes using exact group contributions.", level="advanced")
+    add("analytics_distribution", True, 28, "Show exact quantiles, variability and review leads.", level="advanced")
     add("confidence_pct", 90, 29, "Requested prediction interval. Coverage is estimated.", bounds=(1, 99), unit="%")
     add(
         "forecast_model",
