@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "release": "0.7.0",
+  "release": "0.7.1",
   "baseline_source": "bef5530c904de9ece3690a84fcb0052ab9bf4473",
   "prior_register": "docs/specs/v06-traceability.json",
   "prior_links": {

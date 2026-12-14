@@ -4,6 +4,7 @@ namespace GetItTaxed.Desktop;
 
 public sealed partial class MainWindow
 {
+    private Expander mlPackSection = null!;
     private readonly ComboBox mlPackGroups = new(), mlPackSources = new(), mlAssetAlgorithms = new(), mlInstalledPacks = new();
     private readonly TextBox mlPackUrl = Input(), mlPackHash = Input(), mlAssetPath = Input(), mlAssetHash = Input(), mlAssetSource = Input(), mlAssetLicence = Input();
     private readonly TextBox mlProvisioningDetails = Readout(150);
@@ -14,7 +15,8 @@ public sealed partial class MainWindow
 
     private void BuildMlProvisioningPanel(Panel parent)
     {
-        var panel = Section(parent, "Optional learning libraries and model files", "Get It Taxed checks the available algorithms and this computer's resources. Choose extra libraries only when they help your work. Local import works offline; downloads need your saved online permission and a trusted checksum.");
+        var panel = OptionalSection(parent, "Learning tools and models", out mlPackSection,
+            "You can import files offline. Downloads need online access and a trusted checksum.");
         Action(Row(panel), "Check suitable ML packs", RefreshMlProvisioningAsync, () => ready && !closing && !mlProvisioningReading);
         panel.Children.Add(mlProvisioningSummary); Field(panel, "Optional library group", mlPackGroups);
         mlPackGroups.SelectionChanged += (_, _) => ShowMlPackGroup();
@@ -61,6 +63,6 @@ public sealed partial class MainWindow
     private async Task<string?> ChooseMlCatalogueFileAsync() => (await PickFilesAsync("Choose a trusted ML pack catalogue", ["*.json"])).FirstOrDefault();
     private async Task OpenMlProvisioningAsync()
     {
-        await NavigateAsync("Local models"); await RefreshMlProvisioningAsync(); mlPackGroups.BringIntoView();
+        await NavigateAsync("Local models"); mlPackSection.IsExpanded = true; await RefreshMlProvisioningAsync(); mlPackGroups.BringIntoView();
     }
 }

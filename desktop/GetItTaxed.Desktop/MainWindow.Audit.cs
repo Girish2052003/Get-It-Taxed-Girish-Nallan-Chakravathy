@@ -465,12 +465,14 @@ public partial class MainWindow
         _ => ""
     };
 
-    private async Task RefreshHistoryAsync()
+    // Navigation and an immediate report action can request the same list.
+    // Both must wait for the rows before reading the current selection.
+    private Task? historyRefresh;
+    private Task RefreshHistoryAsync() =>
+        historyRefresh is { IsCompleted: false } pending ? pending : historyRefresh = ReadHistoryRowsAsync();
+
+    private async Task ReadHistoryRowsAsync()
     {
-        if (loadingHistory)
-        {
-            return;
-        }
         loadingHistory = true;
         RefreshAuditAvailability();
         var client = engine;

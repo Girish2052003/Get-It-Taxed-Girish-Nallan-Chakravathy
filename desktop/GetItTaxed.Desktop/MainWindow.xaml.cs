@@ -53,6 +53,7 @@ public partial class MainWindow : Window
         BuildAuditDiscovery(AuditDiscoveryHost, TemplatePath);
         BuildResultExport(ResultExportHost);
         BuildScopedCancellation(ScopedCancellationHost, () => activeRun.Text("run_id"));
+        InitializeGuide();
         InitializeAdaptiveVisuals();
         RefreshAvailability();
         if (!smokeTest)
@@ -82,7 +83,7 @@ public partial class MainWindow : Window
         connecting = true;
         activeRequestRevision++;
         ready = false;
-        ConnectionStatus.Text = "Starting audit engine…";
+        ConnectionStatus.Text = "Starting…";
         ReconnectButton.Visibility = Visibility.Collapsed;
         RefreshAvailability();
         try
@@ -128,7 +129,7 @@ public partial class MainWindow : Window
             }
             ready = true;
             behaviorLoaded = false; behaviorScope = ""; behaviorPending.Clear(); behaviorRevision++;
-            ConnectionStatus.Text = "Audit engine ready";
+            ConnectionStatus.Text = "Ready";
             InstalledVersion.Text = $"Installed version {hello.Text("version", "unknown")}";
             NoticeBar.Visibility = Visibility.Collapsed;
             RefreshAvailability();
@@ -185,7 +186,7 @@ public partial class MainWindow : Window
     private void SetDisconnected(string message)
     {
         ready = false;
-        ConnectionStatus.Text = "Audit engine disconnected";
+        ConnectionStatus.Text = "Disconnected";
         NetworkStatus.Text = "";
         ReconnectButton.Visibility = Visibility.Visible;
         ShowNotice(message, error: true);
@@ -265,6 +266,8 @@ public partial class MainWindow : Window
             view.Visibility = name == page ? Visibility.Visible : Visibility.Collapsed;
         }
         currentPage = page;
+        ResetGuide();
+        if (!visualError) NoticeBar.Visibility = Visibility.Collapsed;
         BehaviorNavigated(page);
         ContentScroller.ScrollToTop();
         ApplyAdaptiveVisuals(); AnimateNavigation();

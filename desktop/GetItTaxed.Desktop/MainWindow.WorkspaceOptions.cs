@@ -55,7 +55,7 @@ public partial class MainWindow
             finally { SetWorkspaceBusy(false); }
         });
         panel.Children.Add(wsScopeNote);
-        WsLabel(panel, "Load a scope before editing. Company preferences do not filter data. Set the company field and value under Measures to restrict the calculation. More specific saved choices override shared settings.");
+        WsLabel(panel, "Load the profile before you edit it. To limit results to one company, open Data options, then Company and dates.");
     }
     private JsonObject ScopedProfile(JsonObject request)
     {
@@ -76,12 +76,12 @@ public partial class MainWindow
     private void BuildAnalysisOptions(Panel options)
     {
         var controls = new StackPanel();
-        options.Children.Add(new Expander { Header = "Company, date range and business definitions", Content = controls });
+        options.Children.Add(new Expander { Header = "Company and dates", Content = controls });
         WsOptions(controls, ("company_key", "Company column"), ("company_value", "Company value"),
             ("start", "Start YYYY-MM-DD"), ("end", "End YYYY-MM-DD"),
             ("fiscal_month", "Fiscal start month"), ("rolling_days", "Rolling days"),
             ("target_grain", "Target key columns"), ("eligible_areas", "Eligible areas"));
-        WsLabel(controls, "Separate multiple target keys or eligible areas with a vertical bar ( | ). Define targets at their true grain, such as salesperson plus month.");
+        WsLabel(controls, "Separate multiple target keys or eligible areas with a vertical bar ( | ). Use the same grouping as your targets, such as salesperson and month.");
         controls.Children.Add(wsConsolidate);
         var advanced = new StackPanel();
         options.Children.Add(new Expander { Header = "Ranks, pivots, currencies and formats", Content = advanced });
@@ -96,7 +96,7 @@ public partial class MainWindow
         WsOptions(advanced, ("currency_to", "Result currency"), ("places", "Decimal places"), ("weight_column", "Weight column"));
         WsField(advanced, "Exchange rates, one per line   ·   source | target | YYYY-MM-DD | rate", wsExchangeRates);
         var roles = new StackPanel();
-        options.Children.Add(new Expander { Header = "Optional column mappings", Content = roles });
+        options.Children.Add(new Expander { Header = "Choose what each column means", Content = roles });
         WsLabel(roles, "Enter the exact heading for a role where automatic recognition needs help. Leave other fields blank.");
         WsOptions(roles, new[] { "amount", "quantity", "customer", "area", "product", "seller", "invoice", "occasion", "transaction",
             "company", "branch", "currency", "unit", "target", "cost", "returns", "return_qty", "average_inventory" }
@@ -105,7 +105,7 @@ public partial class MainWindow
     private void BuildDecisionOptions(Panel options)
     {
         var controls = new StackPanel();
-        options.Children.Add(new Expander { Header = "Scenario simulator and risk estimates", Content = controls });
+        options.Children.Add(new Expander { Header = "What-if changes and risk", Content = controls });
         WsLabel(controls, "Enter all three baseline amounts for a profit scenario. Leave percentage changes blank to keep that assumption unchanged.");
         WsOptions(controls, ("revenue", "Revenue"), ("procurement", "Procurement"), ("expenses", "Expenses"),
             ("volume_pct", "Volume change (%)"), ("unit_cost_pct", "Unit cost change (%)"), ("expense_pct", "Expense change (%)"));

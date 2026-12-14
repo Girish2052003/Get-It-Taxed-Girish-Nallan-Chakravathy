@@ -6,6 +6,7 @@ namespace GetItTaxed.Desktop;
 
 public partial class MainWindow
 {
+    private Expander mlPackSection = null!;
     private readonly ComboBox mlPackGroups = new(), mlPackSources = new(), mlAssetAlgorithms = new(), mlInstalledPacks = new();
     private readonly TextBox mlPackUrl = new(), mlPackHash = new(), mlAssetPath = new(), mlAssetHash = new(), mlAssetSource = new(), mlAssetLicence = new();
     private readonly TextBox mlProvisioningDetails = LearningTextBox(150, true);
@@ -18,9 +19,8 @@ public partial class MainWindow
 
     private void InitializeMlProvisioning()
     {
-        var panel = new StackPanel();
-        panel.Children.Add(new TextBlock { Text = "Optional learning libraries and model files", Style = (Style)FindResource("CardTitle") });
-        panel.Children.Add(new TextBlock { Text = "Get It Taxed checks the available algorithms and this computer's resources. Choose extra libraries only when they help your work. Local import works offline; downloads need your saved online permission and a trusted checksum.", Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap });
+        var panel = OptionalSection(ProvidersPage, "Learning tools and models", out mlPackSection,
+            "You can import files offline. Downloads need online access and a trusted checksum.");
         MlProvisioningButton(panel, "Check suitable ML packs", RefreshMlProvisioningAsync, () => ready && !closing && !mlProvisioningReading);
         panel.Children.Add(mlProvisioningSummary); LearningField(panel, "Optional library group", mlPackGroups);
         mlPackGroups.SelectionChanged += (_, _) => ShowMlPackGroup();
@@ -60,7 +60,6 @@ public partial class MainWindow
         MlProvisioningButton(maintenance, "Remove selected optional pack", RemoveMlPackAsync, () => MlProvisioningReady && mlInstalledPacks.SelectedItem is MlInstalledPack);
         MlProvisioningButton(maintenance, "Cancel ML pack operation", CancelMlProvisioningAsync, () => ready && !closing && mlProvisioningRunning);
         panel.Children.Add(mlProvisioningProgress);
-        ProvidersPage.Children.Add(new Border { Style = (Style)FindResource("Card"), Child = panel });
     }
     private bool MlProvisioningReady => MlProvisioningIdle && !mlProvisioningBusy && !mlProvisioningRunning;
     private void MlProvisioningButton(Panel panel, string label, Func<Task> action, Func<bool> enabled)
@@ -82,6 +81,6 @@ public partial class MainWindow
     }
     private async Task OpenMlProvisioningAsync()
     {
-        await NavigateBehaviorPageAsync("Providers"); await RefreshMlProvisioningAsync(); mlPackGroups.BringIntoView();
+        await NavigateBehaviorPageAsync("Providers"); mlPackSection.IsExpanded = true; await RefreshMlProvisioningAsync(); mlPackGroups.BringIntoView();
     }
 }

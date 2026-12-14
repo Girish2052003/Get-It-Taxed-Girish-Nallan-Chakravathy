@@ -136,9 +136,9 @@ public partial class MainWindow
         var words = LanguageForShell();
         LocalizeShell(words);
         string theme = Palette.Dark ? words.Dark : words.Light;
-        VisualStatus.Text = $"{theme} · {material} · {style.Scale}%" + (Palette.HighContrast ? " · " + words.HighContrast : "") +
-            (fontUnavailable ? " · font unavailable, using system" : "");
-        string hint = $"Text contrast {Math.Min(Contrast(Palette.Text, Palette.Background), Contrast(Palette.Text, Palette.Surface)):F1} to 1. " +
+        VisualStatus.Text = $"{theme} · Text size {style.Size:0.#} · {style.Scale}%" + (Palette.HighContrast ? " · " + words.HighContrast : "") +
+            (fontUnavailable ? " · Using your computer’s font" : "");
+        string hint = $"{material}. Text contrast {Math.Min(Contrast(Palette.Text, Palette.Background), Contrast(Palette.Text, Palette.Surface)):F1} to 1. " +
             $"Regional formats   {DateTime.Today.ToString("d", VisualCulture)} · {12345.67m.ToString("N2", VisualCulture)}. " +
             "Control F6 toggles navigation. Control 1–9 opens a page. Control comma opens settings.";
 #if WINDOWS
@@ -150,6 +150,21 @@ public partial class MainWindow
         RefreshAdaptiveCharts();
     }
 
+    // Both UI frameworks already apply display DPI. Adapt the factory font to
+    // usable logical space without double-scaling or replacing accessibility choices.
+    internal static int AutomaticTextSize(double width, double height) =>
+        width >= 1480 && height >= 850 ? 16 : width >= 1050 && height >= 620 ? 15 : 14;
+    private int responsiveFont;
+
+    private VisualDesign FitTypography(VisualDesign style)
+    {
+        responsiveFont = AutomaticTextSize(ShellWidth, ShellHeight);
+        if (!style.AdaptiveLayout || visualPreview is not null || style.Scale != 100 || style.Size != 14 ||
+            wsConfig["overrides"] is JsonObject overrides &&
+            (overrides.ContainsKey("font_size") || overrides.ContainsKey("text_scale_pct"))) return style;
+        return style with { Size = responsiveFont };
+    }
+
     private void ApplyAdaptiveVisuals()
     {
         if (!visualReady || closing || visualApplying) return;
@@ -157,6 +172,7 @@ public partial class MainWindow
         try
         {
             var next = ResolveDesign(visualPreview ?? WsEffective, systemPreview ?? ObserveSystem(), (timePreview ?? DateTime.Now).Hour);
+            next = FitTypography(next);
             if (next != visualDesign)
             {
                 visualDesign = next;
@@ -219,7 +235,7 @@ public partial class MainWindow
                 label.FontSize = size;
                 label.TextWrapping = TextWrapping.Wrap;
                 label.FontFamily = visualFont!;
-                label.Foreground = BrushFor(onAccent ? Palette.OnAccent : Palette.Text);
+                label.Foreground = BrushFor(onAccent ? Palette.OnAccent : label == wsPlaceholder || label == wsPromptHint ? Palette.Muted : Palette.Text);
                 if (basis.Size <= 15) label.FontWeight = Weight(style);
             }
             else if (element is Border border) StyleSurface(border, style);
@@ -246,7 +262,12 @@ public partial class MainWindow
     private void StyleSurface(Border border, VisualDesign style)
     {
         if (border.Child is null) return;
-        if (border.Child is not StackPanel && !ReferenceEquals(VisualSidebar, border))
+        if (ReferenceEquals(VisualSidebar, border))
+        {
+            border.Background = BrushFor(Palette.Surface);
+            return;
+        }
+        if (border.Child is not StackPanel)
         {
             if (border.Background is not null) border.Background = BrushFor(Palette.Surface);
             return;
@@ -328,7 +349,11 @@ public partial class MainWindow
     {
         if (visualDesign is not { } style) return;
         bool colored = control.Background is SolidColorBrush fill && fill.Color == BrushFor(Palette.Accent).Color;
-        control.BorderBrush = BrushFor(active ? colored ? Palette.OnAccent : Palette.Focus : Palette.Border);
+        bool subtle = control == wsPrompt || control == GuideToggle || control == VisualToggle ||
+            control == wsSend || control == wsAttach || control == wsPickFolder || control == wsRemove ||
+            (control is Button button && button.Parent == wsShortcuts);
+        control.BorderBrush = !active && subtle && !Palette.HighContrast ? Brushes.Transparent :
+            BrushFor(active ? colored ? Palette.OnAccent : Palette.Focus : Palette.Border);
         control.BorderThickness = new Thickness(active ? style.FocusWidth : Math.Max(1, style.Line));
     }
 

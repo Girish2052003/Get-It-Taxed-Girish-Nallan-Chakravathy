@@ -48,7 +48,7 @@ public sealed partial class MainWindow
 
     private void BuildProvidersPage()
     {
-        var page = Page("Providers", "Providers, models and agent roles", "Use hosted APIs, a private server or a local model. Save the network policy in Runtime before contacting a remote endpoint. Capability evidence applies to the selected model and connection.");
+        var page = Page("Providers", "AI providers", "Choose a model and test your connection. To allow remote AI, open Settings.");
         var profiles = Section(page, "Provider profiles");
         Field(profiles, "Selected profile", profileList);
         var profileButtons = Row(profiles);
@@ -73,30 +73,31 @@ public sealed partial class MainWindow
             await MaybeDiscoverAutomaticallyAsync();
         };
         Field(profiles, "Profile name", profileName); Field(profiles, "API protocol", protocol);
-        Field(profiles, "Base endpoint (HTTP or HTTPS)", profileEndpoint);
+        Field(profiles, "Server address (HTTP or HTTPS)", profileEndpoint);
         profileKey.PasswordChar = '●'; Field(profiles, "New API key (leave blank to keep the stored key)", profileKey);
-        profiles.Children.Add(clearProfileKey); profiles.Children.Add(credentialStatus);
-        profiles.Children.Add(credentialStorage);
-        var credentialButtons = Row(profiles);
+        profiles.Children.Add(credentialStatus);
+        var storage = OptionalSection(profiles, "Manage saved keys");
+        storage.Children.Add(clearProfileKey); storage.Children.Add(credentialStorage);
+        var credentialButtons = Row(storage);
         Action(credentialButtons, "Check secure storage", () => RefreshCredentialStorageAsync(false));
         Action(credentialButtons, "Unlock secure storage", () => RefreshCredentialStorageAsync(true));
-        profiles.Children.Add(Hint("Unlock uses the operating system's own prompt. Your unsaved profile and API-key input remain in this form; the application never asks for your operating-system password."));
-        Field(profiles, "Model identifier", profileModel);
-        Field(profiles, "Models offered by this endpoint", catalogue);
+        storage.Children.Add(Hint("Use your computer’s own prompt to unlock saved keys. Never enter your computer password here."));
+        Field(profiles, "Model name or ID", profileModel);
+        Field(profiles, "Available models", catalogue);
         catalogue.SelectionChanged += (_, _) => { if (!loadingProfile && catalogue.SelectedItem is string value) profileModel.Text = value; };
-        Field(profiles, "Maximum output tokens", profileTokens); Field(profiles, "Request timeout in seconds", profileTimeout);
-        Field(profiles, "Chat Completions output-limit field", profileTokenField);
-        var capability = new StackPanel { Spacing = 8 };
+        var capability = OptionalSection(profiles, "Model options and limits");
+        Field(capability, "Maximum output tokens", profileTokens); Field(capability, "Request timeout in seconds", profileTimeout);
+        Field(capability, "Chat Completions output-limit field", profileTokenField);
         capability.Children.Add(Hint("Use values declared by the provider. Unknown capabilities remain unknown until metadata or a synthetic probe confirms them."));
         Field(capability, "Supported reasoning efforts (comma separated)", profileEfforts); Field(capability, "Selected reasoning effort", profileEffort);
         capability.Children.Add(supportsThinking); Field(capability, "Thinking budget", profileThinking);
         capability.Children.Add(supportsTemperature); Field(capability, "Temperature", profileTemperature);
         capability.Children.Add(supportsStructured); capability.Children.Add(supportsVision);
-        profiles.Children.Add(new Expander { Header = "Capabilities and model controls", Content = capability, IsExpanded = true });
-        profiles.Children.Add(new Expander { Header = "Additional provider request fields", Content = extraFields });
-        profiles.Children.Add(new Expander { Header = "Custom synchronous JSON API mapping", Content = adapterFields });
-        profiles.Children.Add(new Expander { Header = "Custom catalogue metadata mapping", Content = discoveryFields });
-        profiles.Children.Add(Hint("Custom mappings use typed fields and current-request input bindings. The engine validates their schema and prevents credentials from being placed in request extensions."));
+        var custom = OptionalSection(profiles, "Custom API settings");
+        custom.Children.Add(new Expander { Header = "Additional provider request fields", Content = extraFields });
+        custom.Children.Add(new Expander { Header = "Custom synchronous JSON API mapping", Content = adapterFields });
+        custom.Children.Add(new Expander { Header = "Custom catalogue metadata mapping", Content = discoveryFields });
+        custom.Children.Add(Hint("Keep API keys in the API key field. Additional request fields cannot hold credentials."));
         profileEfforts.TextChanged += (_, _) =>
         {
             if (loadingProfile) return;
@@ -110,20 +111,21 @@ public sealed partial class MainWindow
             field.IsCheckedChanged += (_, _) => { if (!loadingProfile) profileRevision++; };
         extraFields.Changed += () => profileRevision++; adapterFields.Changed += () => profileRevision++; discoveryFields.Changed += () => profileRevision++;
 
-        var discovery = Section(page, "Catalogue and capability discovery");
-        discovery.Children.Add(autoCatalogue); discovery.Children.Add(autoCapabilities); Field(discovery, "Catalogue refresh interval (minutes)", catalogueMinutes);
+        var discovery = Section(page, "Check your connection");
+        var automatic = OptionalSection(discovery, "Automatic model checks");
+        automatic.Children.Add(autoCatalogue); automatic.Children.Add(autoCapabilities); Field(automatic, "Catalogue refresh interval (minutes)", catalogueMinutes);
         var discover = Row(discovery);
         Action(discover, "Refresh catalogue", () => DiscoverAsync(true, false), () => ready && currentProfile is not null && !discoveryBusy);
         Action(discover, "Read capabilities", () => DiscoverAsync(false, false), () => ready && currentProfile is not null && !discoveryBusy);
         Action(discover, "Probe JSON support", () => DiscoverAsync(false, true), () => ready && currentProfile is not null && !discoveryBusy);
         Action(discover, "Test connection", TestConnectionAsync, () => ready && currentProfile is not null && !discoveryBusy);
         discovery.Children.Add(discoveryStatus);
-        var roles = Section(page, "Agent roles", "Profiles may use different models. When an audit is active, Save requests a controlled model switch that retains completed work, remaining time and attempt budgets.");
+        var roles = Section(page, "Agent roles", "Choose who plans, checks and fixes the work. Saving during an audit requests a model change.");
         Field(roles, "Planner", plannerRole); Field(roles, "Independent verifier", verifierRole); Field(roles, "Repair agent", repairRole);
         Action(Row(roles), "Save providers and execution settings", SaveSettingsAsync, () => ready && !savingSettings && !intelligenceBusy && !localJobRunning && !discoveryBusy);
         Action(Row(roles), "Apply models and resume retained audit", ApplyRetainedModelsAsync,
             () => Idle && !savingSettings && !localJobRunning && !discoveryBusy && AuditModelRouting.IsPaused(activeRun));
-        roles.Children.Add(Hint("For a paused audit, choose it from Audit or History, then apply models and resume here. This keeps that audit's original execution limits and spent budgets. Ordinary Save while idle changes settings for new audits."));
+        roles.Children.Add(Hint("To resume a paused audit, select it in Audit history, then return here. Your progress and remaining limits stay the same."));
         refreshers["Providers"] = MaybeDiscoverAutomaticallyAsync;
     }
 
@@ -448,18 +450,18 @@ public sealed partial class MainWindow
 
     private void BuildRuntimePage()
     {
-        var page = Page("Runtime", "Network policy and execution resources", "Current audits retain their recorded worker limit and repair counters. Automatic guidance is based on observed resources and is not a financial-model benchmark.");
-        var policy = Section(page, "Network policy"); Field(policy, "Network access", networkMode); policy.Children.Add(allowRemote);
-        policy.Children.Add(Hint("Offline permits this computer only. Local permits private network endpoints. Online permits configured HTTPS endpoints; remote audit AI also requires the authorization above."));
-        var execution = Section(page, "Execution budgets"); execution.Children.Add(automaticWorkers);
+        var page = Page("Runtime", "Settings", "Choose where the app can connect and set limits for new audits.");
+        var policy = Section(page, "Connections"); Field(policy, "Network access", networkMode); policy.Children.Add(allowRemote);
+        policy.Children.Add(Hint("Offline keeps work on this computer. Local allows private networks. Online adds approved HTTPS services. Remote AI needs separate permission."));
+        var execution = OptionalSection(page, "Audit limits"); execution.Children.Add(automaticWorkers);
         Field(execution, "Manual concurrent workers", maxWorkers); Field(execution, "Task deadline (seconds)", taskTimeout); Field(execution, "Whole-audit deadline (seconds)", runTimeout);
         Field(execution, "Maximum model/tool requests per audit", maxCalls); Field(execution, "Reserved token budget per audit", maxRunTokens);
         execution.Children.Add(automaticPlanningPages);
         Field(execution, "Evidence per model request (page bytes)", planningPageBytes);
-        execution.Children.Add(Hint("Automatic mode measures the starting inventory requests with the selected provider's token-counting API and can reduce the page size. Measurement uses this audit's request budget and network policy. If unavailable, the saved value remains the fallback. Manual override: 2,048–22,000 bytes. Smaller pages need more calls. Set this before a new audit; resume and model switches retain its layout."));
+        execution.Children.Add(Hint("Automatic sizing uses your provider’s token count and some of the audit request limit. If unavailable, the app uses your saved size. Choose 2,048–22,000 bytes. Smaller pages need more requests."));
         BuildRunCostControls(execution);
-        Action(Row(execution), "Save providers and execution settings", SaveSettingsAsync, () => ready && !savingSettings && !intelligenceBusy && !localJobRunning && !discoveryBusy);
-        var hardware = Section(page, "Available hardware"); hardware.Children.Add(hardwareSummary); var buttons = Row(hardware);
+        Action(Row(page), "Save providers and execution settings", SaveSettingsAsync, () => ready && !savingSettings && !intelligenceBusy && !localJobRunning && !discoveryBusy);
+        var hardware = OptionalSection(page, "Check this computer"); hardware.Children.Add(hardwareSummary); var buttons = Row(hardware);
         Action(buttons, "Measure available resources", RefreshHardwareAsync);
         Action(buttons, "Use recommended worker count", () =>
         {

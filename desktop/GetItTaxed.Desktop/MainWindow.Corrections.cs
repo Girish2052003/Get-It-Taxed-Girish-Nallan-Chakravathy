@@ -21,8 +21,7 @@ public partial class MainWindow
     private void InitializeCorrections()
     {
         var panel = new StackPanel();
-        panel.Children.Add(new TextBlock { Text = "Review a report correction", Style = (Style)FindResource("CardTitle") });
-        panel.Children.Add(new TextBlock { Text = "Explain what went wrong while reviewing your report. Optionally select your edited copy to compare changed cells. A fresh audit must check the method against the source before it becomes learning; typing a replacement amount never makes it true.", TextWrapping = TextWrapping.Wrap, Style = (Style)FindResource("Hint") });
+        panel.Children.Add(new TextBlock { Text = "Describe the problem. You can add an edited report to show what changed. A new audit must check the correction before the app can learn from it.", TextWrapping = TextWrapping.Wrap, Style = (Style)FindResource("Hint") });
         LearningField(panel, "What needs attention?", reviewCorrectionCategory);
         LearningField(panel, "Why do you think the result is wrong?", correctionReason);
         LearningField(panel, "Your edited report (optional)", correctionEditedPath);
@@ -49,7 +48,7 @@ public partial class MainWindow
             () => CorrectionIdle && !correctionBusy && SelectedCorrection is not null && historyRun.Text("status") == "verified" && CorrectionReportPath.Length > 0);
         panel.Children.Add(new TextBlock { Text = "To finish: wait for the investigation, choose its verified audit and report above, review the differences, confirm the method, then approve. If evidence is missing or the investigation is unresolved, the proposal stays pending.", TextWrapping = TextWrapping.Wrap, Style = (Style)FindResource("Hint") });
         panel.Children.Add(new Expander { Header = "Original request, cell differences and review evidence", Content = correctionDetails });
-        HistoryPage.Children.Add(new Border { Style = (Style)FindResource("Card"), Child = panel });
+        HistoryPage.Children.Add(new Expander { Header = "Review a report correction", Content = panel, Margin = new Thickness(0, 4, 0, 8) });
     }
 
     private void CorrectionButton(Panel panel, string label, Func<Task> action, Func<bool> enabled)

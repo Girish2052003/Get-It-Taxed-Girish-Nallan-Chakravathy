@@ -25,10 +25,9 @@ public partial class MainWindow
     private void InitializeAcceptance()
     {
         var content = new StackPanel();
-        content.Children.Add(new TextBlock { Text = "Compare an accepted report", Style = (Style)FindResource("CardTitle") });
         content.Children.Add(new TextBlock
         {
-            Text = "Select a generated branch report above, then choose the accepted workbook for the same scope. The comparison checks all stored cells, original formulas, cached results and layout. Its receipt remains separate from the audit status.",
+            Text = "Select a report above. Choose an approved report for the same company, branch and period. The app compares cells, formulas, values and layout without changing the audit.",
             Style = (Style)FindResource("Hint"), Margin = new Thickness(0, 5, 0, 10)
         });
         var path = new DockPanel();
@@ -66,7 +65,7 @@ public partial class MainWindow
         content.Children.Add(buttons);
         content.Children.Add(acceptanceResult);
         BuildComparisonHistory(content);
-        HistoryPage.Children.Add(new Border { Style = (Style)FindResource("Card"), Child = content });
+        HistoryPage.Children.Add(new Expander { Header = "Compare with an approved report", Content = content, Margin = new Thickness(0, 4, 0, 8) });
         ReportsList.SelectionChanged += (_, _) => { ResetComparisonSelection(); RefreshAcceptanceAvailability(); };
     }
 

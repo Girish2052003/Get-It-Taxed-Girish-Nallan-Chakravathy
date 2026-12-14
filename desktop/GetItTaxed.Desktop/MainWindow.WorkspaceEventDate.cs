@@ -66,6 +66,8 @@ public partial class MainWindow
 
     private void RevealEventDateFields()
     {
+        WsVisible(wsTools, true);
+        wsTools.IsExpanded = true;
         wsEventDateOptions.IsExpanded = true;
         wsDateColumn.Focus();
         wsEventDateOptions.BringIntoView();

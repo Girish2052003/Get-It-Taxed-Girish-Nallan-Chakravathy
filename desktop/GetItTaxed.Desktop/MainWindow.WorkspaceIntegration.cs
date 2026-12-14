@@ -48,6 +48,7 @@ public partial class MainWindow
             await LoadWorkspaceAsync();
             LearningRequire(WorkspaceMode == "deterministic" && !wsEditors.ContainsKey("planner_profile"),
                 "A new local workspace did not start with the deterministic profile.");
+            var responsive = await ExerciseSmallScreenAsync();
             string folder = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(data))!, Path.GetFileName(data) + "-business-probe");
             Directory.CreateDirectory(folder);
             string file = Path.Combine(folder, "observations.csv");
@@ -107,6 +108,10 @@ public partial class MainWindow
             LearningRequire(WsText(wsHorizon) == "0", "Single-setting restore did not reach the displayed forecast horizon.");
             wsSearch.Text = ""; wsPreferences.IsExpanded = false;
             wsSource.Text = file; wsMetric.Text = "Amount"; wsDimension.Text = "Item";
+            await AwaitProbeLayoutAsync();
+            LearningRequire(wsSourceName.IsVisible && wsSourceName.Text == Path.GetFileName(file) &&
+                wsAnalyze.IsVisible && wsPredict.IsVisible,
+                "Choosing a file must show its name and the available data actions.");
             await Click(wsAnalyze);
             LearningRequire(wsLast["analytics"].Flag("verified") && wsLast["analytics"].Text("total") == "2676"
                 && wsLast["analytics"]?["rows"].Entries().Count() == 3 && wsResults.Children.Count > 0,
@@ -161,7 +166,7 @@ public partial class MainWindow
             JsonObject firstRun = await ExerciseMaximumProfilesAsync(Click);
             var runtimeReset = await ExerciseSharedRuntimeAsync(cleanSettings);
             var historyReview = await ExerciseHistoryReviewAsync(demo, Click);
-            return new JsonObject { ["event_date"] = eventDates, ["history_review"] = historyReview, ["accounting_signs"] = bookkeeping, ["runtime_reset"] = runtimeReset, ["adaptive_visuals"] = avde, ["calendars"] = calendars, ["factory"] = firstRun,
+            return new JsonObject { ["responsive_layout"] = responsive, ["event_date"] = eventDates, ["history_review"] = historyReview, ["accounting_signs"] = bookkeeping, ["runtime_reset"] = runtimeReset, ["adaptive_visuals"] = avde, ["calendars"] = calendars, ["factory"] = firstRun,
                 ["adaptive_analysis"] = adaptiveAnalysis, ["adaptive_forecast"] = adaptiveForecast, ["synthetic_only"] = true, ["actual_button_clicks"] = true, ["discover_templates"] = true, ["capabilities"] = true, ["forecast_periods"] = 1200,
                 ["physical_row_count"] = 48, ["raw_sum"] = "96", ["raw_body"] = "4–51", ["count_forecast_periods"] = 3,
                 ["mode_profile_isolation"] = true, ["deterministic_no_provider"] = true, ["analytical_total"] = "2676",
@@ -315,9 +320,10 @@ public partial class MainWindow
         ClearAnalysisOptions(); LoadWorkspaceOverrides();
         wsSource.Text = file; await Task.Yield();
         wsMetric.Text = "Amount"; wsDimension.Text = ""; wsFrequency.SelectedItem = "daily";
+        wsTools.IsExpanded = false;
         wsEventDateOptions.IsExpanded = false;
         await click(wsAnalyze);
-        LearningRequire(wsLast.Count == 0 && wsResults.Children.Count == 0 && wsEventDateOptions.IsExpanded
+        LearningRequire(wsLast.Count == 0 && wsResults.Children.Count == 0 && wsTools.IsExpanded && wsEventDateOptions.IsExpanded
             && wsDateWarning.Text?.Contains(first) == true && wsDateWarning.Text.Contains(second)
             && WsText(wsDateColumn).Length == 0 && wsDateFormat.SelectedIndex == 0,
             "The workspace failed to request an explicit event before calculating. " + wsStatus.Text);

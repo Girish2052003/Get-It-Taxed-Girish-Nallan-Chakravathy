@@ -6,6 +6,7 @@ using System.Windows.Controls;
 using System.Windows.Automation;
 using System.Windows.Media;
 using System.Windows.Input;
+using ProbeElement = System.Windows.FrameworkElement;
 #else
 using Avalonia;
 using Avalonia.Automation;
@@ -13,6 +14,8 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
+using Avalonia.VisualTree;
+using ProbeElement = Avalonia.Controls.Control;
 #endif
 
 namespace GetItTaxed.Desktop;
@@ -73,6 +76,27 @@ public partial class MainWindow
 
     private static void ExercisePlacement()
     {
+        // The taskbar occupies the last 40 physical pixels. Test the same work
+        // area on a second monitor at a negative origin and after a DPI change.
+        foreach (int percent in new[] { 100, 125, 150, 200 })
+        {
+            double scale = percent / 100.0;
+            double w = 1366 / scale, h = (768 - 40) / scale;
+            foreach (double x in new[] { 0.0, -w })
+            foreach (bool center in new[] { false, true })
+            {
+                var placed = FitWorkArea(900, -80, 1190, 820, x, 0, w, h, center);
+                LearningRequire(placed.Width >= 520 && placed.Height >= 300 &&
+                    placed.Left >= x && placed.Top >= 0 &&
+                    placed.Left + placed.Width <= x + w + .01 && placed.Top + placed.Height <= h + .01,
+                    $"A saved or new window extended beyond the work area at {percent}%.");
+            }
+        }
+        LearningRequire(CompactNavigation(760, 14) && CompactNavigation(1068, 28) &&
+            !CompactNavigation(1068, 14) && SidebarLimit(1068) <= 232 && SidebarLimit(1190) <= 248,
+            "The sidebar would obscure the working area on a small display.");
+        LearningRequire(AutomaticTextSize(1068, 558) == 14 && AutomaticTextSize(1190, 704) == 15 &&
+            AutomaticTextSize(1480, 850) == 16, "Default text size did not adapt to the available space.");
         var directory = Directory.CreateTempSubdirectory("GetItTaxed-Display-");
         try
         {
@@ -86,6 +110,127 @@ public partial class MainWindow
             LearningRequire(ReadPlacement(path) is null, "Interrupted display preferences did not recover safely.");
         }
         finally { directory.Delete(recursive: true); }
+    }
+
+    private async Task AwaitProbeLayoutAsync()
+    {
+#if WINDOWS
+        await Dispatcher.InvokeAsync(UpdateLayout, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+#else
+        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(UpdateLayout, Avalonia.Threading.DispatcherPriority.ApplicationIdle);
+#endif
+    }
+
+    // Measure the actual desktop controls after layout. The work-area sizes
+    // are injected, independently of the monitor available to a build runner.
+    private async Task<JsonObject> ExerciseSmallScreenAsync()
+    {
+        if (!IntelligenceProbe) throw new InvalidOperationException("Synthetic test only.");
+        var saved = (Width, Height, manualSidebar, visualPreview, systemPreview);
+        var sizes = new JsonArray();
+        void CheckPage(string key)
+        {
+#if WINDOWS
+            bool single = currentPage == key && pages[key].IsVisible && pages.Values.Count(p => p.IsVisible) == 1;
+            double offset = ContentScroller.VerticalOffset;
+#else
+            bool single = pageName == key && ReferenceEquals(pageHost.Content, pages[key]);
+            double offset = ContentScroller.Offset.Y;
+#endif
+            LearningRequire(single && offset < 1 && !GuidePanel.IsVisible &&
+                VisualPageTitle.Text?.Replace("_", "") == PageCaption(key),
+                $"Navigation did not show just {key} from the top with its matching title.");
+        }
+        void CheckAction(ProbeElement element, string label)
+        {
+#if WINDOWS
+            var origin = element.TranslatePoint(new Point(), ContentScroller);
+            double width = element.ActualWidth, height = element.ActualHeight;
+            double right = ContentScroller.ActualWidth, bottom = ContentScroller.ActualHeight;
+            bool visible = element.IsVisible;
+#else
+            var origin = element.TranslatePoint(new Point(), ContentScroller)
+                ?? throw new InvalidOperationException($"Missing {label} in the active page.");
+            double width = element.Bounds.Width, height = element.Bounds.Height;
+            double right = ContentScroller.Bounds.Width, bottom = ContentScroller.Bounds.Height;
+            bool visible = element.IsEffectivelyVisible;
+#endif
+            LearningRequire(visible && width > 0 && height > 0 && origin.X >= -1 && origin.Y >= -1 &&
+                origin.X + width <= right + 1 && origin.Y + height <= bottom + 1,
+                $"{label} did not fit in the initial view ({origin.X},{origin.Y},{width},{height} in {right}×{bottom}).");
+        }
+        try
+        {
+#if WINDOWS
+            LearningRequire(WindowStyle != WindowStyle.None && ResizeMode is ResizeMode.CanResize or ResizeMode.CanResizeWithGrip,
+                "The Windows title bar must retain standard window controls.");
+#else
+            LearningRequire(CanResize && CanMaximize && CanMinimize && !ExtendClientAreaToDecorationsHint,
+                "The desktop must retain the system window controls.");
+#endif
+            systemPreview = new SystemAppearance(false, false, false, false, "#124C7A", 100, false);
+            PreviewAdaptiveVisuals(new() { ["sidebar_width"] = 420, ["adaptive_layout"] = true, ["motion"] = "off" });
+            LearningRequire(!wsTools.IsExpanded && !wsEventDateOptions.IsExpanded && !wsPreferences.IsExpanded,
+                "The initial workspace exposed advanced tools or preferences.");
+            foreach (int percent in new[] { 100, 125 })
+            {
+                double scale = percent / 100.0;
+                var area = FitWorkArea(0, 0, 1190, 820, 0, 0, 1366 / scale, 728 / scale, true);
+                Width = area.Width; Height = area.Height;
+                // A window manager can acknowledge a resize after the UI queue goes idle.
+                // Wait for the new native frame before measuring the controls it contains.
+                for (int attempt = 0; attempt < 100; attempt++)
+                {
+                    await AwaitProbeLayoutAsync();
+                    if (Math.Abs(ShellWidth - area.Width) <= 1 && Math.Abs(ShellHeight - area.Height) <= 1
+                        && VisualShell.ColumnDefinitions[0].ActualWidth <= SidebarLimit(area.Width) + 1) break;
+                    await Task.Delay(20);
+                }
+                await AwaitProbeLayoutAsync();
+                LearningRequire(Math.Abs(ShellWidth - area.Width) <= 1 && Math.Abs(ShellHeight - area.Height) <= 1,
+                    $"The desktop did not resize to {area.Width} by {area.Height}. Got {ShellWidth} by {ShellHeight}.");
+                CheckPage("Workspace");
+                double sidebar = VisualShell.ColumnDefinitions[0].ActualWidth;
+                LearningRequire(sidebar <= SidebarLimit(area.Width) + 1, $"The saved sidebar took {sidebar} of {ShellWidth}.");
+                CheckAction(wsPrompt, "Question box");
+                CheckAction(wsSend, "Send");
+                CheckAction(wsAttach, "Add file");
+                CheckAction(wsPickFolder, "Add folder");
+                sizes.Add(new JsonObject { ["display_scale_pct"] = percent, ["width_dip"] = area.Width,
+                    ["height_dip"] = area.Height, ["sidebar_dip"] = sidebar });
+            }
+            LearningRequire(wsQuestionExamples.IsVisible && !wsAnalyze.IsVisible && !wsPredict.IsVisible,
+                "The empty workspace must offer examples and defer file actions until data is selected.");
+            wsPrompt.Text = "Count rows";
+            await AwaitProbeLayoutAsync();
+            LearningRequire(!wsQuestionExamples.IsVisible, "Examples stayed visible while typing a question.");
+            GuideToggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await AwaitProbeLayoutAsync();
+            LearningRequire(GuidePanel.IsVisible && !string.IsNullOrWhiteSpace(guideTip.Text) && pages.ContainsKey(guideDestination),
+                "Workspace help did not provide guidance and a valid destination.");
+            wsTools.IsExpanded = true;
+            await AwaitProbeLayoutAsync();
+            ContentScroller.ScrollToEnd();
+            await AwaitProbeLayoutAsync();
+            await NavigateBehaviorPageAsync("Updates");
+            await AwaitProbeLayoutAsync();
+            CheckPage("Updates");
+            wsTools.IsExpanded = false;
+            await NavigateBehaviorPageAsync("Workspace");
+            await AwaitProbeLayoutAsync();
+            CheckPage("Workspace");
+            LearningRequire(wsPrompt.Text == "Count rows", "Switching pages lost an unsent question.");
+            wsPrompt.Text = "";
+            return new JsonObject { ["simulated_work_area"] = true, ["display_pixels"] = "1366x768",
+                ["work_pixels"] = "1366x728", ["layouts"] = sizes, ["single_page"] = true,
+                ["native_controls_enabled"] = true, ["composer_and_attachments_visible"] = true };
+        }
+        finally
+        {
+            Width = saved.Width; Height = saved.Height; systemPreview = saved.systemPreview;
+            PreviewAdaptiveVisuals(saved.visualPreview);
+            manualSidebar = saved.manualSidebar; UpdateResponsiveLayout();
+        }
     }
 
     internal async Task<JsonObject> ExerciseAdaptiveVisualsAsync()

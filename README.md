@@ -1,41 +1,38 @@
 # Get It Taxed
 
-A desktop application for template-driven, evidence-accountable audit execution. Current development and release acceptance focus on Windows and Linux; historical Apple packages remain available.
+Check business data, forecast trends or run an audit from an Excel template on Windows and Linux.
 
-**[Get It Taxed 0.6.0](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/tag/v0.6.0) is the stable release.** Use the [Windows installer](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.6.0/GetItTaxed-0.6.0-Setup.exe) or [Linux packages](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/tag/v0.6.0) for ordinary work.
+**[Download the latest stable release](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/latest)** · [Install and try a sample](docs/FIRST-START.md) · [What's new in 0.7.1](docs/RELEASE-NOTES.md)
 
-**Version 0.7.0 is in development.** Only stable versions are distributed. See the [integration history](docs/diagnostics/0.7.0-integration.md) for the revisions under test. The [workspace guide](docs/WORKSPACE.md) covers the new desktop tools and their limits. The [new acceptance rules](docs/specs/v07-amendments.md) cover calendar forecasts and Maximum Experience. The [540-item register](docs/specs/v07-traceability.json), [135 amendments](docs/specs/v07-additions.json) and [verification procedure](docs/specs/v07-acceptance.md) track exact requirements, open work and source-bound checks. This branch does not establish professional acceptance or a signed deployment.
+Choose `GetItTaxed-Setup.exe` on Windows or `GetItTaxed-Linux.deb` on a compatible Linux system. These installers choose the right build for your computer. If you already use 0.7.0, open **Updates** to check for a signed update.
 
-**Version 0.6.0 is the preceding stable release.** AICL remains the central machine-learning service. ALIA adds an authorized persistent runtime, proactive source preparation, scoped knowledge graphs, evaluated AutoML, workflow guidance and optional capability provisioning. The original 63 algorithm adapters are retained, with six additional executable methods: **69 adapters, including 51 bundled methods and 18 optional adapters**. All three audit modes use the same intelligence, current-source evidence, exact calculations and independent publication checks.
+## Get started
 
-The original design documents, [145-requirement register](docs/specs/v06-traceability.json) and [acceptance guide](docs/V06-ACCEPTANCE.md) distinguish code from measured behavior and release evidence. A public release requires the complete engine, desktop, financial, scale, native installation, signed update and rollback gates. Its `BUILD-RECEIPT.txt`, `v06-requirements-release.json` and package hashes identify the exact tested source and bytes. Client workbooks, credentials and financial exports do not belong in this public repository.
+* **Ask a question.** Open **Workspace**, choose **Add file**, select a spreadsheet and type “Count rows”. Press Enter to send. Choose **Local rules** if you have no model or API key.
+* **Try the app without your own files.** Open **New audit** and run the [offline example](docs/FIRST-START.md#run-the-included-example).
+* **Run an audit.** In **New audit**, choose a mode, your Excel template, the folder with your source files and a separate output folder. Choose **Start audit**.
+* **Check the results.** Select the run in **Audit history** and open its reports. **PARTIAL** means some items still need review. Check the evidence before relying on any figures.
+* **Manage privacy.** Open **Learning** to review and save your choices. You can decide separately whether the app may learn from checked results or remember activity.
 
-[Download a published release](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases) · [First installation and audit](docs/FIRST-START.md)
+In 0.7.1 the window and default text size adapt to the available space. If the sidebar disappears, choose **Menu** or press **Ctrl+F6** to bring it back. See the [workspace guide](docs/WORKSPACE.md) for shortcuts, filters and forecast options.
 
-## Anna's workflow
+## Choose an audit mode
 
-1. Choose the universal installer for your operating system; its native selection chooses a supported x86, x64 or ARM64 payload without requiring you to identify the processor. The application includes its private Python, .NET desktop runtime and native engine dependencies. Linux also requires the desktop system libraries declared by its package.
-2. Open **Get It Taxed**. Use **Try a sample audit** for a complete synthetic, offline demonstration that does not need an API key.
-3. Choose an execution mode on Home or Run Audit. **GO Full Deterministic** needs no model setup. **GO Partial Agentic AI Assisted** performs supported local work first and can use configured agents for individual unresolved requirements. **GO Full Agentic AI Assisted** uses the existing configured agents to lead planning and investigation.
-4. Select the current Excel master template, source folder and a separate output directory. Review the first-start intelligence choices and select **Accept and save choices**. Existing users keep their saved privacy settings.
-5. Start the audit. Review the branch reports, cell accountability records, source inventory and Audit Summary. A PARTIAL report contains unresolved requirements. Known table cells can remain verified while unknown cells stay clearly unresolved; partial results cannot supply dependent calculations.
-6. Use the ordinary pages. Permitted activity and verified work can teach shared local models without visiting Learning. Inline controls show actual ML activity and let you pause it. **Learning** remains the control panel for models, limits, explanations, export, deletion, rollback and optional packs.
+| Mode | How it works | AI provider required? |
+|---|---|---|
+| Full deterministic | Applies supported local rules and flags unclear instructions for review | No |
+| Partial agentic assistance | Starts locally and can ask AI about unresolved items | Optional |
+| Full agentic assistance | Uses configured AI models to plan and investigate | Yes for AI planning. A reviewed plan can run directly. |
 
-| Mode | Who prepares the audit work? | AI provider required? | AICL and ALIA |
-|---|---|---|---|
-| Full deterministic | Bounded local compiler reads supported current requirements and prepares shared operations | No; agents and generative provider calls are blocked | Shared capabilities remain available |
-| Partial agentic assistance | Local compiler first; existing agents handle eligible unresolved requirements | Optional; local work continues if unavailable | Same shared capabilities |
-| Full agentic assistance | Existing agents investigate and plan, with controlled deterministic tools | Yes for model-led interpretation; an explicitly reviewed plan can execute directly | Same shared capabilities |
+When you resume an audit, it keeps its original mode. The app flags unsupported instructions or missing evidence. The same financial checks apply in every mode.
 
-A mode is recorded with its audit and retained on resume. Advice never silently switches modes. The deterministic language is bounded: unsupported wording or missing evidence produces an explicit issue. AI assistance also must satisfy the current requirement and verification contracts.
+For AI assistance, open **AI providers** and set up a compatible model. Assign the planner, verifier and repair roles. To work offline with AI, use an approved local model. Model downloads are optional.
 
-For agent assistance, configure your own compatible cloud, private, office or local model profiles and assign planner, verifier and repair roles. Fully offline inference uses an authorized managed or existing local runtime. Model weights are optional separate assets; the installer does not force a provider or silently download a model.
-
-**Upgrading from 0.5.0:** install the 0.6.0 publisher installer once. This explicit installer handoff replaces the old update-signing trust root while preserving user data. The old client correctly rejects a package signed only by the new key. After the handoff, the new signed update feed works normally. Custom trust/feed choices remain unchanged. See [the trust migration guide](docs/PUBLISHER-TRUST-MIGRATION.md).
+**Upgrading from 0.5.0** requires you to run the 0.6.0 publisher installer once. This explicit installer handoff replaces the old update-signing trust root while preserving user data. The old client correctly rejects a package signed only by the new key. After the handoff, the new signed update feed works normally. Custom trust/feed choices remain unchanged. See [the trust migration guide](docs/PUBLISHER-TRUST-MIGRATION.md).
 
 ## Current delivery targets
 
-| Operating system | Required candidate payloads | Installer forms | Installation location |
+| Operating system | Package types | Installer forms | Installation location |
 |---|---|---|---|
 | Windows | `win-x86`, `win-x64`, `win-arm64` | Universal `.exe` and dedicated architecture installers | `%LOCALAPPDATA%\Programs\Get It Taxed` by default |
 | Linux | `linux-x64`, `linux-arm64` | Universal `.deb` and `.tar.gz`, plus architecture packages | `~/.local/opt/get-it-taxed` |
@@ -91,6 +88,10 @@ Tables and grouped aggregates publish to their declared physical output columns,
 Source table detection is inspectable and can be ambiguous for irregular worksheets. A model's confidence cannot replace a source reference, an executable computation or a reconciliation check.
 
 ## Evidence is scoped to what actually ran
+
+The [0.7.0 integration history](docs/diagnostics/0.7.0-integration.md), [acceptance rules](docs/specs/v07-amendments.md), [540-item register](docs/specs/v07-traceability.json), [135 additions](docs/specs/v07-additions.json) and [verification procedure](docs/specs/v07-acceptance.md) track implementation and outstanding checks. User acceptance testing remains open. A stable software release does not certify a financial report. Keep client files, credentials and financial exports out of this public repository.
+
+The [145 earlier requirements](docs/specs/v06-traceability.json) cover the previous release checks. The shared learning system includes 69 adapters, with 51 bundled methods and 18 optional adapters. See the [learning guide](docs/LEARNING.md) for details.
 
 The [0.6.0 acceptance guide](docs/V06-ACCEPTANCE.md), [0.4.0 requirement register](docs/USER-REQUESTS-0.4.0.md), [0.5.0 learning contract](docs/specs/aicl-0.5.0.md) and [current validation record](docs/RELEASE-VALIDATION.md) distinguish source implementation, local regressions, exact-source native builds and actual financial-model evaluation. Continuous statistical learning is included in 0.5.0. Windows publisher certification and Apple Developer ID/notarization remain outside this round. No GitHub immutable-release protection or input-editing lock is required.
 

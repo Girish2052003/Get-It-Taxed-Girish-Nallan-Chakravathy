@@ -1,4 +1,22 @@
-# 0.7.0 candidate validation
+# 0.7.1 release validation
+
+This update changes how the Windows and Linux desktop displays pages, text and navigation. The checks below describe what to verify. Use the build receipt and test results for the exact release to determine what passed.
+
+## Check the desktop
+
+1. Start at 1366 × 768 with the taskbar or desktop panel visible. Check that the title bar and window controls are reachable. Maximize the window, restore it and repeat on a larger display.
+2. Change display scaling and move the window between monitors when available. Resize it and check the default text size. Set a larger font or text scale, then resize again and check that your choice remains in effect.
+3. Open and close **Menu** with **Ctrl+F6**. Check that you can reach each page and return to **Workspace**. Test the keyboard and pointer on a narrow window.
+4. Add a sample file, enter “Count rows” and send it. Check the result against the file. Open **Data options**, then **Past questions**. Check that only the selected panel stays open.
+5. Run the [offline example](FIRST-START.md#run-the-included-example) and find it in **Audit history**. Select a past audit in **Workspace** and check that the suggestions match the audit.
+
+## Release evidence and remaining work
+
+Use the [engine assessment](specs/v07-acceptance.md) and [installed application checks](specs/v07-installed-acceptance.md) together. Match the source commit in `BUILD-RECEIPT.txt` to the tested build and the package hashes to `SHA256SUMS.txt`. Check the Windows and Linux installation results, publisher verification, upgrades from prior clients including 0.7.0, and rollback evidence.
+
+The 540 master requirements, 135 additions and 145 earlier checks retain their original scope. Items deferred to user acceptance testing remain open. A passing build cannot certify a client audit. Review unresolved items and compare results with an independently accepted workbook for the same company, branch and period. Keep private workbooks and credentials outside the public repository.
+
+## 0.7.0 validation scope
 
 Use the [engine assessment](specs/v07-acceptance.md) and [installed application checks](specs/v07-installed-acceptance.md) together. The native workflow executes the workbook comparison tests with Calc on Ubuntu 26.04, checks that the packaged files match the tested Windows and Linux payloads, and retains the installation results. On main it repeats strict acceptance before branch cleanup and before staging a draft.
 

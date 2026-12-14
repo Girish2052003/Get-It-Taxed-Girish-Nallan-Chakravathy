@@ -1,15 +1,16 @@
-# Get It Taxed: first installation and first audit
+# Get It Taxed 0.7.1 for Windows and Linux
 
-This guide covers the 0.7.0 Windows and Linux candidate. Check the [release page](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases) for the latest signed version. The [workspace guide](WORKSPACE.md) explains how to review evidence, run an analysis and choose a forecast interval. Use the installer from a published release for your operating system and check its `BUILD-RECEIPT.txt` and `SHA256SUMS.txt`. Existing Mac users can find the historical 0.3.0 instructions below.
+Download the installer for your system from the [latest stable release](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/latest). Check the version on that page and its `BUILD-RECEIPT.txt` and `SHA256SUMS.txt`. If you already use 0.7.0, open **Updates** to check for an update.
 
-**Everyday learning:** review the recommended first-start choices and use
-**Accept and save choices** to grant the permissions you want. Existing saved
-opt-outs stay in force. Verified audit learning and permitted ordinary-page
-preferences work without visiting Learning. Optional training waits for idle
-time and available resources. Continuing after the window closes and starting
-at login are separate permissions; pending work also survives restart.
-[The Learning guide](LEARNING.md) explains the controls, report corrections,
-reviewed optional library/model installation, export and deletion.
+## Pick a first task
+
+* To try the app without sharing any data, open **New audit** and [run the offline example](#run-the-included-example).
+* To ask about a spreadsheet, open **Workspace**, choose **Add file**, then type “Count rows” and press Enter. See the [workspace guide](WORKSPACE.md) for comparisons and forecasts.
+* To check your own template, follow [Start a real audit](#start-a-real-audit). Open **Audit history** to return to a previous run.
+
+The window adjusts to the space on your display. On a small screen the sidebar may close to make room. Choose **Menu** or press **Ctrl+F6** to see the other pages. The default text size adapts to the window. Your own font size and text scale take priority.
+
+Open **Learning** to review what the app may remember. Select the options you want and choose **Accept and save choices**. Existing opt-outs remain in place. Running after the window closes and starting at login require separate permissions. See the [learning guide](LEARNING.md) for export and deletion options.
 
 [GitHub releases](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases) · [Release validation](RELEASE-VALIDATION.md)
 
@@ -19,19 +20,19 @@ Choose the installation section for your operating system. Each package includes
 
 ### Windows
 
-Open `GetItTaxed-0.7.0-Setup.exe` or its identical download alias `GetItTaxed-Setup.exe`. Keep **Automatically select the native application (recommended)** for native x64 or ARM64 Windows. The installer creates your shortcut and includes the matching private Python, .NET desktop runtime, and native dependencies. The default installation folder is `%LOCALAPPDATA%\Programs\Get It Taxed`.
+Open `GetItTaxed-0.7.1-Setup.exe` or its identical download alias `GetItTaxed-Setup.exe`. Keep **Automatically select the native application (recommended)** for native x64 or ARM64 Windows. The installer creates your shortcut and includes the matching private Python, .NET desktop runtime, and native dependencies. The default installation folder is `%LOCALAPPDATA%\Programs\Get It Taxed`.
 
 The other choices are explicit compatibility modes. On compatible Windows 11 ARM64 devices, **Windows x64 compatibility application** uses Windows emulation. Native ARM64 requires Windows 11 22H2 or newer and .NET Framework 4.8.1. On x64 Windows, **Windows x86 application** runs a 32-bit process under WOW64. The x86 acceptance case measures WOW64 on x64 Windows. Native 32-bit Windows remains unverified.
 
-Dedicated installers are `GetItTaxed-0.7.0-Windows-x64-Setup.exe`, `GetItTaxed-0.7.0-Windows-arm64-Setup.exe`, and `GetItTaxed-0.7.0-Windows-x86-Setup.exe`. On x64 Windows, keep the native x64 application if you need to open retained DuckDB indexes from a prior audit. The x86 engine reads new SQLite indexes. An installer switching an existing default-data installation to x86 refuses the change if it finds legacy DuckDB indexes or cannot complete the check, preserving the existing application and private data.
+Dedicated installers are `GetItTaxed-0.7.1-Windows-x64-Setup.exe`, `GetItTaxed-0.7.1-Windows-arm64-Setup.exe`, and `GetItTaxed-0.7.1-Windows-x86-Setup.exe`. On x64 Windows, keep the native x64 application if you need to open retained DuckDB indexes from a prior audit. The x86 engine reads new SQLite indexes. An installer switching an existing default-data installation to x86 refuses the change if it finds legacy DuckDB indexes or cannot complete the check, preserving the existing application and private data.
 
 Choose a dedicated program folder, separate from audit data. Reinstalling into a recorded Get It Taxed installation replaces its application binaries, including old native dependencies; settings, credentials, history and learning remain in their separate data directory. An architecture change uses the installer explicitly. Ordinary in-app updates and rollback keep the installed architecture.
 
 ### Linux
 
-Use the system package installer to open `GetItTaxed-0.7.0-Linux-Universal.deb` or its identical alias `GetItTaxed-Linux.deb`. It contains both native seeds and automatically chooses the one matching the computer; you do not need to choose x64 or ARM64. The `.deb` installs read-only system seeds and a desktop entry. Its first ordinary-user launch verifies and copies the selected application to `~/.local/opt/get-it-taxed`, where in-app updates can operate without changing system files. Run the application as your desktop user. The system package operation may require administrator authorization; the application does not run as root.
+Use the system package installer to open `GetItTaxed-0.7.1-Linux-Universal.deb` or its identical alias `GetItTaxed-Linux.deb`. The package includes x64 and ARM64 builds and adds a desktop shortcut. Open that shortcut as your usual desktop user. The app chooses the matching build, checks it and copies it to `~/.local/opt/get-it-taxed`, where in-app updates can operate without changing system files. Installing the package may require administrator permission. The app runs under your own account.
 
-The package declares the required GLIBC and desktop libraries. The 0.7.0 Linux payloads target x64 and ARM64, and native CI uses Ubuntu 24.04 on both. Other distributions require compatible system libraries and a desktop session. The `GetItTaxed-0.7.0-Linux-Universal.tar.gz` alternative supplies the native-selection install helper and the same bundled runtimes; the desktop/file manager's handling of shell installers is distribution-specific. Neither path requires a separate Python or .NET development installation. An existing recognized per-user installation is retained when the system seed is launched again.
+The package declares the required GLIBC and desktop libraries. The 0.7.1 Linux payloads target x64 and ARM64, and native CI uses Ubuntu 24.04 on both. Other distributions require compatible system libraries and a desktop session. The `GetItTaxed-0.7.1-Linux-Universal.tar.gz` alternative includes an installer that selects the right build. How you run that installer depends on your Linux distribution. Neither path requires a separate Python or .NET development installation. An existing recognized per-user installation is retained when the system seed is launched again.
 
 ### Historical macOS installation for 0.3.0
 
@@ -39,7 +40,7 @@ Use the 0.3.0 release and open `GetItTaxed-0.3.0-macOS-Universal.pkg` on either 
 
 ### Package trust and private data
 
-The five 0.7.0 package identities are `win-x86`, `win-x64`, `win-arm64`, `linux-x64` and `linux-arm64`. Linux x86, ARM32, RISC-V and ChromeOS are outside the current packaged release. Ordinary application updates retain installed OS and architecture.
+The five 0.7.1 package identities are `win-x86`, `win-x64`, `win-arm64`, `linux-x64` and `linux-arm64`. Linux x86, ARM32, RISC-V and ChromeOS are outside the current packaged release. Ordinary application updates retain installed OS and architecture.
 
 Use the package from Girish's repository or the deployment package he supplies. Windows Authenticode and Apple Developer ID/notarization are separate publisher-certification requirements; neither is established by the internal update signature. No trusted certificate/notarization result is claimed without its actual release receipt. Do not disable operating-system security to treat an unverified package as certified.
 
@@ -55,13 +56,18 @@ Keep selected source folders and report destinations separate from program files
 
 ## Run the included example
 
-Open Get It Taxed and choose **Try a sample audit**. This creates a synthetic master, nested source folder and two branch reports on your computer. The example runs without internet or an API key because its execution plan is supplied with its test fixture.
+Open **New audit** and choose the offline example for your system.
+
+* On Windows, expand **Try an example** and choose **Run offline sample**.
+* On Linux, expand **Try a sample audit** and choose **Run offline demonstration**.
+
+The example uses made-up data and a prepared audit plan. It creates a template, source files and two branch reports on your computer. It works without an internet connection or API key.
 
 The expected successful result has two branches, no unresolved cells and no repairs. The East branch includes two transactions totalling 300.30; West includes two totalling 550.55. The master workbook retains its formula for mean value.
 
 This confirms that the installed desktop can communicate with its private engine and that the basic execution, reporting and history path works. It does not test a model's ability to interpret your own instructions.
 
-## Optional: inspect the learning system
+## Check how learning works
 
 Everyday learning follows your saved permissions while you use the ordinary
 pages. For an explicit diagnostic, open **Learning**, choose your audit company or the general workspace, and use
@@ -81,7 +87,7 @@ still uses the provider or local runtime you choose below.
 
 ## Choose your audit mode
 
-Home and Run Audit both show **GO Full Deterministic**, **GO Partial Agentic AI Assisted** and **GO Full Agentic AI Assisted**. Choose deterministic for supported local rules without agents or provider calls. Choose hybrid for local work first, with optional configured AI help for unresolved requirements. Choose full agentic when you want your existing model roles to lead investigation. Every mode receives shared AICL and ALIA capabilities and uses the same financial checks.
+Open **New audit** to choose from **GO Full Deterministic**, **GO Partial Agentic AI Assisted** and **GO Full Agentic AI Assisted**. Choose deterministic for supported local rules without agents or provider calls. Choose hybrid for local work first, with optional configured AI help for unresolved requirements. Choose full agentic when you want your existing model roles to lead investigation. Every mode receives shared AICL and ALIA capabilities and uses the same financial checks.
 
 First-start learning recommendations need **Accept and save choices**. Your old saved opt-outs are preserved. Continuing after the window closes, login startup and reviewed downloads have separate permissions. You can use the app without visiting Learning.
 
@@ -91,15 +97,15 @@ If you are upgrading from 0.5.0, run the 0.6.0 installer once to establish the r
 
 Full deterministic execution does not need the following model setup. Hybrid can start without it and reports requirements that still need assistance. Full agentic model-led interpretation requires saved planner, verifier and repair roles.
 
-Open **Settings / Providers** and add a model profile. Choose the protocol supported by your provider, its API base endpoint and model identifier. Enter an API key only when that service needs one. The key field is masked. Saved keys use Windows DPAPI, macOS Keychain or the Linux desktop Secret Service, according to the operating system.
+Open **AI providers** and add a model profile. Choose the protocol supported by your provider, its API base endpoint and model identifier. Enter an API key only when that service needs one. The key field is masked. Saved keys use Windows DPAPI, macOS Keychain or the Linux desktop Secret Service, according to the operating system.
 
-The Providers page reports whether secure storage is available and locked. On Linux, a persistent desktop keyring service must be running; a temporary session collection is not accepted as permanent storage. On Linux/macOS, **Check secure storage** reads status without requesting a password. **Unlock secure storage** asks the operating system to handle its own unlock prompt; Get It Taxed does not ask for your OS password. A locked/unavailable store leaves a visible issue and does not silently erase the saved key or write it as plaintext. Your unsaved profile/key draft stays in the form. Keyless local profiles can be used without creating a cloud credential.
+The **AI providers** page reports whether secure storage is available and locked. On Linux, a persistent desktop keyring service must be running. A temporary session cannot store keys permanently. On Linux/macOS, **Check secure storage** reads status without requesting a password. **Unlock secure storage** asks the operating system to handle its own unlock prompt. Enter your OS password only in that system prompt. A locked/unavailable store leaves a visible issue and does not silently erase the saved key or write it as plaintext. Your unsaved profile/key draft stays in the form. Keyless local profiles can be used without creating a cloud credential.
 
 Use the model catalogue and connection test where the endpoint supports them. Enable automatic catalogue refresh and choose its interval if desired. The capability panel reports supported, unsupported or unknown from actual endpoint metadata; a model name alone is not evidence. Custom metadata mappings and a declarative JSON/HTTP adapter are available for other compatible services. Then assign profiles to the planner, verifier and repair roles. You can use one profile for all three roles, or choose different models. Calculation and source-verification code still check the data independently.
 
 Set only reasoning options supported by that model. Providers do not all use the same reasoning levels. Advanced options and budgets are available in Settings; an unsupported option produces an explicit issue rather than silently switching providers.
 
-New installations choose the recommended concurrent worker count automatically when each new audit starts. The Runtime settings show the detected hardware and refresh the recommendation while that page is open. Leave automatic selection enabled, apply the recommendation once, or choose your own worker count. Existing saved manual settings are retained. The selected count is recorded with the audit and stays fixed when it resumes or changes models.
+New installations choose the recommended concurrent worker count automatically when each new audit starts. Open **Settings** to see your hardware and the current recommendation. Leave automatic selection enabled, apply the recommendation once, or choose your own worker count. Existing saved manual settings are retained. The selected count is recorded with the audit and stays fixed when it resumes or changes models.
 
 Full hardware guidance also reports observed CPU, RAM, free storage and available GPU/VRAM metadata, with the measurement source and unknown fields. Missing telemetry does not mean that no GPU exists. Local-model guidance ranks the installed models returned by the selected runtime using actual reported sizes, loaded-model state and conservative memory estimates. It does not choose a mandatory model, sum unrelated GPUs, prove GPU acceleration or establish audit reasoning quality. Use **Measure and rank installed models** and explicitly select/apply a model if the recommendation fits your needs. Context length and model-specific memory demand can exceed the estimate. See [the measurement contract](specs/hardware-and-managed-runtimes.md).
 
@@ -121,7 +127,7 @@ The application owns the loopback server and its isolated model storage, and blo
 
 ## Audit Memory & Learning
 
-Open the **Audit Memory & Learning** controls in Runtime settings. Learning is local to this application and continues to be available after provider changes and software updates.
+On Windows, open **Settings** and find **Audit memory**. On Linux, choose **Audit memory** from the menu. Learning is local to this application and continues to be available after provider changes and software updates.
 
 - Import a historical template, its source folder and completed reports, and state the company they belong to. Import creates reviewable candidates; approval is explicit.
 - Review learned entries, their provenance, trust and scope. Approve an applicable historical example, add a correction or invalidate an obsolete method. An approved historical report is a learning example; it is not automatically a same-period financial baseline.
@@ -137,9 +143,9 @@ The current template governs thresholds, periods and scope; current source evide
 
 ## Start a real audit
 
-1. Select the current Excel master. Keep your Audit Settings worksheet, and change or extend the workbook as needed. Settings and requirements can also be expressed elsewhere in the workbook.
-2. Select the SOURCE directory. All nested folders are inventoried. Keep original source files available until the initial snapshot has finished.
-3. Choose a report directory outside SOURCE. This prevents generated reports from becoming evidence in a later recursive scan.
+1. Open **New audit**, choose your mode and select the current Excel template. Keep your Audit Settings worksheet, and change or extend the workbook as needed. Settings and requirements can also be expressed elsewhere in the workbook.
+2. Select the **Source folder** with the files you want to check. All nested folders are inventoried. Keep original source files available until the initial snapshot has finished.
+3. Choose an **Output folder** outside the source folder. This prevents generated reports from becoming evidence in a later recursive scan.
 4. Choose **Start audit**. Watch the progress and run details. Independent branches and tasks can execute concurrently within your configured resource budget.
 5. Open the resulting branch workbooks and Audit Summary. Use the accountability and evidence records to inspect a value, a dependency or an unresolved issue.
 
@@ -155,19 +161,19 @@ Open **Audit Summary.html** and choose **Download the issue list**. In **Unresol
 
 A task that succeeds initially receives no repairs. A failing task receives at most three repair attempts after its first execution and stops when one succeeds. The attempts remain recorded after restart. Dependent calculations cannot use unverified values; independent tasks continue when possible.
 
-If a model is unavailable or the network policy blocks a pending request, the run waits explicitly. During an active audit, edit provider profiles or role assignments and choose **Apply models to current audit**. The app pauses the worker, records the change and resumes completed checkpoints. Consumed requests, elapsed time and repair attempts remain consumed; resource-limit fields stay fixed for that run. If a configuration switch was interrupted, reapply the desired model settings before using Resume. For an otherwise paused run, its saved configuration remains reproducible; start a new audit to use changed inputs or different execution limits. Cancellation and elapsed resource budgets are respected; resume does not grant unlimited execution or reset repair counters.
+If a model is unavailable or the network policy blocks a pending request, the run waits explicitly. Select the paused run in **Audit history**, then open **AI providers** and change the profiles or roles. Choose **Resume with these models** on Windows or **Apply models and resume retained audit** on Linux. The original limits still apply. Requests, time and repair attempts already used still count. If the switch was interrupted, reapply your model settings before resuming. Start a new audit to use changed files or different limits.
 
 ## Compare against an accepted financial baseline
 
-History includes a full-workbook comparison control. Select a generated report and an accepted workbook for exactly the same company, branch and period. Enter and confirm that scope. The independent reader compares every stored cell, values, formula text and caches, relevant formatting, workbook structure and preserved advanced package parts. Its complete receipt lists differences.
+Open **Audit history** to compare two workbooks. Select a generated report and an accepted workbook for exactly the same company, branch and period. Enter and confirm that scope. The independent reader compares every stored cell, values, formula text and caches, relevant formatting, workbook structure and preserved advanced package parts. Its complete receipt lists differences.
 
 A different-period historical report cannot establish current-period correctness. A comparison cannot promote an unresolved audit to verified. A run that already passed its implemented checks still requires a genuine same-scope accepted baseline before this separate acceptance gate can pass.
 
 ## Maintain the application
 
-Girish can publish a tested update. Use **Updates** to check a configured signed feed, download a package or import an offline `.gitu` file. The signed feed selects the installed OS and architecture. Finish or cancel an audit before installing. The app verifies the publisher signature, package hash, exact application file population, native components and applicable executable permissions before staging it. A matching interrupted download can resume; it still has to pass the complete final checks.
+Open **Updates**. Choose **Check online** on Windows or **Check for updates** on Linux. Download the available package or import an offline `.gitu` file. The signed feed selects the installed OS and architecture. Finish or cancel an audit before installing. The app verifies the publisher signature, package hash, exact application file population, native components and applicable executable permissions before staging it. The app can resume a matching download after an interruption and repeats the final checks.
 
-Automatic checking and automatic download are separate saved preferences and start disabled. When enabled, the desktop checks while idle in online mode at most every six hours and may download/inspect the available release. **Install verified release and restart** remains a separate action. An offline policy, a missing configured source or an active audit does not silently enable internet access or activate new code.
+Automatic checking and automatic download are separate saved preferences and start disabled. When enabled, the desktop checks while idle in online mode at most every six hours and may download/inspect the available release. To install, choose **Install package** on Windows or **Install verified release and restart** on Linux. An offline policy, a missing configured source or an active audit does not silently enable internet access or activate new code.
 
 Activation closes the desktop and uses the independent installed startup component to swap the staged application, perform health checks and restore the previous verified application after failure or an interrupted transaction. Linux/macOS keep a separate private bootstrap runtime for recovery; it does not depend on importing the broken replacement engine. Settings, credentials, audit memory and audit history remain outside replaceable program files.
 

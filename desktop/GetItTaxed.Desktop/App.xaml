@@ -20,11 +20,13 @@
         <SolidColorBrush x:Key="Danger" Color="#9C3224" />
 
         <Style x:Key="PageTitle" TargetType="TextBlock">
+            <Setter Property="TextWrapping" Value="Wrap" />
             <Setter Property="FontSize" Value="30" />
             <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="Foreground" Value="{DynamicResource Ink}" />
         </Style>
         <Style x:Key="CardTitle" TargetType="TextBlock">
+            <Setter Property="TextWrapping" Value="Wrap" />
             <Setter Property="FontSize" Value="17" />
             <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="Foreground" Value="{DynamicResource Ink}" />
@@ -150,7 +152,7 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="RadioButton">
                         <Border x:Name="Selection" Background="{TemplateBinding Background}"
-                                CornerRadius="6" Padding="12,11" BorderThickness="1"
+                                CornerRadius="6" Padding="10,9" BorderThickness="1"
                                 BorderBrush="Transparent">
                             <ContentPresenter RecognizesAccessKey="True" TextElement.Foreground="{TemplateBinding Foreground}" />
                         </Border>

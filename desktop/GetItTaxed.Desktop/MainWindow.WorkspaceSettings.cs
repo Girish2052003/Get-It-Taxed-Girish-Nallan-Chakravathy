@@ -48,14 +48,14 @@ public partial class MainWindow
         wsPreferences.Header = "Settings and profiles";
         var body = new StackPanel();
         wsPreferences.Content = body; card.Children.Add(wsPreferences);
-        WsLabel(body, "The selected workspace mode has its own profile. The default mode is used for new sessions. Current runs keep their original settings.");
-        WsField(body, "Search settings by name, category or purpose", wsSearch);
+        WsLabel(body, "Choose a category or search for a setting. Changes leave active audits untouched.");
+        WsField(body, "Search settings", wsSearch);
         wsSearch.TextChanged += (_, _) => FilterWorkspaceSettings();
-        BuildProfileScope(body);
-        BuildProfileTools(body);
+        BuildProfileScope(OptionalSection(body, "Choose a profile"));
+        BuildProfileTools(OptionalSection(body, "Customize your profile"));
         BuildTransactionReview(body);
-        var actions = WsRow(body);
-        wsSaveButton = WsButton(actions, "Save changes", SaveWorkspaceAsync, true);
+        wsSaveButton = WsButton(WsRow(body), "Save changes", SaveWorkspaceAsync, true);
+        var actions = WsRow(OptionalSection(body, "Back up, import or reset"));
         WsButton(actions, "Reset profile", () => ResetWorkspaceAsync(new(), "Remove this profile’s overrides for the active scope?"));
         WsButton(actions, "Reset all profiles", () => ResetWorkspaceAsync(new() { ["all_modes"] = true },
             "Restore factory values for all workspace profiles? Audit reports, provider credentials and learned knowledge are kept."));
@@ -235,8 +235,8 @@ public partial class MainWindow
         foreach (var section in wsConfig["schema"].Entries().OfType<JsonObject>().GroupBy(row => row.Text("category", "General")))
         {
             string category = section.Key;
-            var heading = WsRow(wsSettings);
-            WsLabel(heading, category, 17);
+            var items = OptionalSection(wsSettings, category, out var group);
+            var heading = WsRow(items);
             WsButton(heading, "Reset category", () => ResetWorkspaceAsync(new() { ["category"] = category }, $"Restore {category} for this profile?"));
             var terms = new List<string> { category };
             foreach (var item in section)
@@ -246,8 +246,9 @@ public partial class MainWindow
                 if (key == "dashboard_layout")
                 {
                     WsLabel(wrap, "Dashboard layout   ·   Arrange, pin or reset the cards on a results dashboard.");
-                    wsSearchIndex.Add((wrap, "dashboard layout visualization"));
-                    wsSettings.Children.Add(wrap);
+                    terms.Add("dashboard layout visualization");
+                    wsSearchIndex.Add((wrap, "dashboard layout visualization " + category));
+                    items.Children.Add(wrap);
                     continue;
                 }
                 var row = WsRow(wrap);
@@ -299,16 +300,17 @@ public partial class MainWindow
                 var limits = item["min"] is null && item["max"] is null ? "" : $"   ·   Range {item["min"] ?? "…"} – {item["max"] ?? "…"}";
                 var help = new StackPanel { MaxWidth = 390 };
                 WsLabel(help, description);
-                WsLabel(help, $"Factory {WsValue(wsConfig["defaults"]?[key])}   ·   Effective {WsValue(WsEffective[key])}{limits}");
-                DescribeSetting(help, item, key);
+                var info = OptionalSection(help, "Default and saved values");
+                WsLabel(info, $"Default {WsValue(wsConfig["defaults"]?[key])}   ·   In use {WsValue(WsEffective[key])}{limits}");
+                DescribeSetting(info, item, key);
                 row.Children.Add(help);
                 wsEditorLevels[wrap] = item.Text("level", "advanced");
                 WsButton(row, "Reset", () => ResetWorkspaceAsync(new() { ["key"] = key }, $"Reset {label}?"));
                 string keywords = $"{label} {key} {description} {category} {WsDetails(item["options"])}";
                 if (wsSearchCatalog.TryGetValue(WsValue(item["category_id"]), out string? more)) keywords += " " + more;
-                terms.Add(keywords); wsSearchIndex.Add((wrap, keywords)); wsSettings.Children.Add(wrap);
+                terms.Add(keywords); wsSearchIndex.Add((wrap, keywords)); items.Children.Add(wrap);
             }
-            wsSearchIndex.Add((heading, string.Join(" ", terms)));
+            wsSearchIndex.Add((group, string.Join(" ", terms)));
         }
         var links = new (string Page, string Keywords)[]
         {
@@ -326,19 +328,26 @@ public partial class MainWindow
             ("Updates", "Diagnostics and troubleshooting")
 #endif
         };
+        var destinations = OptionalSection(wsSettings, "Related pages", out var shortcuts);
         foreach (var (page, keywords) in links)
         {
-            var row = WsRow(wsSettings);
-            WsButton(row, "Open " + page, () => NavigateBehaviorPageAsync(page));
+            var row = WsRow(destinations);
+            string name = page switch { "Audit" => "New audit", "History" => "Audit history", "Providers" => "AI providers", "Runtime" => "Settings", "Diagnostics" => "Help & diagnostics", _ => page };
+            WsButton(row, "Open " + name, () => NavigateBehaviorPageAsync(page));
             WsLabel(row, keywords).MaxWidth = 465; wsSearchIndex.Add((row, keywords + " " + page));
         }
+        wsSearchIndex.Add((shortcuts, string.Join(" ", links.Select(link => link.Page + " " + link.Keywords))));
         FilterWorkspaceSettings();
     }
     private void FilterWorkspaceSettings()
     {
         string[] words = SearchWords(WsText(wsSearch));
         foreach (var (row, search) in wsSearchIndex)
-            WsVisible(row, ShowSetting(row, words, search));
+        {
+            bool visible = ShowSetting(row, words, search);
+            WsVisible(row, visible);
+            if (row is Expander group) group.IsExpanded = words.Length > 0 && visible;
+        }
     }
 
     private void ApplyWorkspaceAppearance() => ApplyAdaptiveVisuals();

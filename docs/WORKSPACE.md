@@ -1,12 +1,23 @@
-# Using the business workspace in the 0.7.0 candidate
+# Use the workspace in Get It Taxed 0.7.1
+
+Open **Workspace** to ask about data or review a past audit. To start a new audit from a template, choose **New audit**. To find reports or resume work, open **Audit history**. If the menu is hidden, choose **Menu** or press **Ctrl+F6**.
+
+## Ask your first question
+
+1. Choose **Add file** for a spreadsheet or **Add folder** for related exports. Check the name above the question box.
+2. Choose **Local rules** to work without a model or API key. Type “Count rows” or choose the matching suggestion. You can edit a suggestion before sending.
+3. Choose **Send** or press Enter. To start a new line, press Shift+Enter.
+4. Check the result and the rows it includes. Each row counts once, even if it repeats an earlier row. To ask about another file, choose **Remove** and add the new one.
+
+For a previous audit, choose **Review audits** and select a run. Ask about open issues or the evidence behind a result. Choose **Remove** to return to questions about files.
 
 ## Start with a business file
 
-1. Open **Workspace**. A new profile starts in **Full Deterministic**, which needs no model or API key. Check your selected mode before starting.
-2. Select a single file or a folder of related exports. Use named records or one clear header row with unique names in each table. Keep the output folder separate. [Additional file formats](specs/v07-snapshot-readers.md) have their own layout and validation rules.
-3. Choose **Analyze**. Check the detected measure, fields, periods, warnings and total. If several amounts could answer the question, choose the measure explicitly. Review the date and group columns and apply any company and period filters before relying on the result.
+1. Use named records or one clear header row with unique names in each table. Keep the output folder separate. [Additional file formats](specs/v07-snapshot-readers.md) have their own layout and validation rules.
+2. After adding a file or folder, choose **Analyze**. Check which numbers the app used, the dates, warnings and total.
+3. To pick an amount or group yourself, open **Data options** and expand **Columns and filters**. If the file contains several dates, check **Event date**. Review any company and period filters before relying on the result.
 4. Choose a breakdown to inspect its transactions. Counts of invoice numbers, line items and visits have different meanings. A coverage percentage needs a complete list of eligible areas. A target achievement percentage requires actual target data for the same scope.
-5. For a comparison, use **Compare this quarter with the previous quarter**, or enter the two exact date ranges. Grouping by a named field can be requested with brackets, for example **Compare by [Service team]**. Choose a new Excel filename when exporting. Check the reopened values and their references before sharing them.
+5. For a comparison, use **Compare this quarter with the previous quarter**, or enter both date ranges under **Data options** and **Compare two periods**. Grouping by a named field can be requested with brackets, for example **Compare by [Service team]**. Choose a new Excel filename when exporting. Check the reopened values and their references before sharing them.
 
 For a ledger with debit and credit indicators, select the amount and choose **Debit is positive** or **Credit is positive** under **DR / CR amounts**. Confirm that the convention applies to this entire source before calculating. Changing the source clears this choice. Keep the original text with the signed results for review.
 
@@ -14,7 +25,7 @@ Two years is just an example. The calendar calculations can use more than a cent
 
 ## Forecast and try a scenario
 
-Set **Frequency** for the spacing of results and **Horizon** for the number of future periods. The automatic choices use available history. Try **Forecast daily sales for the next 90 days**, **Forecast weekly collections for 26 weeks** or **Forecast monthly expenses for five years**. For several frequencies, inspect each model’s test errors, calendar, available history and the totals for fully covered intervals. An incomplete week or month can prevent reconciliation. Verify any suggested holiday or fiscal calendar against the business calendar.
+Add a dated file and choose **Forecast**. To change the time range, open **Data options** and expand **Forecast settings**. Use **Output frequency** to choose how often to show a result. Enter the number of **Periods ahead** or leave it at zero for an automatic choice. Try **Forecast daily sales for the next 90 days**, **Forecast weekly collections for 26 weeks** or **Forecast monthly expenses for five years**. For several frequencies, inspect each model’s test errors, calendar, available history and the totals for fully covered intervals. An incomplete week or month can prevent reconciliation. Verify any suggested holiday or fiscal calendar against the business calendar.
 
 Use a dated source at least as detailed as the requested result. Monthly totals cannot reveal historical daily sales. The engine can decline a forecast when coverage, model evidence or available memory is insufficient. Read the [forecast boundaries](specs/ufe-acceptance.md) before relying on a long horizon.
 
@@ -26,11 +37,13 @@ A grouping column enables separate estimates and a check of whether the group fo
 
 ## Settings and privacy
 
-New profiles use Maximum Experience. The app follows the system appearance and adapts available effects to resources and accessibility choices. This grants no additional cloud access or consent to retain data. See the [appearance and settings guide](specs/aiux-acceptance.md) for native limitations.
+For appearance and profiles, choose **Settings** inside **Workspace** or press **Ctrl+,**. The **Settings** page in the main menu controls network access and audit limits. Open **Learning** to change what the app may remember.
+
+With the default settings, text size and the sidebar adapt as you resize the window. Choosing your own font size or text scale takes priority. Appearance settings grant no additional cloud access or permission to retain data. See the [appearance and settings guide](specs/aiux-acceptance.md) for native limitations.
 
 Search for a setting by name or purpose. Check the factory and effective values. Profiles can inherit shared preferences and override them by mode and company. Profile scopes identify preferences. Select explicit data filters for financial scope. A saved company preference alone does not filter source rows.
 
-Full deterministic keeps inference local without generative AI. Hybrid classifies supported questions locally and can ask the configured planner to resolve an unknown intent. Full agentic workspace routing needs an authorized planner. Its structured response can select an allowed operation. Financial calculations and forecast evaluation stay local. The audit planner has its own evidence retrieval and verification workflow. Local mode never automatically upgrades to a cloud endpoint.
+**Local rules** handles supported questions on this computer. **With AI help** starts locally and can ask a configured AI planner to interpret an unclear question. **AI-led** requires a planner you have approved. Financial calculations and forecast evaluation stay local. The audit planner has its own evidence retrieval and verification workflow. Local mode never automatically upgrades to a cloud endpoint.
 
 Use **Restore shared runtime limits** to review and reset the eight shared execution settings. It respects profile overrides. **Undo last shared runtime reset** requires an unchanged post-reset configuration. The application stores these limits separately from workspace profiles. The reset leaves provider and learning settings untouched.
 
@@ -38,10 +51,10 @@ Conversation history and tracking are opt-in. Clear them separately. Workspace b
 
 ## Audit a changing master
 
-1. Select the master directly or search a folder. When several candidates appear, select the intended workbook. Add separate, non-overlapping evidence folders if needed.
+1. Open **New audit**. Select the template workbook directly or search a folder. When several candidates appear, select the intended workbook. Add separate, non-overlapping evidence folders if needed.
 2. To clarify a text label or instruction, select its sheet and cell. Check the original text and the proposed replacement. Save a separate revised master of the same type. Start a new audit with that revision. Confirming a clarification never certifies a financial output.
 3. Review the company, dates, source labels, scope and output columns. Pick a separate output location. Select the audit mode and run the audit.
-4. Inspect the branch status, warnings, audit evidence and unresolved entries. Choose the run in History before asking about an annexure. A partial result still needs work. Check whether an issue is an unreadable source, a missing field, an unsupported instruction or a genuine ambiguity before changing any inputs.
+4. Inspect the branch status, warnings, audit evidence and unresolved entries. Choose the run in **Audit history** before asking about an annexure. A partial result still needs work. Check whether an issue is an unreadable source, a missing field, an unsupported instruction or a genuine ambiguity before changing any inputs.
 5. For a verified branch, export a results register as CSV, JSON, DOCX or PDF. This carries the verified cell results and locations. Use the original workbook for layout and formulas. Unsupported text or formats must be corrected before export.
 
 Scanned documents require a separate local review. OCR uses system-installed Tesseract and language data. Scanned PDFs also need Poppler. Compare words, coordinates and amounts to the original and correct any errors before confirming the new JSONL evidence file. OCR alone cannot verify amounts.

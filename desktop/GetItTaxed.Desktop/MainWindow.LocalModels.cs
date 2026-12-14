@@ -36,12 +36,10 @@ public partial class MainWindow
 
     private void InitializeLocalModels()
     {
-        localModelsPanel = new StackPanel();
-        var card = new Border { Style = (Style)FindResource("Card"), Child = localModelsPanel };
-        localModelsPanel.Children.Add(new TextBlock { Text = "Optional local runtime and models", Style = (Style)FindResource("CardTitle") });
+        localModelsPanel = OptionalSection(ProvidersPage, "Local models");
         localModelsPanel.Children.Add(new TextBlock
         {
-            Text = "Use any configured provider above, or optionally let Get It Taxed manage Ollama on this computer. Choose your own models: import a runtime ZIP and GGUF files offline, or download them in online mode. Other local runtimes, private servers and hosted APIs remain available through provider profiles.",
+            Text = "Run AI on this computer with Ollama. Import a runtime ZIP and GGUF models offline or allow downloads in Settings.",
             Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 12)
         });
         localModelsStatus = new TextBlock { Text = "Refresh to see the installed runtime and models.", TextWrapping = TextWrapping.Wrap };
@@ -123,7 +121,6 @@ public partial class MainWindow
         }));
         advanced.Children.Add(customDownload);
         localModelsPanel.Children.Add(new Expander { Header = "Runtime options and integrity", Content = advanced, Margin = new Thickness(0, 10, 0, 0) });
-        ProvidersPage.Children.Add(card);
         RefreshLocalModelsAvailability();
     }
 

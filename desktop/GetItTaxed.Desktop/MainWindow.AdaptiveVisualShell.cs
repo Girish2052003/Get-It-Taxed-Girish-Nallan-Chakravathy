@@ -36,6 +36,8 @@ public partial class MainWindow
     private bool? manualSidebar;
     private bool sidebarHidden;
     private int currentSidebar = 220;
+    private double renderedSidebar = 220;
+    private bool compactSidebar;
     private bool glassActive;
     private readonly DispatcherTimer appearanceTimer = new() { Interval = TimeSpan.FromSeconds(2) };
     private readonly DispatcherTimer transitionTimer = new() { Interval = TimeSpan.FromMilliseconds(20) };
@@ -46,6 +48,7 @@ public partial class MainWindow
 
     private void InitializeAdaptiveVisuals()
     {
+        InitializeWindowBounds();
         VisualToggle.Click += (_, _) => ToggleNavigation();
         VisualPin.Click += async (_, _) => await GuardWorkspaceAsync(async () =>
         {
@@ -68,7 +71,6 @@ public partial class MainWindow
         {
             if (Keyboard.Modifiers == ModifierKeys.Control && HandleShellKey(args.Key)) args.Handled = true;
         };
-        DpiChanged += (_, _) => UpdateResponsiveLayout();
 #else
         if (Application.Current?.PlatformSettings is { } settings) settings.ColorValuesChanged += VisualSystemChanged;
         KeyDown += (_, args) =>
@@ -82,7 +84,11 @@ public partial class MainWindow
                 Dispatcher.UIThread.Post(() => { if (!closing) { visualDesign = null; ApplyAdaptiveVisuals(); } });
         };
 #endif
-        SizeChanged += (_, _) => UpdateResponsiveLayout();
+        SizeChanged += (_, _) =>
+        {
+            if (visualReady && responsiveFont != AutomaticTextSize(ShellWidth, ShellHeight)) ApplyAdaptiveVisuals();
+            UpdateResponsiveLayout();
+        };
         appearanceTimer.Tick += (_, _) => ApplyAdaptiveVisuals();
         transitionTimer.Tick += (_, _) =>
         {
@@ -108,7 +114,12 @@ public partial class MainWindow
     private void VisualSystemChanged(object? sender, object args)
     {
 #if WINDOWS
-        Dispatcher.InvokeAsync(ApplyAdaptiveVisuals);
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (args is System.ComponentModel.PropertyChangedEventArgs { PropertyName: "WorkArea" or "VirtualScreenWidth" or "VirtualScreenHeight" })
+                QueueWindowFit();
+            ApplyAdaptiveVisuals();
+        });
 #else
         Dispatcher.UIThread.Post(ApplyAdaptiveVisuals);
 #endif
@@ -120,6 +131,11 @@ public partial class MainWindow
     }
     private void AnimateNavigation()
     {
+        if (compactSidebar && !sidebarHidden)
+        {
+            manualSidebar = null;
+            UpdateResponsiveLayout();
+        }
         FinishTransition();
         if (visualDesign is not { Motion: > 0 } design || design.Colors.HighContrast) return;
         motionStarted = Environment.TickCount64;
@@ -134,7 +150,7 @@ public partial class MainWindow
             _ = GuardWorkspaceAsync(async () =>
             {
                 await NavigateBehaviorPageAsync("Workspace");
-                wsPreferences.IsExpanded = true; wsSearch.BringIntoView(); wsSearch.Focus();
+                OpenWorkspacePreferences();
             });
             return true;
         }
@@ -157,23 +173,28 @@ public partial class MainWindow
     }
     private void ReadSidebarWidth()
     {
-        if (!sidebarHidden)
-            currentSidebar = Math.Clamp((int)Math.Round(VisualShell.ColumnDefinitions[0].Width.Value), 150, 450);
+        // A temporary width cap on a small screen is not a user resize.
+        double width = VisualShell.ColumnDefinitions[0].Width.Value;
+        if (!sidebarHidden && Math.Abs(width - renderedSidebar) > .5)
+            currentSidebar = Math.Clamp((int)Math.Round(width), 150, 450);
     }
+
+#if WINDOWS
+    private double ShellWidth => ActualWidth > 0 ? ActualWidth : Width;
+    private double ShellHeight => ActualHeight > 0 ? ActualHeight : Height;
+#else
+    private double ShellWidth => Bounds.Width > 0 ? Bounds.Width : Width;
+    private double ShellHeight => Bounds.Height > 0 ? Bounds.Height : Height;
+#endif
+    internal static int SidebarLimit(double width) => Math.Clamp((int)Math.Floor(width / 5), 220, 450);
+    internal static bool CompactNavigation(double width, double fontSize) => width < Math.Max(900, fontSize * 54 + 64);
+
     private void UpdateResponsiveLayout()
     {
         if (!visualReady || visualDesign is not { } style) return;
-#if WINDOWS
-        double width = ActualWidth > 0 ? ActualWidth : Width;
-        double height = ActualHeight > 0 ? ActualHeight : Height;
-        VisualHeader.MaxHeight = height * .38;
-        VisualAlerts.MaxHeight = height * .20;
-#else
-        double width = Bounds.Width > 0 ? Bounds.Width : Width;
-        double height = Bounds.Height > 0 ? Bounds.Height : Height;
-        VisualHeader.MaxHeight = height * .22;
-        VisualAlerts.MaxHeight = height * .34;
-#endif
+        double width = ShellWidth, height = ShellHeight;
+        VisualHeader.MaxHeight = height * .24;
+        VisualAlerts.MaxHeight = height * .22;
         string scope = $"{wsModeIndex}|{wsProfileScope}|{wsSelectedCompany}|{wsSelectedWorkspace}|{style.Sidebar}|{style.Collapsed}";
         var column = VisualShell.ColumnDefinitions[0];
         if (scope != sidebarScope)
@@ -182,40 +203,45 @@ public partial class MainWindow
             manualSidebar = null;
         }
         else ReadSidebarWidth();
-        sidebarHidden = manualSidebar ?? (style.Collapsed || (style.AdaptiveLayout && !style.Locked && width < Math.Max(805, style.Size * 42)));
+        bool responsive = style.AdaptiveLayout && !style.Locked;
+        bool compact = responsive && CompactNavigation(width, style.Size);
+        if (compact != compactSidebar && manualSidebar == false) manualSidebar = null;
+        compactSidebar = compact;
+        sidebarHidden = manualSidebar ?? (style.Collapsed || compact);
+        int limit = Math.Min(responsive ? SidebarLimit(width) : 450, Math.Max(150, (int)width - 260));
+        column.MaxWidth = limit;
         if (sidebarHidden) column.MinWidth = 0;
-        column.Width = new GridLength(sidebarHidden ? 0 : currentSidebar);
+        renderedSidebar = sidebarHidden ? 0 : Math.Min(currentSidebar, limit);
+        column.Width = new GridLength(renderedSidebar);
         if (!sidebarHidden) column.MinWidth = 150;
         VisualShell.ColumnDefinitions[1].Width = new GridLength(sidebarHidden ? 0 : 6);
         WsVisible(VisualSidebar, !sidebarHidden); WsVisible(VisualSplitter, !sidebarHidden);
         var words = LanguageForShell();
         string label = sidebarHidden ? words.Show : words.Hide;
-        VisualToggle.Content = label; AdaptiveName(VisualToggle, label + ", Control F6");
-        VisualSplitter.Background = WsColor(Palette.Border);
-        bool narrow = width - (sidebarHidden ? 0 : currentSidebar) < Math.Max(575, style.Size * 39);
-        bool large = narrow || style.Size > 21;
-        VisualMenu.HorizontalScrollBarVisibility = style.Size > 15 || currentSidebar < 215 ||
+        VisualToggle.Content = VisualCulture.TwoLetterISOLanguageName is "en" or "iv"
+            ? (sidebarHidden ? "☰  Menu" : "☰  Hide menu") : label;
+        AdaptiveName(VisualToggle, label + ", Control F6");
+        VisualSplitter.Background = WsColor(Palette.HighContrast ? Palette.Border : Mix(Palette.Surface, Palette.Border, .22));
+        // Keep a finite layout width for wrapping. Scroll sideways only as a last resort
+        // when a large accessibility font or very small window cannot fit a form.
+        bool narrow = width - renderedSidebar < Math.Max(465, style.Size * 25);
+        VisualMenu.HorizontalScrollBarVisibility = style.Size > 15 || renderedSidebar < 215 ||
             (VisualCulture.TwoLetterISOLanguageName is not ("en" or "iv"))
             ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
-        ContentScroller.HorizontalScrollBarVisibility = large ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
-        VisualHeader.HorizontalScrollBarVisibility = large ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
-        VisualAlerts.HorizontalScrollBarVisibility = large ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
+        ContentScroller.HorizontalScrollBarVisibility = narrow ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
+        VisualHeader.HorizontalScrollBarVisibility = narrow ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
+        VisualAlerts.HorizontalScrollBarVisibility = narrow ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
     }
 
-    private sealed record WindowPlacement(double Width, double Height, double Left, double Top, bool Maximized);
+    private sealed record WindowPlacement(double Width, double Height, double Left, double Top, bool Maximized,
+        int? DeviceX = null, int? DeviceY = null);
     private static string WindowStateFile => Path.Combine(EngineClient.DataDirectory, "display-v1.json");
     private void SaveWindowPosition()
     {
         try
         {
-#if WINDOWS
-            var bounds = RestoreBounds;
-            if (bounds.IsEmpty) return;
-            var state = new WindowPlacement(bounds.Width, bounds.Height, bounds.Left, bounds.Top, WindowState == WindowState.Maximized);
-#else
-            if (WindowState == WindowState.Minimized) return;
-            var state = new WindowPlacement(Width, Height, Position.X, Position.Y, WindowState == WindowState.Maximized);
-#endif
+            if (normalPlacement is not { } placement) return;
+            var state = placement with { Maximized = WindowState == WindowState.Maximized };
             SavePlacement(WindowStateFile, state);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { }
@@ -240,34 +266,18 @@ public partial class MainWindow
             if (new FileInfo(path) is not { Exists: true, Length: <= 4096, LinkTarget: null }) return null;
             var state = JsonSerializer.Deserialize<WindowPlacement>(File.ReadAllBytes(path));
             return state is { Width: >= 400 and <= 20000, Height: >= 300 and <= 20000,
-                Left: >= -100000 and <= 100000, Top: >= -100000 and <= 100000 } ? state : null;
+                Left: >= -100000 and <= 100000, Top: >= -100000 and <= 100000,
+                DeviceX: null or >= -100000 and <= 100000, DeviceY: null or >= -100000 and <= 100000 } ? state : null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { return null; }
     }
 
     private void RestoreWindowPosition()
     {
-        if (restoredPosition || IntelligenceProbe || !wsConfig.ContainsKey("effective") || visualPreview is not null) return;
+        if (!displayReady || restoredPosition || IntelligenceProbe || !wsConfig.ContainsKey("effective") || visualPreview is not null) return;
         restoredPosition = true;
         if (!WsEffective.Flag("restore_window") || ReadPlacement(WindowStateFile) is not { } state) return;
-#if WINDOWS
-        var area = SystemParameters.WorkArea;
-        double x = state.Left, y = state.Top;
-        Width = Math.Min(state.Width, SystemParameters.VirtualScreenWidth);
-        Height = Math.Min(state.Height, SystemParameters.VirtualScreenHeight);
-        if (x + 80 < SystemParameters.VirtualScreenLeft || x > SystemParameters.VirtualScreenLeft + SystemParameters.VirtualScreenWidth - 80 ||
-            y < SystemParameters.VirtualScreenTop || y > SystemParameters.VirtualScreenTop + SystemParameters.VirtualScreenHeight - 80)
-        { x = area.Left; y = area.Top; Width = Math.Min(Width, area.Width); Height = Math.Min(Height, area.Height); }
-        Left = x; Top = y;
-#else
-        var point = new PixelPoint((int)state.Left, (int)state.Top);
-        if ((Screens.ScreenFromPoint(point) ?? Screens.Primary) is not { } screen) return;
-        var area = screen.WorkingArea;
-        Width = Math.Min(state.Width, area.Width / screen.Scaling);
-        Height = Math.Min(state.Height, area.Height / screen.Scaling);
-        Position = new PixelPoint(Math.Clamp(point.X, area.X, Math.Max(area.X, area.Right - 100)),
-                                  Math.Clamp(point.Y, area.Y, Math.Max(area.Y, area.Bottom - 100)));
-#endif
+        FitWindow(state);
         if (state.Maximized) WindowState = WindowState.Maximized;
     }
 }

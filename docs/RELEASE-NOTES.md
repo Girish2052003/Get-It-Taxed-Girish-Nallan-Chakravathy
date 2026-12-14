@@ -1,6 +1,21 @@
+# Get It Taxed 0.7.1
+
+This Windows and Linux update focuses on screen fit and making common tasks easier to find.
+
+* The window uses the space available on your display at startup and when you move it between screens. Default text size adjusts with the window. Your own font size or text scale takes priority.
+* On smaller windows, the sidebar can close to give you more room. Choose **Menu** or press **Ctrl+F6** to reopen it.
+* In **Workspace**, add a file or folder and ask a question. Press Enter to send or Shift+Enter for a new line. Suggestions change when you select a past audit. Open **Data options** for columns, filters and forecast settings.
+* Use **New audit** for templates and **Audit history** for saved reports. Open **Learning** to review privacy choices.
+
+If you use 0.7.0, open **Updates** to check for a signed update. For a first installation, follow the [setup guide](FIRST-START.md).
+
+User acceptance testing remains open. Check partial reports, missing evidence and unresolved items before using the results. See [release validation](RELEASE-VALIDATION.md) for what to verify.
+
+---
+
 # Get It Taxed 0.7.0
 
-This candidate adds a shared workspace for audit questions, business analysis and forecasts on Windows and Linux. See the [workspace guide](WORKSPACE.md) for examples. Existing local, hybrid and agentic mode choices remain available.
+This version adds a shared workspace for audit questions, business analysis and forecasts on Windows and Linux. See the [workspace guide](WORKSPACE.md) for examples. Existing local, hybrid and agentic mode choices remain available.
 
 * You can change a named numeric cutoff in the master workbook. The next audit checks the definition and recalculates the affected operations. External names, formula results and uncertain thresholds cannot serve as fixed inputs.
 * Forecasts check the underlying calendar periods in each group. Missing months can make a group ineligible even when another group has complete data.

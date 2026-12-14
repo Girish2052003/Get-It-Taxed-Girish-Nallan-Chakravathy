@@ -53,17 +53,17 @@ public partial class MainWindow
         if (memoryInitialized) return;
         memoryInitialized = true;
         var content = new StackPanel();
-        content.Children.Add(new TextBlock { Text = "Audit Memory & Learning", Style = (Style)FindResource("CardTitle") });
+        content.Children.Add(new TextBlock { Text = "Audit memory", Style = (Style)FindResource("CardTitle") });
         content.Children.Add(new TextBlock
         {
-            Text = "Keep local working checkpoints, past audit evidence, reusable methods, corrections and company terminology across model changes and software updates. Every audit still uses its current template, source records and verification checks.",
+            Text = "Choose whether to remember methods from past audits. Import a previous report below to review its methods.",
             Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 5, 0, 12)
         });
         content.Children.Add(memoryEnabled);
         content.Children.Add(memoryAutoLearn);
         content.Children.Add(new TextBlock
         {
-            Text = "Changes apply to new audits; active and resumed audits retain their captured guidance.",
+            Text = "Changes apply to new audits only.",
             Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 3)
         });
         var settings = new WrapPanel { Margin = new Thickness(0, 6, 0, 10) };
@@ -79,13 +79,13 @@ public partial class MainWindow
         content.Children.Add(settings);
         content.Children.Add(memoryStatus);
 
-        content.Children.Add(new TextBlock { Text = "Company for historical imports and terminology", Style = (Style)FindResource("FieldLabel"), Margin = new Thickness(0, 12, 0, 4) });
+        content.Children.Add(new TextBlock { Text = "Company for past reports and field labels", Style = (Style)FindResource("FieldLabel"), Margin = new Thickness(0, 12, 0, 4) });
         content.Children.Add(memoryCompany);
-        content.Children.Add(new TextBlock { Text = "Historical example title (optional)", Style = (Style)FindResource("FieldLabel"), Margin = new Thickness(0, 8, 0, 4) });
+        content.Children.Add(new TextBlock { Text = "Example name (optional)", Style = (Style)FindResource("FieldLabel"), Margin = new Thickness(0, 8, 0, 4) });
         content.Children.Add(memoryHistoryTitle);
-        AddHistoricalPathField(content, "Original historical master template (optional)", historicalTemplate, false);
-        AddHistoricalPathField(content, "Original historical SOURCE folder (optional)", historicalSource, true);
-        content.Children.Add(new TextBlock { Text = "Completed historical reports (one local path per line)", Style = (Style)FindResource("FieldLabel"), Margin = new Thickness(0, 8, 0, 4) });
+        AddHistoricalPathField(content, "Original template (optional)", historicalTemplate, false);
+        AddHistoricalPathField(content, "Original source folder (optional)", historicalSource, true);
+        content.Children.Add(new TextBlock { Text = "Past reports (one file path per line)", Style = (Style)FindResource("FieldLabel"), Margin = new Thickness(0, 8, 0, 4) });
         content.Children.Add(historicalReports);
         var chooseReports = new WrapPanel { Margin = new Thickness(0, 4, 0, 4) };
         AddMemoryButton(chooseReports, "Choose completed historical reports…", () =>
@@ -102,12 +102,12 @@ public partial class MainWindow
         content.Children.Add(imports);
         content.Children.Add(new TextBlock
         {
-            Text = "Import completed historical reports and add their original master and SOURCE only if available. Leave missing inputs blank. Reports alone yield formula and text-style candidates for review; missing inputs remain visible and no source reconciliation is claimed. Imported examples remain pending. Approval trusts method guidance, not old financial answers. Backups include private evidence.",
+            Text = "Add original files if available. Without them, the app cannot check the sources. Review imported methods before use. Backups contain private data.",
             Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap
         });
         content.Children.Add(new TextBlock
         {
-            Text = "Unsuccessful-attempt entries also remain pending. Approval lets their diagnostic patterns guide a future review; it does not declare a failed method correct. Observation styles retain only format and language markers, never old prose or amounts.",
+            Text = "Approving a method or a lesson from a failed attempt never approves past figures.",
             Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 5, 0, 0)
         });
 
@@ -167,16 +167,15 @@ public partial class MainWindow
         content.Children.Add(feedback);
         content.Children.Add(new TextBlock
         {
-            Text = "Rate only an approved method, mapping or correction. This teaches relevance preferences; it does not mark a financial answer as correct.",
+            Text = "Rating a method helps improve suggestions. It does not approve any financial results.",
             Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap
         });
-        content.Children.Add(memoryDetails);
+        OptionalSection(content, "View entry details").Children.Add(memoryDetails);
 
-        var correction = new StackPanel { Margin = new Thickness(0, 10, 0, 0) };
-        correction.Children.Add(new TextBlock { Text = "Correct a learned example", Style = (Style)FindResource("FieldLabel") });
+        var correction = OptionalSection(content, "Correct a saved method");
         correction.Children.Add(new TextBlock
         {
-            Text = "Explain the reusable method for this company. A bounded copy with historical values, dates and source references replaced by current-input placeholders can guide future audits through your selected model. Review the saved guidance in the entry details; current instructions and evidence always take priority.",
+            Text = "Explain the correction for this company. Review the saved method before using it again.",
             Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 5)
         });
         foreach (string value in new[] { "source_population", "scope_mapping", "threshold", "formula", "dependency", "duplicate", "missing_evidence", "output_mapping", "other" })
@@ -196,12 +195,11 @@ public partial class MainWindow
             await RefreshMemoryAsync();
         });
         correction.Children.Add(correctionButtons);
-        content.Children.Add(correction);
 
         var mappings = new StackPanel();
         mappings.Children.Add(new TextBlock
         {
-            Text = "Approve a company-specific field mapping, scope column, or company alias. Use short labels; amounts, numerical thresholds, paths and formulas are rejected. Current source columns and requirements must still confirm each mapping.",
+            Text = "Use short names that match the current files. Leave out amounts, limits, paths and formulas.",
             Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap
         });
         foreach (string value in new[] { "field", "scope", "alias" }) memoryMappingKind.Items.Add(value);
@@ -223,7 +221,7 @@ public partial class MainWindow
             await RefreshMemoryAsync();
         });
         mappings.Children.Add(mappingButtons);
-        content.Children.Add(new Expander { Header = "Company terminology and source mappings", Content = mappings, Margin = new Thickness(0, 12, 0, 0) });
+        content.Children.Add(new Expander { Header = "Company names and field labels", Content = mappings, Margin = new Thickness(0, 12, 0, 0) });
         RuntimePage.Children.Add(new Border { Style = (Style)FindResource("Card"), Child = content });
         RefreshMemoryAvailability();
     }
