@@ -4,9 +4,9 @@ Check business data, forecast trends or run an audit from an Excel template on W
 
 **[Download the latest stable release](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/latest)** · [Install and try a sample](docs/FIRST-START.md) · [What's new in 0.7.1](docs/RELEASE-NOTES.md)
 
-Choose `GetItTaxed-Setup.exe` on Windows or `GetItTaxed-Linux.deb` on a compatible Linux system. These installers choose the right build for your computer. If you already use 0.7.0, open **Updates** to check for a signed update.
+**0.7.1 desktop refresh** · [Windows setup](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.7.1/GetItTaxed-0.7.1-Desktop-Setup.exe) · [Linux Debian package](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.7.1/GetItTaxed-0.7.1-Desktop-Linux.deb) · [Linux archive](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.7.1/GetItTaxed-0.7.1-Desktop-Linux.tar.gz) · [Checksums](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.7.1/DESKTOP-071-SHA256SUMS.txt)
 
-The [0.7.1 desktop refresh](docs/RELEASE-NOTES.md#desktop-refresh-also-version-071) adds page search with **Ctrl+K** and a full-window menu for small screens. These changes use a separate installer because the signed updater only accepts newer versions.
+Press **Ctrl+K** to find a page by task. In a narrow window, press **Esc** to return from the menu to the question you were typing. Close the app and use the [desktop installer](docs/FIRST-START.md#installing-the-071-desktop-refresh) for these changes. The signed updater accepts newer versions only. It still offers the original 0.7.1 to users on 0.7.0. User acceptance testing remains open.
 
 ## Get started
 
