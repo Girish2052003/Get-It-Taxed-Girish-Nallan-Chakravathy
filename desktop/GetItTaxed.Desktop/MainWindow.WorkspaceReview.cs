@@ -74,7 +74,7 @@ public partial class MainWindow
             ClearWorkspaceResults();
             wsAuditId = id;
             wsPrompt.Text = "Show audit evidence";
-            wsStatus.Text = $"Audit {id} selected. Send this question or add a worksheet and cell address.";
+            wsStatus.Text = "Send this question or add a sheet name and cell address.";
             wsPrompt.Focus(); wsPrompt.BringIntoView();
         });
         BuildScopedCancellation(parent, () => ReviewedRunId, history: true);

@@ -9,18 +9,18 @@ public sealed partial class MainWindow
     private readonly Dictionary<string, RadioButton> auditModeButtons = new();
     private readonly Dictionary<string, CheckBox> aliaChoices = new();
     private readonly Dictionary<string, Button> aliaButtons = new();
-    private readonly TextBlock auditModeHint = Hint(""), aliaQuickStatus = Hint("ALIA · checking local intelligence choices…"),
+    private readonly TextBlock auditModeHint = Hint(""), aliaQuickStatus = Hint("Checking learning preferences…"),
         aliaDisclosure = Hint(""), aliaChoiceStatus = Hint(""), aliaPolicyStatus = Hint(""), aliaCatalogue = Hint(""),
-        aliaResultStatus = Hint("Choose a scoped view. Advisory models never verify financial values."), aliaAuditProgress = Hint("");
+        aliaResultStatus = Hint("Choose what to review. Suggestions cannot approve financial results."), aliaAuditProgress = Hint("");
     private readonly TextBox aliaCompany = Input(), aliaBranch = Input(), aliaQuery = Input(), aliaDetails = Readout(200);
     private readonly ComboBox aliaCapability = Choices(AliaCapabilities), aliaSearchMethod = Choices("successive_halving", "hyperband", "bayesian");
-    private readonly Expander aliaOnboarding = new() { Header = "ALIA intelligence choices" };
+    private readonly Expander aliaOnboarding = new() { Header = "Learning and privacy" };
     private readonly TextBlock aliaInlineStatus = Hint("");
     private readonly TextBlock auditModeRecommendation = Hint("");
     private readonly ListBox aliaSourceFolders = new() { MinHeight = 65, MaxHeight = 180 }, aliaOperationJobs = new() { MinHeight = 65, MaxHeight = 180 };
     private readonly TextBox aliaSourceRun = Input(), aliaOperationsDetails = Readout(160);
-    private readonly TextBlock aliaSourceReview = Hint(""), aliaOperationsStatus = Hint("Refresh to inspect authorized source folders and actual idle work.");
-    private readonly CheckBox aliaSourceConsent = Check("I authorize bounded preparation of the retained source folder shown above in this company and branch scope.");
+    private readonly TextBlock aliaSourceReview = Hint(""), aliaOperationsStatus = Hint("Refresh to see approved folders and background tasks.");
+    private readonly CheckBox aliaSourceConsent = Check("Allow the app to prepare this folder for the selected company and branch.");
     private readonly WrapPanel aliaInlineActions = new();
     private bool AliaIdle => Idle && !localJobRunning && !savingSettings && !maintenanceBusy && !memoryBusy;
 
@@ -34,7 +34,7 @@ public sealed partial class MainWindow
         var row = Row(parent);
         aliaQuickStatus.Margin = new Thickness(0, 5, 12, 5); row.Children.Add(aliaQuickStatus);
         AliaAction(row, "Pause ALIA", PauseAliaAsync, () => ready && !closing && aliaLoaded);
-        AliaAction(row, "Review ALIA choices", async () => { await NavigateAsync("Audit"); aliaOnboarding.IsExpanded = true; aliaOnboarding.BringIntoView(); await PollAliaAsync(true); });
+        AliaAction(row, "Review ALIA choices", async () => { await NavigateAsync("Learning"); aliaOnboarding.IsExpanded = true; aliaOnboarding.BringIntoView(); await PollAliaAsync(true); });
         AliaAction(row, "Suggest a next step", ReadAliaInlineAsync);
         parent.Children.Add(aliaInlineStatus); parent.Children.Add(aliaInlineActions);
     }
@@ -50,19 +50,20 @@ public sealed partial class MainWindow
     }
     private void BuildAuditModePanel(Panel parent)
     {
-        var modes = Section(parent, "Choose this audit's execution mode", "All three choices share the source evidence, exact calculation engine, machine learning and final verification. Your choice is retained when you cancel, resume or change models.");
+        var modes = Section(parent, "How should the app work?", "Each mode checks the figures against your files. You keep the same mode if you resume.");
         var options = new WrapPanel(); modes.Children.Add(options);
         foreach (var mode in AuditModes)
         {
-            var content = new StackPanel { Spacing = 3, Width = 224 }; content.Children.Add(new TextBlock { Text = mode.Label, TextWrapping = Avalonia.Media.TextWrapping.Wrap, FontWeight = Avalonia.Media.FontWeight.SemiBold });
+            var content = new StackPanel { Spacing = 3, Width = 198 }; content.Children.Add(new TextBlock { Text = mode.Label, TextWrapping = Avalonia.Media.TextWrapping.Wrap, FontWeight = Avalonia.Media.FontWeight.SemiBold });
             content.Children.Add(Hint(mode.Description));
             var button = new RadioButton { GroupName = "AuditExecutionMode", Content = content, IsChecked = mode.Id == "deterministic", Margin = new Thickness(0, 3, 10, 3), VerticalAlignment = Avalonia.Layout.VerticalAlignment.Top };
             auditModeButtons.Add(mode.Id, button); options.Children.Add(button);
             button.IsCheckedChanged += (_, _) => { if (button.IsChecked is true) AuditModeChanged(); };
         }
         modes.Children.Add(auditModeHint);
-        modes.Children.Add(auditModeRecommendation);
-        AliaAction(Row(modes), "Refresh mode guidance", ReadAliaInlineAsync);
+        var guidance = OptionalSection(modes, "Help me choose a mode");
+        guidance.Children.Add(auditModeRecommendation);
+        AliaAction(Row(guidance), "Refresh mode guidance", ReadAliaInlineAsync);
         var choices = new StackPanel { Spacing = 8 };
         choices.Children.Add(aliaPolicyStatus); choices.Children.Add(aliaDisclosure);
         foreach (var (id, label) in AliaPrivacyChoices)
@@ -70,21 +71,22 @@ public sealed partial class MainWindow
             var box = Check(label); aliaChoices.Add(id, box); choices.Children.Add(box);
             box.IsCheckedChanged += (_, _) => AliaDraftChanged();
         }
-        choices.Children.Add(aliaCatalogue);
-        choices.Children.Add(Hint("Suggestions never change the selected audit mode. Keep existing opt-outs on upgrade until you explicitly enable them. You can run audits without accepting these optional choices."));
+        OptionalSection(choices, "Download permissions and source details").Children.Add(aliaCatalogue);
+        choices.Children.Add(Hint("Only the options you select will be saved. You can change them here at any time."));
         var operations = Row(choices);
         AliaAction(operations, "Accept and save choices", SaveAliaChoicesAsync, () => AliaIdle && aliaLoaded && !aliaBusy);
         AliaAction(operations, "Reload saved ALIA choices", async () => ApplyAliaRuntime(await RequestAsync("intelligence.alia.runtime.status"), true));
         AliaAction(operations, "Start approved runtime", () => ChangeAliaRuntimeAsync("start"), () => AliaIdle && aliaRuntime["policy"].Flag("persistent_runtime") && !aliaBusy);
         AliaAction(operations, "Stop persistent runtime", () => ChangeAliaRuntimeAsync("stop"), () => AliaIdle && !aliaBusy);
-        choices.Children.Add(aliaChoiceStatus); aliaOnboarding.Content = choices; parent.Children.Add(aliaOnboarding);
+        choices.Children.Add(aliaChoiceStatus); aliaOnboarding.Content = choices;
         AuditModeChanged();
     }
     private void BuildAliaDashboard(Panel parent)
     {
-        var panel = Section(parent, "ALIA evidence and evaluated intelligence", "Inspect scoped knowledge, authored structural priors and independently evaluated experiments. Optional pretrained files are reported with their declared provenance; library availability is not evidence of model quality.");
-        Field(panel, "Company (blank selects general workspace)", aliaCompany); Field(panel, "Branch (blank selects company scope)", aliaBranch);
-        Field(panel, "Structural search text (optional)", aliaQuery);
+        parent.Children.Add(aliaOnboarding);
+        var panel = OptionalSection(parent, "What the app has learned", "Choose a company and branch to see suggestions and their sources. Leave both blank for general advice.");
+        Field(panel, "Company (optional)", aliaCompany); Field(panel, "Branch (optional)", aliaBranch);
+        Field(panel, "Search words (optional)", aliaQuery);
         foreach (var input in new[] { aliaCompany, aliaBranch, aliaQuery })
             input.PropertyChanged += (_, change) => { if (change.Property == TextBox.TextProperty) AliaScopeChanged(); };
         var views = Row(panel);
@@ -93,25 +95,25 @@ public sealed partial class MainWindow
             ("resources", "Inspect resource plan"), ("cache", "Inspect cache plan"), ("source_plan", "Inspect source refresh plan"), ("snapshot", "Inspect retained model scope") })
             AliaAction(views, label, () => ReadAliaViewAsync(suffix));
         var search = new StackPanel { Spacing = 8 };
-        Field(search, "Capability to evaluate using admitted evidence", aliaCapability); Field(search, "Bounded search method", aliaSearchMethod);
-        search.Children.Add(Hint("Each search uses at most six candidate trials within the saved runtime and resource limits. Promotion also needs independent unused audit groups, replay checks and current permission. Insufficient evidence is shown explicitly."));
+        Field(search, "What to test", aliaCapability); Field(search, "Test method", aliaSearchMethod);
+        search.Children.Add(Hint("Each search tries up to six options within your limits. A new model must pass separate tests and have permission before use."));
         var experiments = Row(search);
         AliaAction(experiments, "Evaluate bounded AutoML search", () => ReadAliaViewAsync("optimize"), () => AliaIdle && !aliaBusy);
         AliaAction(experiments, "Evaluate scoped feature transfer", () => ReadAliaViewAsync("transfer"), () => AliaIdle && !aliaBusy);
         panel.Children.Add(new Expander { Header = "Controlled experiments", Content = search });
         panel.Children.Add(aliaResultStatus);
-        panel.Children.Add(new Expander { Header = "Evidence, provenance and evaluation details", Content = aliaDetails });
+        panel.Children.Add(new Expander { Header = "Sources and test details", Content = aliaDetails });
         BuildAliaOperationsPanel(panel);
     }
     private void BuildAliaOperationsPanel(Panel parent)
     {
         var panel = new StackPanel { Spacing = 8 };
-        panel.Children.Add(Hint("These controls use the company and branch above. Each retained folder has an explicit preparation permission. Revocation cancels derived work; original audit workbooks and reports remain retained."));
+        panel.Children.Add(Hint("Removing permission stops work on that folder. Your original files and reports stay in place."));
         AliaAction(Row(panel), "Refresh source permissions and jobs", RefreshAliaOperationsAsync, () => ready && !closing && !aliaOperationsReading);
         panel.Children.Add(aliaOperationsStatus); panel.Children.Add(aliaSourceFolders);
         aliaSourceFolders.SelectionChanged += (_, _) => RefreshAliaAvailability(); aliaOperationJobs.SelectionChanged += (_, _) => RefreshAliaAvailability();
         AliaAction(Row(panel), "Revoke selected source permission", RevokeAliaSourceAsync, () => ready && !closing && aliaSourceFolders.SelectedItem is AliaSourceRow);
-        Field(panel, "Retained audit run ID", aliaSourceRun);
+        Field(panel, "Saved audit ID", aliaSourceRun);
         aliaSourceRun.PropertyChanged += (_, change) => { if (change.Property == TextBox.TextProperty) AliaSourceRunChanged(); };
         var review = Row(panel);
         AliaAction(review, "Review retained source folder", () => ReviewAliaSourceAsync());
@@ -121,8 +123,8 @@ public sealed partial class MainWindow
         AliaAction(Row(panel), "Authorize reviewed source preparation", AuthorizeAliaSourceAsync, () => AliaIdle && !aliaBusy && aliaSourceConsent.IsChecked is true && aliaReviewedSourceRun.Length > 0);
         panel.Children.Add(aliaOperationJobs);
         AliaAction(Row(panel), "Cancel selected preparation job", CancelAliaOperationAsync, () => ready && !closing && aliaOperationJobs.SelectedItem is AliaOperationRow);
-        panel.Children.Add(new Expander { Header = "Applied resource adaptation and job receipts", Content = aliaOperationsDetails });
-        parent.Children.Add(new Expander { Header = "Authorized folders and actual preparation jobs", Content = panel });
+        panel.Children.Add(new Expander { Header = "Task and resource details", Content = aliaOperationsDetails });
+        parent.Children.Add(new Expander { Header = "Approved folders and background tasks", Content = panel });
     }
     private void RefreshAliaAvailability()
     {

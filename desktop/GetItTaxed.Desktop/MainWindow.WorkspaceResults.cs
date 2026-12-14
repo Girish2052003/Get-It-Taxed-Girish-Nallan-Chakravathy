@@ -7,6 +7,7 @@ using System.Windows.Controls;
 #else
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Layout;
 using Avalonia.Media;
 #endif
 
@@ -62,21 +63,21 @@ public partial class MainWindow
     {
         var analytics = response["analytics"] as JsonObject ?? (response["rows"] is JsonArray ? response : null);
         var forecast = response["forecast"] as JsonObject ?? (response["predictions"] is JsonArray ? response : null);
-        var card = WsCard(wsResults);
-        WsLabel(card, $"Results   ·   {WorkspaceMode}   ·   {WsText(wsSource)}", 17);
         lastSubmittedQuestion = DraftFor(response).Question ??= action == "ask" ? WsText(wsPrompt) : "";
-        if (lastSubmittedQuestion.Length > 0) WsLabel(card, lastSubmittedQuestion);
-        if (wsAuditId is not null)
-            WsButton(WsRow(card), "Leave this audit", () => { ClearWorkspaceResults(); wsStatus.Text = "Audit selection cleared."; return Task.CompletedTask; });
+        var request = new StackPanel { HorizontalAlignment = HorizontalAlignment.Right, MaxWidth = 640 };
+        wsResults.Children.Add(request);
+        var bubble = WsCard(request);
+        WsLabel(bubble, "You", 16);
+        WsLabel(bubble, lastSubmittedQuestion.Length > 0 ? lastSubmittedQuestion :
+            action == "forecast" ? "Make a forecast" : "Analyze my data");
+
+        var card = WsCard(wsResults);
+        wsReplyHeading = WsLabel(card, "Get It Taxed", 19);
+        var summary = response.Text("message", response.Text("summary"));
+        if (summary.Length > 0 && summary != analytics.Text("summary") && summary != forecast.Text("summary"))
+            WsLabel(card, summary);
         var exported = response.Text("export_path", analytics.Text("export_path", forecast.Text("export_path")));
         if (exported.Length > 0) WsLabel(card, "Saved workbook   " + exported);
-        if (analytics is not null || forecast is not null)
-        {
-            var buttons = WsRow(card);
-            if (analytics is not null) WsButton(buttons, "Recalculate and export analysis", () => SubmitWorkspaceAsync("analytics", true));
-            if (forecast?.Text("status") == "ok") WsButton(buttons, "Recalculate and export forecast", () => SubmitWorkspaceAsync("forecast", true));
-            WsLabel(card, "Export uses the current inputs. A dash means unavailable. Select a row to inspect all fields and evidence.");
-        }
         foreach (var warning in response["warnings"].Entries()) WsLabel(card, warning.ToString());
         if (response["routing"] is JsonObject ai) WsDetail(card, "Assistance and routing", ai);
         if (analytics is not null)
@@ -99,6 +100,24 @@ public partial class MainWindow
             WsLabel(card, "Analysis has no successful independent check. Calculated visuals are unavailable.");
             WsDetail(card, "Calculation checks", analytics["verification"]);
             return;
+        }
+        var replies = WsRow(card);
+        WsButton(replies, "Ask another question", () =>
+        {
+            wsPrompt.Focus();
+            wsPrompt.BringIntoView();
+            return Task.CompletedTask;
+        });
+        if (wsAuditId is not null)
+            WsButton(replies, "Leave this audit", () => { ClearWorkspaceResults(); wsStatus.Text = "Audit selection cleared."; return Task.CompletedTask; });
+        if (analytics is not null || forecast?.Text("status") == "ok")
+        {
+            var downloads = new StackPanel();
+            card.Children.Add(new Expander { Header = "Save a workbook", Content = downloads });
+            WsLabel(downloads, "Saving runs the calculation again with your current choices.");
+            var buttons = WsRow(downloads);
+            if (analytics is not null) WsButton(buttons, "Save analysis", () => SubmitWorkspaceAsync("analytics", true));
+            if (forecast?.Text("status") == "ok") WsButton(buttons, "Save forecast", () => SubmitWorkspaceAsync("forecast", true));
         }
         if (analytics is not null && DynamicEnabled) RenderDiscoveredFields(analytics);
         ComposeAdaptiveResults(card, response, analytics, forecast);
@@ -278,7 +297,13 @@ public partial class MainWindow
         Draw();
     }
 
-    private string? wsAuditId;
+    private TextBlock? wsReplyHeading;
+    private string? selectedWorkspaceAudit;
+    private string? wsAuditId
+    {
+        get => selectedWorkspaceAudit;
+        set { selectedWorkspaceAudit = value; RefreshComposerContext(); }
+    }
     private async Task ShowAuditsAsync(string prompt)
     {
         var client = engine;
@@ -286,16 +311,18 @@ public partial class MainWindow
         if (!ReferenceEquals(client, engine) || closing) return;
         ClearWorkspaceResults();
         var panel = WsCard(wsResults);
-        WsLabel(panel, "Audit explorer", 20);
-        WsLabel(panel, "Filter by template path, execution mode, date or status, then select an audit for details.");
+        wsTools.IsExpanded = wsHistory.IsExpanded = wsPreferences.IsExpanded = false;
+        wsStatus.Text = "";
+        var heading = WsLabel(panel, "Choose an audit", 20);
+        WsLabel(panel, "Search by file name, mode, date or status. Select an audit to see the details.");
         var selected = new StackPanel();
-        WsTable(panel, "Retained audits", runs["runs"], "template_path", "status", ["created_at","execution_mode"], select: async run =>
+        WsTable(panel, "Past audits", runs["runs"], "template_path", "status", ["created_at","execution_mode"], select: async run =>
         {
             string id = run.Text("run_id");
             var record = await RequestAsync("run.details", new() { ["run_id"] = id });
             if (!ReferenceEquals(client, engine) || closing) return;
             wsAuditId = id;
-            wsStatus.Text = $"Selected audit   {id}   ·   {record.Text("status")}";
+            wsStatus.Text = $"Audit selected   ·   {record.Text("status")}";
             selected.Children.Clear();
             WsLabel(selected, record["progress"].Text("message"), 17);
             WsDetail(selected, "Scope and completion", record["summary"]);
@@ -327,7 +354,8 @@ public partial class MainWindow
             ApplyWorkspaceAppearance(); selected.BringIntoView();
         });
         panel.Children.Add(selected);
-        if (!runs["runs"].Entries().Any()) WsLabel(panel, "No retained audits. Start one from New audit.");
+        if (!runs["runs"].Entries().Any()) WsLabel(panel, "No audits yet. Choose New audit to start one.");
         ApplyWorkspaceAppearance();
+        heading.BringIntoView();
     }
 }

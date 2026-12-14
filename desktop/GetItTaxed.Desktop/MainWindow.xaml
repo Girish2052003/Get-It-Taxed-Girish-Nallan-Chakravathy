@@ -1,7 +1,7 @@
 <Window x:Class="GetItTaxed.Desktop.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Get It Taxed" Width="1190" Height="820" MinWidth="520" MinHeight="410"
+        Title="Get It Taxed" Width="1180" Height="700" MinWidth="520" MinHeight="410"
         WindowStartupLocation="CenterScreen" Background="{DynamicResource Surface}" Foreground="{DynamicResource Ink}"
         FontFamily="Segoe UI" FontSize="13">
     <Grid x:Name="VisualShell">
@@ -10,15 +10,11 @@
             <ColumnDefinition Width="6" />
             <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
-        <Border x:Name="VisualSidebar" Background="{DynamicResource Sidebar}" Padding="18,24,18,18">
+        <Border x:Name="VisualSidebar" Background="{DynamicResource Sidebar}" Padding="12,14,12,12">
             <ScrollViewer x:Name="VisualMenu" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto">
             <DockPanel LastChildFill="True">
-                <Border DockPanel.Dock="Top" Margin="4,0,0,31">
-                    <StackPanel>
-                        <TextBlock Text="Get It Taxed" Foreground="White" FontSize="24" FontWeight="SemiBold" />
-                        <TextBlock Text="Private workspace" Foreground="{DynamicResource SidebarMuted}" Margin="0,3,0,0" />
-                    </StackPanel>
-                </Border>
+                <TextBlock DockPanel.Dock="Top" Text="Get It Taxed" Margin="10,8,2,22"
+                           FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" />
                 <StackPanel DockPanel.Dock="Bottom" Margin="4,0,4,0">
                     <Border Background="{DynamicResource SidebarHover}" CornerRadius="7" Padding="10">
                         <StackPanel>
@@ -36,18 +32,18 @@
                                  Style="{StaticResource NavButton}" Checked="Navigate_Checked" IsChecked="True" />
                     <RadioButton GroupName="Page" Tag="Audit" Content="_New audit"
                                  Style="{StaticResource NavButton}" Checked="Navigate_Checked" />
-                    <RadioButton GroupName="Page" Tag="History" Content="Run _history"
+                    <RadioButton GroupName="Page" Tag="History" Content="Audit _history"
                                  Style="{StaticResource NavButton}" Checked="Navigate_Checked" />
                     <Border BorderBrush="{DynamicResource SidebarHover}" BorderThickness="0,1,0,0" Margin="0,13,0,9" />
                     <RadioButton x:Name="ProvidersNavigation" GroupName="Page" Tag="Providers" Content="AI _providers"
                                  Style="{StaticResource NavButton}" Checked="Navigate_Checked" />
-                    <RadioButton x:Name="RuntimeNavigation" GroupName="Page" Tag="Runtime" Content="_Runtime settings"
+                    <RadioButton x:Name="RuntimeNavigation" GroupName="Page" Tag="Runtime" Content="_Settings"
                                  Style="{StaticResource NavButton}" Checked="Navigate_Checked" />
                     <RadioButton x:Name="LearningNavigation" GroupName="Page" Tag="Learning" Content="_Learning"
                                  Style="{StaticResource NavButton}" Checked="Navigate_Checked" />
                     <RadioButton x:Name="UpdatesNavigation" GroupName="Page" Tag="Updates" Content="_Updates"
                                  Style="{StaticResource NavButton}" Checked="Navigate_Checked" />
-                    <RadioButton GroupName="Page" Tag="Diagnostics" Content="_Diagnostics"
+                    <RadioButton GroupName="Page" Tag="Diagnostics" Content="Help &amp; _diagnostics"
                                  Style="{StaticResource NavButton}" Checked="Navigate_Checked" />
                 </StackPanel>
             </DockPanel>
@@ -64,28 +60,32 @@
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
             <ScrollViewer x:Name="VisualHeader" Grid.Row="0" VerticalScrollBarVisibility="Auto">
-            <StackPanel>
-                <WrapPanel Margin="16,8,12,4">
-                    <Button x:Name="VisualToggle" Content="Hide navigation" />
-                    <Button x:Name="VisualPin" Content="Save sidebar" Margin="6,0,10,0" />
-                    <TextBlock x:Name="VisualStatus" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="460" />
-                </WrapPanel>
-                <ContentControl x:Name="BehaviorHost" />
-            </StackPanel>
+                <DockPanel Margin="16,10,16,8">
+                    <Button x:Name="VisualToggle" DockPanel.Dock="Left" Content="Menu" VerticalAlignment="Center" />
+                    <Button x:Name="GuideToggle" DockPanel.Dock="Right" Content="Help" VerticalAlignment="Center"
+                            AutomationProperties.Name="Help for this page" />
+                    <TextBlock x:Name="VisualPageTitle" Text="Workspace" TextWrapping="Wrap" FontSize="19"
+                               FontWeight="SemiBold" Margin="14,0" VerticalAlignment="Center" />
+                </DockPanel>
             </ScrollViewer>
             <ScrollViewer x:Name="ContentScroller" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                <Grid Margin="28,25,28,12" MaxWidth="1250">
-                    <StackPanel x:Name="LearningPage" Visibility="Collapsed" />
+                <StackPanel Margin="18,8,18,20" MaxWidth="1120">
+                    <StackPanel x:Name="GuidePanel" Visibility="Collapsed" />
+                    <Grid>
+                    <StackPanel x:Name="LearningPage" Visibility="Collapsed">
+                        <Expander Header="Activity and privacy" Margin="0,6,0,14" HorizontalContentAlignment="Stretch">
+                            <ContentControl x:Name="BehaviorHost" HorizontalContentAlignment="Stretch" />
+                        </Expander>
+                    </StackPanel>
                     <StackPanel x:Name="workspacePanel" />
                     <StackPanel x:Name="AuditPage" Visibility="Collapsed">
-                        <TextBlock Text="New audit" Style="{StaticResource PageTitle}" />
-                        <TextBlock Text="Choose the workbook, source folder, and report destination."
+                        <TextBlock Text="Choose an audit mode, then select your template, source files and where to save the reports."
                                    Style="{StaticResource Hint}" Margin="0,5,0,20" />
 
                         <StackPanel x:Name="AuditModeHost" />
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
-                                <TextBlock Text="Workbook and evidence" Style="{StaticResource CardTitle}" />
+                                <TextBlock Text="Your files" Style="{StaticResource CardTitle}" />
                                 <TextBlock Text="Template workbook" Style="{StaticResource FieldLabel}" Margin="0,0,0,5" />
                                 <DockPanel>
                                     <Button DockPanel.Dock="Right" Content="Browse…" Click="BrowseTemplate_Click" Margin="8,0,0,0"
@@ -107,7 +107,7 @@
                                 </DockPanel>
                                 <Expander Header="Use an existing audit plan" Margin="0,15,0,0">
                                     <StackPanel Margin="0,8,0,0">
-                                        <TextBlock Text="Optional. The engine validates the plan against the selected template."
+                                        <TextBlock Text="Use a saved plan only if it matches this template."
                                                    Style="{StaticResource Hint}" Margin="0,0,0,5" />
                                         <DockPanel>
                                             <Button DockPanel.Dock="Right" Content="Browse…" Click="BrowsePlan_Click" Margin="8,0,0,0"
@@ -145,13 +145,13 @@
                                 <StackPanel x:Name="ScopedCancellationHost" />
                             </StackPanel>
                         </Border>
-                        <Border Style="{StaticResource Card}">
-                            <StackPanel>
-                                <TextBlock Text="Sample audits" Style="{StaticResource CardTitle}" />
+                        <Expander Header="Try an example" Margin="0,2,0,16" HorizontalContentAlignment="Stretch">
+                            <StackPanel Margin="4,12,4,6">
+
                                 <DockPanel Margin="0,10,0,0">
                                     <Button x:Name="StartDemoButton" DockPanel.Dock="Right" Content="Run offline sample"
                                             IsEnabled="False" Click="StartDemo_Click" Margin="14,0,0,0" VerticalAlignment="Center" />
-                                    <TextBlock Text="Run synthetic data with a prepared audit plan."
+                                    <TextBlock Text="Try an audit with sample files."
                                                Style="{StaticResource Hint}" VerticalAlignment="Center" />
                                 </DockPanel>
                                 <DockPanel Margin="0,12,0,0">
@@ -160,16 +160,15 @@
                                     <TextBlock x:Name="ModelSampleHint" TextWrapping="Wrap" Style="{StaticResource Hint}" VerticalAlignment="Center" />
                                 </DockPanel>
                             </StackPanel>
-                        </Border>
+                        </Expander>
                     </StackPanel>
 
                     <StackPanel x:Name="HistoryPage" Visibility="Collapsed">
                         <DockPanel>
                             <Button x:Name="RefreshHistoryButton" DockPanel.Dock="Right" Content="_Refresh" VerticalAlignment="Center"
                                     IsEnabled="False" Click="RefreshHistory_Click" />
-                            <TextBlock Text="Run history" Style="{StaticResource PageTitle}" />
                         </DockPanel>
-                        <TextBlock Text="Review run status, generated reports, and unresolved items."
+                        <TextBlock Text="Choose an audit to open its reports or review items that need attention."
                                    Style="{StaticResource Hint}" Margin="0,5,0,20" />
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
@@ -225,34 +224,28 @@
                                         </DataGridTemplateColumn>
                                     </DataGrid.Columns>
                                 </DataGrid>
-                                <Expander Header="Full run record" Margin="0,14,0,0">
+                                <Expander Header="Technical details" Margin="0,14,0,0">
                                     <TextBox x:Name="RunDetailsJson" IsReadOnly="True" TextWrapping="Wrap"
                                              FontFamily="Consolas" FontSize="12" MaxHeight="280"
                                              VerticalScrollBarVisibility="Auto" Margin="0,8,0,0"
-                                             AutomationProperties.Name="Full run record" />
+                                             AutomationProperties.Name="Technical details" />
                                 </Expander>
                             </StackPanel>
                         </Border>
                     </StackPanel>
 
                     <StackPanel x:Name="ProvidersPage" Visibility="Collapsed">
-                        <TextBlock Text="AI providers" Style="{StaticResource PageTitle}" />
-                        <TextBlock Text="Connect a model using your own service credentials and set its supported capabilities."
+                        <TextBlock Text="Choose an AI service or a model on this computer. You can run an audit without AI."
                                    Style="{StaticResource Hint}" Margin="0,5,0,20" />
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
-                                <TextBlock Text="Provider profiles" Style="{StaticResource CardTitle}" />
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" MinWidth="145" />
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <ComboBox x:Name="ProfilePicker" DisplayMemberPath="Name" SelectedValuePath="Id"
-                                              SelectionChanged="ProfileSelection_Changed" AutomationProperties.Name="Provider profile" />
-                                    <Button x:Name="AddProfileButton" Grid.Column="1" Content="Add profile" Click="AddProfile_Click" Margin="8,0,0,0" />
-                                    <Button x:Name="RemoveProfileButton" Grid.Column="2" Content="Remove profile" Click="RemoveProfile_Click" Margin="8,0,0,0" />
-                                </Grid>
+                                <TextBlock Text="Your AI services" Style="{StaticResource CardTitle}" />
+                                <ComboBox x:Name="ProfilePicker" DisplayMemberPath="Name" SelectedValuePath="Id"
+                                          SelectionChanged="ProfileSelection_Changed" AutomationProperties.Name="Provider profile" />
+                                <WrapPanel Margin="0,8,0,0">
+                                    <Button x:Name="AddProfileButton" Content="Add provider" Click="AddProfile_Click" Margin="0,0,8,4" />
+                                    <Button x:Name="RemoveProfileButton" Content="Remove provider" Click="RemoveProfile_Click" Margin="0,0,8,4" />
+                                </WrapPanel>
                                 <StackPanel x:Name="ProfileEditor" Margin="0,10,0,0">
                                     <Grid>
                                         <Grid.ColumnDefinitions>
@@ -299,7 +292,7 @@
                                             <TextBox x:Name="ProfileTimeout" AutomationProperties.Name="Provider request timeout in seconds" />
                                         </StackPanel>
                                     </Grid>
-                                    <Expander Header="Model capabilities and advanced parameters" Margin="0,15,0,0">
+                                    <Expander Header="Advanced model options" Margin="0,15,0,0">
                                         <StackPanel>
                                             <TextBlock Text="Supported reasoning effort values (comma-separated)" Style="{StaticResource FieldLabel}" />
                                             <TextBox x:Name="SupportedEfforts" TextChanged="SupportedEfforts_Changed"
@@ -346,13 +339,13 @@
                                         <Button x:Name="TestModelButton" Content="_Test connection" Click="TestModel_Click" Margin="0,0,8,6" />
                                         <Button x:Name="SaveProfilesButton" Content="_Save settings" Style="{StaticResource PrimaryButton}"
                                                 Click="SaveSettings_Click" Margin="0,0,8,6" />
-                                        <Button x:Name="ApplyRetainedModelsButton" Content="Apply models and resume retained audit"
+                                        <Button x:Name="ApplyRetainedModelsButton" Content="Resume with these models"
                                                 Click="ApplyRetainedModels_Click" Margin="0,0,8,6" />
                                     </WrapPanel>
-                                    <TextBlock Text="For a paused audit, choose it from Audit or History, then apply models and resume. This keeps its original execution limits and spent budgets. Ordinary Save while idle configures new audits." Style="{StaticResource Hint}" />
+                                    <TextBlock Text="Choose a paused audit in Audit history to resume it with these models. Its original limits still apply." Style="{StaticResource Hint}" />
                                     <TextBlock x:Name="ModelStatus" Style="{StaticResource Hint}" Margin="0,4,0,0" />
                                 </StackPanel>
-                                <TextBlock x:Name="ProfilesEmpty" Text="Add a provider profile to configure a model." Style="{StaticResource Hint}"
+                                <TextBlock x:Name="ProfilesEmpty" Text="Choose Add provider to connect a model." Style="{StaticResource Hint}"
                                            Margin="0,12,0,0" />
                                 <Button x:Name="SaveEmptyProfilesButton" Content="Save settings" Style="{StaticResource PrimaryButton}"
                                         Click="SaveSettings_Click" HorizontalAlignment="Left" Margin="0,14,0,0" />
@@ -361,8 +354,17 @@
                     </StackPanel>
 
                     <StackPanel x:Name="RuntimePage" Visibility="Collapsed">
-                        <TextBlock Text="Runtime settings" Style="{StaticResource PageTitle}" />
-                        <TextBlock Text="Set network permissions, model roles, and audit limits."
+                        <StackPanel x:Name="WindowOptions" Margin="0,0,0,12">
+                            <Expander Header="Window and text size" HorizontalContentAlignment="Stretch">
+                                <StackPanel Margin="0,6">
+                                    <TextBlock x:Name="VisualStatus" TextWrapping="Wrap" />
+                                    <WrapPanel x:Name="DisplayActions" Margin="0,6,0,0">
+                                        <Button x:Name="VisualPin" Content="Save sidebar" Margin="0,4,8,4" />
+                                    </WrapPanel>
+                                </StackPanel>
+                            </Expander>
+                        </StackPanel>
+                        <TextBlock Text="Choose when the app can go online and how much work it can do at once."
                                    Style="{StaticResource Hint}" Margin="0,5,0,20" />
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
@@ -370,12 +372,12 @@
                                 <ComboBox x:Name="NetworkMode" DisplayMemberPath="Label" SelectedValuePath="Value"
                                           SelectionChanged="NetworkMode_Changed" AutomationProperties.Name="Network mode" />
                                 <TextBlock x:Name="NetworkHint" Style="{StaticResource Hint}" Margin="0,5,0,0" />
-                                <CheckBox x:Name="AllowRemoteAi" Content="Allow audit data to be sent to configured remote AI endpoints" />
+                                <CheckBox x:Name="AllowRemoteAi" Content="Allow the selected online AI services to receive audit data" />
                             </StackPanel>
                         </Border>
-                        <Border Style="{StaticResource Card}">
-                            <StackPanel>
-                                <TextBlock Text="Model routing" Style="{StaticResource CardTitle}" />
+                        <Expander Header="Choose AI models for each step" Margin="0,2,0,16" HorizontalContentAlignment="Stretch">
+                            <StackPanel Margin="4,12,4,6">
+
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
@@ -401,11 +403,11 @@
                                     </StackPanel>
                                 </Grid>
                             </StackPanel>
-                        </Border>
-                        <Border Style="{StaticResource Card}">
-                            <StackPanel>
-                                <TextBlock Text="Resource limits" Style="{StaticResource CardTitle}" />
-                                <CheckBox x:Name="AutomaticPlanningPages" Content="Automatically fit evidence to model context when supported" Margin="0,0,0,12" />
+                        </Expander>
+                        <Expander Header="Time and usage limits" Margin="0,2,0,16" HorizontalContentAlignment="Stretch">
+                            <StackPanel Margin="4,12,4,6">
+
+                                <CheckBox x:Name="AutomaticPlanningPages" Content="Adjust the amount of data sent to the model automatically" Margin="0,0,0,12" />
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
@@ -413,7 +415,7 @@
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel>
-                                        <TextBlock Text="Concurrent workers" Style="{StaticResource FieldLabel}" Margin="0,0,0,5" />
+                                        <TextBlock Text="Tasks at the same time" Style="{StaticResource FieldLabel}" Margin="0,0,0,5" />
                                         <TextBox x:Name="MaxWorkers" AutomationProperties.Name="Maximum concurrent workers" />
                                         <TextBlock Text="Task timeout (seconds)" Style="{StaticResource FieldLabel}" />
                                         <TextBox x:Name="TaskTimeout" AutomationProperties.Name="Task timeout in seconds" />
@@ -425,27 +427,29 @@
                                         <TextBox x:Name="MaxRunTokens" AutomationProperties.Name="Maximum tokens per run" />
                                         <TextBlock Text="Run timeout (seconds)" Style="{StaticResource FieldLabel}" />
                                         <TextBox x:Name="RunTimeout" AutomationProperties.Name="Run timeout in seconds" />
-                                        <TextBlock Text="Evidence per model request (page bytes)" Style="{StaticResource FieldLabel}" />
+                                        <TextBlock Text="Data per AI request (bytes)" Style="{StaticResource FieldLabel}" />
                                         <TextBox x:Name="PlanningPageBytes" AutomationProperties.Name="Evidence page size in bytes" />
                                     </StackPanel>
                                 </Grid>
-                                <TextBlock Text="Automatic mode measures the starting inventory requests with the selected provider's token-counting API and can reduce the page size. Measurement uses this audit's request budget and network policy. If unavailable, the saved value remains the fallback. Manual override: 2,048–22,000 bytes. Smaller pages need more calls. Set this before a new audit; resume and model switches retain its layout."
+                                <TextBlock Text="Use 2,048 to 22,000 bytes. Smaller amounts may need more requests. Automatic sizing uses your provider and counts towards your limits. It uses your saved size if it cannot check. Changes apply to new audits."
                                            Style="{StaticResource Hint}" Margin="0,10,0,0" />
                                 <StackPanel x:Name="RunCostHost" Margin="0,14,0,0" />
-                                <Button x:Name="SaveRuntimeButton" Content="_Save settings" Style="{StaticResource PrimaryButton}"
-                                        Click="SaveSettings_Click" HorizontalAlignment="Left" Margin="0,17,0,0" />
+
                             </StackPanel>
-                        </Border>
+                        </Expander>
+                        <Button x:Name="SaveRuntimeButton" Content="_Save settings" Style="{StaticResource PrimaryButton}"
+                                        Click="SaveSettings_Click" HorizontalAlignment="Left" Margin="0,0,0,16" />
                     </StackPanel>
 
                     <StackPanel x:Name="UpdatesPage" Visibility="Collapsed">
-                        <TextBlock Text="Updates" Style="{StaticResource PageTitle}" />
-                        <TextBlock x:Name="InstalledVersion" Text="Connect to the audit engine to read the installed version."
+                        <TextBlock x:Name="InstalledVersion" Text="Checking your version…"
                                    Style="{StaticResource Hint}" Margin="0,5,0,20" />
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
-                                <TextBlock Text="Update source" Style="{StaticResource CardTitle}" />
-                                <TextBlock Text="Manifest URL" Style="{StaticResource FieldLabel}" Margin="0,0,0,5" />
+                                <TextBlock Text="Online updates" Style="{StaticResource CardTitle}" />
+                                <Expander Header="Advanced update source" HorizontalContentAlignment="Stretch">
+                                    <StackPanel Margin="0,8,0,0">
+                                        <TextBlock Text="Update address" Style="{StaticResource FieldLabel}" Margin="0,0,0,5" />
                                 <TextBox x:Name="ManifestUrl" AutomationProperties.Name="Update manifest URL" />
                                 <TextBlock Text="Trusted publisher key" Style="{StaticResource FieldLabel}" />
                                 <TextBox x:Name="PublisherKey" AcceptsReturn="True" TextWrapping="Wrap"
@@ -453,12 +457,14 @@
                                          AutomationProperties.Name="Trusted publisher public key" />
                                 <TextBlock Text="Leave blank to use the publisher key bundled with the app."
                                            Style="{StaticResource Hint}" Margin="0,4,0,0" />
-                                <CheckBox x:Name="AutomaticUpdateCheck" Content="Check the signed update feed automatically" Margin="0,10,0,0" />
-                                <CheckBox x:Name="AutomaticUpdateDownload" Content="Download and verify available updates automatically while idle" />
-                                <TextBlock Text="Saved automatic preferences run in online mode while the app is idle, at most every six hours. You choose when to install and restart."
+                                    </StackPanel>
+                                </Expander>
+                                <CheckBox x:Name="AutomaticUpdateCheck" Content="Check for updates automatically" Margin="0,10,0,0" />
+                                <CheckBox x:Name="AutomaticUpdateDownload" Content="Download and check updates when the app is idle" />
+                                <TextBlock Text="The app checks at most once every six hours while online and idle. You choose when to install and restart."
                                            Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,4,0,0" />
                                 <WrapPanel Margin="0,15,0,0">
-                                <Button x:Name="SaveUpdateSettingsButton" Content="Save update source" Click="SaveUpdateSource_Click" Margin="0,0,8,6" />
+                                <Button x:Name="SaveUpdateSettingsButton" Content="Save choices" Click="SaveUpdateSource_Click" Margin="0,0,8,6" />
                                     <Button x:Name="CheckUpdatesButton" Content="_Check online" Click="CheckUpdates_Click" Margin="0,0,8,6" />
                                     <Button x:Name="DownloadUpdateButton" Content="_Download update" Click="DownloadUpdate_Click" Margin="0,0,8,6" />
                                 </WrapPanel>
@@ -466,12 +472,12 @@
                         </Border>
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
-                                <TextBlock Text="Update package" Style="{StaticResource CardTitle}" />
+                                <TextBlock Text="Install or undo an update" Style="{StaticResource CardTitle}" />
                                 <DockPanel>
                                     <Button x:Name="ImportUpdateButton" DockPanel.Dock="Right" Content="_Import package…" Click="ImportUpdate_Click"
                                             Margin="8,0,0,0" />
                                     <TextBox x:Name="UpdatePackagePath" TextChanged="UpdatePackage_Changed"
-                                             AutomationProperties.Name="Update package path" />
+                                             AutomationProperties.Name="Install or undo an update path" />
                                 </DockPanel>
                                 <WrapPanel Margin="0,14,0,0">
                                     <Button x:Name="InspectUpdateButton" Content="_Inspect package" Click="InspectUpdate_Click" Margin="0,0,8,6" />
@@ -488,21 +494,21 @@
                     </StackPanel>
 
                     <StackPanel x:Name="DiagnosticsPage" Visibility="Collapsed">
-                        <TextBlock Text="Diagnostics" Style="{StaticResource PageTitle}" />
-                        <TextBlock Text="Save a redacted diagnostic archive to a destination you choose."
+                        <TextBlock Text="If something goes wrong, save a troubleshooting file for support."
                                    Style="{StaticResource Hint}" Margin="0,5,0,20" />
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
-                                <TextBlock Text="Export diagnostics" Style="{StaticResource CardTitle}" />
-                                <TextBlock Text="The archive is saved locally. You choose whether to share it."
+                                <TextBlock Text="Save a support file" Style="{StaticResource CardTitle}" />
+                                <TextBlock Text="The app removes sensitive details. The file stays on this computer until you choose to share it."
                                            Style="{StaticResource Hint}" />
-                                <Button x:Name="ExportDiagnosticsButton" Content="_Export archive…" Style="{StaticResource PrimaryButton}"
+                                <Button x:Name="ExportDiagnosticsButton" Content="_Save file…" Style="{StaticResource PrimaryButton}"
                                         Click="ExportDiagnostics_Click" IsEnabled="False" HorizontalAlignment="Left" Margin="0,13,0,0" />
                                 <TextBlock x:Name="DiagnosticsStatus" Style="{StaticResource Hint}" Margin="0,9,0,0" />
                             </StackPanel>
                         </Border>
                     </StackPanel>
                 </Grid>
+                </StackPanel>
             </ScrollViewer>
 
             <ScrollViewer x:Name="VisualAlerts" Grid.Row="2" VerticalScrollBarVisibility="Auto">

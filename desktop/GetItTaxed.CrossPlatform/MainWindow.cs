@@ -23,7 +23,8 @@ public sealed partial class MainWindow : Window
     private readonly Dictionary<Button, Func<Task>> actionHandlers = [];
     private readonly Dictionary<string, Button> navigation = new();
     private readonly ContentControl pageHost = new();
-    private readonly TextBlock connection = Hint("Connecting to the private audit engine…");
+    private readonly TextBlock connection = Hint("Starting…");
+    private readonly Button reconnectApp = new() { Content = "Reconnect", IsVisible = false };
     private readonly TextBlock notice = Hint("");
     private readonly DispatcherTimer pollTimer = new() { Interval = TimeSpan.FromSeconds(2) };
     private string pageName = "Workspace";
@@ -33,51 +34,58 @@ public sealed partial class MainWindow : Window
     {
         this.probe = probe;
         Title = "Get It Taxed";
-        Width = 1180; Height = 850; MinWidth = 520; MinHeight = 410;
+        Width = 1180; Height = 700; MinWidth = 520; MinHeight = 410;
         Background = new SolidColorBrush(Color.Parse("#F5F7FA"));
         var layout = VisualShell = new Grid { ColumnDefinitions = new ColumnDefinitions("220,6,*"), RowDefinitions = new RowDefinitions("Auto,*") };
-        var header = new Border { Padding = new Thickness(24, 18), Background = Brushes.White, BorderBrush = Brushes.LightGray,
-            BorderThickness = new Thickness(0, 0, 0, 1) };
-        var heading = new StackPanel { Spacing = 3 };
-        heading.Children.Add(new TextBlock { Text = "Get It Taxed", FontSize = 24, FontWeight = FontWeight.SemiBold });
-        heading.Children.Add(connection);
-        var tools = new WrapPanel();
-        tools.Children.Add(VisualToggle); tools.Children.Add(VisualPin); tools.Children.Add(VisualStatus);
-        heading.Children.Add(tools);
-        header.Child = heading;
-        VisualHeader = new ScrollViewer { Content = header };
-        Grid.SetColumnSpan(VisualHeader, 3); layout.Children.Add(VisualHeader);
-        var nav = new StackPanel { Spacing = 8, Margin = new Thickness(16) };
+        var heading = new Grid { Margin = new Thickness(16, 10, 16, 8), ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto") };
+        heading.Children.Add(VisualToggle);
+        Grid.SetColumn(VisualPageTitle, 1); heading.Children.Add(VisualPageTitle);
+        Grid.SetColumn(GuideToggle, 2); heading.Children.Add(GuideToggle);
+        VisualHeader = new ScrollViewer { Content = heading, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled };
+        Grid.SetColumn(VisualHeader, 2); layout.Children.Add(VisualHeader);
+        var nav = new StackPanel { Spacing = 5, Margin = new Thickness(12, 14) };
+        nav.Children.Add(new TextBlock { Text = "Get It Taxed", FontSize = 20, FontWeight = FontWeight.SemiBold,
+            TextWrapping = TextWrapping.Wrap, Margin = new Thickness(10, 6, 2, 15) });
         foreach (string name in new[] { "Workspace", "Audit", "History", "Providers", "Local models", "Runtime", "Audit memory", "Learning", "Updates" })
         {
-            var button = new Button { Content = name, HorizontalAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(16, 12) };
+            var button = new Button { Content = name, HorizontalAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(12, 9) };
             button.Click += async (_, _) => await RunUiAsync(() => NavigateAsync(name));
             button.HorizontalContentAlignment = HorizontalAlignment.Left;
             button.CornerRadius = new CornerRadius(8);
             navigation.Add(name, button);
             nav.Children.Add(button);
         }
-        nav.Children.Add(new TextBlock { Text = "Local files · explicit model choices\nNo account or cloud fallback required", TextWrapping = TextWrapping.Wrap, Foreground = WsColor("#BDDBDE") });
-        var reconnect = new Button { Content = "Reconnect engine", HorizontalAlignment = HorizontalAlignment.Stretch,
-            Foreground = WsColor("#FFFFFF"), Background = WsColor("#2D565D"), BorderBrush = WsColor("#588187") };
-        reconnect.Click += async (_, _) => await RunUiAsync(ConnectAsync); nav.Children.Add(reconnect);
+        connection.Margin = new Thickness(10, 12, 4, 4);
+        nav.Children.Add(connection);
+        reconnectApp.Click += async (_, _) => await RunUiAsync(ConnectAsync);
+        nav.Children.Add(reconnectApp);
         var navScroll = VisualSidebar = new ScrollViewer { Content = nav, Background = WsColor("#142D35") };
         AdaptiveName(VisualSplitter, "Resize navigation panel");
-        Grid.SetRow(VisualSplitter, 1); Grid.SetColumn(VisualSplitter, 1); layout.Children.Add(VisualSplitter);
+        Grid.SetRowSpan(VisualSplitter, 2); Grid.SetColumn(VisualSplitter, 1); layout.Children.Add(VisualSplitter);
         HighlightPage();
-        Grid.SetRow(navScroll, 1); layout.Children.Add(navScroll);
-        var area = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), Margin = new Thickness(12, 14, 24, 20) };
+        Grid.SetRowSpan(navScroll, 2); layout.Children.Add(navScroll);
+        var area = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), Margin = new Thickness(18, 8, 18, 14) };
         var alerts = new StackPanel();
         notice.IsVisible = false; notice.Margin = new Thickness(8, 0, 8, 12); alerts.Children.Add(notice);
-        alerts.Children.Add(BuildBehaviorPanel());
+        var activity = BuildBehaviorPanel();
         VisualAlerts = new ScrollViewer { Content = alerts };
         area.Children.Add(VisualAlerts);
-        var scroller = ContentScroller = new ScrollViewer { Content = pageHost, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled };
+        var currentView = new StackPanel { MaxWidth = 1120, HorizontalAlignment = HorizontalAlignment.Stretch };
+        currentView.Children.Add(GuidePanel); currentView.Children.Add(pageHost);
+        pageHost.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        var scroller = ContentScroller = new ScrollViewer { Content = currentView, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled };
         Grid.SetRow(scroller, 1); area.Children.Add(scroller); Grid.SetColumn(area, 2); Grid.SetRow(area, 1); layout.Children.Add(area);
         Content = layout;
         BuildAuditPage(); BuildHistoryPage(); BuildProvidersPage(); BuildLocalModelsPage(); BuildRuntimePage(); BuildMemoryPage(); BuildIntelligencePage(); BuildUpdatesPage();
         pages.Add("Workspace", workspacePanel); BuildWorkspace();
         pageHost.Content = pages[pageName];
+        pages["Learning"].Children.Insert(1, new Expander { Header = "Activity and privacy", Content = activity,
+            HorizontalAlignment = HorizontalAlignment.Stretch });
+        var sizing = new StackPanel { Spacing = 6 };
+        sizing.Children.Add(VisualStatus); sizing.Children.Add(DisplayActions); DisplayActions.Children.Add(VisualPin);
+        pages["Runtime"].Children.Insert(0, new Expander { Header = "Window and text size", Content = sizing,
+            HorizontalAlignment = HorizontalAlignment.Stretch });
+        InitializeGuide();
         InitializeAdaptiveVisuals();
         Opened += async (_, _) => { if (!probe) await RunUiAsync(ConnectAsync); };
         Closing += async (_, args) =>
@@ -132,9 +140,9 @@ public sealed partial class MainWindow : Window
         await StopEngineAsync();
         var connected = EngineClient.Start(); engine = connected;
         connected.EventReceived += signal => Dispatcher.UIThread.Post(() => { if (ReferenceEquals(engine, connected)) ApplyEvent(signal); });
-        connected.Disconnected += message => Dispatcher.UIThread.Post(() => { if (!ReferenceEquals(engine, connected)) return; ready = false; connection.Text = message; RefreshActions(); });
+        connected.Disconnected += message => Dispatcher.UIThread.Post(() => { if (!ReferenceEquals(engine, connected)) return; ready = false; connection.Text = "Disconnected"; ShowNotice(SafeMessage(new InvalidOperationException(message)), true); RefreshActions(); });
         JsonObject hello = await RequestAsync("hello");
-        connection.Text = $"Version {hello.Text("version")} · private engine connected · {EngineClient.DataDirectory}";
+        connection.Text = $"Ready · {hello.Text("version")}";
         var result = await RequestAsync("settings.get");
         LoadSettings(result["settings"] as JsonObject ?? throw new InvalidOperationException("The engine did not return settings."));
         ready = true; RefreshActions(); pollTimer.Start();
@@ -146,7 +154,7 @@ public sealed partial class MainWindow : Window
         await NavigateAsync(pageName);
         await RunUiAsync(LoadWorkspaceAsync);
         }
-        finally { connecting = false; RefreshActions(); }
+        finally { connecting = false; if (!ready) connection.Text = "Disconnected"; RefreshActions(); }
     }
 
     private async Task StopEngineAsync()
@@ -199,7 +207,11 @@ public sealed partial class MainWindow : Window
 
     private async Task NavigateAsync(string name)
     {
+        bool changed = pageName != name;
         pageName = name; pageHost.Content = pages[name]; HighlightPage(); RefreshActions();
+        ResetGuide();
+        if (changed && !visualError) notice.IsVisible = false;
+        ContentScroller.Offset = default;
         BehaviorNavigated(name); ApplyAdaptiveVisuals(); AnimateNavigation();
         if (ready && refreshers.TryGetValue(name, out var refresh)) await refresh();
         if (ready && !probe) _ = PollBehaviorAsync();
@@ -207,8 +219,8 @@ public sealed partial class MainWindow : Window
 
     private StackPanel Page(string name, string title, string explanation)
     {
-        var panel = new StackPanel { Spacing = 15 };
-        panel.Children.Add(new TextBlock { Text = title, FontSize = 26, FontWeight = FontWeight.SemiBold });
+        var panel = new StackPanel { Spacing = 14 };
+        AdaptiveName(panel, title);
         panel.Children.Add(Hint(explanation)); pages.Add(name, panel); return panel;
     }
 
@@ -247,6 +259,7 @@ public sealed partial class MainWindow : Window
     }
     private void RefreshActions()
     {
+        reconnectApp.IsVisible = !ready && !connecting && !closing;
         foreach (var (button, enabled) in actions) button.IsEnabled = !inFlightActions.Contains(button) && enabled();
         RefreshIntelligencePreferenceAvailability();
         RefreshBehaviorAvailability();

@@ -39,14 +39,32 @@ public partial class MainWindow
             "監査メモリ", "学習", "更新", "診断", "メニューを表示", "メニューを隠す",
             "サイドバーを保存", "設定とプロファイル", "送信", "分析", "予測", "ライト", "ダーク", "ハイコントラスト"),
 #if WINDOWS
-        _ => new("_Workspace", "_New audit", "Run _history", "AI _providers", "Local models", "_Runtime settings",
-            "Audit memory", "_Learning", "_Updates", "_Diagnostics", "Show navigation", "Hide navigation",
+        _ => new("_Workspace", "_New audit", "Audit _history", "AI _providers", "Local models", "_Settings",
+            "Audit memory", "_Learning", "_Updates", "Help & _diagnostics", "Show menu", "Hide menu",
 #else
-        _ => new("Workspace", "Audit", "History", "Providers", "Local models", "Runtime",
-            "Audit memory", "Learning", "Updates", "Diagnostics", "Show navigation", "Hide navigation",
+        _ => new("Workspace", "New audit", "Audit history", "AI providers", "Local models", "Settings",
+            "Audit memory", "Learning", "Updates", "Help & diagnostics", "Show menu", "Hide menu",
 #endif
-            "Save sidebar", "Settings and profiles", "Send", "Analyze", "Forecast", "Light", "Dark", "High contrast"),
+            "Save layout", "Workspace settings", "Send", "Analyze", "Forecast", "Light", "Dark", "High contrast"),
     };
+
+    // Keep infrequently used tools available without filling the page at startup.
+    private static StackPanel OptionalSection(Panel parent, string title, string? hint = null)
+    {
+        var panel = new StackPanel();
+        var group = new Expander { Header = title, Content = panel };
+        AdaptiveName(group, title);
+#if WINDOWS
+        group.Margin = new System.Windows.Thickness(0, 7, 0, 5);
+        if (!string.IsNullOrEmpty(hint)) panel.Children.Add(AliaHint(hint));
+#else
+        panel.Spacing = 8;
+        group.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch;
+        if (!string.IsNullOrEmpty(hint)) panel.Children.Add(Hint(hint));
+#endif
+        parent.Children.Add(group);
+        return panel;
+    }
 
     private void LocalizeShell(ShellLanguage words)
     {
@@ -62,9 +80,11 @@ public partial class MainWindow
             AdaptiveName(control, value.Replace("_", ""));
         }
 #if WINDOWS
+        VisualPageTitle.Text = Label(currentPage).Replace("_", "");
         foreach (var item in LogicalDescendants(VisualSidebar).OfType<RadioButton>().ToArray())
             if (item.Tag is string key) Set(item, Label(key));
 #else
+        VisualPageTitle.Text = Label(pageName);
         foreach (var item in navigation) Set(item.Value, Label(item.Key));
 #endif
         LocalizeEventDate();

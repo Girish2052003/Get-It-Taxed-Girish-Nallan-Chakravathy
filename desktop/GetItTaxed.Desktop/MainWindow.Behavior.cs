@@ -30,15 +30,15 @@ public partial class MainWindow
         privacy.Children.Add(behaviorConsent); privacy.Children.Add(behaviorBackground);
         privacy.Children.Add(new TextBlock
         {
-            Text = "Only this app's built-in page and action names, time on a page, and success or failure are used. Form text, passwords, keys and financial values are excluded. Your choices stay local to the saved user workspace.",
+            Text = "The app can remember which pages you visit, how long you stay and which actions work. It leaves out typed text, passwords, keys and financial figures. This history stays on your computer.",
             TextWrapping = TextWrapping.Wrap, Style = (Style)FindResource("Hint"), Margin = new Thickness(0, 5, 0, 2)
         });
         var controls = new WrapPanel(); controls.Children.Add(behaviorSave); controls.Children.Add(behaviorForget); privacy.Children.Add(controls);
         privacy.Children.Add(behaviorJobStatus); privacy.Children.Add(behaviorJobs);
         var jobs = new WrapPanel(); jobs.Children.Add(behaviorInspectJobs); jobs.Children.Add(behaviorCancelJob); privacy.Children.Add(jobs);
-        content.Children.Add(new Expander { Header = "Activity privacy and background learning", Content = privacy });
-        content.Children.Add(behaviorSuggestionStatus); content.Children.Add(behaviorSuggestions);
-        BehaviorHost.Content = new Border { Child = content, Style = (Style)FindResource("Card"), Margin = new Thickness(28, 12, 28, 0) };
+        content.Children.Add(new Expander { Header = "What the app can learn", Content = privacy });
+        // The page guide hosts suggestions. Activity controls stay under Learning.
+        BehaviorHost.Content = new Border { Child = content, Style = (Style)FindResource("Card"), Margin = new Thickness(0, 8, 0, 0) };
         foreach (var box in new[] { behaviorConsent, behaviorBackground })
         {
             box.Checked += (_, _) => { if (!behaviorApplying) behaviorDirty = true; };
@@ -67,7 +67,7 @@ public partial class MainWindow
         {
             string? name = BehaviorAvailablePages().FirstOrDefault(name => action == "navigate_" + BehaviorPages[name]);
             if (name is null) continue;
-            var button = new Button { Content = name, Margin = new Thickness(0, 5, 8, 0), IsEnabled = ready && !closing };
+            var button = new Button { Content = PageCaption(name), Margin = new Thickness(0, 5, 8, 0), IsEnabled = ready && !closing };
             button.Click += async (_, _) => await ExecuteUiAsync(() => ChooseBehaviorSuggestionAsync(action), button);
             behaviorSuggestions.Children.Add(button);
         }

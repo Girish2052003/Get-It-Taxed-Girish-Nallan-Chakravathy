@@ -8,23 +8,23 @@ public partial class MainWindow
 {
     private static readonly (string Id, string Label, string Description)[] AuditModes =
     [
-        ("deterministic", "GO Full Deterministic", "Local rules, exact calculations and shared machine learning. No AI agents or provider calls. Unclear requirements stay visible for review."),
-        ("hybrid", "GO Partial Agentic AI Assisted", "Local rules first. Configured AI agents help with requirements that need them. Local work continues when AI is unavailable."),
-        ("agentic", "GO Full Agentic AI Assisted", "AI agents investigate and plan, supported by shared machine learning, exact calculations and independent checks.")
+        ("deterministic", "GO Full Deterministic", "Use local rules only. Review unclear items yourself."),
+        ("hybrid", "GO Partial Agentic AI Assisted", "Start with local rules. Ask AI for help when needed."),
+        ("agentic", "GO Full Agentic AI Assisted", "Let AI plan the work. The app checks the results.")
     ];
     private static readonly (string Id, string Label)[] AliaPrivacyChoices =
     [
-        ("enabled", "Enable local intelligence"),
-        ("auto_learn", "Learn from admitted audit evidence and checked outcomes"),
+        ("enabled", "Use learning on this computer"),
+        ("auto_learn", "Learn from checked audit results"),
         ("auto_promote", "Use models that pass independent evaluation and safety checks"),
         ("behavior_enabled", "Remember categories of my activity inside this app"),
         ("behavior_personalization", "Use permitted activity to personalize suggestions"),
         ("background_learning", "Learn while this workspace is idle"),
-        ("proactive", "Prepare approved work and run bounded experiments while idle"),
-        ("prepare_selected_sources", "Prepare source folders I select in new audits after this permission; each folder can be revoked"),
-        ("persistent_runtime", "Keep approved intelligence work available after closing the window"),
-        ("login_startup", "Start the approved intelligence runtime when I sign in"),
-        ("autonomous_provisioning", "Allow suitable library and model-data downloads from my reviewed catalogue")
+        ("proactive", "Prepare approved work and run limited tests while idle"),
+        ("prepare_selected_sources", "Prepare folders I choose in future audits. I can turn this off for each folder."),
+        ("persistent_runtime", "Continue approved learning after I close the app"),
+        ("login_startup", "Start background learning when I sign in"),
+        ("autonomous_provisioning", "Allow automatic downloads of libraries and models from the list I reviewed")
     ];
     private static readonly string[] AliaCapabilities = ["document_classification", "spreadsheet_structure", "semantic_similarity",
         "retrieval_ranking", "memory_ranking", "entity_resolution", "anomaly_detection", "pattern_discovery", "temporal_change",
@@ -92,7 +92,7 @@ public partial class MainWindow
                 string route = profile["effective"].Text(role + "_profile", "(inherit)");
                 if (route == "(inherit)") route = settings["roles"].Text(role);
                 if (route.Length == 0 || !profiles.Contains(route))
-                    throw new UserInputException("Full agentic execution needs saved planner, verifier and repair profiles. Configure them in Providers, or explicitly select deterministic or hybrid execution.");
+                    throw new UserInputException("In AI providers, choose a model to plan, check and correct the work. You can also choose a local or hybrid audit.");
             }
         }
     }
@@ -101,11 +101,11 @@ public partial class MainWindow
         string mode = SelectedAuditMode;
         auditModeHint.Text = mode switch
         {
-            "deterministic" => "No provider setup is needed. This selection prohibits AI agents and generative provider calls for this audit.",
-            "hybrid" => ModeHasProviders() ? "Your saved AI profiles may help with individual escalated requirements. The audit keeps its hybrid mode throughout."
-                : "No provider is configured. You can start: supported local work continues, and requirements needing AI remain visible for review.",
-            _ => ModeHasProviders() ? "Your saved planner, verifier and repair profiles will be used. The selected mode is retained on resume."
-                : "Set up and save planner, verifier and repair profiles in Providers before a model-planned audit. An explicitly reviewed plan can run directly."
+            "deterministic" => "No AI account or connection needed.",
+            "hybrid" => ModeHasProviders() ? "This audit may use the AI providers you saved."
+                : "You can start now. Items that need AI will wait for your review.",
+            _ => ModeHasProviders() ? "The models you chose will plan, check and correct the work."
+                : "Choose your models in AI providers first, or use a plan you already reviewed."
         };
         UpdateAuditModeAdvice();
         RefreshAliaAvailability();
@@ -118,14 +118,14 @@ public partial class MainWindow
             Uri.TryCreate(profiles[AuditAdviceRoles.Text(role)].Text("base_url"), UriKind.Absolute, out var address)
             && (address.IsLoopback || settings.Text("network_mode") == "online" && settings.Flag("allow_remote_ai")));
         string suggested = endpointsUsable ? "hybrid" : "deterministic";
-        string reason = endpointsUsable ? "Your saved model roles and network policy allow optional AI assistance. Local-first execution can escalate requirements while preserving completed local work."
-            : configured ? "Your current network permission does not make every saved model role usable. Supported local work can still proceed without a provider."
-            : "Saved planner, verifier and repair roles are not ready. Supported local work can proceed without provider setup.";
-        string workflow = aliaModeWorkflow is null ? "Refresh guidance to include current ALIA workflow evidence."
-            : aliaModeWorkflow.Flag("learned") ? "Evaluated workflow transitions suggest: " + string.Join(", ", aliaModeWorkflow["ranking"].Entries().Take(2).Select(item => JsonFields.Label(item.TextValue().Replace("navigate_", "")))) + "."
-            : "Workflow guidance uses authored general priors; personal mode-performance evidence is not established.";
+        string reason = endpointsUsable ? "Your saved models can help with work that local rules cannot finish."
+            : configured ? "Some saved models need network access. Local rules can still run."
+            : "You have not set up all AI roles. Local rules can still run.";
+        string workflow = aliaModeWorkflow is null ? "Refresh to check for suggestions."
+            : aliaModeWorkflow.Flag("learned") ? "Suggested next steps include " + string.Join(", ", aliaModeWorkflow["ranking"].Entries().Take(2).Select(item => JsonFields.Label(item.TextValue().Replace("navigate_", "")))) + "."
+            : "This is general advice. There is not enough history to personalize it.";
         auditModeRecommendation.Text = "ALIA suggests: " + AuditModes.Single(mode => mode.Id == suggested).Label + "\n" + reason + "\n" + workflow
-            + " This advice does not establish template coverage or change your selection. Choose full agentic when you want the configured agents to lead investigation.";
+            + " You choose which mode to use.";
     }
     private void AliaDraftChanged()
     {
@@ -176,12 +176,11 @@ public partial class MainWindow
         bool onboarding = status.Flag("onboarding_required");
         bool enabled = status["current_privacy_choices"].Flag("enabled");
         string state = status["runtime"].Text("state", "desktop_only");
-        aliaQuickStatus.Text = $"ALIA · {(enabled ? "enabled" : "paused")} · {JsonFields.Label(state)}" + (onboarding ? " · review first-use choices" : "");
-        aliaDisclosure.Text = status.Text("disclosure") + " Model downloads use only the exact reviewed catalogue, size budgets and declared provenance. Local folder import remains available offline.";
-        aliaOnboarding.Header = onboarding ? "Set up optional ALIA intelligence — review and accept" : "ALIA privacy, startup and background choices";
-        if (onboarding && !aliaDraftLoaded) aliaOnboarding.IsExpanded = true;
-        aliaPolicyStatus.Text = onboarding ? "No first-use consent has been saved. Your audit can run with your current choices."
-            : "Saved choices are active. Changing the audit mode never grants an ALIA permission.";
+        aliaQuickStatus.Text = $"Learning is {(enabled ? "on" : "paused")} · {JsonFields.Label(state)}" + (onboarding ? " · Review your choices" : "");
+        aliaDisclosure.Text = status.Text("disclosure") + " Downloads use the list you reviewed and follow your size limits. You can also import files offline.";
+        aliaOnboarding.Header = onboarding ? "Choose what the app can learn" : "Learning and privacy";
+        aliaPolicyStatus.Text = onboarding ? "You can run an audit without turning on these options."
+            : "Changing audit modes keeps your saved permissions.";
         if (!aliaDraftLoaded || reloadChoices)
         {
             aliaApplying = true;
@@ -197,8 +196,8 @@ public partial class MainWindow
                     if (fresh && id == "autonomous_provisioning") value = false;
                     aliaChoices[id].IsChecked = value;
                 }
-                aliaCatalogue.Text = "Reviewed catalogue SHA-256: " + status["catalogue"].Text("sha256", "none")
-                    + " · " + status["catalogue"].NumberText("sources", "0") + " authorized sources. Import and review a catalogue in optional learning libraries first.";
+                aliaCatalogue.Text = "Reviewed list · SHA-256 " + status["catalogue"].Text("sha256", "none")
+                    + " · " + status["catalogue"].NumberText("sources", "0") + " approved sources. Review the list in Optional learning tools before you allow downloads.";
                 aliaDraftLoaded = true; aliaDirty = false;
                 aliaChoiceStatus.Text = fresh ? "Recommended local choices are selected for review. Nothing is authorized until you accept."
                     : "Existing privacy choices are preserved, including choices that are off.";
