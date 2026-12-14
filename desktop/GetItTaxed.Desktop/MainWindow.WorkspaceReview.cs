@@ -85,8 +85,8 @@ public partial class MainWindow
     private void BuildRecognition(Panel parent)
     {
         var controls = new StackPanel();
-        parent.Children.Add(new Expander { Header = "Review scanned documents and images", Content = controls });
-        WsLabel(controls, "Choose a local image or PDF above. Compare each recognized word with the original before exporting. OCR is a transcription aid. It cannot verify a financial value.");
+        parent.Children.Add(new Expander { Header = "Read a scan or PDF", Content = controls });
+        WsLabel(controls, "Add an image or PDF and check each word against the original. Reading text from a scan cannot verify financial values.");
         var row = WsRow(controls);
         WsField(row, "Language code", wsLanguage, 150);
         WsField(row, "Confidence cutoff (%)", wsConfidenceLimit, 185);
@@ -121,8 +121,12 @@ public partial class MainWindow
             var words = review["words"].Entries().OfType<JsonObject>().ToArray();
             if (words.Length == 0) throw new UserInputException("No words found. Check the image quality and selected language.");
             var panel = WsCard(wsResults);
-            WsLabel(panel, "Review recognized words", 20);
-            WsLabel(panel, source + "   ·   " + review.Text("source_sha256"));
+            wsTools.IsExpanded = false;
+            WsLabel(panel, "Check the text in " + Path.GetFileName(source), 20);
+            WsDetail(panel, "Original file details", new JsonObject
+            {
+                ["source"] = source, ["source_sha256"] = review.Text("source_sha256")
+            });
             WsLabel(panel, "Compare all words with the source in a trusted viewer. Correct the text in each field. Confirm each block after review.");
             var header = WsLabel(panel, "", 17);
             var fields = new StackPanel(); panel.Children.Add(fields);

@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Threading;
 #else
 using Avalonia;
 using Avalonia.Controls;
@@ -35,11 +36,42 @@ public partial class MainWindow
     private bool displayReady, fittingWindow, fitQueued;
     private WindowPlacement? normalPlacement;
     private double originalMinWidth, originalMinHeight;
+    private readonly DispatcherTimer monitorTimer = new() { Interval = TimeSpan.FromMilliseconds(350) };
+#if WINDOWS
+    private IntPtr fittedMonitor;
+#else
+    private PixelRect fittedArea;
+#endif
+
+    private void WindowMoved()
+    {
+        CaptureNormalPosition();
+        if (!displayReady || fittingWindow || closing || WindowState != WindowState.Normal) return;
+        // Moving to a smaller display with the same scale raises no DPI event.
+        // Wait for the drag to settle and leave moves on the same display alone.
+        monitorTimer.Stop();
+        monitorTimer.Start();
+    }
+
+    private void CheckWindowMonitor()
+    {
+        monitorTimer.Stop();
+        if (closing || WindowState != WindowState.Normal) return;
+#if WINDOWS
+        var handle = new WindowInteropHelper(this).Handle;
+        if (handle != IntPtr.Zero && MonitorFromWindow(handle, 2) != fittedMonitor) QueueWindowFit();
+#else
+        if (Screens.ScreenFromTopLevel(this) is { } display && !display.WorkingArea.Equals(fittedArea))
+            QueueWindowFit();
+#endif
+    }
 
     private void InitializeWindowBounds()
     {
         originalMinWidth = MinWidth;
         originalMinHeight = MinHeight;
+        monitorTimer.Tick += (_, _) => CheckWindowMonitor();
+        Closed += (_, _) => monitorTimer.Stop();
 #if WINDOWS
         // Avoid the first oversized frame while WPF is still creating its HWND.
         var area = SystemParameters.WorkArea;
@@ -54,7 +86,7 @@ public partial class MainWindow
         Loaded += (_, _) => StartWindowBounds();
         DpiChanged += (_, _) => QueueWindowFit();
         StateChanged += (_, _) => QueueWindowFit();
-        LocationChanged += (_, _) => CaptureNormalPosition();
+        LocationChanged += (_, _) => WindowMoved();
 #else
         Opened += (_, _) =>
         {
@@ -64,7 +96,7 @@ public partial class MainWindow
             Closed += (_, _) => displays.Changed -= ScreenLayoutChanged;
         };
         ScalingChanged += (_, _) => QueueWindowFit();
-        PositionChanged += (_, _) => CaptureNormalPosition();
+        PositionChanged += (_, _) => WindowMoved();
         PropertyChanged += (_, args) =>
         {
             if (args.Property == WindowStateProperty) QueueWindowFit();
@@ -180,6 +212,7 @@ public partial class MainWindow
             double availableWidth = (work.Right - work.Left) / scale;
             double availableHeight = (work.Bottom - work.Top) / scale;
             if (availableWidth <= 0 || availableHeight <= 0) return;
+            fittedMonitor = display;
             MinWidth = Math.Min(originalMinWidth, Math.Max(1, availableWidth - 24));
             MinHeight = Math.Min(originalMinHeight, Math.Max(1, availableHeight - 24));
             var fit = FitWorkArea(saved?.DeviceX / scale ?? saved?.Left ?? current.Left / scale,
@@ -197,6 +230,7 @@ public partial class MainWindow
             var work = screen.WorkingArea;
             double scale = screen.Scaling;
             if (work.Width <= 0 || work.Height <= 0) return;
+            fittedArea = work;
             // Avalonia reports client dimensions in DIP and screen coordinates in pixels.
             // Account for the native title bar as well as the desktop panel.
             var frame = FrameSize;

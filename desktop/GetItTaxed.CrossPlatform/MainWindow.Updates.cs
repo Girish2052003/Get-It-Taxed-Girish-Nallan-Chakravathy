@@ -9,19 +9,16 @@ public sealed partial class MainWindow
     private readonly TextBox updateUrl = Input(), publisherKey = Input(), updatePackage = Input(), updateDetails = Readout();
     private readonly CheckBox updateAutoCheck = Check("Check the signed update feed automatically");
     private readonly CheckBox updateAutoDownload = Check("Download and verify available updates automatically while idle");
-    private readonly TextBlock updateStatus = Hint("Online and offline updates verify the pinned publisher signature, file hashes and installed architecture before activation.");
+    private readonly TextBlock updateStatus = Hint("The app checks the publisher and files before installing.");
     private bool maintenanceBusy, updateAvailable;
+    private Expander diagnosticsGroup = null!;
     private string? inspectedPackage;
     private DateTime lastUpdateCheck = DateTime.MinValue;
     private string automaticDownloadIdentity = "";
     private long updateInspectionRevision;
     private void BuildUpdatesPage()
     {
-        var page = Page("Updates", "Software updates and recovery", "Use signed online releases or import a signed package offline. Updates preserve local settings, protected credentials, audit history and memory; active audits must finish or stop first.");
-        var source = Section(page, "Publisher update source");
-        Field(source, "Signed update feed URL", updateUrl); Field(source, "Pinned publisher public key", publisherKey); source.Children.Add(updateAutoCheck); source.Children.Add(updateAutoDownload);
-        source.Children.Add(Hint("Saved automatic preferences run in online mode while the application is idle, at most every six hours. Activation always requires your separate install-and-restart action."));
-        Action(Row(source), "Save update source", SaveUpdateSourceAsync, () => Idle && !localJobRunning && !maintenanceBusy && !savingSettings);
+        var page = Page("Updates", "Software updates and recovery", "Finish or stop any audit before updating. Your settings and audit history stay on this computer.");
         var update = Section(page, "Download or import a signed release");
         var buttons = Row(update);
         MaintenanceAction(buttons, "Check for updates", async () =>
@@ -55,8 +52,12 @@ public sealed partial class MainWindow
             if (!await ConfirmAsync("Roll back the application?", "Restore the previous available application version and restart? Current user settings and audit history remain retained.")) return;
             await ActivateVersionAsync(await RequestAsync("updates.rollback", timeout: TimeSpan.FromMinutes(10)));
         });
-        update.Children.Add(updateStatus); update.Children.Add(updateDetails);
-        var diagnostics = Section(page, "Local diagnostics", "Diagnostic export is optional and stays on your computer. The engine excludes client source contents, workbook instructions and credentials.");
+        update.Children.Add(updateStatus); OptionalSection(update, "Technical details").Children.Add(updateDetails);
+        var source = OptionalSection(page, "Automatic updates and publisher");
+        Field(source, "Signed update feed URL", updateUrl); Field(source, "Pinned publisher public key", publisherKey); source.Children.Add(updateAutoCheck); source.Children.Add(updateAutoDownload);
+        source.Children.Add(Hint("Automatic checks run when the app is online and idle, at most once every six hours. You choose when to install."));
+        Action(Row(source), "Save update source", SaveUpdateSourceAsync, () => Idle && !localJobRunning && !maintenanceBusy && !savingSettings);
+        var diagnostics = OptionalSection(page, "Help & diagnostics", out diagnosticsGroup, "Save a troubleshooting report on this computer. It excludes source contents, workbook instructions and passwords.");
         Action(Row(diagnostics), "Export diagnostics…", ExportDiagnosticsAsync);
     }
     private void MaintenanceAction(Panel panel, string label, Func<Task> operation, Func<bool>? condition = null) => Action(panel, label, async () =>

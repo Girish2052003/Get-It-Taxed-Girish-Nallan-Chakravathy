@@ -149,6 +149,7 @@ jobs:
               }
               private async Task CaptureForReviewAsync()
               {
+                  if (IntelligenceProbe) return;
                   try
                   {
                       for (int i = 0; i < 180 && !(ready && wsConfig.ContainsKey("effective")); i++) await Task.Delay(250);
@@ -190,6 +191,22 @@ jobs:
           #endif
                           await RecordScreenshotAsync("wide");
                       }
+                      if (Environment.GetEnvironmentVariable("SCREENSHOT_DETAIL") == "full")
+                      {
+                          RecordLayout("Running ExerciseSmallScreenAsync in a fresh probe window.");
+                          var probeWindow = new MainWindow(true);
+                          probeWindow.Show();
+                          await Task.Delay(250);
+                          probeWindow.engine = engine;
+                          probeWindow.ready = true;
+                          await probeWindow.NavigateBehaviorPageAsync("Workspace");
+                          await probeWindow.LoadWorkspaceAsync();
+                          var result = await probeWindow.ExerciseSmallScreenAsync();
+                          RecordLayout("ExerciseSmallScreenAsync PASS " + result.ToJsonString());
+                          probeWindow.engine = null;
+                          probeWindow.ready = false;
+                          probeWindow.Close();
+                      }
                       await StopEngineAsync();
                       Environment.Exit(0);
                   }
@@ -211,6 +228,7 @@ jobs:
           exe = project / 'bin/Release' / ('net10.0-windows' if win else 'net10.0') / 'GetItTaxed.Desktop.dll'
           assert exe.exists(), exe
           tests = [('native', '1', 'full')] if win else [('1366x768', '1', 'full'), ('1366x768', '1.25', 'startup'), ('1920x1080', '1', 'wide')]
+          failures = []
           for geometry, factor, detail in tests:
               out = pathlib.Path('captures', geometry+'-scale-'+factor).resolve()
               out.mkdir(parents=True)
@@ -223,10 +241,13 @@ jobs:
                        'bash','-c','openbox >/dev/null 2>&1 & sleep 1; exec "$@"','capture',*cmd]
               try:
                   subprocess.run(cmd,env=env,timeout=150,check=True)
+                  assert (out/'00-startup.png').stat().st_size>10000, 'Blank window'
+              except (subprocess.SubprocessError, OSError, AssertionError) as error:
+                  failures.append(f'{out.name} {error}')
               finally:
                   log = out / 'layout.txt'
                   if log.exists(): print(log.read_text(encoding='utf-8'))
-              assert (out/'00-startup.png').stat().st_size>10000, 'Blank window'
+          if failures: raise SystemExit('\n'.join(failures))
           PY
       - uses: actions/upload-artifact@v4
         if: always()

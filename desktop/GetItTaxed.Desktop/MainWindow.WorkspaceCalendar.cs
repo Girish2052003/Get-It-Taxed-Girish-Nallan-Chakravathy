@@ -24,7 +24,7 @@ public partial class MainWindow
     private void BuildCalendarControls(Panel parent)
     {
         var panel = new StackPanel();
-        parent.Children.Add(new Expander { Header = "Calendar, custom intervals and simultaneous forecasts", Content = panel });
+        parent.Children.Add(new Expander { Header = "Calendar and extra forecasts", Content = panel });
         calendarSummary.TextWrapping =
 #if WINDOWS
             System.Windows.TextWrapping.Wrap;
@@ -64,7 +64,7 @@ public partial class MainWindow
         WsField(units, "Unit", periodUnit, 146);
         WsField(units, "Optional anchor · date or ISO timestamp", periodOrigin, 285);
         WsField(panel, "Or specify ordered boundaries · include the first edge and the end of the last future period", boundaries);
-        WsLabel(panel, "Separate dates or timestamps with commas. A boundary starts a new period. Use the same offset throughout. The fiscal start month and rolling window are under Measures.");
+        WsLabel(panel, "Separate dates or timestamps with commas. A boundary starts a new period. Use the same offset throughout. To set a financial year or rolling period, open Company and dates in Data options.");
         DescribeCalendar();
     }
 

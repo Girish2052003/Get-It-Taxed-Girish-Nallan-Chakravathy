@@ -52,6 +52,19 @@ public partial class MainWindow
         guideNext.Margin = new Thickness(0, 6, 8, 4);
         guideNext.Click += async (_, _) => await GuardWorkspaceAsync(() => NavigateBehaviorPageAsync(guideDestination));
         buttons.Children.Add(guideNext);
+#if !WINDOWS
+        var support = WsButton(buttons, "Help & diagnostics", () =>
+        {
+            ResetGuide();
+            diagnosticsGroup.IsExpanded = true;
+            Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+            {
+                diagnosticsGroup.Focus();
+                diagnosticsGroup.BringIntoView();
+            }, Avalonia.Threading.DispatcherPriority.Loaded);
+            return Task.CompletedTask;
+        });
+#endif
         WsButton(buttons, "Close help", () => { ResetGuide(); GuideToggle.Focus(); return Task.CompletedTask; });
         panel.Children.Add(behaviorSuggestionStatus);
         panel.Children.Add(behaviorSuggestions);
@@ -77,6 +90,9 @@ public partial class MainWindow
                 _ => ("Choose a file or folder and ask a question in your own words. For a report based on a template, choose New audit.", "Audit")
             };
             guideTip.Text = tip;
+#if !WINDOWS
+            WsVisible(support, GuidePage == "Updates");
+#endif
             guideDestination = next;
             guideNext.Content = "Open " + PageCaption(next);
             AdaptiveName(guideNext, "Open " + PageCaption(next));

@@ -36,7 +36,7 @@ public partial class MainWindow
     private readonly Expander wsPreferences = new(), wsHistory = new(), wsTools = new();
     private readonly WrapPanel wsQuestionExamples = new(), wsShortcuts = new();
     private TextBlock wsPromptHint = null!, wsSourceName = null!;
-    private Button wsAttach = null!, wsPickFolder = null!, wsRemove = null!, wsPast = null!;
+    private Button wsAttach = null!, wsPickFolder = null!, wsRemove = null!, wsPast = null!, wsOpenTools = null!;
     private Button wsCountExample = null!, wsForecastExample = null!, wsIssuesExample = null!, wsEvidenceExample = null!;
     private readonly TextBlock wsStatus = new(), wsModeHint = new();
     private Button wsCancel = null!;
@@ -47,6 +47,10 @@ public partial class MainWindow
     private Task? wsProbeClick;
     private int wsModeIndex;
     private string WorkspaceMode => AuditModes[wsModeIndex].Id;
+    private static string[] WorkspaceModeNames => AuditModes.Select(item => item.Id switch
+    {
+        "deterministic" => "Local rules", "hybrid" => "With AI help", "agentic" => "AI-led", _ => item.Label
+    }).ToArray();
     private JsonObject WsEffective => wsConfig["effective"] as JsonObject ?? new();
     private static string WsText(TextBox box) => (box.Text ?? "").Trim();
     private static string WsValue(JsonNode? value) => value?.ToString() ?? "—";
@@ -193,7 +197,11 @@ public partial class MainWindow
         AutomationProperties.SetName(wsPrompt, "Ask a question. Enter to send, Shift and Enter for a new line.");
         composer.Children.Add(wsPrompt);
 
-        var buttons = WsRow(composer);
+        var actions = new Grid();
+        actions.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        actions.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        composer.Children.Add(actions);
+        var buttons = WsRow(actions);
         wsAttach = WsButton(buttons, "Add file", () => WsBrowse(wsSource));
         wsPickFolder = WsButton(buttons, "Add folder", () => WsBrowse(wsSource, true));
         wsRemove = WsButton(buttons, "Remove", () =>
@@ -204,12 +212,10 @@ public partial class MainWindow
             wsPrompt.Focus();
             return Task.CompletedTask;
         });
-        wsMode.ItemsSource = AuditModes.Select(item => item.Id switch
-        {
-            "deterministic" => "Local rules", "hybrid" => "With AI help", "agentic" => "AI-led", _ => item.Label
-        }).ToArray();
+        wsMode.ItemsSource = WorkspaceModeNames;
         wsMode.SelectedIndex = 0;
         wsMode.Margin = new Thickness(0, 4, 8, 4);
+        wsMode.VerticalAlignment = VerticalAlignment.Center;
         AutomationProperties.SetName(wsMode, "How to check your data");
         buttons.Children.Add(wsMode);
         wsMode.SelectionChanged += async (_, _) =>
@@ -217,7 +223,9 @@ public partial class MainWindow
             if (!wsLoading && wsMode.SelectedIndex >= 0 && wsMode.SelectedIndex != wsModeIndex)
                 await GuardWorkspaceAsync(() => ChangeWorkspaceModeAsync(wsMode.SelectedIndex));
         };
-        wsSend = WsButton(buttons, "Send", () => SubmitWorkspaceAsync("ask"), true);
+        wsSend = WsButton(actions, "Send", () => SubmitWorkspaceAsync("ask"), true);
+        Grid.SetColumn(wsSend, 1);
+        wsSend.VerticalAlignment = VerticalAlignment.Center;
 #if WINDOWS
         wsPrompt.PreviewKeyDown += async (_, args) =>
         {
@@ -229,7 +237,8 @@ public partial class MainWindow
             if (args.Key != Avalonia.Input.Key.Enter || (args.KeyModifiers & ~Avalonia.Input.KeyModifiers.Control) != 0) return;
 #endif
             args.Handled = true;
-            if (wsSend.IsEnabled && !workspaceBusy) await GuardWorkspaceAsync(() => SubmitWorkspaceAsync("ask"));
+            if (wsSend.IsEnabled && !workspaceBusy && WsText(wsPrompt).Length > 0)
+                await GuardWorkspaceAsync(() => SubmitWorkspaceAsync("ask"));
 #if WINDOWS
         };
 #else
@@ -243,14 +252,13 @@ public partial class MainWindow
             ClearWorkspaceResults(); wsStatus.Text = "";
         };
 
-        wsQuestionExamples.HorizontalAlignment = HorizontalAlignment.Center;
-        home.Children.Add(wsQuestionExamples);
+        var quick = WsRow(home);
+        quick.HorizontalAlignment = HorizontalAlignment.Center;
+        quick.Children.Add(wsQuestionExamples);
         wsCountExample = WsButton(wsQuestionExamples, "Count rows", () => StartQuestion("Count rows"));
         wsForecastExample = WsButton(wsQuestionExamples, "Forecast row count", () => StartQuestion("Forecast row count for the next six months"));
         wsIssuesExample = WsButton(wsQuestionExamples, "Open issues", () => StartQuestion("Show all unresolved audit requirements"));
         wsEvidenceExample = WsButton(wsQuestionExamples, "Check evidence", () => StartQuestion("Show audit evidence"));
-        var quick = WsRow(home);
-        quick.HorizontalAlignment = HorizontalAlignment.Center;
         wsAnalyze = WsButton(quick, "Analyze", () => SubmitWorkspaceAsync("analytics"));
         wsPredict = WsButton(quick, "Forecast", () => SubmitWorkspaceAsync("forecast"));
         WsButton(quick, "Review audits", () => ShowAuditsAsync(""));
@@ -266,14 +274,26 @@ public partial class MainWindow
         wsCancel.HorizontalAlignment = HorizontalAlignment.Center;
         wsShortcuts.HorizontalAlignment = HorizontalAlignment.Center;
         workspacePanel.Children.Add(wsShortcuts);
+        wsOpenTools = WsButton(wsShortcuts, "Data options", () =>
+        {
+            WsVisible(wsTools, true);
+            wsTools.IsExpanded = !wsTools.IsExpanded;
+            if (wsTools.IsExpanded) wsTools.BringIntoView();
+            return Task.CompletedTask;
+        });
         wsPast = WsButton(wsShortcuts, "Past questions", () =>
         {
             WsVisible(wsHistory, true);
-            wsHistory.IsExpanded = true;
-            wsHistory.BringIntoView();
+            wsHistory.IsExpanded = !wsHistory.IsExpanded;
+            if (wsHistory.IsExpanded) wsHistory.BringIntoView();
             return Task.CompletedTask;
         });
-        WsButton(wsShortcuts, "Settings", () => { OpenWorkspacePreferences(); return Task.CompletedTask; });
+        WsButton(wsShortcuts, "Settings", () =>
+        {
+            if (wsPreferences.IsExpanded) wsPreferences.IsExpanded = false;
+            else OpenWorkspacePreferences();
+            return Task.CompletedTask;
+        });
 
         var options = new StackPanel();
         wsTools.Header = "Data options";
@@ -312,52 +332,67 @@ public partial class MainWindow
         });
         BuildRecognition(options);
         BuildEventDateFields(options);
-        var measure = WsRow(options);
+        var columns = new StackPanel();
+        options.Children.Add(new Expander { Header = "Columns and filters", Content = columns });
+        var measure = WsRow(columns);
         AutomationProperties.SetName(wsCountRows, "Count data rows");
         measure.Children.Add(wsCountRows);
-        WsLabel(options, "Each row counts once, including repeated rows.");
+        WsLabel(columns, "Each row counts once, including repeated rows.");
 #if WINDOWS
         wsCountRows.Checked += (_, _) => wsMetric.IsEnabled = false;
         wsCountRows.Unchecked += (_, _) => wsMetric.IsEnabled = true;
 #else
         wsCountRows.IsCheckedChanged += (_, _) => wsMetric.IsEnabled = wsCountRows.IsChecked != true;
 #endif
-        options.Children.Add(wsSuggestions);
-        var fields = WsRow(options);
+        columns.Children.Add(wsSuggestions);
+        var fields = WsRow(columns);
         WsField(fields, "Measure column", wsMetric, 185); WsField(fields, "Group by column", wsDimension, 185);
         WsField(fields, "Keep group value", wsFilter, 165);
-        WsLabel(options, "Leave these blank to let the app choose. To filter a group, enter its column and the value to keep.");
-        var comparison = WsRow(options);
+        WsLabel(columns, "Leave these blank to let the app choose. To filter a group, enter its column and the value to keep.");
+        var periods = new StackPanel();
+        options.Children.Add(new Expander { Header = "Compare two periods", Content = periods });
+        var comparison = WsRow(periods);
         WsField(comparison, "Current start", wsStart, 152); WsField(comparison, "Current end", wsEnd, 152);
         WsField(comparison, "Earlier start", wsPriorStart, 152); WsField(comparison, "Earlier end", wsPriorEnd, 152);
-        WsLabel(options, "For a custom comparison enter all four dates as YYYY-MM-DD.");
+        WsLabel(periods, "For a custom comparison enter all four dates as YYYY-MM-DD.");
         wsFrequency.ItemsSource = ForecastIntervals; wsFrequency.SelectedItem = "auto";
-        BuildAnalysisOptions(options);
-        var forecastRow = WsRow(options);
+        var forecast = new StackPanel();
+        options.Children.Add(new Expander { Header = "Forecast settings", Content = forecast });
+        var forecastRow = WsRow(forecast);
         WsField(forecastRow, "Output frequency", wsFrequency, 165); WsField(forecastRow, "Periods ahead · 0 auto", wsHorizon, 165);
         WsField(forecastRow, "Interval (%)", wsConfidence, 145); WsField(forecastRow, "Scenario change (%)", wsScenario, 175);
-        BuildCalendarControls(options);
-        BuildDecisionOptions(options);
+        BuildCalendarControls(forecast);
+        BuildDecisionOptions(forecast);
+        BuildAnalysisOptions(options);
         WsButton(WsRow(options), "Restore saved assumptions", () => { LoadWorkspaceOverrides(); return Task.CompletedTask; });
         wsHistory.Header = "Past questions";
         wsHistory.Content = wsConversation;
         workspacePanel.Children.Add(wsHistory);
         BuildWorkspaceSettings();
+        WsVisible(wsTools, false);
         WsVisible(wsHistory, false);
         WsVisible(adaptiveSettingsHost!, false);
         wsHistory.Expanded += (_, _) =>
         {
+            if (!wsHistory.IsExpanded) return;
             wsTools.IsExpanded = wsPreferences.IsExpanded = false;
             WsVisible(wsHistory, true);
         };
         wsHistory.Collapsed += (_, _) => { if (!wsHistory.IsExpanded) WsVisible(wsHistory, false); };
         wsPreferences.Expanded += (_, _) =>
         {
+            if (!wsPreferences.IsExpanded) return;
             wsTools.IsExpanded = wsHistory.IsExpanded = false;
             WsVisible(adaptiveSettingsHost!, true);
         };
         wsPreferences.Collapsed += (_, _) => { if (!wsPreferences.IsExpanded) WsVisible(adaptiveSettingsHost!, false); };
-        wsTools.Expanded += (_, _) => wsHistory.IsExpanded = wsPreferences.IsExpanded = false;
+        wsTools.Expanded += (_, _) =>
+        {
+            if (!wsTools.IsExpanded) return;
+            wsHistory.IsExpanded = wsPreferences.IsExpanded = false;
+            WsVisible(wsTools, true);
+        };
+        wsTools.Collapsed += (_, _) => { if (!wsTools.IsExpanded) WsVisible(wsTools, false); };
         workspacePanel.Children.Add(wsResults);
         wsBuilt = true;
         RefreshWorkspaceAvailability();
@@ -392,13 +427,14 @@ public partial class MainWindow
         WsVisible(wsSourceName, audit || hasSource);
         WsVisible(wsRemove, audit || hasSource);
         WsVisible(wsAttach, !audit); WsVisible(wsPickFolder, !audit);
-        WsVisible(wsQuestionExamples, !writing);
+        WsVisible(wsQuestionExamples, !writing && wsLast.Count == 0);
         WsVisible(wsCountExample, !audit); WsVisible(wsForecastExample, !audit);
         WsVisible(wsIssuesExample, audit); WsVisible(wsEvidenceExample, audit);
         WsVisible(wsAnalyze, hasSource); WsVisible(wsPredict, hasSource);
         wsPromptHint.Text = audit ? "Ask about open issues or the evidence behind a result."
             : !hasSource ? "Add a file or folder to ask about your data, or review a past audit."
             : writing ? "Press Enter to send. Shift + Enter starts a new line."
+            : wsLast.Count > 0 ? "Ask another question about the same data or choose a new file."
             : "Ask about totals, compare two periods or make a forecast.";
     }
 
@@ -408,7 +444,7 @@ public partial class MainWindow
         foreach (var child in workspacePanel.Children.OfType<Element>())
             child.IsEnabled = ready && !closing && !(savingWorkspace && ReferenceEquals(child, adaptiveSettingsHost)) && (!workspaceBusy || ReferenceEquals(child, wsCancel) ||
                 (wsRunning && (ReferenceEquals(child, adaptiveSettingsHost) || ReferenceEquals(child, wsShortcuts))));
-        wsPast.IsEnabled = !workspaceBusy;
+        wsPast.IsEnabled = wsOpenTools.IsEnabled = !workspaceBusy;
         RefreshComposerContext();
         WsVisible(wsCancel, wsRunning);
 #if WINDOWS
@@ -432,7 +468,7 @@ public partial class MainWindow
         wsDateWarning.Text = ""; WsVisible(wsDateWarning, false);
         wsReplyHeading = null;
         wsDateEvidence = null; wsDateReview = null; wsDateBasis = null;
-        ClearAdaptiveComponents(); wsAuditId = null; wsResults.Children.Clear(); wsSuggestions.Children.Clear(); wsLast = new();
+        ClearAdaptiveComponents(); wsResults.Children.Clear(); wsSuggestions.Children.Clear(); wsLast = new(); wsAuditId = null;
     }
     private static int WsPositive(TextBox box, string label)
     {

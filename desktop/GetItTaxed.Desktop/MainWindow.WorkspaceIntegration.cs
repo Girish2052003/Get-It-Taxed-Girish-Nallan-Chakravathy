@@ -108,6 +108,10 @@ public partial class MainWindow
             LearningRequire(WsText(wsHorizon) == "0", "Single-setting restore did not reach the displayed forecast horizon.");
             wsSearch.Text = ""; wsPreferences.IsExpanded = false;
             wsSource.Text = file; wsMetric.Text = "Amount"; wsDimension.Text = "Item";
+            await AwaitProbeLayoutAsync();
+            LearningRequire(wsSourceName.IsVisible && wsSourceName.Text == Path.GetFileName(file) &&
+                wsAnalyze.IsVisible && wsPredict.IsVisible,
+                "Choosing a file must show its name and the available data actions.");
             await Click(wsAnalyze);
             LearningRequire(wsLast["analytics"].Flag("verified") && wsLast["analytics"].Text("total") == "2676"
                 && wsLast["analytics"]?["rows"].Entries().Count() == 3 && wsResults.Children.Count > 0,

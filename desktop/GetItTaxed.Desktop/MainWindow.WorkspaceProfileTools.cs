@@ -27,7 +27,7 @@ public partial class MainWindow
         body.Children.Add(wsFactoryNote);
         var row = WsRow(body);
         wsView.ItemsSource = new[] { "Simple", "Advanced", "Expert" };
-        wsView.SelectedIndex = 2;
+        wsView.SelectedIndex = 0;
         wsView.SelectionChanged += (_, _) => FilterWorkspaceSettings();
         WsField(row, "Detail level", wsView, 150);
         wsPreview = WsButton(row, "Preview appearance", () =>
@@ -44,7 +44,7 @@ public partial class MainWindow
             wsStatus.Text = "Saved appearance restored. Your draft is unchanged.";
             return Task.CompletedTask;
         });
-        WsField(body, "Describe a preference change · for example, use a blue accent and reduce motion", wsInstruction);
+        WsField(body, "What would you like to change? Try “Use blue and reduce motion”", wsInstruction);
         wsInstructionReview = WsButton(WsRow(body), "Review proposed settings", () =>
         {
             if (WsText(wsInstruction).Length == 0) throw new UserInputException("Describe the settings to change.");
@@ -52,11 +52,11 @@ public partial class MainWindow
                 "Apply the proposed settings?");
         });
         var layer = WsRow(body);
-        wsCopyFrom.ItemsSource = AuditModes.Select(item => item.Id).ToArray();
+        wsCopyFrom.ItemsSource = WorkspaceModeNames;
         wsCopyFrom.SelectedIndex = 0;
         WsField(layer, "Copy settings from mode", wsCopyFrom, 190);
         WsButton(layer, "Review copy", () => ReviewWorkspaceAsync("workspace.save",
-            new() { ["copy_from_mode"] = wsCopyFrom.SelectedItem?.ToString() }, "Copy compatible settings into the active profile?"));
+            new() { ["copy_from_mode"] = wsCopyFrom.SelectedIndex >= 0 ? AuditModes[wsCopyFrom.SelectedIndex].Id : null }, "Copy compatible settings into the active profile?"));
         WsButton(layer, "Use recommendations", () => ReviewWorkspaceAsync("workspace.save",
             new() { ["preset"] = "recommended" }, "Apply the available recommendations?"));
         WsButton(layer, "Undo previous save", () => ReviewWorkspaceAsync("workspace.save",
@@ -66,7 +66,7 @@ public partial class MainWindow
         WsButton(resets, "Reset adaptation", () => ResetWorkspaceAsync(new() { ["group"] = "intelligence" }, "Restore adaptive settings?"));
         WsButton(resets, "Restore shared runtime limits", () => ResetWorkspaceAsync(new() { ["group"] = "runtime" },
             "Restore shared limits for every mode? Your profile overrides will remain in effect."));
-        wsRuntimeUndo = WsButton(resets, "Undo last shared runtime reset", () => ResetWorkspaceAsync(new() { ["group"] = "runtime_undo" },
+        wsRuntimeUndo = WsButton(resets, "Undo shared limit reset", () => ResetWorkspaceAsync(new() { ["group"] = "runtime_undo" },
             "Restore the previous shared limits for every mode?"));
         wsRuntimeUndo.IsEnabled = false;
         WsButton(resets, "Maximum Experience", () => ReviewWorkspaceAsync("workspace.save",
@@ -79,7 +79,7 @@ public partial class MainWindow
         wsEditorLevels.Clear();
         wsSearchCatalog.Clear();
         var categories = wsConfig["categories"].Entries().ToArray();
-        wsFactoryNote.Text = $"Maximum Experience   ·   Factory version {WsValue(wsConfig["factory_version"])}   ·   {categories.Length} settings categories";
+        wsFactoryNote.Text = "Start with simple settings. Search to find any option, including advanced ones.";
         var list = new StackPanel();
         var picker = new Expander { Header = "Browse all settings categories", Content = list };
         wsSettings.Children.Add(picker);

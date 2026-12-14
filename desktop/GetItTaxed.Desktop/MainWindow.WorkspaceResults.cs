@@ -97,7 +97,7 @@ public partial class MainWindow
         // Scope, uncertainty and material warnings always precede the customizable dashboard.
         if (analytics is not null && (!analytics.Flag("verified") || !analytics["verification"].Flag("passed")))
         {
-            WsLabel(card, "Analysis has no successful independent check. Calculated visuals are unavailable.");
+            WsLabel(card, "The independent check did not pass. Charts are unavailable.");
             WsDetail(card, "Calculation checks", analytics["verification"]);
             return;
         }
@@ -126,7 +126,7 @@ public partial class MainWindow
     private void ForecastTable(StackPanel section, JsonObject forecast)
     {
         BuildResolutionResults(section, forecast);
-        WsLabel(section, $"Holdout MAE   {WsValue(forecast["evaluation"]?["mae"])}     Baseline MAE   {WsValue(forecast["evaluation"]?["naive_mae"])}     RMSE   {WsValue(forecast["evaluation"]?["rmse"])}");
+        WsLabel(section, $"Average error on past data   {WsValue(forecast["evaluation"]?["mae"])}     Baseline error   {WsValue(forecast["evaluation"]?["naive_mae"])}     RMSE   {WsValue(forecast["evaluation"]?["rmse"])}");
         WsTable(section, "Projected values and intervals", forecast["predictions"], "date", "value", ["lower","upper"]);
         WsTable(section, "Hypothetical scenario", forecast["scenario"], "date", "value", ["lower","upper"]);
         WsTable(section, "Observed history", forecast["observed"], "date", "value", []);
@@ -232,7 +232,8 @@ public partial class MainWindow
         var tools = WsRow(block);
         var find = new TextBox(); WsField(tools, "Find in " + title, find, 200);
         var metrics = new[] { amountKey }.Concat(extra).Where(key => source.Any(x => x[key] is not null)).ToArray();
-        var metricBox = new ComboBox { ItemsSource = metrics, SelectedIndex = metrics.Length > 0 ? 0 : -1 };
+        var metricBox = new ComboBox { ItemsSource = metrics.Select(JsonFields.Label).ToArray(), SelectedIndex = metrics.Length > 0 ? 0 : -1 };
+        string SelectedMetric() => metricBox.SelectedIndex >= 0 ? metrics[metricBox.SelectedIndex] : amountKey;
         if (metrics.Length > 1) WsField(tools, "Display measure", metricBox, 178);
         var order = new ComboBox { ItemsSource = new[] { "Source order", "Label A–Z", "Label Z–A", "Measure ascending", "Measure descending" }, SelectedIndex = 0 };
         WsField(tools, "Sort " + title, order, 205);
@@ -248,7 +249,7 @@ public partial class MainWindow
         next = WsButton(pager, "Next", () => { page++; Draw(); return Task.CompletedTask; });
         void Draw()
         {
-            string key = metricBox.SelectedItem?.ToString() ?? amountKey;
+            string key = SelectedMetric();
             body.Children.Clear(); details.Children.Clear();
             int first = Math.Max(0, page * pageSize);
             var visible = filtered.Skip(first).Take(pageSize).ToArray();
@@ -259,6 +260,7 @@ public partial class MainWindow
             {
                 var line = WsRow(body);
                 string name = WsValue(item[labelKey]), value = WsValue(item[key]);
+                if (labelKey == "template_path") name = Path.GetFileName(name);
                 var inspect = WsButton(line, "Inspect", async () =>
                 {
                     details.Children.Clear();
@@ -286,7 +288,7 @@ public partial class MainWindow
             if (order.SelectedIndex > 0)
             {
                 bool reversed = order.SelectedIndex is 2 or 4;
-                string key = order.SelectedIndex <= 2 ? labelKey : metricBox.SelectedItem?.ToString() ?? amountKey;
+                string key = order.SelectedIndex <= 2 ? labelKey : SelectedMetric();
                 filtered = SortAdaptiveRows(filtered, key, reversed, order.SelectedIndex >= 3);
             }
             page = 0; Draw();

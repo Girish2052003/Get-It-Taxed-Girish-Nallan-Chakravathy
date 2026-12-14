@@ -27,22 +27,23 @@ public sealed partial class MainWindow
 
     private void BuildAuditPage()
     {
-        var page = Page("Audit", "Start an audit", "The current master defines the work. The private engine snapshots your inputs, verifies deterministic calculations and keeps unresolved requirements visible.");
+        var page = Page("Audit", "Start an audit", "Choose your template, the files to check and where to save your report.");
         BuildAuditModePanel(page);
-        var input = Section(page, "Current audit inputs");
+        var input = Section(page, "Audit files");
         FileField(input, "Master template", templatePath, false, "*.xlsx", "*.xlsm", "*.xltx");
-        FileField(input, "SOURCE folder, including nested folders", sourcePath, true);
+        FileField(input, "Source folder (includes subfolders)", sourcePath, true);
         BuildAuditDiscovery(input, templatePath);
         FileField(input, "Output folder", outputPath, true);
         var advanced = new StackPanel { Spacing = 8 };
-        FileField(advanced, "Optional reviewed declarative plan", planPath, false, "*.json");
+        FileField(advanced, "Reviewed plan file", planPath, false, "*.json");
         input.Children.Add(new Expander { Header = "Optional reviewed plan", Content = advanced });
         var buttons = Row(input);
         Action(buttons, "Start audit", () => StartRunAsync("audit.start"), () => Idle && !localJobRunning);
-        Action(buttons, "Run offline demonstration", () => StartRunAsync("demo.start"), () => Idle);
-        Action(buttons, "Test configured models", () => StartRunAsync("models.acceptance.start"), () => Idle);
-        input.Children.Add(Hint("The demonstration uses authored synthetic tasks. Test configured models asks your selected models to interpret a synthetic audit; its measured outcome is separate from a live audit of your own files."));
-        var progress = Section(page, "Execution and verification");
+        var practice = OptionalSection(input, "Try a sample audit", "The demo runs offline. Testing uses your chosen models and sample files.");
+        var practiceButtons = Row(practice);
+        Action(practiceButtons, "Run offline demonstration", () => StartRunAsync("demo.start"), () => Idle);
+        Action(practiceButtons, "Test configured models", () => StartRunAsync("models.acceptance.start"), () => Idle);
+        var progress = Section(page, "Audit progress");
         progress.Children.Add(auditStatus);
         progress.Children.Add(aliaAuditProgress);
         var operations = Row(progress);
@@ -53,8 +54,8 @@ public sealed partial class MainWindow
             () => ready && (RunIsBusy(activeRun) || AuditModelRouting.IsPaused(activeRun)));
         Action(operations, "Open output folder", () => { OpenLocal(activeRun.Text("output_dir")); return Task.CompletedTask; }, () => ready && Directory.Exists(activeRun.Text("output_dir")));
         BuildScopedCancellation(progress, () => activeRun.Text("run_id"));
-        progress.Children.Add(auditActivity);
-        progress.Children.Add(Hint("Rechecking uses the current verifier. Earlier reports remain historical until the checks finish; original attempts and spent budgets are retained."));
+        OptionalSection(progress, "Activity log").Children.Add(auditActivity);
+        progress.Children.Add(Hint("Rechecking uses your current verifier and the remaining audit limits."));
         refreshers["Audit"] = RefreshActiveAsync;
     }
 
@@ -177,7 +178,7 @@ public sealed partial class MainWindow
 
     private void BuildHistoryPage()
     {
-        var page = Page("History", "Audit history and accepted baselines", "Inspect retained outcomes and evidence. Resuming continues the same logical work and remaining repair budgets.");
+        var page = Page("History", "Audit history", "Select an audit to see reports, review results or continue your work.");
         var list = Section(page, "Saved audits"); Action(Row(list), "Refresh history", RefreshHistoryAsync); list.Children.Add(historyList);
         historyList.SelectionChanged += async (_, _) =>
         {
@@ -196,7 +197,7 @@ public sealed partial class MainWindow
         Action(buttons, "Export diagnostics…", ExportDiagnosticsAsync);
         details.Children.Add(new Expander { Header = "Issues, saved evidence and run details", Content = historyDetails });
         reportList.SelectionChanged += (_, _) => { clearHistoryReview?.Invoke(); ResetComparisonSelection(); RefreshActions(); };
-        var baseline = Section(page, "Compare an independently accepted report", "Select a generated report above. The baseline must cover the same company, branch and period. A saved comparison receipt does not change the audit's own verification status.");
+        var baseline = OptionalSection(page, "Compare with an approved report", "Choose reports for the same company, branch and period. Comparing reports leaves the audit status unchanged.");
         FileField(baseline, "Accepted workbook", baselinePath, false, "*.xlsx", "*.xlsm", "*.xltx");
         Field(baseline, "Company", baselineCompany); Field(baseline, "Branch (blank for all)", baselineBranch);
         Field(baseline, "Period start (YYYY-MM-DD)", baselineStart); Field(baseline, "Period end (YYYY-MM-DD)", baselineEnd);

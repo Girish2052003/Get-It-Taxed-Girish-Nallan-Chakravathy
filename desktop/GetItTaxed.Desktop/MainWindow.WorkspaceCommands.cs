@@ -13,11 +13,13 @@ public partial class MainWindow
         if (closing || !ReferenceEquals(client, engine) || mode != WorkspaceMode) return;
         ClearWorkspaceResults();
         var panel = WsCard(wsResults);
-        WsLabel(panel, "Available tools   ·   " + mode, 20);
-        WsLabel(panel, "Search by format, function, operation or model. The selected data still needs to pass each tool’s checks.");
-        WsTable(panel, "Registered operations", reply["operations"], "name", "status", ["family", "detail"]);
+        wsTools.IsExpanded = false;
+        var heading = WsLabel(panel, "What can I do?", 20);
+        WsLabel(panel, "Search for a task or file type to see which tools you can use.");
+        WsTable(panel, "Available tools", reply["operations"], "name", "status", ["family", "detail"]);
         ApplyWorkspaceAppearance();
-        wsStatus.Text = "Showing available tools for the selected mode.";
+        wsStatus.Text = "";
+        heading.BringIntoView();
     }
 
     // Only local, explicitly named changes are eligible. A classifier or a

@@ -32,9 +32,9 @@ public sealed partial class MainWindow
     }
     private void BuildMemoryPage()
     {
-        var page = Page("Audit memory", "Audit Memory & Learning", "Retain working checkpoints, past evidence, reusable methods, corrections and company terminology across model switches and software updates. Current instructions, source records and verified calculations always take priority.");
+        var page = Page("Audit memory", "Audit memory", "Choose what to remember from past audits. Each audit still checks your current files.");
         var preferences = Section(page, "Learning preferences"); preferences.Children.Add(memoryEnabled); preferences.Children.Add(memoryAutoLearn);
-        preferences.Children.Add(Hint("Changes apply to new audits; active and resumed audits retain their captured guidance."));
+        preferences.Children.Add(Hint("Changes apply to new audits only."));
         var preferencesButtons = Row(preferences);
         MemoryAction(preferencesButtons, "Save memory preferences", async () =>
         {
@@ -42,11 +42,11 @@ public sealed partial class MainWindow
             await RefreshMemoryAsync();
         });
         Action(preferencesButtons, "Refresh memory", RefreshMemoryAsync); preferences.Children.Add(memoryStatus);
-        var imports = Section(page, "Historical examples and backups", "Import completed historical reports. Add their original master and SOURCE folder if you have them; leave unavailable inputs blank. Imported examples remain pending until you approve them. Approval trusts method guidance, not historical financial answers.");
-        Field(imports, "Company for historical imports and mappings", memoryCompany); Field(imports, "Historical example title (optional)", memoryTitle);
-        FileField(imports, "Original historical master template (optional)", historicalTemplate, false, "*.xlsx", "*.xlsm", "*.xltx");
-        FileField(imports, "Original historical SOURCE folder (optional)", historicalSource, true);
-        Field(imports, "Completed historical reports (one local path per line)", historicalReports);
+        var imports = Section(page, "Past reports and backups", "Add original files if available. Review imported methods before using them.");
+        Field(imports, "Company for past reports and field labels", memoryCompany); Field(imports, "Example name (optional)", memoryTitle);
+        FileField(imports, "Original template (optional)", historicalTemplate, false, "*.xlsx", "*.xlsm", "*.xltx");
+        FileField(imports, "Original source folder (optional)", historicalSource, true);
+        Field(imports, "Past reports (one file path per line)", historicalReports);
         Action(Row(imports), "Choose completed historical reports…", async () =>
         {
             string[] paths = await PickFilesAsync("Choose completed historical reports", ["*.xlsx", "*.xlsm", "*.xltx"], true);
@@ -66,8 +66,8 @@ public sealed partial class MainWindow
             await RequestAsync("memory.backup", new JsonObject { ["output_path"] = path }, TimeSpan.FromMinutes(30));
             ShowNotice("Private memory backup saved: " + path + ". Imported copies require approval before use.");
         });
-        imports.Children.Add(Hint("Use original inputs from the historical audit only. With reports alone, the app offers formula and text-style candidates for review; missing original inputs stay visible and no source reconciliation is claimed. Backups contain private evidence. Historical values and thresholds never become current answers."));
-        var review = Section(page, "Inspect and review learned entries"); Field(review, "Layer filter", memoryLayer);
+        imports.Children.Add(Hint("Without original files, the app cannot check the sources. Backups contain private data."));
+        var review = Section(page, "Review saved methods"); Field(review, "Layer filter", memoryLayer);
         var paging = Row(review);
         Action(paging, "Apply filter", async () => { memoryOffset = 0; await RefreshMemoryAsync(); });
         Action(paging, "Previous", async () => { memoryOffset = Math.Max(0, memoryOffset - 50); await RefreshMemoryAsync(); }, () => ready && !memoryBusy && memoryOffset > 0);
@@ -96,15 +96,15 @@ public sealed partial class MainWindow
             if (!await ConfirmAsync("Delete retained memory?", "Delete this entry, its derived methods and snapshots no other memory uses? Original workbooks and audit run files remain available.")) return;
             await RequestAsync("memory.delete", new JsonObject { ["id"] = id }, TimeSpan.FromMinutes(30)); memoryDetails.Text = ""; await RefreshMemoryAsync();
         }, () => SelectedMemory is not null);
-        review.Children.Add(memoryDetails);
+        OptionalSection(review, "View entry details").Children.Add(memoryDetails);
         var feedback = Row(review);
         MemoryAction(feedback, "This memory was useful", () => SubmitMemoryUsefulnessAsync(true),
             () => SelectedMemory is { State: "active", Trust: "user_approved" or "engine_verified", Layer: "procedural" or "semantic" or "corrective" });
         MemoryAction(feedback, "This memory was not useful", () => SubmitMemoryUsefulnessAsync(false),
             () => SelectedMemory is { State: "active", Trust: "user_approved" or "engine_verified", Layer: "procedural" or "semantic" or "corrective" });
-        review.Children.Add(Hint("Rate only an approved method, mapping or correction. This teaches relevance preferences; it does not mark a financial answer as correct."));
-        review.Children.Add(Hint("Unsuccessful-attempt candidates remain pending. Their approved diagnostic patterns can guide review but do not declare a failed method correct. Learned observation styles retain finite language and format features, without old prose or amounts."));
-        var corrections = Section(page, "Correct a reusable method", "Describe the method meaning for this company. Saved guidance removes historical numbers, dates and source references and remains advisory. Inspect the saved result before using it in future audits.");
+        review.Children.Add(Hint("Rating a method helps improve suggestions. It does not approve any financial results."));
+        review.Children.Add(Hint("You can approve lessons from a failed attempt without approving the failed method."));
+        var corrections = OptionalSection(page, "Correct a saved method", "Explain the correction for this company. Review the saved method before using it again.");
         Field(corrections, "Correction category", correctionCategory); Field(corrections, "Correction or invalidation explanation", memoryNote);
         MemoryAction(Row(corrections), "Approve correction and invalidate the old method", async () =>
         {
@@ -112,7 +112,7 @@ public sealed partial class MainWindow
             await RequestAsync("memory.correct", new JsonObject { ["id"] = MemoryId(), ["category"] = Choice(correctionCategory), ["note"] = Text(memoryNote) });
             memoryNote.Text = ""; await RefreshMemoryAsync();
         }, () => SelectedMemory is { } entry && entry.Layer != "working");
-        var mappings = Section(page, "Company terminology and source mappings", "Approve bounded field labels, company aliases or scope columns. Current source schemas and requirements must still confirm each mapping. Amounts, thresholds, paths and formulas are rejected.");
+        var mappings = OptionalSection(page, "Company names and field labels", "Use short names that match the current files. Leave out amounts, limits, paths and formulas.");
         Field(mappings, "Mapping kind", mappingKind); Field(mappings, "Logical field / scope field / canonical company name", memoryLogical);
         Field(mappings, "Source heading / alternative company name", memoryPhysical);
         MemoryAction(Row(mappings), "Approve company mapping", async () =>

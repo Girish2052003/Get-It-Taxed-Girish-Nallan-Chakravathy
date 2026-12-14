@@ -197,7 +197,7 @@ public partial class MainWindow
                     aliaChoices[id].IsChecked = value;
                 }
                 aliaCatalogue.Text = "Reviewed list · SHA-256 " + status["catalogue"].Text("sha256", "none")
-                    + " · " + status["catalogue"].NumberText("sources", "0") + " approved sources. Review the list in Optional learning tools before you allow downloads.";
+                    + " · " + status["catalogue"].NumberText("sources", "0") + " approved sources. Review the list in Learning tools and models before you allow downloads.";
                 aliaDraftLoaded = true; aliaDirty = false;
                 aliaChoiceStatus.Text = fresh ? "Recommended local choices are selected for review. Nothing is authorized until you accept."
                     : "Existing privacy choices are preserved, including choices that are off.";
@@ -260,9 +260,9 @@ public partial class MainWindow
         var ranked = result.Text("status") is "disabled" or "cancelled" ? [] : result["ranking"].Entries().Select(item => item.TextValue()).Where(allowed.Contains).Distinct().Take(3).ToArray();
         RenderAliaInlineSuggestions(ranked);
         aliaModeWorkflow = (JsonObject)result.DeepClone(); UpdateAuditModeAdvice();
-        aliaInlineStatus.Text = ranked.Length == 0 ? "Workflow suggestions are paused or unavailable. Your audit controls remain available."
-            : result.Flag("learned") ? "Suggested next pages from evaluated workflow transitions. Click to navigate; the audit mode stays unchanged."
-            : "General workflow suggestions; personal evidence is not established yet. Click to navigate; the audit mode stays unchanged.";
+        aliaInlineStatus.Text = ranked.Length == 0 ? "Suggestions are unavailable. You can still start an audit."
+            : result.Flag("learned") ? "These suggestions use your past choices. Opening a page keeps your audit mode."
+            : "General workflow suggestions are shown until there is enough history. Opening a page keeps your audit mode.";
     }
     private async Task ChangeAliaRuntimeAsync(string action)
     {
@@ -309,7 +309,7 @@ public partial class MainWindow
             aliaResultStatus.Text = JsonFields.Label(suffix.Replace('_', ' ')) + " · " + JsonFields.Label(result.Text("status", "available"))
                 + (result.Text("reason").Length > 0 ? " · " + result.Text("reason") : "")
                 + (result.Text("summary").Length > 0 ? "\n" + result.Text("summary") : "");
-            if (suffix is "status" or "bootstrap") aliaResultStatus.Text += "\nThe bundled structural prior was evaluated on synthetic layouts. This is not a real-world pretrained audit model. Optional encoders need their own declared source, licence and local evaluation.";
+            if (suffix is "status" or "bootstrap") aliaResultStatus.Text += "\nThe built-in model was tested on synthetic layouts only. Extra models need a known source, a licence and tests on this computer.";
             if (suffix == "knowledge") aliaResultStatus.Text += $"\n{result["nodes"].Entries().Count()} matching nodes; {result["edges"].Entries().Count()} evidence relationships. Open details for provenance.";
             if (suffix == "active_learning") aliaResultStatus.Text += "\n" + string.Join("\n", result["questions"].Entries().Select(row => row.Text("sheet") + " row " + row.NumberText("row") + ": " + row.Text("question")));
             if (suffix is "resources" or "cache" or "source_plan") aliaResultStatus.Text += "\nReview the measured plan and eligibility in the details. This inspection does not apply the proposed changes.";

@@ -23,7 +23,7 @@ public sealed partial class MainWindow
     }
     private void BuildLocalModelsPage()
     {
-        var page = Page("Local models", "Managed local runtime and models", "Install or import a runtime for this computer, choose your model weights and run locally. Provider profiles also support independently managed runtimes, office servers and VPS endpoints.");
+        var page = Page("Local models", "Local models", "Run AI on this computer with Ollama. For an existing server, open AI providers.");
         var runtime = Section(page, "Optional Ollama runtime"); runtime.Children.Add(localStatus);
         var operations = Row(runtime);
         Action(operations, "Install official native runtime", () => StartLocalJobAsync("runtime.install", new()), () => Idle && !localJobRunning);
@@ -31,13 +31,14 @@ public sealed partial class MainWindow
         Action(operations, "Start runtime", StartLocalRuntimeAsync, () => Idle && !localJobRunning);
         Action(operations, "Stop runtime", async () => { await RequestAsync("models.local.stop"); await RefreshLocalModelsAsync(); }, () => Idle && !localJobRunning);
         Action(operations, "Refresh", RefreshLocalModelsAsync);
-        Field(runtime, "Managed loopback endpoint", localEndpoint);
-        Field(runtime, "Runtime startup timeout in seconds (1–300)", localStartupTimeout);
-        runtime.Children.Add(Hint("Default: 60 seconds, including integrity checks and runtime initialization. An audit's remaining time can shorten this limit. Provider request timeouts and financial repair budgets are unchanged."));
-        Action(Row(runtime), "Save runtime options", SaveLocalRuntimeOptionsAsync, () => Idle && !localJobRunning);
+        var options = OptionalSection(runtime, "Connection settings");
+        Field(options, "Local server address", localEndpoint);
+        Field(options, "Runtime startup timeout in seconds (1–300)", localStartupTimeout);
+        options.Children.Add(Hint("The default is 60 seconds. An audit with less time left can stop sooner."));
+        Action(Row(options), "Save runtime options", SaveLocalRuntimeOptionsAsync, () => Idle && !localJobRunning);
         localEndpoint.TextChanged += (_, _) => LocalOptionsChanged();
         localStartupTimeout.TextChanged += (_, _) => LocalOptionsChanged();
-        runtime.Children.Add(Hint("Downloads require your saved online policy. Offline archive and GGUF import remain available. Runtime compatibility and model inference are measured separately."));
+        runtime.Children.Add(Hint("Allow downloads in Settings or import a ZIP or GGUF file offline."));
         var models = Section(page, "Installed models"); Field(models, "Selected model", installedModels);
         var manage = Row(models);
         Action(manage, "Use for all agent roles", UseLocalModelAsync, () => Idle && !localJobRunning && !savingSettings && installedModels.SelectedItem is string);
@@ -60,7 +61,7 @@ public sealed partial class MainWindow
         Action(Row(integrity), "Download verified runtime archive", () => StartLocalJobAsync("runtime.download", new JsonObject
         { ["url"] = Text(runtimeDownloadUrl), ["sha256"] = Text(runtimeChecksum) }), () => Idle && !localJobRunning);
         runtime.Children.Add(new Expander { Header = "Custom runtime source and integrity", Content = integrity });
-        var recommendations = Section(page, "Hardware-aware model guidance", "Observed RAM, GPU memory and installed model sizes inform a conservative ranking. Context/KV-cache demand and audit quality remain explicit uncertainties. Nothing changes your selected model automatically.");
+        var recommendations = OptionalSection(page, "Which model fits this computer?", "Suggestions are estimates based on memory and file size. You choose the model.");
         recommendations.Children.Add(recommendationSummary); recommendations.Children.Add(modelRecommendations);
         var recommendationsButtons = Row(recommendations);
         Action(recommendationsButtons, "Measure and rank installed models", RefreshRecommendationsAsync, () => ready && !localJobRunning);

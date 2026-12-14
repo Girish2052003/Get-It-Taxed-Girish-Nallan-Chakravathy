@@ -51,8 +51,13 @@ public partial class MainWindow
     // Keep infrequently used tools available without filling the page at startup.
     private static StackPanel OptionalSection(Panel parent, string title, string? hint = null)
     {
+        return OptionalSection(parent, title, out _, hint);
+    }
+
+    private static StackPanel OptionalSection(Panel parent, string title, out Expander group, string? hint = null)
+    {
         var panel = new StackPanel();
-        var group = new Expander { Header = title, Content = panel };
+        group = new Expander { Header = title, Content = panel };
         AdaptiveName(group, title);
 #if WINDOWS
         group.Margin = new System.Windows.Thickness(0, 7, 0, 5);

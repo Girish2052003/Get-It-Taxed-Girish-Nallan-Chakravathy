@@ -95,6 +95,8 @@ public partial class MainWindow
         LearningRequire(CompactNavigation(760, 14) && CompactNavigation(1068, 28) &&
             !CompactNavigation(1068, 14) && SidebarLimit(1068) <= 232 && SidebarLimit(1190) <= 248,
             "The sidebar would obscure the working area on a small display.");
+        LearningRequire(AutomaticTextSize(1068, 558) == 14 && AutomaticTextSize(1190, 704) == 15 &&
+            AutomaticTextSize(1480, 850) == 16, "Default text size did not adapt to the available space.");
         var directory = Directory.CreateTempSubdirectory("GetItTaxed-Display-");
         try
         {
@@ -110,6 +112,15 @@ public partial class MainWindow
         finally { directory.Delete(recursive: true); }
     }
 
+    private async Task AwaitProbeLayoutAsync()
+    {
+#if WINDOWS
+        await Dispatcher.InvokeAsync(UpdateLayout, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+#else
+        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(UpdateLayout, Avalonia.Threading.DispatcherPriority.ApplicationIdle);
+#endif
+    }
+
     // Measure the actual desktop controls after layout. The work-area sizes
     // are injected, independently of the monitor available to a build runner.
     private async Task<JsonObject> ExerciseSmallScreenAsync()
@@ -117,14 +128,6 @@ public partial class MainWindow
         if (!IntelligenceProbe) throw new InvalidOperationException("Synthetic test only.");
         var saved = (Width, Height, manualSidebar, visualPreview, systemPreview);
         var sizes = new JsonArray();
-        async Task LayoutAsync()
-        {
-#if WINDOWS
-            await Dispatcher.InvokeAsync(UpdateLayout, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-#else
-            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(UpdateLayout, Avalonia.Threading.DispatcherPriority.ApplicationIdle);
-#endif
-        }
         void CheckPage(string key)
         {
 #if WINDOWS
@@ -134,7 +137,9 @@ public partial class MainWindow
             bool single = pageName == key && ReferenceEquals(pageHost.Content, pages[key]);
             double offset = ContentScroller.Offset.Y;
 #endif
-            LearningRequire(single && offset < 1, $"Navigation did not show just {key} from the top.");
+            LearningRequire(single && offset < 1 && !GuidePanel.IsVisible &&
+                VisualPageTitle.Text?.Replace("_", "") == PageCaption(key),
+                $"Navigation did not show just {key} from the top with its matching title.");
         }
         void CheckAction(ProbeElement element, string label)
         {
@@ -172,7 +177,7 @@ public partial class MainWindow
                 double scale = percent / 100.0;
                 var area = FitWorkArea(0, 0, 1190, 820, 0, 0, 1366 / scale, 728 / scale, true);
                 Width = area.Width; Height = area.Height;
-                await LayoutAsync();
+                await AwaitProbeLayoutAsync();
                 CheckPage("Workspace");
                 double sidebar = VisualShell.ColumnDefinitions[0].ActualWidth;
                 LearningRequire(sidebar <= SidebarLimit(area.Width) + 1, "The saved sidebar took over the workspace.");
@@ -183,17 +188,28 @@ public partial class MainWindow
                 sizes.Add(new JsonObject { ["display_scale_pct"] = percent, ["width_dip"] = area.Width,
                     ["height_dip"] = area.Height, ["sidebar_dip"] = sidebar });
             }
+            LearningRequire(wsQuestionExamples.IsVisible && !wsAnalyze.IsVisible && !wsPredict.IsVisible,
+                "The empty workspace must offer examples and defer file actions until data is selected.");
+            wsPrompt.Text = "Count rows";
+            await AwaitProbeLayoutAsync();
+            LearningRequire(!wsQuestionExamples.IsVisible, "Examples stayed visible while typing a question.");
+            GuideToggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await AwaitProbeLayoutAsync();
+            LearningRequire(GuidePanel.IsVisible && !string.IsNullOrWhiteSpace(guideTip.Text) && pages.ContainsKey(guideDestination),
+                "Workspace help did not provide guidance and a valid destination.");
             wsTools.IsExpanded = true;
-            await LayoutAsync();
+            await AwaitProbeLayoutAsync();
             ContentScroller.ScrollToEnd();
-            await LayoutAsync();
+            await AwaitProbeLayoutAsync();
             await NavigateBehaviorPageAsync("Updates");
-            await LayoutAsync();
+            await AwaitProbeLayoutAsync();
             CheckPage("Updates");
             wsTools.IsExpanded = false;
             await NavigateBehaviorPageAsync("Workspace");
-            await LayoutAsync();
+            await AwaitProbeLayoutAsync();
             CheckPage("Workspace");
+            LearningRequire(wsPrompt.Text == "Count rows", "Switching pages lost an unsent question.");
+            wsPrompt.Text = "";
             return new JsonObject { ["simulated_work_area"] = true, ["display_pixels"] = "1366x768",
                 ["work_pixels"] = "1366x728", ["layouts"] = sizes, ["single_page"] = true,
                 ["native_controls_enabled"] = true, ["composer_and_attachments_visible"] = true };

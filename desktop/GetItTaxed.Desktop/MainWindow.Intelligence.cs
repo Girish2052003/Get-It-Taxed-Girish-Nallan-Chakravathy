@@ -7,6 +7,7 @@ namespace GetItTaxed.Desktop;
 
 public partial class MainWindow
 {
+    private Expander learningEventsGroup = null!, learningModelsGroup = null!;
     private readonly CheckBox intelligenceEnabled = new() { Content = "Use learning to help with audits" };
     private readonly CheckBox intelligenceAutoLearn = new() { Content = "Learn automatically from verified work and approved feedback" };
     private readonly CheckBox intelligenceAutoPromote = new() { Content = "Use improved models automatically after they pass evaluation" };
@@ -76,13 +77,12 @@ public partial class MainWindow
     {
         if (intelligenceInitialized) return;
         intelligenceInitialized = true;
-        LearningPage.Children.Add(new TextBlock { Text = "Learning", Style = (Style)FindResource("PageTitle") });
         LearningPage.Children.Add(new TextBlock
         {
-            Text = "See which algorithms helped, learn from checked work, and keep or restore the models that perform best. Current audit instructions, source evidence and financial verification always decide the final report.",
+            Text = "Choose what the app can learn from your work. Each audit still checks your current files.",
             Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 5, 0, 20)
         });
-        var status = LearningSection("Current learning", "Choose a known company, enter the same company name used by an audit, or explicitly select your general learning workspace. The overview includes all companies in this local user and organization workspace.");
+        var status = LearningSection("Learning history", "Choose a company, type its name or use general learning.");
         status.Children.Add(intelligenceGeneralScope);
         intelligenceGeneralScope.Checked += (_, _) => IntelligenceCompanyChanged();
         intelligenceGeneralScope.Unchecked += (_, _) => IntelligenceCompanyChanged();
@@ -97,12 +97,12 @@ public partial class MainWindow
         status.Children.Add(statusButtons);
         status.Children.Add(new TextBlock
         {
-            Text = "Check learning runs an isolated synthetic example with real fitting, prediction and model checks. It does not train on or add examples to company data.",
+            Text = "Check learning uses sample data and leaves company data unchanged.",
             Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap
         });
         status.Children.Add(intelligenceActionStatus);
 
-        var suggestions = LearningSection("Suggested next action", "The app can rank these existing actions using your earlier choices. Nothing runs until you click. Clicking a suggestion records that preference when automatic learning is on.");
+        var suggestions = OptionalSection(LearningPage, "Suggested next steps", "Choose a suggestion to start. When automatic learning is on, the app remembers your choice.");
         suggestions.Children.Add(intelligenceSuggestionStatus);
         suggestions.Children.Add(intelligenceSuggestionPanel);
         foreach (var (id, label) in IntelligenceSafeActions)
@@ -115,12 +115,12 @@ public partial class MainWindow
         }
         LearningAction(suggestions, "Suggest next action", () => ReadIntelligenceSuggestionsAsync(), mutation: false);
 
-        var preferences = LearningSection("Learning preferences", "Saving applies to future learning. Refreshing status keeps your unsaved edits. Reload saved preferences only when you want to discard those edits.");
+        var preferences = OptionalSection(LearningPage, "Learning settings", "Save changes for future audits. Reload to discard unsaved changes.");
         foreach (var control in new[] { intelligenceEnabled, intelligenceAutoLearn, intelligenceAutoPromote, intelligenceAcceleration })
         { preferences.Children.Add(control); intelligencePreferenceControls.Add(control); }
         LearningField(preferences, "Organization workspace", intelligenceOrganization, true);
         LearningField(preferences, "Learning profile", intelligenceUser, true);
-        preferences.Children.Add(new TextBlock { Text = "These labels separate learning within this local account. They do not sign in to a remote service.", Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap });
+        preferences.Children.Add(new TextBlock { Text = "These names keep learning separate on this computer.", Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap });
         intelligenceMode.ItemsSource = new[]
         {
             new IntelligenceChoice("adaptive", "Let measured results guide the choice"),
@@ -141,7 +141,7 @@ public partial class MainWindow
             var input = new TextBox(); intelligenceBudgets[field.Key] = input;
             LearningField(budgets, field.Label, input, true);
         }
-        budgets.Children.Add(new TextBlock { Text = "Saved defaults work automatically. Change these limits only when this computer or workload needs them; the engine checks the supported ranges.", Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap });
+        budgets.Children.Add(new TextBlock { Text = "Keep the defaults unless you need to adjust resource use.", Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap });
         limits.Children.Add(new Expander { Header = "Background learning, resources and source coverage", Content = budgets });
         preferences.Children.Add(new Expander { Header = "Learning resource limits", Content = limits, Margin = new Thickness(0, 10, 0, 5) });
         var preferenceButtons = new WrapPanel();
@@ -149,14 +149,14 @@ public partial class MainWindow
         LearningAction(preferenceButtons, "Reload saved learning preferences", () => RefreshIntelligenceAsync(true), mutation: false);
         preferences.Children.Add(preferenceButtons);
 
-        var algorithms = LearningSection("Available algorithms", "Ready algorithms can run now. Awaiting evaluated model means the implementation is available but still needs enough approved examples and a model that passes evaluation. Active means an evaluated learned model can be used. Unavailable entries show the reason in Details.");
+        var algorithms = OptionalSection(LearningPage, "Available algorithms", "See which tools are ready and which need more examples.");
         algorithms.Children.Add(intelligenceAlgorithms);
         intelligenceAlgorithms.SelectionChanged += (_, _) => ShowIntelligenceDetails(SelectedIntelligenceAlgorithm);
         LearningField(algorithms, "Learning job", intelligenceCapability);
         algorithms.Children.Add(intelligenceSelectedAlgorithm);
         LearningAction(algorithms, "Learn from verified examples", TrainIntelligenceAsync, selection: () => HasIntelligenceCompany);
 
-        var events = LearningSection("Recorded choices and feedback", "Select a decision to see what ran and why. A usefulness rating helps future choices; it does not approve a financial answer.");
+        var events = OptionalSection(LearningPage, "Past choices and feedback", out learningEventsGroup, "Rate a choice to help the app make better suggestions. Ratings do not approve audit results.");
         events.Children.Add(intelligenceEvents);
         intelligenceEvents.SelectionChanged += (_, _) => ShowIntelligenceDetails(SelectedIntelligenceEvent);
         LearningField(events, "Why was this choice useful or unhelpful? (optional)", intelligenceFeedback);
@@ -165,7 +165,7 @@ public partial class MainWindow
         LearningAction(feedbackButtons, "This choice was not useful", () => SubmitIntelligenceFeedbackAsync(0), selection: () => HasIntelligenceCompany && HasIntelligenceDecision);
         events.Children.Add(feedbackButtons);
 
-        var models = LearningSection("Saved learning models", "New models must pass evaluation before use. Details show the training population, held-out results and model identity. Restoring a model keeps the earlier versions available.");
+        var models = OptionalSection(LearningPage, "Saved models", out learningModelsGroup, "Only models that pass checks can be used. You can restore an earlier version.");
         models.Children.Add(intelligenceModels);
         intelligenceModels.SelectionChanged += (_, _) => ShowIntelligenceDetails(SelectedIntelligenceModel);
         var modelButtons = new WrapPanel();
@@ -174,7 +174,7 @@ public partial class MainWindow
         LearningAction(modelButtons, "Restore previous model", () => ChangeIntelligenceModelAsync("intelligence.rollback"), selection: () => HasIntelligenceCompany && HasIntelligenceModel);
         models.Children.Add(modelButtons);
 
-        var backup = LearningSection("Private learning backups", "Backups contain this company's private learning data. Imported learning must pass the engine's checks before activation. Audit workbooks and reports remain separate.");
+        var backup = OptionalSection(LearningPage, "Private backups", "Backups include private learning data for this company. Save workbooks and reports separately.");
         backup.Children.Add(intelligenceApproveImportedPreferences);
         backup.Children.Add(new TextBlock { Text = "Leave this off unless you reviewed the chosen file. Approving imported preferences never approves financial results or activates imported models.", Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap });
         var backupButtons = new WrapPanel();
@@ -184,7 +184,7 @@ public partial class MainWindow
         LearningAction(backupButtons, "Reclaim unused learning storage", CompactIntelligenceAsync, selection: () => HasIntelligenceCompany);
         backup.Children.Add(backupButtons);
 
-        var libraries = LearningSection("Optional local ML libraries", "Import only a pack from a source you trust. Its Python and native libraries can run with your account's permissions. Import reads a local file, keeps libraries in private application data, and does not download anything or change the signed app files.");
+        var libraries = OptionalSection(LearningPage, "Import learning tools", "Only import packs you trust. They can run code with your account’s permissions.");
         LearningField(libraries, "Local ML library pack", intelligenceLibraryPath);
         LearningField(libraries, "Expected SHA-256 from a trusted source (optional)", intelligenceLibraryHash);
         libraries.Children.Add(new TextBlock { Text = "Without an expected hash, the recorded hash identifies the file but does not establish who published it. Model weights and algorithm settings remain separate choices.", Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap });
@@ -196,10 +196,10 @@ public partial class MainWindow
         libraries.Children.Add(libraryButtons);
         libraries.Children.Add(intelligenceLibraryStatus);
 
-        var advanced = LearningSection("Advanced learning settings", "The complete saved configuration includes algorithm parameters, disabled algorithms, local model assets and evaluation limits. Save here to apply the whole JSON object. The ordinary Save learning preferences button uses the simple controls above.");
+        var advanced = OptionalSection(LearningPage, "Advanced settings", "Saving here replaces all learning settings with the JSON below.");
         advanced.Children.Add(intelligenceAdvanced); intelligencePreferenceControls.Add(intelligenceAdvanced);
         LearningAction(advanced, "Save advanced learning settings", () => SaveIntelligencePreferencesAsync(true));
-        var details = LearningSection("Details", "Select an algorithm, model or recorded choice to inspect its local evidence. This view does not send data to any service.");
+        var details = OptionalSection(LearningPage, "Technical details", "Select an algorithm, model or past choice to see its local records.");
         details.Children.Add(intelligenceDetails);
         RefreshIntelligenceAvailability();
     }
@@ -260,6 +260,7 @@ public partial class MainWindow
     }
     private void FocusIntelligenceSection(string section)
     {
+        (section == "models" ? learningModelsGroup : learningEventsGroup).IsExpanded = true;
         var control = section == "models" ? intelligenceModels : intelligenceEvents;
         control.Focus(); control.BringIntoView();
     }
