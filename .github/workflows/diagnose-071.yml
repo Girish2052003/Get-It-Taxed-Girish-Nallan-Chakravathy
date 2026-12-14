@@ -1,0 +1,88 @@
+name: Diagnose native desktop installation
+on:
+  push:
+    branches: [ui/verify-install-071]
+permissions:
+  contents: read
+jobs:
+  native:
+    name: Acceptance-only native build (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: win-x64
+            architecture: x64
+            runner: windows-2022
+          - platform: linux-x64
+            architecture: x64
+            runner: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.architecture == 'x86' && '3.12.10' || '3.12' }}
+          architecture: ${{ matrix.architecture }}
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Install native Linux desktop services
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth libx11-6 libice6 libsm6 libfontconfig1 libglib2.0-0 libgl1 libicu74 libssl3 zlib1g gnome-keyring dbus-x11 binutils
+      - name: Install architecture-specific build dependencies
+        shell: bash
+        env:
+          ARCHITECTURE: ${{ matrix.architecture }}
+        run: |
+          requirements=engine/requirements.txt
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            requirements=artifacts/acceptance-build-requirements.txt
+            python scripts/windows_runtime.py requirements --architecture "$ARCHITECTURE" --requirements engine/requirements.txt --output "$requirements"
+          fi
+          python -m pip install -r "$requirements" -r engine/requirements-dev.txt
+      - name: Prepare the real Linux current-user service manager
+        if: runner.os == 'Linux'
+        id: alia-user-service
+        shell: bash
+        run: |
+          alia_uid=$(id -u)
+          alia_linger=$(loginctl show-user "$alia_uid" --property=Linger --value 2>/dev/null || true)
+          if [ "$alia_linger" != yes ]; then alia_linger=no; fi
+          echo "previous_linger=$alia_linger" >> "$GITHUB_OUTPUT"
+          sudo loginctl enable-linger "$alia_uid"
+          sudo systemctl start "user@$alia_uid.service"
+          echo "GETITTAXED_ALIA_USER_RUNTIME_DIR=/run/user/$alia_uid" >> "$GITHUB_ENV"
+          XDG_RUNTIME_DIR="/run/user/$alia_uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$alia_uid/bus" systemctl --user show-environment > /dev/null
+      - name: Ensure Windows installer compiler
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Test-Path 'C:/Program Files (x86)/Inno Setup 6/ISCC.exe')) { choco install innosetup -y --no-progress }
+          ./packaging/test-installer-compile.ps1
+      - name: Build and execute the actual Windows installer, desktop and recovery gates
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms
+          [System.Windows.Forms.Screen]::PrimaryScreen | Format-List
+          $options = @{}
+          if ('${{ matrix.architecture }}' -eq 'x86') { $options.AllowCompatibilityHost = $true }
+          ./packaging/build.ps1 -Architecture '${{ matrix.architecture }}' @options
+      - name: Build and execute the actual Linux installer, desktop and recovery gates
+        if: runner.os == 'Linux'
+        run: xvfb-run -a -s '-screen 0 1600x1000x24' python packaging/build-posix.py --platform '${{ matrix.platform }}' --output artifacts
+      - name: Restore the runner's prior user-manager choice
+        if: ${{ always() && runner.os == 'Linux' && steps.alia-user-service.outputs.previous_linger == 'no' }}
+        run: sudo loginctl disable-linger "$(id -u)"
+
+      - name: Show the synthetic failure
+        if: failure()
+        shell: bash
+        run: |
+          find artifacts -name desktop-health-failed.txt -print -exec head -c 1000 {} \;
