@@ -117,6 +117,96 @@ public partial class MainWindow
         }
     }
 
+    // These controls are delegated to the owning stores, not saved as workspace
+    // overrides. The existing reviewed-change dialog handles exact confirmation.
+    private void RenderSharedTuning()
+    {
+        foreach (var section in wsConfig["shared_configuration"].Entries())
+        {
+            string subsystem = section.Text("id"), label = section.Text("label");
+            if (subsystem is not ("aicl" or "alia")) continue;
+            var body = OptionalSection(wsSettings, label, out var group);
+            WsLabel(body, "These shared settings apply to all modes. Review and apply here, separately from profile changes. Permissions and installed assets stay unchanged.");
+            wsEditorLevels[group] = "expert";
+            var terms = new List<string> { label, subsystem, "learning intelligence resources settings" };
+            if (!section.Flag("available"))
+            {
+                WsLabel(body, section.Text("reason"));
+                wsSearchIndex.Add((group, string.Join(" ", terms)));
+                continue;
+            }
+            var readers = new Dictionary<string, Func<JsonNode?>>();
+            var initial = new JsonObject();
+            foreach (var item in section["fields"].Entries())
+            {
+                string key = item.Text("key"), title = item.Text("label"), kind = item.Text("type");
+                var wrap = new StackPanel();
+                var row = WsRow(wrap);
+                initial[key] = item["current"]?.DeepClone();
+                Element editor;
+                if (kind == "choice")
+                {
+                    var choices = item["options"].Entries().Select(WsValue).ToArray();
+                    var choice = new ComboBox { ItemsSource = choices, SelectedItem = WsValue(item["current"]) };
+                    editor = choice;
+                    readers[key] = () => JsonValue.Create(choice.SelectedItem?.ToString()
+                        ?? throw new UserInputException("Choose a value for " + title));
+                }
+                else if (kind == "bool")
+                {
+                    var toggle = new CheckBox { Content = "Enabled", IsChecked = item.Flag("current") };
+                    editor = toggle; readers[key] = () => JsonValue.Create(toggle.IsChecked is true);
+                }
+                else
+                {
+                    var input = new TextBox { Text = WsValue(item["current"]) };
+                    editor = input;
+                    readers[key] = () =>
+                    {
+                        if (kind == "int" && long.TryParse(WsText(input), System.Globalization.NumberStyles.Integer,
+                                System.Globalization.CultureInfo.InvariantCulture, out long whole))
+                            return JsonValue.Create(whole);
+                        if (kind == "number" && decimal.TryParse(WsText(input), System.Globalization.NumberStyles.AllowDecimalPoint |
+                                System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out decimal amount))
+                            return JsonValue.Create(amount);
+                        throw new UserInputException("Use a valid number for " + title);
+                    };
+                }
+                WsField(row, title, editor, 255);
+                var help = new StackPanel { MaxWidth = 390 };
+                WsLabel(help, item.Text("description"));
+                WsLabel(help, $"Factory {WsValue(item["factory"])} · Current {WsValue(item["current"])} {item.Text("unit")}");
+                if (item["min"] is not null) WsLabel(help, $"Range {item["min"]} – {item["max"]}");
+                row.Children.Add(help);
+                body.Children.Add(wrap);
+                string words = $"{label} {key} {title} {item.Text("description")} {item.Text("unit")}";
+                terms.Add(words); wsSearchIndex.Add((wrap, words));
+            }
+            var controls = WsRow(body);
+            WsButton(controls, "Review shared tuning", () =>
+            {
+                var values = new JsonObject();
+                foreach (var (key, read) in readers)
+                {
+                    JsonNode? value = read();
+                    if (!JsonNode.DeepEquals(value, initial[key])) values[key] = value;
+                }
+                if (values.Count == 0) { wsStatus.Text = "No shared tuning changes to review."; return Task.CompletedTask; }
+                return ReviewWorkspaceAsync("workspace.save", new() { ["shared_settings"] = new JsonObject
+                    { ["subsystem"] = subsystem, ["values"] = values } }, "Apply these shared intelligence settings?");
+            });
+            WsButton(controls, "Restore shared defaults", () => ReviewWorkspaceAsync("workspace.reset",
+                new() { ["group"] = subsystem == "aicl" ? "aicl_tuning" : "alia_resources" },
+                "Restore this subsystem's tuning defaults without changing permissions?"));
+            var permissions = OptionalSection(body, "Permissions (managed separately)");
+            foreach (var item in section["permissions"].Entries())
+                WsLabel(permissions, $"{JsonFields.Label(item.Text("key"))}: {WsValue(item["current"])}");
+            WsButton(WsRow(permissions), "Open Learning", () => NavigateBehaviorPageAsync("Learning"));
+            wsSearchIndex.Add((group, string.Join(" ", terms)));
+            wsSearchIndex.Add((controls, string.Join(" ", terms)));
+        }
+    }
+
     private void DescribeSetting(StackPanel help, JsonObject item, string key)
     {
         var saved = wsConfig["saved"]?[key];

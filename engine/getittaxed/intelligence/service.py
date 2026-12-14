@@ -117,6 +117,20 @@ class IntelligenceService:
         self.background.wake()
         return self.status()
 
+    def configure_reviewed_tuning(self, updates, *, expected):
+        """Apply a reviewed scalar tuning change, preserving privacy and assets."""
+        from .store import TUNING_CHOICES
+        if not isinstance(updates, dict) or set(updates) - TUNING_CHOICES:
+            raise ValueError("Use the dedicated editor for permissions, identities, or assets.")
+        with self.lock:
+            configured = self.store.configure(updates, expected=expected)
+        # Notification is advisory; the durable configuration is authoritative.
+        try:
+            self.background.wake()
+        except (OSError, RuntimeError):
+            pass
+        return configured
+
     def start_background(self, *, active_audit=None):
         self.background.start(active_audit=active_audit)
 

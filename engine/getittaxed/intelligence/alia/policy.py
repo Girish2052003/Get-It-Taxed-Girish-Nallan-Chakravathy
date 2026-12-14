@@ -24,6 +24,19 @@ PRIVACY_CHOICES = frozenset({"enabled", "auto_learn", "auto_promote", "behavior_
 POLICY_CHOICES = frozenset(DEFAULT_POLICY) - {"version", "onboarding_completed", "catalogue_sha256", "source_permission_epoch"}
 
 
+# Resource-only changes never grant autonomy, login startup or data access.
+RESOURCE_LIMITS = {
+    "max_pack_bytes": (1024, 8 * 1024**3),
+    "daily_download_bytes": (1024, 32 * 1024**3),
+    "min_free_disk_mb": (128, 1048576),
+    "experiment_interval_seconds": (60, 604800),
+    "recovery_interval_seconds": (30, 86400),
+    "preparation_max_bytes": (1024**2, 64 * 1024**3),
+    "preparation_poll_seconds": (10, 86400),
+    "preparation_timeout_seconds": (1, 300),
+}
+
+
 def validate_policy(value):
     if not isinstance(value, dict) or set(value) - (set(DEFAULT_POLICY) | {"updated_epoch", "consent_epoch"}):
         raise ValueError("Unknown persistent intelligence policy.")
@@ -34,14 +47,7 @@ def validate_policy(value):
     for key in ("onboarding_completed", "persistent_runtime", "login_startup", "proactive", "autonomous_provisioning", "prepare_selected_sources"):
         if type(result[key]) is not bool:
             raise ValueError("Intelligence permission switches must be true or false.")
-    for key, low, high in (("max_pack_bytes", 1024, 8 * 1024**3),
-                           ("daily_download_bytes", 1024, 32 * 1024**3),
-                           ("min_free_disk_mb", 128, 1048576),
-                           ("experiment_interval_seconds", 60, 604800),
-                           ("recovery_interval_seconds", 30, 86400),
-                           ("preparation_max_bytes", 1024**2, 64 * 1024**3),
-                           ("preparation_poll_seconds", 10, 86400),
-                           ("preparation_timeout_seconds", 1, 300)):
+    for key, (low, high) in RESOURCE_LIMITS.items():
         if type(result[key]) is not int or not low <= result[key] <= high:
             raise ValueError("The intelligence resource policy has an invalid bounded setting.")
     if result["max_pack_bytes"] > result["daily_download_bytes"]:
@@ -128,6 +134,20 @@ class PolicyStore:
             if privacy:
                 service.configure(privacy)
         return self.status(service)
+
+    def configure_resources(self, choices, *, expected):
+        """Compare and replace only non-permission limits under the policy lock."""
+        if not isinstance(choices, dict) or set(choices) - RESOURCE_LIMITS.keys():
+            raise ValueError("Only shared intelligence resource limits can be changed here.")
+        with FileLock(self.root / "policy.lock", timeout=5):
+            current = self.get()
+            if current != expected:
+                raise ValueError("Shared intelligence policy changed. Review the current values again.")
+            candidate = validate_policy({**current, **choices})
+            if candidate != current:
+                candidate["updated_epoch"] = time.time()
+                write_private_json(self.path, candidate)
+            return candidate
 
     def authorized(self, service=None):
         value = self.get()

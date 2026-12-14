@@ -28,6 +28,7 @@ from .workspace_catalog import (
     search,
 )
 from .workspace_runtime import RuntimeChange, can_recover
+from .workspace_shared import catalog as shared_catalog, reviewed_change
 
 
 def forecast_options(values):
@@ -827,7 +828,7 @@ class Profiles:
         }
         supported = {
             "workspace.settings": {"export_path"},
-            "workspace.save": {"values", "preset", "action", "import_path", "copy_from_mode", "instruction"},
+            "workspace.save": {"values", "preset", "action", "import_path", "copy_from_mode", "instruction", "shared_settings"},
             "workspace.reset": {"key", "category", "all_modes", "clear_history", "clear_forecasts", "group"},
         }
         if (
@@ -837,6 +838,9 @@ class Profiles:
         ):
             raise ValueError("Unknown or incompatible workspace operation.")
         mode = requested_mode(params, self.default_mode)
+        if ((method == "workspace.save" and "shared_settings" in params)
+                or (method == "workspace.reset" and params.get("group") in ("aicl_tuning", "alia_resources"))):
+            return reviewed_change(self, method, params, mode)
         before = self._view(mode, params, self.data)
         fields = before["fields"]
         items, sections = search(
@@ -938,6 +942,8 @@ class Profiles:
             ),
             schema=items,
             categories=sections,
+            shared_configuration=shared_catalog(self.app, self.learning, self.available,
+                                               policy=getattr(self, "_shared_policy_preview", None)),
             recommended=advice,
             recommendation_reasons=explanations,
             history=self.history(mode, params),

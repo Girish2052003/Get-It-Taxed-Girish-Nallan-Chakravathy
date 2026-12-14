@@ -164,7 +164,8 @@ public partial class MainWindow
             }
             else if (method == "workspace.reset" || request.ContainsKey("import_path")) ResetAdaptiveDrafts();
             AdoptWorkspaceProfile(wsModeIndex, response, preserveSession: true);
-            wsStatus.Text = SharedReset(method, request) ? "Shared runtime limits updated. Profile overrides remain in effect." :
+            wsStatus.Text = response["shared_applied"] is JsonObject ? "Shared intelligence settings saved for all modes. Permissions remain unchanged." :
+                SharedReset(method, request) ? "Shared runtime limits updated. Profile overrides remain in effect." :
                 request.Flag("clear_history") ? "Conversation history cleared." :
                 method == "workspace.save" ? "Profile saved. New work will use the displayed values." : "Overrides removed. The displayed values include any inherited settings.";
         }
@@ -232,6 +233,7 @@ public partial class MainWindow
     {
         wsSettings.Children.Clear(); wsReaders.Clear(); wsEditors.Clear(); wsSearchIndex.Clear();
         BuildSettingsIndex();
+        RenderSharedTuning();
         foreach (var section in wsConfig["schema"].Entries().OfType<JsonObject>().GroupBy(row => row.Text("category", "General")))
         {
             string category = section.Key;
