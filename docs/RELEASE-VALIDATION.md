@@ -4,6 +4,23 @@ This update changes how the Windows and Linux desktop displays pages, text and n
 
 ## Check the combined build
 
+[Source](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/tree/e90aeb59e18d18cd846a3562b1aa0f3eab39af25) · [Installer checks](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/actions/runs/49402110083) · [Engine checks](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/actions/runs/49402110073/job/152054790206) · [Scale checks](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/actions/runs/49402110073) · [Test receipt](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.7.1/COMBINED-071-RECEIPT.json) · [Full assessment](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.7.1/COMBINED-071-MASTER-ASSESSMENT.json)
+
+The eight installation checks used the three Combined downloads. A separate test opened each Windows and Linux desktop and checked the layout. The [small Windows window](screenshots/combined-071-windows-small.png) shows where to find Refresh. The [Linux example](screenshots/combined-071-linux.png) uses 125% display scaling.
+
+All eight installer checks passed. The engine suite recorded 2,570 passes and 23 skips. An [independent run](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/actions/runs/49404485557/job/152062873130) on the same source recorded the same outcome for each test. User acceptance remains open. Review the assessment before relying on an audit result.
+
+The engine also passed [all 24 generated cases](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.7.1/COMBINED-071-UNIVERSAL-ACCEPTANCE.json). These covered all three modes, financial calculations, missing data and errors in files. They do not establish that a client report is correct.
+
+| Requirements reviewed | Passed within scope | Partly covered | Need outside evidence |
+|---|---:|---:|---:|
+| 540 original requirements | 337 | 156 | 47 |
+| 135 additions | 5 | 112 | 18 |
+
+The screen tests cover selected sizes on Windows and Linux. Testing across physical monitors, all desktop environments and assistive technologies remains incomplete.
+
+Two checks in the wider build needed separate verification. The 32-bit Windows test for optional learning tools failed during setup and [passed on a new runner](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/actions/runs/49403376334/job/152058965350). The optional sentence encoder remains unavailable on 32-bit Windows. A Linux x64 model runtime download was interrupted. The [Linux x64 package job](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/actions/runs/49402110083/job/152054554859) completed the same download and ran a local model.
+
 Use the installer named **Combined**. Match the file with `COMBINED-071-SHA256SUMS.txt`. The source revision and both engineering commits appear in `COMBINED-071-RECEIPT.json`. Read the combined assessment for the current limits. Original signed updates and earlier Desktop downloads have separate receipts.
 
 1. Choose two figures in a dated file and forecast both. Preview a different percentage for each figure. Switch back to the first figure and confirm its draft was retained.
@@ -25,7 +42,7 @@ Use the installer named **Combined**. Match the file with `COMBINED-071-SHA256SU
 
 At 520 units wide, use a font size of 20. Type a question, press **Ctrl+K**, and search for “reports”. Try an unknown word and then press **Esc**. Check that the question is still there. Visit all ten pages and use **Help** on each. Check long report names and dates in **Audit history**. An unsuccessful question about a selected audit must remain with that audit when you retry, even if a different file was open earlier.
 
-Use the separate desktop receipt and checksums for this build. The original signed package and upgrade results apply to the original build only.
+Use the receipt and checksums that match your installer. Upgrade results for the original signed installer apply to that build only.
 
 ## Release evidence and remaining work
 

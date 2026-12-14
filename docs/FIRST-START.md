@@ -1,6 +1,23 @@
 # Get It Taxed 0.7.1 for Windows and Linux
 
-For the combined build, choose the installer with **Combined** in the name on the [0.7.1 release page](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/tag/v0.7.1). Check its `COMBINED-071-RECEIPT.json` and `COMBINED-071-SHA256SUMS.txt`. The original signed updater will only offer a newer version. Install the combined build manually even if the app already says 0.7.1.
+Follow the [Combined installation steps](#installing-the-combined-071-release) even if the app already says 0.7.1. This keeps the same version number, so the updater cannot offer it automatically.
+
+<details>
+<summary>See the new layout on Windows and Linux</summary>
+
+**Windows at 1024 × 768.** The top row keeps Refresh and Help together. Use the controls above them to minimize, maximize or close the window.
+
+![Windows showing the Workspace with all three window controls and the Refresh button](screenshots/combined-071-windows.png)
+
+**A smaller window.** Choose Menu or press Ctrl+K to find a page. Press Esc to get back to the question.
+
+![The Windows workspace at 760 × 460 with the sidebar folded away](screenshots/combined-071-windows-small.png)
+
+**Linux at 125% display scaling.** The same shortcuts work here.
+
+![The Linux workspace on a 1366 × 768 screen at 125% scaling](screenshots/combined-071-linux.png)
+
+</details>
 
 ## Pick a first task
 
@@ -24,11 +41,22 @@ Choose the installation section for your operating system. Each package includes
 
 ### Installing the combined 0.7.1 release
 
-Look for **Combined** in the installer name. The signed in-app updater only offers newer versions. The original 0.7.1 installers are described below.
+Use one download for your computer. You can [check the download](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.7.1/COMBINED-071-SHA256SUMS.txt) and [see the test results](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.7.1/COMBINED-071-RECEIPT.json).
 
-* On Windows, finish any audit and close Get It Taxed. Open `GetItTaxed-0.7.1-Combined-Setup.exe` and keep your usual installation folder.
-* On a new Linux installation, use `GetItTaxed-0.7.1-Combined-Linux.deb` or extract `GetItTaxed-0.7.1-Combined-Linux.tar.gz` and run **Install Get It Taxed.sh**.
+* On Windows, finish any audit and close Get It Taxed. Open [Windows setup](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.7.1/GetItTaxed-0.7.1-Combined-Setup.exe), leave automatic selection on and keep your usual installation folder.
+* On a new Linux installation, use the [Debian package](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.7.1/GetItTaxed-0.7.1-Combined-Linux.deb) or extract the [Linux archive](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.7.1/GetItTaxed-0.7.1-Combined-Linux.tar.gz) and run **Install Get It Taxed.sh**.
 * On Linux, an existing private copy is kept. To open the combined build alongside it, install the new Debian package, close the app and run `/usr/bin/get-it-taxed --destination "$HOME/.local/opt/get-it-taxed-combined-071"` as your regular user. Choose a new folder for the combined build. The launcher registers the new copy. Keep the old folder until you have checked your saved work.
+
+**Check that you have the new build**
+
+1. Open **Workspace**. Look for **Refresh** beside **Help** at the top. Both builds show 0.7.1, so this button is the easiest way to tell them apart.
+2. Type a question and leave it unsent. Press **Ctrl+R**. The button should briefly say **Refreshed** and your question should stay in place.
+3. Click **Refresh**. It does the same thing as the shortcut.
+
+**Find a page.** Press **Ctrl+K**. Type “reports” and press **Enter** to open **Audit history**. To return to your question, press **Ctrl+K**, type “workspace” and press **Enter**.
+
+<details>
+<summary>Earlier versions and compatibility options</summary>
 
 ### Original Windows installers
 
@@ -49,6 +77,8 @@ The package declares the required GLIBC and desktop libraries. The 0.7.1 Linux p
 ### Historical macOS installation for 0.3.0
 
 Use the 0.3.0 release and open `GetItTaxed-0.3.0-macOS-Universal.pkg` on either Apple silicon or an Intel Mac. The guided package identifies the native processor, chooses the matching payload, requires macOS 14 or newer and installs for the current user at `~/Applications/Get It Taxed.app`. Unknown or contradictory identity is rejected instead of selecting a guessed payload. Per-architecture packages remain available for validation. The native installation checks verify actual installed processes and reports on both Mac architectures.
+
+</details>
 
 ### Package trust and private data
 

@@ -2,11 +2,13 @@
 
 Check business data, forecast trends or run an audit from an Excel template on Windows and Linux.
 
-**[Download the latest stable release](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/latest)** · [Install and try a sample](docs/FIRST-START.md) · [What's new in 0.7.1](docs/RELEASE-NOTES.md)
+**Get It Taxed 0.7.1 Combined** · [Windows setup](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.7.1/GetItTaxed-0.7.1-Combined-Setup.exe) · [Linux Debian package](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.7.1/GetItTaxed-0.7.1-Combined-Linux.deb) · [Linux archive](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.7.1/GetItTaxed-0.7.1-Combined-Linux.tar.gz)
 
-**0.7.1 desktop refresh** · [Windows setup](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.7.1/GetItTaxed-0.7.1-Desktop-Setup.exe) · [Linux Debian package](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.7.1/GetItTaxed-0.7.1-Desktop-Linux.deb) · [Linux archive](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.7.1/GetItTaxed-0.7.1-Desktop-Linux.tar.gz) · [Checksums](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.7.1/DESKTOP-071-SHA256SUMS.txt)
+Finish any audit and close the app. Follow the [installation steps](docs/FIRST-START.md#installing-the-combined-071-release) even if you already have 0.7.1. The signed updater only installs newer versions. It still offers the original 0.7.1 to users on 0.7.0.
 
-Press **Ctrl+K** to find a page by task. In a narrow window, press **Esc** to return from the menu to the question you were typing. Close the app and use the [desktop installer](docs/FIRST-START.md#installing-the-071-desktop-refresh) for these changes. The signed updater accepts newer versions only. It still offers the original 0.7.1 to users on 0.7.0. User acceptance testing remains open.
+The Combined installer includes the new desktop layout, forecasts for several figures at once, more Excel calculations and support for more tables in Word, HTML and XML files. Choose **Refresh** or press **Ctrl+R** on any page to see current information and keep your drafts. Press **Ctrl+K** to find a page. Press **Esc** to close the menu on a small screen and return to your draft. User acceptance testing remains open.
+
+[Install and try a sample](docs/FIRST-START.md) · [What's new](docs/RELEASE-NOTES.md) · [Checksums](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.7.1/COMBINED-071-SHA256SUMS.txt) · [Test results](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.7.1/COMBINED-071-RECEIPT.json) · [All releases](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases)
 
 ## Get started
 

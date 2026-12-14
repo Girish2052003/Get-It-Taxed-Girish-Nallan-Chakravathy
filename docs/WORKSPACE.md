@@ -2,7 +2,7 @@
 
 Open **Workspace** to ask about data or review a past audit. To start a new audit from a template, choose **New audit**. To find reports or resume work, open **Audit history**. If the menu is hidden, choose **Menu** or press **Ctrl+F6**.
 
-In the desktop refresh, press **Ctrl+K** and type the name of a page or a task. Try “forecast”, “reports” or “font”. Press **Enter** to open the first result. On a small screen, press **Esc** to close the menu and return to what you were typing.
+Press **Ctrl+K** and type the name of a page or a task. Try “forecast”, “reports” or “font”. Press **Enter** to open the first result. On a small screen, press **Esc** to close the menu and return to what you were typing.
 
 Choose **Refresh** or press **Ctrl+R** to check for saved changes and audit progress. You can keep typing while the app checks. Refresh leaves the current result in place. If you have changed a file and want new figures, choose **Analyze** again.
 
