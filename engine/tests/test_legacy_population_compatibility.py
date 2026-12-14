@@ -253,7 +253,7 @@ class LegacyPopulationCompatibility(unittest.TestCase):
         current = sources.index_sources(old["root"], Path(old["root"]).parent / "cache")
         table = current["tables"][0]
         self.assertEqual([1, 2, 3, 4], [record["row"] for record in sources.iter_records(current, table["id"])])
-        self.assertEqual("v19", current["index_version"])
+        self.assertEqual("v20", current["index_version"])
         self.assertNotEqual(old_table["data_path"], table["data_path"])
         require_compatible_source_population(current)
         task, context = self.task_context(current, relation=True)
