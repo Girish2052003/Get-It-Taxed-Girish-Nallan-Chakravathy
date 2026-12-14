@@ -1,4 +1,4 @@
-name: Check the 0.7.1 desktop merge and prepare update tests
+name: Check installed desktop layouts and prepare signed updates
 on:
   push:
     branches: [main]
@@ -6,14 +6,12 @@ permissions:
   contents: read
 jobs:
   integration:
-    if: github.event.before == 'e3e38f3f8997e210129392e4c929197be079e0f9' && github.repository == 'Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy'
+    if: github.event.before == '6487d34b61a49c9f1d56075c41e7dc13333d8712' && github.repository == 'Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy'
     permissions:
       contents: read
       actions: read
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    outputs:
-      heads: ${{ steps.review.outputs.heads }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -23,21 +21,18 @@ jobs:
         id: review
         env:
           GH_TOKEN: ${{ github.token }}
-          UI_SHA: 813365f24c3b2f10ecf44b6f48ac3961a1ebf152
+          UI_SHA: 4059599ad9349731d2e22275a9997c9e504b2719
         run: |
           set -euo pipefail
           git merge-base --is-ancestor "$UI_SHA" HEAD
           git diff --exit-code "$UI_SHA" HEAD -- desktop engine/getittaxed
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/49360229511" > "$RUNNER_TEMP/ui.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/49362974918" > "$RUNNER_TEMP/ui.json"
           python3 - <<'PY'
           import json, os, pathlib
           run = json.loads((pathlib.Path(os.environ['RUNNER_TEMP']) / 'ui.json').read_text())
-          assert run['head_sha'] == os.environ['UI_SHA'] and run['head_branch'] == 'ui/desktop-071'
+          assert run['head_sha'] == os.environ['UI_SHA'] and run['head_branch'] == 'ui/verify-install-071'
           assert run['event'] == 'push' and run['conclusion'] == 'success'
           assert run['head_repository']['full_name'] == os.environ['GITHUB_REPOSITORY']
-          tips = {'refs/heads/main': os.environ['GITHUB_SHA'], 'refs/heads/ui/desktop-071': os.environ['UI_SHA']}
-          with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
-              print('heads=' + json.dumps(tips, separators=(',',':')), file=out)
           PY
       - name: Check branch protection against concurrent changes
         run: python3 -B -m unittest -v engine.tests.test_branch_cleanup
@@ -45,12 +40,26 @@ jobs:
     needs: integration
     permissions:
       contents: write
-    uses: ./.github/workflows/delete-merged-branches.yml
-    with:
-      tested_main_sha: ${{ github.sha }}
-      audited_heads_json: ${{ needs.integration.outputs.heads }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Retire only the tested desktop branch and leave parallel work alone
+        env:
+          UI_SHA: 4059599ad9349731d2e22275a9997c9e504b2719
+          UI_REF: refs/heads/ui/verify-install-071
+        run: |
+          set -euo pipefail
+          test "$(git ls-remote --refs origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+          test "$(git ls-remote --refs origin "$UI_REF" | cut -f1)" = "$UI_SHA"
+          git merge-base --is-ancestor "$UI_SHA" "$GITHUB_SHA"
+          git push --atomic --no-follow-tags --force-with-lease="$UI_REF:$UI_SHA" origin ":$UI_REF"
+          test -z "$(git ls-remote --refs origin "$UI_REF")"
+          test "$(git ls-remote --refs origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
   check-migration:
-    needs: consolidate
+    needs: integration
     permissions:
       actions: write
       contents: read
