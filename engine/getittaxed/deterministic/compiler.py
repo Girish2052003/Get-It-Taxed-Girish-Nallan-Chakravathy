@@ -453,6 +453,9 @@ def _queries(requirement, intent, template, inventory, scope, guidance, advice, 
         raise RuleError("ambiguous", "The current output headings define duplicate logical labels.")
     intent = {**intent, "definitions": definitions}
     schema = _schema_fields(inventory, intent, guidance)
+    source_group_measures = {m["heading"] for spec in intent.get("source_groups", {}).values() for m in spec["measures"]}
+    if source_group_measures & set(definitions):
+        raise RuleError("contradictory", "A pre-join measure cannot also have a separate current calculation definition.")
     definitions = _prepare_definitions(intent, schema)
     for leaf in _selection_leaves(intent):
         field = leaf["field"]
@@ -503,7 +506,10 @@ def _queries(requirement, intent, template, inventory, scope, guidance, advice, 
                     columns.append({"heading": heading, "field": label, "value_type": definition_types[label]})
                 else:
                     required.add(label)
-                    columns.append({"heading": heading, "field": label})
+                    # Source-local reductions are computed numeric measures,
+                    # unlike raw source identifiers whose text must survive.
+                    columns.append({"heading": heading, "field": label,
+                                    **({"value_type": "decimal"} if label in source_group_measures else {})})
     elif kind == "aggregate":
         if intent.get("field"):
             raw = intent["field"]

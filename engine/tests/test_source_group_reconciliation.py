@@ -79,3 +79,25 @@ class SourceGroupReconciliation(VerifiedOutputCase):
                    "summarize source Credits by [Credit bill]: [Adjusted] = SUM([Credit amount]); "
                    "Calculate Outstanding = [Face]-[Paid]-[Adjusted]")
         self.report(caption, headings, [("I001", "001", "100", 40, 15, 45), ("I002", "002", "50", 50, 0, 0)])
+
+    def test_absent_child_population_is_not_a_zero_credit(self):
+        self.tables({
+            "Claims": [["Claim", "Claimed"], ["R01", 100], ["R02", 70]],
+            "Credits": [["Credit claim", "Applied"], ["R01", 30], ["R01", 20]]
+        })
+        headings = ["Claim", "Credited", "Pending"]
+        self.book.active["A1"] = ("List Claim, Credited, Pending from Claims; "
+                                 "left join Credits on Claim = Credit claim as exact one to one; "
+                                 "summarize source Credits by [Credit claim]: [Credited] = SUM([Applied]); "
+                                 "Calculate Pending = [Claimed]-[Credited] starting at B7")
+        for col, heading in enumerate(headings, 2):
+            self.book.active.cell(6, col, heading)
+        task, = self.compile_plan()
+        result = execution.execute_task(task, self.context)
+        self.assertIn(result["status"], ("partial", "unresolved"), result)
+        if result["status"] == "partial":
+            self.assertTrue(execution.verify_task(task, result, self.context)["passed"])
+            self.assertNotIn("D8", {write["cell"] for write in result["writes"]})
+            self.assertIn("D8", {item["cell"] for item in result["unresolved_cells"]})
+        else:
+            self.assertEqual([], result["writes"])
