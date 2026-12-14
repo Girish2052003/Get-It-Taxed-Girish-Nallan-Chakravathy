@@ -92,7 +92,7 @@ public partial class MainWindow
                 string route = profile["effective"].Text(role + "_profile", "(inherit)");
                 if (route == "(inherit)") route = settings["roles"].Text(role);
                 if (route.Length == 0 || !profiles.Contains(route))
-                    throw new UserInputException("In AI providers, choose a model to plan, check and correct the work. You can also choose a local or hybrid audit.");
+                    throw new UserInputException("This mode needs saved AI models. Open AI providers and choose models to plan, check and correct the work. You can also choose a local or hybrid audit.");
             }
         }
     }
