@@ -30,7 +30,7 @@ from .source_grid import grid_tables as _grid_tables, retained_header_candidate
 from .source_store import ShardWriter, content_digest, iter_rows, publish_content
 from .source_archives import ARCHIVE_CONTRACT, ArchiveBudget, archive_format, members as archive_members, retain_member, verify_membership
 
-INDEX_VERSION = "v21"
+INDEX_VERSION = "v22"
 FORMATS = {
     *source_snapshots.FORMATS,
     ".xls",

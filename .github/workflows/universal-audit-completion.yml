@@ -34,6 +34,10 @@ jobs:
           engine.tests.test_named_json_adapter
           engine.tests.test_named_json_stream
           engine.tests.test_source_signatures
+          engine.tests.test_source_xls
+          engine.tests.test_source_xlsb
+          engine.tests.test_source_xlsb_integration
+          engine.tests.test_source_coverage_v3
           engine.tests.test_source_snapshots
           engine.tests.test_source_snapshot
           engine.tests.test_source_header_compatibility

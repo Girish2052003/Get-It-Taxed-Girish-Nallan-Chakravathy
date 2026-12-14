@@ -102,7 +102,7 @@ class SourceTextCompatibilityTests(unittest.TestCase):
                     self.assertEqual(hashes, {name: wb.digest_file(name) for name in hashes})
                     current = sources.index_sources(self.incoming, self.cache)
                     fresh = current["tables"][0]
-                    self.assertEqual("v21", current["index_version"])
+                    self.assertEqual("v22", current["index_version"])
                     self.assertNotEqual(table["data_path"], fresh["data_path"])
                     self.assertEqual(decoded, next(sources.iter_records(current, fresh["id"]))["values"]["Branch"])
                     self.assertTrue(self.calculate(current, fresh)[1]["passed"])
