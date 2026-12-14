@@ -1,0 +1,54 @@
+name: Supplemental live marine fee audit
+on:
+  push:
+    branches:
+      - 'diagnostics/live-finance/r11'
+
+permissions:
+  contents: read
+
+jobs:
+  transfer:
+    name: Marine fees / ${{ matrix.provider }} / ${{ matrix.model }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        model: ['qwen3-0.6b']
+        provider: ['llama.cpp']
+    steps:
+      - name: Fetch separate diagnostic scripts
+        uses: actions/checkout@v4
+        with:
+          path: diagnostic
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            scripts/financial_transfer.py
+            scripts/provider_trial.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Fetch only the exact R11 subject
+        uses: actions/checkout@v4
+        with:
+          path: subject
+          ref: '3eb3f30149700798e212e35a6c8051597cd58eca'
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r subject/engine/requirements.txt
+      - name: Run three modes with independent saved-workbook and inference checks
+        timeout-minutes: 55
+        run: >-
+          python -B diagnostic/scripts/financial_transfer.py --project subject
+          --provider "${{ matrix.provider }}" --model "${{ matrix.model }}"
+          --output "artifacts/financial-transfer-${{ matrix.provider }}-${{ matrix.model }}.json"
+      - name: Preserve the supplemental result including negative outcomes
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: financial-transfer-${{ matrix.provider }}-${{ matrix.model }}
+          path: artifacts/financial-transfer-${{ matrix.provider }}-${{ matrix.model }}.json
+          if-no-files-found: warn
+          retention-days: 7
