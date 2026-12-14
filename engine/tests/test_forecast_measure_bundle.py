@@ -86,7 +86,8 @@ class MeasureBundle(unittest.TestCase):
         for entry in out["measure_forecasts"]["results"]:
             report=entry["report"]
             self.assertNotIn("max_mae",report["settings"])
-            self.assertEqual(report["scenario"],report["predictions"])
+            self.assertEqual(report["scenario"],[])
+            self.assertNotIn("scenario_pct",report["decisions"])
 
     def test_live_request_and_previous_outcome_scope(self):
         app=Application(self.root/"state")
@@ -108,6 +109,42 @@ class MeasureBundle(unittest.TestCase):
         child=later["measure_forecasts"]["results"][0]["report"]
         self.assertEqual(child["outcome"]["windows"],2)
         self.assertEqual(child["outcome"]["mae"],"0")
+
+    def test_each_measure_and_resolution_has_its_own_frozen_scenario(self):
+        from unittest.mock import patch
+        app=Application(self.root/"state")
+        try:
+            request={**self.params,"mode":"deterministic","action":"forecast","company":"A","workspace_id":"W",
+                     "additional_metrics":["Quantity"],"frequencies":["monthly","quarterly"],
+                     "resolution_horizons":{"monthly":6,"quarterly":2},"multiresolution":True}
+            result=app.dispatch("workspace.run",request)
+            self.assertEqual(result["forecast"]["status"],"ok",result["message"])
+            choices=result["scenario_preview"]["options"]
+            self.assertEqual({(row["metric"],row["frequency"]) for row in choices},
+                             {("Sales","monthly"),("Sales","quarterly"),("Quantity","monthly"),("Quantity","quarterly")})
+            root=result["forecast"]
+            child=root["measure_forecasts"]["results"][0]["report"]
+            reports=[root,child,*(r for r in root["multiresolution"]["results"] if r["frequency"]!="monthly"),
+                     *(r for r in child["multiresolution"]["results"] if r["frequency"]!="monthly")]
+            by_receipt={r["receipt_sha256"]:r for r in reports}
+            original=deepcopy(result)
+            with patch("getittaxed.workspace._execute",side_effect=AssertionError("unexpected recomputation")):
+                for choice in choices:
+                    args={"mode":"deterministic","company":"A","workspace_id":"W",
+                          "receipt_sha256":choice["receipt_sha256"],"scenario_pct":"25"}
+                    preview=app.dispatch("workspace.scenario.preview",args)
+                    report=by_receipt[choice["receipt_sha256"]]
+                    self.assertEqual((preview["metric"],preview["frequency"]),(report["metric"],report["frequency"]))
+                    self.assertEqual(Fraction(preview["first"]["value"]),Fraction(report["predictions"][0]["value"])*Fraction(5,4))
+                    self.assertFalse(preview["forecast_is_audit_evidence"])
+                    with self.assertRaises(ValueError):
+                        app.dispatch("workspace.scenario.preview",{**args,"company":"Other"})
+            self.assertEqual(result,original)
+            app.dispatch("workspace.run",{"mode":"deterministic","prompt":"help"})
+            with self.assertRaises(ValueError):
+                app.dispatch("workspace.scenario.preview",args)
+        finally:
+            app.shutdown()
 
     def test_unavailable_primary_does_not_replace_it_with_another_measure(self):
         self.source.write_text("Month,Sales,Quantity\n"+"".join(

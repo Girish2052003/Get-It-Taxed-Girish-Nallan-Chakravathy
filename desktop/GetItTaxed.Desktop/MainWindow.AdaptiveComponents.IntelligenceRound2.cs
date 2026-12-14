@@ -20,7 +20,7 @@ public partial class MainWindow
     }
 
     private sealed record ComparisonProbe(ComboBox Period, ComboBox Dimension, ComboBox View, TextBlock Summary, Func<int> VisibleRows);
-    private sealed record ScenarioProbe(TextBox Percent, Slider Quick, Button Preview, TextBlock Summary,
+    private sealed record ScenarioProbe(ComboBox Choice, TextBox Percent, Slider Quick, Button Preview, TextBlock Summary,
         Func<JsonObject?> Last);
     private ComparisonProbe? probeComparison;
     private ScenarioProbe? probeScenario;
@@ -125,9 +125,9 @@ public partial class MainWindow
             string folder = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(data))!, "intelligence-round2-fixtures");
             Directory.CreateDirectory(folder);
             string file = Path.Combine(folder, "business.csv");
-            await File.WriteAllLinesAsync(file, new[] { "Date,Product,Customer,Sales" }.Concat(
+            await File.WriteAllLinesAsync(file, new[] { "Date,Product,Customer,Sales,Quantity" }.Concat(
                 Enumerable.Range(0, 36).SelectMany(i => new[] { 0, 1 }.Select(j => string.Create(CultureInfo.InvariantCulture,
-                    $"{new DateTime(2020, 1, 1).AddMonths(i):yyyy-MM-dd},P{j},C{(i+j)%3},{100+i+j}")))));
+                    $"{new DateTime(2020, 1, 1).AddMonths(i):yyyy-MM-dd},P{j},C{(i+j)%3},{100+i+j},{2+i+j}")))));
             async Task Click(Button button)
             {
                 wsProbeClick = null;
@@ -152,10 +152,16 @@ public partial class MainWindow
             int drivers = comparison.VisibleRows();
             comparison.View.SelectedItem = "Amounts";
             LearningRequire(comparison.VisibleRows() == 2, "Comparative amount selection did not bind.");
-            wsDimension.Text = ""; wsPrompt.Text = "Forecast sales for the next six months";
+            wsDimension.Text = ""; wsPrompt.Text = "Forecast sales and quantity for the next six months";
             await Click(wsSend);
             LearningRequire(wsLast["forecast"].Text("status") == "ok" && wsLast["forecast"]?["predictions"].Entries().Count() == 6,
                 "Forecast failed: " + wsStatus.Text);
+            var quantityReport=wsLast["forecast"]?["measure_forecasts"]?["results"].Entries().Single()["report"];
+            LearningRequire(quantityReport.Text("status")=="ok" && quantityReport?["predictions"].Entries().Count()==6,
+                "The additional measure forecast did not verify.");
+            var multiChart=probeChart ?? throw new InvalidOperationException("The forecast chart is missing.");
+            multiChart.View.SelectedItem="Forecast · Quantity · estimates";
+            LearningRequire(multiChart.Points.Children.Count==6,"The additional measure chart was not selected.");
             LearningRequire(probeScenario is null, "A secondary scenario panel was built before it was requested.");
             var guide = probeDeck!.Value.Controls.Children.OfType<Button>().Single(b => b.Content?.ToString() == "Explore a what-if");
             await Click(guide);
@@ -176,6 +182,18 @@ public partial class MainWindow
                 decimal changed = decimal.Parse(row.Text("value"), CultureInfo.InvariantCulture);
                 LearningRequire(changed == original * .8m, "Scenario arithmetic did not match the independent check.");
             }
+            scenario.Choice.SelectedItem=scenario.Choice.ItemsSource!.Cast<ScenarioChoice>().Single(x=>x.Metric=="Quantity");
+            LearningRequire(WsText(scenario.Percent)=="0","The secondary measure inherited a primary scenario assumption.");
+            scenario.Quick.Value=25; await Click(scenario.Preview);
+            var alternate=scenario.Last() ?? throw new InvalidOperationException("Additional forecast scenario was not returned.");
+            LearningRequire(alternate.Text("metric")=="Quantity" && alternate.Text("source_receipt_sha256")==quantityReport.Text("receipt_sha256")
+                && alternate["rows"].Entries().Count()==6 && JsonNode.DeepEquals(wsLast,frozen),
+                "The scenario did not bind to the selected measure's immutable receipt.");
+            foreach(var row in alternate["rows"].Entries())
+                LearningRequire(decimal.Parse(row.Text("value"),CultureInfo.InvariantCulture)==
+                    decimal.Parse(row.Text("baseline"),CultureInfo.InvariantCulture)*1.25m,"Additional measure scenario arithmetic disagreed.");
+            scenario.Choice.SelectedItem=scenario.Choice.ItemsSource!.Cast<ScenarioChoice>().Single(x=>x.Primary);
+            LearningRequire(WsText(scenario.Percent)=="-20","Switching forecast measures lost the previous scenario draft.");
             string scopedFile = Path.Combine(folder,"scoped-business.csv");
             await File.WriteAllLinesAsync(scopedFile, ["Date,Product,Region,Sales,Quantity",
                 "2024-12-31,A,East,1000,100","2025-01-01,A,East,12,2","2025-01-02,A,West,999,99",
@@ -199,9 +217,21 @@ public partial class MainWindow
             return new JsonObject { ["actual_controls"] = true, ["synthetic_only"] = true, ["scope_retained_and_cleared"]=true, ["additional_measure_total"]="9",
                 ["total"] = "8496", ["dimensions"] = 2, ["comparison_driver_rows"] = drivers,
                 ["forecast_periods"] = 6, ["scenario_pct"] = "-20", ["scenario_rows"] = rows.Length,
-                ["forecast_unchanged"] = true, ["receipt_bound"] = true, ["guided_action"] = true, ["deferred_panel"] = true };
+                ["forecast_unchanged"] = true, ["receipt_bound"] = true, ["guided_action"] = true, ["deferred_panel"] = true,
+                ["multiple_measure_forecasts"]=true, ["measure_chart_selection"]=true, ["measure_scenario_receipt"]=true, ["separate_scenario_drafts"]=true };
         }
         finally { engine = savedClient; ready = wasReady; RefreshWorkspaceAvailability(); }
+    }
+
+    private sealed record ScenarioChoice(string Receipt, string Metric, string Frequency, bool Primary)
+    {
+        public override string ToString() => Metric + " · " + JsonFields.Label(Frequency);
+    }
+
+    private sealed class ScenarioDraft(string percent)
+    {
+        public string Percent = percent;
+        public int Offset;
     }
 
     private void BuildScenarioBoard(StackPanel host, JsonObject result, JsonObject forecast, ResultDraft draft)
@@ -209,35 +239,63 @@ public partial class MainWindow
         string commitment = result["scenario_preview"].Text("receipt_sha256");
         string source = WsText(wsSource), mode = WorkspaceMode, company = wsSelectedCompany, workspace = wsSelectedWorkspace;
         if (commitment.Length != 64) return;
-        WsLabel(host, "Change the checked forecast without fitting another model. The resulting amounts are hypothetical, not observed values.");
-        var percent = new TextBox { Text = draft.ScenarioPercent ?? forecast["decisions"].Text("scenario_pct", "0") };
+        var choices = result["scenario_preview"]?["options"].Entries()
+            .Select(row => new ScenarioChoice(row.Text("receipt_sha256"), row.Text("metric"), row.Text("frequency"), row.Flag("primary")))
+            .ToArray() ?? [];
+        // Compatible with the previous single-forecast private engine.
+        if (choices.Length == 0) choices = [new(commitment, forecast.Text("metric"), forecast.Text("frequency"), true)];
+        if (choices.Any(c=>c.Receipt.Length!=64 || c.Metric.Length==0 || c.Frequency.Length==0)
+            || choices.Select(c=>c.Receipt).Distinct().Count()!=choices.Length
+            || choices.Count(c=>c.Primary && c.Receipt==commitment)!=1)
+            throw new UserInputException("The forecast preview choices are incomplete. Run a fresh forecast.");
+        WsLabel(host, "Choose a checked measure and time interval. Preview a proportional change without fitting another model. The resulting amounts are hypothetical.");
+        if (result["scenario_preview"].Number("omitted_for_memory") > 0)
+            WsLabel(host, "Some large forecast views cannot fit the temporary preview budget. Their saved estimates remain available.");
+        var selected = choices.FirstOrDefault(c=>c.Receipt==draft.ScenarioReceipt) ?? choices.Single(c=>c.Primary);
+        var selector = new ComboBox { ItemsSource=choices, SelectedItem=selected };
+        WsField(host, "Forecast to explore", selector, 260);
+        ScenarioDraft Get(ScenarioChoice c)
+        {
+            if (!draft.Scenarios.TryGetValue(c.Receipt,out var value))
+                draft.Scenarios[c.Receipt]=value=new ScenarioDraft(c.Primary?forecast["decisions"].Text("scenario_pct","0"):"0");
+            return value;
+        }
+        var state=Get(selected);
+        draft.ScenarioReceipt=selected.Receipt;
+        var percent = new TextBox { Text = state.Percent };
         var quick = new Slider { Minimum = -100, Maximum = 100, TickFrequency = 1, IsSnapToTickEnabled = true, Value = 0 };
-        if (decimal.TryParse(WsText(percent), NumberStyles.Number, CultureInfo.InvariantCulture, out decimal initial))
-            quick.Value = (double)Math.Clamp(initial, -100m, 100m);
+        void SyncQuick()
+        {
+            if (decimal.TryParse(WsText(percent), NumberStyles.Number, CultureInfo.InvariantCulture, out decimal initial))
+                quick.Value=(double)Math.Clamp(initial,-100m,100m);
+        }
+        SyncQuick();
         var controls = WsRow(host);
         WsField(controls, "Quick change (%)", quick, 210);
         WsField(controls, "Exact change (%)", percent, 145);
-        quick.ValueChanged += (_, _) => percent.Text = quick.Value.ToString("0", CultureInfo.InvariantCulture);
+        bool changing=false;
+        quick.ValueChanged += (_, _) => { if (!changing) percent.Text = quick.Value.ToString("0", CultureInfo.InvariantCulture); };
         var summary = WsLabel(host, "Choose Preview to calculate a new scenario.");
         var results = new StackPanel(); host.Children.Add(results);
         JsonObject? last = null;
         bool loading = false;
-        int offset = draft.ScenarioOffset;
+        int offset=state.Offset;
         bool Current() => ReferenceEquals(wsLast, result) && !closing && ready && WorkspaceMode == mode
             && WsText(wsSource) == source && wsSelectedCompany == company && wsSelectedWorkspace == workspace;
-        string Read()
+        string? ReadValue()
         {
             if (!decimal.TryParse(WsText(percent), NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint,
-                    CultureInfo.InvariantCulture, out decimal value) || value < -100m || value > 1000000m)
-                throw new UserInputException("Enter a percentage between -100 and 1000000.");
+                    CultureInfo.InvariantCulture, out decimal value) || value < -100m || value > 1000000m) return null;
             return value.ToString(CultureInfo.InvariantCulture);
         }
+        string Read() => ReadValue() ?? throw new UserInputException("Enter a percentage between -100 and 1000000.");
         async Task Preview(int page)
         {
             if (loading) return;
             if (!Current()) throw new UserInputException("Run a fresh forecast for the current data.");
             string chosen = Read();
-            var request = new JsonObject { ["mode"] = mode, ["receipt_sha256"] = commitment,
+            var choice=selected;
+            var request = new JsonObject { ["mode"] = mode, ["receipt_sha256"] = choice.Receipt,
                 ["scenario_pct"] = chosen, ["offset"] = page, ["limit"] = 24 };
             if (company.Length > 0) request["company"] = company;
             if (workspace.Length > 0) request["workspace_id"] = workspace;
@@ -246,14 +304,16 @@ public partial class MainWindow
             try
             {
                 var answer = await RequestAsync("workspace.scenario.preview", request);
-                if (!Current() || !ReferenceEquals(client, engine) || Read() != chosen) return;
-                if (answer.Text("kind") != "hypothetical_preview" || answer.Text("source_receipt_sha256") != commitment
+                if (!Current() || !ReferenceEquals(client, engine) || ReadValue() != chosen || selected!=choice) return;
+                if (answer.Text("kind") != "hypothetical_preview" || answer.Text("source_receipt_sha256") != choice.Receipt
+                    || answer.Text("metric") != choice.Metric
+                    || answer.Text("frequency",choice.Frequency)!=choice.Frequency
                     || !answer.Flag("verified_arithmetic") || answer.Flag("forecast_is_audit_evidence"))
                     throw new UserInputException("The private engine did not validate this scenario.");
-                draft.ScenarioPercent = chosen; draft.ScenarioOffset = offset = page;
+                state.Percent = chosen; state.Offset = offset = page;
                 last = answer;
                 results.Children.Clear();
-                summary.Text = $"Hypothetical {chosen}% · first {WsValue(answer["first"]?["value"])}"
+                summary.Text = $"{choice.Metric} · {choice.Frequency} · Hypothetical {chosen}% · first {WsValue(answer["first"]?["value"])}"
                     + $" · last {WsValue(answer["last"]?["value"])}";
                 WsLabel(results, answer.Text("assumptions"));
                 WsTable(results, "Scenario estimates", answer["rows"], "date", "value", ["baseline", "lower", "upper"]);
@@ -265,17 +325,35 @@ public partial class MainWindow
             }
             finally { loading = false; }
         }
-        percent.TextChanged += (_, _) => { draft.ScenarioPercent = WsText(percent); draft.ScenarioOffset = 0;
-            offset = 0; last = null; results.Children.Clear(); summary.Text = "Choose Preview to calculate this change."; };
+        void ClearPreview()
+        {
+            last=null; results.Children.Clear();
+            summary.Text="Choose Preview to calculate this change.";
+        }
+        percent.TextChanged += (_, _) =>
+        {
+            if (changing) return;
+            state.Percent=WsText(percent); state.Offset=offset=0; ClearPreview();
+        };
         var actions = WsRow(host);
         var calculate = WsButton(actions, "Preview what-if", () => Preview(0), true);
-        WsButton(actions, "Use change in next forecast", () =>
+        var apply = WsButton(actions, "Use change in next primary forecast", () =>
         {
-            if (!Current()) throw new UserInputException("Run a fresh forecast for the current data.");
+            if (!Current() || !selected.Primary) throw new UserInputException("Choose the primary forecast to update its scenario draft.");
             wsScenario.Text = Read();
             wsStatus.Text = "Scenario draft updated. Select Forecast to run or save a new forecast.";
             return Task.CompletedTask;
         });
-        if (IntelligenceProbe) probeScenario = new(percent, quick, calculate, summary, () => last);
+        WsVisible(apply,selected.Primary);
+        selector.SelectionChanged += (_,_) =>
+        {
+            if (selector.SelectedItem is not ScenarioChoice choice || choice==selected) return;
+            selected=choice; state=Get(choice); draft.ScenarioReceipt=choice.Receipt;
+            changing=true;
+            try { percent.Text=state.Percent; SyncQuick(); offset=state.Offset; }
+            finally { changing=false; }
+            ClearPreview(); WsVisible(apply,choice.Primary); ApplyWorkspaceAppearance();
+        };
+        if (IntelligenceProbe) probeScenario = new(selector,percent,quick,calculate,summary,()=>last);
     }
 }

@@ -41,8 +41,8 @@ public partial class MainWindow
         public double Zoom = 10;
         public int? RecommendationIndex;
         public bool ResolvedSuggestion;
-        public string? ComparisonPeriod, ComparisonDimension, ComparisonView, ScenarioPercent;
-        public int ScenarioOffset;
+        public string? ComparisonPeriod, ComparisonDimension, ComparisonView, ScenarioReceipt;
+        public readonly Dictionary<string,ScenarioDraft> Scenarios=new();
     }
     private readonly ConditionalWeakTable<JsonObject, ResultDraft> resultDrafts = new();
     private ResultDraft DraftFor(JsonObject response) => resultDrafts.GetValue(response, static _ => new ResultDraft());
