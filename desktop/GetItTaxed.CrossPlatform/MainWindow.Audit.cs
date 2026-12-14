@@ -195,7 +195,7 @@ public sealed partial class MainWindow
         Action(buttons, "Cancel this audit", () => ChangeRunAsync("audit.cancel", selectedRun.Text("run_id")), () => ready && IsActiveRun(selectedRun.Text("status")));
         Action(buttons, "Export diagnostics…", ExportDiagnosticsAsync);
         details.Children.Add(new Expander { Header = "Issues, saved evidence and run details", Content = historyDetails });
-        reportList.SelectionChanged += (_, _) => { clearHistoryReview?.Invoke(); RefreshActions(); };
+        reportList.SelectionChanged += (_, _) => { clearHistoryReview?.Invoke(); ResetComparisonSelection(); RefreshActions(); };
         var baseline = Section(page, "Compare an independently accepted report", "Select a generated report above. The baseline must cover the same company, branch and period. A saved comparison receipt does not change the audit's own verification status.");
         FileField(baseline, "Accepted workbook", baselinePath, false, "*.xlsx", "*.xlsm", "*.xltx");
         Field(baseline, "Company", baselineCompany); Field(baseline, "Branch (blank for all)", baselineBranch);
@@ -204,7 +204,7 @@ public sealed partial class MainWindow
         var compare = Row(baseline);
         Action(compare, "Compare every cell", CompareBaselineAsync, () => Idle && reportList.SelectedItem is ReportItem);
         Action(compare, "Open comparison receipt", () => { OpenLocal(baselineReceipt!); return Task.CompletedTask; }, () => baselineReceipt is not null && File.Exists(baselineReceipt));
-        baseline.Children.Add(baselineResult); refreshers["History"] = RefreshHistoryAsync;
+        baseline.Children.Add(baselineResult); BuildComparisonHistory(baseline); refreshers["History"] = RefreshHistoryAsync;
         BuildCorrectionPanel(page);
     }
     private async Task SelectRetainedModelsAsync(string id)
@@ -260,13 +260,17 @@ public sealed partial class MainWindow
     private async Task CompareBaselineAsync()
     {
         if (baselineConfirmed.IsChecked is not true) throw new InvalidOperationException("Confirm the independently accepted scope before comparing.");
+        string run = ReviewedRunId, report = SelectedReport(), owner = behaviorScope;
+        if (run.Length == 0) throw new UserInputException("Refresh the selected audit.");
         var result = await RequestAsync("acceptance.compare", new JsonObject
         {
             ["run_id"] = selectedRun.Text("run_id"), ["report_path"] = SelectedReport(), ["baseline_path"] = RequireFile(baselinePath, "accepted workbook"),
             ["baseline_confirmed"] = true, ["expected_scope"] = new JsonObject { ["company"] = Text(baselineCompany),
                 ["branch"] = Text(baselineBranch).Length == 0 ? null : Text(baselineBranch), ["period_start"] = Text(baselineStart), ["period_end"] = Text(baselineEnd) }
         }, TimeSpan.FromMinutes(10));
-        baselineReceipt = result.Text("receipt_path");
+        if (owner != behaviorScope || run != ReviewedRunId || report != CorrectionReportPath) return;
+        await LoadComparisonHistoryAsync(result.Text("receipt_sha256"));
+        if (owner != behaviorScope || run != ReviewedRunId || report != CorrectionReportPath) return;
         baselineResult.Text = $"{JsonFields.Label(result.Text("status"))} · {result.NumberText("compared_cells")} cells checked · {result.NumberText("mismatch_count")} differences\n" +
             string.Join(Environment.NewLine, result["issues"].Entries().Select(issue => issue.Text("reason")));
     }

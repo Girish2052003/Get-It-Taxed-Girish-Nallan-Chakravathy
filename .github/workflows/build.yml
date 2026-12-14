@@ -349,7 +349,7 @@ jobs:
     - name: Run Windows engine tests
       shell: pwsh
       run: |
-        python -m unittest discover -s engine/tests -v 2>&1 | Tee-Object -FilePath artifacts/windows-engine-regression.log
+        python scripts/run_engine_checks.py --target-receipt --output artifacts/platform-tests.json 2>&1 | Tee-Object -FilePath artifacts/windows-engine-regression.log
         if ($LASTEXITCODE -ne 0) { throw 'Windows engine regression failed; the complete diagnostic log is retained.' }
       env:
         PYTHONPATH: engine
@@ -361,6 +361,7 @@ jobs:
         path: |
           artifacts/windows-boundaries.log
           artifacts/windows-engine-regression.log
+          artifacts/platform-tests.json
         if-no-files-found: warn
     - name: Exercise local runtime with measured controller and inference architectures
       if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
@@ -484,7 +485,7 @@ jobs:
       shell: bash
       run: |
         mkdir -p artifacts
-        python -m unittest discover -s engine/tests -v 2>&1 | tee artifacts/native-engine-regression.log
+        python scripts/run_engine_checks.py --target-receipt --output artifacts/platform-tests.json 2>&1 | tee artifacts/native-engine-regression.log
       env:
         PYTHONPATH: engine
     - name: Preserve native regression diagnostics before installation
@@ -492,7 +493,9 @@ jobs:
       uses: actions/upload-artifact@v4
       with:
         name: POSIX-regression-log-${{ matrix.platform }}
-        path: artifacts/native-engine-regression.log
+        path: |
+          artifacts/native-engine-regression.log
+          artifacts/platform-tests.json
         if-no-files-found: warn
     - name: Verify real native credential persistence and locking
       if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
@@ -599,6 +602,10 @@ jobs:
     - uses: actions/download-artifact@v4
       with:
         pattern: ML-receipts-*
+        path: incoming
+    - uses: actions/download-artifact@v4
+      with:
+        pattern: '*-regression-log-*'
         path: incoming
     - name: Require this workflow's installed programs, selection cases and physical measurements
       env:

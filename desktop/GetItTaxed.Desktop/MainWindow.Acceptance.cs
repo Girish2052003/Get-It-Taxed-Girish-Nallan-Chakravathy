@@ -28,7 +28,7 @@ public partial class MainWindow
         content.Children.Add(new TextBlock { Text = "Compare an accepted report", Style = (Style)FindResource("CardTitle") });
         content.Children.Add(new TextBlock
         {
-            Text = "Select a generated branch report above, then choose Anna's accepted workbook for the same scope. The comparison checks all stored cells, original formulas, cached results and layout. Its receipt remains separate from the audit status.",
+            Text = "Select a generated branch report above, then choose the accepted workbook for the same scope. The comparison checks all stored cells, original formulas, cached results and layout. Its receipt remains separate from the audit status.",
             Style = (Style)FindResource("Hint"), Margin = new Thickness(0, 5, 0, 10)
         });
         var path = new DockPanel();
@@ -65,8 +65,9 @@ public partial class MainWindow
         buttons.Children.Add(acceptanceOpen);
         content.Children.Add(buttons);
         content.Children.Add(acceptanceResult);
+        BuildComparisonHistory(content);
         HistoryPage.Children.Add(new Border { Style = (Style)FindResource("Card"), Child = content });
-        ReportsList.SelectionChanged += (_, _) => RefreshAcceptanceAvailability();
+        ReportsList.SelectionChanged += (_, _) => { ResetComparisonSelection(); RefreshAcceptanceAvailability(); };
     }
 
     private void RefreshAcceptanceAvailability()
@@ -79,7 +80,7 @@ public partial class MainWindow
     {
         if (ReportsList.SelectedItem is not ReportRow report || historyRun is null)
             throw new UserInputException("Select a generated branch report in Audit history first.");
-        string baseline = RequireFile(acceptanceBaseline.Text, "Choose Anna's independently accepted workbook.");
+        string baseline = RequireFile(acceptanceBaseline.Text, "Choose an independently accepted workbook.");
         if (acceptanceConfirmed.IsChecked is not true)
             throw new UserInputException("Confirm that this accepted report covers the company, branch and period entered here.");
         var scope = new JsonObject
@@ -88,6 +89,9 @@ public partial class MainWindow
             ["branch"] = string.IsNullOrWhiteSpace(acceptanceBranch.Text) ? null : acceptanceBranch.Text.Trim(),
             ["period_start"] = acceptanceStart.Text.Trim(), ["period_end"] = acceptanceEnd.Text.Trim()
         };
+        var selected = ReviewedRunId;
+        if (selected.Length == 0) throw new UserInputException("Refresh the selected audit.");
+        var owner = behaviorScope;
         comparingAcceptance = true;
         acceptanceResult.Text = "Comparing the saved workbooks independently…";
         RefreshAcceptanceAvailability();
@@ -98,8 +102,9 @@ public partial class MainWindow
                 ["run_id"] = historyRun.Text("run_id"), ["report_path"] = report.Path,
                 ["baseline_path"] = baseline, ["expected_scope"] = scope, ["baseline_confirmed"] = true
             });
-            acceptanceReceipt = result.Text("receipt_path");
-            acceptanceOpen.IsEnabled = File.Exists(acceptanceReceipt);
+            if (owner != behaviorScope || selected != ReviewedRunId || report.Path != CorrectionReportPath) return;
+            await LoadComparisonHistoryAsync(result.Text("receipt_sha256"));
+            if (owner != behaviorScope || selected != ReviewedRunId || report.Path != CorrectionReportPath) return;
             string issues = string.Join(Environment.NewLine, result["issues"].Entries().Select(x => x.Text("reason")));
             acceptanceResult.Text = $"{result.Text("status").ToUpperInvariant()} · {result.NumberText("compared_cells")} cells checked · {result.NumberText("mismatch_count")} differences.\n{issues}\nThe complete comparison receipt is saved with this audit.";
         }

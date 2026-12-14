@@ -30,3 +30,13 @@ Include Lifelong-learning-validation, ML-receipts-model-assets and all five ML-r
 The optional library evidence separates retained interfaces, qualified fits or predictions, and unavailable adapters by target. A policy or a registered name cannot substitute for measured execution. The release workflow still needs the actual libraries and weights.
 
 The Windows recovery probe signs a temporary archive containing the exact staged population. The updater must reject a different test publisher, accept the correct one and check every file before the stable launcher exercises activation and rollback. Linux uses its isolated test pin. These are same-version tests. They cannot approve a production feed or replace the historical-client upgrade matrix. Production signing credentials are never supplied to these probes.
+
+## Regression coverage by platform
+
+The five hosted Python interpreters each run the complete discovered suite and write a separate platform-tests.json beside the human-readable regression log. Include every Windows-regression-log-* and POSIX-regression-log-* folder when reproducing the check. The installed comparison requires the exact test identifiers, source commit, release-input paths and measured interpreter architecture. It retains each raw source hash and compares cross-platform source text with checkout line endings normalized. Windows x86 results identify the x64 host explicitly.
+
+Each platform keeps its own skip list. The union lists tests that passed on some hosts and those without any passing host. A Linux result never changes the status of an unexecuted Windows test. Any individual failure still fails its job. Local private-fixture runs, native spreadsheet comparisons and external financial review stay separate.
+
+## Interpretation of the outcome
+
+A candidate may be installed on a verification host before it is suitable for production. The workflow retains tested packages as temporary build artifacts. A successful build, a verified sample audit, a recovery test or an installed comparison alone does not grant authorization to publish an update. Use the signed stable distribution for ordinary work until the integrated release check passes.

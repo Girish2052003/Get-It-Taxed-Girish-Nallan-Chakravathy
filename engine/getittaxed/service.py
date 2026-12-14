@@ -2164,6 +2164,9 @@ class Application:
                 if (self.active or self.reconfiguring or self.intelligence_busy or (self.ml_provisioner is not None and self.ml_provisioner.busy)) and method not in {"models.local.status", "models.local.cancel", "models.local.recommendations"}:
                     raise ValueError("Wait for active audits to finish before changing managed inference.")
                 return self.local_models.dispatch(method, params)
+        if method in {"acceptance.history", "acceptance.review"}:
+            from .acceptance_history import dispatch
+            return dispatch(self, method, params)
         if method == "acceptance.compare":
             from .acceptance import compare_run
             return compare_run(self, params)
@@ -2367,7 +2370,7 @@ def _serve_transport(data_dir, protocol_input):
                 request = json.loads(line, object_pairs_hook=unique_fields)
                 if not isinstance(request, dict) or not isinstance(request.get("id"), str):
                     raise ValueError("Invalid application request.")
-                if request["method"].startswith(("corrections.", "intelligence.alia.", "intelligence.behavior.", "intelligence.provisioning.")) or request["method"] == "intelligence.label_candidates" or request["method"] in {"audit.review", "workspace.clarify", "workspace.bind_snapshot", "audit.export", "audit.consolidation.options", "audit.consolidate", "workspace.ocr.inspect", "workspace.ocr.confirm", "workspace.discover", "workspace.run", "workspace.save", "workspace.reset", "workspace.settings", "models.list", "models.test", "models.catalog", "models.capabilities", "models.local.recommendations", "hardware.discover", "credentials.unlock", "updates.check", "updates.download", "updates.inspect", "acceptance.compare", "audit.reconfigure", "memory.import_history", "memory.export", "memory.backup", "memory.import", "memory.approve", "memory.delete", "memory.feedback", "intelligence.train", "intelligence.evaluate", "intelligence.promote", "intelligence.rollback", "intelligence.export", "intelligence.import", "intelligence.forget", "intelligence.feedback", "intelligence.demo", "intelligence.runtime.import", "intelligence.runtime.status", "intelligence.recommendations", "intelligence.preference", "intelligence.status", "intelligence.algorithms"}:
+                if request["method"].startswith(("corrections.", "intelligence.alia.", "intelligence.behavior.", "intelligence.provisioning.")) or request["method"] == "intelligence.label_candidates" or request["method"] in {"audit.review", "workspace.clarify", "workspace.bind_snapshot", "audit.export", "audit.consolidation.options", "audit.consolidate", "workspace.ocr.inspect", "workspace.ocr.confirm", "workspace.discover", "workspace.run", "workspace.save", "workspace.reset", "workspace.settings", "models.list", "models.test", "models.catalog", "models.capabilities", "models.local.recommendations", "hardware.discover", "credentials.unlock", "updates.check", "updates.download", "updates.inspect", "acceptance.compare", "acceptance.history", "acceptance.review", "audit.reconfigure", "memory.import_history", "memory.export", "memory.backup", "memory.import", "memory.approve", "memory.delete", "memory.feedback", "intelligence.train", "intelligence.evaluate", "intelligence.promote", "intelligence.rollback", "intelligence.export", "intelligence.import", "intelligence.forget", "intelligence.feedback", "intelligence.demo", "intelligence.runtime.import", "intelligence.runtime.status", "intelligence.recommendations", "intelligence.preference", "intelligence.status", "intelligence.algorithms"}:
                     slow_requests.submit(respond, request)
                 else:
                     respond(request)

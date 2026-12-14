@@ -13,7 +13,7 @@ workbook, requesting the same delivered page twice fails that attempt even if
 the model changes its notes. Empty declarations that omit a prepared output or
 scope without raising an issue also fail. The next two attempts can use a
 smaller response schema. The original workbook evidence is delivered again.
-The last allowed attempt keeps the complete planning language available.
+The last inventory attempt normally uses the complete planning language.
 
 On the third inventory attempt, a labelled form can put each original heading
 or question immediately next to the model's answer. The second source-mapping
@@ -24,6 +24,27 @@ would exceed the byte budget, the shorter form remains available. The model
 must answer every question again. No earlier partial answer is copied into
 the new proposal. The engine validates both spellings and checks the same
 expanded declaration. These changes do not add attempts or provider calls.
+
+When the third inventory attempt misclassifies output roles, the final repair
+can ask the model to compare three complete assignments of those roles.
+The assignments cover the same original locations with the same set of
+roles. They compare the alignment suggested by the current workbook grammar
+with shifts of one position in either direction, representing skipped or
+extra locations. The comparison is skipped if an assignment repeats, any
+location has a fixed answer, or the request would exceed the context limit.
+The application orders options by a digest of original evidence, pass and
+option contents so the choice letters are reproducible and carry no ranking.
+Each model must choose one complete assignment or indicate uncertainty.
+Each must also select scope, citations, policy and comparison afresh.
+
+For two or three eligible source columns, the third source-mapping attempt
+can compare every one-to-one projection after an individual column error.
+The physical header and scope fields remain separate model decisions. The
+final source-mapping attempt retains the full language. For both comparisons,
+the original evidence accompanies every choice. The primary proposal, blind
+pass and verifier retain separate roles. Reviewers receive the actual
+expanded proposal without the menu. Retained choices must reproduce the
+same field decisions and expanded proposal on resume.
 
 The agent selects the company and date citations, comparison, branch policy,
 duplicate policy and role of each potential output. Every question permits an
@@ -77,7 +98,7 @@ contracts.
 
 ## Reproduction
 
-Run `python -m unittest engine.tests.test_guided_planning engine.tests.test_contextual_decisions` with the engine on
+Run `python -m unittest engine.tests.test_guided_planning engine.tests.test_contextual_decisions engine.tests.test_assignment_repair` with the engine on
 the Python module search path. The local protocol doubles exercise a failed
 retrieval loop and real service execution, including a separate inspection
 schedule with moved cells, reordered fields, duplicate events, an inclusive

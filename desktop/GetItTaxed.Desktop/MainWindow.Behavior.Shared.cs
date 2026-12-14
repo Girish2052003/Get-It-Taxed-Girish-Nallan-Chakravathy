@@ -162,6 +162,7 @@ public partial class MainWindow
             RenderBehaviorSuggestions([]); behaviorScope = nextScope;
             clearLiveReview?.Invoke();
             clearHistoryReview?.Invoke();
+            ResetComparisonSelection();
             correctionRevision++; correctionEntries = []; correctionReviews.ItemsSource = Array.Empty<CorrectionEntry>();
             correctionDetails.Text = ""; correctionLoadedRun = "";
         }

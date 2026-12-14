@@ -531,6 +531,7 @@ def discover(template):
     scope, consumed, issues = _scope(template, original, entries)
     intents, requirements, used_labels = {}, [], set(consumed)
     unlocated = defaultdict(list)
+    possible_labels = []
     from ..invoice_reports import discover as invoice_reports
     from ..sales_return_reports import discover as sales_return_reports
     from ..comparison_reports import discover as comparison_reports
@@ -600,7 +601,16 @@ def discover(template):
                     unlocated[target_sheet, target].append(([ref, *associated], error))
                     continue
         if target is None:
-            issues.append({"category": error.category if error else "ambiguous", "reason": str(error) if error else "The instruction has no uniquely evidenced output location.", "sheet": ref["sheet"], **({"cell": ref["cell"]} if "cell" in ref else {"instruction_id": ref["instruction_id"]})})
+            issue = {"category": error.category if error else "ambiguous",
+                     "reason": str(error) if error else "The instruction has no uniquely evidenced output location.",
+                     "sheet": ref["sheet"], **({"cell": ref["cell"]} if "cell" in ref else {"instruction_id": ref["instruction_id"]})}
+            if (error and error.category == "unsupported" and "cell" in ref and not associated
+                    and not looks_metric and cell.get("style")):
+                from .label_context import nominal_label
+                if nominal_label(ref["text"], MATERIAL):
+                    possible_labels.append((ref, issue))
+                    continue
+            issues.append(issue)
             continue
         metric = "output" if error else intent["aggregate"] if intent["kind"] == "aggregate" and not intent["group_by"] else "table" if intent["kind"] == "table" or intent["group_by"] else "output" if intent["kind"] == "approved_method" else intent["kind"]
         req = {"sheet": target_sheet, "target": target, "metric": metric, "description": text, "refs": [ref, *associated]}
@@ -642,6 +652,9 @@ def discover(template):
         if key[1]:
             requirements.append({"sheet": key[0], "target": key[1], "metric": "output", "description": reason, "refs": [ref]})
             intents[key] = {"error": {"category": "ambiguous", "reason": reason}}
+    if possible_labels:
+        from .label_context import resolve_labels
+        resolve_labels(template, possible_labels, original, scope, requirements, intents, issues)
     try:
         manifest = make_manifest(template, requirements, issues=issues)
     except PlanError:

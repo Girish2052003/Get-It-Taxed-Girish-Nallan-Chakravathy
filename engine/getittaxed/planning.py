@@ -510,7 +510,7 @@ class TemplatePlanner:
         if form is not None:
             # Even a repair-only spelling changes the retained meaning of
             # this checkpoint. Never reset an attempt on a contract change.
-            contract = [contract, form.contract(), REVIEW_SCHEMA, SECURITY]
+            contract = [contract, form.contract(data), REVIEW_SCHEMA, SECURITY]
         return fingerprint([self.input_identity, system, data, contract])
 
     def _form(self, data):
@@ -533,10 +533,18 @@ class TemplatePlanner:
             raise PlanningContractIncompatible(identity, state["fingerprint"], digest)
         if state.get("accepted"):
             form = self._form(data)
+            if "interpretation" in state and (form is None or "decisions" not in state):
+                raise PlanningPaused("Retained comparison lacks its original field decisions.")
             if form is not None and "decisions" in state:
                 # The editable workbook is not consulted on resume. Reproduce
                 # the retained expansion from the same immutable originals.
                 try:
+                    comparison = form.comparison(SECURITY, {"input": data, "attempt": state["attempts"]},
+                                                 state.get("rejections"))
+                    if comparison:
+                        comparison.check_retained(state.get("interpretation"), state["decisions"])
+                    elif "interpretation" in state:
+                        raise PlanError("Retained comparison has no matching response form.")
                     expanded = self._expand_decisions(form, state["decisions"], data, schema)
                 except (ProviderError, ValueError, TypeError, KeyError) as error:
                     raise PlanningPaused("Retained guided decisions no longer pass the original checks.") from error
@@ -564,20 +572,25 @@ class TemplatePlanner:
                 payload = {"input": data, "previous_failure": state.get("failure"), "attempt": state["attempts"]}
                 proposal = state.get("proposal")
                 form = self._form(data)
-                # Keep the original measured inventory dispatch and the last
-                # general-language attempt. A supported closed form can help
-                # after a failed declaration without buying another attempt.
-                if state["attempts"] == max_attempts or (schema == INVENTORY_SCHEMA and state["attempts"] == 1):
+                # Keep the measured first inventory dispatch. A last inventory
+                # repair can compare complete assignments after field mistakes.
+                # All other final attempts use the full planning language.
+                comparison = form.comparison(SECURITY, payload, state.get("rejections")) if form else None
+                if ((state["attempts"] == max_attempts and comparison is None)
+                        or (schema == INVENTORY_SCHEMA and state["attempts"] == 1)):
                     form = None
                 if proposal is None:
                     if form is None:
                         proposal = self._ask(proposal_role, system, payload, schema, state)
                     else:
                         checkpoint_stage = "decision"
-                        decisions = form.request(self.gateway, proposal_role, SECURITY, payload)
+                        decisions = form.request(self.gateway, proposal_role, SECURITY, payload,
+                                                 comparison=comparison)
                         checkpoint_stage = "expansion"
                         proposal = self._expand_decisions(form, decisions, data, schema)
                         state["decisions"] = decisions
+                        if comparison:
+                            state["interpretation"] = comparison.selected
                     _cancelled(self.cancel)
                     if checker:
                         checkpoint_stage = "validation"
@@ -590,6 +603,8 @@ class TemplatePlanner:
                 if review_role is not None:
                     checkpoint_stage = "review"
                     if form is not None:
+                        if comparison:
+                            comparison.check_retained(state.get("interpretation"), state["decisions"])
                         if proposal != self._expand_decisions(form, state.get("decisions"), data, schema):
                             raise PlanError("Retained model decisions do not reproduce the proposed interpretation.")
                         review = form.request(self.gateway, review_role, SECURITY,
@@ -652,7 +667,7 @@ class TemplatePlanner:
                     state["failure_details"] = {"kind": "inventory_validation", "attempt": state["attempts"], "issues": exc.issues}
                 else:
                     state.pop("failure_details", None)
-                for k in ("proposal", "decisions", "planner_retrieval", "verifier_retrieval", "attempt_start_calls"):
+                for k in ("proposal", "decisions", "interpretation", "planner_retrieval", "verifier_retrieval", "attempt_start_calls"):
                     state.pop(k, None)
                 atomic_json(self.state_path, self.state)
         raise PlanError(f"{identity} remains unresolved after {max_attempts} attempts: {state.get('failure', 'unknown failure')}")

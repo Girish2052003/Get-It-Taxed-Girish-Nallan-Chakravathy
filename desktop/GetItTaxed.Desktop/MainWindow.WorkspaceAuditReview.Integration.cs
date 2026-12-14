@@ -53,6 +53,7 @@ public partial class MainWindow
                 text.Contains("transactions.csv", StringComparison.Ordinal),
                 "Report evidence did not match the selected workbook.");
         }
+        await ExerciseComparisonHistoryAsync(demo, click);
         string path = CorrectionReportPath;
         var original = (provider.Text, correctionReason.Text, wsPrompt.Text);
         int category = reviewCorrectionCategory.SelectedIndex;
@@ -79,6 +80,7 @@ public partial class MainWindow
         }
         return new JsonObject
         {
+            ["unconfirmed_comparison_reopened"] = true, ["comparison_showed_observation_and_source"] = true,
             ["scope_and_period"] = true, ["plan_instructions"] = true, ["report_count"] = 2,
             ["report_open_enabled"] = true, ["correction_form_enabled"] = true,
             ["evidence_clicks"] = 2, ["branch_evidence_isolated"] = true, ["selection_and_drafts_preserved"] = true

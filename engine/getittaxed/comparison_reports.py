@@ -12,8 +12,8 @@ from openpyxl.utils.cell import coordinate_to_tuple, get_column_letter
 
 from .invoice_reports import _day, _key, _layout, _scope
 from . import order_reports
-from .relation_schema import demand
-from .source_scope import metadata_scope, normalized
+from .relation_schema import RelationError, demand, source_labels, validate_query_schema
+from .source_scope import contains_identity, metadata_scope, normalized
 
 _CAPTIONS = {
     "bill": re.compile(
@@ -110,6 +110,52 @@ def discover(entries):
             }
 
 
+def _closing_valuation(text):
+    return re.fullmatch(r"(?:valuation of closing (?:stock|inventory)|closing (?:stock|inventory) valuation)",
+                        normalized(text.replace("_", " ")))
+
+
+def _valuation_exclusions(req, intent, tables, selected, candidates):
+    """Distinguish a declared closing valuation from a period multi-rate register.
+
+    Both can contain every requested physical field. A closing valuation
+    alone cannot establish multiple observed rates during a period.
+    Never infer a snapshot date, recast its quantities or rely on its filename.
+    """
+    citation = req["output_columns"][intent["roles"].index("rate")]["refs"][0]
+    term = citation["text"].strip()
+    positives = [(table["id"], text) for table in tables if table["id"] in selected
+                 for text in source_labels(table, "preamble")
+                 if _key(text) in _TITLES["batch"] and contains_identity(text, term)]
+    if not positives:
+        return []
+    ident, title = positives[0]
+    exclusions = []
+    for table in tables:
+        if table["id"] not in candidates:
+            continue
+        meta = table["metadata"]
+        labels = source_labels(table, "preamble")
+        # Demand affirmative evidence from the original preamble and header.
+        # Generic stock lists, an undated export alone, or a filename cannot
+        # rule out an additional rate partition.
+        valuation = [s for s in labels if _closing_valuation(s)]
+        header = (meta.get("header_candidate") or {}).get("values", [])
+        if (len(valuation) != 1 or any(contains_identity(s, term) or re.search(
+                r"\b(?:rates?|prices?)\b", normalized(s.replace("_", " "))) for s in labels)
+                or any(len([v for v in row["values"] if v not in (None, "")]) != 1
+                       for row in meta.get("preamble", []))
+                or sum(_key(h) in {"value", "stockvalue", "inventoryvalue", "closingvalue"} for h in header) != 1
+                or any(sum(_key(h) in _FIELDS["batch"][role] for h in header) != 1 for role in ("rate", "quantity"))):
+            continue
+        exclusions.append({
+            "table_id": table["id"], "reason": "different_dataset", "requirement": citation,
+            "selected": {"kind": "preamble", "table_id": ident, "value": title, "term": term},
+            "candidate": {"kind": "preamble", "value": valuation[0]},
+        })
+    return exclusions
+
+
 def compile_report(req, intent, inventory, scope):
     kind = intent["comparison"]
     if kind == "order":
@@ -135,6 +181,9 @@ def compile_report(req, intent, inventory, scope):
         if not declarations:
             continue
         demand(len(declarations) == 1, "ambiguous", "Multiple declarations for one physical report")
+        if kind == "batch":
+            demand(not any(_closing_valuation(s) for s in source_labels(table, "preamble")), "ambiguous",
+                   "A single export declares both closing valuation and multiple rates")
         evidence = _scope(table, scope, inventory)
         dimensions, _ = metadata_scope(table, evidence)
         office = normalized(dimensions["branch"])
@@ -154,10 +203,24 @@ def compile_report(req, intent, inventory, scope):
         inputs.append({"type": "source", "table_id": table["id"], "fields": fields, "scope_fields": {},
                        "scope_evidence": evidence, "header": _layout(table, req["output_columns"][0]["refs"][0])})
     demand(inputs, "missing", "No current export establishes the requested population")
-    return {"type": "table", "observed_comparison": kind, "partial_output_contract": 1,
-            **({"order_loss_bounds": intent["bounds"]} if kind == "order" else {}),
-            "columns": columns, "column_offsets": [h["column_offset"] for h in req["output_columns"]],
-            "include_headers": False, "relation": inputs[0] if len(inputs) == 1 else {"type": "union", "inputs": inputs}}
+    op = {"type": "table", "observed_comparison": kind, "partial_output_contract": 1,
+          **({"order_loss_bounds": intent["bounds"]} if kind == "order" else {}),
+          "columns": columns, "column_offsets": [h["column_offset"] for h in req["output_columns"]],
+          "include_headers": False, "relation": inputs[0] if len(inputs) == 1 else {"type": "union", "inputs": inputs}}
+    # Check before emitting a compiled task. Unproved partitions must block this
+    # comparison without invalidating the structural plan for unrelated tasks.
+    try:
+        validate_query_schema(op, inventory)
+    except RelationError as exc:
+        candidates = set(getattr(exc, "candidate_ids", []))
+        if kind != "batch" or not candidates:
+            raise
+        exclusions = _valuation_exclusions(req, intent, inventory["tables"], {i["table_id"] for i in inputs}, candidates)
+        if not exclusions:
+            raise
+        op["population_exclusions"] = exclusions
+        validate_query_schema(op, inventory)
+    return op
 
 
 def check_grounding(task, cells, context):

@@ -169,7 +169,8 @@ def installed(platform, desktop, arch, portable, build):
            filtered_followup_total="900", exact_value="900")
     fields(workspace["history_review"], scope_and_period=True, plan_instructions=True, report_count=2,
            report_open_enabled=True, correction_form_enabled=True, evidence_clicks=2, branch_evidence_isolated=True,
-           selection_and_drafts_preserved=True)
+           selection_and_drafts_preserved=True, unconfirmed_comparison_reopened=True,
+           comparison_showed_observation_and_source=True)
     flags(controls["adaptive_workspace"], "recommendation_preserved_drafts",
           "inline_correction_pending_confirmation_and_followup_guards")
     factory = workspace["factory"]
@@ -345,6 +346,8 @@ def review(directory, sha, run):
     learning = compare_learning(read("Lifelong-learning-validation","lifelong-learning.json"),implementation_identity())
     from verify_v07_ml import verify_ml
     ml = verify_ml(read, sha)
+    from verify_platform_suites import compare_suites
+    outcomes = compare_suites(read,suite,current)
     native = {}
     for p in sorted(PLATFORMS):
         windows = p.startswith("win-")
@@ -358,7 +361,7 @@ def review(directory, sha, run):
     (_, master, _), (_, additions, observations) = admit(report)
     return {"schema":1,"commit":sha,"source_sha256":current["bundle_sha256"],"run":int(run),
             "version": CANDIDATE, "input_sha256":commitments, "native":native, "installers":installers,
-            "qualified_adapters":ml, "chronological_synthetic_comparison":learning, "cold_and_repeat_seconds":timings, "additional_scoped_passes":observations,
+            "platform_test_inventory":outcomes, "qualified_adapters":ml, "chronological_synthetic_comparison":learning, "cold_and_repeat_seconds":timings, "additional_scoped_passes":observations,
             "master_summary":master,"amendment_summary":additions, "publication_allowed":False,
             "limits":["Only accepted with original same-run hosted artifacts and verified workflow provenance.",
                       "OS input events and pressure in the three-mode visual tests are simulated.",

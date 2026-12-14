@@ -120,6 +120,60 @@ class ObservedPrices(unittest.TestCase):
         self.assertEqual(1, len(comparison["selected_nonpositive_quantities"]))
         self.assertTrue(all(u["category"] == "ambiguous" for u in result["unresolved_cells"]))
 
+    def valuation_case(self, title="Closing Inventory Valuation", value="Stock value", extra=None, filename="ledger"):
+        self.save(self.src / (filename + ".xlsx"), [
+            ["Wave"], ["Branch: Bay"], [title], [extra],
+            ["Company", "Item Name", "Pack", "Qty", "Batch", "Rate", value],
+            ["Wave", "Gem", "Small", 2, "0001", 85, 170],
+        ], [1, 2, 3, 4])
+        self.master("List products in the same batch with multiple rates",
+                    ["Maker", "Item", "Pack", "Quantity", "Lot", "Rate", "Variance %"])
+        self.export("Multi-rate items", ["Company", "Rack", "Item Name", "Pack", "Qty", "Batch", "Rate"], [
+            ["Wave", "A", "Gem", "Small", 2, "0001", 3],
+            ["Wave", "B", "Gem", "Small", 3, "0001", 4],
+        ])
+        return self.plan()
+
+    def test_batch_separates_declared_valuation_with_provenance_and_no_implied_office_coverage(self):
+        task = self.valuation_case()
+        result = self.execute(task)
+        self.assertEqual(["3", "4"], [row[5] for row in result["value"]])
+        (receipt,) = result["evidence"]["population_exclusions"]
+        rule = receipt["rule"]
+        self.assertEqual("Rate", rule["requirement"]["text"])
+        self.assertEqual("Multi-rate items", rule["selected"]["value"])
+        self.assertEqual("Closing Inventory Valuation", rule["candidate"]["value"])
+        self.assertEqual(64, len(receipt["index_sha256"]))
+        for field in ("candidate", "selected"):
+            altered = deepcopy(task)
+            altered["operation"]["population_exclusions"][0][field]["value"] = "Generic"
+            self.assertEqual("ungrounded_requirement", self.execute(altered, "unresolved")["category"])
+        forged = deepcopy(result)
+        forged["evidence"]["population_exclusions"] = []
+        self.assertFalse(execution.verify_task(task, forged, self.context)["passed"])
+        removed = deepcopy(task)
+        del removed["operation"]["population_exclusions"]
+        self.assertFalse(self.execute(removed, "unresolved").get("writes"))
+        self.context["scope"]["branch"] = "Bay"
+        self.assertEqual("missing", self.execute(task, "unresolved")["category"])
+
+    def test_unclassified_compatible_partition_withholds_comparison_without_aborting_plan(self):
+        for case in ({"title": "Inventory"}, {"value": "Warehouse"}, {"extra": "Supplementary rates"}):
+            with self.subTest(case=case):
+                task = self.valuation_case(**case)
+                self.assertEqual("unresolved", task["kind"])
+                self.assertIn("Unaccounted compatible source partitions", task["operation"]["reason"])
+                self.assertEqual("ambiguous", task["operation"]["category"])
+        # A proved exclusion cannot also exempt a second, unproved source.
+        task = self.valuation_case(title="Valuation_of_closing_stock", filename="other")
+        self.assertEqual("unresolved", task["kind"])
+        self.assertIn("partitions (1)", task["operation"]["reason"])
+
+    def test_batch_never_counts_a_mixed_valuation_and_rate_register(self):
+        task = self.valuation_case(extra="Multiple batch rates")
+        self.assertEqual("unresolved", task["kind"])
+        self.assertIn("both closing valuation and multiple rates", task["operation"]["reason"])
+
     def test_bill_preserves_section_identity_exact_zero_and_both_strict_tests(self):
         task = self.bill()
         result = self.execute(task)

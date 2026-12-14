@@ -70,6 +70,7 @@ class RecordedResult(unittest.TextTestResult):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--target-receipt", action="store_true", help="Include the interpreter ABI and checkout identity")
     args = parser.parse_args()
     before = capture()
     suite = unittest.defaultTestLoader.discover(str(ROOT / "engine/tests"), pattern="test*.py")
@@ -86,6 +87,11 @@ def main():
                "source_unchanged": stable, "records_complete": records_complete,
                "seconds": round(time.monotonic() - started, 6), "tests_run": result.testsRun,
                "skipped": len(result.skipped), "tests": result.records}
+    if args.target_receipt:
+        from getittaxed.architecture import architecture_info
+        from verify_platform_suites import checkout_identity
+        receipt["measured_architecture"] = architecture_info()
+        receipt["normalized_checkout_sha256"] = checkout_identity(after)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(receipt, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return 0 if passed else 1

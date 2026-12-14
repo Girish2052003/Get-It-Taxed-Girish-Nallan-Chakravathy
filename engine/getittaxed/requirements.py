@@ -155,8 +155,12 @@ def _addressed_scalar(sheet, ref):
         if not delivered:
             delivered = re.fullmatch(r"((?:write|enter|report|record|display|show|put)\s+.+?)\s+to\s+" +
                                      location, payload, re.I)
-            if not delivered or re.search(r"\swhere\s", delivered[1], re.I):
+            if delivered and re.search(r"\swhere\s", delivered[1], re.I):
                 return
+        if not delivered:
+            delivered = re.fullmatch(r"(.+?)\s+(?:at|in|into)\s+" + location, payload, re.I)
+        if not delivered:
+            return
         operation, target = delivered.groups()
     target = target.upper().replace("$", "")
     op_words = "|".join(re.escape(token) for words in _COMPARATORS.values() for token in words)
