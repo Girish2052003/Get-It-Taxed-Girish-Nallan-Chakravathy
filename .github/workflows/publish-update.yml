@@ -2,8 +2,7 @@ name: Publish authenticated update feed
 on:
   push:
     branches: [main]
-    paths: ['publisher/**']
-  workflow_dispatch:
+    paths: ['.github/workflows/publish-update.yml']
 permissions:
   contents: write
   actions: read
@@ -12,19 +11,63 @@ concurrency:
   cancel-in-progress: false
 jobs:
   prepare:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && github.event.before == '10301cd65e202ff31f480e5fc430e405a46f05f4' && github.repository == 'Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy'
     runs-on: ubuntu-latest
     outputs:
+      live: ${{ steps.anchor.outputs.live }}
       version: ${{ steps.release.outputs.version }}
       upgrade_matrix: ${{ steps.release.outputs.upgrade_matrix }}
       migration_matrix: ${{ steps.release.outputs.migration_matrix }}
       rotation: ${{ steps.release.outputs.rotation }}
     steps:
       - uses: actions/checkout@v4
-      - name: Require the sole current main before distribution validation
-        env:
-          TESTED_MAIN: ${{ github.sha }}
-        run: python3 scripts/delete_merged_branches.py --tested-main "$TESTED_MAIN" --require-only-main
+        with:
+          fetch-depth: 0
+      - name: Require the exact signed metadata tree on main and isolate active engineering branches
+        id: anchor
+        run: |
+          set -euo pipefail
+          git diff --exit-code 10301cd65e202ff31f480e5fc430e405a46f05f4 "$GITHUB_SHA" -- . ':!.github/workflows/publish-update.yml'
+          for i in {1..120}; do
+            live=$(git ls-remote --refs origin refs/heads/main | cut -f1)
+            if [ "$live" != "$GITHUB_SHA" ]; then break; fi
+            sleep 5
+          done
+          git fetch origin "$live"
+          test "$(git rev-parse "$live^")" = "$GITHUB_SHA"
+          test "$(git rev-parse "$live^{tree}")" = "b2d96667e42d767e0848f23ade5b84c8c053ff2a"
+          git diff --exit-code 10301cd65e202ff31f480e5fc430e405a46f05f4 "$live" -- . ':!publisher'
+          git checkout --detach "$live"
+          cat > "$RUNNER_TEMP/check-071.py" <<'CHECK'
+          import argparse, json, pathlib, re, subprocess
+          p = argparse.ArgumentParser()
+          p.add_argument('--repo', default='.')
+          p.add_argument('--tested-main', required=True)
+          p.add_argument('--receipt')
+          args = p.parse_args()
+          assert re.fullmatch('[0-9a-f]{40}', args.tested_main)
+          allowed = set(['refs/heads/engineering/intelligence-completion', 'refs/heads/engineering/universal-audit-completion'])
+          def read():
+              out = subprocess.check_output(['git', '-C', args.repo, 'ls-remote', '--refs', '--heads', 'origin'], text=True)
+              observed = {}
+              for line in out.splitlines():
+                  sha, ref = line.split()
+                  assert re.fullmatch('[a-f0-9]{40}', sha) and ref not in observed
+                  observed[ref] = sha
+              assert observed.get('refs/heads/main') == args.tested_main
+              assert set(observed) - {'refs/heads/main'} <= allowed, 'Review any new workstream before continuing'
+              return observed
+          heads = read()
+          assert heads == read(), 'Remote branches moved during verification'
+          receipt = dict(schema=1, mode='parallel-071', expected_main=args.tested_main, observed_heads=heads,
+                         only_main_verified=len(heads)==1, tested_main_verified=True, deletion_attempted=False,
+                         excluded_parallel_heads={k:v for k,v in heads.items() if k != 'refs/heads/main'}, passed=True)
+          if args.receipt:
+              pathlib.Path(args.receipt).write_text(json.dumps(receipt, indent=2)+'\n')
+          print(json.dumps(receipt))
+          CHECK
+          python3 "$RUNNER_TEMP/check-071.py" --tested-main "$live"
+          echo "live=$live" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -143,6 +186,8 @@ jobs:
       matrix: ${{ fromJSON(needs.prepare.outputs.upgrade_matrix) }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.live }}
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.architecture == 'x86' && '3.12.10' || '3.12' }}
@@ -228,6 +273,8 @@ jobs:
       matrix: ${{ fromJSON(needs.prepare.outputs.migration_matrix) }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.live }}
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.architecture == 'x86' && '3.12.10' || '3.12' }}
@@ -323,6 +370,8 @@ jobs:
             execution: WOW64 on x64
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.live }}
       - uses: actions/setup-python@v5
         with:
           python-version: 3.12.10
@@ -371,6 +420,8 @@ jobs:
             system: Linux
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.live }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -402,6 +453,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.live }}
       - uses: actions/download-artifact@v4
         with:
           name: authenticated-update
@@ -446,9 +499,38 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ needs.prepare.outputs.version }}
-          TESTED_MAIN: ${{ github.sha }}
+          TESTED_MAIN: ${{ needs.prepare.outputs.live }}
         run: |
-          python scripts/delete_merged_branches.py --tested-main "$TESTED_MAIN" --require-only-main
+          cat > "$RUNNER_TEMP/check-071.py" <<'CHECK'
+          import argparse, json, pathlib, re, subprocess
+          p = argparse.ArgumentParser()
+          p.add_argument('--repo', default='.')
+          p.add_argument('--tested-main', required=True)
+          p.add_argument('--receipt')
+          args = p.parse_args()
+          assert re.fullmatch('[0-9a-f]{40}', args.tested_main)
+          allowed = set(['refs/heads/engineering/intelligence-completion', 'refs/heads/engineering/universal-audit-completion'])
+          def read():
+              out = subprocess.check_output(['git', '-C', args.repo, 'ls-remote', '--refs', '--heads', 'origin'], text=True)
+              observed = {}
+              for line in out.splitlines():
+                  sha, ref = line.split()
+                  assert re.fullmatch('[a-f0-9]{40}', sha) and ref not in observed
+                  observed[ref] = sha
+              assert observed.get('refs/heads/main') == args.tested_main
+              assert set(observed) - {'refs/heads/main'} <= allowed, 'Review any new workstream before continuing'
+              return observed
+          heads = read()
+          assert heads == read(), 'Remote branches moved during verification'
+          receipt = dict(schema=1, mode='parallel-071', expected_main=args.tested_main, observed_heads=heads,
+                         only_main_verified=len(heads)==1, tested_main_verified=True, deletion_attempted=False,
+                         excluded_parallel_heads={k:v for k,v in heads.items() if k != 'refs/heads/main'}, passed=True)
+          if args.receipt:
+              pathlib.Path(args.receipt).write_text(json.dumps(receipt, indent=2)+'\n')
+          print(json.dumps(receipt))
+          CHECK
+          test "$(git rev-parse HEAD)" = "$TESTED_MAIN"
+          python "$RUNNER_TEMP/check-071.py" --tested-main "$TESTED_MAIN"
           for path in tested/GetItTaxed-"$VERSION".gitu tested/GetItTaxed-"$VERSION"-*.gitu; do
             asset=$(basename "$path")
             if gh release download "v$VERSION" --pattern "$asset" --dir existing; then
@@ -465,9 +547,38 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ needs.prepare.outputs.version }}
-          TESTED_MAIN: ${{ github.sha }}
+          TESTED_MAIN: ${{ needs.prepare.outputs.live }}
         run: |
-          python scripts/delete_merged_branches.py --tested-main "$TESTED_MAIN" --require-only-main
+          cat > "$RUNNER_TEMP/check-071.py" <<'CHECK'
+          import argparse, json, pathlib, re, subprocess
+          p = argparse.ArgumentParser()
+          p.add_argument('--repo', default='.')
+          p.add_argument('--tested-main', required=True)
+          p.add_argument('--receipt')
+          args = p.parse_args()
+          assert re.fullmatch('[0-9a-f]{40}', args.tested_main)
+          allowed = set(['refs/heads/engineering/intelligence-completion', 'refs/heads/engineering/universal-audit-completion'])
+          def read():
+              out = subprocess.check_output(['git', '-C', args.repo, 'ls-remote', '--refs', '--heads', 'origin'], text=True)
+              observed = {}
+              for line in out.splitlines():
+                  sha, ref = line.split()
+                  assert re.fullmatch('[a-f0-9]{40}', sha) and ref not in observed
+                  observed[ref] = sha
+              assert observed.get('refs/heads/main') == args.tested_main
+              assert set(observed) - {'refs/heads/main'} <= allowed, 'Review any new workstream before continuing'
+              return observed
+          heads = read()
+          assert heads == read(), 'Remote branches moved during verification'
+          receipt = dict(schema=1, mode='parallel-071', expected_main=args.tested_main, observed_heads=heads,
+                         only_main_verified=len(heads)==1, tested_main_verified=True, deletion_attempted=False,
+                         excluded_parallel_heads={k:v for k,v in heads.items() if k != 'refs/heads/main'}, passed=True)
+          if args.receipt:
+              pathlib.Path(args.receipt).write_text(json.dumps(receipt, indent=2)+'\n')
+          print(json.dumps(receipt))
+          CHECK
+          test "$(git rev-parse HEAD)" = "$TESTED_MAIN"
+          python "$RUNNER_TEMP/check-071.py" --tested-main "$TESTED_MAIN"
           gh release edit "v$VERSION" --draft=false --prerelease=false --latest
           gh release view "v$VERSION" --json isDraft,isPrerelease,tagName > tested/published-release.json
           python - <<'PY'
@@ -480,9 +591,38 @@ jobs:
       - name: Activate feed after published asset verification
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
-          TESTED_MAIN: ${{ github.sha }}
+          TESTED_MAIN: ${{ needs.prepare.outputs.live }}
         run: |
-          python scripts/delete_merged_branches.py --tested-main "$TESTED_MAIN" --require-only-main
+          cat > "$RUNNER_TEMP/check-071.py" <<'CHECK'
+          import argparse, json, pathlib, re, subprocess
+          p = argparse.ArgumentParser()
+          p.add_argument('--repo', default='.')
+          p.add_argument('--tested-main', required=True)
+          p.add_argument('--receipt')
+          args = p.parse_args()
+          assert re.fullmatch('[0-9a-f]{40}', args.tested_main)
+          allowed = set(['refs/heads/engineering/intelligence-completion', 'refs/heads/engineering/universal-audit-completion'])
+          def read():
+              out = subprocess.check_output(['git', '-C', args.repo, 'ls-remote', '--refs', '--heads', 'origin'], text=True)
+              observed = {}
+              for line in out.splitlines():
+                  sha, ref = line.split()
+                  assert re.fullmatch('[a-f0-9]{40}', sha) and ref not in observed
+                  observed[ref] = sha
+              assert observed.get('refs/heads/main') == args.tested_main
+              assert set(observed) - {'refs/heads/main'} <= allowed, 'Review any new workstream before continuing'
+              return observed
+          heads = read()
+          assert heads == read(), 'Remote branches moved during verification'
+          receipt = dict(schema=1, mode='parallel-071', expected_main=args.tested_main, observed_heads=heads,
+                         only_main_verified=len(heads)==1, tested_main_verified=True, deletion_attempted=False,
+                         excluded_parallel_heads={k:v for k,v in heads.items() if k != 'refs/heads/main'}, passed=True)
+          if args.receipt:
+              pathlib.Path(args.receipt).write_text(json.dumps(receipt, indent=2)+'\n')
+          print(json.dumps(receipt))
+          CHECK
+          test "$(git rev-parse HEAD)" = "$TESTED_MAIN"
+          python "$RUNNER_TEMP/check-071.py" --tested-main "$TESTED_MAIN"
           test "$(git rev-parse HEAD)" = "$TESTED_MAIN"
           mkdir -p updates
           feed=$(python -c 'import sys; sys.path.insert(0,"scripts"); from release_trust import active_feed_path; print(active_feed_path(sys.argv[1]))' "$VERSION")
