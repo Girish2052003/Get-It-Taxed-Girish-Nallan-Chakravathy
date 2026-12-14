@@ -162,11 +162,17 @@ public partial class MainWindow
                 WsTable(view, group + "   ·   " + analytics.Text("metric"), null, "group", "value",
                     ["lines", "quantity", "invoices", "customers", "contribution_pct", "achievement_pct"],
                     allRows.Where(item => item.Text("dimension") == group).ToArray());
+                WsTable(view, "Comparative business KPIs", null, "kpi", "current",
+                    ["group", "period", "previous", "difference", "change_pct", "unit"],
+                    analytics["period_kpis"].Entries().OfType<JsonObject>().Where(item => item.Text("dimension") == group).ToArray());
                 ApplyWorkspaceAppearance();
             }
             choose.SelectionChanged += (_, _) => Draw(); Draw();
         }
         WsTable(section, "Period comparisons", analytics["comparisons"], "period", "current", ["previous","difference","change_pct"]);
+        WsTable(section, "Overall comparative business KPIs", null, "kpi", "current",
+            ["period", "previous", "difference", "change_pct", "unit"],
+            analytics["period_kpis"].Entries().OfType<JsonObject>().Where(item => item["dimension"] is null).ToArray());
         WsTable(section, "Historical series", analytics["series"], "date", "value", []);
         WsTable(section, "Pivot cells", analytics["pivot_cells"], "row", "value", ["column", "lines"]);
         WsDetail(section, "Pivot totals", analytics["pivot_totals"]);

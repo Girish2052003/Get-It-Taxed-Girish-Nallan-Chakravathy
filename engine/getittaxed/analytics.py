@@ -16,6 +16,7 @@ from .analytics_clock import ending_day
 from .analytics_temporal import select_calendar, profile, evidence
 from .analytics_relationships import evidence as relationship_evidence
 from .analytics_windows import group_comparisons, verify_running
+from .analytics_period_kpis import period_kpis
 from .analytics_transforms import unpivot, currency_conversion, pivot, ranked
 from .analytics_input import (
     COUNT_METRIC, read_tables, combine, scope, resolve, normalize, decimal_value, verify_units, missing,
@@ -423,6 +424,7 @@ def _analyze(params):
     comparisons = [comparison(records, w, places, calendar=calendar) for w in windows]
     verify_latest_window(series, lineage, comparisons, calendar)
     group_windows = group_comparisons(records, rows, windows, comparisons, calendar, params, warnings)
+    comparative_kpis = period_kpis(records, base, comparisons, group_windows, params, warnings)
     if params.get("weight_column") and overview["weighted_mean"] is None:
         warnings.append("Weights sum to zero. Weighted mean is undefined.")
     checks = ["snapshot and reader integrity", "named table row counts", "decimal totals versus exact rational sums",
@@ -442,6 +444,8 @@ def _analyze(params):
         checks.append("one lookup match per fact and step, scoped key equality, row identity and linked values")
     if group_windows:
         checks.append("group period membership, sums, changes and contributions versus full period totals")
+    if comparative_kpis:
+        checks.append("comparative business KPIs on reconciled period populations; exact quantities and scoped identity counts")
     if accounting:
         checks.append("declared accounting polarity and original indicators versus independent signed fractions")
     if converted:
@@ -469,7 +473,7 @@ def _analyze(params):
                              "mean": ratio(grand, len(records), places, 1), "median": text(middle),
                              "weighted_mean": overview.get("weighted_mean")},
               "rows": rows, "series": series, "group_series": forecasts or [], "series_lineage": lineage, "frequency": freq,
-              "comparisons": comparisons, "group_comparisons": group_windows,
+              "comparisons": comparisons, "group_comparisons": group_windows, "period_kpis": comparative_kpis,
               "relationship_evidence": relationship_evidence(records, tables),
               "retention": _retention(records, roles, windows, places),
               "diagnostics": _diagnostics(series, params.get("_learning", {})),

@@ -89,6 +89,7 @@ def _tabs(result):
             ("Pivot columns", margins.get("columns")), ("Conversions", result["currency_conversions"]),
             ("Comparisons", result["comparisons"]),
             ("Group comparisons", result.get("group_comparisons")),
+            ("Comparative KPIs", result.get("period_kpis")),
             ("Lookup evidence", result.get("relationship_evidence")),
             ("Time series", [{**p, **s} for p, s in zip(result["series"], result["series_lineage"], strict=True)]),
             ("Accounting signs", result.get("accounting_evidence")),
