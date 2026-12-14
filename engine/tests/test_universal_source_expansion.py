@@ -1,5 +1,4 @@
 """Generic evidence improvements, with exact independent known-answer checks."""
-import copy
 import hashlib
 import os
 from pathlib import Path
@@ -13,7 +12,6 @@ from openpyxl import Workbook
 
 from getittaxed import execution, sources
 from getittaxed.catalog_proof import verify_catalog
-from getittaxed.source_json import nested_scalar_fields
 from getittaxed.source_tree import walk_topdown
 
 
@@ -71,10 +69,23 @@ class UniversalSourceExpansion(unittest.TestCase):
         rows = list(sources.iter_records(inv, a["id"]))
         self.assertEqual(["2", None], [r["values"][key] for r in rows])
         b = next(t for t in inv["tables"] if t["sheet"] == "B")
-        self.sum(inv, b, key, "9")
+        self.assertEqual(["9"], [r["values"][key] for r in sources.iter_records(inv, b["id"])])
+        # These compatible populations must not be silently omitted, even
+        # when only one named table is requested by an aggregate task.
+        task = {"id": "total", "kind": "aggregate", "sheet": "Answer", "target": "B7",
+                "depends_on": [], "requirement_refs": [],
+                "operation": {"type": "aggregate", "table_id": b["id"], "aggregate": "sum", "field": key}}
+        result = execution.execute_task(task, {"scope": {}, "upstream": {}, "inventory": inv})
+        self.assertEqual("unresolved", result["status"], result)
+        self.assertIn("Unaccounted compatible source partitions", str(result))
         lines = next(t for t in inv["tables"] if t["path"] == "lines.jsonl")
         self.assertEqual([1, 3], [r["row"] for r in sources.iter_records(inv, lines["id"])])
-        self.sum(inv, lines, key, "10")
+        # Select a genuinely separate synthetic source population, rather
+        # than disabling the completeness guard or changing its expected value.
+        (self.incoming / "named.json").unlink()
+        isolated = self.index()
+        table, = isolated["tables"]
+        self.sum(isolated, table, key, "10")
 
     def test_json_pointer_collision_in_either_order_rolls_back_whole_source(self):
         p = self.incoming / "conflict.json"
