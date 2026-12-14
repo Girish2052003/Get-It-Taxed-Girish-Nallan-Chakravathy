@@ -367,7 +367,17 @@ def register_user_entry(destination):
     command = str(destination / "GetItTaxed").replace("\\", "\\\\").replace('"', '\\"').replace("`", "\\`").replace("$", "\\$").replace("%", "%%")
     if desktop.exists() and "X-GetItTaxed-Managed=true" not in desktop.read_text():
         raise ValueError("An unrelated desktop entry already uses this application name; the installer preserved it.")
-    desktop.write_text('[Desktop Entry]\nType=Application\nName=Get It Taxed\nComment=Template-driven audit workspace\nExec="' + command + '"\nTerminal=false\nCategories=Office;Finance;\nX-GetItTaxed-Managed=true\n')
+    # Use the installed copy, never the temporary tar extraction directory.
+    # Reopening an older, preserved copy can use the system package's icon.
+    image = ordinary(destination / "app/GetItTaxed.png")
+    icon = str(image).replace("\\", "\\\\") if image.is_file() else "org.getittaxed"
+    desktop.write_text(
+        "[Desktop Entry]\nType=Application\nName=Get It Taxed\n"
+        "Comment=Check spreadsheets, forecast trends and run audits\n"
+        f'Exec="{command}"\nIcon={icon}\nTerminal=false\n'
+        "Categories=Office;Finance;\nX-GetItTaxed-Managed=true\n",
+        encoding="utf-8",
+    )
     desktop.chmod(0o644)
 
 

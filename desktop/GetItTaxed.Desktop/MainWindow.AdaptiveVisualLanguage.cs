@@ -97,5 +97,6 @@ public partial class MainWindow
         Set(wsSend, words.Send); Set(wsAnalyze, words.Analyze); Set(wsPredict, words.Forecast);
         wsPreferences.Header = words.Settings;
         AdaptiveName(wsPreferences, words.Settings);
+        UpdateBrandShell();
     }
 }

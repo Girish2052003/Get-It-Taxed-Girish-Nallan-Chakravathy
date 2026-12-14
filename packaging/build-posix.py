@@ -28,6 +28,8 @@ from xml.sax.saxutils import escape
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "engine"))
+sys.path.insert(0, str(ROOT / "packaging/posix"))
+from linux_shortcuts import ICON, SYSTEM_ENTRY, SYSTEM_ICON, stage_shortcut
 from posix_runtime import download_runtime, extract_runtime, native_host, normalize_tree, prune_build_tools, sha256, verify_native_files
 from posix_portable import inspect_portable
 from verify_native_distribution import verify_linux_abi_evidence
@@ -122,9 +124,7 @@ def package_linux(package, output, version, architecture, glibc_minimum):
     binary.parent.mkdir(parents=True, exist_ok=True)
     binary.write_text('#!/bin/sh\nset -eu\nexec /usr/lib/get-it-taxed/bootstrap/runtime/bin/python3.12 -I -B /usr/lib/get-it-taxed/bootstrap/install_user.py --seed /usr/lib/get-it-taxed --register --launch "$@"\n')
     binary.chmod(0o755)
-    desktop = stage / "usr/share/applications/org.getittaxed.desktop"
-    desktop.parent.mkdir(parents=True, exist_ok=True)
-    desktop.write_text('[Desktop Entry]\nType=Application\nName=Get It Taxed\nComment=Template-driven audit workspace\nExec=/usr/bin/get-it-taxed\nTerminal=false\nCategories=Office;Finance;\n')
+    stage_shortcut(stage, seed)
     control = stage / "DEBIAN/control"
     control.parent.mkdir(parents=True)
     size_kib = (sum(path.stat().st_size for path in stage.rglob("*") if path.is_file()) + 1023) // 1024
@@ -225,6 +225,13 @@ def installed_gate(platform, installers, output, version):
         run([entry, "--integration-test", output / "installed-demo"], timeout=300)
         if not installed.is_dir() or installed.stat().st_uid != os.getuid():
             raise RuntimeError("The system seed did not create an ordinary-user-owned application copy.")
+        data = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share"))
+        user_entry = data / "applications/org.getittaxed.desktop"
+        user_icon = installed / "app/GetItTaxed.png"
+        if (not user_icon.read_bytes() == (Path("/") / SYSTEM_ICON).read_bytes() == ICON.read_bytes()
+                or "Icon=org.getittaxed" not in (Path("/") / SYSTEM_ENTRY).read_text().splitlines()
+                or f"Icon={user_icon}" not in user_entry.read_text(encoding="utf-8").splitlines()):
+            raise RuntimeError("Installed Linux shortcuts must use the packaged application icon.")
         install_kind = "System .deb seed and automatic ordinary-user first-launch copy"
     else:
         app = Path.home() / "Applications/Get It Taxed.app"
@@ -353,6 +360,8 @@ def main():
     run([args.dotnet, "restore", project, "--locked-mode", "-p:SelfContained=true"], timeout=900)
     run([args.dotnet, "publish", project, "-c", "Release", "-r", dotnet_runtime_identifier(args.platform), "--no-restore",
          "--self-contained", "true", "-o", app, "-p:Version=" + args.version], timeout=900)
+    if args.platform.startswith("linux-"):
+        shutil.copyfile(ICON, app / "GetItTaxed.png")
     shutil.copy2(ROOT / "README.md", app / "README.md")
     shutil.copytree(ROOT / "docs", app / "docs")
     shutil.copy2(selected_requirements, app / "BUNDLED-DEPENDENCIES.txt")

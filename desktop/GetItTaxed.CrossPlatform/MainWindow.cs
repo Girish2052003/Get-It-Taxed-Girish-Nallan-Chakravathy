@@ -49,12 +49,14 @@ public sealed partial class MainWindow : Window
         Grid.SetColumn(GuideToggle, 3); heading.Children.Add(GuideToggle);
         VisualHeader = new ScrollViewer { Content = heading, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled };
         Grid.SetColumn(VisualHeader, 2); layout.Children.Add(VisualHeader);
-        var nav = new StackPanel { Spacing = 5, Margin = new Thickness(12, 14) };
-        nav.Children.Add(new TextBlock { Text = "Get It Taxed", FontSize = 20, FontWeight = FontWeight.SemiBold,
-            TextWrapping = TextWrapping.Wrap, Margin = new Thickness(10, 6, 2, 15) });
+        var nav = new StackPanel { Spacing = 3, Margin = new Thickness(12, 14) };
+        nav.Children.Add(BrandHeading());
         foreach (string name in new[] { "Workspace", "Audit", "History", "Providers", "Local models", "Runtime", "Audit memory", "Learning", "Updates", "Diagnostics" })
         {
-            var button = new Button { Content = name, HorizontalAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(12, 9) };
+            var button = new Button { Content = name, HorizontalAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(10, 7) };
+            if (name == "Providers") button.Margin = new Thickness(0, 9, 0, 0);
+            button.PointerEntered += (_, _) => HighlightPage();
+            button.PointerExited += (_, _) => HighlightPage();
             button.Click += async (_, _) => await RunUiAsync(() => NavigateAsync(name));
             button.HorizontalContentAlignment = HorizontalAlignment.Left;
             button.CornerRadius = new CornerRadius(8);
@@ -65,7 +67,7 @@ public sealed partial class MainWindow : Window
         nav.Children.Add(connection);
         reconnectApp.Click += async (_, _) => await RunUiAsync(ConnectAsync);
         nav.Children.Add(reconnectApp);
-        var navScroll = VisualSidebar = new ScrollViewer { Content = nav, Background = WsColor("#142D35") };
+        var navScroll = VisualSidebar = new ScrollViewer { Content = nav, Background = WsColor("#F2F4FF") };
         AdaptiveName(VisualSplitter, "Resize navigation panel");
         Grid.SetRowSpan(VisualSplitter, 2); Grid.SetColumn(VisualSplitter, 1); layout.Children.Add(VisualSplitter);
         HighlightPage();
@@ -239,10 +241,16 @@ public sealed partial class MainWindow : Window
         foreach (var (name, button) in navigation)
         {
             bool current = pageName == name;
-            button.Background = BrushFor(current ? Palette.Accent : Palette.Surface);
-            button.Foreground = BrushFor(current ? Palette.OnAccent : Palette.Text);
+            button.Background = current ? BrushFor(SidebarSelected) : button.IsPointerOver ? BrushFor(SidebarHover) : Brushes.Transparent;
+            button.Foreground = BrushFor(current ? SidebarSelectedText : Palette.Text);
+            if (button.Content is Grid label && label.Children[1] is TextBlock title)
+            {
+                title.Foreground = button.Foreground;
+                title.FontWeight = current ? FontWeight.SemiBold : FontWeight;
+                ((Avalonia.Controls.Shapes.Path)((Viewbox)label.Children[0]).Child!).Stroke = button.Foreground;
+            }
             button.FontWeight = current ? FontWeight.SemiBold : FontWeight;
-            button.BorderBrush = button.IsKeyboardFocusWithin ? BrushFor(current ? Palette.OnAccent : Palette.Focus) : button.Background;
+            button.BorderBrush = button.IsKeyboardFocusWithin ? BrushFor(Palette.Focus) : Brushes.Transparent;
             Avalonia.Automation.AutomationProperties.SetHelpText(button, current ? "Current page" : "Open page");
         }
     }

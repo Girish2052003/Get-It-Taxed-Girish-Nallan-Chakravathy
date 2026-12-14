@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-labelledby="name">
+  <title id="name">Get It Taxed — three folded sheets forming a check mark</title>
+  <defs>
+    <linearGradient id="tile" x2=".8" y2="1">
+      <stop stop-color="#4552eb"/><stop offset=".52" stop-color="#2432b8"/><stop offset="1" stop-color="#151461"/>
+    </linearGradient>
+    <radialGradient id="shine" cx=".85" cy=".03" r="1">
+      <stop stop-color="#a893ff"/><stop offset=".57" stop-color="#526dff" stop-opacity=".4"/><stop offset="1" stop-color="#2031ca" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="lilac" x2=".97" y2=".3">
+      <stop stop-color="#6961f5"/><stop offset=".46" stop-color="#ba90ff"/><stop offset="1" stop-color="#6553ed"/>
+    </linearGradient>
+    <linearGradient id="ice" x2=".95" y2=".2">
+      <stop stop-color="#4f80ff"/><stop offset=".46" stop-color="#a1ceff"/><stop offset="1" stop-color="#6c8cff"/>
+    </linearGradient>
+    <linearGradient id="fold" x1="0" y1=".3" x2="1" y2=".65">
+      <stop stop-color="#fafbff"/><stop offset=".54" stop-color="#c5ceff"/><stop offset="1" stop-color="#8295ed"/>
+    </linearGradient>
+    <linearGradient id="paper" x2=".86" y2=".05">
+      <stop stop-color="#94b7ff"/><stop offset=".48" stop-color="#fff"/><stop offset="1" stop-color="#faf9ff"/>
+    </linearGradient>
+    <path id="base" d="M75 5H181C230 5 251 26 251 75V181C251 230 230 251 181 251H75C26 251 5 230 5 181V75C5 26 26 5 75 5Z"/>
+  </defs>
+  <use href="#base" fill="url(#tile)"/>
+  <use href="#base" fill="url(#shine)" stroke="#92a5ff" stroke-width="2" stroke-opacity=".44"/>
+  <path fill="url(#lilac)" d="M31 165C68 157 85 194 108 194C148 194 176 129 224 115C191 152 143 221 112 221C80 221 69 178 31 165Z"/>
+  <path fill="url(#ice)" d="M29 135C66 118 85 161 107 161C144 161 171 99 225 80C192 120 143 191 109 191C79 191 65 144 29 135Z"/>
+  <path fill="url(#fold)" d="M29 107C67 80 85 111 108 127L92 151C75 142 63 114 29 107Z"/>
+  <path fill="url(#paper)" d="M29 107C78 107 78 158 111 122C139 91 172 49 225 37C189 76 139 158 107 158C74 158 65 111 29 107Z"/>
+</svg>

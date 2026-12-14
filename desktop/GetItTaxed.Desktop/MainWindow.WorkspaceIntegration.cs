@@ -307,6 +307,62 @@ public partial class MainWindow
 
 public partial class MainWindow
 {
+    private async Task<JsonObject> ExerciseAppearanceControlsAsync(Func<Button,Task> click)
+    {
+        if (!IntelligenceProbe) throw new InvalidOperationException("Synthetic test only.");
+        var theme = (ComboBox)wsEditors["theme"];
+        var originalTheme = theme.SelectedItem;
+        bool dirty = wsProfileDirty;
+        var originals = wsLookSliders.Keys.ToDictionary(key => key, key => ((TextBox)wsEditors[key]).Text);
+        try
+        {
+            foreach (var (value, pick) in wsThemeChoices)
+            {
+                pick.IsChecked = true;
+                LearningRequire(wsReaders["theme"]()?.ToString() == value && wsThemeChoices.Values.Count(p => p.IsChecked == true) == 1,
+                    "The visible theme choice did not update its profile draft.");
+            }
+            theme.SelectedItem = "light";
+            LearningRequire(wsThemeChoices["light"].IsChecked == true, "The theme selector lost an edited value.");
+            foreach (var (key, slider) in wsLookSliders)
+            {
+                var field = (TextBox)wsEditors[key];
+                var spec = wsConfig["schema"].Entries().Single(item => item.Text("key") == key);
+                int min = spec.Number("min_nonzero", spec.Number("min")), max = spec.Number("max");
+                LearningRequire(slider.Minimum == min && slider.Maximum == max, "Slider limits differ from the profile.");
+                field.Text = min.ToString(CultureInfo.InvariantCulture);
+                LearningRequire(slider.Value == min && slider.IsEnabled, "An exact value did not move its slider.");
+                slider.Value = max;
+                LearningRequire(wsReaders[key]()!.ToString() == max.ToString(CultureInfo.InvariantCulture),
+                    "A slider did not reach the saved-setting reader.");
+                field.Text = "";
+                LearningRequire(WsText(field).Length == 0, "A slider replaced an unfinished edit.");
+                field.Text = originals[key];
+            }
+            var scale = (TextBox)wsEditors["text_scale_pct"];
+            scale.Text = "0";
+            LearningRequire(!wsLookSliders["text_scale_pct"].IsEnabled, "Automatic text scale did not disable manual adjustment.");
+            scale.Text = originals["text_scale_pct"];
+            wsLookSliders["blur_pct"].Value = 41;
+            wsLookSliders["font_size"].Value = 16;
+            await click(wsPreview);
+            LearningRequire(visualPreview.NumberText("blur_pct") == "41" && visualPreview.NumberText("font_size") == "16"
+                && visualPreview.Text("theme") == "light", "Preview did not use the appearance controls.");
+            await click(wsRevertPreview);
+            LearningRequire(visualPreview is null && WsText((TextBox)wsEditors["blur_pct"]) == "41",
+                "Ending preview discarded a slider value.");
+            return new JsonObject { ["theme_choices"] = wsThemeChoices.Count, ["sliders"] = wsLookSliders.Count,
+                ["precise_edits"] = true, ["automatic_scale"] = true, ["preview_preserved"] = true };
+        }
+        finally
+        {
+            if (visualPreview is not null) PreviewAdaptiveVisuals(null);
+            theme.SelectedItem = originalTheme;
+            foreach (var (key, text) in originals) ((TextBox)wsEditors[key]).Text = text;
+            wsProfileDirty = dirty;
+        }
+    }
+
     private async Task<JsonObject> ExerciseMaximumProfilesAsync(Func<Button,Task> click)
     {
         if (!IntelligenceProbe) throw new InvalidOperationException("Synthetic test only.");
@@ -332,6 +388,7 @@ public partial class MainWindow
                     key == "dashboard_layout" || wsEditors.ContainsKey(key) && wsReaders.ContainsKey(key))
                     && wsSearchCatalog.Count >= 50, "A setting or category has no control.");
                 var before = factory.Number("revision", -1);
+                var appearanceCheck = await ExerciseAppearanceControlsAsync(click);
                 var draft = (ComboBox)wsEditors["theme"];
                 draft.SelectedItem = "dark";
                 await click(wsPreview);
@@ -361,7 +418,7 @@ public partial class MainWindow
                 LearningRequire(WorkspaceMode == mode && after.Number("revision", -2) == before
                     && JsonNode.DeepEquals(after["effective"], factory["effective"]),
                     "A display event changed the active profile or saved settings.");
-                checks[mode] = new JsonObject { ["visual_interactions"] = visualChecks, ["categories"] = wsSearchCatalog.Count, ["registered"] = registered.Length,
+                checks[mode] = new JsonObject { ["appearance_controls"] = appearanceCheck, ["visual_interactions"] = visualChecks, ["categories"] = wsSearchCatalog.Count, ["registered"] = registered.Length,
                     ["editor_coverage"] = true, ["preview_preserved_draft"] = true, ["local_preferences"] = changes!.Count,
                     ["maximum"] = true, ["reset_preview"] = true };
             }

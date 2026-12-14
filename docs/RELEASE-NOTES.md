@@ -1,3 +1,17 @@
+# Get It Taxed 0.7.2
+
+The new check mark is made of three folded sheets. Look for it on the Windows installer and in the Windows and Linux apps.
+
+* **Start in Workspace.** Add a file or folder, type a question and choose **Send**. The first screen makes room for your work when you open a result.
+* **Find a page.** Select an icon with its name, or press **Ctrl+K** and type the task. On a smaller window, **Menu** opens the page list and **Esc** returns you to your question.
+* **Make it comfortable.** In Workspace, open **Settings** and expand **Appearance**. Follow your computer’s theme, use light or dark, or set a schedule. Pick an accent or type your own color. Drag a slider or enter a number. Choose **Preview appearance** to try your changes. End the preview to return to the saved look.
+* **Choose how much detail to see.** Glass and blur depend on your computer. The app can switch to solid surfaces for better contrast or when it needs to save resources. Larger text and reduced motion are still supported.
+* **Refresh safely.** Choose **Refresh** or press **Ctrl+R**. Your page, drafts, results and active audit stay in place. To calculate new figures after editing a file, run the analysis again.
+
+Your saved choices take priority over the new blue default. The update keeps the existing audit engine, verification rules and repair limits. Keep checking partial results against the original evidence.
+
+---
+
 # Get It Taxed 0.7.1
 
 ## Combined installer for Windows and Linux

@@ -80,7 +80,7 @@ public partial class MainWindow
     {
         var panel = new StackPanel();
         host.Children.Add(new Border { Background = Brushes.White, CornerRadius = new CornerRadius(12),
-            BorderBrush = WsColor("#D7E3E4"), BorderThickness = new Thickness(1),
+            BorderBrush = WsColor("#D7DDF2"), BorderThickness = new Thickness(1),
             Padding = new Thickness(18), Margin = new Thickness(0, 0, 0, 12), Child = panel });
         return panel;
     }
@@ -117,7 +117,7 @@ public partial class MainWindow
 #if WINDOWS
             button.Style = (Style)FindResource("PrimaryButton");
 #endif
-            button.Background = WsColor("#096658"); button.Foreground = Brushes.White;
+            button.Background = WsColor(BrandAccent); button.Foreground = Brushes.White;
         }
         button.Click += async (_, _) =>
         {
@@ -187,30 +187,23 @@ public partial class MainWindow
     {
         var home = new StackPanel { MaxWidth = 760 };
         workspacePanel.Children.Add(home);
-        WsLabel(home, "What would you like to check?", 26).TextAlignment = TextAlignment.Center;
-        wsPromptHint = WsLabel(home, "");
-        wsPromptHint.TextAlignment = TextAlignment.Center;
-        wsPromptHint.Margin = new Thickness(0, 3, 0, 16);
-
-        var composer = WsCard(home);
-        wsSourceName = WsLabel(composer, "", 15);
+        var composer = BuildComposerSurface(home);
         composer.Children.Add(wsQuestionScopeHost);
         wsPrompt.AcceptsReturn = true; wsPrompt.TextWrapping = TextWrapping.Wrap;
-        wsPrompt.MinHeight = 64; wsPrompt.MaxHeight = 150;
+        wsPrompt.MinHeight = 68; wsPrompt.MaxHeight = 164;
+        wsPrompt.VerticalContentAlignment = VerticalAlignment.Top;
         AutomationProperties.SetName(wsPrompt, "Ask a question. Enter to send, Shift and Enter for a new line.");
         var input = new Grid();
         input.Children.Add(wsPrompt);
         input.Children.Add(wsPlaceholder);
         composer.Children.Add(input);
 
-        var actions = new Grid();
-        actions.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        actions.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var actions = ComposerRow();
         composer.Children.Add(actions);
         var buttons = WsRow(actions);
         wsAttach = WsButton(buttons, "Add file", () => WsBrowse(wsSource));
         wsPickFolder = WsButton(buttons, "Add folder", () => WsBrowse(wsSource, true));
-        wsRemove = WsButton(buttons, "Remove", () =>
+        wsRemove = WsButton(wsAttachment, "Remove", () =>
         {
             if (wsAuditId is not null) ClearWorkspaceResults();
             else wsSource.Text = "";
@@ -218,6 +211,7 @@ public partial class MainWindow
             wsPrompt.Focus();
             return Task.CompletedTask;
         });
+        Grid.SetColumn(wsRemove, 1);
         wsMode.ItemsSource = WorkspaceModeNames;
         wsMode.SelectedIndex = 0;
         wsMode.Margin = new Thickness(0, 4, 8, 4);
@@ -231,7 +225,11 @@ public partial class MainWindow
         };
         wsSend = WsButton(actions, "Send", () => SubmitWorkspaceAsync("ask"), true);
         Grid.SetColumn(wsSend, 1);
-        wsSend.VerticalAlignment = VerticalAlignment.Center;
+        wsSend.MinWidth = 76;
+        wsSend.HorizontalContentAlignment = HorizontalAlignment.Center;
+        wsSend.VerticalContentAlignment = VerticalAlignment.Center;
+        wsSend.Margin = new Thickness(0, 7, 0, 7);
+        wsSend.VerticalAlignment = VerticalAlignment.Bottom;
 #if WINDOWS
         wsPrompt.PreviewKeyDown += async (_, args) =>
         {
@@ -280,10 +278,11 @@ public partial class MainWindow
         wsEvidenceExample = WsButton(wsQuestionExamples, "Check evidence", () => StartQuestion("Show audit evidence"));
         wsAnalyze = WsButton(quick, "Analyze", () => SubmitWorkspaceAsync("analytics"));
         wsPredict = WsButton(quick, "Forecast", () => SubmitWorkspaceAsync("forecast"));
-        WsButton(quick, "Review audits", () => ShowAuditsAsync(""));
+        var review = WsButton(quick, "Review audits", () => ShowAuditsAsync(""));
 
         wsStatus.TextWrapping = TextWrapping.Wrap;
-        wsStatus.Margin = new Thickness(0, 6, 0, 4);
+        wsStatus.TextAlignment = TextAlignment.Center;
+        wsStatus.Margin = new Thickness(0, 3, 0, 2);
         home.Children.Add(wsStatus);
         wsCancel = WsButton(workspacePanel, "Stop calculation", async () =>
         {
@@ -307,12 +306,14 @@ public partial class MainWindow
             if (wsHistory.IsExpanded) wsHistory.BringIntoView();
             return Task.CompletedTask;
         });
-        WsButton(wsShortcuts, "Settings", () =>
+        var preferences = WsButton(wsShortcuts, "Settings", () =>
         {
             if (wsPreferences.IsExpanded) wsPreferences.IsExpanded = false;
             else OpenWorkspacePreferences();
             return Task.CompletedTask;
         });
+
+        AddComposerIcons(review, preferences);
 
         var options = new StackPanel();
         wsTools.Header = "Data options";
@@ -413,6 +414,12 @@ public partial class MainWindow
         };
         wsTools.Collapsed += (_, _) => { if (!wsTools.IsExpanded) WsVisible(wsTools, false); };
         workspacePanel.Children.Add(wsResults);
+        ContentScroller.SizeChanged += (_, _) => ArrangeComposerWelcome();
+        foreach (var panel in new[] { wsPreferences, wsTools, wsHistory })
+        {
+            panel.Expanded += (_, _) => ArrangeComposerWelcome();
+            panel.Collapsed += (_, _) => ArrangeComposerWelcome();
+        }
         wsBuilt = true;
         RefreshWorkspaceAvailability();
     }
@@ -444,22 +451,24 @@ public partial class MainWindow
         bool writing = WsText(wsPrompt).Length > 0;
         string name = Path.GetFileName(Path.TrimEndingDirectorySeparator(path));
         wsSourceName.Text = audit ? selectedAuditCaption : name.Length > 0 ? name : path;
+        WsVisible(wsAttachment, audit || hasSource);
         WsVisible(wsSourceName, audit || hasSource);
         WsVisible(wsRemove, audit || hasSource);
         WsVisible(wsAttach, !audit); WsVisible(wsPickFolder, !audit);
         WsVisible(wsOpenTools, !audit);
         WsVisible(wsQuestionScopeHost, !audit);
         WsVisible(wsQuestionExamples, !writing && wsLast.Count == 0);
-        wsPlaceholder.Text = audit ? "Ask about this audit" : hasSource ? "Ask a question about this data" : "Ask a question";
+        wsPlaceholder.Text = audit ? "Ask about this audit" : hasSource ? "Ask about this data" : "Ask a question about your data";
         WsVisible(wsPlaceholder, string.IsNullOrEmpty(wsPrompt.Text) && !wsPrompt.IsKeyboardFocusWithin);
         WsVisible(wsCountExample, !audit); WsVisible(wsForecastExample, !audit);
         WsVisible(wsIssuesExample, audit); WsVisible(wsEvidenceExample, audit);
         WsVisible(wsAnalyze, hasSource); WsVisible(wsPredict, hasSource);
         wsPromptHint.Text = audit ? "Ask about open issues or the evidence behind a result."
-            : !hasSource ? "Add a file or folder to ask about your data, or review a past audit."
             : writing ? "Press Enter to send. Shift + Enter starts a new line."
+            : !hasSource ? "Add a file or folder, or review a past audit."
             : wsLast.Count > 0 ? "Ask another question about the same data or choose a new file."
             : "Ask about totals, compare two periods or make a forecast.";
+        ArrangeComposerWelcome();
     }
 
     private void RefreshWorkspaceAvailability()

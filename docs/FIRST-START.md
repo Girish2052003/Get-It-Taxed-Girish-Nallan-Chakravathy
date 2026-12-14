@@ -1,4 +1,12 @@
-# Get It Taxed 0.7.1 for Windows and Linux
+# Get It Taxed for Windows and Linux
+
+## What changed in 0.7.2
+
+Look for the folded blue check mark. **Workspace** is where you ask a question. **New audit** is where you choose a template. **Audit history** is where you can open a report again.
+
+To change the look, choose **Settings** under the question box and open **Appearance**. Pick a theme, choose a color and try the text-size slider. The number beside each slider lets you type a precise value. Choose **Preview appearance** to try the changes. Choose **End preview** to go back without saving. Your computer may use solid panels if blur is unavailable or accessibility settings require them.
+
+## Earlier 0.7.1 Combined package
 
 Follow the [Combined installation steps](#installing-the-combined-071-release) even if the app already says 0.7.1. This keeps the same version number, so the updater cannot offer it automatically.
 

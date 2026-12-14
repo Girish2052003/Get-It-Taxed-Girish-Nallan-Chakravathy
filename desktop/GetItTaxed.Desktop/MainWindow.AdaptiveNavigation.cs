@@ -21,6 +21,7 @@ public partial class MainWindow
     private readonly Dictionary<string, MenuItemControl> menuItems = new();
     private readonly TextBox findPage = new() { MaxLength = 100, Margin = new Thickness(0, 3, 0, 6) };
     private readonly TextBlock menuHint = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 8) };
+    private Viewbox? pageSearchIcon;
     private readonly Button closeMenu = new() { Content = "Close menu", Margin = new Thickness(0, 0, 0, 6) };
 
     private void InitializePageFinder()
@@ -46,9 +47,16 @@ public partial class MainWindow
         host.Children.Insert(position, search);
         search.Children.Add(closeMenu);
         closeMenu.Click += (_, _) => ToggleNavigation();
-        WsLabel(search, "Find a page  ·  Ctrl+K");
+        var searchTitle = WsLabel(search, "Find a page  ·  Ctrl+K");
+        searchTitle.Margin = new Thickness(6, 0, 2, 3);
         AdaptiveName(findPage, "Find a page by name or task. Press Enter to open the first match.");
-        search.Children.Add(findPage);
+        var field = new Grid();
+        field.Children.Add(findPage);
+        var searchIcon = pageSearchIcon = NavigationIcon("Search", 16);
+        searchIcon.HorizontalAlignment = HorizontalAlignment.Right;
+        searchIcon.Margin = new Thickness(0, 0, 12, 3);
+        field.Children.Add(searchIcon);
+        search.Children.Add(field);
         search.Children.Add(menuHint);
         findPage.TextChanged += (_, _) => FilterPages();
         findPage.KeyDown += async (_, args) =>
@@ -58,6 +66,8 @@ public partial class MainWindow
             if (WsText(findPage).Length > 0 && MatchingPages().FirstOrDefault() is { } page)
                 await GuardWorkspaceAsync(() => ChoosePageAsync(page));
         };
+        WsVisible(searchIcon, string.IsNullOrEmpty(findPage.Text));
+        findPage.TextChanged += (_, _) => WsVisible(searchIcon, string.IsNullOrEmpty(findPage.Text));
         FilterPages();
     }
 

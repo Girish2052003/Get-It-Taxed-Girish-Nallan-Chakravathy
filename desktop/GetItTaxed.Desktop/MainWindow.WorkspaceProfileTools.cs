@@ -22,7 +22,7 @@ public partial class MainWindow
     private Button wsRuntimeUndo = null!;
     private Button wsPreview = null!, wsRevertPreview = null!, wsInstructionReview = null!;
 
-    private void BuildProfileTools(StackPanel body)
+    private void BuildProfileTools(StackPanel body, WrapPanel appearanceActions)
     {
         body.Children.Add(wsFactoryNote);
         var row = WsRow(body);
@@ -30,7 +30,7 @@ public partial class MainWindow
         wsView.SelectedIndex = 0;
         wsView.SelectionChanged += (_, _) => FilterWorkspaceSettings();
         WsField(row, "Detail level", wsView, 150);
-        wsPreview = WsButton(row, "Preview appearance", () =>
+        wsPreview = WsButton(appearanceActions, "Preview appearance", () =>
         {
             var draft = WsEffective.DeepClone().AsObject();
             foreach (var (name, read) in wsReaders) draft[name] = read();
@@ -38,7 +38,7 @@ public partial class MainWindow
             wsStatus.Text = "Appearance preview only. Save the changes or end the preview.";
             return Task.CompletedTask;
         });
-        wsRevertPreview = WsButton(row, "End preview", () =>
+        wsRevertPreview = WsButton(appearanceActions, "End preview", () =>
         {
             PreviewAdaptiveVisuals(null);
             wsStatus.Text = "Saved appearance restored. Your draft is unchanged.";
@@ -62,7 +62,7 @@ public partial class MainWindow
         WsButton(layer, "Undo previous save", () => ReviewWorkspaceAsync("workspace.save",
             new() { ["preset"] = "undo" }, "Restore the previous profile snapshot?"));
         var resets = WsRow(body);
-        WsButton(resets, "Reset appearance", () => ResetWorkspaceAsync(new() { ["group"] = "appearance" }, "Restore appearance defaults?"));
+        WsButton(appearanceActions, "Reset appearance", () => ResetWorkspaceAsync(new() { ["group"] = "appearance" }, "Restore appearance defaults?"));
         WsButton(resets, "Reset adaptation", () => ResetWorkspaceAsync(new() { ["group"] = "intelligence" }, "Restore adaptive settings?"));
         WsButton(resets, "Reset app settings", () => ResetWorkspaceAsync(new() { ["group"] = "maximum_application" },
             "Reset all workspace profiles, shared limits and learning settings? Review all four steps first. This keeps your saved audits and permissions."));

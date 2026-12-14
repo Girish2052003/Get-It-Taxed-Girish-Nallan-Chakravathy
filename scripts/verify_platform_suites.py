@@ -16,7 +16,7 @@ def checkout_identity(source):
     Retain the raw source hash in each receipt. Reject any release-input file not at HEAD.
     """
     dirty = subprocess.check_output(["git","status","--porcelain","--untracked-files=no","--",
-                                     "engine","desktop","scripts","packaging",".github/workflows","docs/specs"],cwd=ROOT)
+                                     "engine","desktop","scripts","packaging","branding",".github/workflows","docs/specs"],cwd=ROOT)
     demand(not dirty, "Tracked application files changed before or during a platform run")
     canonical = {}
     for key in source["files_sha256"]:

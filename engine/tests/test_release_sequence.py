@@ -10,6 +10,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from getittaxed import __version__
+
 
 REPOSITORY = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location(
@@ -156,7 +158,7 @@ class ReleaseSequenceTests(unittest.TestCase):
 
     def test_published_registry_retains_old_windows_and_every_real_six_platform_client(self):
         history = HISTORY.load_published_clients()
-        self.assertEqual(set(history), {"0.1.0", "0.2.0", "0.3.0", "0.4.1", "0.5.0", "0.6.0", "0.7.0"})
+        self.assertEqual(set(history), {"0.1.0", "0.2.0", "0.3.0", "0.4.1", "0.5.0", "0.6.0", "0.7.0", "0.7.1"})
         self.assertEqual(set(history["0.6.0"]), {"win-x64", "win-arm64", "win-x86", "linux-x64", "linux-arm64"})
         self.assertEqual(len(HISTORY.previous_client_matrix("0.7.0", published_version="0.6.0")["include"]), 21)
         current = HISTORY.previous_client_matrix("0.7.1", published_version="0.7.0")["include"]
@@ -178,6 +180,19 @@ class ReleaseSequenceTests(unittest.TestCase):
         self.assertTrue(all(case["sha256"] == history[case["from_version"]][case["platform"]]["sha256"] for case in matrix))
         with self.assertRaisesRegex(ValueError, "must be newer.*0.3.0"):
             HISTORY.require_newer_release("0.3.0")
+
+    def test_072_upgrade_includes_the_original_071_published_clients(self):
+        cases = HISTORY.previous_client_matrix("0.7.2", published_version="0.7.1")["include"]
+        self.assertEqual(len(cases), 31)
+        immediate = {row["platform"]: row for row in cases if row["from_version"] == "0.7.1"}
+        self.assertEqual(set(immediate), {"win-x64", "win-arm64", "win-x86", "linux-x64", "linux-arm64"})
+        for platform, client in HISTORY.PUBLISHED_CLIENTS["0.7.1"].items():
+            self.assertEqual(immediate[platform]["asset"], client["asset"])
+            self.assertEqual(immediate[platform]["sha256"], client["sha256"])
+        self.assertEqual(immediate["win-x86"]["execution_mode"], "wow64_compatibility")
+        self.assertEqual(set(HISTORY.load_published_installers()["0.7.1"]), {"win-x64", "win-arm64", "win-x86"})
+        with self.assertRaisesRegex(ValueError, "must be newer.*0.7.1"):
+            HISTORY.require_newer_release("0.7.1", HISTORY.PUBLISHED_CLIENTS)
 
     def test_registry_rejects_relabelled_provenance_portable_and_modified_provenance(self):
         import shutil
@@ -245,17 +260,17 @@ class ReleaseSequenceTests(unittest.TestCase):
         return metadata, combined
 
     def test_windows_linux_layout_requires_all_exact_platform_metadata_entries(self):
-        metadata, combined = self.multi_arch_fixture("0.7.1")
-        self.assertEqual(HISTORY.delivery_target(self.root, "0.7.1"), "0.7.1")
+        metadata, combined = self.multi_arch_fixture(__version__)
+        self.assertEqual(HISTORY.delivery_target(self.root, __version__), __version__)
         # This is the first distribution job: no current engine or third-party
         # package is installed yet, so the readiness command must remain stdlib.
         command = subprocess.run(
             [sys.executable, "-S", str(REPOSITORY / "scripts/published_release_history.py"),
-             "--repository-root", str(self.root), "--expected-version", "0.7.1"],
+             "--repository-root", str(self.root), "--expected-version", __version__],
             env=dict(os.environ, PYTHONPATH=""), cwd=self.root,
             capture_output=True, text=True, timeout=30)
         self.assertEqual(command.returncode, 0, command.stderr)
-        self.assertEqual(command.stdout.strip(), "0.7.1")
+        self.assertEqual(command.stdout.strip(), __version__)
         altered = json.loads((metadata / "arm64/feed.json").read_text())
         altered["signature"] = "different-platform-commitment"
         (metadata / "arm64/feed.json").write_text(json.dumps(altered))

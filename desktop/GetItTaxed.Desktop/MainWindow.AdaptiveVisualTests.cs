@@ -251,9 +251,18 @@ public partial class MainWindow
             CheckAction(wsSend, "Large Send", true);
             LearningRequire(wsQuestionExamples.IsVisible && !wsAnalyze.IsVisible && !wsPredict.IsVisible,
                 "The empty workspace must offer examples and defer file actions until data is selected.");
-            wsPrompt.Text = "Count rows";
+            LearningRequire(wsWelcome.IsVisible && !wsWelcomeMark.IsVisible && !wsAttachment.IsVisible,
+                "The compact workspace should keep the heading and give decorative space back to the editor.");
+            CheckAction(wsCountExample, "Count rows shortcut", true);
+            CheckAction(wsForecastExample, "Forecast shortcut", true);
+            CheckAction(wsPast, "Past questions shortcut", true);
+            foreach (var (button, icon, caption, _) in wsIconButtons)
+                LearningRequire(icon.Data is not null && icon.Stroke is not null && !string.IsNullOrWhiteSpace(caption.Text) &&
+                    AutomationProperties.GetName(button) == caption.Text, "An illustrated workspace button lost its label or icon.");
+            wsCountExample.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await AwaitProbeLayoutAsync();
-            LearningRequire(!wsQuestionExamples.IsVisible, "Examples stayed visible while typing a question.");
+            LearningRequire(wsPrompt.Text == "Count rows" && !wsQuestionExamples.IsVisible && !wsRunning && wsLast.Count == 0,
+                "A suggestion must fill the prompt and hide examples without starting a calculation.");
             LearningRequire(!HandleShellKey(Key.A), "Page shortcuts must leave Select All available.");
             LearningRequire(HandleShellKey(Key.K), "The page shortcut was not handled.");
             findPage.Text = "not-a-page";
@@ -311,6 +320,8 @@ public partial class MainWindow
                 "Workspace help did not provide guidance and a valid destination.");
             wsTools.IsExpanded = true;
             await AwaitProbeLayoutAsync();
+            LearningRequire(!wsWelcome.IsVisible && wsPrompt.Text == "Count rows",
+                "Opening data options should make room without touching the question.");
             ContentScroller.ScrollToEnd();
             await AwaitProbeLayoutAsync();
             await NavigateBehaviorPageAsync("Updates");
@@ -325,6 +336,7 @@ public partial class MainWindow
             return new JsonObject { ["simulated_work_area"] = true, ["placement_reference_pixels"] = "1366x768",
                 ["work_pixels"] = $"{workWidth}x{workHeight}", ["layouts"] = sizes, ["single_page"] = true,
                 ["native_controls_enabled"] = true, ["composer_and_attachments_visible"] = true,
+                ["illustrated_shortcuts"] = wsIconButtons.Count, ["suggestion_preserves_draft"] = true,
                 ["narrow_width"] = 520, ["text_size"] = 20, ["guided_pages"] = visited, ["task_search"] = true };
         }
         finally
@@ -352,6 +364,7 @@ public partial class MainWindow
         try
         {
             systemPreview = normal;
+            ExerciseTheme();
             PreviewAdaptiveVisuals(settings);
             LearningRequire(!Palette.Dark && Palette.Accent == normal.Accent && visualDesign is { Size: 16 } && fontUnavailable,
                 "System accent, font fallback or text-size binding failed.");
@@ -370,6 +383,8 @@ public partial class MainWindow
             LearningRequire(transitionTimer.IsEnabled && ContentScroller.Opacity < 1, "The configured transition did not run.");
             systemPreview = normal with { Opaque = true, HighContrast = true, ReducedMotion = true, Scale = 200 };
             ApplyAdaptiveVisuals();
+            LearningRequire(wsIconButtons.All(item => item.Icon.Stroke is SolidColorBrush stroke &&
+                stroke.Color == BrushFor(Palette.Text).Color), "A shortcut retained decorative ink in high contrast.");
             LearningRequire(Palette.HighContrast && visualDesign is { Motion: 0, Gradient: false, Depth: 0, Opacity: 100 } &&
                 wsSource.FontSize == 32 && !transitionTimer.IsEnabled && ContentScroller.Opacity == 1,
                 "Operating-system accessibility choices did not suppress motion and translucent surfaces.");

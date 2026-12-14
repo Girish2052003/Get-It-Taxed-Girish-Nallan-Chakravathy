@@ -3,20 +3,21 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <Application.Resources>
         <Thickness x:Key="FocusLine">2</Thickness>
-        <CornerRadius x:Key="InterfaceCorners">6</CornerRadius>
+        <CornerRadius x:Key="InterfaceCorners">9</CornerRadius>
+        <SolidColorBrush x:Key="SidebarSelectedText" Color="#3449AF" />
         <SolidColorBrush x:Key="OnAccent" Color="#FFFFFF" />
-        <SolidColorBrush x:Key="FocusColor" Color="#087265" />
-        <SolidColorBrush x:Key="Surface" Color="#F3F6F7" />
-        <SolidColorBrush x:Key="Ink" Color="#182C34" />
-        <SolidColorBrush x:Key="Muted" Color="#49616B" />
-        <SolidColorBrush x:Key="Line" Color="#D8E3E6" />
-        <SolidColorBrush x:Key="Accent" Color="#087265" />
-        <SolidColorBrush x:Key="AccentHover" Color="#065A51" />
-        <SolidColorBrush x:Key="Sidebar" Color="#142D35" />
-        <SolidColorBrush x:Key="SidebarText" Color="#DCE8EB" />
-        <SolidColorBrush x:Key="SidebarMuted" Color="#B3CAD0" />
-        <SolidColorBrush x:Key="SidebarHover" Color="#24434C" />
-        <SolidColorBrush x:Key="SidebarActive" Color="#27515A" />
+        <SolidColorBrush x:Key="FocusColor" Color="#3956DC" />
+        <SolidColorBrush x:Key="Surface" Color="#F5F6FD" />
+        <SolidColorBrush x:Key="Ink" Color="#192441" />
+        <SolidColorBrush x:Key="Muted" Color="#4E5A77" />
+        <SolidColorBrush x:Key="Line" Color="#DFE2EF" />
+        <SolidColorBrush x:Key="Accent" Color="#3956DC" />
+        <SolidColorBrush x:Key="AccentHover" Color="#354BC8" />
+        <SolidColorBrush x:Key="Sidebar" Color="#FFFFFF" />
+        <SolidColorBrush x:Key="SidebarText" Color="#192441" />
+        <SolidColorBrush x:Key="SidebarMuted" Color="#4E5A77" />
+        <SolidColorBrush x:Key="SidebarHover" Color="#EDF0FC" />
+        <SolidColorBrush x:Key="SidebarActive" Color="#E3E8FC" />
         <SolidColorBrush x:Key="Danger" Color="#9C3224" />
 
         <Style x:Key="PageTitle" TargetType="TextBlock">
@@ -124,9 +125,8 @@
                                 <Setter TargetName="Chrome" Property="Background"
                                         Value="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}" />
                             </Trigger>
-                            <Trigger Property="IsKeyboardFocused" Value="True">
-                                <Setter TargetName="Chrome" Property="BorderBrush" Value="{DynamicResource FocusColor}" />
-                                <Setter TargetName="Chrome" Property="BorderThickness" Value="{DynamicResource FocusLine}" />
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Chrome" Property="Opacity" Value="0.84" />
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter TargetName="Chrome" Property="Opacity" Value="0.45" />
@@ -152,7 +152,7 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="RadioButton">
                         <Border x:Name="Selection" Background="{TemplateBinding Background}"
-                                CornerRadius="6" Padding="10,9" BorderThickness="1"
+                                CornerRadius="{DynamicResource InterfaceCorners}" Padding="10,9" BorderThickness="1"
                                 BorderBrush="Transparent">
                             <ContentPresenter RecognizesAccessKey="True" TextElement.Foreground="{TemplateBinding Foreground}" />
                         </Border>
@@ -162,7 +162,7 @@
                             </Trigger>
                             <Trigger Property="IsChecked" Value="True">
                                 <Setter TargetName="Selection" Property="Background" Value="{DynamicResource SidebarActive}" />
-                                <Setter Property="Foreground" Value="{DynamicResource OnAccent}" />
+                                <Setter Property="Foreground" Value="{DynamicResource SidebarSelectedText}" />
                             </Trigger>
                             <Trigger Property="IsKeyboardFocused" Value="True">
                                 <Setter TargetName="Selection" Property="BorderBrush" Value="{Binding BorderBrush, RelativeSource={RelativeSource TemplatedParent}}" />

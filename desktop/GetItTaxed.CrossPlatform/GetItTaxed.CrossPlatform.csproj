@@ -9,7 +9,8 @@
     <RootNamespace>GetItTaxed.Desktop</RootNamespace>
     <AssemblyTitle>Get It Taxed</AssemblyTitle>
     <Product>Get It Taxed</Product>
-    <Version>0.7.1</Version>
+    <Version>0.7.2</Version>
+    <ApplicationIcon>../../branding/GetItTaxed.ico</ApplicationIcon>
     <Description>Native cross-platform audit workspace for Get It Taxed</Description>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
@@ -35,5 +36,8 @@
     <Compile Include="../GetItTaxed.Desktop/MainWindow.Workspace*.cs" Link="Shared/%(Filename)%(Extension)" />
     <Compile Include="../GetItTaxed.Desktop/MainWindow.Adaptive*.cs" Link="Shared/%(Filename)%(Extension)" />
     <InternalsVisibleTo Include="GetItTaxed.CrossPlatform.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="../../branding/GetItTaxed.png" LogicalName="BrandMark.png" />
   </ItemGroup>
 </Project>

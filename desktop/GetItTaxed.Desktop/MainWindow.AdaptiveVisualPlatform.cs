@@ -94,16 +94,15 @@ public partial class MainWindow
         {
             ["Surface"] = Palette.Background, ["Ink"] = Palette.Text, ["Line"] = Palette.Border, ["Muted"] = Palette.Muted,
             ["Sidebar"] = Palette.Surface, ["SidebarText"] = Palette.Text, ["SidebarMuted"] = Palette.Muted,
-            ["SidebarActive"] = Palette.Accent, ["OnAccent"] = Palette.OnAccent, ["SidebarHover"] = Palette.Background,
-            ["Danger"] = Palette.Warning, ["Accent"] = Palette.Accent, ["AccentHover"] = Palette.Accent, ["FocusColor"] = Palette.Focus,
+            ["SidebarActive"] = SidebarSelected, ["OnAccent"] = Palette.OnAccent, ["SidebarHover"] = SidebarHover,
+            ["SidebarSelectedText"] = SidebarSelectedText,
+            ["Danger"] = Palette.Warning, ["Accent"] = Palette.Accent, ["AccentHover"] = AccentHoverInk, ["FocusColor"] = Palette.Focus,
         }) Resources[key] = WsColor(color);
         Resources[SystemColors.ControlBrushKey] = WsColor(Palette.Surface);
         Resources[SystemColors.WindowBrushKey] = WsColor(Palette.Surface);
         Resources[SystemColors.ControlTextBrushKey] = Resources[SystemColors.WindowTextBrushKey] = WsColor(Palette.Text);
         Resources[SystemColors.HighlightBrushKey] = WsColor(Palette.Accent);
         Resources[SystemColors.HighlightTextBrushKey] = WsColor(Palette.OnAccent);
-        Resources["InterfaceCorners"] = new CornerRadius(visualDesign!.Radius / 2);
-        Resources["FocusLine"] = new Thickness(visualDesign.FocusWidth);
     }
 #else
     // GTK desktops expose motion and scaling preferences separately from the
@@ -155,7 +154,7 @@ public partial class MainWindow
         var (reduce, scale) = PlatformAccessibility();
         return new(values?.ThemeVariant == PlatformThemeVariant.Dark,
             values?.ContrastPreference.ToString().Contains("High", StringComparison.OrdinalIgnoreCase) == true,
-            reduce, false, accent is { } c ? $"#{c.R:X2}{c.G:X2}{c.B:X2}" : "#096658", scale, HardwareBusy());
+            reduce, false, accent is { } c ? $"#{c.R:X2}{c.G:X2}{c.B:X2}" : BrandAccent, scale, HardwareBusy());
     }
 
     private bool NativeBackdrop(VisualDesign style)

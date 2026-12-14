@@ -58,7 +58,7 @@ class MaximumProfiles(unittest.TestCase):
                 self.assertEqual(mode != "deterministic", "planner_profile" in keys)
                 actual = info["effective"]
                 self.assertEqual(
-                    ("maximum", "system", "system", "automatic", "auto", 0),
+                    ("maximum", "system", "#3956DC", "automatic", "auto", 0),
                     tuple(
                         actual[k]
                         for k in ("adaptation_level", "theme", "accent", "worker_selection", "frequency", "horizon")
@@ -103,7 +103,7 @@ class MaximumProfiles(unittest.TestCase):
         with patch("getittaxed.workspace.ProviderGateway", side_effect=AssertionError):
             phrase = "Use a blue accent and reduce motion"
             review = self.request("save", instruction=phrase, preview=True)
-            self.assertEqual("system", review["effective"]["accent"])
+            self.assertEqual("#3956DC", review["effective"]["accent"])
             self.assertEqual({"accent", "motion"}, {r["key"] for r in review["preview"]["changes"]})
             self.assertFalse(Profiles(self.app).path.exists())
             with self.assertRaises(ValueError):

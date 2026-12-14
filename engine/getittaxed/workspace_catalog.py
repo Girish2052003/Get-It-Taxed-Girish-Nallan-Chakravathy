@@ -8,7 +8,7 @@ from .config import DEFAULTS
 from .modes import MODES, mode_name
 from .forecast_models import MODELS
 
-FACTORY_VERSION = "0.7.1-maximum.4"
+FACTORY_VERSION = "0.7.2-maximum.1"
 RUNTIME = (
     "worker_selection",
     "max_workers",
@@ -204,7 +204,7 @@ def schema(mode, config):
             unit="hour",
             dependencies=("theme",),
         )
-    add("accent", "system", 3, "Use system or a custom #RRGGBB accent colour.", level="simple")
+    add("accent", "#3956DC", 3, "Use system or a custom #RRGGBB accent colour.", level="simple")
     for key in ("surface_color", "text_color", "background_color"):
         add(key, "auto", 3, "Use auto or a custom #RRGGBB colour. Accessibility contrast takes precedence.")
     add("adaptive_contrast", True, 3, "Improve contrast automatically when the palette changes.")

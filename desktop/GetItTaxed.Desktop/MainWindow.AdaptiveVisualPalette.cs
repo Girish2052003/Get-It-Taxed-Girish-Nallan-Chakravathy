@@ -78,9 +78,9 @@ public partial class MainWindow
             // Keep both surfaces on the same side of the contrast threshold.
             return Legible(preferred, minimum + 1, ink, dark ? "#F7F9FA" : "#0A0D11");
         }
-        string background = Ground(ColorSetting("background_color", dark ? "#101B26" : "#F2F6F8"));
-        string surface = Ground(ColorSetting("surface_color", dark ? "#1B2A38" : "#FFFFFF"));
-        string requested = ColorSetting("accent", system.Accent);
+        string background = Ground(ColorSetting("background_color", dark ? "#11162B" : "#F5F6FD"));
+        string surface = Ground(ColorSetting("surface_color", dark ? "#1C2540" : "#FFFFFF"));
+        string requested = ColorSetting("accent", options.Text("accent") == "system" ? system.Accent : BrandAccent);
         bool conserve = Flag("adaptive_effects", true) && system.Constrained;
         bool solid = high || conserve || (follow && system.Opaque);
         string material = solid ? "solid" : options.Text("material", "auto");
@@ -91,13 +91,13 @@ public partial class MainWindow
         while (opacity < 100 && (Contrast(ink, Extreme(surface)) < minimum || Contrast(ink, Extreme(background)) < minimum)) opacity++;
         string[] grounds = [background, surface, Extreme(surface), Extreme(background)];
         string accent = Legible(requested, high ? 7 : 3.1, grounds);
-        string text = Legible(high ? ink : ColorSetting("text_color", dark ? "#ECF5FB" : "#162E39"), minimum, grounds);
+        string text = Legible(high ? ink : ColorSetting("text_color", dark ? "#F1F4FF" : "#192441"), minimum, grounds);
         string muted = Legible(Mix(text, surface, .23), minimum, grounds);
         string focus = Legible(requested, high ? 7 : 4.5, grounds);
         string onAccent = Legible("#FFFFFF", high ? 7 : 4.5, accent);
         var colors = new VisualPalette(background, surface, text, muted, Legible(Mix(surface, text, .36), high ? 7 : 3, grounds),
-            accent, onAccent, focus, Legible(dark ? "#FFB8A7" : "#A63016", minimum, grounds),
-            Legible(dark ? "#91E4CA" : "#0A6551", minimum, grounds), dark, high);
+            accent, onAccent, focus, Legible(dark ? "#FFC3A9" : "#A5352F", minimum, grounds),
+            Legible(dark ? "#ADC5FF" : "#3449AF", minimum, grounds), dark, high);
         string motion = options.Text("motion", "auto");
         int strength = motion == "off" || (follow && system.ReducedMotion) || conserve ? 0
             : Number("motion_pct", 60, 0, motion == "reduced" ? 15 : 100);
@@ -122,8 +122,8 @@ public partial class MainWindow
         string[] series = (palette ?? visualDesign?.Chart) switch
         {
             "monochrome" => [Palette.Text, Palette.Muted, Palette.Border],
-            "accessible" => ["#0072B2", "#D55E00", "#009E73", "#CC79A7", "#E69F00", "#56B4E9"],
-            _ => [Palette.Accent, "#B64B15", "#4D63CB", "#863B97", "#178795", "#94731F"]
+            "accessible" => ["#0072B2", "#D55E00", "#654AC3", "#CC79A7", "#E69F00", "#56B4E9"],
+            _ => [Palette.Accent, "#BF4B5A", "#8057CF", "#B55B16", "#2172AD", "#A24280"]
         };
         return Legible(series[(int)((uint)index % series.Length)], Palette.HighContrast ? 7 : 3.1, Palette.Surface, Palette.Background);
     }

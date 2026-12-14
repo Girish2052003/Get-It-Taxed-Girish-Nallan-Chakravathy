@@ -36,6 +36,7 @@ public partial class MainWindow
             box.Text = "";
         ClearWorkspaceResults(); ClearAnalysisOptions();
         wsConversation.Children.Clear(); wsSettings.Children.Clear(); wsEditors.Clear(); wsReaders.Clear(); wsSearchIndex.Clear();
+        ClearAppearanceEditors();
         wsSharedDrafts.Clear();
         probeSharedInput = null;
         wsProfileDirty = false;
@@ -54,10 +55,17 @@ public partial class MainWindow
         WsLabel(body, "Choose a category or search for a setting. Changes leave active audits untouched.");
         WsField(body, "Search settings", wsSearch);
         wsSearch.TextChanged += (_, _) => FilterWorkspaceSettings();
-        BuildProfileScope(OptionalSection(body, "Choose a profile"));
-        BuildProfileTools(OptionalSection(body, "Customize your profile"));
-        BuildTransactionReview(body);
+        var appearance = OptionalSection(body, "Appearance", out wsAppearance);
+        appearance.Children.Add(wsThemeStrip);
+        appearance.Children.Add(wsAccentStrip);
+        appearance.Children.Add(wsLookFields);
+        appearance.Children.Add(wsSurfaceFields);
+        var appearanceActions = WsRow(appearance);
+        wsLookInfo = OptionalSection(appearance, "Saved colors and sizes");
         wsSaveButton = WsButton(WsRow(body), "Save changes", SaveWorkspaceAsync, true);
+        BuildProfileScope(OptionalSection(body, "Choose a profile"));
+        BuildProfileTools(OptionalSection(body, "Customize your profile"), appearanceActions);
+        BuildTransactionReview(body);
         var actions = WsRow(OptionalSection(body, "Back up, import or reset"));
         WsButton(actions, "Reset profile", () => ResetWorkspaceAsync(new(), "Remove this profile’s overrides for the active scope?"));
         WsButton(actions, "Reset all profiles", () => ResetWorkspaceAsync(new() { ["all_modes"] = true },
@@ -243,6 +251,8 @@ public partial class MainWindow
     private void RenderWorkspaceSettings()
     {
         wsSettings.Children.Clear(); wsReaders.Clear(); wsEditors.Clear(); wsSearchIndex.Clear();
+        ClearAppearanceEditors();
+        var lookTerms = new List<string>();
         BuildSettingsIndex();
         RenderSharedTuning();
         foreach (var section in wsConfig["schema"].Entries().OfType<JsonObject>().GroupBy(row => row.Text("category", "General")))
@@ -309,7 +319,16 @@ public partial class MainWindow
                 wsEditors[key] = editor;
                 if (wsProfileScope == "global" && key.EndsWith("_profile", StringComparison.Ordinal))
                     editor.IsEnabled = false;
-                WsField(row, item.Flag("global_only") ? label + " (global)" : label, editor, 255);
+                string keywords = $"{label} {key} {description} {category} {WsDetails(item["options"])}";
+                if (wsSearchCatalog.TryGetValue(WsValue(item["category_id"]), out string? more)) keywords += " " + more;
+                if (AddAppearanceEditor(item, key, label, editor, ref keywords))
+                {
+                    lookTerms.Add(keywords);
+                    continue;
+                }
+                if (!AddAppearanceSlider(row, item, key, label, editor))
+                    WsField(row, item.Flag("global_only") ? label + " (global)" : label, editor, 255);
+                else keywords += " slider";
                 var limits = item["min"] is null && item["max"] is null ? "" : $"   ·   Range {item["min"] ?? "…"} – {item["max"] ?? "…"}";
                 var help = new StackPanel { MaxWidth = 390 };
                 WsLabel(help, description);
@@ -317,14 +336,13 @@ public partial class MainWindow
                 WsLabel(info, $"Default {WsValue(wsConfig["defaults"]?[key])}   ·   In use {WsValue(WsEffective[key])}{limits}");
                 DescribeSetting(info, item, key);
                 row.Children.Add(help);
-                wsEditorLevels[wrap] = item.Text("level", "advanced");
+                wsEditorLevels[wrap] = key is "light_hour" or "dark_hour" ? "simple" : item.Text("level", "advanced");
                 WsButton(row, "Reset", () => ResetWorkspaceAsync(new() { ["key"] = key }, $"Reset {label}?"));
-                string keywords = $"{label} {key} {description} {category} {WsDetails(item["options"])}";
-                if (wsSearchCatalog.TryGetValue(WsValue(item["category_id"]), out string? more)) keywords += " " + more;
                 terms.Add(keywords); wsSearchIndex.Add((wrap, keywords)); items.Children.Add(wrap);
             }
             wsSearchIndex.Add((group, string.Join(" ", terms)));
         }
+        wsSearchIndex.Add((wsAppearance, string.Join(" ", lookTerms)));
         var links = new (string Page, string Hint, string Keywords)[]
         {
             ("Audit", "Choose a template, source folder and where to save reports.", "execution discovery verification ALIA permissions"),
@@ -359,7 +377,7 @@ public partial class MainWindow
         {
             bool visible = ShowSetting(row, words, search);
             WsVisible(row, visible);
-            if (row is Expander group) group.IsExpanded = words.Length > 0 && visible;
+            if (row is Expander group) group.IsExpanded = visible && (words.Length > 0 || group == wsAppearance);
         }
     }
 

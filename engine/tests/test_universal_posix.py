@@ -64,6 +64,8 @@ class UniversalPosixTests(unittest.TestCase):
         body["app/engine/getittaxed/__init__.py"] = ('__version__ = "' + __version__ + '"\n').encode()
         body["app/engine/getittaxed/release-platform.txt"] = (platform + "\n").encode()
         family, arch = platform.split("-")
+        if family == "linux":
+            body["app/GetItTaxed.png"] = (ROOT / "branding/GetItTaxed.png").read_bytes()
         header = elf_header if family == "linux" else macho_header
         for name in native_payload_files(platform):
             body["app/" + name] = header(arch)
@@ -265,6 +267,25 @@ class UniversalPosixTests(unittest.TestCase):
         self.assertEqual(receipt["packaged_selector"]["build_host_execution"], native)
         self.assertTrue(any(call.args[0][:2] == ["/usr/sbin/pkgutil", "--expand"] for call in commands.call_args_list))
 
+    @unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("dpkg-deb"), "Requires Linux dpkg-deb")
+    def test_native_installers_share_the_manifest_icon_and_reject_mismatched_branding(self):
+        seed, output = self.root / "seed", self.root / "native"
+        output.mkdir()
+        prepare_portable(self.portable("linux-x64"), seed, "linux-x64", __version__)
+        artifacts = POSIX_BUILD.package_linux(seed, output, __version__, "x64", "2.28")
+        installed = self.root / "deb"
+        subprocess.run(["dpkg-deb", "--extract", artifacts["deb"], installed], check=True, timeout=30)
+        icon = (ROOT / "branding/GetItTaxed.png").read_bytes()
+        self.assertEqual((installed / "usr/share/icons/hicolor/256x256/apps/org.getittaxed.png").read_bytes(), icon)
+        self.assertEqual((installed / "usr/lib/get-it-taxed/app/GetItTaxed.png").read_bytes(), icon)
+        with tarfile.open(artifacts["tar"]) as archive:
+            path = next(name for name in archive.getnames() if name.endswith("/payload/app/GetItTaxed.png"))
+            with archive.extractfile(path) as image:
+                self.assertEqual(image.read(), icon)
+        (seed / "app/GetItTaxed.png").write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "icon"):
+            POSIX_BUILD.stage_shortcut(self.root / "untrusted", seed)
+
     @unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("dpkg-deb"), "Actual Debian archive assembly requires Linux dpkg-deb")
     def test_real_deb_and_tar_assembly_preserve_both_structural_fixture_populations(self):
         stage, output = self.root / "stage", self.root / "artifacts"
@@ -287,10 +308,29 @@ class UniversalPosixTests(unittest.TestCase):
         self.assertEqual(set(GATE.checked_bundle(extracted / "usr/lib/get-it-taxed", metadata)), set(inputs))
         self.assertEqual((extracted / "usr/bin/get-it-taxed").read_text(),
                          BUILD.linux_entry(requirements={"linux-x64": "2.28", "linux-arm64": "2.34"}))
+        desktop = extracted / "usr/share/applications/org.getittaxed.desktop"
+        image = (ROOT / "branding/GetItTaxed.png").read_bytes()
+        self.assertIn("Icon=org.getittaxed", desktop.read_text().splitlines())
+        self.assertEqual((extracted / "usr/share/icons/hicolor/256x256/apps/org.getittaxed.png").read_bytes(), image)
         tar = next(path for path in artifacts if path.name.endswith(".tar.gz"))
         tar_root = GATE.safe_tar_extract(tar, self.root / "tar-extracted", __version__)
         receipt = {**metadata, **detail}
         self.assertEqual(set(GATE.checked_bundle(tar_root, receipt, tar=True)), set(inputs))
+        for platform in inputs:
+            for bundle in (extracted / "usr/lib/get-it-taxed", tar_root):
+                self.assertEqual((bundle / "seeds" / platform / "app/GetItTaxed.png").read_bytes(), image)
+        # Both archives use the verified installer to register the private copy.
+        install = load("getittaxed_user_shortcut_test", "packaging/posix/install_user.py")
+        home, data = self.root / "home", self.root / "data"
+        target = home / "Get It Taxed"
+        install.install(tar_root / "seeds/linux-x64", target)
+        with patch.dict(os.environ, HOME=str(home), XDG_DATA_HOME=str(data)):
+            install.register_user_entry(target)
+            install.register_user_entry(target)
+        entry = (data / "applications/org.getittaxed.desktop").read_text().splitlines()
+        self.assertIn(f'Exec="{target / "GetItTaxed"}"', entry)
+        self.assertIn(f'Icon={target / "app/GetItTaxed.png"}', entry)
+        self.assertEqual((target / "app/GetItTaxed.png").read_bytes(), image)
         for required in (None, {}, {"linux-x64": "2.28"}, {"linux-x64": "2.28", "linux-arm64": None},
                          {"linux-x64": "2.28", "linux-arm64": "2.27"}):
             with self.subTest(required=required), self.assertRaises(ValueError):

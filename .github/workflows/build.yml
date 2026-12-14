@@ -1013,6 +1013,7 @@ jobs:
     paths-ignore:
     - publisher/**
     - updates/**
+    - .github/workflows/stage-tested-072.yml
   pull_request: null
   workflow_dispatch:
     inputs:

@@ -6,6 +6,7 @@
     <Prefer32Bit>false</Prefer32Bit>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <AssemblyName>GetItTaxed.Launcher</AssemblyName>
+    <ApplicationIcon>../branding/GetItTaxed.ico</ApplicationIcon>
     <Title>Get It Taxed Launcher</Title>
     <Product>Get It Taxed</Product>
     <AssemblyVersion>$(Version).0</AssemblyVersion>

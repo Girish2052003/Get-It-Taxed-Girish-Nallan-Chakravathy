@@ -15,16 +15,15 @@
             <ColumnDefinition Width="6" />
             <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
-        <Border x:Name="VisualSidebar" Background="{DynamicResource Sidebar}" Padding="12,14,12,12">
+        <Border x:Name="VisualSidebar" Background="{DynamicResource Sidebar}" Padding="11,12,9,10">
             <ScrollViewer x:Name="VisualMenu" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto">
-            <DockPanel LastChildFill="True" Margin="0,0,14,0">
-                <TextBlock DockPanel.Dock="Top" Text="Get It Taxed" Margin="10,8,2,22"
-                           FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" />
+            <DockPanel LastChildFill="True" Margin="0,0,4,0">
+                <ContentControl x:Name="BrandHeader" DockPanel.Dock="Top" HorizontalContentAlignment="Stretch" />
                 <StackPanel DockPanel.Dock="Bottom" Margin="4,0,4,0">
                     <Border Background="{DynamicResource SidebarHover}" CornerRadius="7" Padding="10">
                         <StackPanel>
                             <TextBlock x:Name="ConnectionStatus" Text="Starting audit engine…"
-                                       Foreground="White" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                       Foreground="{DynamicResource Ink}" FontWeight="SemiBold" TextWrapping="Wrap" />
                             <TextBlock x:Name="NetworkStatus" Foreground="{DynamicResource SidebarMuted}"
                                        TextWrapping="Wrap" Margin="0,3,0,0" />
                         </StackPanel>
@@ -39,7 +38,7 @@
                                  Style="{StaticResource NavButton}" Checked="Navigate_Checked" />
                     <RadioButton GroupName="Page" Tag="History" Content="Audit _history"
                                  Style="{StaticResource NavButton}" Checked="Navigate_Checked" />
-                    <Border BorderBrush="{DynamicResource SidebarHover}" BorderThickness="0,1,0,0" Margin="0,13,0,9" />
+                    <Border BorderBrush="{DynamicResource SidebarHover}" BorderThickness="0,1,0,0" Margin="4,7,4,7" />
                     <RadioButton x:Name="ProvidersNavigation" GroupName="Page" Tag="Providers" Content="AI _providers"
                                  Style="{StaticResource NavButton}" Checked="Navigate_Checked" />
                     <RadioButton x:Name="LocalModelsNavigation" GroupName="Page" Tag="Local models" Content="Local models"

@@ -24,8 +24,8 @@ public partial class MainWindow
     private sealed record VisualPalette(string Background, string Surface, string Text, string Muted, string Border,
         string Accent, string OnAccent, string Focus, string Warning, string Good, bool Dark, bool HighContrast);
 
-    private VisualPalette Palette { get; set; } = new("#F1F5F6", "#FFFFFF", "#16313B", "#455965", "#718187",
-        "#096658", "#FFFFFF", "#096658", "#A33528", "#105846", false, false);
+    private VisualPalette Palette { get; set; } = new("#F5F6FD", "#FFFFFF", "#192441", "#4E5A77", "#777F97",
+        BrandAccent, "#FFFFFF", BrandAccent, "#A5352F", "#3449AF", false, false);
     private CultureInfo VisualCulture { get; set; } = CultureInfo.CurrentCulture;
     private static readonly ConditionalWeakTable<object, object> Charts = new();
     private static void PreserveChart(object node) => Charts.GetOrCreateValue(node);
@@ -105,29 +105,13 @@ public partial class MainWindow
         if (!string.IsNullOrEmpty(VisualCulture.Name)) Language = System.Windows.Markup.XmlLanguage.GetLanguage(VisualCulture.IetfLanguageTag);
 #endif
         NativeTheme();
+        ApplyControlTheme(style);
         glassActive = NativeBackdrop(style);
         FontFamily = visualFont!;
         FontSize = style.Size;
         FontWeight = Weight(style);
         Foreground = BrushFor(Palette.Text);
-        // Diffusion is selectable on native systems through material family
-        // and tint strength. Unavailable backdrop support means opaque paint.
-        int opacity = glassActive ? Math.Max(style.Opacity, 100 - style.Blur / 4) : 100;
-        string canvas = WithAlpha(Palette.Background, opacity);
-        if (style.Gradient)
-        {
-            var fill = new LinearGradientBrush();
-#if WINDOWS
-            fill.StartPoint = new Point(0, 0); fill.EndPoint = new Point(1, 1);
-#else
-            fill.StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative);
-            fill.EndPoint = new RelativePoint(1, 1, RelativeUnit.Relative);
-#endif
-            fill.GradientStops.Add(new GradientStop(BrushFor(canvas).Color, 0));
-            fill.GradientStops.Add(new GradientStop(BrushFor(WithAlpha(Palette.Surface, opacity)).Color, 1));
-            Background = fill;
-        }
-        else Background = BrushFor(canvas);
+        PaintCanvas(style);
         if (style.Motion == 0 || Palette.HighContrast) FinishTransition();
         UpdateResponsiveLayout();
         string material = glassActive ? "native glass" : style.Material == "tint" ? "tinted" : "opaque";
@@ -185,6 +169,7 @@ public partial class MainWindow
             }
             RestoreWindowPosition();
             ApplyVisualTree(VisualShell);
+            if (visualDesign is { } design) StyleWorkspaceComposer(design);
 #if WINDOWS
             NoticeSeverity.Foreground = BrushFor(Palette.Warning);
             NoticeText.Foreground = BrushFor(visualError ? Palette.Warning : Palette.Text);
@@ -192,7 +177,7 @@ public partial class MainWindow
             ConnectionStatus.Foreground = BrushFor(Palette.Text);
 #else
             notice.Foreground = BrushFor(visualError ? Palette.Warning : Palette.Text);
-            VisualSidebar.Background = BrushFor(Palette.Surface);
+            VisualSidebar.Background = sideFill;
             HighlightPage();
 #endif
         }
@@ -214,9 +199,7 @@ public partial class MainWindow
         };
         public readonly double Width = node.Width, MinHeight = node.MinHeight, MinWidth = node.MinWidth;
         public readonly Thickness Margin = node.Margin;
-        public readonly bool Primary = node is Button { Background: SolidColorBrush bg } &&
-            (bg.Color.ToString().EndsWith("096658", StringComparison.OrdinalIgnoreCase)
-             || bg.Color.ToString().EndsWith("087265", StringComparison.OrdinalIgnoreCase));
+        public readonly bool Primary = node is Button button && IsPrimary(button);
         public int Revision;
     }
 
@@ -254,6 +237,12 @@ public partial class MainWindow
                     element.Width = Math.Min(650, basis.Width * Math.Max(1, style.Size / 16.0));
             }
         }
+        // The navigation shell owns the selected icon and label as a unit.
+#if WINDOWS
+        if (element is RadioButton { GroupName: "Page" }) return;
+#else
+        if (element is Button nav && navigation.ContainsValue(nav)) return;
+#endif
         switch (element)
         {
             case Panel p:
@@ -269,7 +258,7 @@ public partial class MainWindow
         if (border.Child is null) return;
         if (ReferenceEquals(VisualSidebar, border))
         {
-            border.Background = BrushFor(Palette.Surface);
+            border.Background = sideFill;
             return;
         }
         if (border.Child is not StackPanel)
@@ -280,15 +269,17 @@ public partial class MainWindow
         int opacity = MaterialOpacity(style);
         border.Background = BrushFor(WithAlpha(Palette.Surface, opacity));
         border.CornerRadius = new CornerRadius(style.Radius);
-        border.BorderBrush = BrushFor(Palette.Border);
+        border.BorderBrush = BrushFor(SoftOutline);
         border.BorderThickness = new Thickness(style.Line);
         border.Padding = new Thickness(style.Padding);
 #if WINDOWS
         border.Effect = style.Depth > 0 ? new System.Windows.Media.Effects.DropShadowEffect
-        { BlurRadius = style.Depth * 2.0, Direction = 270, ShadowDepth = style.Depth * .45, Opacity = .15 } : null;
+        { BlurRadius = 4 + style.Depth * 4, Direction = 270, ShadowDepth = style.Depth,
+          Color = BrushFor("#121B52").Color, Opacity = Palette.Dark ? .24 : .095 } : null;
 #else
         border.BoxShadow = style.Depth > 0 ? new BoxShadows(new BoxShadow
-        { Blur = style.Depth * 2, OffsetY = style.Depth * .45, Color = Color.FromArgb(38, 0, 0, 0) }) : default;
+        { Blur = 4 + style.Depth * 4, OffsetY = style.Depth,
+          Color = Color.FromArgb(Palette.Dark ? (byte)61 : (byte)24, 18, 27, 82) }) : default;
 #endif
     }
 
@@ -304,6 +295,10 @@ public partial class MainWindow
             if (control is Expander expander)
             {
                 control.Background = BrushFor(Palette.Surface);
+                control.BorderBrush = BrushFor(SoftOutline);
+#if !WINDOWS
+                control.CornerRadius = new CornerRadius(style.Radius);
+#endif
                 if (expander.Header is string header) AdaptiveName(control, header);
             }
             return;
@@ -315,7 +310,7 @@ public partial class MainWindow
         {
             grid.RowBackground = grid.Background = BrushFor(Palette.Surface);
             grid.AlternatingRowBackground = BrushFor(Palette.Background);
-            grid.HorizontalGridLinesBrush = BrushFor(Palette.Border);
+            grid.HorizontalGridLinesBrush = BrushFor(SoftOutline);
             grid.MinRowHeight = Math.Max(style.Target, style.Size * 1.8);
             grid.RowHeight = grid == HistoryGrid && HistorySummaryColumn.Visibility == Visibility.Visible
                 ? double.NaN : grid.MinRowHeight;
@@ -352,16 +347,26 @@ public partial class MainWindow
         }
 #endif
         if (control is not (CheckBox or RadioButton or Slider))
-            control.Background = BrushFor(basis.Primary ? Palette.Accent : Palette.Surface);
+            control.Background = basis.Primary ? primaryFill : BrushFor(Palette.Surface);
+        if (basis.Primary)
+        {
 #if WINDOWS
-        if (control is Button button && button.Tag is null or Brush) button.Tag = BrushFor(basis.Primary ? Palette.Accent : Palette.Background);
+            control.FontWeight = style.Weight == "bold" ? FontWeights.Bold : FontWeights.SemiBold;
+#else
+            control.FontWeight = style.Weight == "bold" ? FontWeight.Bold : FontWeight.SemiBold;
+            control.Resources["ButtonForegroundPointerOver"] = control.Resources["ButtonForegroundPressed"] = BrushFor(Palette.OnAccent);
+            control.Resources["ButtonBackgroundPointerOver"] = control.Resources["ButtonBackgroundPressed"] = BrushFor(AccentHoverInk);
+#endif
+        }
+#if WINDOWS
+        if (control is Button button && button.Tag is null or Brush) button.Tag = BrushFor(basis.Primary ? AccentHoverInk : SidebarHover);
         if (control is RadioButton { GroupName: "Page" } nav)
         {
             nav.ClearValue(ForegroundProperty);
             nav.ClearValue(BackgroundProperty);
         }
 #else
-        control.CornerRadius = new CornerRadius(style.Radius / 2);
+        control.CornerRadius = new CornerRadius(ControlRadius(style));
 #endif
         MarkFocus(control, control.IsKeyboardFocusWithin);
     }
@@ -369,12 +374,12 @@ public partial class MainWindow
     private void MarkFocus(Widget control, bool active)
     {
         if (visualDesign is not { } style) return;
-        bool colored = control.Background is SolidColorBrush fill && fill.Color == BrushFor(Palette.Accent).Color;
+        bool colored = visualBaselines.TryGetValue(control, out var baseline) && baseline.Primary;
         bool subtle = control == wsPrompt || control == GuideToggle || control == AppRefreshButton || control == VisualToggle ||
             control == wsSend || control == wsAttach || control == wsPickFolder || control == wsRemove ||
             (control is Button button && button.Parent == wsShortcuts);
         control.BorderBrush = !active && subtle && !Palette.HighContrast ? Brushes.Transparent :
-            BrushFor(active ? colored ? Palette.OnAccent : Palette.Focus : Palette.Border);
+            BrushFor(active ? colored ? Palette.OnAccent : Palette.Focus : control is Button ? SoftOutline : Palette.Border);
         control.BorderThickness = new Thickness(active ? style.FocusWidth : Math.Max(1, style.Line));
     }
 

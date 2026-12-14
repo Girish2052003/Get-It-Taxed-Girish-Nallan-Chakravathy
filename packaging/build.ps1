@@ -47,7 +47,8 @@ if ($Architecture -in @('x64','x86')) {
 [assembly:System.Reflection.AssemblyFileVersion("$Version.0")]
 [assembly:System.Reflection.AssemblyInformationalVersion("$Version")]
 "@ | Set-Content -Encoding UTF8 $launcherIdentity
-& $compiler /nologo /target:winexe "/platform:$Architecture" /optimize+ /reference:System.Web.Extensions.dll /reference:System.Windows.Forms.dll "/out:$launcher" (Join-Path $PSScriptRoot 'Launcher.cs') $launcherIdentity
+$launcherIcon = Join-Path $root 'branding/GetItTaxed.ico'
+& $compiler /nologo /target:winexe "/platform:$Architecture" "/win32icon:$launcherIcon" /optimize+ /reference:System.Web.Extensions.dll /reference:System.Windows.Forms.dll "/out:$launcher" (Join-Path $PSScriptRoot 'Launcher.cs') $launcherIdentity
 if ($LASTEXITCODE -ne 0) { throw 'Stable Windows launcher compilation failed' }
 } else {
     $launcherBuild = Join-Path $out 'launcher-arm64'

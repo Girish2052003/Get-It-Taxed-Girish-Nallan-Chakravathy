@@ -502,6 +502,131 @@
           "sha256": "ec34c9fdbd657caa1ca60fa6d015181613caeffb1c130e77eb9def18e416bd19"
         }
       }
+    },
+    {
+      "version": "0.7.1",
+      "publication": {
+        "id": 482225812,
+        "tag_name": "v0.7.1",
+        "draft": false,
+        "prerelease": false,
+        "published_at": "2026-12-14T20:36:21Z",
+        "target_commitish": "710b7822d612d93165fc5944a0240840e8111be2",
+        "source_url": "https://api.github.com/repos/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/tags/v0.7.1",
+        "assets": [
+          {
+            "id": 881503399,
+            "name": "GetItTaxed-0.7.1-Linux-arm64.zip",
+            "size": 133678525,
+            "state": "uploaded",
+            "digest": "sha256:e0164ae817347f7b6a559dc042a6926ec964977ed3824615cd7c81badcb554bb",
+            "browser_download_url": "https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.7.1/GetItTaxed-0.7.1-Linux-arm64.zip"
+          },
+          {
+            "id": 881503967,
+            "name": "GetItTaxed-0.7.1-Linux-x64.zip",
+            "size": 152585229,
+            "state": "uploaded",
+            "digest": "sha256:e736c03ab82bacad6204bc72bf0b24fa0e607fde57963cf6f1214d63f4496a07",
+            "browser_download_url": "https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.7.1/GetItTaxed-0.7.1-Linux-x64.zip"
+          },
+          {
+            "id": 881504489,
+            "name": "GetItTaxed-0.7.1-Windows-arm64.zip",
+            "size": 97763003,
+            "state": "uploaded",
+            "digest": "sha256:5d530a91aff5be2ccd824529bb3c98cf58b8bb978332bb9d37d0d498aaa37d23",
+            "browser_download_url": "https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.7.1/GetItTaxed-0.7.1-Windows-arm64.zip"
+          },
+          {
+            "id": 881504581,
+            "name": "GetItTaxed-0.7.1-Windows-x64.zip",
+            "size": 103241185,
+            "state": "uploaded",
+            "digest": "sha256:443de5dcf893b49ec48b50773d26c0deddace5edfd956394b668d52d3edf6239",
+            "browser_download_url": "https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.7.1/GetItTaxed-0.7.1-Windows-x64.zip"
+          },
+          {
+            "id": 881504848,
+            "name": "GetItTaxed-0.7.1-Windows-x86.zip",
+            "size": 83161385,
+            "state": "uploaded",
+            "digest": "sha256:a6fa3d6ec328652e4a97c62b2d4c40e49693ee9ae5917a3df5fc4a8fe0fe9e85",
+            "browser_download_url": "https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.7.1/GetItTaxed-0.7.1-Windows-x86.zip"
+          }
+        ]
+      },
+      "portables": {
+        "linux-arm64": {
+          "asset": "GetItTaxed-0.7.1-Linux-arm64.zip",
+          "sha256": "e0164ae817347f7b6a559dc042a6926ec964977ed3824615cd7c81badcb554bb"
+        },
+        "linux-x64": {
+          "asset": "GetItTaxed-0.7.1-Linux-x64.zip",
+          "sha256": "e736c03ab82bacad6204bc72bf0b24fa0e607fde57963cf6f1214d63f4496a07"
+        },
+        "win-arm64": {
+          "asset": "GetItTaxed-0.7.1-Windows-arm64.zip",
+          "sha256": "5d530a91aff5be2ccd824529bb3c98cf58b8bb978332bb9d37d0d498aaa37d23"
+        },
+        "win-x64": {
+          "asset": "GetItTaxed-0.7.1-Windows-x64.zip",
+          "sha256": "443de5dcf893b49ec48b50773d26c0deddace5edfd956394b668d52d3edf6239"
+        },
+        "win-x86": {
+          "asset": "GetItTaxed-0.7.1-Windows-x86.zip",
+          "sha256": "a6fa3d6ec328652e4a97c62b2d4c40e49693ee9ae5917a3df5fc4a8fe0fe9e85"
+        }
+      },
+      "installer_publication": {
+        "id": 482225812,
+        "tag_name": "v0.7.1",
+        "draft": false,
+        "prerelease": false,
+        "published_at": "2026-12-14T20:36:21Z",
+        "target_commitish": "710b7822d612d93165fc5944a0240840e8111be2",
+        "source_url": "https://api.github.com/repos/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/tags/v0.7.1",
+        "assets": [
+          {
+            "id": 881504399,
+            "name": "GetItTaxed-0.7.1-Windows-arm64-Setup.exe",
+            "size": 65726150,
+            "state": "uploaded",
+            "digest": "sha256:5cbe0a59d47b42c577f17fdf2383f8661daae005f0525cce25f35bce5fe06813",
+            "browser_download_url": "https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.7.1/GetItTaxed-0.7.1-Windows-arm64-Setup.exe"
+          },
+          {
+            "id": 881504515,
+            "name": "GetItTaxed-0.7.1-Windows-x64-Setup.exe",
+            "size": 71597854,
+            "state": "uploaded",
+            "digest": "sha256:b43356168c6a1f93ee08141e439cb5c7ce5d6945602a430c473d754868b6266d",
+            "browser_download_url": "https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.7.1/GetItTaxed-0.7.1-Windows-x64-Setup.exe"
+          },
+          {
+            "id": 881504774,
+            "name": "GetItTaxed-0.7.1-Windows-x86-Setup.exe",
+            "size": 58269156,
+            "state": "uploaded",
+            "digest": "sha256:ae948fe779900d42b71aaef37a089c5db13e56a1332be29e4011de2ba04474cd",
+            "browser_download_url": "https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.7.1/GetItTaxed-0.7.1-Windows-x86-Setup.exe"
+          }
+        ]
+      },
+      "installers": {
+        "win-arm64": {
+          "asset": "GetItTaxed-0.7.1-Windows-arm64-Setup.exe",
+          "sha256": "5cbe0a59d47b42c577f17fdf2383f8661daae005f0525cce25f35bce5fe06813"
+        },
+        "win-x64": {
+          "asset": "GetItTaxed-0.7.1-Windows-x64-Setup.exe",
+          "sha256": "b43356168c6a1f93ee08141e439cb5c7ce5d6945602a430c473d754868b6266d"
+        },
+        "win-x86": {
+          "asset": "GetItTaxed-0.7.1-Windows-x86-Setup.exe",
+          "sha256": "ae948fe779900d42b71aaef37a089c5db13e56a1332be29e4011de2ba04474cd"
+        }
+      }
     }
   ]
 }

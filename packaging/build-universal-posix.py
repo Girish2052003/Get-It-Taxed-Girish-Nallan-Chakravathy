@@ -28,6 +28,8 @@ from xml.sax.saxutils import escape
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "engine"))
+sys.path.insert(0, str(ROOT / "packaging/posix"))
+from linux_shortcuts import stage_shortcut
 from posix_portable import no_links, prepare_portable, sha256_file
 from posix_runtime import normalize_tree, verify_native_files
 from verify_native_distribution import verify_linux_abi_evidence
@@ -327,9 +329,8 @@ def assemble_linux(stage, output, version, metadata, inspections):
     binary.write_text(linux_entry(requirements=payload_requirements), encoding="utf-8")
     binary.chmod(0o755)
     write_json(stage / "usr/lib/get-it-taxed/universal-installer.json", metadata)
-    desktop = stage / "usr/share/applications/org.getittaxed.desktop"
-    desktop.parent.mkdir(parents=True)
-    desktop.write_text('[Desktop Entry]\nType=Application\nName=Get It Taxed\nComment=Template-driven audit workspace\nExec=/usr/bin/get-it-taxed\nTerminal=false\nCategories=Office;Finance;\n')
+    seeds = stage / "usr/lib/get-it-taxed/seeds"
+    stage_shortcut(stage, seeds / "linux-x64", seeds / "linux-arm64")
     control = stage / "DEBIAN/control"
     control.parent.mkdir()
     requirements = [value["required_glibc_minimum"] for value in inspections.values()]

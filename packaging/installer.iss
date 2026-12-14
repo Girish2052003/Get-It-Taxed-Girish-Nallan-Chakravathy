@@ -1,5 +1,5 @@
 #ifndef AppVersion
-  #define AppVersion "0.7.1"
+  #define AppVersion "0.7.2"
 #endif
 #ifndef UniversalInstaller
   #define UniversalInstaller 0
@@ -60,12 +60,32 @@ OutputBaseFilename=GetItTaxed-{#AppVersion}-Windows-x64-Setup
 OutputDir={#OutputDir}
 Compression=lzma2
 SolidCompression=yes
+SetupIconFile=..\branding\GetItTaxed.ico
+DisableWelcomePage=no
+#if Ver >= 0x06060000
+; Follow the Windows appearance. Keep the high-resolution artwork in both modes.
+WizardStyle=modern dynamic windows11
+WizardImageFile=..\branding\Wizard.png
+WizardImageFileDynamicDark=..\branding\Wizard.png
+WizardSmallImageFile=..\branding\GetItTaxed.png
+WizardSmallImageFileDynamicDark=..\branding\GetItTaxed.png
+#else
 WizardStyle=modern
+WizardImageFile=..\branding\Wizard.bmp
+WizardSmallImageFile=..\branding\WizardSmall.bmp
+#endif
 DisableProgramGroupPage=yes
 UninstallDisplayName=Get It Taxed
 UninstallDisplayIcon={app}\app\GetItTaxed.Desktop.exe
 CloseApplications=yes
 RestartApplications=no
+
+[Messages]
+WelcomeLabel1=Welcome to [name]
+WelcomeLabel2=Set up [name/ver] to check your files, explore trends and run audits on this computer.%n%nIf the app is already open, finish any audit and close it before you continue.
+FinishedHeadingLabel=[name] is ready
+FinishedLabel=Start in Workspace. Add a spreadsheet and ask a question, or choose New audit to try the example.
+FinishedLabelNoIcons=Start in Workspace. Add a spreadsheet and ask a question, or choose New audit to try the example.
 
 [Tasks]
 Name: desktopicon; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"; Flags: checkedonce
@@ -249,26 +269,26 @@ begin
   CompatibilityChoiceIndex := -1;
   CompatibilityArchitecture := '';
 #if Int(UniversalInstaller)
-  Introduction := 'Get It Taxed can select the application that matches this computer. The compatible manual choices below are optional.';
+  Introduction := 'Leave Automatic selected to use the best match for this computer. Choose another option only if you need a specific version.';
   NativeProblem := ArchitectureProblem(NativeArchitecture);
   if NativeProblem <> '' then
-    Introduction := NativeProblem + ' Select the x64 compatibility application explicitly to continue, or install the required Windows updates.';
-  ArchitecturePage := CreateInputOptionPage(wpWelcome, 'Application architecture',
-    'Automatic selection is recommended',
+    Introduction := NativeProblem + ' Choose Windows x64 below to continue, or install the required Windows updates.';
+  ArchitecturePage := CreateInputOptionPage(wpWelcome, 'Choose a version',
+    'Which version of Get It Taxed would you like to install?',
     Introduction, True, False);
-  ArchitecturePage.Add('Automatically select the native application (recommended)');
-  NativeChoiceIndex := ArchitecturePage.Add('Windows ' + Uppercase(NativeArchitecture) + ' native application');
+  ArchitecturePage.Add('Automatic (recommended)');
+  NativeChoiceIndex := ArchitecturePage.Add('Windows ' + Uppercase(NativeArchitecture) + ' for this computer');
 #if Int(AllowX64OnArm64)
   if (NativeArchitecture = 'arm64') and IsX64Compatible then
   begin
-    CompatibilityChoiceIndex := ArchitecturePage.Add('Windows x64 compatibility application (runs through Windows emulation)');
+    CompatibilityChoiceIndex := ArchitecturePage.Add('Windows x64 in compatibility mode');
     CompatibilityArchitecture := 'x64';
   end;
 #endif
 #if Int(IncludeX86)
   if NativeArchitecture = 'x64' then
   begin
-    CompatibilityChoiceIndex := ArchitecturePage.Add('Windows x86 application (32-bit; previous audit history may require 64-bit)');
+    CompatibilityChoiceIndex := ArchitecturePage.Add('Windows x86 (32-bit). Older audits may need the 64-bit version.');
     CompatibilityArchitecture := 'x86';
   end;
 #endif

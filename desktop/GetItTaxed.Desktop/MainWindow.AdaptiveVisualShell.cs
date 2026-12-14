@@ -51,6 +51,7 @@ public partial class MainWindow
     private void InitializeAdaptiveVisuals()
     {
         InitializeWindowBounds();
+        InitializeBrand();
         InitializePageFinder();
         AdaptiveName(AppRefreshButton, "Refresh all pages, Control R");
         AppRefreshButton.Click += async (_, _) => await RequestAppRefreshAsync();
@@ -247,7 +248,7 @@ public partial class MainWindow
         VisualToggle.Content = VisualCulture.TwoLetterISOLanguageName is "en" or "iv"
             ? (sidebarHidden ? "☰  Menu" : "☰  Hide menu") : label;
         AdaptiveName(VisualToggle, label + ", Control F6");
-        VisualSplitter.Background = WsColor(Palette.HighContrast ? Palette.Border : Mix(Palette.Surface, Palette.Border, .22));
+        VisualSplitter.Background = WsColor(Palette.HighContrast ? Palette.Border : Mix(Palette.Surface, Palette.Background, .65));
         // A horizontally scrollable parent measures its children at infinite
         // width. Bound each page so text and action rows reflow before scrolling.
         double available = width - renderedSidebar - (docked ? 6 : 0);
