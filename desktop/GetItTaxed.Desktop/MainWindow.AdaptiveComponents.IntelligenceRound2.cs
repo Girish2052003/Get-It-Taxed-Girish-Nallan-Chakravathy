@@ -176,7 +176,27 @@ public partial class MainWindow
                 decimal changed = decimal.Parse(row.Text("value"), CultureInfo.InvariantCulture);
                 LearningRequire(changed == original * .8m, "Scenario arithmetic did not match the independent check.");
             }
-            return new JsonObject { ["actual_controls"] = true, ["synthetic_only"] = true,
+            string scopedFile = Path.Combine(folder,"scoped-business.csv");
+            await File.WriteAllLinesAsync(scopedFile, ["Date,Product,Region,Sales,Quantity",
+                "2024-12-31,A,East,1000,100","2025-01-01,A,East,12,2","2025-01-02,A,West,999,99",
+                "2025-01-03,B,East,30,3","2025-01-04,C,East,30,4"]);
+            ClearAnalysisOptions(); wsSource.Text=scopedFile; await Task.Yield();
+            wsMetric.Text=""; wsDimension.Text="";
+            wsPrompt.Text="Analyze sales and quantity by product where [Region] = \"East\" from 2025-01-01 to 2025-01-31 top 1";
+            await Click(wsSend);
+            LearningRequire(wsLast["analytics"].Text("total")=="72" && wsLast["analytics"]?["rows"].Entries().Count()==2
+                && wsLast["analytics"]?["additional_measures"]?["totals"].Entries().Single().Text("value")=="9"
+                && wsQuestionScope["filters"].Text("Region")=="East" && WsText(wsOptions["additional_metrics"])=="Quantity",
+                "Question scope or additional measure controls did not bind. "+wsStatus.Text);
+            await Click(wsAnalyze);
+            LearningRequire(wsLast["analytics"].Text("total")=="72" && wsLast["analytics"]?["additional_measures"]?["totals"].Entries().Single().Text("value")=="9",
+                "A follow-up lost the visible question scope or additional measure.");
+            var clear=wsQuestionScopeHost.Children.OfType<WrapPanel>().SelectMany(row=>row.Children.OfType<Button>())
+                .Single(button=>button.Content?.ToString()=="Clear question limits");
+            await Click(clear); await Click(wsAnalyze);
+            LearningRequire(wsLast["analytics"].Text("total")=="2071" && wsQuestionScope.Count==0,
+                "Clearing question limits did not restore the full selected population.");
+            return new JsonObject { ["actual_controls"] = true, ["synthetic_only"] = true, ["scope_retained_and_cleared"]=true, ["additional_measure_total"]="9",
                 ["total"] = "8496", ["dimensions"] = 2, ["comparison_driver_rows"] = drivers,
                 ["forecast_periods"] = 6, ["scenario_pct"] = "-20", ["scenario_rows"] = rows.Length,
                 ["forecast_unchanged"] = true, ["receipt_bound"] = true, ["guided_action"] = true, ["deferred_panel"] = true };

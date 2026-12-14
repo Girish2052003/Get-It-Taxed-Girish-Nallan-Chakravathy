@@ -572,6 +572,7 @@ class Profiles:
                 "auto_evidence",
                 "show_charts",
                 "adaptive_effects",
+                "adaptive_ui_latency",
                 "adaptive_contrast",
                 "gradients",
                 "material",

@@ -8,7 +8,7 @@ from .config import DEFAULTS
 from .modes import MODES, mode_name
 from .forecast_models import MODELS
 
-FACTORY_VERSION = "0.7.1-maximum.3"
+FACTORY_VERSION = "0.7.1-maximum.4"
 RUNTIME = (
     "worker_selection",
     "max_workers",
@@ -225,6 +225,7 @@ def schema(mode, config):
         add(key, default, 4, desc, bounds=(low, high), unit="%" if key.endswith("_pct") else "px")
     add("gradients", True, 4, "Use subtle transitions between surface colours.")
     add("adaptive_effects", True, 4, "Reduce optional visual effects under resource pressure.")
+    add("adaptive_ui_latency", True, 4, "Adjust optional effects after repeated measured interface delays; restore visual quality when responsive.", dependencies=("adaptive_effects",))
     add("font_family", "system", 5, "Use system or the name of an installed font.")
     add("font_size", 14, 5, "Base interface text size before scaling.", bounds=(10, 40), unit="px", level="simple")
     add("font_weight", "normal", 5, "Default emphasis for interface text.", ("normal", "medium", "bold"))
