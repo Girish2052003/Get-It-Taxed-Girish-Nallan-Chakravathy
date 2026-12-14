@@ -8,7 +8,7 @@ import re
 from datetime import date, timedelta
 from decimal import ROUND_CEILING, ROUND_DOWN, ROUND_FLOOR, Decimal, localcontext
 
-from . import formula_functions as base, formula_statistics as statistics
+from . import formula_functions as base, formula_statistics as statistics, formula_audit_extensions as audit_extensions
 from .formula_wildcards import wildcard_pattern
 
 MATH = {"ROUNDUP", "ROUNDDOWN", "TRUNC", "INT", "MOD", "QUOTIENT", "SIGN", "MROUND",
@@ -21,8 +21,8 @@ TEXT = {"SUBSTITUTE", "REPLACE", "FIND", "SEARCH", "REPT", "CONCAT", "TEXTJOIN",
         "VALUE", "TEXT", "CLEAN", "PROPER"}
 INFO = {"ISNUMBER", "ISTEXT", "ISLOGICAL", "ISBLANK", "N", "T"}
 LAZY = {"IFERROR", "IFNA", "ISERROR", "ISNA", "IFS", "SWITCH", "CHOOSE", "NA"}
-FUNCTIONS = MATH | STATS | FINANCIAL | CALENDAR | TEXT | INFO | LAZY | statistics.FUNCTIONS
-RANGE_FUNCTIONS = STATS | statistics.FUNCTIONS | {"NPV", "FVSCHEDULE", "NETWORKDAYS", "NETWORKDAYS.INTL", "WORKDAY", "WORKDAY.INTL",
+FUNCTIONS = MATH | STATS | FINANCIAL | CALENDAR | TEXT | INFO | LAZY | statistics.FUNCTIONS | audit_extensions.FUNCTIONS
+RANGE_FUNCTIONS = STATS | statistics.FUNCTIONS | audit_extensions.RANGE_FUNCTIONS | {"NPV", "FVSCHEDULE", "NETWORKDAYS", "NETWORKDAYS.INTL", "WORKDAY", "WORKDAY.INTL",
                            "CONCAT", "TEXTJOIN"}
 
 
@@ -613,6 +613,8 @@ def _text(ev, name, args):
 
 
 def apply(ev, name, args):
+    if name in audit_extensions.FUNCTIONS:
+        return audit_extensions.apply(ev, name, args)
     if name in statistics.FUNCTIONS:
         return statistics.apply(ev, name, args)
     if name in MATH:

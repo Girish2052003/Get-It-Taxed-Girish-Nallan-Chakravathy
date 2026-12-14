@@ -49,6 +49,7 @@ jobs:
           engine.tests.test_exact_policy_contract
           engine.tests.test_deterministic_portable_operations
           engine.tests.test_formula_financial_statistics.FinancialStatistics
+          engine.tests.test_formula_audit_extensions.AuditFormulaExtensions
           engine.tests.test_excel_extended
           engine.tests.test_relation_stages
           engine.tests.test_source_group_reconciliation
