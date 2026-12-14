@@ -6,6 +6,8 @@ import random
 from decimal import Decimal as D
 from typing import Callable
 
+from .forecast_classical import ses, croston, tsb, holt_winters_additive
+
 
 def _constant(value, horizon):
     return [value] * horizon
@@ -164,6 +166,10 @@ MODELS: dict[str, tuple[Callable, int, str]] = {
     "ridge": (ridge, 8, "regularized autoregression"),
     "quantile_regression": (quantile_regression, 10, "AICL median regression"),
     "neural": (neural, 64, "two hidden layer lag network"),
+    "ses": (ses, 2, "simple exponential smoothing"),
+    "croston": (croston, 6, "classical intermittent demand"),
+    "tsb": (tsb, 6, "intermittent demand with decaying occurrence probability"),
+    "holt_winters_additive": (holt_winters_additive, 4, "additive level, trend and seasonal smoothing"),
 }
 ML_MODELS = frozenset({"ridge", "quantile_regression", "neural"})
 
@@ -182,7 +188,9 @@ def candidates(prefix, cfg):
             reason = "Configured ML training window is too short"
         elif model == "seasonal" and not (2 <= cfg["season_length"] <= len(prefix)):
             reason = "No complete training season"
-        elif model == "sba" and (min(prefix) != 0 or sum(v > 0 for v in prefix) < 2):
+        elif model == "holt_winters_additive" and not (2 <= cfg["season_length"] <= len(prefix) // 2):
+            reason = "Requires two complete training seasons"
+        elif model in ("sba", "croston", "tsb") and (min(prefix) != 0 or sum(v > 0 for v in prefix) < 2):
             reason = "Requires intermittent nonnegative demand with at least two occurrences"
         if reason:
             skipped[model] = reason

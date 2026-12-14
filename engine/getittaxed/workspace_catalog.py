@@ -6,6 +6,7 @@ import re
 
 from .config import DEFAULTS
 from .modes import MODES, mode_name
+from .forecast_models import MODELS
 
 FACTORY_VERSION = "0.7.0-maximum.1"
 RUNTIME = (
@@ -385,19 +386,7 @@ def schema(mode, config):
         "auto",
         29,
         "Compare eligible models chronologically or choose a method.",
-        (
-            "auto",
-            "ensemble",
-            "naive",
-            "seasonal",
-            "trend",
-            "holt",
-            "moving_average",
-            "sba",
-            "ridge",
-            "quantile_regression",
-            "neural",
-        ),
+        ("auto", "ensemble", *MODELS),
     )
     add("fiscal_month", 1, 29, "First month of the financial year.", bounds=(1, 12))
     add(

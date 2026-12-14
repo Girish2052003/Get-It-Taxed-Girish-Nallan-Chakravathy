@@ -20,6 +20,7 @@ from .modes import execution_boundary, requested_mode
 from .providers import ProviderGateway, ProviderError
 from .workspace_settings import Profiles
 from .workspace_periods import UNITS as _UNITS, resolve as resolve_periods
+from .workspace_presentation import attach as present
 
 _ROUTES = ("analytics", "forecast", "help")
 _SCHEMA = {"type": "object", "properties": {"action": {"type": "string", "enum": list(_ROUTES)}},
@@ -303,13 +304,13 @@ def run(app, profiles, params, cancel):
         raise ValueError("Use a short question without secrets. Manage credentials under AI providers.")
     if (params.get("action", "ask") == "ask" and not _restricted_request(text)
             and (params.get("run_id") or re.search(r"\b(annexure|unresolved)\b", text, re.I))):
-        return {**_audit_review(app, params, text), "mode": mode, "action": "audit", "method": "local"}
+        return present({**_audit_review(app, params, text), "mode": mode, "action": "audit", "method": "local"}, values)
     with execution_boundary(mode) as actual:
         if actual != mode:
             raise ValueError("The active execution boundary prevents this mode.")
         action, edits, routing = _route(app, profiles, mode, params, text)
     if action == "help":
-        return {"action": action, "mode": mode, "message": _HELP, "routing": routing}
+        return present({"action": action, "mode": mode, "message": _HELP, "routing": routing}, values)
     payload = {k: values[k] for k in ("frequency", "horizon", "season_length", "training_window",
                                      "backtest_windows", "error_metric", "moving_window", "ml_window",
                                      "epochs", "seed", "simulations", "training_budget_seconds")}
@@ -386,7 +387,7 @@ def run(app, profiles, params, cancel):
         result["history"] = current.history(mode, params, {"prompt": text or action, "message": result["message"], "action": action})
         if suggestion := current.suggest(mode, params, action):
             result["suggestion"] = suggestion
-    return result
+    return present(result, values)
 
 
 def _concurrent_preferences(app, profiles, method, params):

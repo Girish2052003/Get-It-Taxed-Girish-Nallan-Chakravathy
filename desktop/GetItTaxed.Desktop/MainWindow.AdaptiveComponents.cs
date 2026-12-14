@@ -90,6 +90,28 @@ public partial class MainWindow
         return result;
     }
 
+    // The engine proposes only an order for existing registered renderers. A
+    // stale plan, unknown component, changed preference or older engine keeps
+    // the local fallback. Saved panel pins and manual choices remain authoritative.
+    private string? EnginePresentationPrimary(JsonObject result, string[] ids)
+    {
+        if (result["presentation"] is not JsonObject plan || plan["version"]?.ToJsonString() != "1"
+            || plan.Text("mode") != result.Text("mode") || plan.Text("action") != result.Text("action")
+            || plan["preferences"] is not JsonObject preferences || plan["components"] is not JsonArray components)
+            return null;
+        string[] fields = ["adaptation_level", "dynamic_components", "adaptive_layout",
+            "show_charts", "lock_layout", "lock_components", "preferred_component"];
+        if (preferences.Count != fields.Length || fields.Any(key => !preferences.ContainsKey(key)
+            || !JsonNode.DeepEquals(preferences[key], WsEffective[key])))
+            return null;
+        var proposed = components.Select(item => item.Text("id")).ToArray();
+        if (proposed.Length != ids.Length || proposed.Distinct().Count() != ids.Length
+            || proposed.Except(ids).Any() || proposed.Except(ComponentIds).Any())
+            return null;
+        string first = plan.Text("primary");
+        return ids.Contains(first) ? first : null;
+    }
+
     private void ComposeAdaptiveResults(StackPanel summary, JsonObject result, JsonObject? analysis, JsonObject? forecast)
     {
         bool projection = forecast.Text("status") == "ok";
@@ -144,10 +166,10 @@ public partial class MainWindow
         if (first == "table" && projection) first = "projection";
         if (first == "auto" && Contextual && (analysis is not null || audit))
         {
-            first = audit ? "audit" : projection ? ids.Contains("chart") ? "chart" : "projection"
+            first = EnginePresentationPrimary(result, ids) ?? (audit ? "audit" : projection ? ids.Contains("chart") ? "chart" : "projection"
                 : analysis?["pivot_cells"] is JsonArray { Count: > 0 }
-                || analysis?["ranking"] is JsonObject { Count: > 0 } ? "table" : "cards";
-            if (panelChoices.Count == 0) WsLabel(summary, first == "chart" ? "Forecast timeline selected because the engine returned dated estimates."
+                || analysis?["ranking"] is JsonObject { Count: > 0 } ? "table" : "cards");
+            if (panelChoices.Count == 0) WsLabel(summary, first == "chart" ? projection ? "Forecast timeline selected because the engine returned dated estimates." : "Showing the checked values over time."
                 : first == "projection" ? "Showing forecast estimates and uncertainty by period."
                 : first == "table" ? "Tables selected for ranked or pivoted results."
                 : audit ? "Showing evidence for the selected audit." : "Showing the checked total and its contributing rows.");
