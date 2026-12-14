@@ -14,7 +14,7 @@ from .language import RuleError, aggregate, expression, field_key, heading_defin
 from .source_binding import SourceBinder
 
 
-COMPILER_CONTRACT = 8
+COMPILER_CONTRACT = 9
 
 
 def unresolved(requirement, category, reason, *, clause=None, candidates=None):

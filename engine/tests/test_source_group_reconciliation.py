@@ -61,6 +61,27 @@ class SourceGroupReconciliation(VerifiedOutputCase):
         rejected = execution.execute_task(changed, self.context)
         self.assertEqual(("unresolved", "ungrounded_requirement", []),
                          (rejected["status"], rejected["category"], rejected["writes"]))
+        for alteration in ("cutoff", "omit_filter", "deduplicate", "join_mode", "join_cardinality", "join_key"):
+            with self.subTest(alteration=alteration):
+                changed = copy.deepcopy(task)
+                nodes = list(relation_specs(changed["operation"]["relation"]))
+                selected = next(node for node in nodes if node.get("type") == "project" and node.get("filters"))
+                join = next(node for node in nodes if node.get("type") == "join")
+                if alteration == "cutoff":
+                    selected["filters"][0]["op"] = "lt"
+                elif alteration == "omit_filter":
+                    selected["filters"] = []
+                elif alteration == "deduplicate":
+                    selected["deduplicate_by"] = ["Applied"]
+                elif alteration == "join_mode":
+                    join["how"] = "inner"
+                elif alteration == "join_cardinality":
+                    join["cardinality"] = "many_to_one"
+                else:
+                    join["on"][0]["type"] = "text"
+                denied = execution.execute_task(changed, self.context)
+                self.assertEqual(("unresolved", "ungrounded_requirement", []),
+                                 (denied["status"], denied["category"], denied["writes"]))
         self.report(caption.replace("2026-03-31", "2026-04-01"), headings,
                     [("North", "R01", "100", 80, 20, 4), ("South", "R01", "40", 40, 0, 1),
                      ("North", "R02", "25", 0, 25, 1)])

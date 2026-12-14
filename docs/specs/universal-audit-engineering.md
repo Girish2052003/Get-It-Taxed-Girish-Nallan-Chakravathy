@@ -71,3 +71,7 @@ The v21 check revealed an underlying source sampling defect, not merely a stale 
 ### Exact debit/credit postings
 
 Audit expressions now support `POSTING_AMOUNT([Amount], "debit_positive")` for explicitly marked amounts and `POSTING_AMOUNT([Amount], [Side], "credit_positive")` for a separate marker. This is a bounded audit primitive, not a native Excel function. The original operands, marker and explicit polarity remain part of the current workbook contract. Production parses exact decimal values; the verifier independently reconstructs the marker location, signed coefficient and decimal scale. No inline/column marker combination, contradictory explicit sign, malformed group separators or missing side is accepted. This extends GIT-110 into template-driven audits and remains subject to financial and native acceptance.
+
+### Independent reconciliation policy checks
+
+Source-local reductions now require the exact declared pre-join filter and duplicate policy, each named source population, and the original ordinary join sequence, key types, mode and cardinality. A numerically consistent plan with a removed cutoff or altered join is not accepted. The full workbook snapshot is supplied to planning-time checks and re-read for execution/final verification, including named numeric limits. These checks complement the independent arithmetic path rather than substituting for it.

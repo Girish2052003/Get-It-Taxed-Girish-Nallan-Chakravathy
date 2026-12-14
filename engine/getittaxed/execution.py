@@ -595,7 +595,12 @@ def validate_task_grounding(task, context=None, *, template_cells=None, cell_pol
     from .source_grouping import cites_source_summary, verify_source_summaries
     if cites_source_summary(task):
         try:
-            verify_source_summaries(task, _template_cells(context, template_cells), (context or {}).get("inventory"))
+            current = context or {}
+            snapshot = current.get("template_snapshot")
+            if snapshot is None and current.get("template_path"):
+                snapshot = inspect_template(current["template_path"])
+            verify_source_summaries(task, _template_cells(context, template_cells), current.get("inventory"),
+                                    template=snapshot, scope=current.get("scope"))
         except PlanError as exc:
             raise EvidenceError("ungrounded_requirement", str(exc)) from exc
     from .sales_return_reports import check_grounding as check_returns, cites_report
