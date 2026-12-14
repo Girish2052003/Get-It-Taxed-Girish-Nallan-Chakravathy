@@ -626,6 +626,33 @@ def validate_task_grounding(task, context=None, *, template_cells=None, cell_pol
     from .relation_schema import relation_specs
 
     stages = list(relation_specs(op.get("relation")))
+    # Enforce the exact posting operands and polarity from original citations,
+    # even if a proposed plan removed the operation entirely.
+    posting_expressions = ([op["expression"]] if kind == "expression" and op.get("expression") else [])
+    posting_expressions.extend(column["expression"] for holder in [op, *stages]
+                               for column in [*holder.get("columns", []), *holder.get("measures", [])]
+                               if column.get("expression"))
+    if (any("POSTING_AMOUNT" in text.upper() for text in posting_expressions)
+            or any("POSTING_AMOUNT" in ref.get("text", "").upper() for ref in task.get("requirement_refs", []))):
+        from .audit_posting import cited_bindings
+        actual = set().union(*(expressions.posting_bindings(text) for text in posting_expressions
+                               if "POSTING_AMOUNT" in text.upper()))
+        expected, originals = set(), _template_cells(context, template_cells)
+        for ref in task.get("requirement_refs", []):
+            if "POSTING_AMOUNT" not in ref.get("text", "").upper():
+                continue
+            location = ref.get("instruction_id") or str(ref.get("cell", "")).upper()
+            original = originals.get((ref.get("sheet"), location), {})
+            text = original.get("formula") or original.get("value")
+            if ref["text"] in original.get("instruction_texts", []):
+                text = ref["text"]
+            need(text is not None and str(text) == ref["text"], "ungrounded_requirement",
+                 "Posting amount citation differs from the original template")
+            bindings = cited_bindings(ref["text"])
+            need(bindings, "ungrounded_requirement", "Use an explicit posting amount with bracketed source fields and one polarity")
+            expected.update(bindings)
+        need(actual and actual == expected, "ungrounded_requirement",
+             "Posting amount fields or debit/credit polarity differ from the current instruction")
     unavailable_columns = [column for column in op.get("columns", []) if "unresolved" in column]
     intentional_unknowns = [column for column in op.get("columns", [])
         if op.get("partial_output_contract") == 1 and column.get("expression")
