@@ -40,3 +40,30 @@ Each platform keeps its own skip list. The union lists tests that passed on some
 ## Interpretation of the outcome
 
 A candidate may be installed on a verification host before it is suitable for production. The workflow retains tested packages as temporary build artifacts. A successful build, a verified sample audit, a recovery test or an installed comparison alone does not grant authorization to publish an update. Use the signed stable distribution for ordinary work until the integrated release check passes.
+
+## Distinct test observations
+
+When the central runner skips tests specific to another operating system or a
+private fixture, keep the skip in its original receipt. From the trusted candidate
+checkout, run the independent observation review after extracting all the
+evidence folders above and Installed-assessment. Use the original build run
+identifier. The two macOS receipts must come from the same frozen revision
+on Intel and ARM. Check the original workflow and archive digests separately.
+
+Set GIT_TAXED_PRIVATE_TEMPLATE and GETITTAXED_REVIEWED_LEGACY_SOURCE locally to
+the authorized template and the reviewed historical source. Keep them outside
+the repository. Run the following in the candidate's Python environment.
+
+```sh
+PYTHONPATH=engine python -B scripts/verify_test_observations.py \
+  --directory incoming --commit "$(git rev-parse HEAD)" --run "$GITHUB_RUN_ID" \
+  --mac arm64/native-regression.json intel/native-regression.json \
+  --output results/test-observations.json
+```
+
+The check reconstructs the installed assessment, runs all five private
+characterizations locally and retains platform skips. A missing test or
+a failure prevents success. Its output only describes test observations.
+The original requirement register, professional review, update tests and
+publication conditions remain in force. No client file or credential is
+required by public CI for this local comparison.

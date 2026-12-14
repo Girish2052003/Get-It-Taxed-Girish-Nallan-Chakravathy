@@ -110,6 +110,33 @@ class PublicationIntegrity(unittest.TestCase):
         policy.write_text(json.dumps({"plan": self.plan, "template": self.template}), encoding="utf-8")
         return {"publication_policy": {"path": str(policy), "sha256": sha256_file(policy)}}
 
+    def test_final_gate_does_not_duplicate_source_lineage_or_alias_writes(self):
+        class Lineage(list):
+            def __deepcopy__(self, memo):
+                raise AssertionError("Publication duplicated the retained physical population")
+
+        self.count["evidence"]["selected_rows"] = Lineage([[["source", 1]]])
+        self.assertEqual(receipt_issues(self.tasks[0], self.count, self.context()), [])
+        _, writes, issues, summary = final_accountability(
+            self.plan, self.template, {"results": {"quantity": self.count, "response": self.answer}, "issues": []}
+        )
+        self.assertEqual(issues, [])
+        self.assertEqual(summary["verified_cells"], 2)
+        original = self.count["writes"][0]["value"]
+        next(w for w in writes if w["cell"] == "B1")["value"] = "changed"
+        self.assertEqual(self.count["writes"][0]["value"], original)
+        self.assertEqual(self.count["evidence"]["selected_rows"], [[["source", 1]]])
+
+    def test_invalid_dropdown_still_blocked_without_copying_lineage(self):
+        self.answer["writes"][0]["value"] = self.answer["value"] = "Not in the list"
+        before = copy.deepcopy(self.answer)
+        entries, _, issues, _ = final_accountability(
+            self.plan, self.template, {"results": {"quantity": self.count, "response": self.answer}, "issues": []}
+        )
+        self.assertEqual(self.answer, before)
+        self.assertIn("response", {item.get("task_id") for item in issues})
+        self.assertEqual({e["cell"]: e["status"] for e in entries}, {"B1":"verified", "B2":"unresolved"})
+
     def test_pending_dropdown_does_not_invalidate_independent_receipt(self):
         self.assertEqual(receipt_issues(self.tasks[0], self.count, self.context()), [])
         _, _, final_issues, _ = final_accountability(

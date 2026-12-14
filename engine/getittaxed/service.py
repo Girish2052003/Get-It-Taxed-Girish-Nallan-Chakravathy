@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import copy
-import csv
 import errno
 import hashlib
 import html
@@ -30,6 +29,7 @@ from . import __version__
 from .config import SettingsStore, atomic_json, redact, unique_fields
 from .contracts import PlanError, empty_table_result, fingerprint, validate_plan, query_is_tabular, query_output_offsets
 from .workers import execute_task, verify_task
+from .issue_export import issue_rows, write_issues
 from .ledger import Ledger
 from .planning import PlanningBudgetInsufficient, PlanningContractIncompatible, PlanningPaused, RequirementInventoryIncomplete, ScopeDeclarationsAmbiguous, TemplatePlanner, all_cells, attach_formula_dependencies, structural_plan_check
 from .providers import ModelResponseIncomplete, ProviderBudgetExhausted, ProviderGateway, ProviderUnavailable
@@ -466,11 +466,22 @@ def final_accountability(plan, template, outcome, *, provisional_task=None):
     from openpyxl.utils.cell import range_boundaries
     from .contracts import valid_partial_result
 
+    def publication_copy(result):
+        # The gate edits writes and exposes some nested values in its return
+        # objects. Keep those independent. Physical source lineage can contain
+        # millions of records and is read-only throughout publication.
+        if not isinstance(result, dict) or "evidence" not in result:
+            return copy.deepcopy(result)
+        copied = copy.deepcopy({k: v for k, v in result.items() if k != "evidence"})
+        copied["evidence"] = result["evidence"]
+        return copied
+
     originals = all_cells(template)
-    results = copy.deepcopy(outcome["results"])
+    results = {identity: publication_copy(r) for identity, r in outcome["results"].items()}
     issues = copy.deepcopy(outcome["issues"])
     partial_ids = set()
-    for identity, receipt in copy.deepcopy(outcome.get("partial_results", {})).items():
+    for identity, raw in outcome.get("partial_results", {}).items():
+        receipt = publication_copy(raw)
         if identity in results or not valid_partial_result(receipt):
             results.pop(identity, None)
             issues.append({"task_id": identity, "category": "verification_failed",
@@ -1846,6 +1857,7 @@ class Application:
                         "execution_mode_contract": record.get("execution_mode_contract", 0),
                         "source_sha256": inventory["sha256"], "summary": summary, "reports": sorted(reports), "branches": branch_summaries,
                         "historical_reports": historical,
+                        "branch_issue_start": len(global_issues),
                         "issues": all_issues, "model_configuration": redact(settings), "finished_at": now(), "demonstration": record["demonstration"],
                         "model_acceptance":record.get("model_acceptance",False),
                         "planning_selection": record.get("planning_selection"),
@@ -2042,21 +2054,23 @@ class Application:
             "Their original contents and verification labels describe the earlier publication.</p><ul>" + "".join(
                 f'<li>{esc(Path(item["path"]).name)} — {esc(item["reason"])}</li>' for item in historical) + "</ul>") if historical else ""
         report_links = "".join(f'<li><a href="{esc(Path(path).name, quote=True)}">{esc(Path(path).name)}</a></li>' for path in manifest["reports"])
-        issue_rows = "".join(f'<tr><td>{esc(str(i.get("category", "")))}</td><td>{esc(str(i.get("sheet", "")))}</td><td>{esc(str(i.get("cell", "")))}</td><td>{esc(str(i.get("reason", "")))}</td></tr>' for i in manifest["issues"])
+        def render_issue(row):
+            category, sheet, cell, _, reason, scope, company, branch, number, filename = row
+            details = ("Whole run" if scope == "run" else
+                       f"#{number} · {company or 'Company unspecified'} · {branch or 'Branch unspecified'} · {filename or 'No workbook'}")
+            return "<tr>" + "".join(f"<td>{esc(str(v)) if v is not None else ''}</td>"
+                                    for v in (details, category, sheet, cell, reason)) + "</tr>"
+        issue_table = "".join(render_issue(row) for row in issue_rows(manifest))
         page = f'''<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Get It Taxed audit result</title>
 <style>body{{font:16px system-ui;max-width:1100px;margin:48px auto;padding:24px;color:#16342c;background:#f6faf8}}h1{{font-size:36px}}.status{{font-weight:700;font-size:24px}}table{{border-collapse:collapse;width:100%;background:white}}td,th{{border:1px solid #d5e1dc;padding:12px;text-align:left}}pre{{white-space:pre-wrap}}</style>
 <h1>Get It Taxed</h1><p class="status">{esc(manifest['status'].upper())}{' — SYNTHETIC DEMONSTRATION' if manifest['demonstration'] else ''}</p>
 <p>Every report has a separate cell accountability file. Partial reports contain unresolved requirements and must be reviewed.</p><h2>Reports</h2><ul>{report_links}</ul>{historical_section}
-<h2>Coverage</h2><pre>{esc(json.dumps(manifest['summary'], indent=2))}</pre><h2>Issues</h2><table><tr><th>Category</th><th>Worksheet</th><th>Cell</th><th>Evidence-backed reason</th></tr>{issue_rows}</table>
+<h2>Coverage</h2><pre>{esc(json.dumps(manifest['summary'], indent=2))}</pre><h2>Issues</h2><p><a href="Unresolved issues.csv">Download the issue list</a></p><table><tr><th>Report</th><th>Category</th><th>Worksheet</th><th>Cell</th><th>Evidence-backed reason</th></tr>{issue_table}</table>
 <p>Run {esc(manifest['run_id'])} · engine {esc(__version__)}</p><p><a href="run-manifest.json">Run manifest</a> · <a href="Report status.json">Current and historical report status</a> · <a href="source-inventory.json">Source inventory</a> · <a href="audit-plan.json">Interpreted audit requirements</a></p></html>'''
         with _atomic_output_text(output / "Audit Summary.html") as handle:
             handle.write(page)
         with _atomic_output_text(output / "Unresolved issues.csv", "utf-8-sig") as handle:
-            writer = csv.DictWriter(handle, fieldnames=["category", "sheet", "cell", "task_id", "reason"], extrasaction="ignore")
-            writer.writeheader()
-            # Neutralize spreadsheet formula injection in diagnostic CSV cells.
-            for issue in manifest["issues"]:
-                writer.writerow({k: ("'"+str(v) if str(v).startswith(("=", "+", "-", "@")) else v) for k, v in issue.items()})
+            write_issues(handle, manifest)
 
     def dispatch(self, method, params):
         if not isinstance(params, dict):

@@ -5,7 +5,6 @@ are never opened. Recognition is structural provenance, not authentication.
 """
 from __future__ import annotations
 
-import csv
 import hashlib
 import io
 import json
@@ -15,6 +14,7 @@ import sqlite3
 from contextlib import closing
 
 from . import source_store
+from .issue_export import write_issues
 
 
 _LOOKUP = "source-index-locations.sqlite3"
@@ -84,21 +84,19 @@ def _delivery(manifest):
     return committed, evidence
 
 
-def _issues_digest(issues):
+def _issues_digest(manifest):
     stream = io.StringIO(newline="")
-    writer = csv.DictWriter(stream, fieldnames=["category", "sheet", "cell", "task_id", "reason"],
-                            extrasaction="ignore")
-    writer.writeheader()
-    for issue in issues:
-        if not isinstance(issue, dict):
-            return None
-        writer.writerow({k: ("'" + str(v) if str(v).startswith(("=", "+", "-", "@")) else v)
-                         for k, v in issue.items()})
+    try:
+        write_issues(stream, manifest)
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        # The candidate manifest is an untrusted source file. Do not exclude a
+        # nearby CSV when its branch attribution cannot be reconstructed.
+        return None
     return hashlib.sha256(stream.getvalue().encode("utf-8-sig")).hexdigest()
 
 
 def _metadata(name, snapshot, sha, manifest, evidence):
-    if name == "Unresolved issues.csv" and sha == _issues_digest(manifest["issues"]):
+    if name == "Unresolved issues.csv" and sha == _issues_digest(manifest):
         return "issue_list"
     if name == "Audit Summary.html" or name in evidence:
         with snapshot.open("rb") as stream:
