@@ -561,6 +561,8 @@ class Profiles:
                 "dynamic_components",
                 "show_comparison_component",
                 "show_scenario_component",
+                "guided_actions",
+                "adaptive_result_focus",
                 "analytics_change_drivers",
                 "analytics_distribution",
                 "adaptive_layout",

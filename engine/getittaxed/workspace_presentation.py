@@ -7,6 +7,8 @@ can supply component IDs, callbacks, expressions, or display reasons.
 """
 from __future__ import annotations
 
+from .workspace_guidance import plan as guide
+
 VERSION = 1
 MODES = frozenset(("deterministic", "hybrid", "agentic"))
 ACTIONS = frozenset(("analytics", "forecast", "audit", "help"))
@@ -14,6 +16,7 @@ PREFERENCE_KEYS = (
     "adaptation_level", "dynamic_components", "adaptive_layout",
     "show_charts", "lock_layout", "lock_components", "preferred_component",
     "show_comparison_component", "show_scenario_component",
+    "guided_actions", "adaptive_result_focus", "recommendation_frequency", "recommendation_relevance",
 )
 COMPONENTS = {
     "cards": ("observations", "analytics.overview"),
@@ -55,6 +58,8 @@ def _preferences(values):
         "adaptive_layout": False, "show_charts": False, "lock_layout": True,
         "lock_components": True, "preferred_component": "auto",
         "show_comparison_component": True, "show_scenario_component": True,
+        "guided_actions": True, "adaptive_result_focus": True,
+        "recommendation_frequency": "frequent", "recommendation_relevance": "broad",
     }
     out = {}
     for key in PREFERENCE_KEYS:
@@ -66,6 +71,8 @@ def _preferences(values):
         raise ValueError("Unknown interface adaptation level.")
     if out["preferred_component"] not in ("auto", "cards", "table", "chart", "comparison", "scenario"):
         raise ValueError("Unknown preferred component.")
+    if out["recommendation_frequency"] not in ("off", "occasional", "normal", "frequent") or out["recommendation_relevance"] not in ("strict", "balanced", "broad"):
+        raise ValueError("Invalid guidance preferences.")
     return out
 
 
@@ -145,7 +152,9 @@ def compose(result, values):
             binding = ("forecast.predictions" if projected else
                        "analytics.series" if _rows(analytics.get("series")) else "analytics.rows")
         components.append({"id": identity, "kind": kind, "binding": binding})
+    focus, next_steps = guide(result, p, ordered, primary, contextual)
     return {"version": VERSION, "mode": mode, "action": action,
+            "focus": focus, "next_steps": next_steps,
             "preferences": p, "adaptive": contextual, "primary": primary,
             "reason": reason, "explanation": REASONS[reason], "components": components}
 

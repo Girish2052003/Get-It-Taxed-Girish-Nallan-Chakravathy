@@ -56,7 +56,7 @@ public partial class MainWindow
         string[] fields = ["adaptation_level", "adaptive_layout", "dynamic_components", "show_charts", "lock_layout",
             "lock_components", "auto_evidence", "dashboard_layout", "personalize_ui", "preferred_component",
             "recommendation_frequency", "recommendation_relevance", "recommendation_style",
-            "show_comparison_component", "show_scenario_component"];
+            "show_comparison_component", "show_scenario_component", "guided_actions", "adaptive_result_focus"];
         return fields.Concat(ChartOptions.Read(previous).Export().Select(k => k.Key))
             .Any(key => !JsonNode.DeepEquals(previous[key], WsEffective[key]));
     }
@@ -97,23 +97,30 @@ public partial class MainWindow
     // The engine proposes only an order for existing registered renderers. A
     // stale plan, unknown component, changed preference or older engine keeps
     // the local fallback. Saved panel pins and manual choices remain authoritative.
-    private string? EnginePresentationPrimary(JsonObject result, string[] ids)
+    private bool PresentationMatches(JsonObject result, string[] ids)
     {
         if (result["presentation"] is not JsonObject plan || plan["version"]?.ToJsonString() != "1"
             || plan.Text("mode") != result.Text("mode") || plan.Text("action") != result.Text("action")
             || plan["preferences"] is not JsonObject preferences || plan["components"] is not JsonArray components)
-            return null;
+            return false;
         string[] fields = ["adaptation_level", "dynamic_components", "adaptive_layout",
             "show_charts", "lock_layout", "lock_components", "preferred_component",
-            "show_comparison_component", "show_scenario_component"];
+            "show_comparison_component", "show_scenario_component", "guided_actions", "adaptive_result_focus",
+            "recommendation_frequency", "recommendation_relevance"];
         if (preferences.Count != fields.Length || fields.Any(key => !preferences.ContainsKey(key)
             || !JsonNode.DeepEquals(preferences[key], WsEffective[key])))
-            return null;
+            return false;
         var proposed = components.Select(item => item.Text("id")).ToArray();
         if (proposed.Length != ids.Length || proposed.Distinct().Count() != ids.Length
             || proposed.Except(ids).Any() || proposed.Except(ComponentIds).Any())
-            return null;
-        string first = plan.Text("primary");
+            return false;
+        return true;
+    }
+
+    private string? EnginePresentationPrimary(JsonObject result, string[] ids)
+    {
+        if (!PresentationMatches(result, ids)) return null;
+        string first = result["presentation"].Text("primary");
         return ids.Contains(first) ? first : null;
     }
 
@@ -204,8 +211,14 @@ public partial class MainWindow
         var board = new StackPanel();
         wsResults.Children.Add(board);
         var panels = order.ToDictionary(x => x.Id, x => new StackPanel());
-        foreach (var component in order) RenderOrFallback(component, panels[component.Id], result);
-        var active = order.Select(b => panelChoices.FirstOrDefault(c => c.Id == b.Id) ?? new PanelChoice(b.Id))
+        var initialExpanded = InitialExpanded(result, ids, first);
+        var built = new HashSet<string>();
+        void EnsureBuilt(string id)
+        {
+            if (built.Add(id)) RenderOrFallback(blocks.Single(b => b.Id == id), panels[id], result);
+        }
+        PanelChoice DefaultChoice(string id) => new(id) { Collapsed = !initialExpanded.Contains(id) };
+        var active = order.Select(b => panelChoices.FirstOrDefault(c => c.Id == b.Id) ?? DefaultChoice(b.Id))
             .OrderByDescending(c => c.Pinned)
             .ThenBy(c => panelChoices.Contains(c) ? panelChoices.IndexOf(c) : int.MaxValue).ToList();
         void CaptureOrder()
@@ -239,8 +252,10 @@ public partial class MainWindow
             Command(controls, "Reset panel order and sizes", () =>
             {
                 panelChoices.Clear();
-                active = order.Select(b => new PanelChoice(b.Id)).ToList();
+                active = order.Select(b => DefaultChoice(b.Id)).ToList();
             });
+            Command(controls, "Show all sections", () => { foreach (var c in active) c.Dismissed = c.Collapsed = false; });
+            BuildGuidedActions(controls, result, ids, Reveal);
             BuildLearnedViewControls(controls, result, ids, Reveal);
             foreach (var c in active)
             {
@@ -284,6 +299,7 @@ public partial class MainWindow
                 body.MaxWidth = c.Width switch { 1 => 480, 2 => 740, _ => double.PositiveInfinity };
                 WsVisible(body, !c.Collapsed);
                 header.Children.Add(body);
+                if (!c.Collapsed) EnsureBuilt(c.Id);
             }
         }
         Arrange();

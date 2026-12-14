@@ -287,6 +287,8 @@ def schema(mode, config):
         "Adapt unlocked layouts to the current task.",
         dependencies=("adaptation_level", "lock_layout"),
     )
+    add("adaptive_result_focus", True, 12, "Start with task-relevant result sections; open others when needed.", dependencies=("adaptive_layout",))
+    add("guided_actions", True, 15, "Show context-aware shortcuts to applicable result sections.", dependencies=("dynamic_components",))
     add("show_comparison_component", True, 12, "Generate a period-comparison workspace when checked comparisons exist.", dependencies=("dynamic_components",))
     add("show_scenario_component", True, 12, "Offer receipt-bound what-if previews when a checked forecast is available.", dependencies=("dynamic_components",))
     add(

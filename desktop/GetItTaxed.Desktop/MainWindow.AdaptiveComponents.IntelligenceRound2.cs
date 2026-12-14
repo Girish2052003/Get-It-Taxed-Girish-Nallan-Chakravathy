@@ -156,7 +156,10 @@ public partial class MainWindow
             await Click(wsSend);
             LearningRequire(wsLast["forecast"].Text("status") == "ok" && wsLast["forecast"]?["predictions"].Entries().Count() == 6,
                 "Forecast failed: " + wsStatus.Text);
-            var scenario = probeScenario ?? throw new InvalidOperationException("No registered scenario component was generated.");
+            LearningRequire(probeScenario is null, "A secondary scenario panel was built before it was requested.");
+            var guide = probeDeck!.Value.Controls.Children.OfType<Button>().Single(b => b.Content?.ToString() == "Explore a what-if");
+            await Click(guide);
+            var scenario = probeScenario ?? throw new InvalidOperationException("The guided action did not construct the scenario component.");
             var frozen = wsLast.DeepClone();
             scenario.Quick.Value = -20;
             LearningRequire(WsText(scenario.Percent) == "-20", "The scenario slider did not update its exact control.");
@@ -176,7 +179,7 @@ public partial class MainWindow
             return new JsonObject { ["actual_controls"] = true, ["synthetic_only"] = true,
                 ["total"] = "8496", ["dimensions"] = 2, ["comparison_driver_rows"] = drivers,
                 ["forecast_periods"] = 6, ["scenario_pct"] = "-20", ["scenario_rows"] = rows.Length,
-                ["forecast_unchanged"] = true, ["receipt_bound"] = true };
+                ["forecast_unchanged"] = true, ["receipt_bound"] = true, ["guided_action"] = true, ["deferred_panel"] = true };
         }
         finally { engine = savedClient; ready = wasReady; RefreshWorkspaceAvailability(); }
     }
