@@ -8,21 +8,21 @@ import re
 from datetime import date, timedelta
 from decimal import ROUND_CEILING, ROUND_DOWN, ROUND_FLOOR, Decimal, localcontext
 
-from . import formula_functions as base
+from . import formula_functions as base, formula_statistics as statistics
 from .formula_wildcards import wildcard_pattern
 
 MATH = {"ROUNDUP", "ROUNDDOWN", "TRUNC", "INT", "MOD", "QUOTIENT", "SIGN", "MROUND",
         "CEILING.MATH", "FLOOR.MATH", "POWER"}
 STATS = {"SUMPRODUCT", "SUMSQ", "MEDIAN", "LARGE", "SMALL", "RANK.EQ", "ROWS", "COLUMNS"}
-FINANCIAL = {"PMT", "PV", "FV", "NPV", "IPMT", "PPMT", "SLN", "SYD", "CUMIPMT", "CUMPRINC", "DDB"}
+FINANCIAL = {"PMT", "PV", "FV", "NPV", "IPMT", "PPMT", "SLN", "SYD", "CUMIPMT", "CUMPRINC", "DDB", "FVSCHEDULE", "EFFECT", "DOLLARDE", "DOLLARFR"}
 CLOCK = {"TIME", "HOUR", "MINUTE", "SECOND"}
 CALENDAR = CLOCK | {"NETWORKDAYS", "NETWORKDAYS.INTL", "WORKDAY", "WORKDAY.INTL", "WEEKDAY", "ISOWEEKNUM"}
 TEXT = {"SUBSTITUTE", "REPLACE", "FIND", "SEARCH", "REPT", "CONCAT", "TEXTJOIN", "NUMBERVALUE",
         "VALUE", "TEXT", "CLEAN", "PROPER"}
 INFO = {"ISNUMBER", "ISTEXT", "ISLOGICAL", "ISBLANK", "N", "T"}
 LAZY = {"IFERROR", "IFNA", "ISERROR", "ISNA", "IFS", "SWITCH", "CHOOSE", "NA"}
-FUNCTIONS = MATH | STATS | FINANCIAL | CALENDAR | TEXT | INFO | LAZY
-RANGE_FUNCTIONS = STATS | {"NPV", "NETWORKDAYS", "NETWORKDAYS.INTL", "WORKDAY", "WORKDAY.INTL",
+FUNCTIONS = MATH | STATS | FINANCIAL | CALENDAR | TEXT | INFO | LAZY | statistics.FUNCTIONS
+RANGE_FUNCTIONS = STATS | statistics.FUNCTIONS | {"NPV", "FVSCHEDULE", "NETWORKDAYS", "NETWORKDAYS.INTL", "WORKDAY", "WORKDAY.INTL",
                            "CONCAT", "TEXTJOIN"}
 
 
@@ -246,7 +246,64 @@ def _declining_balance(ev, args):
     return ev.arithmetic("-", prior, current if ev.compare(current, salvage) >= 0 else salvage)
 
 
+def _financial_additions(ev, name, args):
+    base._arity(name, args, 2)
+    if name == "FVSCHEDULE":
+        ev.numbers([args[0]])
+        # A rate schedule is positional: an observed blank is zero; text
+        # or Boolean content is not guessed to be a rate or silently omitted.
+        rates = [ev.number(0) if isinstance(v, base.Blank) else v for v in base._flat(args[1])]
+        ev.numbers(rates)
+        factors = [ev.arithmetic("+", ev.number(1), rate) for rate in rates]
+        if ev.independent:
+            product = ev.number(1)
+            for factor in reversed(factors):
+                product = ev.arithmetic("*", product, factor)
+            return ev.arithmetic("*", args[0], product)
+        balance = args[0]
+        for factor in factors:
+            balance = ev.arithmetic("*", balance, factor)
+        return balance
+    ev.numbers(args)
+    if name == "EFFECT":
+        rate, periods = args
+        n = base._integer(periods)
+        if rate.numerator <= 0 or n < 1:
+            raise base.FormulaError("#NUM!", "EFFECT needs a positive nominal rate and compounding frequency")
+        if n > 10000:
+            raise ValueError("Compounding frequency exceeds the exact exponent budget")
+        factor = ev.arithmetic("+", ev.number(1), ev.arithmetic("/", rate, periods))
+        if ev.independent:
+            # Sequential compounding, distinct from production squaring.
+            power = ev.number(1)
+            for _ in range(n):
+                power = ev.arithmetic("*", power, factor)
+        else:
+            power = _power(ev, factor, n)
+        return ev.arithmetic("-", power, ev.number(1))
+    # Fractional-dollar quotation uses a decimal digit scale based on the
+    # denominator's integer magnitude, not a percent or guessed currency.
+    amount, denominator = args
+    n = base._integer(denominator)
+    if n < 0:
+        raise base.FormulaError("#NUM!", "Fractional dollar denominator is negative")
+    if n == 0:
+        raise base.FormulaError("#DIV/0!", "Fractional dollar denominator is zero")
+    if n > 1000000:
+        raise ValueError("Fractional-dollar denominator exceeds the bounded contract")
+    scale = ev.number(10 ** len(str(n - 1)) if n > 1 else 1)
+    whole = ev.number(_integer(ev, amount))
+    fraction = ev.arithmetic("-", amount, whole)
+    if name == "DOLLARDE":
+        converted = ev.arithmetic("/", ev.arithmetic("*", fraction, scale), denominator)
+    else:
+        converted = ev.arithmetic("/", ev.arithmetic("*", fraction, denominator), scale)
+    return ev.arithmetic("+", whole, converted)
+
+
 def _financial(ev, name, args):
+    if name in {"FVSCHEDULE", "EFFECT", "DOLLARDE", "DOLLARFR"}:
+        return _financial_additions(ev, name, args)
     if name in {"CUMIPMT", "CUMPRINC"}:
         return _cumulative(ev, name, args)
     if name == "DDB":
@@ -556,6 +613,8 @@ def _text(ev, name, args):
 
 
 def apply(ev, name, args):
+    if name in statistics.FUNCTIONS:
+        return statistics.apply(ev, name, args)
     if name in MATH:
         return _math(ev, name, args)
     if name in STATS:
