@@ -1,0 +1,28 @@
+name: Recheck downloaded candidate installers
+on:
+  push:
+    branches:
+      - diagnostics/installer-downloads/r12
+permissions:
+  actions: read
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Confirm workflow, revision, archive hashes and installer bytes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_REVISION: 'bb44664c00c86969d2c46880eae191dbf0ad9191'
+          CANDIDATE_RUN: '49225054706'
+          CANDIDATE_VERSION: '0.7.0'
+        run: python3 -B scripts/verify_candidate_archives.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Verified-installer-downloads
+          path: installer-downloads.json
+          if-no-files-found: error
