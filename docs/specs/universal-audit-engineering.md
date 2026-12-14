@@ -1,0 +1,39 @@
+# Universal audit completion — engineering branch
+
+This branch is scoped to the financial engine and retained source evidence. It
+does not change user interface ownership, ML model lifecycle, signing or release
+publication. The 540 master obligations, 135 amendments and earlier 145 gates
+remain binding. No requirement is promoted without source-bound execution and
+review of its entire declared scope.
+
+## Source reader v20
+
+* A top-down iterative traversal replaces recursive walking; directory ordering,
+  hidden-source policy, reparse exclusion and file admission remain in force.
+  Every source still has a physical path and byte commitment. This does not yet
+  establish resumable enumeration after process interruption.
+* Ordinary .xml files dispatch by the actual root. Excel SpreadsheetML remains
+  on its existing reader. A flat named record export goes through the same
+  strict XML-record contract as .xmlrecords. DTDs, malformed rows, mixed grain,
+  and invalid field layouts remain errors. No fallback from a failed spreadsheet
+  extraction is allowed.
+* JSON object scalar descendants are exposed under reversible RFC 6901
+  JSON Pointer column names, e.g. json-pointer:/invoice/amount. The original
+  nested values, exact decimal text, source row and pointer are retained.
+  Arrays are not expanded: a new row grain requires an explicit relationship.
+  A literal column collision, even in a later record, rejects the entire source.
+* Renamed OOXML workbook packages are recognized by exact supported content
+  types for .xlsx, .xlsm, .xltx and .xltm plus a validated workbook root, without
+  executing VBA or accepting arbitrary ZIPs as workbooks.
+* New extraction uses v20 cache identities. Existing historical byte readback
+  is preserved. Earlier failed ordinary XML imports and older JSON catalogues
+  missing nested scalar fields need a fresh audit before current financial
+  execution; they are not silently upgraded or treated as missing records.
+
+The new positive and negative checks are in
+engine/tests/test_universal_source_expansion.py. They exercise the ordinary
+index, catalogue and independent financial verifier in addition to reader
+boundaries. Scope is related to GIT-061, GIT-065, GIT-087, GIT-088 and
+GIT-341–360, without automatically marking any broad obligation complete.
+The branch-specific focused workflow is not a substitute for the full native
+and release gates.

@@ -151,3 +151,26 @@ def iter_named_arrays(stream, decoder, chunk_size=65536):
     cursor = _Cursor(stream, decoder, chunk_size)
     yield from cursor.named_arrays()
     cursor.finish()
+
+
+def nested_scalar_fields(record):
+    """Expose object scalars with reversible RFC 6901 paths; never expand arrays.
+
+    Top-level fields retain their existing spelling and all original structured
+    values are preserved. A source-wide collision check belongs to the table
+    reader because a literal name may first occur in a later record.
+    """
+    def escape(key):
+        return key.replace("~", "~0").replace("/", "~1")
+
+    pending = []
+    for key, value in reversed(tuple(record.items())):
+        if isinstance(value, dict):
+            pending.append(("/" + escape(key), value))
+    while pending:
+        pointer, value = pending.pop()
+        if isinstance(value, dict):
+            for key, child in reversed(tuple(value.items())):
+                pending.append((pointer + "/" + escape(key), child))
+        elif not isinstance(value, list):
+            yield "json-pointer:" + pointer, pointer, value

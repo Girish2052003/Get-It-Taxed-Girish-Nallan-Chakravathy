@@ -1,4 +1,4 @@
-"""Recognize SpreadsheetML packages by their retained bytes, never by ZIP magic alone."""
+"""Recognize supported SpreadsheetML packages by retained bytes, never ZIP magic alone."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -8,13 +8,18 @@ from lxml import etree as ET
 
 from . import workbooks as wb
 
-_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"
+_WORKBOOK_TYPES = {
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml": ".xlsx",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.template.main+xml": ".xltx",
+    "application/vnd.ms-excel.sheet.macroEnabled.main+xml": ".xlsm",
+    "application/vnd.ms-excel.template.macroEnabled.main+xml": ".xltm",
+}
 _CONTENT_TYPES = "{http://schemas.openxmlformats.org/package/2006/content-types}"
 _WORKBOOK_FORMATS = frozenset({".xlsx", ".xlsm", ".xltx", ".xltm"})
 
 
 def detected_workbook(path, declared):
-    """Recognize only a standard XLSX workbook under a non-workbook name.
+    """Recognize an exact supported workbook content type under a non-workbook name.
 
     Archive handling precedes this probe. Existing workbook readers still
     validate declared workbooks. Do not treat other Office or arbitrary ZIP
@@ -41,11 +46,11 @@ def detected_workbook(path, declared):
                 return None
             declarations = [node.get("ContentType") for node in types.findall(_CONTENT_TYPES + "Override")
                             if node.get("PartName") == "/" + offices[0]]
-            if declarations != [_XLSX]:
+            if len(declarations) != 1 or declarations[0] not in _WORKBOOK_TYPES:
                 return None
             workbook = wb.xml(package, offices[0])
             if workbook.tag == wb.tag("workbook"):
-                return ".xlsx"
+                return _WORKBOOK_TYPES[declarations[0]]
     except (zipfile.BadZipFile, KeyError, ValueError, RuntimeError, ET.XMLSyntaxError):
         return None
     return None

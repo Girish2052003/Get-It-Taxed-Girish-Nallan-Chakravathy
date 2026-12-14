@@ -219,5 +219,20 @@ def _excel_xml_tables(path):
                 _release(node)
 
 
+def xml_kind(path):
+    """Dispatch by the actual root, not by a failed financial extraction."""
+    with open(path, "rb") as stream:
+        root, _ = _events(stream)
+        return "spreadsheetml" if root.tag == _tag(SS, "Workbook") else "records"
+
+
 def interchange_tables(path, fmt):
-    yield from (_ods_tables(path) if fmt == ".ods" else _excel_xml_tables(path))
+    if fmt == ".ods":
+        yield from _ods_tables(path)
+    elif xml_kind(path) == "spreadsheetml":
+        # A malformed or incomplete spreadsheet must not be reinterpreted
+        # as an ordinary flat XML record export.
+        yield from _excel_xml_tables(path)
+    else:
+        from .source_snapshots import read
+        yield from read(path, ".xmlrecords")
