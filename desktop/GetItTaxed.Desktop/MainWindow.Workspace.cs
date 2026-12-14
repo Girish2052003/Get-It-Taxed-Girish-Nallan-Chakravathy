@@ -194,6 +194,7 @@ public partial class MainWindow
 
         var composer = WsCard(home);
         wsSourceName = WsLabel(composer, "", 15);
+        composer.Children.Add(wsQuestionScopeHost);
         wsPrompt.AcceptsReturn = true; wsPrompt.TextWrapping = TextWrapping.Wrap;
         wsPrompt.MinHeight = 64; wsPrompt.MaxHeight = 150;
         AutomationProperties.SetName(wsPrompt, "Ask a question. Enter to send, Shift and Enter for a new line.");
@@ -435,6 +436,7 @@ public partial class MainWindow
     private void RefreshComposerContext()
     {
         if (!wsBuilt) return;
+        if (questionScopeContext != QuestionScopeContext()) ClearQuestionScope();
         bool audit = wsAuditId is not null;
         string path = WsText(wsSource);
         bool hasSource = !audit && path.Length > 0;
@@ -555,6 +557,7 @@ public partial class MainWindow
             if (WsText(wsScenario).Length > 0) data["scenario_pct"] = WsText(wsScenario);
         }
         ApplyAnalysisOptions(data, action);
+        ApplyQuestionScope(data);
         ApplyCalendarControls(data);
         return data;
     }
@@ -600,6 +603,7 @@ public partial class MainWindow
             wsLast = response;
             if (response["resolved"] is JsonObject bound)
             {
+                AdoptQuestionScope(bound["question_scope"]);
                 wsMultiDimensions = bound["dimensions"].Entries().Select(value => value.TextValue()).Where(value => value.Length > 0).ToArray();
                 wsMultiDimensionSource = WsText(wsSource);
                 wsDimension.Text = wsMultiDimensions.Length > 1 ? MultiDimensionCaption : bound.Text("dimension", WsText(wsDimension));

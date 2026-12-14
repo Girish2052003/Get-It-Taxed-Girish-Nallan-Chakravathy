@@ -396,6 +396,8 @@ def run(app, profiles, params, cancel):
         result["resolved"]["dimensions"] = actual_dimensions
         result["resolved"]["dimension"] = actual_dimensions[0] if len(actual_dimensions) == 1 else ""
     result["task_context"] = result["analytics"].get("field_binding", {})
+    if result["task_context"].get("question_scope"):
+        result["resolved"]["question_scope"] = result["task_context"]["question_scope"]
     result["requested_periods"] = {k: payload[k] for k in ("frequency", "horizon") if k in payload}
     projection = result.get("forecast") or {}
     period = projection.get("frequency") or result["analytics"].get("frequency")

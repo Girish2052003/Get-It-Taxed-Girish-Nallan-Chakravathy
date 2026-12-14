@@ -9,6 +9,7 @@ import re
 
 from .workspace_periods import WINDOW, PERIOD_COUNT, CUSTOM, ROLLING, CADENCE, UNITS
 from .analytics_input import _ALIASES, _MEASURES, normalize
+from .workspace_scope_intent import split_scope, validate_scope
 
 _LABEL = re.compile(r'"([^"]+)"|\[([^\]]+)\]')
 _TOKEN = re.compile(r"@field([0-9]+)@")
@@ -83,6 +84,7 @@ def plan_fields(text, action):
     # must be submitted separately rather than collapsing one of them.
     if re.search(r"\b(?:and|then)\s+(?:analy[sz]e|compare|forecast|predict|show)\b", body, re.I):
         raise ValueError("Ask one measure at a time, or use 'Analyze and forecast' for the same measure.")
+    body, scope = split_scope(body, literals)
     if _SCOPE.search(body):
         raise ValueError("Use the date, rank and filter controls for this scope. No requested restriction was dropped.")
     focus = "comparison" if leading["verb"].casefold().startswith("compare") else "default"
@@ -102,6 +104,8 @@ def plan_fields(text, action):
     if measure.casefold().startswith("metric "):
         measure = measure[7:].strip()
     result = {"focus": focus}
+    if scope:
+        result["scope"] = scope
     if measure.casefold() not in _GENERIC:
         # Simple descriptions such as "sales growth" retain the actual
         # measure name. More complex calculations need the explicit controls.
@@ -142,10 +146,12 @@ def _check(reference):
 
 
 def validate(plan):
-    if not isinstance(plan, dict) or set(plan) - {"focus", "metric", "dimensions"}:
+    if not isinstance(plan, dict) or set(plan) - {"focus", "metric", "dimensions", "scope"}:
         raise ValueError("Unknown source binding request.")
     if plan.get("focus", "default") not in ("default", "comparison"):
         raise ValueError("Unknown analytical presentation focus.")
+    if "scope" in plan:
+        validate_scope(plan["scope"])
     if "metric" in plan:
         _check(plan["metric"])
     if "dimensions" in plan:

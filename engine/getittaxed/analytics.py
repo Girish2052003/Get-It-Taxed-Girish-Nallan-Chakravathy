@@ -20,6 +20,7 @@ from .analytics_period_kpis import period_kpis
 from .analytics_change_drivers import change_drivers
 from .analytics_distribution import describe as describe_distribution
 from .workspace_task_fields import bind_measure, bind_dimensions, validate as validate_field_plan
+from .workspace_scope_intent import bind_scope
 from .analytics_transforms import unpivot, currency_conversion, pivot, ranked
 from .analytics_input import (
     COUNT_METRIC, read_tables, combine, scope, resolve, normalize, decimal_value, verify_units, missing,
@@ -354,6 +355,10 @@ def _analyze(params):
     base, metric, metrics, duplicates = combine(tables, params, warnings, check_radix=check_radix)
     structural = [row for table in tables for row in table.info.pop("structural_evidence", [])]
     roles = base.roles
+    prior_filters = params.get("filters", {})
+    question_scope = {}
+    if "scope" in plan:
+        params, question_scope = bind_scope(params, base.columns, plan["scope"])
     named_date = roles.get("date")
     records, excluded = scope(base, metric, params, warnings)
     date_basis = None
@@ -384,7 +389,7 @@ def _analyze(params):
     if "dimensions" in plan:
         dimensions = bind_dimensions(base.columns, roles, plan["dimensions"])
         prior = [selected] if selected else (explicit_list or [])
-        filters = params.get("filters", {})
+        filters = prior_filters
         if any(normalize(name) in {normalize(key) for key in filters}
                and resolve(base.columns, name) not in dimensions for name in prior):
             raise ValueError("Clear or review the previous grouping filter before changing grouping fields.")
@@ -509,7 +514,7 @@ def _analyze(params):
               "metric": metric, "metrics": metrics, "dimensions": available, "roles": roles,
               "selected_dimensions": dimensions if selected else [],
               "field_binding": {"metric": metric, "dimensions": dimensions if selected else [],
-                                "focus": plan.get("focus", "default"),
+                                "focus": plan.get("focus", "default"), "question_scope": question_scope,
                                 "basis": "named source headings and unique declared semantic roles"},
               "lines": len(records), "total": text(grand), "overview": overview,
               "statistics": {"minimum": text(min(values)), "maximum": text(max(values)),

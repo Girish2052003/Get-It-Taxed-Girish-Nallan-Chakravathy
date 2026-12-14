@@ -116,6 +116,7 @@ public partial class MainWindow
     }
     private void ClearAnalysisOptions()
     {
+        ClearQuestionScope();
         if (wsMultiDimensions.Length > 1 && WsText(wsDimension) == MultiDimensionCaption) wsDimension.Text = "";
         wsMultiDimensions = []; wsMultiDimensionSource = "";
         wsCountRows.IsChecked = false;

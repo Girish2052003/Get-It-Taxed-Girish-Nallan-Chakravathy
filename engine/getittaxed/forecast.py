@@ -508,6 +508,10 @@ def _forecast(params, analysis):
             params = {**params, **{k: analysis[k] for k in ("metric", "frequency", "series", "sources", "warnings", "series_lineage", "group_series")}}
             if "calendar" in analysis:
                 params["calendar"] = analysis["calendar"]
+            # Use the actually bound restrictions, including exact question
+            # filters, when building forecast scope and resolution inputs.
+            policy = analysis.get("policy", {})
+            params.update({k: policy[k] for k in ("filters", "start", "end") if k in policy and policy[k] is not None})
         evidence = (analysis or {}).get("accounting_evidence", [])
         if params.get("accounting_sign", "reject") != "reject" and not evidence:
             raise ValueError("A debit or credit convention requires original source amounts and indicators.")
