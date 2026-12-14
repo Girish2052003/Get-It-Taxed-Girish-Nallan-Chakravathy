@@ -15,7 +15,7 @@ public partial class MainWindow : Window
     private bool connecting;
     private bool closing;
     private bool shutdownComplete;
-    private string currentPage = "Audit";
+    private string currentPage = "Workspace";
     private readonly bool installationProbe;
     private readonly System.Windows.Threading.DispatcherTimer workspaceTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     private bool pollingWorkspace;
@@ -30,6 +30,7 @@ public partial class MainWindow : Window
         InitializeComponent();
         pages = new()
         {
+            ["Workspace"] = workspacePanel,
             ["Audit"] = AuditPage,
             ["History"] = HistoryPage,
             ["Providers"] = ProvidersPage,
@@ -48,6 +49,11 @@ public partial class MainWindow : Window
         InitializeCorrections();
         InitializeMlProvisioning();
         InitializeAlia();
+        BuildWorkspace();
+        BuildAuditDiscovery(AuditDiscoveryHost, TemplatePath);
+        BuildResultExport(ResultExportHost);
+        BuildScopedCancellation(ScopedCancellationHost, () => activeRun.Text("run_id"));
+        InitializeAdaptiveVisuals();
         RefreshAvailability();
         if (!smokeTest)
         {
@@ -138,6 +144,7 @@ public partial class MainWindow : Window
             await PollBehaviorAsync();
             ApplyMlProvisioningStatus(await RequestAsync("intelligence.provisioning.status"));
             aliaDraftLoaded = false; aliaLoaded = false; await PollAliaAsync(true);
+            await ExecuteUiAsync(LoadWorkspaceAsync);
             _ = MaybeCheckUpdatesAsync();
         }
         catch (Exception exception) when (IsUiException(exception))
@@ -237,8 +244,11 @@ public partial class MainWindow : Window
 
     private void ShowNotice(string message, bool error = false)
     {
+        visualError = error;
+        NoticeSeverity.Visibility = error ? Visibility.Visible : Visibility.Collapsed;
+        NoticeSeverity.Foreground = WsColor(Palette.Warning);
         NoticeText.Text = message;
-        NoticeText.Foreground = (System.Windows.Media.Brush)FindResource(error ? "Danger" : "Ink");
+        NoticeText.Foreground = WsColor(error ? Palette.Warning : Palette.Text);
         NoticeBar.Visibility = Visibility.Visible;
     }
 
@@ -257,6 +267,7 @@ public partial class MainWindow : Window
         currentPage = page;
         BehaviorNavigated(page);
         ContentScroller.ScrollToTop();
+        ApplyAdaptiveVisuals(); AnimateNavigation();
         if (page == "History" && ready)
         {
             await ExecuteUiAsync(() => RefreshHistoryAsync(), RefreshHistoryButton);
@@ -278,6 +289,7 @@ public partial class MainWindow : Window
         RefreshCorrectionAvailability();
         RefreshMlProvisioningAvailability();
         RefreshAliaAvailability();
+        RefreshWorkspaceAvailability();
     }
 
     private async void Window_Closing(object? sender, CancelEventArgs args)

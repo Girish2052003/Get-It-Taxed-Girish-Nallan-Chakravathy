@@ -2,7 +2,7 @@
 
 import copy
 
-from .config import DEFAULT_PLANNING_PAGE_BYTES
+from .config import DEFAULT_PLANNING_PAGE_BYTES, effective_token_limit
 from .contracts import PlanError, fingerprint
 
 
@@ -32,6 +32,9 @@ def require_same_limits(original, updated):
     # absent value meant disabled; do not make a model switch change execution
     # limits merely because the current settings reader supplies that default.
     for settings in (original, updated):
+        settings.setdefault("max_run_cost_usd", "")
+        settings.setdefault("max_usd_per_million_tokens", "")
+        effective_token_limit(settings)
         if isinstance(settings.get("updates"), dict):
             settings["updates"].setdefault("auto_download", False)
     changed = {key for key in original.keys() | updated.keys()

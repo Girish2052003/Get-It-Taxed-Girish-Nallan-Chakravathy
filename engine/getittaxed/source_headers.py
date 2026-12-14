@@ -110,6 +110,13 @@ def _bindings(table, mapped, rule):
     demand(not metadata.get("native_range") and candidate.get("row") == rule["row"],
            "contradictory", "The source-header decision does not bind this captured ordinary-grid candidate")
     preceding = {item["row"] for item in metadata.get("preamble", [])}
+    if metadata.get("preamble_storage") == "records":
+        # Long prefixes are kept in the original row stream. Like shorter
+        # prefixes, require physical membership, role and exact cell evidence.
+        preceding = {r["row"] for r in mapped if r["row"] < rule["row"]
+                     and r["evidence"].get("row_role") == "ambiguous_section"}
+        demand(len(preceding) == metadata.get("preamble_count"),
+               "input_integrity", "The retained preamble is incomplete")
     demand(all(item["row"] in preceding for item in rule.get("preamble", [])),
            "contradictory", "A source-header preamble declaration names an uncaptured or unrelated row")
     declarations = [*rule.get("preamble", []), {"row": rule["row"], "cells": rule["cells"], "mode": rule["mode"]}]

@@ -15,6 +15,7 @@ import threading
 import uuid
 
 from .acceptance import compare_workbooks
+from .modes.controller import validate_run_mode
 from .audit_memory import checked_path, company_identity
 from .audit_memory_guidance import correction_guidance
 from .audit_memory_patterns import method_from_task
@@ -161,7 +162,8 @@ class ReportReviews:
                        "guidance": review["guidance"], "category": review["category"],
                        "policy": "Unverified user-proposed method to investigate. Re-read current requirements and all relevant source evidence. Do not copy previous answers or treat this explanation as a template requirement."}
             response = self.app.start({"template_path": record["template_path"], "source_path": record["source_path"],
-                                       "output_dir": str(Path(record["output_dir"]).parent)}, review_context=context)
+                                       "output_dir": str(Path(record["output_dir"]).parent),
+                                       "execution_mode": validate_run_mode(record)}, review_context=context)
             review.update(status="investigating", investigation_run_id=response["run_id"])
             self.save(review)
             return {**response, "review_id": identity,

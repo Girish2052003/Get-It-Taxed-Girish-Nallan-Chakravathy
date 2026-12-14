@@ -10,6 +10,7 @@ import re
 import socket
 import tempfile
 import time
+from fractions import Fraction
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -25,6 +26,7 @@ DEFAULTS = {
     "worker_selection": "manual",
     "task_timeout_seconds": 120, "run_timeout_seconds": 7200,
     "max_tool_calls": 100, "max_tokens_per_run": 1000000,
+    "max_run_cost_usd": "", "max_usd_per_million_tokens": "",
     "planning_page_bytes": DEFAULT_PLANNING_PAGE_BYTES,
     "planning_page_selection": "manual",
     "profiles": [], "roles": {},
@@ -35,6 +37,81 @@ DEFAULTS = {
 
 class ConfigurationError(ValueError):
     pass
+
+
+def effective_token_limit(settings):
+    """Apply the captured maximum price for both input and output reservations."""
+    limit = settings.get("max_tokens_per_run", DEFAULTS["max_tokens_per_run"])
+    if type(limit) is not int or limit < 0:
+        raise ConfigurationError("Invalid run token limit.")
+    cost = settings.get("max_run_cost_usd", "")
+    rate = settings.get("max_usd_per_million_tokens", "")
+    if cost == rate == "":
+        return limit
+    for value in (cost, rate):
+        if (type(value) is not str or len(value) > 64
+                or not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", value)):
+            raise ConfigurationError("Set both the USD run ceiling and maximum USD per million tokens "
+                                     "as ASCII decimals of up to 64 characters, or leave both blank.")
+    price = Fraction(rate)
+    if price == 0:
+        raise ConfigurationError("The maximum USD per million tokens must be positive.")
+    # Never round a fractional allowance up, even under a reduced decimal precision.
+    return min(limit, (Fraction(cost) * 1_000_000) // price)
+
+
+def cost_budget_receipt(settings, reserved_tokens):
+    """Maximum cost of the reserved units at the supplied rate, not an invoice."""
+    limit = effective_token_limit(settings)
+    if not settings.get("max_run_cost_usd"):
+        return {}
+    rate = settings["max_usd_per_million_tokens"]
+    whole, _, fraction = rate.partition(".")
+    places = 6 + len(fraction)
+    digits = str(int(whole + fraction) * reserved_tokens).zfill(places + 1)
+    amount = (digits[:-places] + "." + digits[-places:]).rstrip("0").rstrip(".")
+    return {"max_run_cost_usd": settings["max_run_cost_usd"],
+            "max_usd_per_million_tokens": rate, "effective_max_tokens_per_run": limit,
+            "reserved_cost_usd": amount}
+
+
+def unique_fields(pairs):
+    """Stop ambiguous mode or consent fields from silently replacing an earlier value."""
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("Duplicate application or settings field.")
+    return fields
+
+
+def _reject_embedded_credentials(value):
+    """Only the input-only profile key may carry a credential into Settings."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            name = re.sub(r"[^a-z0-9]", "", str(key).casefold())
+            if name in {"apikey", "xapikey", "authorization", "password", "passphrase", "secret",
+                        "accesstoken", "refreshtoken", "clientsecret", "headers"}:
+                raise ConfigurationError("Put credentials in the secure API key field in Settings.")
+            _reject_embedded_credentials(item)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            _reject_embedded_credentials(item)
+
+
+def _validate_permissions(settings):
+    """Apply the same consent rules to persisted preferences and incoming edits."""
+    if type(settings.get("version")) is not int or settings["version"] != 1:
+        raise ConfigurationError("Unsupported settings version.")
+    if settings.get("network_mode") not in ("offline", "local", "online"):
+        raise ConfigurationError("Network mode must be offline, local, or online.")
+    if type(settings.get("allow_remote_ai")) is not bool:
+        raise ConfigurationError("Remote AI consent must be true or false.")
+    for group, keys in (("updates", ("auto_check", "auto_download")),
+                        ("model_discovery", ("auto_refresh", "auto_capabilities"))):
+        controls = settings.get(group)
+        if not isinstance(controls, dict):
+            raise ConfigurationError(f"{group} settings must be a JSON object.")
+        if any(key in controls and type(controls[key]) is not bool for key in keys):
+            raise ConfigurationError(f"Automatic {group} settings must be true or false.")
 
 
 def planning_page_bytes(settings):
@@ -215,17 +292,33 @@ class SettingsStore:
         self.path = self.directory / "settings.json"
         self.credentials = CredentialStore(self.directory / "credentials.dpapi")
 
-    def get(self) -> dict:
+    def public_config(self) -> dict:
+        """Read preferences without touching the platform credential service."""
         settings = copy.deepcopy(DEFAULTS)
         if self.path.exists():
-            settings.update(json.loads(self.path.read_text(encoding="utf-8")))
+            saved = json.loads(self.path.read_text(encoding="utf-8"), object_pairs_hook=unique_fields)
+            if not isinstance(saved, dict):
+                raise ConfigurationError("Application settings must be a JSON object.")
+            settings.update(saved)
         else:
             settings["worker_selection"] = "automatic"
             settings["planning_page_selection"] = "automatic"
-        updates = {**DEFAULTS["updates"], **settings.get("updates", {})}
+        _validate_permissions(settings)
+        settings["model_discovery"] = {**DEFAULTS["model_discovery"], **settings["model_discovery"]}
+        updates = {**DEFAULTS["updates"], **settings["updates"]}
         if not updates.get("manifest_url") and not updates.get("feed_configured"):
             updates["manifest_url"] = STABLE_UPDATE_FEED
         settings["updates"] = migrate_builtin_update_settings(updates)
+        for profile in settings["profiles"]:
+            profile.pop("api_key", None)
+        _reject_embedded_credentials(settings)
+        return settings
+
+    def get(self) -> dict:
+        return self.with_credential_status(self.public_config())
+
+    def with_credential_status(self, settings: dict) -> dict:
+        """Annotate an already captured settings snapshot without rereading preferences."""
         credential_status = self.credentials.status()
         settings["credential_storage"] = credential_status
         for profile in settings["profiles"]:
@@ -235,23 +328,26 @@ class SettingsStore:
         return settings
 
     def save(self, data: dict, *, validate_only: bool = False) -> dict:
-        previous_ids = {profile["id"] for profile in self.get().get("profiles", [])}
+        previous = self.get()
+        previous_ids = {profile["id"] for profile in previous.get("profiles", [])}
         settings = copy.deepcopy(DEFAULTS)
         settings.update(copy.deepcopy(data))
+        # Older clients saving unrelated preferences must not remove a ceiling.
+        if "max_run_cost_usd" not in data and "max_usd_per_million_tokens" not in data:
+            for key in ("max_run_cost_usd", "max_usd_per_million_tokens"):
+                settings[key] = previous.get(key, "")
+        elif "max_run_cost_usd" not in data or "max_usd_per_million_tokens" not in data:
+            raise ConfigurationError("Set or clear both run cost fields together.")
         settings.pop("credential_storage", None)
+        _validate_permissions(settings)
         settings["updates"] = {**DEFAULTS["updates"], **settings.get("updates", {}), "feed_configured": True}
-        if any(not isinstance(settings["updates"].get(field), bool) for field in ("auto_check", "auto_download")):
-            raise ConfigurationError("Automatic update checking and downloading must be true or false.")
-        if settings.get("version") != 1:
-            raise ConfigurationError("Unsupported settings version.")
-        if settings["network_mode"] not in {"offline", "local", "online"}:
-            raise ConfigurationError("Network mode must be offline, local, or online.")
         if settings.get("worker_selection") not in {"automatic", "manual"}:
             raise ConfigurationError("Worker selection must be automatic or manual.")
         for field in ("max_workers", "max_tool_calls", "max_tokens_per_run"):
             value = settings[field]
             if isinstance(value, bool) or not isinstance(value, int) or value < 1:
                 raise ConfigurationError(f"{field} must be a positive whole number.")
+        effective_token_limit(settings)
         settings["planning_page_bytes"] = planning_page_bytes(settings)
         if settings.get("planning_page_selection") not in {"automatic", "manual"}:
             raise ConfigurationError("Evidence page selection must be automatic or manual.")
@@ -259,13 +355,7 @@ class SettingsStore:
             value = settings[field]
             if isinstance(value, bool) or not isinstance(value, (float, int)) or not 1 <= value <= 604800:
                 raise ConfigurationError(f"{field} must be between 1 second and 7 days.")
-        if not isinstance(settings["allow_remote_ai"], bool):
-            raise ConfigurationError("Remote AI consent must be true or false.")
-        if not isinstance(settings.get("model_discovery", {}), dict):
-            raise ConfigurationError("Model discovery settings must be a JSON object.")
         discovery = {**DEFAULTS["model_discovery"], **settings.get("model_discovery", {})}
-        if not isinstance(discovery.get("auto_refresh"), bool) or not isinstance(discovery.get("auto_capabilities"), bool):
-            raise ConfigurationError("Model auto-refresh and capability discovery must be true or false.")
         minutes = discovery.get("refresh_minutes")
         if isinstance(minutes, bool) or not isinstance(minutes, int) or not 1 <= minutes <= 10080:
             raise ConfigurationError("Model refresh interval must be between 1 minute and 7 days.")
@@ -302,16 +392,6 @@ class SettingsStore:
             profile.pop("credential_state", None)
             if not isinstance(profile.get("extra_body", {}), dict):
                 raise ConfigurationError("Advanced provider options must be a JSON object.")
-            def no_secrets(value):
-                if isinstance(value, dict):
-                    for key, item in value.items():
-                        if key.lower() in {"api_key", "apikey", "authorization", "password", "secret", "access_token", "headers"}:
-                            raise ConfigurationError("Put credentials in the secure API key field, not advanced settings.")
-                        no_secrets(item)
-                elif isinstance(value, list):
-                    for item in value:
-                        no_secrets(item)
-            no_secrets(profile.get("extra_body", {}))
             if profile.get("max_output_tokens", 8192) < 1 or profile.get("timeout_seconds", 120) <= 0:
                 raise ConfigurationError("Output and timeout budgets must be positive.")
             profiles.append(profile)
@@ -319,6 +399,7 @@ class SettingsStore:
             if identity and identity not in ids:
                 raise ConfigurationError(f"The {role} role refers to a missing model profile.")
         settings["profiles"] = profiles
+        _reject_embedded_credentials(settings)
         json.dumps(settings, allow_nan=False)
         if validate_only:
             credential_status = self.credentials.status()
@@ -329,12 +410,62 @@ class SettingsStore:
                                                else self.credentials.state(identity, credential_status))
                 profile["has_api_key"] = profile["credential_state"] != "missing"
             return settings
-        for identity, secret in secrets.items():
-            self.credentials.set(identity, secret)
-        for identity in previous_ids - ids:
-            self.credentials.set(identity, None)
-        atomic_json(self.path, settings)
+        secrets.update(dict.fromkeys(sorted(previous_ids - ids)))
+        self._commit(settings, secrets)
         return self.get()
+
+    def _commit(self, settings, changes):
+        """Compensate failed writes while the application owns the settings lock.
+
+        Snapshot only the affected keys in memory. A keyring and a file cannot
+        share an atomic commit across a process crash. Never persist a second
+        copy of a key to bridge that gap.
+        """
+        if not changes:
+            atomic_json(self.path, settings)
+            return
+        from .credential_backends import CredentialError
+
+        def contents():
+            try:
+                return self.path.read_bytes()
+            except FileNotFoundError:
+                return None
+
+        original = contents()
+        previous = {identity: self.credentials.get(identity) for identity in changes}
+        attempted = []
+        replacing = False
+        try:
+            for identity, secret in changes.items():
+                # A backend may fail after modifying the entry or its index.
+                attempted.append(identity)
+                self.credentials.set(identity, secret)
+            replacing = True
+            atomic_json(self.path, settings)
+        except Exception as error:
+            if replacing:
+                try:
+                    changed = contents() != original
+                except OSError:
+                    raise CredentialError("Cannot verify the saved settings. Check the provider credentials before retrying.") from None
+                # Never attach a previous key to a newly committed endpoint.
+                if changed:
+                    raise
+            failed = False
+            for identity in reversed(attempted):
+                try:
+                    self.credentials.set(identity, previous[identity] or None)
+                except Exception:
+                    failed = True
+            if failed:
+                raise CredentialError(
+                    "Could not restore all provider credentials. Check secure storage and reapply the affected keys.",
+                    state=error.state if isinstance(error, CredentialError) else "unavailable",
+                ) from None
+            raise
+        finally:
+            previous.clear()
 
     def profile(self, identity: str, settings: dict | None = None):
         for profile in (settings or self.get())["profiles"]:
@@ -372,7 +503,7 @@ def check_endpoint(url: str, settings: dict, *, ai: bool = True) -> None:
         return
     if mode != "online":
         raise ConfigurationError("Invalid network mode.")
-    if ai and not settings.get("allow_remote_ai", False):
+    if ai and settings.get("allow_remote_ai") is not True:
         raise ConfigurationError("Enable remote AI processing in Settings before sending audit information.")
     if parsed.scheme != "https":
         raise ConfigurationError("Remote connections require HTTPS.")

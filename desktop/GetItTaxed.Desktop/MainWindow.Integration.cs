@@ -49,6 +49,14 @@ public partial class MainWindow
                 await ExecuteUiAsync(() => Task.FromException(new InvalidOperationException("Unexpected private detail: " + syntheticKey)));
                 BindingRequire(NoticeText.Text == "The requested action could not be completed.",
                     "An unexpected operation failure exposed internal exception details.");
+                BindingRequire(NoticeSeverity.Visibility == Visibility.Visible
+                    && NoticeSeverity.Text == "Attention ·"
+                    && !NoticeText.Text.Contains(syntheticKey, StringComparison.Ordinal),
+                    "The visible warning and sanitized message must remain separate.");
+                ShowNotice("Ready");
+                BindingRequire(NoticeSeverity.Visibility == Visibility.Collapsed && NoticeText.Text == "Ready",
+                    "The warning label persisted on an informational notice.");
+                evidence["warning_label_and_message_separated"] = true;
                 evidence["expected_user_guidance_preserves_credential_redaction"] = true;
                 evidence["unexpected_operation_errors_remain_generic"] = true;
             }
@@ -231,6 +239,7 @@ public partial class MainWindow
             evidence["rejected_completed_recheck_refreshes_current_reports"] = true;
             evidence["learning"] = await ExerciseIntelligenceBindingsAsync(client, demonstration);
             evidence["adaptive_workspace"] = await ExerciseAdaptiveWorkspaceBindingsAsync(client, demonstration);
+            evidence["workspace"] = await ExerciseWorkspaceAsync(client, demonstration, dataDirectory, original);
             evidence["alia"] = await ExerciseAliaBindingsAsync(client, demonstration, dataDirectory);
             return evidence;
         }

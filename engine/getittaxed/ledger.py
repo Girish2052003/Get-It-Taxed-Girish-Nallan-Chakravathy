@@ -1,5 +1,6 @@
 """Transactional attempt accounting and immutable verified receipts."""
 import hashlib
+import io
 import json
 import os
 import sqlite3
@@ -12,6 +13,52 @@ from .contracts import canonical, valid_checks, valid_result, valid_partial_resu
 
 class LedgerError(RuntimeError):
     pass
+
+
+def _store_task_receipt(db, run, branch, logical, attempt, wire):
+    """Keep the original JSON inline unless it could exhaust SQLite's row budget."""
+    # SQLite limits both each field and the whole record, including metadata.
+    # A Unicode character may occupy four UTF-8 bytes. Reserve half the limit
+    # for the other columns and keep individual chunk bindings small.
+    chars = max(1, db.getlimit(sqlite3.SQLITE_LIMIT_LENGTH) // 8)
+    if len(wire) <= chars:
+        return wire
+    stride = min(chars, 1024 * 1024)
+    digest = hashlib.sha256()
+    count = 0
+    for offset in range(0, len(wire), stride):
+        content = wire[offset:offset + stride]
+        digest.update(content.encode("utf-8"))
+        db.execute("INSERT INTO audit_receipt_chunks VALUES(?,?,?,?,?,?)",
+                   (run, branch, logical, attempt, count, content))
+        count += 1
+    return canonical({"chunked_receipt_v1": {"attempt": attempt, "count": count, "sha256": digest.hexdigest()}})
+
+
+def task_receipt(db, row):
+    """Resolve and verify a task's original canonical JSON, including retained attempts."""
+    wire = row["receipt"]
+    if not wire or not wire.startswith('{"chunked_receipt_v1":'):
+        return wire
+    manifest = json.loads(wire)["chunked_receipt_v1"]
+    attempt = manifest["attempt"]
+    if (type(attempt) is not int or not 1 <= attempt <= row["attempts"]
+            or (row["state"] in {"verified", "partial"} and attempt != row["attempts"])):
+        raise LedgerError("Task receipt belongs to a different attempt")
+    digest = hashlib.sha256()
+    result = io.StringIO()
+    count = 0
+    for ordinal, content in db.execute("""SELECT ordinal,content FROM audit_receipt_chunks
+            WHERE run=? AND branch=? AND logical=? AND attempt=? ORDER BY ordinal""",
+            (row["run"], row["branch"], row["logical"], attempt)):
+        if ordinal != count or not isinstance(content, str) or not content:
+            raise LedgerError("Task receipt chunks are incomplete")
+        digest.update(content.encode("utf-8"))
+        result.write(content)
+        count += 1
+    if not count or count != manifest["count"] or digest.hexdigest() != manifest["sha256"]:
+        raise LedgerError("Task receipt chunks failed integrity checks")
+    return result.getvalue()
 
 
 class Ledger:
@@ -45,6 +92,19 @@ class Ledger:
                 CREATE TABLE IF NOT EXISTS audit_partial_receipts(
                     run TEXT, branch TEXT, logical TEXT, attempt INTEGER,
                     receipt TEXT NOT NULL, PRIMARY KEY(run,branch,logical,attempt));
+                CREATE TABLE IF NOT EXISTS audit_receipt_chunks(
+                    run TEXT NOT NULL, branch TEXT NOT NULL, logical TEXT NOT NULL,
+                    attempt INTEGER NOT NULL, ordinal INTEGER NOT NULL, content TEXT NOT NULL,
+                    PRIMARY KEY(run,branch,logical,attempt,ordinal));
+                CREATE TRIGGER IF NOT EXISTS append_running_receipt_chunk
+                    BEFORE INSERT ON audit_receipt_chunks WHEN NOT EXISTS (
+                       SELECT 1 FROM audit_tasks WHERE run=NEW.run AND branch=NEW.branch
+                       AND logical=NEW.logical AND attempts=NEW.attempt AND state='running')
+                    BEGIN SELECT RAISE(ABORT,'receipt attempt is not running'); END;
+                CREATE TRIGGER IF NOT EXISTS immutable_receipt_chunk
+                    BEFORE UPDATE ON audit_receipt_chunks BEGIN SELECT RAISE(ABORT,'receipt chunk is immutable'); END;
+                CREATE TRIGGER IF NOT EXISTS permanent_receipt_chunk
+                    BEFORE DELETE ON audit_receipt_chunks BEGIN SELECT RAISE(ABORT,'receipt chunk is immutable'); END;
                 CREATE TRIGGER IF NOT EXISTS immutable_partial_receipt_history
                     BEFORE UPDATE ON audit_partial_receipts BEGIN SELECT RAISE(ABORT,'partial receipt history is immutable'); END;
                 CREATE TRIGGER IF NOT EXISTS permanent_partial_receipt_history
@@ -151,7 +211,7 @@ class Ledger:
             rows = db.execute("""SELECT t.*, f.attempt AS evidence_attempt, f.evidence AS failure_evidence
                                  FROM audit_tasks t LEFT JOIN audit_last_failure_evidence f USING(run,branch,logical)
                                  WHERE t.run=? AND t.branch=?""", (run, branch))
-            return {r["task_id"]: dict(r) for r in rows}
+            return {r["task_id"]: {**dict(r), "receipt": task_receipt(db, r)} for r in rows}
 
     def claim(self, run, branch, logical, limit):
         with self._transaction() as db:
@@ -197,6 +257,8 @@ class Ledger:
             category, reason = "partial_output", result["reason"]
         receipt = canonical({"result": result, "verification": verification}) if passed else None
         with self._transaction() as db:
+            if passed:
+                receipt = _store_task_receipt(db, run, branch, logical, attempt, receipt)
             row = db.execute("""UPDATE audit_tasks SET state=?,category=?,reason=?,receipt=?
                     WHERE run=? AND branch=? AND logical=? AND attempts=? AND state='running' RETURNING task_id""",
                     ("partial" if partial else "verified" if passed else "failed", category, reason, receipt, run, branch, logical, attempt)).fetchone()

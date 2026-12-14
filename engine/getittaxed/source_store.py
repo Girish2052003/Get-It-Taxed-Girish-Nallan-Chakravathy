@@ -144,7 +144,7 @@ def _member_catalog(connection, key, source_sha256, source_format, index_version
 
 def _table_namespace(table):
     key = table.get("index_member")
-    source_format = Path(table["path"]).suffix.lower()
+    source_format = table.get("detected_format", Path(table["path"]).suffix.lower())
     version = table.get("index_version")
     if key != member_key(table["sha256"], source_format, version):
         raise ValueError("Source table has a mismatched row-store member")

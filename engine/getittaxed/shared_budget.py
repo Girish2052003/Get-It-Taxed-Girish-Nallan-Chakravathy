@@ -5,12 +5,24 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
+from .config import cost_budget_receipt, effective_token_limit
 from .providers import ProviderBudgetExhausted, ProviderError
 
 
 class SharedBudget:
-    def __init__(self, path, max_calls=100, max_tokens=1000000):
+    @classmethod
+    def for_run(cls, path, settings):
+        return cls(path, settings.get("max_tool_calls", 100), settings.get("max_tokens_per_run", 1000000),
+                   max_run_cost_usd=settings.get("max_run_cost_usd", ""),
+                   max_usd_per_million_tokens=settings.get("max_usd_per_million_tokens", ""))
+
+    def __init__(self, path, max_calls=100, max_tokens=1000000, *,
+                 max_run_cost_usd="", max_usd_per_million_tokens=""):
         self.path = Path(path)
+        self._policy = {"max_tokens_per_run": max_tokens, "max_run_cost_usd": max_run_cost_usd,
+                        "max_usd_per_million_tokens": max_usd_per_million_tokens}
+        if max_run_cost_usd != "" or max_usd_per_million_tokens != "":
+            max_tokens = effective_token_limit(self._policy)
         for limit in (max_calls, max_tokens):
             if type(limit) is not int or not 0 <= limit < (1 << 63):
                 raise ProviderError("Invalid run model budget.")
@@ -19,15 +31,23 @@ class SharedBudget:
             db.execute("""CREATE TABLE IF NOT EXISTS model_budget(
                        id INTEGER PRIMARY KEY CHECK(id=1), max_calls INTEGER NOT NULL,
                        max_tokens INTEGER NOT NULL, calls INTEGER NOT NULL, tokens INTEGER NOT NULL)""")
-            db.execute(
+            inserted = db.execute(
                 "INSERT OR IGNORE INTO model_budget VALUES(1,?,?,0,0)",
                 (max_calls, max_tokens),
-            )
+            ).rowcount
             stored = db.execute(
                 "SELECT max_calls,max_tokens FROM model_budget WHERE id=1"
             ).fetchone()
             if stored != (max_calls, max_tokens):
                 raise ProviderError("The model budget for this run is immutable.")
+            # A pre-ceiling ledger represents an unpriced run. Pin the exact
+            # policy along with the counters, including prices with equal floors.
+            db.execute("""CREATE TABLE IF NOT EXISTS model_cost_policy(
+                       id INTEGER PRIMARY KEY CHECK(id=1), policy TEXT NOT NULL)""")
+            policy = json.dumps(self._policy, sort_keys=True) if max_run_cost_usd else ""
+            db.execute("INSERT OR IGNORE INTO model_cost_policy VALUES(1,?)", (policy if inserted else "",))
+            if db.execute("SELECT policy FROM model_cost_policy WHERE id=1").fetchone() != (policy,):
+                raise ProviderError("The model cost policy for this run is immutable.")
         self.max_calls, self.max_tokens = max_calls, max_tokens
 
     def _connect(self):
@@ -55,7 +75,7 @@ class SharedBudget:
                     raise ProviderError("This attempt's tool budget is exhausted. No request was sent.")
             changed = db.execute(
                 """UPDATE model_budget SET calls=calls+1,tokens=tokens+?
-                                 WHERE id=1 AND calls<max_calls AND max_tokens-tokens>=?""",
+                                 WHERE id=1 AND calls<max_calls AND max_tokens>0 AND max_tokens-tokens>=?""",
                 (cost, cost),
             )
             if changed.rowcount != 1:
@@ -75,6 +95,7 @@ class SharedBudget:
             "calls": calls,
             "reserved_tokens": tokens,
             "token_accounting": "conservative UTF-8 bytes plus maximum output tokens",
+            **cost_budget_receipt(self._policy, tokens),
         }
 
     def record_response(self, metadata):

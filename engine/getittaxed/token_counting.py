@@ -13,6 +13,7 @@ from .config import check_endpoint
 from .model_catalog import _facts, validate_discovery
 from .prompt_encoding import prompt_json
 from .providers import ProviderError, ProviderUnavailable
+from .provider_contract import native_openai
 
 
 class TokenCountUnavailable(ProviderUnavailable):
@@ -92,6 +93,10 @@ class InputTokenCounter:
             raise ProviderError("Token counting must use the same selected model and endpoint as the request.")
         body = copy.deepcopy(request["body"])
         if self.protocol == "openai_chat":
+            if native_openai(self.protocol, self.base):
+                # The native Responses counter and llama.cpp extension are
+                # different protocols. Never route evidence to an invented path.
+                raise TokenCountUnavailable("Use a Responses profile for native OpenAI input counts.")
             # llama.cpp's documented extension takes the full Chat request and
             # applies exactly its own chat template, grammar and special tokens.
             url, field = self.base + "/chat/completions/input_tokens", "input_tokens"
@@ -109,7 +114,7 @@ class InputTokenCounter:
             raise TokenCountUnavailable("This provider has no supported input-token counting API. The saved evidence-page setting is retained.")
         # Do this before reserving; a denied data transfer never happens.
         check_endpoint(url, self.gateway.settings, ai=True)
-        self.gateway.budget.reserve(prompt_json(body), 0)
+        self.gateway.budget.reserve(prompt_json(body), 512 if self.gateway.settings.get("max_run_cost_usd") else 0)
         if self.gateway.on_request:
             self.gateway.on_request(self.gateway.budget.snapshot())
         try:

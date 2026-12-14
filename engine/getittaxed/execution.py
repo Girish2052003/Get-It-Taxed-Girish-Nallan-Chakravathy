@@ -38,6 +38,14 @@ def need(ok, category, message):
 
 def number(value):
     need(type(value) in (str, int, Decimal), "missing", "Expected a decimal value")
+    if isinstance(value, str) and value.strip().startswith("("):
+        from .numeric_literals import parse_number_literal
+        try:
+            parsed = parse_number_literal(value)
+        except ValueError as exc:
+            raise EvidenceError("unsupported", str(exc)) from exc
+        need(parsed is not None, "ambiguous", "Expected an unsigned accounting amount inside parentheses.")
+        value = parsed
     try:
         result = Decimal(value)
     except InvalidOperation as exc:
@@ -395,6 +403,12 @@ def _input_key(sheet, cell):
     return str(sheet).casefold() + "!" + str(cell).upper()
 
 
+def _observed_listing(operation):
+    report = operation.get("sales_return_report")
+    return ("invoice_margin" in operation or "observed_scheme_listing" in operation or "observed_comparison" in operation
+            or isinstance(report, dict) and report.get("grain") == "customer")
+
+
 def build_cell_input_policy(plan, template):
     """Keep explicit preserved inputs, verified empty cells and output bands.
 
@@ -424,7 +438,11 @@ def build_cell_input_policy(plan, template):
             bands.append({"sheet": task["sheet"].casefold(), "row": row, "column": col,
                           "width": query_output_width(task["operation"]), "task_id": task["id"],
                           **({"column_offsets": offsets} if offsets != list(range(len(offsets))) else {})})
+    dependent = {name for t in plan["tasks"] for name in t.get("depends_on", [])}
+    presentation = [t["id"] for t in plan["tasks"] if t["id"] not in dependent
+                    and (_observed_listing(t["operation"]) or "sales_return_report" in t["operation"])]
     return {"version": 1, "template_sha256": template["sha256"], "static_cells": sorted(set(static)),
+            **({"presentation_tables": presentation} if presentation else {}),
             "verified_blank_cells": sorted(set(verified_blanks)),
             "table_bands": bands, "written_cells": []}
 
@@ -517,6 +535,51 @@ def _authorized_text_consensus(measure, cited):
     return positive
 
 
+def _citation_numbers(text):
+    """Distinguish compact function arguments from grouped amounts in prose.
+
+    Only complete, explicitly declared calculations use expression syntax.
+    In particular, IF([X],1,000) names the arguments 1 and 0, not 1000.
+    Inspect the original citation, never a proposed operation or a substring
+    of prose. The expression parser retains signs and skips field names.
+    """
+    from .numeric_literals import numeric_occurrences
+
+    def prose(value):
+        return [v for _, _, v in numeric_occurrences(value)]
+
+    adjacent = r"[0-9],[+-]?\.?[0-9]"
+    if "(" not in text or not re.search(adjacent, text):
+        return prose(text)
+    from .deterministic.language import RuleError, _definition, split_outside
+    from .deterministic.template_semantics import DESTINATION
+
+    try:
+        clauses = split_outside(text)
+    except RuleError:
+        return prose(text)
+    values, masked, cursor = [], list(text), 0
+    for clause in clauses:
+        start = text.index(clause, cursor)
+        cursor = start + len(clause)
+        assignment = _definition(clause)
+        scalar = re.fullmatch(r"(?:value|expression)\s*:\s*(.+)", clause, re.I)
+        rhs = assignment[3] if assignment else scalar[1] if scalar else ""
+        if "(" in rhs and re.search(adjacent, rhs):
+            try:
+                literals = expressions.inspect_expression(DESTINATION.sub("", rhs), generated=True)
+            except expressions.ExpressionError:
+                pass
+            else:
+                if literals["functions"]:
+                    values.extend(number(v) for v in literals["numbers"])
+                    # Preserve surrounding punctuation. Treating every split
+                    # clause as a whole cell could change (9) from a grouped
+                    # positive term into a negative accounting amount.
+                    masked[start:cursor] = "#" * len(clause)
+    return values + prose("".join(masked))
+
+
 def validate_task_grounding(task, context=None, *, template_cells=None, cell_policy=None):
     """Reject generated amounts/thresholds lacking actual template provenance.
 
@@ -529,6 +592,24 @@ def validate_task_grounding(task, context=None, *, template_cells=None, cell_pol
     policy = load_cell_input_policy(context, cell_policy)
     if kind == "unresolved":
         return
+    from .sales_return_reports import check_grounding as check_returns, cites_report
+    if "sales_return_report" in op or kind == "table" and cites_report(task):
+        check_returns(task, _template_cells(context, template_cells), context)
+    from .comparison_reports import check_grounding as check_comparison, cites_report as cites_comparison
+    if "observed_comparison" in op or kind == "table" and cites_comparison(task):
+        check_comparison(task, _template_cells(context, template_cells), context)
+    if "observed_scheme_listing" in op or kind == "table" and any(
+        re.match(r"\s*sales? (?:quantity|qty\.?)\s+(?:having )?(?:more than|above|at least|>=|>)",
+                 ref.get("text", ""), re.I) for ref in task.get("requirement_refs", [])
+    ):
+        from .scheme_reports import check_grounding
+        check_grounding(task, _template_cells(context, template_cells), context)
+    if "invoice_margin" in op or kind == "table" and any(
+        re.match(r"\s*[*•]?\s*(?:gross loss|loss percentage)\s+(?:more than|above|at least|>=|>)",
+                 ref.get("text", ""), re.I) for ref in task.get("requirement_refs", [])
+    ):
+        from .invoice_reports import check_grounding
+        check_grounding(task, _template_cells(context, template_cells), context)
     if kind == "expression" and "excel_formula" in op:
         cells = _template_cells(context, template_cells)
         stored = cells.get((task["sheet"], task["target"].upper()), {})
@@ -545,7 +626,9 @@ def validate_task_grounding(task, context=None, *, template_cells=None, cell_pol
         and "NA" in expressions.inspect_expression(column["expression"])["functions"]]
     normalized_consensus = [measure for stage in stages for measure in stage.get("measures", [])
                             if measure.get("comparison") == "case_whitespace"]
-    if unavailable_columns or intentional_unknowns or normalized_consensus:
+    has_ranking = "ranking" in op or any(re.search(r"\b(?:top|bottom)\s+\d+\s+by\b", ref.get("text", ""), re.I)
+                                          for ref in task.get("requirement_refs", []))
+    if unavailable_columns or intentional_unknowns or normalized_consensus or has_ranking:
         cells = _template_cells(context, template_cells)
         cited = []
         for ref in task.get("requirement_refs", []):
@@ -557,6 +640,10 @@ def validate_task_grounding(task, context=None, *, template_cells=None, cell_pol
             need(text is not None and str(text) == ref.get("text"), "ungrounded_requirement",
                  "An unresolved output citation differs from the original template")
             cited.append(" ".join(str(text).casefold().split()))
+        if has_ranking:
+            from .ordering import verify_ranking
+            need(verify_ranking(op, [ref["text"] for ref in task.get("requirement_refs", [])]), "ungrounded_requirement",
+                 "A ranked output must preserve the exact requested direction, numeric field, cutoff and tie policy.")
         for column in unavailable_columns:
             requested = " ".join(column["unresolved"]["requested_expression"].casefold().split())
             need(any(requested in text for text in cited), "ungrounded_requirement",
@@ -569,7 +656,7 @@ def validate_task_grounding(task, context=None, *, template_cells=None, cell_pol
             need(_authorized_text_consensus(measure, cited),
                  "ungrounded_requirement", "Text consensus normalization needs the current field and an explicit case/whitespace comparison instruction")
     if kind == "expression":
-        info = expressions.inspect_expression(op["expression"])
+        info = expressions.inspect_expression(op["expression"], generated=True)
         percentage_function = "PERCENT_POINTS" in info["functions"]
         used.update(info["variables"])
         if set(info.get("functions", ())) - {"ABS", "ROUND", "IF", "SUM", "MIN", "MAX"}:
@@ -594,7 +681,7 @@ def validate_task_grounding(task, context=None, *, template_cells=None, cell_pol
                        for measure in stage.get("measures", []) if "expression" in measure)]
         for column in projected:
             if column.get("expression"):
-                info = expressions.inspect_expression(column["expression"])
+                info = expressions.inspect_expression(column["expression"], generated=True)
                 percentage_function |= "PERCENT_POINTS" in info["functions"]
                 used.update(info["variables"])
                 if set(info.get("functions", ())) - {"ABS", "ROUND", "IF", "SUM", "MIN", "MAX"}:
@@ -654,7 +741,7 @@ def validate_task_grounding(task, context=None, *, template_cells=None, cell_pol
             actual = ref["text"]
         need(actual is not None and str(actual) == ref.get("text"), "ungrounded_requirement", "A numeric requirement citation differs from the actual template")
         cited_text.append(str(actual))
-        cited_numbers = [value for _, _, value in numeric_occurrences(str(actual))]
+        cited_numbers = _citation_numbers(str(actual))
         if cited_numbers and not annotation and _numeric_template_reference(source):
             need(static_input_allowed(ref.get("sheet"), str(ref.get("cell", "")).upper(), policy),
                  "dependency_blocked", "A required, unresolved, or potentially written cell cannot supply a fixed numeric literal; bind its verified task result instead")
@@ -750,7 +837,7 @@ def choose(rows, clauses, op):
                             require_value(row, field)
                 values = [require_value(row, f) for f in fields] if fields else row["values"]
                 units = ([row.get("units", {}).get(f) for f in fields] if fields else row.get("units", {}))
-                key = canonical([values, units])
+                key = canonical([values, units, observed_currencies(row)])
                 if key in seen:
                     excluded["duplicate"].append(row["row"])
                     continue
@@ -820,7 +907,7 @@ def reconstruct_selection(rows, clauses, op):
                         require_value(record, field)
             values = [require_value(record, f) for f in fields] if fields else record["values"]
             units = ([record.get("units", {}).get(f) for f in fields] if fields else record.get("units", {}))
-            key = canonical([values, units])
+            key = canonical([values, units, observed_currencies(record)])
             if key in first:
                 dup.append(record["row"])
             else:
@@ -881,6 +968,46 @@ def _exact_long(value, places):
     return ("-" if value < 0 else "") + s[:-places] + "." + s[-places:]
 
 
+def currency_columns(fields):
+    """Match explicit declarations only. Column order and field aliases are immaterial."""
+    return tuple(name for name in fields if
+                 re.sub(r"[ _-]+", " ", str(name).strip().casefold()) in {"currency", "currency code"})
+
+
+def observed_currencies(row, fields=None):
+    if "currency_basis" in row:
+        return row["currency_basis"]
+    values = row["values"]
+    keys = currency_columns(values) if fields is None else fields
+    return tuple(sorted({(str(values[key]).strip().casefold() if isinstance(values.get(key), str) else "")
+                         for key in keys}))
+
+
+def currency_basis(records, *, joined=False):
+    """Keep the original financial basis even after a projection drops the code field.
+
+    A row without a currency declaration in a separately joined lookup is
+    neutral. An unlabelled member of a union or reduction is unknown whenever
+    another member explicitly establishes a currency.
+    """
+    codes = set()
+    absent = False
+    for row in records:
+        observed = observed_currencies(row)
+        absent |= not observed
+        codes.update(observed)
+    if codes and absent and not joined:
+        codes.add("")
+    return tuple(sorted(codes))
+
+
+def _require_currency_basis(records):
+    codes = currency_basis(records)
+    need(not codes or (len(codes) == 1 and codes[0]), "ambiguous",
+         "Mixed or missing currency declarations. Filter or group by one currency before combining "
+         "values. No exchange rate has been inferred.")
+
+
 def aggregate(rows, op):
     which = op["aggregate"]
     if which == "count":
@@ -890,11 +1017,15 @@ def aggregate(rows, op):
         present = [canonical([value, unit]) for value, unit in values if value is not None and value != ""]
         return str(len(set(present)) if which == "count_distinct" else len(present))
     need(rows, "missing", "No matching source records")
+    _require_currency_basis(rows)
     vals = [Fraction(number(require_value(r, op["field"]))) for r in rows]
     if which == "sum":
         val = sum(vals)
     elif which == "average":
         val = sum(vals) / len(vals)
+    elif which == "median":
+        from statistics import median
+        val = median(vals)
     elif which == "min":
         val = min(vals)
     elif which == "max":
@@ -932,6 +1063,7 @@ def independently_total(rows, op):
             count = sum(index == 0 or token != ordered[index - 1] for index, token in enumerate(ordered))
         return str(count)
     need(rows, "missing", "No records available for arithmetic reconstruction")
+    _require_currency_basis(rows)
     vals = [number(require_value(r, op["field"])) for r in rows]
     # Align source coefficients using integer decimal scales, avoiding production Fraction reduction.
     scale = max([0] + [-v.as_tuple().exponent for v in vals])
@@ -942,13 +1074,17 @@ def independently_total(rows, op):
         values.append(coefficient * 10 ** (scale + exp))
     if which in ("sum", "average"):
         coefficient = sum(reversed(values))
+    elif which == "median":
+        # Two middle integer coefficients, identical for odd populations.
+        ordered = sorted(values, reverse=True)
+        coefficient = ordered[(len(values) - 1) // 2] + ordered[len(values) // 2]
     elif which == "min":
         coefficient = sorted(values)[0]
     elif which == "max":
         coefficient = sorted(values)[-1]
     else:
         raise EvidenceError("unsupported", "Unknown reduction")
-    denominator = 10**scale * (len(values) if which == "average" else 1)
+    denominator = 10**scale * (len(values) if which == "average" else 2 if which == "median" else 1)
     return decimal_string(
         expressions.evaluate_independent(
             "n / d",
@@ -1070,7 +1206,7 @@ def projection_output_unit(row, column):
 
 
 def reduction_output_unit(rows, operation):
-    if operation.get("aggregate") == "count":
+    if operation.get("aggregate") in {"count", "count_nonblank", "count_distinct"}:
         need(operation.get("unit") is None, "ambiguous", "A transaction count does not itself produce a percentage")
         return None
     field = operation.get("field")
@@ -1092,6 +1228,7 @@ def formula_result(task, context, evaluate):
     """Evaluate the stored formula from its real references, binding verified writes or static cells."""
     op = task["operation"]
     policy = load_cell_input_policy(context)
+    from . import formula_arrays as arrays
     raw = op["excel_formula"]
     snapshot = inspect_template(context["template_path"])
     cells = {
@@ -1107,12 +1244,12 @@ def formula_result(task, context, evaluate):
         "Requested formula differs from template",
     )
     need(
-        not cell.get("formula_attributes") or
+        not cell.get("formula_attributes") or arrays.declared(cell) or
         (cell.get('formula_attributes', {}).get('t') == 'shared' and cell.get('formula_effective')),
         "unsupported",
         "Array or unrecognized special formula semantics require separate support",
     )
-    verified = {}
+    verified, spills = {}, {}
     for dep in task.get("depends_on", []):
         receipt = context.get("upstream", {}).get(dep, {})
         if receipt.get("status") == "verified" and "result" in receipt:
@@ -1146,6 +1283,8 @@ def formula_result(task, context, evaluate):
                 elif isinstance(val, str):
                     typ = "text"
             verified[pos] = (val, dep, typ)
+            if w.get("spill_anchor") == pos[1] and w["kind"] == "formula" and not w.get("array_reduction"):
+                spills[pos] = w["spill_range"]
     from .formula_functions import Area, RANGE_FUNCTIONS, Scalar
 
     bindings = {}
@@ -1154,14 +1293,17 @@ def formula_result(task, context, evaluate):
     stack = []
     definitions = []
     effective = cell.get('formula_effective', raw)
-    tokens = Tokenizer(effective).items
+    tokens = Tokenizer(arrays.normalize(effective)).items
     for index, tok in enumerate(tokens):
         if tok.type == "WSPACE":
             # Whitespace between operands can mean reference intersection in Excel.
             pieces.append(" ")
             continue
         if tok.type == "FUNC" and tok.subtype == "OPEN":
-            stack.append(tok.value[:-1].upper().removeprefix("_XLFN."))
+            stack.append(arrays.function_name(tok.value[:-1]))
+            if stack[-1] == "ANCHORARRAY":
+                need(index+2 < len(tokens) and tokens[index+1].subtype == "RANGE" and
+                     tokens[index+2].subtype == "CLOSE", "unsupported", "Spill references need a single anchor.")
         elif tok.type == "FUNC" and tok.subtype == "CLOSE":
             stack.pop()
         if tok.type != "OPERAND" or tok.subtype != "RANGE":
@@ -1178,6 +1320,15 @@ def formula_result(task, context, evaluate):
             pieces.append(name)
             continue
         sheet, area = reference['sheet'], reference['range']
+        if stack and stack[-1] == "ANCHORARRAY":
+            anchor_key = (sheet.casefold(), area)
+            need(tokens[index-1].subtype == 'OPEN' and index+1 < len(tokens)
+                 and tokens[index+1].subtype == 'CLOSE' and anchor_key in spills,
+                 "dependency_blocked", "#REF! Spill needs a verified anchor.")
+            extent = spills[anchor_key]
+            need(all(verified.get((anchor_key[0], pos), (None, None))[1] == verified[anchor_key][1]
+                     for pos in arrays.positions(area, extent)), "dependency_blocked", "Incomplete upstream spill.")
+            area = extent
         r1, c1, r2, c2 = bounds(area)
         if ":" in area:
             need(stack and stack[-1] in RANGE_FUNCTIONS, "unsupported",
@@ -1213,8 +1364,26 @@ def formula_result(task, context, evaluate):
         name = f"cell_{len(bindings)}"
         bindings[name] = Area(tuple(rows)) if ":" in area else rows[0][0]
         pieces.append(name)
+    reduction = arrays.single_reduction(cell)
     val = evaluate("=" + "".join(pieces), bindings, rounding=op.get("rounding"),
-                   date_system=snapshot["metadata"]["date_system"])
+                   date_system=snapshot["metadata"]["date_system"], array_context=reduction)
+    spill = None
+    if reduction:
+        need(not isinstance(val, Area), "unsupported", "A one-cell array reduction must yield a scalar.")
+        val = Area(((val,),))
+    if isinstance(val, Area):
+        matrix = val.rows
+        from .workbooks import coordinates
+        r, c = coordinates(target[1])
+        nr, nc = len(matrix), len(matrix[0])
+        extent = (cell["formula_attributes"]["ref"] if reduction
+                  else target[1] + ":" + address(r + nr - 1, c + nc - 1))
+        sheet = next(s for s in snapshot["sheets"] if s["name"] == task["sheet"])
+        current, stale = arrays.geometry(sheet, snapshot["metadata"]["tables"], target[1], extent)
+        spill = {"range": extent, "rows": nr, "columns": nc, "cleared": stale}
+        val = matrix[0][0]
+    else:
+        need(not arrays.declared(cell), "unsupported", "Declared array formula returned a scalar.")
     result = decimal_string(val) if isinstance(val, Decimal) else val
     typ = (
         "decimal"
@@ -1233,11 +1402,26 @@ def formula_result(task, context, evaluate):
             "value_type": typ,
         }
     ]
+    if spill:
+        meta = {"sheet": task["sheet"], "spill_anchor": target[1], "spill_range": extent}
+        writes[0].update(meta)
+        if reduction:
+            # Publication must preserve the OOXML array reservation. A
+            # closed scalar reduction does not introduce a spill reference.
+            writes[0]["array_reduction"] = True
+        for i, pos in enumerate(current[1:], 1):
+            item = matrix[i // nc][i % nc]
+            writes.append({**meta, "cell": pos, "kind": "value",
+                           "value": decimal_string(item) if isinstance(item, Decimal) else item,
+                           "value_type": "decimal" if isinstance(item, Decimal) else "boolean" if isinstance(item, bool) else "text"})
+        for pos in stale:
+            writes.append({**meta, "cell": pos, "kind": "value", "value": None, "spill_clear": True})
     return (
         result,
         writes,
         {
             "formula": raw,
+            **({"spill": spill} if spill else {}),
             **({'effective_formula': effective} if effective != raw else {}),
             **({'defined_names': definitions} if definitions else {}),
             "references": lineage_rows,
@@ -1359,6 +1543,143 @@ def _known_order_keys(matrix, operation):
                  "Output ordering has an unresolved key; the complete table order cannot be proved")
 
 
+def _return_percentages(task, context, matrix, writes, evidence, *, verify):
+    """Preserve the rounded result in the unit required by a terminal return schedule."""
+    from .number_formats import SnapshotNumberFormats, analyze_number_format, check_write_format
+
+    op = task["operation"]
+    if not op.get("sales_return_report") or not any(w.get("unit") == "percent_points" for w in writes):
+        return
+    policy = load_cell_input_policy(context) or {}
+    if task["id"] not in policy.get("presentation_tables", []):
+        return
+    template = inspect_template(context["template_path"])
+    need(template["sha256"] == policy.get("template_sha256"), "input_integrity", "Changed return report template")
+    page = next(s for s in template["sheets"] if s["name"] == task["sheet"])
+    if page.get("data_validations"):
+        return
+    formats = SnapshotNumberFormats(page, template["metadata"]["number_formats"])
+    top, left = coordinates(task["target"])
+    offsets = query_output_offsets(op)
+    proofs = []
+    for w in writes:
+        if w["kind"] != "value" or w.get("value_type") != "decimal" or w.get("unit") != "percent_points":
+            continue
+        loc = w["cell"]
+        if formats.cells.get(loc, {}).get("kind", "blank") != "blank":
+            continue
+        fields = formats.fields(loc)
+        if fields.get("number_format_status") != "resolved":
+            continue
+        pattern = fields["number_format"]
+        display = analyze_number_format(pattern, w["value"])
+        if display["status"] != "resolved" or display["conditional"] or not display["percentage_scaling"]:
+            continue
+        row, col = coordinates(loc)
+        i, j = row - top, offsets.index(col - left)
+        raw = w["value"]
+        need(matrix[i][j] == raw and op["columns"][j].get("unit") == "percent_points",
+             "input_integrity", "The projection does not establish percentage points")
+        points = number(raw)
+        if verify:
+            # Independent string placement, preserving the original declared scale.
+            whole, _, digits = decimal_string(points.copy_abs()).partition(".")
+            whole = whole.zfill(3)
+            fraction = ("-" if points < 0 else "") + str(int(whole[:-2])) + "." + whole[-2:] + digits
+        else:
+            sign, digits, exponent = points.as_tuple()
+            fraction = decimal_string(Decimal((sign, digits, exponent - 2)))
+        need(Fraction(number(fraction)) * 100 == Fraction(points),
+             "input_integrity", "Fraction storage would alter the independently calculated return percentage")
+        converted = {**w, "unit": "fraction", "value": fraction}
+        issue, observed = check_write_format(converted, fields, overrides=formats.overrides)
+        if issue or not observed or not observed.get("format_analysis", {}).get("percentage_scaling"):
+            continue
+        w.update(converted)
+        matrix[i][j] = fraction
+        proofs.append({"cell": loc, "percentage_points": raw, "fraction": fraction, "number_format": pattern})
+    if proofs:
+        evidence["return_percentage_storage"] = proofs
+
+
+def _observed_decimals(task, context, rows, matrix, writes, evidence, *, verify):
+    from .number_formats import SnapshotNumberFormats
+    from .observed_precision import project_observed
+    from .workbooks import precision_issues
+    issues = precision_issues(writes)
+    if not issues:
+        return
+    policy = load_cell_input_policy(context) or {}
+    if task["id"] not in policy.get("presentation_tables", []):
+        return
+    template = inspect_template(context["template_path"])
+    need(template["sha256"] == policy.get("template_sha256"), "input_integrity", "Changed observed report template")
+    page = next(s for s in template["sheets"] if s["name"] == task["sheet"])
+    if page.get("data_validations"):
+        return
+    formats = SnapshotNumberFormats(page, template["metadata"]["number_formats"])
+    if not any(c.get("formula") for s in template["sheets"] for c in s["cells"]):
+        _observed_decimal_text(task, writes, evidence, issues, page, formats)
+    project_observed(task, context, rows, matrix, writes, evidence, formats, verify=verify)
+
+
+def _observed_decimal_text(task, writes, evidence, issues, page, formats):
+    """Preserve long observed decimals only in standalone, General-format listings."""
+    from .number_formats import check_write_format
+    cells = {c["address"]: c for c in page["cells"]}
+    by_address = {w["cell"]: w for w in writes}
+    notices = []
+    for issue in issues:
+        write = by_address[issue["cell"]]
+        original = cells.get(write["cell"], {})
+        unit = write.get("unit")
+        if unit:
+            row, col = coordinates(write["cell"])
+            start, _ = coordinates(task["target"])
+            heading = cells.get(address(start - 1, col), {}).get("value")
+            if (unit != "percent_points" or not _observed_listing(task["operation"]) or row < start
+                    or not isinstance(heading, str) or "%" not in heading):
+                continue
+        fields = formats.fields(write["cell"])
+        if (write["kind"] != "value" or original.get("value") is not None
+                or fields.get("number_format") not in {"General", "@"}
+                or check_write_format(write, fields, overrides=formats.overrides)[0]
+                or "15 significant" not in issue["reason"]):
+            continue
+        write["value_type"] = "text"
+        if unit:
+            write["observed_unit"] = write.pop("unit")
+        notices.append({"cell": write["cell"], "observed_decimal": write["value"], "published_type": "text",
+                        **({"observed_unit": unit} if unit else {})})
+    if notices:
+        evidence["exact_decimal_text"] = {"cells": notices, "notice":
+            "Source decimals exceeding Excel's 15 significant digits are preserved as exact text. "
+            "Reported percentages under % headings remain in percentage points without rescaling. "
+            "These cells are for display and must not be used as numeric operands."}
+
+
+def _withhold_unrepresentable_amounts(task, rows, matrix, writes, evidence):
+    """Keep independently proved report fields when Excel cannot store a numeric value."""
+    from .workbooks import precision_issues
+    op = task["operation"]
+    if (not op.get("observed_scheme_listing") and "sales_return_report" not in op
+            and "observed_comparison" not in op) or op.get("partial_output_contract") != 1:
+        return
+    issues = precision_issues(writes)
+    if not issues:
+        return
+    top, left = coordinates(task["target"])
+    offsets = query_output_offsets(op)
+    for issue in issues:
+        row, col = coordinates(issue["cell"])
+        i, j = row-top, offsets.index(col-left)
+        error = EvidenceError("unsupported", issue["reason"] + " The original decimal remains in the evidence.")
+        matrix[i][j] = _unavailable_projection(rows[i], op["columns"][j], op, error)
+    unavailable = {issue["cell"] for issue in issues}
+    writes[:] = [write for write in writes if write["cell"] not in unavailable]
+    evidence["unrepresentable_decimals"] = issues
+
+
 def table_output(task, op, rows, evaluator):
     cols = op["columns"]
     need(cols, "ambiguous", "Output table has no columns")
@@ -1427,7 +1748,7 @@ def query_output(task, op, rows, total, evaluator, *, group_evidence=None, scope
     if (
         not rows
         and which == "aggregate"
-        and op.get("aggregate") == "count"
+        and op.get("aggregate") in {"count", "count_nonblank", "count_distinct"}
         and not op.get("group_by")
     ):
         return scalar("0", task, "decimal", reduction_output_unit(rows, op))
@@ -1440,9 +1761,10 @@ def query_output(task, op, rows, total, evaluator, *, group_evidence=None, scope
             "Grouping requires an aggregate operation",
         )
         keys = op["group_by"]
-        groups = defaultdict(list)
+        groups = {}
         for r in rows:
-            groups[tuple(require_value(r, k) for k in keys)].append(r)
+            identity = [require_value(r, k) for k in keys]
+            groups.setdefault(canonical(identity), (identity, []))[1].append(r)
         mat = []
         types = []
         units = []
@@ -1452,7 +1774,7 @@ def query_output(task, op, rows, total, evaluator, *, group_evidence=None, scope
             types.append([None] * len(mat[0]))
             units.append([None] * len(mat[0]))
         clauses = group_filter_clauses(op, scope)
-        for key, items in groups.items():
+        for key, items in groups.values():
             key_cells = grouped_key_cells(items, keys, key)
             totals = ({m["heading"]:total(items, {**m, "rounding":op.get("rounding")}) for m in op["measures"]}
                       if "measures" in op else {"$aggregate":total(items, op)})
@@ -1510,13 +1832,16 @@ def rebuild_query_writes(task, op, selected, *, group_evidence=None, scope=None)
         unique = {}
         for rec in selected:
             key = tuple(require_value(rec, name) for name in groups)
-            unique.setdefault(key, []).append(rec)
+            # A Boolean and an integer which compare equal in Python still
+            # represent different exact business identifiers.
+            identity = tuple((type(value), value) for value in key)
+            unique.setdefault(identity, (key, []))[1].append(rec)
         typed_rows = []
         if op.get("include_headers", True):
             headings = [m["heading"] for m in op["measures"]] if "measures" in op else [op.get("heading", op["aggregate"])]
             typed_rows.append([(h, None, None) for h in [*groups, *headings]])
         checked_filters = group_filter_clauses(op, scope, independent=True)
-        for key, records in unique.items():
+        for key, records in unique.values():
             key_cells = grouped_key_cells(records, groups, key)
             fields = dict(zip(groups, key))
             numeric_cells = []
@@ -1816,8 +2141,17 @@ def execute_task(task, context):
                     evidence["population_exclusions"] = exclusions
             groups = []
             value, writes = query_output(task, op, rows, aggregate, expressions.evaluate, group_evidence=groups, scope=scope)
+            if _observed_listing(op) or "sales_return_report" in op:
+                if _observed_listing(op):
+                    _observed_decimals(task, context, rows, value, writes, evidence, verify=False)
+                _return_percentages(task, context, value, writes, evidence, verify=False)
+                _withhold_unrepresentable_amounts(task, rows, value, writes, evidence)
             if op.get("group_by"):
                 evidence.update(groups=groups, output_records=sum(g["included"] for g in groups))
+            if "ranking" in op:
+                before = evidence.get("output_records", len(rows))
+                after = len(value) - int(op.get("include_headers", True))
+                evidence.update(output_records=after, ranking={**op["ranking"], "eligible": before, "excluded": before - after})
         unknown = partial_output_cells(task, op, value)
         if unknown:
             return {"status": "partial", "partial_output_contract": 1, "value": value, "writes": writes,
@@ -1942,6 +2276,11 @@ def verify_task(task, result, context):
                     evidence["population_exclusions"] = exclusions
             groups = []
             expected, writes = rebuild_query_writes(task, op, rows, group_evidence=groups, scope=scope)
+            if _observed_listing(op) or "sales_return_report" in op:
+                if _observed_listing(op):
+                    _observed_decimals(task, context, rows, expected, writes, evidence, verify=True)
+                _return_percentages(task, context, expected, writes, evidence, verify=True)
+                _withhold_unrepresentable_amounts(task, rows, expected, writes, evidence)
             unknown = partial_output_cells(task, op, expected)
             check("partial_output_completeness", partial == bool(unknown))
             if unknown:
@@ -1952,6 +2291,11 @@ def verify_task(task, result, context):
                 evidence = _partial_evidence(evidence, op, expected, unknown)
             if op.get("group_by"):
                 evidence.update(groups=groups, output_records=sum(g["included"] for g in groups))
+            if "ranking" in op:
+                before = evidence.get("output_records", len(rows))
+                after = len(expected) - int(op.get("include_headers", True))
+                check("ranking_population", min(op["ranking"]["count"], before) <= after <= before)
+                evidence.update(output_records=after, ranking={**op["ranking"], "eligible": before, "excluded": before - after})
             if task["kind"] == "table" or op.get("group_by"):
                 count = evidence.get("output_records", len(rows))
                 check("matching_records_outcome", result.get("outcome") == ("no_matching_records" if count == 0 else None))
@@ -2051,6 +2395,8 @@ def final_formula_issues(template_path, results, tasks, *, cell_policy=None):
                     {"template_path": str(template_path), "upstream": {"__final_workbook__": global_result}, "cell_input_policy": policy},
                     expressions.evaluate_independent,
                 )
+                if expected_writes[0].get("spill_anchor") or any(w.get("spill_anchor") for w in receipt["writes"]):
+                    need(expected_writes == receipt["writes"], "final_formula_mismatch", "Final spill range or values differ.")
                 cached = actual.get("cached_value")
                 expected_type = expected_writes[0]["value_type"]
                 if expected_type == "decimal":

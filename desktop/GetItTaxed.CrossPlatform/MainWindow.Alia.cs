@@ -56,7 +56,7 @@ public sealed partial class MainWindow
         {
             var content = new StackPanel { Spacing = 3, Width = 224 }; content.Children.Add(new TextBlock { Text = mode.Label, TextWrapping = Avalonia.Media.TextWrapping.Wrap, FontWeight = Avalonia.Media.FontWeight.SemiBold });
             content.Children.Add(Hint(mode.Description));
-            var button = new RadioButton { GroupName = "AuditExecutionMode", Content = content, IsChecked = mode.Id == "agentic", Margin = new Thickness(0, 3, 10, 3), VerticalAlignment = Avalonia.Layout.VerticalAlignment.Top };
+            var button = new RadioButton { GroupName = "AuditExecutionMode", Content = content, IsChecked = mode.Id == "deterministic", Margin = new Thickness(0, 3, 10, 3), VerticalAlignment = Avalonia.Layout.VerticalAlignment.Top };
             auditModeButtons.Add(mode.Id, button); options.Children.Add(button);
             button.IsCheckedChanged += (_, _) => { if (button.IsChecked is true) AuditModeChanged(); };
         }

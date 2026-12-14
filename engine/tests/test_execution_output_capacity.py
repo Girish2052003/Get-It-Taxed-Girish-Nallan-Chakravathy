@@ -165,7 +165,7 @@ class ExecutionOutputCapacity(unittest.TestCase):
         self.addCleanup(app.shutdown)
         with capacity_endpoint(self.case, limited_reason="content_filter") as calls:
             app.store.save({**copy.deepcopy(DEFAULTS), **self.case.settings})
-            run = app.start({"template_path": str(self.case.template_path),
+            run = app.start({"execution_mode": "agentic", "template_path": str(self.case.template_path),
                              "source_path": str(self.case.root / "sources"),
                              "output_dir": str(self.case.root / "reports")})["run_id"]
             record = wait_for(app, run)
@@ -225,7 +225,7 @@ class ExecutionOutputCapacity(unittest.TestCase):
         self.addCleanup(app.shutdown)
         with capacity_endpoint(self.case) as calls:
             app.store.save({**copy.deepcopy(DEFAULTS), **self.case.settings})
-            run = app.start({"template_path": str(self.case.template_path),
+            run = app.start({"execution_mode": "agentic", "template_path": str(self.case.template_path),
                              "source_path": str(self.case.root / "sources"),
                              "output_dir": str(self.case.root / "reports")})["run_id"]
             record = wait_for(app, run)

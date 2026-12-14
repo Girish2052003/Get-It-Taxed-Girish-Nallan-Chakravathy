@@ -164,7 +164,7 @@ def _same_value(left, right):
 def _scope_issues(actual, expected, confirmed):
     issues = []
     if confirmed is not True:
-        issues.append({"category": "baseline_unconfirmed", "reason": "Confirm that this is Anna's independently accepted report for the stated scope."})
+        issues.append({"category": "baseline_unconfirmed", "reason": "Confirm that this is an independently accepted report for the stated scope."})
     for label, scope in (("actual", actual), ("accepted", expected)):
         if not isinstance(scope, dict) or any(k not in scope for k in SCOPE_FIELDS):
             issues.append({"category": "scope_unconfirmed", "reason": f"The {label} report needs company, branch and both period boundaries."})
@@ -187,12 +187,14 @@ def _scope_issues(actual, expected, confirmed):
 def compare_workbooks(actual_path, expected_path, *, actual_scope, expected_scope,
                       baseline_confirmed=False, execution_status="unverified"):
     """Compare all stored cells, formula caches and report layout; no tolerance or exclusions."""
-    if Path(actual_path).resolve() == Path(expected_path).resolve():
+    if Path(actual_path).samefile(expected_path):
         raise ValueError("Select a separate independently accepted workbook, not the generated report itself.")
     actual, expected = _read(actual_path), _read(expected_path)
     differences, issues = [], _scope_issues(actual_scope, expected_scope, baseline_confirmed)
     if execution_status != "verified":
         issues.append({"category": "execution_unverified", "reason": "Workbook equality cannot promote an incomplete or unverified audit."})
+    from .acceptance_history import Levels
+    levels = Levels()
     compared = matches = formulas = 0
 
     def difference(category, **details):
@@ -202,9 +204,13 @@ def compare_workbooks(actual_path, expected_path, *, actual_scope, expected_scop
     if [(s["name"], s["state"]) for s in old_sheets] != [(s["name"], s["state"]) for s in new_sheets]:
         difference("sheet_structure", reason="Worksheet names, order or visibility differ.")
     old_by_name, new_by_name = ({s["name"]: s for s in rows} for rows in (old_sheets, new_sheets))
+    if len(new_by_name) != len(new_sheets) or len(old_by_name) != len(old_sheets):
+        raise ValueError("Duplicate worksheet name in comparison.")
+    positions = [{s["name"]: i for i, s in enumerate(sheets, 1)} for sheets in (old_sheets, new_sheets)]
     blank = {"value": {"type": "blank", "value": None}, "formula": None, "style": None}
     for name in dict.fromkeys([*old_by_name, *new_by_name]):
         old, new = old_by_name.get(name, {}), new_by_name.get(name, {})
+        levels.begin(name, old, new, positions[0].get(name), positions[1].get(name))
         if old.get("structure") != new.get("structure") or old.get("rows") != new.get("rows"):
             difference("sheet_structure", sheet=name, reason="Worksheet ranges, layout or row formatting differ.")
         old_cells, new_cells = old.get("cells", {}), new.get("cells", {})
@@ -224,6 +230,7 @@ def compare_workbooks(actual_path, expected_path, *, actual_scope, expected_scop
                 category = "formula_cache_mismatch" if formula else "value_mismatch"
             elif before["style"] != after["style"]:
                 category = "cell_format_mismatch"
+            levels.cell(address, before, after, category, formula)
             if category:
                 difference(category, sheet=name, cell=address, expected=before, actual=after)
             else:
@@ -236,7 +243,7 @@ def compare_workbooks(actual_path, expected_path, *, actual_scope, expected_scop
     equivalent = not differences and compared > 0
     accepted = equivalent and not issues
     return {"version": 1, "status": "accepted" if accepted else "mismatch" if differences else "incomplete",
-            "accepted": accepted, "equivalent": equivalent,
+            "levels": levels.result(), "accepted": accepted, "equivalent": equivalent,
             "compared_cells": compared, "matching_cells": matches, "formula_cells": formulas,
             "mismatch_count": len(differences), "differences": differences, "issues": issues,
             "actual_path": actual["path"], "actual_sha256": actual["sha256"],
@@ -250,30 +257,34 @@ def compare_workbooks(actual_path, expected_path, *, actual_scope, expected_scop
 def compare_run(app, params):
     """Compare one retained branch report and persist the full receipt privately."""
     run_id = params["run_id"]
-    record = app.record(run_id)
-    requested = str(Path(params["report_path"]).resolve())
-    branch = next((b for b in record.get("completed_branches", []) if b.get("report") and
-                   str(Path(b["report"]).resolve()) == requested), None)
-    if not branch or requested not in [str(Path(p).resolve()) for p in record.get("reports", [])]:
-        raise ValueError("Select a published branch report from this audit's history.")
-    if run_id in app.active:
-        raise ValueError("Wait for this audit to stop before comparing its report.")
-    expected_hash = branch.get("structure", {}).get("sha256")
-    if expected_hash and _hash(requested) != expected_hash:
-        raise ValueError("The published report changed after its final verification.")
+    from .acceptance_history import selection, bind_evidence
+    from .audit_memory import checked_path
+    from .config import atomic_json
+    record, branch, requested, namespace = selection(app, run_id, params["report_path"])
+    expected_hash = branch["structure"]["sha256"]
+    verified = record.get("status") == "verified" and branch.get("status") == "verified"
     result = compare_workbooks(requested, params["baseline_path"], actual_scope=branch["scope"],
                                expected_scope=params.get("expected_scope"),
                                baseline_confirmed=params.get("baseline_confirmed", False),
-                               execution_status="verified" if record.get("status") == "verified" and branch.get("status") == "verified" else "partial")
-    if expected_hash and result["actual_sha256"] != expected_hash:
+                               execution_status="verified" if verified else "partial")
+    if record.get("demonstration") or record.get("model_acceptance"):
+        result["issues"].append({"category": "synthetic_sample",
+            "reason": "A synthetic sample cannot establish acceptance of a private audit."})
+        result.update(accepted=False, status="mismatch" if result["differences"] else "incomplete")
+    if result["actual_sha256"] != expected_hash:
         raise ValueError("The published report changed before independent comparison began.")
-    directory = app._run_path(run_id) / "acceptance"
+    bind_evidence(result, record, branch)
+    directory = checked_path(app._run_path(run_id) / "acceptance", directory=True, must_exist=False)
     directory.mkdir(exist_ok=True)
     output = directory / (uuid4().hex + ".json")
-    output.write_text(json.dumps({**result, "run_id": run_id}, ensure_ascii=False, indent=2), encoding="utf-8")
-    summary = {k: v for k, v in result.items() if k not in {"differences", "issues"}}
+    atomic_json(output, {**result, "run_id": run_id})
+    summary = {k: v for k, v in result.items() if k not in {"differences", "issues", "levels"}}
     summary.update(receipt_path=str(output), receipt_sha256=_hash(output), issues=result["issues"], differences=result["differences"][:50])
-    with app.state_lock:
+    with app.lock, app.state_lock:
         latest = app.record(run_id)
+        if (namespace != app.memory._namespace() or run_id in app.active or any(latest.get(k) != record.get(k)
+                for k in ("status", "completed_branches", "reports", "invocation_started_at"))):
+            output.unlink(missing_ok=True)
+            raise ValueError("The audit changed during comparison. Refresh the selection.")
         app._update(run_id, acceptance=[*latest.get("acceptance", []), {k: v for k, v in summary.items() if k != "differences"}])
     return summary

@@ -9,7 +9,7 @@ from openpyxl.utils.cell import coordinate_to_tuple, get_column_letter
 from .contracts import PlanError, address, fingerprint, query_output_offsets
 from .percentages import percentage_literal, percentage_occurrences
 
-AGGREGATES = {"count", "count_nonblank", "count_distinct", "sum", "min", "max", "average"}
+AGGREGATES = {"count", "count_nonblank", "count_distinct", "sum", "min", "max", "average", "median"}
 METRICS = AGGREGATES | {"table", "lookup", "expression", "observation", "output"}
 
 
@@ -62,19 +62,20 @@ def grounded_refs(refs, evidence):
 # A narrow, deterministic backstop for an explicit destination. Ordinary
 # prose, adjacent headings and scope language are interpreted by the blind pass.
 _EXPLICIT_DESTINATION = re.compile(
-    r"(?:^|(?<=[.!?\n]))\s*(?:write|enter|report|record|display|show|put)\s+(?:the\s+)?"
-    r"(?P<metric>count|number|sum|total|average|mean|minimum|maximum)\s+of\b"
+    r"(?:^|(?<=[.!?\n]))\s*(?:write|enter|report|record|display|show|put|calculate|compute)\s+(?:the\s+)?"
+    r"(?P<metric>count|number|sum|total|average|mean|minimum|maximum|median)\s+of\b"
     r"(?P<subject>[^.!?\n]{1,260}?)\s+(?:in|into|at)\s+(?:cell\s+)?(?P<target>\$?[A-Z]{1,3}\$?[1-9][0-9]{0,6})(?=\s*(?:[.!?]\s*|$))",
     re.IGNORECASE,
 )
 _EXPLICIT_METRICS = {"count": "count", "number": "count", "sum": "sum", "total": "sum",
-                     "average": "average", "mean": "average", "minimum": "min", "maximum": "max"}
+                     "average": "average", "mean": "average", "minimum": "min", "maximum": "max", "median": "median"}
 
 
 def _explicit_requirements(sheet, ref):
     text = ref.get("text")
     if not isinstance(text, str):
         return
+    yield from _addressed_scalar(sheet, ref)
     for match in _EXPLICIT_DESTINATION.finditer(text):
         target = match.group("target").replace("$", "").upper()
         if address(target):
@@ -90,9 +91,21 @@ def _explicit_requirements(sheet, ref):
                 elif not re.fullmatch(r"(?:(?:all|selected|qualifying|eligible|matching|source|physical)\s+)*"
                                       r"(?:rows|records|transactions|entries|items|instances|occurrences|\*)", subject, re.I):
                     metric = "count_nonblank"
-            yield {"sheet": sheet, "target": target, "metric": metric,
-                   "description": f"Compute the {metric} of the population in the cited instruction.",
-                   "refs": [ref]}
+            result = {"sheet": sheet, "target": target, "metric": metric,
+                      "description": f"Compute the {metric} of the population in the cited instruction.",
+                      "refs": [ref]}
+            # Independently pin a directly stated simple numeric selection.
+            # This backstop is deliberately separate from the local parser:
+            # neither a planner nor a repair may drop or invert this boundary.
+            selection = re.fullmatch(
+                r"[\w \[\]]+?\s+where\s+(?:\[([^\[\]]+)\]|([\w ]+?))\s*(>=|<=|<>|≥|≤|≠|>|<|=)\s*([+-]?\d+)",
+                match["subject"].strip(), re.I)
+            if selection:
+                field = (selection[1] or selection[2]).strip()
+                if field and not re.search(r"\b(?:where|not|is|or|and|having)\b", field, re.I):
+                    operator = next(k for k, tokens in _COMPARATORS.items() if selection[3] in tokens)
+                    result["predicates"] = [{"field": field, "op": operator, "value": selection[4]}]
+            yield result
 
 
 def structural_requirements(template):
@@ -126,6 +139,51 @@ _COMPARATORS = {
     "eq": ("=", "equal to", "exactly"),
     "ne": ("!=", "<>", "≠", "not equal to"),
 }
+
+
+def _addressed_scalar(sheet, ref):
+    """Pin new same-sheet scalar captions independently of the compiler."""
+    location = r"(?:cell\s+)?(\$?[A-Za-z]{1,3}\$?[1-9]\d{0,6})"
+    payload = ref["text"].strip().removesuffix(".").rstrip()
+    prefix = re.fullmatch(r"(?:output|result)\s+" + location + r"\s*:\s*(.+)", payload, re.I)
+    if prefix:
+        target, operation = prefix.groups()
+    else:
+        delivered = re.fullmatch(r"(.+?)\s+and\s+(?:put|enter|write|place|display|show|record|report)\s+"
+                                 r"(?:the\s+)?(?:result|answer|value|total)\s+(?:in|into|at|to)\s+" + location,
+                                 payload, re.I)
+        if not delivered:
+            delivered = re.fullmatch(r"((?:write|enter|report|record|display|show|put)\s+.+?)\s+to\s+" +
+                                     location, payload, re.I)
+            if delivered and re.search(r"\swhere\s", delivered[1], re.I):
+                return
+        if not delivered:
+            delivered = re.fullmatch(r"(.+?)\s+(?:at|in|into)\s+" + location, payload, re.I)
+        if not delivered:
+            return
+        operation, target = delivered.groups()
+    target = target.upper().replace("$", "")
+    op_words = "|".join(re.escape(token) for words in _COMPARATORS.values() for token in words)
+    parts = re.fullmatch(
+        r"(?:(?:write|enter|report|record|display|show|put|calculate|compute)\s+(?:the\s+)?)?"
+        r"(count|number|sum|total|average|mean|minimum|maximum|median)\s+(?:of\s+)?"
+        r"(\[[^\[\]]+\]|rows|records|transactions|entries|items|instances|occurrences)"
+        r"(?:\s+where\s+\[([^\[\]]+)\]\s*(?:is\s+)?(" + op_words + r")\s*([+-]?\d+(?:\.\d+)?))?",
+        operation, re.I)
+    if not parts or not address(target):
+        return
+    verb, subject, field, comparator, value = parts.groups()
+    metric = _EXPLICIT_METRICS[verb.casefold()]
+    if metric == "count" and subject.startswith("["):
+        metric = "count_nonblank"
+    result = {"sheet": sheet, "target": target, "metric": metric,
+              "description": "Evaluate the scalar named by the original output directive.", "refs": [ref]}
+    if field:
+        operator = next(k for k, words in _COMPARATORS.items() if comparator.casefold() in words)
+        result["predicates"] = [{"field": field.strip(), "op": operator, "value": value}]
+    yield result
+
+
 _NUMBER = re.compile(r"(?<![\w.])[+-]?\d+(?:,\d{3})*(?:\.\d+)?(?!\w|\.\d)")
 
 
@@ -157,7 +215,7 @@ def check_calendar_field_predicate(predicate, refs):
     for text in cited:
         for pattern in patterns:
             for match in re.finditer(pattern, text):
-                value = parse_number_literal(match["number"])
+                value = parse_number_literal(match["number"], accounting=False)
                 if value is None or Decimal(value) != Decimal(value).to_integral_value():
                     continue
                 unit = match["unit"].rstrip("s")

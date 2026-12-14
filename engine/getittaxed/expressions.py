@@ -7,7 +7,7 @@ import re
 
 from . import formula_functions as fx
 from . import formula_extended as extended
-from . import calendar_math
+from . import calendar_math, formula_arrays as arrays
 
 
 class ExpressionError(ValueError):
@@ -16,6 +16,10 @@ class ExpressionError(ValueError):
 
 _NUM = r"(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[Ee][+-]?[0-9]+)?"
 _NUMERIC = re.compile(r"[+-]?" + _NUM + r"\Z")
+# No grouping, currency, dates, exponent, padding or locale-sensitive separators.
+# An integer spelled using up to 15 digits is representable exactly by Excel.
+_EXCEL_INTEGER_TEXT = re.compile(r"(?:0|[1-9][0-9]{0,14})")
+_ARITHMETIC = {"+", "-", "*", "/", "^"}
 _TOKEN = re.compile(
     r"(?P<space>\s+)|(?P<number>" + _NUM + r")|"
     r"(?P<field>\[[^\[\]\r\n]+\])|(?P<string>\"(?:[^\"]|\"\")*\")|"
@@ -24,8 +28,8 @@ _TOKEN = re.compile(
 )
 _BP = {"=": 10, "==": 10, "!=": 10, "<>": 10, "<": 10, ">": 10, "<=": 10, ">=": 10,
        "&": 15, "+": 20, "-": 20, "*": 30, "/": 30, "^": 50}
-_FUNCTIONS = fx.EXTRA | extended.FUNCTIONS | {"ABS", "ROUND", "IF", "PERCENT_POINTS"}
-fx.RANGE_FUNCTIONS.update(extended.RANGE_FUNCTIONS)
+_FUNCTIONS = fx.EXTRA | extended.FUNCTIONS | arrays.FUNCTIONS | {"ABS", "ROUND", "IF", "PERCENT_POINTS"}
+fx.RANGE_FUNCTIONS.update(extended.RANGE_FUNCTIONS | arrays.FUNCTIONS)
 _MODES = {"half_even", "half_up", "down"}
 _MAX_BITS = 4096
 
@@ -77,14 +81,17 @@ class _Parser:
             left = ("variable", token[1:-1])
         elif kind in ("name", "excel"):
             if self.items[self.index][1] == "(":
-                function = token.upper().removeprefix("_XLFN.")
+                function = arrays.function_name(token)
                 if function not in _FUNCTIONS:
                     raise ExpressionError(f"Unsupported function {token}")
                 self.take()
                 args = []
                 if self.items[self.index][1] != ")":
                     while True:
-                        args.append(self.parse(0, depth + 1))
+                        if self.excel and function in arrays.OPTION_DEFAULTS and self.items[self.index][1] in (",", ")"):
+                            args.append(arrays.default_operand(function, len(args)))
+                        else:
+                            args.append(self.parse(0, depth + 1))
                         if self.items[self.index][1] != ",":
                             break
                         self.take()
@@ -115,6 +122,27 @@ class _Parser:
             self.take()
             right = self.parse(power if op == "^" and not self.excel else power + 1, depth + 1)
             left = ("binary", op, left, right)
+
+
+def _literal_as_integer(node):
+    """Only direct formula literals qualify. Never infer provenance from a runtime value."""
+    if node[0] == "bool":
+        return int(node[1])
+    if node[0] == "string" and _EXCEL_INTEGER_TEXT.fullmatch(node[1]):
+        return int(node[1])
+    return None
+
+
+def _excel_literal_rule(node):
+    """The evaluator and generated-plan guard share the same syntactic boundary."""
+    if node[0] == "binary":
+        if node[1] in _ARITHMETIC and any(_literal_as_integer(arg) is not None for arg in node[2:]):
+            return "arithmetic"
+        if node[1] in {"=", "<>", "<", ">", "<=", ">="} and {node[2][0], node[3][0]} == {"number", "string"}:
+            return "comparison"
+    if node[:2] == ("call", "COUNT") and any(_literal_as_integer(arg) is not None for arg in node[2]):
+        return "count"
+    return None
 
 
 def _decimal(value):
@@ -233,6 +261,14 @@ class _Evaluator:
             raise ExpressionError("Unknown workbook date system")
         self.date_system = date_system
         self.excel = excel
+        self.arrays = False
+        self.generated_cells = 0
+
+    def array_result(self, value):
+        self.generated_cells += len(value.rows) * len(value.rows[0])
+        if self.generated_cells > 5 * arrays.LIMIT:
+            raise ExpressionError("Dynamic formula intermediate cell budget exceeded")
+        return value
 
     def finish(self, value, rounding=None):
         calculate = _finish_independent if self.independent else _finish
@@ -270,6 +306,10 @@ class _Evaluator:
         a, b = dec.as_integer_ratio()
         _bounded(a, b)
         return _Ratio.make(a, b) if self.independent else Fraction(a, b)
+
+    def literal_operand(self, node, value):
+        integer = _literal_as_integer(node)
+        return self.number(integer) if integer is not None else value
 
     def arithmetic(self, op, left, right):
         if self.excel:
@@ -329,19 +369,36 @@ class _Evaluator:
             return self.bind(self.variables[value])
         if kind == "unary":
             number = child(node[2])
-            self.numbers([number])
-            if value == '%':
-                return self.arithmetic('/', number, self.number(100))
-            return number if value == "+" else self.arithmetic("-", self.number(0), number)
+            def unary(number):
+                self.numbers([number])
+                if value == '%':
+                    return self.arithmetic('/', number, self.number(100))
+                return number if value == "+" else self.arithmetic("-", self.number(0), number)
+            if self.arrays and isinstance(number, fx.Area):
+                return self.array_result(arrays.elementwise(number, self.number(0), lambda n, _: unary(n)))
+            return unary(number)
         if kind == "binary":
             a, b = child(node[2]), child(node[3])
-            if value in ("+", "-", "*", "/", "^"):
-                return self.arithmetic(value, a, b)
-            if value == "&":
-                return _bounded_text(fx.scalar_text(self, a) + fx.scalar_text(self, b))
-            cmp = self.compare(a, b)
-            return {"=": cmp == 0, "==": cmp == 0, "!=": cmp != 0, "<>": cmp != 0,
-                    "<": cmp < 0, "<=": cmp <= 0, ">": cmp > 0, ">=": cmp >= 0}[value]
+            rule = _excel_literal_rule(node) if self.excel else None
+            if rule == "arithmetic":
+                a = self.literal_operand(node[2], a)
+                b = self.literal_operand(node[3], b)
+            def calculate(a, b):
+                if value in _ARITHMETIC:
+                    return self.arithmetic(value, a, b)
+                if value == "&":
+                    return _bounded_text(fx.scalar_text(self, a) + fx.scalar_text(self, b))
+                # Direct number and text literals remain distinct in Excel
+                # comparisons, with numbers ordered before text.
+                if rule == "comparison":
+                    cmp = -1 if node[2][0] == "number" else 1
+                else:
+                    cmp = self.compare(a, b)
+                return {"=": cmp == 0, "==": cmp == 0, "!=": cmp != 0, "<>": cmp != 0,
+                        "<": cmp < 0, "<=": cmp <= 0, ">": cmp > 0, ">=": cmp >= 0}[value]
+            if self.arrays and (isinstance(a, fx.Area) or isinstance(b, fx.Area)):
+                return self.array_result(arrays.elementwise(a, b, calculate))
+            return calculate(a, b)
         args = node[2]
         if value == "PERCENT_POINTS":
             if self.excel:
@@ -360,6 +417,17 @@ class _Evaluator:
         if value in extended.LAZY:
             return extended.lazy(self, value, args, child)
         values = [child(n) for n in args]
+        if self.excel and _excel_literal_rule(node) == "count":
+            # COUNT accepts direct logical and numeric text arguments. Leave
+            # reference and range operands typed for the existing reducer.
+            values = [self.literal_operand(arg, raw) for arg, raw in zip(args, values)]
+        if value in arrays.FUNCTIONS:
+            try:
+                return self.array_result(arrays.apply(self, value, values))
+            except fx.FormulaError:
+                raise
+            except ValueError as exc:
+                raise ExpressionError(str(exc)) from exc
         if value in extended.FUNCTIONS:
             return _bounded_text(extended.apply(self, value, values))
         if value in fx.EXTRA:
@@ -388,17 +456,29 @@ def _bounded_text(value):
     return value
 
 
-def _evaluate(expression, variables, rounding, independent, date_system):
+def _evaluate(expression, variables, rounding, independent, date_system, array_context=False):
     parser = _Parser(expression)
     tree = parser.parse()
     if parser.items[parser.index][0] != "end":
         raise ExpressionError("Unexpected trailing tokens")
     try:
-        result = _Evaluator(variables, independent, date_system, parser.excel).visit(tree)
+        evaluator = _Evaluator(variables, independent, date_system, parser.excel)
+        evaluator.arrays = parser.excel and (array_context or any(
+            t == "name" and arrays.function_name(name) in arrays.FUNCTIONS and parser.items[i+1][1] == "("
+            for i, (t, name) in enumerate(parser.items)))
+        result = evaluator.visit(tree)
     except fx.FormulaError as exc:
         raise ExpressionError(exc.code + ': ' + str(exc)) from exc
     if isinstance(result, fx.Blank) and parser.excel:
         return Decimal(0)
+    if isinstance(result, fx.Area) and evaluator.arrays:
+        def finish_cell(v):
+            if isinstance(v, fx.Blank):
+                return Decimal(0)
+            if isinstance(v, (Fraction, _Ratio)):
+                return evaluator.finish(v, rounding)
+            return _bounded_text(v)
+        return fx.Area(tuple(tuple(finish_cell(v) for v in row) for row in result.rows))
     if isinstance(result, fx.Area):
         raise ExpressionError("A rectangular result needs explicit scalar selection")
     if isinstance(result, (Fraction, _Ratio)):
@@ -407,17 +487,17 @@ def _evaluate(expression, variables, rounding, independent, date_system):
     return result
 
 
-def evaluate(expression, variables, *, rounding=None, date_system="1900"):
+def evaluate(expression, variables, *, rounding=None, date_system="1900", array_context=False):
     """Evaluate an exact expression; nonterminating decimal results require rounding."""
-    return _evaluate(expression, variables, rounding, False, date_system)
+    return _evaluate(expression, variables, rounding, False, date_system, array_context)
 
 
-def evaluate_independent(expression, variables, *, rounding=None, date_system="1900"):
+def evaluate_independent(expression, variables, *, rounding=None, date_system="1900", array_context=False):
     """Recalculate with independent rational arithmetic and a shared validated grammar."""
-    return _evaluate(expression, variables, rounding, True, date_system)
+    return _evaluate(expression, variables, rounding, True, date_system, array_context)
 
 
-def inspect_expression(expression):
+def inspect_expression(expression, *, generated=False):
     """Return every referenced binding and literal, including unexecuted IF arms.
 
     Provenance validation must use the evaluation grammar rather than a loose regex:
@@ -431,6 +511,11 @@ def inspect_expression(expression):
     variables, numbers, strings, functions = set(), [], [], set()
     while pending:
         node = pending.pop()
+        if generated and parser.excel and _excel_literal_rule(node):
+            # The workbook path verifies exact formula bytes against the current
+            # template. Generated plans must instead cite explicit numeric inputs,
+            # even in an unchosen IF arm.
+            raise ExpressionError("Implicit literal conversion requires a stored worksheet formula")
         if node[0] == "variable":
             variables.add(node[1])
         elif node[0] == "number":

@@ -91,7 +91,7 @@ class AutomaticResources(unittest.TestCase):
             app.store.save(settings)
             server["blocked"] = True
             with patch("getittaxed.hardware.recommend_workers", return_value={"recommended_workers": 2, "warnings": []}):
-                run = app.start(paths)["run_id"]
+                run = app.start({**paths, "execution_mode": "agentic"})["run_id"]
             self.assertTrue(server["entered"].wait(15))
             updated = copy.deepcopy(settings)
             updated["profiles"][0]["model"] = "replacement-model"

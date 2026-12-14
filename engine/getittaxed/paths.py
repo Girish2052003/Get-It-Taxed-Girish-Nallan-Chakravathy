@@ -38,3 +38,31 @@ def normalize_system_path(value):
         if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or (info.st_mode & 0o022 and not writable_system_tmp):
             raise ValueError("The operating-system path alias has an untrusted parent directory.")
     return destination.joinpath(*path.parts[2:])
+
+
+def within_protected_path(target, protected):
+    """Check a prospective output against a protected file or directory.
+
+    Windows can leave an 8.3 alias unexpanded when resolving a missing leaf.
+    Resolve the existing prefix independently, then restore absent components.
+    This is only an exclusion check. Callers must still validate redirects and
+    publish without replacement using the originally supplied path.
+    """
+    path = Path(target).expanduser().absolute()
+    supplied = Path(protected).expanduser().absolute()
+    root = supplied.resolve()
+    if path.is_relative_to(supplied) or path.is_relative_to(root) or path.resolve().is_relative_to(root):
+        return True
+    existing = path.parent
+    while not existing.exists() and existing != existing.parent:
+        existing = existing.parent
+    canonical = existing.resolve(strict=True)
+    if (canonical / path.relative_to(existing)).is_relative_to(root):
+        return True
+    # Mapped drives and volume aliases can still name the same directory.
+    if root.is_dir():
+        identity = root.stat()
+        if identity.st_ino:
+            return any(os.path.samestat(identity, ancestor.stat())
+                       for ancestor in (canonical, *canonical.parents))
+    return False

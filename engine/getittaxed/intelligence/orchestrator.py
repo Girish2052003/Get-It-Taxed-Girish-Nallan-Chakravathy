@@ -12,6 +12,11 @@ from .runtime import ColdAssetUnavailable
 from .strategies import StrategyLearning
 
 
+def _recorded_duration_ms(started):
+    """Report elapsed time separately from the absolute request deadline."""
+    return (time.monotonic() - started) * 1000
+
+
 def request_features(payload):
     items = payload.get("items", [])
     values = payload.get("values", [])
@@ -247,7 +252,7 @@ class Orchestrator:
                         raise ValueError("Algorithm scores do not match the evidence items.")
                 if time.monotonic() >= deadline:
                     raise TimeoutError("The intelligence request reached its configured local time budget before output acceptance.")
-                elapsed = (time.monotonic() - before) * 1000
+                elapsed = _recorded_duration_ms(before)
                 self.store.observe_performance(scope["key"], capability, algorithm_id, duration_ms=max(.001, elapsed))
                 performance_recorded = True
                 if time.monotonic() >= deadline:
@@ -267,7 +272,7 @@ class Orchestrator:
             except ColdAssetUnavailable as exc:
                 errors.append({"algorithm_id": algorithm_id, "reason": str(exc)[:500], "state": "cold_budget_unavailable"})
             except Exception as exc:
-                elapsed = (time.monotonic() - before) * 1000
+                elapsed = _recorded_duration_ms(before)
                 if not performance_recorded:
                     self.store.observe_performance(scope["key"], capability, algorithm_id, duration_ms=max(.001, elapsed), failed=True)
                 errors.append({"algorithm_id": algorithm_id, "reason": str(exc)[:500]})
@@ -297,7 +302,7 @@ class Orchestrator:
         else:
             score_kind = "measured_weight_reciprocal_rank_fusion"
         ranking = sorted(ids, key=lambda identity: (-combined[identity], ids.index(identity)))
-        duration = (time.monotonic() - started) * 1000
+        duration = _recorded_duration_ms(started)
         status = "executed" if results else "fallback"
         summary = ("Used " + ", ".join(result["algorithm_id"] for result in results) + ". Current evidence and verification still decide the audit."
                    if results else "No applicable trained/available algorithm completed; the existing audit workflow remains in use.")
@@ -336,7 +341,7 @@ class Orchestrator:
             result.update(status="fallback", decision_id=None, algorithms=[], results=[], scores=[], ranking=[],
                           model_versions={}, score_kind="unavailable",
                           strategy={**result["strategy"], **empty_strategy},
-                          duration_ms=(time.monotonic() - started) * 1000,
+                          duration_ms=_recorded_duration_ms(started),
                           reason="The intelligence request reached its configured local time budget.",
                           summary="The intelligence request exceeded its time budget; existing audit checks remain in force.")
 

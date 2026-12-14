@@ -163,8 +163,11 @@ def prepare_portable(path, destination, platform, version):
 def inspect_portable(path, platform, version, *, allow_preparation=False):
     with Path(path).open("rb") as source, zipfile.ZipFile(source) as archive:
         app, install, _ = validate_portable(archive, platform, version, allow_preparation=allow_preparation)
+        manifest_hash = hashlib.sha256(archive.read("manifest.json")).hexdigest()
+        installation_hash = hashlib.sha256(archive.read("install-manifest.json")).hexdigest()
         source.seek(0)
         return {"platform": platform, "version": version, "archive_sha256": hashlib.file_digest(source, "sha256").hexdigest(),
+                "manifest_sha256": manifest_hash, "install_manifest_sha256": installation_hash,
                 "application_files": len(app["files"]), "installation_files": len(install["files"]),
                 "exact_archive_population_verified": True, "native_execution_tested_by_inspection": False}
 

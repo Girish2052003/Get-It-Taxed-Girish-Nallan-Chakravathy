@@ -1,6 +1,6 @@
 # Get It Taxed: first installation and first audit
 
-This guide describes the 0.6.0 Windows and Linux packages. Use the installer from a published release for your operating system and check its `BUILD-RECEIPT.txt` and `SHA256SUMS.txt`. Existing Mac users can find the historical 0.3.0 instructions below.
+This guide covers the 0.7.0 Windows and Linux candidate. Check the [release page](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases) for the latest signed version. The [workspace guide](WORKSPACE.md) explains how to review evidence, run an analysis and choose a forecast interval. Use the installer from a published release for your operating system and check its `BUILD-RECEIPT.txt` and `SHA256SUMS.txt`. Existing Mac users can find the historical 0.3.0 instructions below.
 
 **Everyday learning:** review the recommended first-start choices and use
 **Accept and save choices** to grant the permissions you want. Existing saved
@@ -19,19 +19,19 @@ Choose the installation section for your operating system. Each package includes
 
 ### Windows
 
-Open `GetItTaxed-0.6.0-Setup.exe` or its identical download alias `GetItTaxed-Setup.exe`. Keep **Automatically select the native application (recommended)** for native x64 or ARM64 Windows. The installer creates your shortcut and includes the matching private Python, .NET desktop runtime, and native dependencies. The default installation folder is `%LOCALAPPDATA%\Programs\Get It Taxed`.
+Open `GetItTaxed-0.7.0-Setup.exe` or its identical download alias `GetItTaxed-Setup.exe`. Keep **Automatically select the native application (recommended)** for native x64 or ARM64 Windows. The installer creates your shortcut and includes the matching private Python, .NET desktop runtime, and native dependencies. The default installation folder is `%LOCALAPPDATA%\Programs\Get It Taxed`.
 
 The other choices are explicit compatibility modes. On compatible Windows 11 ARM64 devices, **Windows x64 compatibility application** uses Windows emulation. Native ARM64 requires Windows 11 22H2 or newer and .NET Framework 4.8.1. On x64 Windows, **Windows x86 application** runs a 32-bit process under WOW64. The x86 acceptance case measures WOW64 on x64 Windows. Native 32-bit Windows remains unverified.
 
-Dedicated installers are `GetItTaxed-0.6.0-Windows-x64-Setup.exe`, `GetItTaxed-0.6.0-Windows-arm64-Setup.exe`, and `GetItTaxed-0.6.0-Windows-x86-Setup.exe`. On x64 Windows, keep the native x64 application if you need to open retained DuckDB indexes from a prior audit. The x86 engine reads new SQLite indexes. An installer switching an existing default-data installation to x86 refuses the change if it finds legacy DuckDB indexes or cannot complete the check, preserving the existing application and private data.
+Dedicated installers are `GetItTaxed-0.7.0-Windows-x64-Setup.exe`, `GetItTaxed-0.7.0-Windows-arm64-Setup.exe`, and `GetItTaxed-0.7.0-Windows-x86-Setup.exe`. On x64 Windows, keep the native x64 application if you need to open retained DuckDB indexes from a prior audit. The x86 engine reads new SQLite indexes. An installer switching an existing default-data installation to x86 refuses the change if it finds legacy DuckDB indexes or cannot complete the check, preserving the existing application and private data.
 
 Choose a dedicated program folder, separate from audit data. Reinstalling into a recorded Get It Taxed installation replaces its application binaries, including old native dependencies; settings, credentials, history and learning remain in their separate data directory. An architecture change uses the installer explicitly. Ordinary in-app updates and rollback keep the installed architecture.
 
 ### Linux
 
-Use the system package installer to open `GetItTaxed-0.6.0-Linux-Universal.deb` or its identical alias `GetItTaxed-Linux.deb`. It contains both native seeds and automatically chooses the one matching the computer; you do not need to choose x64 or ARM64. The `.deb` installs read-only system seeds and a desktop entry. Its first ordinary-user launch verifies and copies the selected application to `~/.local/opt/get-it-taxed`, where in-app updates can operate without changing system files. Run the application as your desktop user. The system package operation may require administrator authorization; the application does not run as root.
+Use the system package installer to open `GetItTaxed-0.7.0-Linux-Universal.deb` or its identical alias `GetItTaxed-Linux.deb`. It contains both native seeds and automatically chooses the one matching the computer; you do not need to choose x64 or ARM64. The `.deb` installs read-only system seeds and a desktop entry. Its first ordinary-user launch verifies and copies the selected application to `~/.local/opt/get-it-taxed`, where in-app updates can operate without changing system files. Run the application as your desktop user. The system package operation may require administrator authorization; the application does not run as root.
 
-The package declares the required GLIBC and desktop libraries. The 0.6.0 Linux payloads target x64 and ARM64, and native CI uses Ubuntu 24.04 on both. Other distributions require compatible system libraries and a desktop session. The `GetItTaxed-0.6.0-Linux-Universal.tar.gz` alternative supplies the native-selection install helper and the same bundled runtimes; the desktop/file manager's handling of shell installers is distribution-specific. Neither path requires a separate Python or .NET development installation. An existing recognized per-user installation is retained when the system seed is launched again.
+The package declares the required GLIBC and desktop libraries. The 0.7.0 Linux payloads target x64 and ARM64, and native CI uses Ubuntu 24.04 on both. Other distributions require compatible system libraries and a desktop session. The `GetItTaxed-0.7.0-Linux-Universal.tar.gz` alternative supplies the native-selection install helper and the same bundled runtimes; the desktop/file manager's handling of shell installers is distribution-specific. Neither path requires a separate Python or .NET development installation. An existing recognized per-user installation is retained when the system seed is launched again.
 
 ### Historical macOS installation for 0.3.0
 
@@ -39,7 +39,7 @@ Use the 0.3.0 release and open `GetItTaxed-0.3.0-macOS-Universal.pkg` on either 
 
 ### Package trust and private data
 
-The five 0.6.0 package identities are `win-x86`, `win-x64`, `win-arm64`, `linux-x64` and `linux-arm64`. Linux x86, ARM32, RISC-V and ChromeOS are outside the current packaged release. Ordinary application updates retain installed OS and architecture.
+The five 0.7.0 package identities are `win-x86`, `win-x64`, `win-arm64`, `linux-x64` and `linux-arm64`. Linux x86, ARM32, RISC-V and ChromeOS are outside the current packaged release. Ordinary application updates retain installed OS and architecture.
 
 Use the package from Girish's repository or the deployment package he supplies. Windows Authenticode and Apple Developer ID/notarization are separate publisher-certification requirements; neither is established by the internal update signature. No trusted certificate/notarization result is claimed without its actual release receipt. Do not disable operating-system security to treat an unverified package as certified.
 
@@ -150,6 +150,8 @@ Every new run reads and fingerprints the actual workbook. It does not assume tha
 **VERIFIED** means the implemented checks passed for the interpreted task, scope and supported source/calculation features. Review the interpretation and report before professional use. A model's agreement is not a guarantee of correct interpretation of every possible instruction.
 
 **PARTIAL** means some requirements or checks remain unresolved. The issue record explains the category, scope and supporting evidence. Unsupported processing, ambiguous instructions and missing information are separate conditions. An issue is not automatically a claim that you failed to provide a source.
+
+Open **Audit Summary.html** and choose **Download the issue list**. In **Unresolved issues.csv**, filter by `report_file` to see which workbook needs attention. The `report_number` matches the number at the start of its filename. If two branches share a name, check the company and report number. A branch without a saved workbook keeps its number and has a blank filename. Rows marked `run` apply to the audit as a whole.
 
 A task that succeeds initially receives no repairs. A failing task receives at most three repair attempts after its first execution and stops when one succeeds. The attempts remain recorded after restart. Dependent calculations cannot use unverified values; independent tasks continue when possible.
 

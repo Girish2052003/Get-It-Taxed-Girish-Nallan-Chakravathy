@@ -19,6 +19,16 @@ public partial class MainWindow
         var originalIntelligence = (JsonObject)(await client.RequestAsync("intelligence.status"))["config"]!.DeepClone();
         var evidence = new JsonObject { ["actual_button_clicks"] = true, ["real_private_engine"] = true,
             ["synthetic_only"] = true, ["model_inference_tested"] = false, ["persistent_startup_tested"] = false };
+        foreach (var (method, mode) in new[] { ("demo.start", "deterministic"), ("models.acceptance.start", "agentic"),
+                     ("audit.start", "deterministic"), ("audit.start", "hybrid"), ("audit.start", "agentic") })
+        {
+            var queued = new JsonObject { ["run_id"] = "queued-probe", ["status"] = "queued" };
+            var input = method == "audit.start" ? new JsonObject { ["execution_mode"] = mode } : null;
+            LearningRequire(SetQueuedAuditMode(queued, method, input) == mode
+                && AuditModeLabel(queued) == AuditModes.Single(item => item.Id == mode).Label,
+                "The pending audit showed a different execution mode.");
+        }
+        evidence["queued_mode_matches_sample_and_audit"] = true;
         Action<EngineEvent> observe = signal => PostAliaProbeEvent(signal);
         client.EventReceived += observe;
         try
@@ -82,6 +92,7 @@ public partial class MainWindow
             foreach (string mode in new[] { "deterministic", "hybrid" })
             {
                 SetAliaProbeInputs(Path.Combine(fixture, "master.xlsx"), Path.Combine(fixture, "source"), Path.Combine(fixture, mode), mode);
+                if (mode == "deterministic") await PrepareAuditPreferenceProbeAsync(client);
                 LearningRequire(auditModeRecommendation.Text?.Contains("ALIA suggests: GO Full Deterministic", StringComparison.Ordinal) is true && SelectedAuditMode == mode,
                     "Mode advice did not explain current provider readiness or changed the explicit selection.");
                 string before = activeRun.Text("run_id"); await ClickAliaProbeAsync("Start audit");
@@ -92,6 +103,7 @@ public partial class MainWindow
                     && captured["settings"].Text("execution_mode") == mode && captured["settings"].Number("execution_mode_contract") == 1,
                     "A local planless UI audit did not retain and verify its selected mode: " + mode + " / " + run.Text("status"));
                 LearningRequire(captured["settings"]?["profiles"].Entries().Any() is false, "A provider was required for local deterministic or hybrid work.");
+                VerifyAuditPreferenceProbe(mode, run, captured, evidence);
                 await AssertAliaProbeHistoryAsync(run.Text("run_id"), mode);
                 LearningRequire(aliaAuditProgress.Text?.Contains("Machine learning", StringComparison.Ordinal) is true,
                     "The actual local audit did not render its real machine-learning decision event.");
@@ -128,6 +140,8 @@ public partial class MainWindow
                     ["token_limit_parameter"] = "max_tokens", ["extra_body"] = new JsonObject() });
                 configured["roles"] = new JsonObject { ["planner"] = id, ["verifier"] = id, ["repair"] = id };
                 configured["network_mode"] = "offline"; configured["allow_remote_ai"] = false;
+                await VerifyScopedRoleAdviceAsync(client, configured);
+                evidence["scoped_role_advice"] = true;
                 await client.RequestAsync("settings.save", new JsonObject { ["settings"] = configured }); LoadSettings(configured);
                 LearningRequire(auditModeRecommendation.Text?.Contains("ALIA suggests: GO Partial Agentic", StringComparison.Ordinal) is true && SelectedAuditMode == "agentic",
                     "The provider-ready mode advice silently switched or ignored the selected agentic mode.");
@@ -243,14 +257,19 @@ public partial class MainWindow
         File.WriteAllText(Path.Combine(directory, "source", "current.json"), """
             [{"Company":"Cedar","Branch":"North","Date":"2026-04-15","Amount":"8.25"},{"Company":"Cedar","Branch":"North","Date":"2026-04-20","Amount":"1.75"}]
             """);
-        using var archive = ZipFile.Open(Path.Combine(directory, "master.xlsx"), ZipArchiveMode.Create);
+        WriteProbeWorkbook(Path.Combine(directory, "master.xlsx"),
+            """<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dimension ref="A1:C7"/><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Company: Cedar</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>Period: 2026-04-01 to 2026-04-30</t></is></c></row><row r="3"><c r="A3" t="inlineStr"><is><t>Branches: North</t></is></c></row><row r="5"><c r="A5" t="inlineStr"><is><t>Sum of Amount in C7</t></is></c></row></sheetData></worksheet>""");
+    }
+    private static void WriteProbeWorkbook(string destination, string worksheet)
+    {
+        using var archive = ZipFile.Open(destination, ZipArchiveMode.Create);
         var entries = new Dictionary<string, string>
         {
             ["[Content_Types].xml"] = """<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>""",
             ["_rels/.rels"] = """<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>""",
             ["xl/workbook.xml"] = """<?xml version="1.0"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Current report" sheetId="1" r:id="rId1"/></sheets></workbook>""",
             ["xl/_rels/workbook.xml.rels"] = """<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>""",
-            ["xl/worksheets/sheet1.xml"] = """<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dimension ref="A1:C7"/><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Company: Cedar</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>Period: 2026-04-01 to 2026-04-30</t></is></c></row><row r="3"><c r="A3" t="inlineStr"><is><t>Branches: North</t></is></c></row><row r="5"><c r="A5" t="inlineStr"><is><t>Sum of Amount in C7</t></is></c></row></sheetData></worksheet>"""
+            ["xl/worksheets/sheet1.xml"] = worksheet
         };
         foreach (var (path, xml) in entries) { using var writer = new StreamWriter(archive.CreateEntry(path).Open()); writer.Write(xml); }
     }

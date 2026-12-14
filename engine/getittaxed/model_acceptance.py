@@ -31,7 +31,7 @@ _EXPECTED = {
 def start_sample(app):
     paths = create_demo(Path(app.data_dir) / "model-samples" / uuid4().hex)
     paths.pop("plan_path")
-    return app.start(paths, model_acceptance=True)
+    return app.start({**paths, "execution_mode": "agentic"}, model_acceptance=True)
 
 
 def _problem(reason, **location):

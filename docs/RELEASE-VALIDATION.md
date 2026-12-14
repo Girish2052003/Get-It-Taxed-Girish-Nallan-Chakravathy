@@ -1,4 +1,12 @@
-# Current 0.6.0 release acceptance
+# 0.7.0 candidate validation
+
+Use the [engine assessment](specs/v07-acceptance.md) and [installed application checks](specs/v07-installed-acceptance.md) together. The native workflow executes the workbook comparison tests with Calc on Ubuntu 26.04, checks that the packaged files match the tested Windows and Linux payloads, and retains the installation results. On main it repeats strict acceptance before branch cleanup and before staging a draft.
+
+The 540 master obligations, 135 additions and previous 145 checks remain in force. A successful build alone cannot certify a client audit. A signed release requires the accepted build, publisher validation, upgrade and rollback evidence. The client baseline and any credentials stay outside the public repository.
+
+---
+
+# 0.6.0 release acceptance
 
 The [0.6.0 acceptance guide](V06-ACCEPTANCE.md) and [145-requirement register](specs/v06-traceability.json) define the source-bound engine, desktop, learning, financial, scale and native installer/update/rollback gates. A development checkpoint or historical result is not a new successful release receipt. The final public `v06-requirements-release.json`, `BUILD-RECEIPT.txt` and online delivery receipts identify what actually passed.
 

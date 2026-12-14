@@ -8,7 +8,7 @@ import re
 
 from openpyxl.utils.cell import coordinate_to_tuple, get_column_letter, range_boundaries
 
-from ..calendar_math import parse_period
+from ..calendar_math import PERIOD_OPTIONS, parse_period, period_options
 from ..contracts import PlanError, address
 from ..requirements import instruction_id, make_manifest
 from .language import AGG_PATTERN, RuleError, aggregate, field_key, fields_list, heading_definition, normalized, parse_instruction, split_outside
@@ -24,16 +24,70 @@ class Discovery:
 
 
 SCOPE_LABELS = {
+    **{label: label for label in PERIOD_OPTIONS},
     "company": "company", "company name": "company", "organization": "company", "organisation": "company", "companies": "companies",
-    "branch": "branches", "branches": "branches", "branch names": "branches",
+    "branch": "branches", "branches": "branches", "branch names": "branches", "expected branches": "branches",
     "company aliases": "aliases", "company alias": "aliases",
     "audit period": "period", "report period": "period", "reporting period": "period", "sample period": "period", "period": "period",
     "period start": "period_start", "sample start": "period_start", "audit start": "period_start",
     "period end": "period_end", "sample end": "period_end", "audit end": "period_end",
+    "repeated source rows": "source_row_policy", "source duplicate policy": "source_row_policy",
+    "duplicate source rows": "source_row_policy",
 }
 OUTPUT_MARKERS = {"?", "tbd", "[output]", "<output>", "output", "result", "to be calculated"}
 MATERIAL = re.compile(r"\b(?:write|enter|report|record|display|show|put|list|select|lookup|calculate|compute|where|include|exclude|must|should|having|threshold|group by|sort by|deduplicate|closing stock basis|source header|detail records|apply|use approved|review|reassess|reconcile|identify|assess|investigate|verify|ensure|check|prepare|populate|provide|obtain|derive|normalize)\b", re.I)
-DESTINATION = re.compile(r"\s+(?:(?:starting|beginning)\s+)?(?:in|into|at)\s+(?:cell\s+)?(?:(?:'(?P<quoted>(?:[^']|'')+)'|(?P<plain>[A-Za-z_][\w .-]*))!)?(?P<cell>\$?[A-Za-z]{1,3}\$?[1-9][0-9]{0,6})\s*\.?$", re.I)
+_ADDRESS = (r"(?:cell\s+)?(?:(?:'(?P<quoted>(?:[^']|'')+)'|(?P<plain>[A-Za-z_][\w .-]*))!)?"
+            r"(?P<cell>\$?[A-Za-z]{1,3}\$?[1-9][0-9]{0,6})")
+DESTINATION = re.compile(r"\s+(?:(?:starting|beginning)\s+)?(?:in|into|at)\s+" + _ADDRESS + r"\s*\.?$", re.I)
+_PREFIX = re.compile(r"(?:output|result)\s+" + _ADDRESS + r"\s*:\s*", re.I)
+_PROHIBITED = re.compile(r"(?:do\s+not|don['’]t|never|avoid)\s+(?:output|populate|fill|write\s+(?:to|in))\s+"
+                         + _ADDRESS + r"(?=\s|[:.!?]|$)", re.I)
+_TO = re.compile(r"\s+to\s+" + _ADDRESS + r"\s*\.?$", re.I)
+_DELIVERY = re.compile(r"\s+and\s+(?:put|enter|write|place|display|show|record|report)\s+"
+                       r"(?:the\s+)?(?:result|answer|value|total)\s*$", re.I)
+_SCALAR = re.compile(r"(?:(?:write|enter|report|record|display|show|put|calculate|compute)\s+(?:the\s+)?)?"
+                     r"(?:" + AGG_PATTERN + r")\s+(?:of\s+)?"
+                     r"(?:\[[^\[\]\r\n]+\]|rows|records|transactions|entries|items|instances|occurrences)"
+                     r"(?:\s+where\s+.+)?\.?$", re.I)
+
+
+def directed_caption(text):
+    """Resolve the destination before interpreting the original operation.
+
+    A trailing 'to' may be part of a comparison or expression. Only accept
+    the shorthand immediately after an unambiguous scalar subject, or after
+    an explicit delivery clause. Keep the unmodified citation separately.
+    """
+    if negative := _PROHIBITED.match(text):
+        # Keep a prohibition attached to its address. It must conflict with
+        # any positive claim on that cell, regardless of inventory order.
+        return negative, text
+    prefix = _PREFIX.match(text)
+    suffix = DESTINATION.search(text)
+    to = _TO.search(text)
+    if prefix:
+        body = text[prefix.end():].strip()
+        if suffix or to or _PREFIX.match(body) or not _SCALAR.fullmatch(body):
+            raise RuleError("ambiguous", "A prefixed output needs one scalar operation and one destination.", clause=text)
+        return prefix, body
+    if re.match(r"(?:output|result)\s+(?:cell\s+)?\$?[A-Z]{1,3}\$?\d+\b", text, re.I):
+        raise RuleError("ambiguous", "Use one explicit output address followed by a colon and a scalar operation.", clause=text)
+    matched = suffix or to
+    if not matched:
+        return None, text
+    body = text[:matched.start()].strip()
+    if DESTINATION.search(body) or _TO.search(body):
+        raise RuleError("ambiguous", "A caption cannot place one value at two destinations.", clause=text)
+    delivery = _DELIVERY.search(body)
+    if delivery:
+        primary = body[:delivery.start()].strip()
+        if not _SCALAR.fullmatch(primary) or DESTINATION.search(primary) or _TO.search(primary):
+            raise RuleError("ambiguous", "The result must refer to one complete scalar operation.", clause=text)
+        return matched, primary
+    if to and (not _SCALAR.fullmatch(body) or re.search(r"\swhere\s", body, re.I)
+               or not re.match(r"(?:write|enter|report|record|display|show|put)\s+", body, re.I)):
+        return None, text
+    return matched, body
 
 
 def records(template):
@@ -62,9 +116,115 @@ def _pair_value(ref, original):
     return None
 
 
+def _scope_layout(entries):
+    """Distinguish report headings, tabular fields, settings and their explanatory columns."""
+    rows = defaultdict(lambda: defaultdict(dict))
+    for ref, cell in entries:
+        if "cell" in ref:
+            row, col = coordinate_to_tuple(ref["cell"])
+            rows[ref["sheet"]][row][col] = (ref, cell)
+    mastheads, controls, headings, editorial = [], set(), set(), set()
+    for sheet, body in rows.items():
+        settings, guide = None, None
+        previous = {}
+        for row in sorted(body):
+            cells = body[row]
+            labels = {c: normalized(ref["text"]) for c, (ref, _) in cells.items()}
+            for col, label in labels.items():
+                if (labels.get(col + 1) in {"value", "values", "setting value"}
+                        and (label.endswith(("settings", "parameters")) or label in {"setting", "parameter", "key"})):
+                    settings = col
+                    editorial.add((sheet, cells[settings][0]["cell"]))
+                    guide = next((c for c, title in labels.items() if c > col + 1 and
+                                  re.match(r"(?:fill in\b|guide\b|help\b|instructions?\b|guidance\b|example\b)", title)), None)
+            if settings and re.fullmatch(r"\[?end (?:.* )?(?:settings|parameters)\]?", labels.get(settings, "")):
+                editorial.add((sheet, cells[settings][0]["cell"]))
+                settings = guide = None
+            if settings and settings in cells:
+                controls.add((sheet, cells[settings][0]["cell"]))
+                if guide and guide in cells and guide + 1 in cells:
+                    headings.add((sheet, cells[guide][0]["cell"]))
+                    help_text = labels[guide + 1]
+                    if (labels[guide] in SCOPE_LABELS and re.match(r"(?:enter|use)\b", help_text)
+                            and not DESTINATION.search(help_text) and not re.search(
+                                r"\b(?:calculate|compute|write|where|except|filter|include|exclude|greater|less)\b", help_text)):
+                        editorial.add((sheet, cells[guide + 1][0]["cell"]))
+            # A field header in a contiguous table does not assign the following
+            # field name as a scope identity. A two-cell key/value pair still does.
+            if any(value == "[branch aliases]" for value in labels.values()):
+                headings.update((sheet, cells[col][0]["cell"]) for col, label in labels.items() if label == "branch names")
+            for col, label in labels.items():
+                if label not in SCOPE_LABELS or settings == col:
+                    continue
+                nearby = [c for c in range(col-2, col+3) if c in labels]
+                if any(all(c in labels and not cells[c][1].get("formula") and
+                           isinstance(cells[c][1].get("value"), str) and ":" not in labels[c] and
+                           len(labels[c]) <= 64 for c in range(start, start+3)) and
+                       any(re.search(r"\b(?:aliases|file|sheet|date|code|quantity|batch|product|item|amount|price|rate|description|as of)\b",
+                                     labels[c]) for c in range(start, start+3))
+                       for start in nearby if start <= col <= start+2):
+                    headings.add((sheet, cells[col][0]["cell"]))
+            # Accept an unlabelled company only when multiple separate sheets
+            # corroborate the same two-line, dated report heading. Every copy is
+            # cited so a changed heading forces reconciliation.
+            if len(cells) == len(previous) == 1 and cells.keys() == previous.keys():
+                col = next(iter(cells))
+                candidate, prior = previous[col]
+                report, current = cells[col]
+                if (re.match(r"^(?:(?:annual|internal|external|statutory|financial|management)\s+)*(?:audit |financial )?report\b",
+                             labels[col]) and parse_period(report["text"])["status"] != "unrecognized"
+                        and isinstance(prior.get("value"), str) and not prior.get("formula") and not current.get("formula")
+                        and not MATERIAL.search(candidate["text"]) and ":" not in candidate["text"]
+                        and normalized(candidate["text"]) not in SCOPE_LABELS):
+                    mastheads.append((candidate, report))
+            previous = cells
+    if len({ref["sheet"] for ref, _ in mastheads}) < 2:
+        mastheads = []
+    return mastheads, controls, headings, editorial
+
+
+def _period_disagreement(windows):
+    """Describe only normalized dates. Never infer which declaration should win."""
+    from datetime import date, timedelta
+
+    def span(first, last):
+        return str(first) if first == last else f"{first} to {last}"
+
+    def difference(first, last, start, end):
+        if last < start or first > end:
+            return span(first, last)
+        parts = []
+        if first < start:
+            parts.append(span(first, start - timedelta(days=1)))
+        if last > end:
+            parts.append(span(end + timedelta(days=1), last))
+        return " and ".join(parts)
+
+    ordered = sorted(windows)
+    message = "Conflicting current declarations for period. Date limits are inclusive. "
+    if len(ordered) != 2:
+        # Keep the issue readable even on workbooks with many report headers.
+        return (message + f"Found {len(ordered)} different ranges, including "
+                + ", ".join(span(*window) for window in ordered[:3])
+                + ". Align the reporting dates before calculating any totals.")
+    a, b = map(date.fromisoformat, ordered[0])
+    c, d = map(date.fromisoformat, ordered[1])
+    message += f"A covers {span(a, b)}. B covers {span(c, d)}. "
+    for name, extra in (("A", difference(a, b, c, d)), ("B", difference(c, d, a, b))):
+        if extra:
+            message += f"Records dated {extra} fall only within {name}. "
+    return message + "Align the reporting dates before calculating any totals."
+
+
 def _scope(template, original, entries):
     values, consumed, issues = defaultdict(list), set(), []
-    requested_headings = set()
+    mastheads, controls, requested_headings, editorial = _scope_layout(entries)
+    consumed.update(editorial)
+    for title, dates in mastheads:
+        values["company"].append((title["text"].strip(), [title]))
+        values["period"].append((dates["text"].strip(), [dates]))
+        consumed.update((item["sheet"], item["cell"]) for item in (title, dates))
+    empty_controls = []
     for caption, _ in entries:
         destination = DESTINATION.search(caption["text"])
         if not destination:
@@ -98,7 +258,11 @@ def _scope(template, original, entries):
         else:
             neighbor = _pair_value(ref, original)
             if neighbor is None:
-                issues.append({"category": "scope_ambiguous", "reason": "A scope label has no unambiguous current value.", "sheet": ref["sheet"], "cell": ref.get("cell")})
+                optional = (ref["sheet"], ref.get("cell")) in controls
+                if optional:
+                    row, col = coordinate_to_tuple(ref["cell"])
+                    optional = not original.get((ref["sheet"], f"{get_column_letter(col+1)}{row}"), {}).get("formula")
+                empty_controls.append((key, ref, optional))
                 consumed.add((ref["sheet"], ref.get("cell") or ref.get("instruction_id")))
                 continue
             value = str(neighbor["value"]).strip()
@@ -111,17 +275,37 @@ def _scope(template, original, entries):
                 value = []
         values[key].append((value, refs))
     scope = {"metadata": {"requirement_refs": [], "period_refs": []}}
+    declarations = [(label, value, refs) for label, items in values.items() if label in PERIOD_OPTIONS
+                    for value, refs in items]
+    try:
+        options = period_options((label, value) for label, value, _ in declarations)
+    except ValueError as exc:
+        issues.append({"category": "scope_ambiguous", "reason": str(exc)})
+        options = {}
+    # Keep the actual setting cells. Scope review must be able to reconstruct
+    # each date from citations without trusting the planner's normalized value.
+    if any(key in values for key in ("period", "period_start", "period_end")):
+        scope["metadata"]["period_refs"].extend(ref for _, _, group in declarations for ref in group)
     for key, entries_ in values.items():
+        if key in PERIOD_OPTIONS:
+            continue
         unique = {str(value) for value, _ in entries_}
+        if key == "period" and len(unique) > 1:
+            periods = [parse_period(value, **options) for value in unique]
+            if all(p["status"] == "resolved" for p in periods):
+                unique = {(p["start"], p["end"]) for p in periods}
         if len(unique) != 1:
-            issues.append({"category": "scope_ambiguous", "reason": f"Conflicting current declarations for {key}."})
+            reason = f"Conflicting current declarations for {key}."
+            if key == "period" and all(isinstance(item, tuple) for item in unique):
+                reason = _period_disagreement(unique)
+            issues.append({"category": "scope_ambiguous", "reason": reason})
             continue
         value = entries_[0][0]
         refs = [ref for _, group in entries_ for ref in group]
         if key in {"period", "period_start", "period_end"}:
-            parsed = parse_period(value)
+            parsed = parse_period(value, **options)
             if parsed["status"] != "resolved":
-                issues.append({"category": "scope_ambiguous", "reason": "The reporting date declaration is ambiguous or unsupported.", "declaration": value})
+                issues.append({"category": "scope_ambiguous", "reason": "The reporting date declaration is ambiguous or unsupported. " + parsed["reason"], "declaration": value})
                 continue
             if key == "period":
                 if any(scope.get(k) not in (None, parsed[v]) for k, v in (("period_start", "start"), ("period_end", "end"))):
@@ -133,13 +317,28 @@ def _scope(template, original, entries):
                     issues.append({"category": "scope_ambiguous", "reason": "A reporting endpoint conflicts with another current period declaration."})
                 scope[key] = bound
             # Only refs containing the original actual date expression establish dates.
-            scope["metadata"]["period_refs"].extend(ref for ref in refs if parse_period(ref["text"])["status"] == "resolved" and ref not in scope["metadata"]["period_refs"])
+            scope["metadata"]["period_refs"].extend(ref for ref in refs if parse_period(ref["text"], **options)["status"] == "resolved" and ref not in scope["metadata"]["period_refs"])
         else:
-            if key == "companies":
+            if key == "source_row_policy":
+                from ..relations import duplicate_mode
+                mode = duplicate_mode(value)
+                if not mode:
+                    issues.append({"category": "scope_ambiguous", "reason": "The declared source duplicate policy is unsupported."})
+                    continue
+                scope["metadata"][key] = mode
+            elif key == "companies":
                 scope[key] = [{"company": name, "metadata": {"requirement_refs": copy.deepcopy(refs)}} for name in value]
             else:
                 scope[key] = value
             scope["metadata"]["requirement_refs"].extend(ref for ref in refs if ref not in scope["metadata"]["requirement_refs"])
+    for key, ref, optional in empty_controls:
+        if optional and (key == "aliases" or normalized(ref["text"]) == "expected branches"
+                         or key == "company" and (scope.get("company") or scope.get("companies"))
+                         or key in {"period", "period_start", "period_end"}
+                         and scope.get("period_start") and scope.get("period_end")):
+            continue
+        issues.append({"category": "scope_ambiguous", "reason": "A scope label has no unambiguous current value.",
+                       "sheet": ref["sheet"], "cell": ref.get("cell")})
     if scope.get("company") and scope.get("companies"):
         issues.append({"category": "scope_ambiguous", "reason": "A single company and a multiple-company roster are both declared."})
     if scope.get("period_start") and scope.get("period_end") and scope["period_start"] > scope["period_end"]:
@@ -219,7 +418,7 @@ def _table_columns(ref, sheet, original, intent, target=None):
     return target, []
 
 
-MODIFIER = re.compile(r"^(?:where|having|with|filter|include|exclude|group by|sort by|order by|source\s*:|from\s*:|(?:company|branch|date) field|date basis|date format|as of|as at|source header|header row|detail records|calculate .+?=|compute .+?=|define .+?=|alias|field alias|map field|round|deduplicate|remove duplicates|(?:inner|left|full|semi|anti) join|join|normalize case|ignore case|unit of|.+? is (?:a )?fraction|.+? is percentage points)(?=\s|$)", re.I)
+MODIFIER = re.compile(r"^(?:where|having|with|filter|include|exclude|group by|sort by|order by|top|bottom|source\s*:|from\s*:|(?:company|branch|date) field|date basis|date format|as of|as at|source header|header row|detail records|calculate .+?=|compute .+?=|define .+?=|alias|field alias|map field|round|deduplicate|remove duplicates|(?:inner|left|right|full|semi|anti) join|join|normalize case|ignore case|unit of|.+? is (?:a )?fraction|.+? is percentage points)(?=\s|$)", re.I)
 
 
 def _following_modifiers(ref, sheet, original):
@@ -245,12 +444,157 @@ def _following_modifiers(ref, sheet, original):
     return modifiers
 
 
+def _report_subtitle(ref, sheet, scope):
+    """Recognize descriptive masthead context only with a corroborating layout.
+
+    The second of two equally wide merged bands can state the team's purpose
+    or describe signed inputs. Neither licenses a new operation, filter or
+    currency conversion. Keep its exact location and the corroborating outputs.
+    """
+    if "cell" not in ref or not re.search("[•·]", ref["text"]):
+        return None
+    parts = [normalized(x) for x in re.split("[•·]", ref["text"])]
+    if len(parts) not in (2, 3) or not re.fullmatch(
+            r"[a-z]+(?: [a-z]+){0,2} (?:team|desk|office|department|unit|division|close|statement|summary)",
+            parts[0]):
+        return None
+    if re.search(r"\b(?:no|not|only|except|never|omit|ignore|without|must|should|less|more|under|over|before|after|"
+                 r"including|excluding|filter|last|current|prior|previous|next|this|branch|company|year|month|week|"
+                 r"period|from|sort|by|and|or|minus|plus|limit|adjust|convert|reverse|positive|negative)\b",
+                 parts[0] + " " + parts[1]) or MATERIAL.search(parts[0]):
+        return None
+    signed = re.fullmatch(r"(?:(?:posted|recorded|net|gross|line|source) )?"
+                          r"(?:amounts|charges|totals|values|payments|transactions|entries|balances|costs|sales|fees)"
+                          r" include signed (?:adjustments|reversals|returns|refunds|credits|corrections)", parts[1])
+    purpose = re.fullmatch(r"review (?:demand|usage|utilisation|utilization|capacity|volume|activity)"
+                           r" for (?:the|our|an?) ([a-z]+(?: [a-z]+){0,4})", parts[1])
+    if not signed and not (purpose and len(parts) == 2 and not MATERIAL.search(purpose[1])):
+        return None
+    unit = None
+    if len(parts) == 3:
+        declared = re.fullmatch(r"currency in ([a-z]{3}|euros?|us dollars?|pounds sterling|yen|rupees?)", parts[2])
+        if not declared:
+            return None
+        currency = declared[1]
+        unit = {"euro": "EUR", "euros": "EUR", "us dollar": "USD", "us dollars": "USD",
+                "pounds sterling": "GBP", "yen": "JPY", "rupee": "INR", "rupees": "INR"}.get(
+                    currency, currency.upper())
+    row, col = coordinate_to_tuple(ref["cell"])
+    spans = [range_boundaries(x) for x in sheet.get("merged_ranges", [])]
+    widths = {end for start, r, end, stop in spans if start == col and end > col and r == row == stop}
+    if len(widths) != 1 or not any(start == col and end in widths and stop == row-1
+                                   for start, _, end, stop in spans):
+        return None
+    previous, citations = [], []
+    for cell in sheet.get("cells", []):
+        if cell.get("value") is None and not cell.get("formula"):
+            continue
+        r, c = coordinate_to_tuple(cell["address"])
+        if r < row:
+            previous.append((r, c, cell))
+        elif r == row and c != col:
+            return None
+        elif r > row and isinstance(cell.get("value"), str) and not cell.get("formula"):
+            try:
+                location, body = directed_caption(cell["value"].strip())
+                if not location:
+                    continue
+                intent = parse_instruction(body, scope=scope)
+            except RuleError:
+                return None
+            if (location["quoted"] or location["plain"] or intent.get("kind") != "aggregate"
+                    or intent["group_by"] or len(intent["coverage"]) != 1):
+                return None
+            if signed:
+                if intent["aggregate"] != "sum" or intent["filters"] or intent.get("where"):
+                    return None
+                if unit and not re.search(r"(?<![A-Z])" + unit + r"$", intent["field"]):
+                    return None
+            elif intent["aggregate"] != "count" or not intent["filters"]:
+                return None
+            citations.append(_reference(sheet["name"], cell))
+    if not citations or len(previous) != 1:
+        return None
+    r, c, title = previous[0]
+    if (c != col or not isinstance(title.get("value"), str) or title.get("formula")
+            or (col, r, next(iter(widths)), row-1) not in spans):
+        return None
+    return {"role": "signed_source_description" if signed else "report_purpose",
+            "header": _reference(sheet["name"], title), "subtitle": ref,
+            "currency_label": unit, "supported_by": citations}
+
+
+def _unbound_listing_captions(entries, claimed):
+    """Keep a nominal exception schedule visible without assigning result cells.
+
+    A qualifying phrase over corroborating fields can specify a population
+    even when no verb introduces it. This evidence does not establish a
+    source, a predicate interpretation or permission to write below it.
+    """
+    rows = defaultdict(lambda: defaultdict(dict))
+    for ref, cell in entries:
+        if ref.get("cell"):
+            row, col = coordinate_to_tuple(ref["cell"])
+            rows[ref["sheet"]][row][col] = ref, cell
+    for sheet, occupied in rows.items():
+        ordered = sorted(occupied)
+        for top, below in zip(ordered, ordered[1:]):
+            if len(occupied[top]) != 1 or len(occupied[below]) < 3:
+                continue
+            start, (ref, caption) = next(iter(occupied[top].items()))
+            if ((sheet, ref["cell"]) in claimed or caption.get("formula")
+                    or start != min(occupied[below]) or below - top > 3):
+                continue
+            text = normalized(ref["text"])
+            match = re.fullmatch(
+                r"(?:(?:instances?|cases?|exceptions?) (?:of|for) )?"
+                r"(?P<subject>[a-z][a-z-]*(?: [a-z][a-z-]*){0,5}s) "
+                r"(?P<link>with|without) (?P<criterion>[a-z]+(?: [a-z-]+){0,12})[.:]?", text)
+            if not match or re.search(
+                    r"\b(?:notes?|examples?|footnotes?|labels?|settings|instructions?|templates?|"
+                    r"metadata|guidance|reference|samples?|illustrations?|headings?|descriptions?)\b", text):
+                continue
+            criterion = match["criterion"]
+            if not (re.match(r"(?:instances?|cases?|exceptions?) (?:of|for) ", text)
+                    or re.match(r"(?:opening|closing|outstanding|overdue) (?:credit|debit|balance|amount)\b",
+                                criterion)):
+                continue
+            headers = occupied[below]
+            if any(cell.get("formula") or not isinstance(cell.get("value"), str)
+                   or (sheet, label["cell"]) in claimed or MATERIAL.search(label["text"])
+                   or len(label["text"]) > 120 for label, cell in headers.values()):
+                continue
+            names = {normalized(label["text"]) for label, _ in headers.values()}
+            if not all(names) or len(names) != len(headers):
+                continue
+            # A populated table can be an input or a reference example.
+            if any(col in occupied.get(below + 1, {}) for col in headers):
+                continue
+            words = set(re.findall(r"[a-z]{3,}", criterion)) - {"the", "and", "for", "from", "not", "with"}
+            if len(words.intersection(re.findall(r"[a-z]{3,}", " ".join(names)))) >= 2:
+                yield ref
+
+
 def discover(template):
     original = {(sheet["name"], cell["address"]): cell for sheet in template["sheets"] for cell in sheet.get("cells", [])}
     sheets = {sheet["name"]: sheet for sheet in template["sheets"]}
     entries = list(records(template))
     scope, consumed, issues = _scope(template, original, entries)
     intents, requirements, used_labels = {}, [], set(consumed)
+    unlocated = defaultdict(list)
+    possible_labels = []
+    from ..invoice_reports import discover as invoice_reports
+    from ..sales_return_reports import discover as sales_return_reports
+    from ..comparison_reports import discover as comparison_reports
+    from ..scheme_reports import discover as scheme_reports
+    for requirement, intent, review in (*invoice_reports(entries), *scheme_reports(entries),
+                                        *sales_return_reports(entries), *comparison_reports(entries)):
+        requirements.append(requirement)
+        intents[requirement["sheet"],requirement["target"]] = intent
+        used_labels.update((item["sheet"], item["cell"]) for item in requirement["refs"])
+        used_labels.update((item["sheet"], item["cell"]) for col in requirement["output_columns"] for item in col["refs"])
+        if review:
+            issues.append(review)
     for ref, cell in entries:
         key = (ref["sheet"], ref.get("cell") or ref.get("instruction_id"))
         if key in consumed or key in used_labels or cell.get("formula"):
@@ -258,12 +602,22 @@ def discover(template):
         text = ref["text"].strip()
         if normalized(text) in OUTPUT_MARKERS:
             continue
-        destination = DESTINATION.search(text)
+        context = _report_subtitle(ref, sheets[ref["sheet"]], scope)
+        if context:
+            scope["metadata"].setdefault("report_context", []).append(context)
+            consumed.add(key)
+            continue
+        try:
+            destination, text = directed_caption(text)
+        except RuleError as exc:
+            issues.append({"category": exc.category, "reason": str(exc), "sheet": ref["sheet"],
+                           **{k: ref[k] for k in ("cell", "instruction_id") if k in ref}})
+            consumed.add(key)
+            continue
         target_sheet, target = ref["sheet"], None
         if destination:
             target_sheet = (destination["quoted"] or destination["plain"] or target_sheet).replace("''", "'")
             target = destination["cell"].replace("$", "").upper()
-            text = text[:destination.start()].strip()
             if target_sheet not in sheets or not address(target):
                 issues.append({"category": "ambiguous", "reason": "The requested output destination does not exist in this workbook.", "sheet": ref["sheet"], "cell": ref.get("cell")})
                 consumed.add(key)
@@ -291,8 +645,23 @@ def discover(template):
             columns = []
             if target is None:
                 target = _adjacent_target(ref, sheets[ref["sheet"]], original)
+                if target and error and original[target_sheet, target].get("value") is None:
+                    # Styling alone cannot turn an unparsed instruction into a
+                    # scalar output. Keep both positions out of verified inputs.
+                    # Explicit addresses and output markers remain real tasks.
+                    unlocated[target_sheet, target].append(([ref, *associated], error))
+                    continue
         if target is None:
-            issues.append({"category": error.category if error else "ambiguous", "reason": str(error) if error else "The instruction has no uniquely evidenced output location.", "sheet": ref["sheet"], **({"cell": ref["cell"]} if "cell" in ref else {"instruction_id": ref["instruction_id"]})})
+            issue = {"category": error.category if error else "ambiguous",
+                     "reason": str(error) if error else "The instruction has no uniquely evidenced output location.",
+                     "sheet": ref["sheet"], **({"cell": ref["cell"]} if "cell" in ref else {"instruction_id": ref["instruction_id"]})}
+            if (error and error.category == "unsupported" and "cell" in ref and not associated
+                    and not looks_metric and cell.get("style")):
+                from .label_context import nominal_label
+                if nominal_label(ref["text"], MATERIAL):
+                    possible_labels.append((ref, issue))
+                    continue
+            issues.append(issue)
             continue
         metric = "output" if error else intent["aggregate"] if intent["kind"] == "aggregate" and not intent["group_by"] else "table" if intent["kind"] == "table" or intent["group_by"] else "output" if intent["kind"] == "approved_method" else intent["kind"]
         req = {"sheet": target_sheet, "target": target, "metric": metric, "description": text, "refs": [ref, *associated]}
@@ -311,6 +680,18 @@ def discover(template):
             intent = {"error": {"category": "contradictory", "reason": "Multiple different current instructions claim the same output."}}
         intents[target_key] = intent
         requirements.append(req)
+    # Resolve collisions only after scanning every sheet, so moving a caption
+    # before or after a conflicting declaration cannot change the decision.
+    for (sheet, target), proposals in unlocated.items():
+        reason = "A blank beside unresolved wording has no confirmed output mapping."
+        for refs, error in proposals:
+            for item in refs:
+                issues.append({"category": error.category, "reason": str(error),
+                               "sheet": item["sheet"], "cell": item["cell"]})
+        if (sheet, target) in intents:
+            reason = "A requested output overlaps a possible destination of unresolved wording."
+            intents[sheet, target] = {"error": {"category": "contradictory", "reason": reason}}
+        issues.append({"category": "ambiguous", "reason": reason, "sheet": sheet, "cell": target})
     # An explicit output marker cannot silently remain presentation content.
     occupied = {(req["sheet"], req["target"]) for req in requirements}
     for ref, cell in entries:
@@ -322,6 +703,14 @@ def discover(template):
         if key[1]:
             requirements.append({"sheet": key[0], "target": key[1], "metric": "output", "description": reason, "refs": [ref]})
             intents[key] = {"error": {"category": "ambiguous", "reason": reason}}
+    if possible_labels:
+        from .label_context import resolve_labels
+        resolve_labels(template, possible_labels, original, scope, requirements, intents, issues)
+    for ref in _unbound_listing_captions(entries, consumed | used_labels | occupied):
+        issues.append({"category": "ambiguous", "sheet": ref["sheet"], "cell": ref["cell"],
+                       "reason": "A qualified listing above matching headings has no confirmed source, "
+                                 "selection rule or output mapping."})
+        consumed.add((ref["sheet"], ref["cell"]))
     try:
         manifest = make_manifest(template, requirements, issues=issues)
     except PlanError:

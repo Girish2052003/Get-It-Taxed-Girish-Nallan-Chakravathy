@@ -178,7 +178,7 @@ class ContextSelectionTests(unittest.TestCase):
             app = service.Application(directory / "app"); self.addCleanup(app.shutdown)
             app.store.save(selected)
             with patch.object(app, "_launch"):
-                run = app.start({"template_path": str(path), "source_path": str(source), "output_dir": str(directory / "reports")})["run_id"]
+                run = app.start({"execution_mode": "agentic", "template_path": str(path), "source_path": str(source), "output_dir": str(directory / "reports")})["run_id"]
             def factory(settings, credentials=None, **kwargs):
                 return self.gateway(settings, [], budget=kwargs.get("budget"))
             def pause(planner, current, inventory):

@@ -1,6 +1,7 @@
 """Declared output ordering with independent comparator reconstruction."""
 
 from functools import cmp_to_key
+import re
 from .contracts import require, named
 
 
@@ -17,6 +18,13 @@ def validate_order(op):
     order = op.get("order_by", [])
     names = headings(op)
     require(isinstance(order, list) and len(order) <= 64, "Output ordering requires a bounded list")
+    if "ranking" in op:
+        rule = op["ranking"]
+        require(isinstance(rule, dict) and set(rule) == {"count", "include_ties"}
+                and type(rule["count"]) is int and rule["count"] > 0
+                and type(rule["include_ties"]) is bool and len(order) == 1
+                and isinstance(order[0], dict) and order[0].get("value_type") == "decimal",
+                "A ranked table needs a positive row count, tie policy and one numeric ordering key")
     if not order:
         return []
     require(names and len(names) == len(set(names)), "Ordered output needs unambiguous projected headings")
@@ -30,6 +38,25 @@ def validate_order(op):
         require(spec["field"] not in used, "An output ordering key cannot be repeated")
         used.add(spec["field"])
     return order
+
+
+def verify_ranking(op, texts):
+    """Reconstruct any requested numeric rank cut directly from cited text."""
+    desired = set()
+    for text in texts:
+        for clause in re.split(r"[;\n]", text):
+            match = re.fullmatch(
+                r"\s*(top|bottom)\s+([1-9][0-9]*)\s+by\s+(.+?)\s+(including|excluding)\s+ties"
+                r"(?:\s+(?:(?:starting|beginning)\s+)?(?:in|into|at)\s+(?:cell\s+)?"
+                r"(?:(?:'[^']+'|[\w .-]+)!)?\$?[a-z]{1,3}\$?[1-9][0-9]{0,6})?\s*\.?\s*", clause, re.I)
+            if match:
+                desired.add((match[1].casefold(), int(match[2]), match[3].strip("[] ").casefold(), match[4].casefold()))
+    if "ranking" not in op:
+        return not desired
+    order, = validate_order(op)
+    rule = op["ranking"]
+    return desired == {("top" if order.get("direction") == "desc" else "bottom", rule["count"],
+                        order["field"].casefold(), "including" if rule["include_ties"] else "excluding")}
 
 
 def sorted_typed_rows(rows, op, *, independent=False):
@@ -58,6 +85,20 @@ def sorted_typed_rows(rows, op, *, independent=False):
     else:
         for spec in reversed(order):
             body.sort(key=lambda row, spec=spec: key(row, spec), reverse=spec.get("direction", "asc") == "desc")
+    if rule := op.get("ranking"):
+        size = rule["count"]
+        if len(body) > size:
+            if rule["include_ties"]:
+                cutoff = key(body[size-1], order[0])
+                if independent:
+                    # Check all keys against the boundary, independently of
+                    # where the producer stopped scanning equal neighbours.
+                    size = sum(key(row, order[0]) >= cutoff for row in body) if order[0].get("direction") == "desc" else sum(
+                        key(row, order[0]) <= cutoff for row in body)
+                else:
+                    while size < len(body) and key(body[size], order[0]) == cutoff:
+                        size += 1
+            body = body[:size]
     return [*rows[:first], *body]
 
 

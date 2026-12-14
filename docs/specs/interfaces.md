@@ -217,6 +217,24 @@ General grammar, arithmetic limits,
 rounding and nonterminating decimal failures remain whole-task failures. Both
 arithmetic paths reconstruct these decisions independently.
 
+#### Observed numeric presentation
+
+For terminal observed listings with direct numeric fields, the engine can
+publish an otherwise withheld long XML literal as its unique fixed-scale
+decimal when both spellings encode the identical normal binary64 number.
+The proof requires an original numeric cell, a resolved fixed source style,
+a matching snapshot and a compatible unscaled destination. Text, formulas,
+expressions and genuinely different hidden digits cannot use this rule.
+Standalone exact-text presentation retains priority. The projection leaves
+selection, arithmetic and destination styles unchanged.
+
+The verifier reconstructs each `observed_decimal_equivalence` entry using
+integer quotient and remainder checks. The receipt includes the source cell,
+hash, XML literal, common binary rational, fixed decimal and output style.
+Saved-report verification compares the complete numeric value even when an
+accounting style displays fewer places. Run
+`PYTHONPATH=engine python -m unittest engine.tests.test_observed_precision`.
+
 #### Availability through relation stages
 
 A `group` below an explicit partial final table may set
@@ -360,3 +378,19 @@ A combined feed has `{release,signature,releases:{RID:{release,signature},...}}`
 `updates.install {package_path}` and `updates.rollback {}` stage a journalled transaction and return the installed `activation_executable` plus `restart_required`. The desktop validates that path, closes its engine, then invokes the independent launcher with `--activate`. POSIX keeps `GetItTaxed`, `bootstrap/launcher.py`, its own CPython and the publisher key outside `app/`; recovery does not import the replacement engine. Initial POSIX baselines must still match original installer commitments. Filesystem ownership locks remain held while the desktop is alive. Health-check failure/interrupted moves restore the previously verified application. Settings, secure credentials, history and memory remain separate.
 
 Desktop automatic checking/downloading uses saved `updates.auto_check` / `auto_download` only while online and idle, at most every six hours. Both start disabled. Activation always requires its separate explicit install/restart action. Native installed GUI, protected-store, runtime/model and update/recovery receipts are independent gates; a headless form or metadata-only test cannot certify them.
+
+### Decimal separators in text exports
+
+The desktop **Check source** option sends `decimal_separator="check"`. For
+the selected CSV or TSV measure, each export is checked separately. If both
+period and comma conventions parse its column and give different amounts,
+choose the decimal point or decimal comma explicitly. A debit or credit
+marker supplies a sign only. Grouped digits must follow a supported grouping
+pattern. A comma-radix export that fails the ordinary point parser still
+needs the comma selection. The app does not infer a locale from a branch.
+
+An API client omitting this option retains the documented point default and
+receives a warning for such conflicting text interpretations. JSON numeric
+values and workbook numbers retain their stored decimal point. This check
+covers the selected metric. It does not purport to infer the format of
+unselected auxiliary fields or automatically repair mixed-locale exports.

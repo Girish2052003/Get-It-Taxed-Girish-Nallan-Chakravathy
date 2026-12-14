@@ -94,6 +94,62 @@ class DeterministicPlannerTests(unittest.TestCase):
         self.assertEqual("E9", plan["tasks"][0]["target"])
         self.assertEqual("5.75", self.verify(plan, template, inv)[self.sheet.title + "!E9"]["value"])
 
+    def test_unparsed_caption_is_not_a_license_to_write_in_a_styled_spacer(self):
+        self.source_rows([{"Value": "7"}])
+        notes = ("Enter a relative path under Attachments.",
+                 "Put alternative display names under Nicknames.",
+                 "Leave on review unless the operator confirms the treatment.",
+                 "Review list of equipment where the local standard applies.",
+                 "Internal Audit Report  2026-04-01 to 2026-09-30")
+        for index, note in enumerate(notes):
+            row = 10 + index * 3
+            self.sheet[f"G{row}"] = note
+            candidate = f"H{row}" if index % 2 else f"G{row + 1}"
+            self.sheet[candidate].fill = PatternFill("solid", fgColor="EEEEEE")
+        self.sheet["J8"] = "Sum of Value in K8"
+        plan, template, inventory, _ = self.compile()
+        self.assertEqual(["K8"], [t["target"] for t in plan["tasks"]])
+        self.assertEqual("7", self.verify(plan, template, inventory)[self.sheet.title+"!K8"]["value"])
+        unknown = {c["cell"] for c in plan["cells"] if c["kind"] == "unresolved"}
+        policy = execution.build_cell_input_policy(plan, template)
+        for index in range(len(notes)):
+            row = 10 + index * 3
+            candidate = f"H{row}" if index % 2 else f"G{row + 1}"
+            self.assertTrue({f"G{row}", candidate} <= unknown)
+            self.assertIn(candidate, {issue["cell"] for issue in plan["requirement_manifest"]["issues"]})
+            self.assertNotIn(self.sheet.title.casefold() + "!" + candidate, policy["verified_blank_cells"])
+        self.assertFalse(any(c.get("task_id") for c in plan["cells"] if c["cell"] in unknown))
+
+    def test_adjacent_unknown_cannot_feed_formula_or_silence_a_conflicting_instruction(self):
+        self.source_rows([{"Value": "7"}])
+        self.sheet["B3"] = "Review the early estimates under the new rule"
+        self.sheet["C3"].fill = PatternFill("solid", fgColor="EEEEEE")
+        self.sheet["D3"] = "=C3+1"
+        plan, template, inventory, _ = self.compile()
+        self.assertEqual(["D3"], [task["target"] for task in plan["tasks"]])
+        context = {"inventory": inventory, "scope": plan["scope"], "template_path": str(self.path),
+                   "upstream": {}, "cell_input_policy": execution.build_cell_input_policy(plan, template)}
+        formula, = plan["tasks"]
+        if formula["kind"] != "unresolved":
+            result = execution.execute_task(formula, context)
+            self.assertEqual("unresolved", result["status"])
+            self.assertFalse(result["writes"])
+        for location in ("A1", "E6"):
+            self.sheet[location] = "Sum of Value in C3"
+            plan, _, _, _ = self.compile()
+            candidate, = [task for task in plan["tasks"] if task["target"] == "C3"]
+            self.assertEqual("unresolved", candidate["kind"])
+            del self.sheet[location]
+
+    def test_unparsed_captions_keep_marked_and_explicit_targets_accountable(self):
+        self.source_rows([{"Value": "7"}])
+        self.sheet["B3"] = "Review the early estimates under the new rule"
+        self.sheet["C3"] = "[output]"
+        self.sheet["E10"] = "Investigate the new tax treatment in F10"
+        plan, _, _, _ = self.compile()
+        self.assertEqual({"C3", "F10"}, {task["target"] for task in plan["tasks"]})
+        self.assertTrue(all(task["kind"] == "unresolved" for task in plan["tasks"]))
+
     def test_row_count_without_scope_still_binds_original_physical_population(self):
         self.source_rows([{"Amount": "2"}, {"Amount": "2"}, {"Amount": "3"}])
         self.sheet["A1"] = "Count of rows in C5"

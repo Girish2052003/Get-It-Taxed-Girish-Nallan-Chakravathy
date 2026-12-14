@@ -227,7 +227,10 @@ def verify_execution(workspace, files, rows, run_id):
     _need(sum(event["kind"] == "attempt.verified" for event in events) == 3, "Missing independent verified task receipts")
     _need(sum(event["kind"] == "publication.verified" for event in events) == 1, "The saved report has no successful publication receipt")
     _need(not (directory / "model-budget.sqlite").exists(), "A model budget appeared in a no-model authored-plan benchmark")
-    return {"independent_source_accounting": proof, "source_index_version": inventory["index_version"],
+    corpus_hash = hashlib.sha256()
+    for entry in sorted(inventory["files"], key=lambda x: x["path"]):
+        corpus_hash.update(entry["path"].encode("utf-8") + b"\0" + bytes.fromhex(entry["sha256"]))
+    return {"physical_corpus_sha256": corpus_hash.hexdigest(), "independent_source_accounting": proof, "source_index_version": inventory["index_version"],
             "source_inventory_sha256": inventory["sha256"], "financial_values": {
                 cell: {"expected": str(expected[cell]), "saved": str(saved[cell])} for cell in expected},
             "populations": populations, "application_status": record["status"], "verified_tasks": 3,
@@ -237,7 +240,7 @@ def verify_execution(workspace, files, rows, run_id):
 
 
 def execute_case(workspace, files, rows=2, *, workers=2, timeout_seconds=1800,
-                 task_timeout_seconds=600, reserve_bytes=RESERVE_BYTES, progress=None):
+                 task_timeout_seconds=600, reserve_bytes=RESERVE_BYTES, progress=None, repeat=False):
     corpus._positive(files, "Workbook count")
     corpus._positive(rows, "Rows per workbook")
     corpus._positive(workers, "Worker count")
@@ -259,10 +262,10 @@ def execute_case(workspace, files, rows=2, *, workers=2, timeout_seconds=1800,
                     run_timeout_seconds=timeout_seconds, task_timeout_seconds=task_timeout_seconds)
     settings["updates"].update(auto_check=False, auto_download=False)
     app.store.save(settings)
-    started = time.perf_counter()
-    last_progress = started - 10
-    try:
-        run = app.start({"template_path": str(master), "source_path": str(source), "output_dir": str(workspace / "reports"),
+    def measure(phase):
+        started = time.perf_counter()
+        last_progress = started - 10
+        run = app.start({"template_path": str(master), "source_path": str(source), "output_dir": str(workspace / ("reports" if phase == "cold" else "repeat-reports")),
                          "plan_path": str(plan), "demonstration": True}, authored_requirements=manifest)["run_id"]
         while run in app.active:
             now = time.perf_counter()
@@ -274,17 +277,31 @@ def execute_case(workspace, files, rows=2, *, workers=2, timeout_seconds=1800,
                 raise OSError("Financial benchmark stopped before consuming its free-storage reserve")
             if progress and now - last_progress >= 10:
                 state = app.record(run)
-                progress({"phase": "application", "status": state["status"],
+                progress({"phase": "application", "execution": phase, "status": state["status"],
                           "progress": state.get("progress"), "elapsed_seconds": round(now - started, 3)})
                 last_progress = now
             time.sleep(0.1)
         application_seconds = time.perf_counter() - started
+
+        verified_started = time.perf_counter()
+        verified = verify_execution(workspace, files, rows, run)
+        verification_seconds = time.perf_counter() - verified_started
+        _need(engine_identity() == identity, "Application source changed during this measurement; rerun against one fixed source")
+        return {**verified, "phase": phase, "application_seconds": round(application_seconds, 6),
+                "independent_verification_seconds": round(verification_seconds, 6)}
+    try:
+        cold = measure("cold")
+        warm = measure("warm") if repeat else None
+        if warm:
+            _need(warm["raw_run_record"] != cold["raw_run_record"], "Repeat reused the initial run")
+            for key in ("physical_corpus_sha256", "financial_values", "populations"):
+                _need(cold[key] == warm[key], f"Repeat changed {key}")
     finally:
         app.shutdown()
-    verified_started = time.perf_counter()
-    verified = verify_execution(workspace, files, rows, run)
-    verification_seconds = time.perf_counter() - verified_started
-    _need(engine_identity() == identity, "Application source changed during this measurement; rerun against one fixed source")
+    comparison = {} if warm is None else {
+        "repeat_scope": "A second complete run in the same live application with unchanged physical inputs. Each "
+                        "audit captures its own evidence. OS page caching is uncontrolled. No speedup is assumed.",
+        "warm_run": warm}
     return {"schema": SCHEMA, "measured_at": datetime.now(timezone.utc).isoformat(), "measurement": DECLARATION,
             "workload": {"physical_xlsx_files": files, "distinct_semantic_contents": files, "rows_per_file": rows,
                          "detail_records": files * rows, "aggregate_tasks": 2, "dependent_formula_tasks": 1},
@@ -295,9 +312,8 @@ def execute_case(workspace, files, rows=2, *, workers=2, timeout_seconds=1800,
                      "python": platform.python_version(), "logical_cpus": os.cpu_count()},
             "code_identity": identity, "execution_settings": {"max_workers": workers, "repair_limit": 0,
                 "network_mode": "offline", "task_timeout_seconds": task_timeout_seconds, "run_timeout_seconds": timeout_seconds},
-            "generation_seconds": round(generation, 6), "application_seconds": round(application_seconds, 6),
-            "independent_verification_seconds": round(verification_seconds, 6),
-            "total_seconds": round(time.perf_counter() - began, 6), "workspace_footprint": corpus.footprint(workspace), **verified}
+            "generation_seconds": round(generation, 6),
+            "total_seconds": round(time.perf_counter() - began, 6), "workspace_footprint": corpus.footprint(workspace), **cold, **comparison}
 
 
 def storage_preflight(parent, files, rows, *, pilot_files=100, reserve_bytes=RESERVE_BYTES,
@@ -324,7 +340,7 @@ def storage_preflight(parent, files, rows, *, pilot_files=100, reserve_bytes=RES
 
 
 def benchmark(workspace, files, rows=2, *, pilot_files=100, reserve_bytes=RESERVE_BYTES,
-              workers=2, timeout_seconds=1800, task_timeout_seconds=600, progress=None):
+              workers=2, timeout_seconds=1800, task_timeout_seconds=600, progress=None, repeat=False):
     workspace = Path(workspace).resolve()
     if workspace.exists() and any(workspace.iterdir()):
         raise ValueError("A financial execution measurement requires a new empty workspace")
@@ -335,7 +351,7 @@ def benchmark(workspace, files, rows=2, *, pilot_files=100, reserve_bytes=RESERV
     if not preflight["storage_estimate_fits"]:
         raise ValueError("Complete financial execution does not fit the free-storage reserve: " + json.dumps(preflight))
     result = execute_case(workspace, files, rows, reserve_bytes=reserve_bytes, workers=workers,
-                          timeout_seconds=timeout_seconds, task_timeout_seconds=task_timeout_seconds, progress=progress)
+                          timeout_seconds=timeout_seconds, task_timeout_seconds=task_timeout_seconds, progress=progress, repeat=repeat)
     return {**result, "preflight": preflight}
 
 
@@ -351,6 +367,7 @@ def main():
     parser.add_argument("--timeout-seconds", type=int, default=1800)
     parser.add_argument("--task-timeout-seconds", type=int, default=600)
     parser.add_argument("--preflight-only", action="store_true")
+    parser.add_argument("--repeat", action="store_true", help="Run a second complete audit with the same application and corpus")
     args = parser.parse_args()
     if args.report.resolve().is_relative_to((args.workspace / "corpus" / "SOURCE").resolve()):
         parser.error("The receipt must be outside SOURCE")
@@ -362,7 +379,7 @@ def main():
             result = {"measurement": "Complete-application storage pilot only; requested workload not executed", "passed": False,
                       "preflight": storage_preflight(args.workspace.parent, args.files, args.rows_per_file, **options)}
         else:
-            result = benchmark(args.workspace, args.files, args.rows_per_file, **options,
+            result = benchmark(args.workspace, args.files, args.rows_per_file, repeat=args.repeat, **options,
                                progress=lambda value: print(json.dumps(value), flush=True))
     except Exception as exc:
         result = {"passed": False, "measurement": DECLARATION, "error": str(exc), "error_type": type(exc).__name__}

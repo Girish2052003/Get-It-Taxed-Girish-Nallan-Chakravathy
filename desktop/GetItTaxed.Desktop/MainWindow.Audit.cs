@@ -36,7 +36,7 @@ public partial class MainWindow
     private bool TrackedAuditActive => RunIsBusy(activeRun) || RunIsBusy(historyRun);
     private bool AuditOwnsWorkspace => startingRun || changingRuns.Count > 0 || TrackedAuditActive
         || activeRun.Flag("configuration_update_pending") || historyRun.Flag("configuration_update_pending");
-    private bool CanRunIdleOperation => ready && !closing && !AuditOwnsWorkspace && !savingSettings && !memoryBusy && !intelligenceBusy
+    private bool CanRunIdleOperation => ready && !workspaceBusy && !closing && !AuditOwnsWorkspace && !savingSettings && !memoryBusy && !intelligenceBusy
         && !localModelsBusy && !maintenanceBusy && !runningModelProbe && !mlProvisioningBusy && !mlProvisioningRunning && !correctionBusy && !aliaBusy;
 
     private void RequireIdleOperation()
@@ -152,11 +152,18 @@ public partial class MainWindow
         string source = SourcePath.Text;
         string output = OutputPath.Text;
         string plan = PlanPath.Text;
-        string mode = SelectedAuditMode; ValidateAuditMode(mode, !string.IsNullOrWhiteSpace(plan));
-        return StartRunAsync("audit.start", () => Task.Run(() => BuildAuditParameters(template, source, output, plan, mode)));
+        string roots = WsText(extraSourceFolders);
+        string mode = SelectedAuditMode;
+        return StartRunAsync("audit.start", async () =>
+        {
+            var preference = await SelectedAuditPreferencesAsync(mode, !string.IsNullOrWhiteSpace(plan));
+            var request = await Task.Run(() => BuildAuditParameters(template, source, output, plan, mode, roots));
+            if (preference is not null) request["preference_scope"] = preference;
+            return request;
+        });
     }
 
-    private static JsonObject BuildAuditParameters(string templatePath, string sourcePath, string outputPath, string planPath, string mode = "agentic")
+    private static JsonObject BuildAuditParameters(string templatePath, string sourcePath, string outputPath, string planPath, string mode, string roots)
     {
         string template = RequireFile(templatePath, "Choose an existing template workbook.");
         string source = sourcePath.Trim();
@@ -180,6 +187,7 @@ public partial class MainWindow
         {
             parameters["plan_path"] = RequireFile(planPath, "Choose an existing audit plan or clear the plan path.");
         }
+        AddAuditSources(parameters, roots);
         return parameters;
     }
 
@@ -187,6 +195,7 @@ public partial class MainWindow
     {
         RequireIdleOperation();
         startingRun = true;
+        auditPreferences.IsEnabled = false;
         activeRequestRevision++;
         RefreshAvailability();
         try
@@ -199,6 +208,7 @@ public partial class MainWindow
                 throw new EngineException("audit_response", "The engine did not provide a run ID. Refresh run history.");
             }
             activeRunId = runId;
+            if (method == "audit.start") ClearAuditPreferences();
             activeRun = new JsonObject
             {
                 ["run_id"] = runId,
@@ -208,7 +218,7 @@ public partial class MainWindow
                 ["demonstration"] = method == "demo.start",
                 ["model_acceptance"] = method == "models.acceptance.start",
             };
-            if (method == "audit.start") { aliaLastStartedMode = parameters.Text("execution_mode"); activeRun["execution_mode"] = aliaLastStartedMode; activeRun["execution_mode_contract"] = 1; }
+            aliaLastStartedMode = SetQueuedAuditMode(activeRun, method, parameters);
             aliaAuditProgress.Text = "";
             RenderActiveRun();
             ShowNotice(method switch
@@ -222,6 +232,7 @@ public partial class MainWindow
         finally
         {
             startingRun = false;
+            auditPreferences.IsEnabled = true;
             RefreshAvailability();
         }
     }
@@ -405,6 +416,7 @@ public partial class MainWindow
 
     private void RenderActiveRun()
     {
+        checkLiveReview?.Invoke();
         ActiveRunCard.Visibility = Visibility.Visible;
         string status = activeRun.Text("status");
         JsonNode? progress = activeRun?["progress"];
@@ -527,6 +539,7 @@ public partial class MainWindow
     private void ClearHistoryDetails()
     {
         historyDetailsRevision++;
+        clearHistoryReview?.Invoke();
         historyRun = null;
         RunDetailsCard.Visibility = Visibility.Collapsed;
         ReportsList.ItemsSource = Array.Empty<ReportRow>();
@@ -546,6 +559,7 @@ public partial class MainWindow
             return;
         }
         record["run_id"] ??= runId;
+        string previousReport = CorrectionRunId == runId ? CorrectionReportPath : "";
         historyRun = record;
         RunDetailsCard.Visibility = Visibility.Visible;
         HistoryDetailsTitle.Text = $"{PathName(record.Text("template_path"))} · {JsonFields.Label(record.Text("status"))}";
@@ -563,6 +577,7 @@ public partial class MainWindow
         var reports = record["reports"].Entries().Select(item => item.TextValue(item.Text("path")))
             .Where(path => path.Length > 0).Select(path => new ReportRow(path, PathName(path))).ToArray();
         ReportsList.ItemsSource = reports;
+        ReportsList.SelectedItem = reports.FirstOrDefault(r => r.Path == previousReport);
         ReportsList.Visibility = reports.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         ReportsEmpty.Visibility = reports.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
 
@@ -595,8 +610,12 @@ public partial class MainWindow
         }.Where(value => value.Length > 0));
     }
 
-    private void ReportSelection_Changed(object sender, SelectionChangedEventArgs args) =>
+    private void ReportSelection_Changed(object sender, SelectionChangedEventArgs args)
+    {
+        clearHistoryReview?.Invoke();
         OpenReportButton.IsEnabled = ReportsList.SelectedItem is ReportRow;
+        RefreshCorrectionAvailability();
+    }
 
     private async void OpenReport_Click(object sender, RoutedEventArgs args) =>
         await ExecuteUiAsync(() =>

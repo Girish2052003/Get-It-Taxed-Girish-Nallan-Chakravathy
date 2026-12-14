@@ -124,7 +124,8 @@ def _group_record(records, values, spec, unavailable=None):
         if unit is not None:
             units[field] = unit
     for measure in spec["measures"]:
-        if measure_fields(measure) and measure["heading"] not in (unavailable or {}):
+        if (measure_fields(measure) and measure["aggregate"] not in {"count_nonblank", "count_distinct"}
+                and measure["heading"] not in (unavailable or {})):
             if "expression" in measure:
                 candidates = {percentages.infer_expression_unit(measure["expression"], row.get("units", {})) for row in records}
                 demand(len(candidates) <= 1, "contradictory", "Grouped expression operands have inconsistent current units")
@@ -134,7 +135,7 @@ def _group_record(records, values, spec, unavailable=None):
             if unit is not None:
                 ev.number(values[measure["heading"]])
                 units[measure["heading"]] = unit
-    return {"row": refs, "refs": refs, "values": values,
+    return {"row": refs, "refs": refs, "values": values, "currency_basis": ev.currency_basis(records),
             "units": units, "evidence": {"unavailable_fields": unavailable or {}}}
 
 
@@ -253,7 +254,7 @@ def _project_record(original, values, columns, unavailable=None):
                    for column in columns if column.get("field") in original.get("evidence", {}).get("unavailable_fields", {})
                    and original["evidence"]["unavailable_fields"][column["field"]].get("partial_measure_contract")}
     return {"row": original["refs"], "refs": original["refs"], "values": values, "units": units,
-            "outer_nulls": nulls, "evidence": {"unavailable_fields": {**carried, **(unavailable or {})}}}
+            "currency_basis": ev.observed_currencies(original), "outer_nulls": nulls, "evidence": {"unavailable_fields": {**carried, **(unavailable or {})}}}
 
 
 def _project_receipt(spec, rows, output, selected=None, excluded=None):

@@ -3,14 +3,16 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 import re
 import threading
 from urllib.parse import quote
 
 import httpx
 
-from .config import ConfigurationError, check_endpoint
+from .config import ConfigurationError, check_endpoint, effective_token_limit, cost_budget_receipt
 from .json_adapter import extract_response, render_request, validate_adapter
+from .provider_contract import closed_contract, native_openai
 from .prompt_encoding import prompt_json, prompt_schema
 
 
@@ -134,6 +136,12 @@ def _response_metadata(protocol, response, role, output_limit):
         elif status == "completed" or reason == "stop":
             completion = "complete"
         usage_paths = {"input_tokens": ("prompt_eval_count",), "output_tokens": ("eval_count",)}
+    if protocol in ("openai_chat", "openai_responses"):
+        path = "prompt_tokens_details" if protocol == "openai_chat" else "input_tokens_details"
+        cached = field("usage", path, "cached_tokens")
+        total = field(*usage_paths["input_tokens"])
+        if type(cached) is int and type(total) is int and 0 <= cached <= total < (1 << 63):
+            usage_paths["cached_input_tokens"] = ("usage", path, "cached_tokens")
     usage = {name: value for name, path in usage_paths.items()
              if type(value := field(*path)) is int and 0 <= value < (1 << 63)}
     return {"protocol": protocol, "role": role if role in {"planner", "verifier", "repair"} else "other",
@@ -142,13 +150,20 @@ def _response_metadata(protocol, response, role, output_limit):
 
 
 class Budget:
-    def __init__(self, max_calls=100, max_tokens=1000000, *, calls=0, tokens=0):
+    def __init__(self, max_calls=100, max_tokens=1000000, *, calls=0, tokens=0, settings=None):
+        self.cost_settings = {key: (settings or {})[key] for key in
+                              ("max_run_cost_usd", "max_usd_per_million_tokens", "max_tokens_per_run")
+                              if key in (settings or {})}
+        if self.cost_settings:
+            max_tokens = min(max_tokens, effective_token_limit(self.cost_settings))
         self.max_calls, self.max_tokens = max_calls, max_tokens
         self.calls, self.tokens = calls, tokens
         self.lock = threading.Lock()
 
     def reserve(self, prompt: str, output_tokens: int) -> int:
         # UTF-8 bytes are deliberately conservative for prompt token estimation.
+        if not isinstance(prompt, str) or type(output_tokens) is not int or output_tokens < 0:
+            raise ProviderError("Invalid request reservation.")
         estimate = len(prompt.encode("utf-8")) + output_tokens
         with self.lock:
             if self.calls + 1 > self.max_calls or self.tokens + estimate > self.max_tokens:
@@ -163,7 +178,24 @@ class Budget:
     def snapshot(self):
         with self.lock:
             return {"calls": self.calls, "reserved_tokens": self.tokens,
-                    "token_accounting": "conservative UTF-8 bytes plus maximum output tokens"}
+                    "token_accounting": "conservative UTF-8 bytes plus maximum output tokens",
+                    **cost_budget_receipt(self.cost_settings, self.tokens)}
+
+
+def _unique_pairs(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate key in model output")
+        result[key] = value
+    return result
+
+
+def _finite_float(value):
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("Non-finite number in model output")
+    return number
 
 
 def parse_json(text: str):
@@ -171,7 +203,8 @@ def parse_json(text: str):
     if text.startswith("```") and text.endswith("```"):
         text = text[text.find("\n") + 1:-3].strip()
     try:
-        return json.loads(text, parse_constant=lambda value: (_ for _ in ()).throw(ValueError(value)))
+        return json.loads(text, object_pairs_hook=_unique_pairs, parse_float=_finite_float,
+                          parse_constant=lambda value: (_ for _ in ()).throw(ValueError(value)))
     except (ValueError, json.JSONDecodeError) as exc:
         raise ProviderError("The model returned invalid JSON; no proposed values were accepted.") from exc
 
@@ -200,18 +233,22 @@ def _validate_shape(value, schema, path="response"):
     types = {"object": dict, "array": list, "string": str, "integer": int,
              "number": (int, float), "boolean": bool, "null": type(None)}
     if isinstance(type_name, list):
-        if not any(isinstance(value, types[t]) for t in type_name):
+        if not any(isinstance(value, types[t]) and not (isinstance(value, bool) and t in ("number", "integer"))
+                   for t in type_name):
             raise ProviderError(f"{path} has an invalid type.")
     elif type_name in types and (not isinstance(value, types[type_name]) or
                                 type_name in {"number", "integer"} and isinstance(value, bool)):
         raise ProviderError(f"{path} has an invalid type.")
-    if "enum" in schema and value not in schema["enum"]:
+    if "enum" in schema and not any(value == option and isinstance(value, bool) == isinstance(option, bool)
+                                    for option in schema["enum"]):
         raise ProviderError(f"{path} is not an allowed value.")
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         if "minimum" in schema and value < schema["minimum"]:
             raise ProviderError(f"{path} must be at least {schema['minimum']}.")
         if "maximum" in schema and value > schema["maximum"]:
             raise ProviderError(f"{path} must be at most {schema['maximum']}.")
+    if isinstance(value, str) and "maxLength" in schema and len(value) > schema["maxLength"]:
+        raise ProviderError(f"{path} exceeds its maximum string length.")
     if isinstance(value, str) and "minLength" in schema and len(value) < schema["minLength"]:
         raise ProviderError(f"{path} must contain at least {schema['minLength']} character(s).")
     if isinstance(value, str) and "pattern" in schema and re.search(schema["pattern"], value) is None:
@@ -230,6 +267,8 @@ def _validate_shape(value, schema, path="response"):
             elif isinstance(schema.get("additionalProperties"), dict):
                 _validate_shape(item, schema["additionalProperties"], f"{path}.{key}")
     if isinstance(value, list):
+        if "maxItems" in schema and len(value) > schema["maxItems"]:
+            raise ProviderError(f"{path} exceeds its maximum item count.")
         if "minItems" in schema and len(value) < schema["minItems"]:
             raise ProviderError(f"{path} must contain at least {schema['minItems']} item(s).")
         for index, item in enumerate(value):
@@ -270,7 +309,8 @@ class ProviderGateway:
     def __init__(self, settings: dict, credentials=None, *, budget=None, transport=None, on_request=None):
         self.settings = settings
         self.credentials = credentials
-        self.budget = budget or Budget(settings.get("max_tool_calls", 100), settings.get("max_tokens_per_run", 1000000))
+        self.budget = budget or Budget(settings.get("max_tool_calls", 100), effective_token_limit(settings),
+                                   settings=settings)
         self.transport = transport
         self.on_request = on_request
 
@@ -316,7 +356,8 @@ class ProviderGateway:
                         if total > 32 * 1024 * 1024:
                             raise ProviderUnavailable("Model response exceeded the configured safety limit.")
                         parts.append(part)
-                    return json.loads(b"".join(parts))
+                    return json.loads(b"".join(parts), object_pairs_hook=_unique_pairs, parse_float=_finite_float,
+                                      parse_constant=_finite_float)
         except ProviderError:
             raise
         except (httpx.HTTPError, ValueError, OSError) as exc:
@@ -365,12 +406,19 @@ class ProviderGateway:
         if self.credentials and "api_key" not in profile:
             profile["api_key"] = self.credentials.get(profile.get("id", ""))
         wire_schema = _portable_schema(schema)
-        system = system + "\nReturn only a JSON value conforming to this schema:\n" + prompt_json(prompt_schema(wire_schema))
+        strict = profile.get("capabilities", {}).get("structured_output", False)
+        direct = native_openai(protocol, base)
+        constrained = strict is True and direct and closed_contract(wire_schema)
+        if constrained:
+            # The decoder already receives every field, enum and description.
+            # Keep all instructions and evidence while sending that schema once.
+            system += "\nReturn only JSON matching the provided response schema."
+        else:
+            system += "\nReturn only a JSON value conforming to this schema:\n" + prompt_json(prompt_schema(wire_schema))
         if not isinstance(user, str):
             user = prompt_json(user)
         limit = int(profile.get("max_output_tokens", 8192))
         messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
-        strict = profile.get("capabilities", {}).get("structured_output", False)
         if protocol == "json_http":
             adapter = validate_adapter(profile.get("adapter"))
             url = base + adapter["path"]
@@ -384,12 +432,12 @@ class ProviderGateway:
                 raise ProviderError("Choose a supported Chat Completions output limit field.")
             body = {"model": profile["model"], "messages": messages, limit_field: limit, "stream": False}
             if strict:
-                body["response_format"] = {"type": "json_schema", "json_schema": {"name": name, "strict": False, "schema": wire_schema}}
+                body["response_format"] = {"type": "json_schema", "json_schema": {"name": name, "strict": constrained, "schema": wire_schema}}
         elif protocol == "openai_responses":
             url = base + "/responses"
             body = {"model": profile["model"], "instructions": system, "input": user, "max_output_tokens": limit, "store": False}
             if strict:
-                body["text"] = {"format": {"type": "json_schema", "name": name, "strict": False, "schema": wire_schema}}
+                body["text"] = {"format": {"type": "json_schema", "name": name, "strict": constrained, "schema": wire_schema}}
         elif protocol == "anthropic":
             url = base + "/messages"
             body = {"model": profile["model"], "system": system, "messages": messages[1:], "max_tokens": limit}
@@ -416,9 +464,13 @@ class ProviderGateway:
                 body["temperature"] = temperature
         self._reasoning(profile, body)
         protected = {"messages", "input", "instructions", "system", "systemInstruction", "contents", "model", "tools", "tool_choice", "stream", "store", "max_tokens", "max_completion_tokens", "max_output_tokens", "response_format", "format", "text"}
+        if direct:
+            body["store"] = False
         if protocol == "json_http":
             protected.update(body)
         for key, value in profile.get("extra_body", {}).items():
+            if direct and key == "n" and (type(value) is not int or value != 1):
+                raise ProviderError("One audit request requires exactly one model answer.")
             if key in protected:
                 raise ProviderError(f"Advanced settings cannot override {key}.")
             if key in {"generationConfig", "options"} and isinstance(value, dict) and any(k in value for k in ("maxOutputTokens", "num_predict", "responseJsonSchema", "responseMimeType")):
@@ -437,7 +489,21 @@ class ProviderGateway:
         url, body = request["url"], request["body"]
         system, user, limit = request["system"], request["user"], request["output_tokens"]
         check_endpoint(url, self.settings)
-        self.budget.reserve(system + user, limit)
+        # Account for the schema, framing and advanced body options even
+        # when the response schema is transmitted only to the decoder.
+        prompt = prompt_json(body) if native_openai(protocol, profile["base_url"]) else system + user
+        if self.settings.get("max_run_cost_usd"):
+            # This cap is meaningful for text-token billing only. Never bill
+            # multiple completions or hidden remote histories against one.
+            extra = profile.get("extra_body", {})
+            if set(extra) - {"temperature", "top_p", "seed", "frequency_penalty", "presence_penalty",
+                              "stop", "verbosity", "min_p", "top_k", "repeat_penalty"}:
+                raise ProviderError("Use single-response text settings for a token-priced run budget.")
+            if protocol == "json_http":
+                raise ProviderError("A custom HTTP template cannot certify a single token-priced response.")
+            prompt = prompt_json(body)
+            limit += 512  # reserve protocol framing in addition to the complete serialized request
+        self.budget.reserve(prompt, limit)
         if self.on_request:
             self.on_request(self.budget.snapshot())
         response = self._http("POST", url, profile, body)

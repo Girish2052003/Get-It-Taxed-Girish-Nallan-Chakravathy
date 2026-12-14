@@ -65,13 +65,17 @@ class SourceBinder:
         self._active()
         original = logical
         aliases = aliases or {}
-        canonical = {field_key(key): value for key, value in aliases.items()}
+        canonical = {}
+        for key, value in aliases.items():
+            if canonical.setdefault(field_key(key), value) != value:
+                raise RuleError("contradictory", "Conflicting current field aliases for " + key)
+        explicit = field_key(logical) in canonical
         logical = canonical.get(field_key(logical), logical)
         exact = [field for field in table["columns"] if normalized(field) == normalized(logical)]
         if not exact:
             exact = [field for field in table["columns"] if field_key(field) == field_key(logical)]
-        basis, memory = "current_exact_heading", None
-        if not exact:
+        basis, memory = "current_explicit_alias" if explicit else "current_exact_heading", None
+        if not exact and not explicit:
             headers = {field_key(field) for field in table["columns"]}
             choices = []
             for label in self.labels:
@@ -129,6 +133,10 @@ class SourceBinder:
     def _scope_fields(self, table, requested, mapping, date_basis=None):
         bound, evidence = {}, {}
         for dimension in ("company", "branch", "date"):
+            if dimension == "date" and date_basis == "validity":
+                if "date" in requested:
+                    raise RuleError("contradictory", "A validity interval cannot also bind one master-row date.")
+                continue
             if dimension in requested:
                 logical = requested[dimension]
                 physical = self.bind_field(logical, table, dimension=dimension)
@@ -210,6 +218,10 @@ class SourceBinder:
                             if dimension in requested and requested[dimension] != field:
                                 raise RuleError("contradictory", "Source-specific scope mapping conflicts with the current general mapping.")
                             requested[dimension] = field
+                if intent.get("validity_master"):
+                    if date_basis != "transaction":
+                        raise RuleError("contradictory", "A validity interval cannot also select one snapshot.")
+                    date_basis = "validity"
                 scope_fields, scope_evidence = self._scope_fields(table, requested, mapping, date_basis)
                 # Row count still retains a real current physical population.
                 # An empty field map is invalid and must not invent a dummy key.

@@ -4,9 +4,9 @@ No floating-point financial arithmetic, executable workbook code, external data
 access, or implicit current date is used. Domain errors are distinguished from
 unresolved evidence, unsupported syntax and resource limits.
 """
-from datetime import date, timedelta
-from decimal import Decimal, ROUND_CEILING, ROUND_DOWN, ROUND_FLOOR, localcontext
 import re
+from datetime import date, timedelta
+from decimal import ROUND_CEILING, ROUND_DOWN, ROUND_FLOOR, Decimal, localcontext
 
 from . import formula_functions as base
 from .formula_wildcards import wildcard_pattern
@@ -14,8 +14,9 @@ from .formula_wildcards import wildcard_pattern
 MATH = {"ROUNDUP", "ROUNDDOWN", "TRUNC", "INT", "MOD", "QUOTIENT", "SIGN", "MROUND",
         "CEILING.MATH", "FLOOR.MATH", "POWER"}
 STATS = {"SUMPRODUCT", "SUMSQ", "MEDIAN", "LARGE", "SMALL", "RANK.EQ", "ROWS", "COLUMNS"}
-FINANCIAL = {"PMT", "PV", "FV", "NPV", "IPMT", "PPMT", "SLN", "SYD"}
-CALENDAR = {"NETWORKDAYS", "NETWORKDAYS.INTL", "WORKDAY", "WORKDAY.INTL", "WEEKDAY", "ISOWEEKNUM"}
+FINANCIAL = {"PMT", "PV", "FV", "NPV", "IPMT", "PPMT", "SLN", "SYD", "CUMIPMT", "CUMPRINC", "DDB"}
+CLOCK = {"TIME", "HOUR", "MINUTE", "SECOND"}
+CALENDAR = CLOCK | {"NETWORKDAYS", "NETWORKDAYS.INTL", "WORKDAY", "WORKDAY.INTL", "WEEKDAY", "ISOWEEKNUM"}
 TEXT = {"SUBSTITUTE", "REPLACE", "FIND", "SEARCH", "REPT", "CONCAT", "TEXTJOIN", "NUMBERVALUE",
         "VALUE", "TEXT", "CLEAN", "PROPER"}
 INFO = {"ISNUMBER", "ISTEXT", "ISLOGICAL", "ISBLANK", "N", "T"}
@@ -125,6 +126,10 @@ def _numeric_cells(ev, args):
 def _stats(ev, name, args):
     if name in {"ROWS", "COLUMNS"}:
         base._arity(name, args, 1)
+        if isinstance(args[0], base.ScalarFilterFallback):
+            # Calc can return #VALUE! even when the direct fallback value
+            # is valid. This is a compatibility gap, not an IFERROR input.
+            raise ValueError(f"{name} cannot verify the shape of an empty FILTER with a scalar fallback")
         matrix = base._matrix(args[0])
         return ev.number(len(matrix) if name == "ROWS" else len(matrix[0]))
     if name == "SUMPRODUCT":
@@ -173,7 +178,79 @@ def _stats(ev, name, args):
     return values[mid] if len(values) % 2 else ev.arithmetic("/", ev.arithmetic("+", values[mid-1], values[mid]), ev.number(2))
 
 
+def _cumulative(ev, name, args):
+    """Reconcile a closed amortization interval against individual payments."""
+    base._arity(name, args, 6)
+    ev.numbers(args)
+    rate, periods, present, first, last, timing = args
+    n, start, end, due = (base._integer(value) for value in (periods, first, last, timing))
+    if rate.numerator <= 0 or present.numerator <= 0 or not 1 <= start <= end <= n or due not in (0, 1):
+        raise base.FormulaError("#NUM!", "Cumulative payments require positive rate and principal, valid periods and timing")
+    payment = _financial(ev, "PMT", [rate, periods, present, ev.number(0), timing])
+    if ev.independent:
+        balance, result = present, ev.number(0)
+        for index in range(1, end + 1):
+            interest = ev.number(0) if due and index == 1 else _neg(ev, ev.arithmetic("*", balance, rate))
+            principal = ev.arithmetic("-", payment, interest)
+            balance = ev.arithmetic("+", balance, principal)
+            if index >= start:
+                result = ev.arithmetic("+", result, interest if name == "CUMIPMT" else principal)
+        return result
+    one = ev.number(1)
+    growth = ev.arithmetic("+", one, rate)
+
+    def after(count):
+        if not count:
+            return present
+        factor = _power(ev, growth, count)
+        annuity = ev.arithmetic("/", ev.arithmetic("-", factor, one), rate)
+        principal = ev.arithmetic("*", present, ev.arithmetic("/", factor, growth) if due else factor)
+        return ev.arithmetic("+", principal, ev.arithmetic("*", payment, annuity))
+
+    principal = ev.arithmetic("-", after(end), after(start-1))
+    if name == "CUMPRINC":
+        return principal
+    return ev.arithmetic("-", ev.arithmetic("*", payment, ev.number(end-start+1)), principal)
+
+
+def _declining_balance(ev, args):
+    base._arity("DDB", args, 4, 5)
+    ev.numbers(args)
+    cost, salvage, life, period = args[:4]
+    factor = args[4] if len(args) == 5 else ev.number(2)
+    duration, step = base._integer(life), base._integer(period)
+    if min(cost.numerator, salvage.numerator) < 0 or factor.numerator <= 0 or not 1 <= step <= duration:
+        raise base.FormulaError("#NUM!", "Invalid declining balance schedule")
+    if step > 10000:
+        raise ValueError("Depreciation period exceeds resource budget")
+    rate = ev.arithmetic("/", factor, life)
+    zero = ev.number(0)
+    if ev.compare(cost, salvage) <= 0:
+        return zero
+    if ev.independent:
+        value = cost
+        for _ in range(step):
+            cap = ev.arithmetic("-", value, salvage)
+            charge = ev.arithmetic("*", value, rate)
+            if ev.compare(charge, cap) > 0:
+                charge = cap
+            value = ev.arithmetic("-", value, charge)
+        return charge
+    remaining = ev.arithmetic("-", ev.number(1), rate)
+    if remaining.numerator <= 0:
+        return ev.arithmetic("-", cost, salvage) if step == 1 else zero
+    prior = ev.arithmetic("*", cost, _power(ev, remaining, step-1))
+    if ev.compare(prior, salvage) <= 0:
+        return zero
+    current = ev.arithmetic("*", prior, remaining)
+    return ev.arithmetic("-", prior, current if ev.compare(current, salvage) >= 0 else salvage)
+
+
 def _financial(ev, name, args):
+    if name in {"CUMIPMT", "CUMPRINC"}:
+        return _cumulative(ev, name, args)
+    if name == "DDB":
+        return _declining_balance(ev, args)
     if name == "NPV":
         if len(args) < 2:
             raise ValueError("NPV requires a rate and future cash flows")
@@ -270,7 +347,55 @@ def _weekend(value):
     raise base.FormulaError("#NUM!", "Invalid weekend code")
 
 
+def _clock(ev, name, args):
+    """Clock values are exact fractions of a day, independent of the workbook epoch."""
+    base._arity(name, args, 3 if name == "TIME" else 1)
+    ev.numbers(args)
+    if name == "TIME":
+        hour, minute, second = map(base._integer, args)
+        if any(abs(component) > 32767 for component in (hour, minute, second)):
+            raise ValueError("TIME component exceeds the supported integer range")
+        if ev.independent:
+            elapsed = timedelta(hours=hour, minutes=minute, seconds=second)
+            valid, remainder = elapsed.days >= 0, elapsed.seconds
+        else:
+            total = (hour * 60 + minute) * 60 + second
+            valid, remainder = total >= 0, total % 86400
+        if not valid:
+            raise base.FormulaError("#NUM!", "TIME cannot represent a negative duration")
+        # Nonterminating seconds/day stay rational inside nested functions.
+        # Publication still requires an explicit rounding rule in that case.
+        return ev.arithmetic("/", ev.number(remainder), ev.number(86400))
+
+    serial = args[0]
+    if serial.numerator < 0:
+        raise base.FormulaError("#NUM!", "Negative time serial")
+    # Do not silently wrap an out-of-calendar serial into a valid clock time.
+    limit = base.dates.date_serial(date.max, ev.date_system, ev.independent) + 1
+    if serial.numerator >= limit * serial.denominator:
+        raise ValueError("Time serial exceeds the workbook calendar")
+
+    # OOXML day fractions can land just short of an integral minute when
+    # serialized to 15 significant figures. Resolve HOURS and MINUTES at
+    # millisecond precision. SECOND rounds within the minute independently.
+    scale = 1 if name == "SECOND" else 1000
+    if ev.independent:
+        ticks = ev.arithmetic("*", serial, ev.number(86400 * scale))
+        rounded = int(ev.finish(ticks, {"places": 0, "mode": "half_up"}))
+        clock = timedelta(seconds=(rounded // scale) % 86400)
+        hours, remainder = divmod(clock.seconds, 3600)
+        minutes, seconds = divmod(remainder, 60)
+        return ev.number({"HOUR": hours, "MINUTE": minutes, "SECOND": seconds}[name])
+    denominator = serial.denominator
+    ticks = (serial.numerator % denominator) * (86400 * scale)
+    rounded = (2 * ticks + denominator) // (2 * denominator)
+    unit, modulus = {"HOUR": (3600, 24), "MINUTE": (60, 60), "SECOND": (1, 60)}[name]
+    return ev.number((rounded // (scale * unit)) % modulus)
+
+
 def _calendar(ev, name, args):
+    if name in CLOCK:
+        return _clock(ev, name, args)
     if name == "ISOWEEKNUM":
         base._arity(name, args, 1)
         return ev.number(base._day(ev, args[0]).isocalendar().week)
@@ -360,6 +485,12 @@ def _text(ev, name, args):
     if name in {"NUMBERVALUE", "VALUE"}:
         base._arity(name, args, 1, 1 if name == "VALUE" else 3)
         text = base._text(args[0]).strip()
+        if name == "VALUE" and text.startswith("("):
+            from .numeric_literals import parse_number_literal
+            parsed = parse_number_literal(text)
+            if parsed is None:
+                raise base.FormulaError("#VALUE!", "Invalid accounting amount")
+            return ev.number(parsed)
         decimal = base._text(args[1]) if len(args) >= 2 else "."
         group = base._text(args[2]) if len(args) == 3 else ","
         if len(decimal) != 1 or len(group) != 1 or decimal == group or decimal.isdigit() or group.isdigit():

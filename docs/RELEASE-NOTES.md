@@ -1,3 +1,16 @@
+# Get It Taxed 0.7.0
+
+This candidate adds a shared workspace for audit questions, business analysis and forecasts on Windows and Linux. See the [workspace guide](WORKSPACE.md) for examples. Existing local, hybrid and agentic mode choices remain available.
+
+* You can change a named numeric cutoff in the master workbook. The next audit checks the definition and recalculates the affected operations. External names, formula results and uncertain thresholds cannot serve as fixed inputs.
+* Forecasts check the underlying calendar periods in each group. Missing months can make a group ineligible even when another group has complete data.
+* The settings editor can recover after a provider is removed. You can review changes at the selected level without overriding a narrower preference. Resetting shared visual settings from deterministic mode preserves hidden AI budgets.
+* Large task receipts can span several database rows. The engine verifies their order and content before reuse. The HTML evidence view links to the complete records.
+
+Check [release validation](RELEASE-VALIDATION.md) before relying on an installation. A development build can produce partial reports. Review withheld cells and scope questions before using any figures.
+
+---
+
 # Get It Taxed 0.6.0
 
 Version **0.6.0** adds three execution choices and ALIA to the existing AICL foundation. All existing audit infrastructure, the original 63 adapters and compatible learned state remain part of the application. The registry now contains 69 executable adapters: 51 bundled methods and 18 optional adapters.

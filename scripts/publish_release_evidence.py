@@ -36,8 +36,8 @@ def validate_receipt(path, version):
     if receipt.get(field) != target:
         raise ValueError("Fresh evidence belongs to a different target release")
     if path.name == "v06-requirements-release.json":
-        from verify_v06_requirements import EXPECTED_IDS, PLATFORMS, validate_installed_alia_summary
-        if (version != "0.6.0" or receipt.get("status") != "release_validated" or receipt.get("publication_allowed") is not True
+        from verify_v06_requirements import CANDIDATE, EXPECTED_IDS, PLATFORMS, validate_installed_alia_summary
+        if (version != CANDIDATE or receipt.get("status") != "release_validated" or receipt.get("publication_allowed") is not True
                 or receipt.get("requirement_count") != 145 or [row.get("id") for row in receipt.get("requirements", [])] != EXPECTED_IDS
                 or any(row.get("status") != "validated" or row.get("release_gates_pending") for row in receipt["requirements"])
                 or set(receipt.get("native_platforms", [])) != PLATFORMS

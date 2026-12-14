@@ -14,7 +14,7 @@ from .language import RuleError, aggregate, expression, field_key, heading_defin
 from .source_binding import SourceBinder
 
 
-COMPILER_CONTRACT = 1
+COMPILER_CONTRACT = 6
 
 
 def unresolved(requirement, category, reason, *, clause=None, candidates=None):
@@ -188,7 +188,7 @@ def _named_group_measure(label, spec, definitions, schema, required):
         else:
             computed = expression(raw, schema | set(definitions))
             info = inspect_expression(computed)
-            if spec["aggregate"] in {"sum", "min", "max", "average"} and not info["strings"] and set(info["functions"]) <= NUMERIC_MEASURE_FUNCTIONS:
+            if spec["aggregate"] in {"sum", "min", "max", "average", "median"} and not info["strings"] and set(info["functions"]) <= NUMERIC_MEASURE_FUNCTIONS:
                 # Numeric row arithmetic belongs inside the aggregate's source
                 # availability check; a missing cost cannot erase other groups.
                 spec.pop("field")
@@ -217,6 +217,24 @@ def _selection_leaves(intent):
     yield from leaves(intent.get("having_where"))
 
 
+def _filter_reference(template, ref, owner):
+    """Resolve the current workbook name in the requesting sheet's scope."""
+    from ..workbook_references import resolve_formula_reference
+    if "name" not in ref:
+        return {"sheet": ref.get("sheet") or owner, "cell": ref["cell"]}
+    name = ref["name"]
+    try:
+        resolved = resolve_formula_reference(template, name, owner)
+    except ValueError as exc:
+        raise RuleError("dependency_blocked", str(exc), clause=name) from exc
+    if (not resolved.get("definitions") or "table" in resolved
+            or "range" not in resolved or ":" in resolved["range"]):
+        raise RuleError("ambiguous", "A named filter parameter must identify a single fixed worksheet cell.",
+                        clause=name)
+    return {"name": name, "definitions": resolved["definitions"],
+            "sheet": resolved["sheet"], "cell": resolved["range"]}
+
+
 def _bound_filter_cells(intent, requirement, template):
     cells = {(sheet["name"], cell["address"]): cell for sheet in template["sheets"] for cell in sheet["cells"]}
     refs = copy.deepcopy(requirement["refs"])
@@ -224,8 +242,8 @@ def _bound_filter_cells(intent, requirement, template):
         for clause in _selection_leaves(selection):
             if "value_cell" not in clause:
                 continue
-            ref = clause.pop("value_cell")
-            sheet, address = ref.get("sheet") or requirement["sheet"], ref["cell"]
+            ref = _filter_reference(template, clause.pop("value_cell"), requirement["sheet"])
+            sheet, address = ref["sheet"], ref["cell"]
             cell = cells.get((sheet, address), {})
             if cell.get("formula") or cell.get("data_type") != "n" or cell.get("value") is None:
                 raise RuleError("dependency_blocked", "A filter bound needs a current numeric input cell; formulas and output dependencies require their verified results.", clause=sheet + "!" + address)
@@ -246,6 +264,9 @@ def _bound_filter_cells(intent, requirement, template):
             original = {"sheet": sheet, "cell": address, "text": str(cell["value"])}
             if original not in refs:
                 refs.append(original)
+            if "name" in ref:
+                intent.setdefault("filter_parameters", []).append({**ref, "field": clause["field"],
+                                                                    "op": clause["op"], "value": value})
             clause.update(value=value, value_type="decimal")
     return {**requirement, "refs": refs}
 
@@ -288,6 +309,11 @@ def _bind_population(required, intent, binder, refs):
         except RuleError:
             return False
     for index, join in enumerate(joins, 1):
+        if validity := join.get("as_of"):
+            if index != 1:
+                raise RuleError("unsupported", "Join effective-dated records directly to their original events.")
+            assignments[0].add(validity["event"])
+            assignments[index].update((validity["start"], validity["end"]))
         for key in join["on"]:
             eligible = [i for i in range(index) if belongs(key["left"], populations[i])]
             prior = [i for i in eligible if key["left"] in assignments[i]]
@@ -305,10 +331,17 @@ def _bind_population(required, intent, binder, refs):
         if len(eligible) != 1:
             raise RuleError("ambiguous" if eligible else "missing", "A joined field must bind to exactly one named current input: " + field)
         assignments[eligible[0]].add(field)
+    if joins[0].get("as_of"):
+        event = joins[0]["as_of"]["event"]
+        specific = copy.deepcopy(intent.get("scope_fields_by_source", {}))
+        if specific.setdefault(titles[0], {}).setdefault("date", event) != event:
+            raise RuleError("contradictory", "The reporting date conflicts with the validity-join event date.")
+        intent = {**intent, "scope_fields_by_source": specific}
     relation, exclusions = binder.bind(sorted(assignments[0]), intent, refs)
     available = set(next(node for node in relation_specs(relation) if node.get("type") == "source")["fields"])
     for index, join in enumerate(joins, 1):
-        right, additional = binder.bind(sorted(assignments[index]), {**intent, "source": titles[index]}, refs)
+        right, additional = binder.bind(sorted(assignments[index]), {**intent, "source": titles[index],
+                                         "validity_master": bool(join.get("as_of"))}, refs)
         right_leaves = [node for node in relation_specs(right) if node.get("type") == "source"]
         renames = {name: "join" + str(index) + "." + name for name in right_leaves[0]["fields"] if name in available}
         _rename_relation(right, renames)
@@ -316,11 +349,22 @@ def _bind_population(required, intent, binder, refs):
         if not all(key["left"] in available for key in keys):
             raise RuleError("ambiguous", "A chained join key does not identify a previous projected input.")
         relation = {"type": "join", "left": relation, "right": right, "how": join["how"], "on": keys, "cardinality": join["cardinality"]}
+        if validity := join.get("as_of"):
+            if {validity["start"], validity["end"]} & set(renames):
+                raise RuleError("ambiguous", "Name distinct validity fields on the effective-dated source.")
+            relation["as_of"] = {**validity, "source": titles[index]}
         if join["how"] not in {"semi", "anti"}:
             available.update(right_leaves[0]["fields"])
         exclusions.extend(additional)
     selected = {node["table_id"] for node in relation_specs(relation) if node.get("type") == "source"}
-    return relation, [item for index, item in enumerate(exclusions) if item["table_id"] not in selected and item not in exclusions[:index]]
+    # Each named input proposes exclusions relative to itself. After all
+    # joins have bound their actual inputs, each remaining table has exactly
+    # one exclusion to verify, even if several inputs cited different labels.
+    by_id = {}
+    for item in exclusions:
+        if item["table_id"] not in selected:
+            by_id.setdefault(item["table_id"], item)
+    return relation, list(by_id.values())
 
 
 def _queries(requirement, intent, template, inventory, scope, guidance, advice, cancel, *, force_final_projection=False):
@@ -632,6 +676,11 @@ def _queries(requirement, intent, template, inventory, scope, guidance, advice, 
                 raise RuleError("missing", "The requested sort field is not a displayed output.", clause=order["field"])
             order_by.append({**order, "field": display, "value_type": "decimal" if display in numeric or order["field"] in numeric else "exact"})
         operation["order_by"] = order_by
+        if intent.get("ranking"):
+            if order_by[0]["field"] != intent["order_by"][0]["field"]:
+                raise RuleError("ambiguous", "Ranking needs an unambiguous heading without an inline definition.")
+            operation["ranking"] = dict(intent["ranking"])
+            order_by[0]["value_type"] = "decimal"
     validate_query_schema(operation, inventory)
     return operation, [item for item in binder.receipts if item["table_id"] in {leaf["table_id"] for leaf in leaves}]
 
@@ -714,7 +763,7 @@ def _partial_queries(requirement, intent, template, inventory, scope, guidance, 
 
 
 def intent_from_requirement(requirement, scope):
-    from .template_semantics import DESTINATION, SCOPE_LABELS
+    from .template_semantics import directed_caption, SCOPE_LABELS
     heading_refs = [ref for column in requirement.get("output_columns", []) for ref in column.get("refs", [])]
     captions = []
     for ref in requirement.get("refs", []):
@@ -723,13 +772,12 @@ def intent_from_requirement(requirement, scope):
         text = ref["text"].strip()
         if normalized(text.split(":", 1)[0]) in SCOPE_LABELS or re.fullmatch(r"[+\-]?[0-9.,]+", text):
             continue
-        destination = DESTINATION.search(text)
+        destination, text = directed_caption(text)
         if destination:
             target_sheet = (destination["quoted"] or destination["plain"] or ref["sheet"]).replace("''", "'")
             target_cell = destination["cell"].replace("$", "").upper()
             if (target_sheet, target_cell) != (requirement["sheet"], requirement["target"]):
                 continue
-            text = text[:destination.start()].strip()
         if text and text not in captions:
             captions.append(text)
     if not captions:
@@ -754,7 +802,7 @@ def compile_requirement(requirement, template, inventory, scope, *, intent=None,
                 raise RuleError("missing", "The named method is not uniquely available as approved, scoped procedural memory.")
             hint = candidates[0]
             pattern = hint.get("pattern", {})
-            if (pattern.get("kind") != "aggregate" or pattern.get("aggregate") not in {"sum", "count", "min", "max", "average"}
+            if (pattern.get("kind") != "aggregate" or pattern.get("aggregate") not in {"sum", "count", "min", "max", "average", "median"}
                     or pattern.get("grouping") or pattern.get("dependency_slots") or len(pattern.get("filters", [])) != len(intent.get("filters", []))):
                 raise RuleError("unsupported", "The approved method needs additional current bindings or a more detailed supported procedure.")
             intent = {**intent, "kind": "aggregate", "aggregate": pattern["aggregate"]}
@@ -762,7 +810,23 @@ def compile_requirement(requirement, template, inventory, scope, *, intent=None,
                 intent.pop("field", None)
             reused_method = {"id": hint["id"], "version": hint.get("version"), "pattern_sha256": fingerprint(pattern),
                              "binding_policy": "All operands, predicates, scope and output are freshly bound from the current template and source."}
-        if intent["kind"] == "expression":
+        if intent["kind"] == "scheme_listing":
+            from ..scheme_reports import compile_report
+            operation = compile_report(requirement, intent, inventory, scope)
+            dependencies, bindings = [], []
+        elif intent["kind"] == "invoice_margin":
+            from ..invoice_reports import compile_report
+            operation = compile_report(requirement, inventory, scope)
+            dependencies, bindings = [], []
+        elif intent["kind"] == "sales_return_report":
+            from ..sales_return_reports import compile_report
+            operation = compile_report(requirement, intent, inventory, scope)
+            dependencies, bindings = [], []
+        elif intent["kind"] == "observed_comparison":
+            from ..comparison_reports import compile_report
+            operation = compile_report(requirement, intent, inventory, scope)
+            dependencies, bindings = [], []
+        elif intent["kind"] == "expression":
             operation, dependencies = _expression_task(requirement, intent, template)
             bindings = []
         else:
@@ -781,6 +845,7 @@ def compile_requirement(requirement, template, inventory, scope, *, intent=None,
                 "requirement_refs": copy.deepcopy(requirement["refs"]),
                 "deterministic": {"compiler_contract": COMPILER_CONTRACT, "status": "compiled", "clause_coverage": intent.get("coverage", []),
                                   "bindings": bindings, "rules_sha256": fingerprint(intent),
+                                  **({"filter_parameters": intent["filter_parameters"]} if intent.get("filter_parameters") else {}),
                                   **({"partial_output_intents": [copy.deepcopy(column["unresolved"]) for column in operation.get("columns", []) if "unresolved" in column]}
                                      if any("unresolved" in column for column in operation.get("columns", [])) else {}),
                                   **({"reused_method": reused_method} if reused_method else {})}}

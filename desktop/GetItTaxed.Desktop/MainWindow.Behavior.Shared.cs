@@ -11,12 +11,13 @@ public partial class MainWindow
 {
     private static readonly IReadOnlyDictionary<string, string> BehaviorPages = new Dictionary<string, string>
     {
-        ["Audit"] = "audit", ["History"] = "history", ["Providers"] = "providers",
+        ["Workspace"] = "workspace", ["Audit"] = "audit", ["History"] = "history", ["Providers"] = "providers",
         ["Local models"] = "local_models", ["Runtime"] = "runtime", ["Audit memory"] = "audit_memory",
         ["Learning"] = "learning", ["Updates"] = "updates", ["Diagnostics"] = "diagnostics"
     };
     private static readonly IReadOnlyDictionary<string, string> BehaviorMethods = new Dictionary<string, string>
     {
+        ["workspace.run"] = "workspace_run", ["workspace.save"] = "workspace_save", ["workspace.reset"] = "workspace_reset",
         ["audit.start"] = "audit_start", ["audit.resume"] = "audit_resume", ["audit.cancel"] = "audit_cancel",
         ["demo.start"] = "demo_start", ["models.acceptance.start"] = "models_acceptance_start",
         ["settings.save"] = "settings_save", ["models.test"] = "models_test",
@@ -40,7 +41,7 @@ public partial class MainWindow
     private readonly Queue<JsonObject> behaviorPending = new();
     private readonly SemaphoreSlim behaviorFlushGate = new(1, 1);
     private readonly string behaviorSession = Guid.NewGuid().ToString("N");
-    private string behaviorPage = "audit", behaviorPreviousPage = "audit", behaviorScope = "";
+    private string behaviorPage = "workspace", behaviorPreviousPage = "workspace", behaviorScope = "";
     private long behaviorEnteredAt = Environment.TickCount64, behaviorLastInput = Environment.TickCount64;
     private long behaviorRevision;
     private bool behaviorLoaded, behaviorEnabled, behaviorPersonalization, behaviorReading, behaviorDirty, behaviorApplying;
@@ -159,6 +160,9 @@ public partial class MainWindow
         {
             behaviorPending.Clear(); behaviorRevision++; behaviorSuggestion = new(); behaviorVisibleActions = [];
             RenderBehaviorSuggestions([]); behaviorScope = nextScope;
+            clearLiveReview?.Invoke();
+            clearHistoryReview?.Invoke();
+            ResetComparisonSelection();
             correctionRevision++; correctionEntries = []; correctionReviews.ItemsSource = Array.Empty<CorrectionEntry>();
             correctionDetails.Text = ""; correctionLoadedRun = "";
         }
@@ -483,7 +487,8 @@ public partial class MainWindow
                 "A failed ordinary action did not produce its typed, value-free operational outcome.");
             evidence["request_payload_and_error_text_excluded"] = true;
 
-            await ReadBehaviorSuggestionsAsync();
+            await ExerciseRecommendationDraftAsync();
+            evidence["recommendation_preserved_drafts"] = true;
             LearningRequire(behaviorVisibleActions.Length > 0 && behaviorSuggestion.Number("actions_performed", -1) == 0,
                 "Existing-page suggestions were absent or performed an action without a click.");
             LearningRequire(!behaviorSuggestion.Flag("learned"), "A fresh user session claimed evaluated personalization without independent training groups.");

@@ -24,12 +24,14 @@ def iso_day(value):
     return date.fromisoformat(value)
 
 
-def _year(token, companion=None):
+def _year(token, companion=None, window_start=None):
     if token is None:
         return None
     if len(token) == 2:
+        if window_start is not None:
+            return window_start + (int(token) - window_start) % 100
         if companion is None or len(companion) != 4:
-            raise _Ambiguous("A two-digit year needs an explicitly stated century in the other period endpoint")
+            raise _Ambiguous("Specify the century using four-digit years or set 'Year window starts' to the first year of the 100-year window.")
         return int(companion) // 100 * 100 + int(token)
     return int(token)
 
@@ -67,11 +69,88 @@ def _endpoint(token, order):
     return year, _MONTHS[month.casefold()], int(day) if day else None
 
 
-def parse_period(text):
+PERIOD_OPTIONS = {"year window starts": "window_start", "two-digit year window starts": "window_start",
+                  "period date order": "date_order"}
+
+
+def period_options(settings):
+    """Decode only current explicit settings. Never use a wall clock or OS pivot year."""
+    options = {}
+    for label, value in settings:
+        key = PERIOD_OPTIONS[label]
+        value = str(value).strip().lower()
+        if key == "window_start":
+            if not re.fullmatch(r"[0-9]{4}", value) or not 1 <= int(value) <= 9900:
+                raise ValueError("Year window starts needs a four-digit year from 0001 through 9900.")
+            value = int(value)
+        else:
+            value = {"day first": "day_first", "month first": "month_first",
+                     "dmy": "day_first", "mdy": "month_first"}.get(value.replace("-", " "))
+            if not value:
+                raise ValueError("Period date order must say day first (DMY) or month first (MDY).")
+        if options.setdefault(key, value) != value:
+            raise ValueError("Conflicting current declarations for " + label + ".")
+    return options
+
+
+def _named_period(text):
+    """Return a complete calendar/fiscal period, or None for ordinary date syntax."""
+    # The year on fiscal declarations denotes the start year, never a guess about
+    # the user's jurisdiction or accounting calendar. The starting month is required.
+    prefix = r"(?:(?:sample |audit |report(?:ing)? )?period\s*:\s*)?"
+    declaration = re.fullmatch(prefix + r"(.+?)\.?\s*", text.strip(), re.I)
+    if not declaration:
+        return None
+    label = declaration[1]
+    quarter = re.fullmatch(r"(?:calendar\s+)?(?:q|quarter\s*)([1-4])\s+(?:of\s+)?(\d{4})", label, re.I)
+    year = re.fullmatch(r"calendar year\s+(\d{4})", label, re.I)
+    fiscal = re.fullmatch(
+        rf"(?:(?:q|quarter\s*)([1-4])\s+(?:of\s+)?)?(?:fy|fiscal year|financial year)\s+"
+        rf"(?:(\d{{4}})(?:[-/](\d{{2}}|\d{{4}}))?\s+)?(?:starting|starts|beginning)\s+"
+        rf"(?:0?1[\s-]+)?({_MONTH})(?:[\s-]+(\d{{4}}))?", label, re.I)
+    if quarter:
+        first = date(int(quarter[2]), 1 + (int(quarter[1]) - 1) * 3, 1)
+        duration = 3
+    elif year:
+        first = date(int(year[1]), 1, 1)
+        duration = 12
+    elif fiscal:
+        q, initial, end_year, month, anchor_year = fiscal.groups()
+        if not (initial or anchor_year) or initial and anchor_year and initial != anchor_year:
+            raise _Ambiguous("Specify one fiscal start year and month.")
+        initial = int(initial or anchor_year)
+        start_month = _MONTHS[month.casefold()]
+        final = initial + int(start_month != 1)
+        if end_year and str(final).zfill(4)[-len(end_year):] != end_year:
+            raise ValueError("Fiscal year label contradicts the starting month and year.")
+        first = date(initial, start_month, 1)
+        if q:
+            first = iso_day(add_months(first.isoformat(), (int(q) - 1) * 3))
+        duration = 3 if q else 12
+    elif re.search(r"\b(?:fy|fiscal year|financial year|calendar year|quarter|q[0-9])\b", label, re.I):
+        raise _Ambiguous("Give one complete quarter or year with its calendar basis, or a full date range.")
+    else:
+        return None
+    return first.isoformat(), add_months(first.isoformat(), duration - 1, True), label
+
+
+def parse_period(text, *, window_start=None, date_order=None):
     """Recognize a contiguous inclusive range or single dated month/day in prose."""
     result = {"status": "unrecognized", "start": None, "end": None, "evidence": "", "reason": "No recognized period"}
     if not isinstance(text, str):
         return result
+    try:
+        if window_start is not None and (type(window_start) is not int or not 1 <= window_start <= 9900):
+            raise ValueError("Invalid 100-year window.")
+        if date_order not in (None, "day_first", "month_first"):
+            raise ValueError("Invalid explicit date order.")
+        named = _named_period(text)
+        if named:
+            start, end, label = named
+            return {**result, "status": "resolved", "start": start, "end": end, "evidence": label, "reason": ""}
+    except (_Ambiguous, ValueError, OverflowError) as exc:
+        return {**result, "status": "ambiguous" if isinstance(exc, _Ambiguous) else "invalid",
+                "evidence": text, "reason": str(exc)}
     matches = list(_RANGE.finditer(text))
     if len(matches) == 1:
         m = matches[0]
@@ -93,7 +172,7 @@ def parse_period(text):
         return {**result, "status": "ambiguous", "evidence": text, "reason": "Multiple periods present"}
     result["evidence"] = m.group().rstrip(".")
     try:
-        orders = {_numeric_order(t) for t in (a, b)} - {None}
+        orders = {_numeric_order(a), _numeric_order(b), date_order} - {None}
         if len(orders) > 1:
             raise _Ambiguous("Numeric day/month order conflicts across the range")
         order = next(iter(orders), None)
@@ -107,13 +186,13 @@ def parse_period(text):
         if a_year is None and b_year is None:
             raise _Ambiguous("Period needs at least one stated year")
         crosses_year = (am, ad or 1) > (bm, bd or 31)
-        ay, by = _year(a_year, b_year), _year(b_year, a_year)
+        ay, by = _year(a_year, b_year, window_start), _year(b_year, a_year, window_start)
         # Explicit adjacent 99-to-00 year tokens anchor a century rollover,
         # independent of the endpoints' month/day order. The month-order
         # heuristic below applies only when an endpoint omits its year.
-        if a_year == "99" and b_year is not None and len(b_year) == 4 and by % 100 == 0:
+        if window_start is None and a_year == "99" and b_year is not None and len(b_year) == 4 and by % 100 == 0:
             ay = by - 1
-        if b_year == "00" and a_year is not None and len(a_year) == 4 and ay % 100 == 99:
+        if window_start is None and b_year == "00" and a_year is not None and len(a_year) == 4 and ay % 100 == 99:
             by = ay + 1
         if ay is None:
             ay = by - int(crosses_year)

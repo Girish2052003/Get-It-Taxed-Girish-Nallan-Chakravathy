@@ -32,6 +32,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from benchmark_unique_workbooks import NS, _positive, _source_path, footprint, raw_records, fixture_header, HEADER_CELLS
 from getittaxed import __version__
 from getittaxed.config import atomic_json
+from getittaxed.ledger import task_receipt
 from getittaxed.relations import schema_family_id
 from getittaxed.requirements import make_manifest
 from getittaxed.service import Application
@@ -313,8 +314,8 @@ def verify_run(record, data_dir, oracle):
     verify_inventory(inventory, oracle["manifest"], files, rows)
     with closing(sqlite3.connect(Path(data_dir) / "audit.db")) as db, db:
         db.row_factory = sqlite3.Row
-        tasks = list(db.execute("SELECT task_id,state,attempts,receipt FROM audit_tasks WHERE run=?",
-                               (record["run_id"],)))
+        tasks = [{**dict(row), "receipt": task_receipt(db, row)} for row in db.execute(
+            "SELECT run,branch,logical,task_id,state,attempts,receipt FROM audit_tasks WHERE run=?", (record["run_id"],))]
         publications = list(db.execute("SELECT state,attempts FROM audit_publication WHERE run=?", (record["run_id"],)))
     if {task["task_id"] for task in tasks} != {COUNT_TASK, SUM_TASK, MEAN_TASK} or len(tasks) != 3:
         raise AssertionError("Persisted scheduler did not execute exactly the independently expected tasks")

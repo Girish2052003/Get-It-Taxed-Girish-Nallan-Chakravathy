@@ -26,7 +26,7 @@ def _unescape(value):
 
 
 def _sections(code):
-    sections, raw, tokens, condition = [], [], [], None
+    sections, raw, tokens, condition, printed_percent = [], [], [], None, False
     index, quoted = 0, False
     while index < len(code):
         character = code[index]
@@ -35,8 +35,11 @@ def _sections(code):
         if character in ("\\", "_", "*") and not quoted:
             if index + 1 == len(code):
                 raise ValueError("Number format ends in an incomplete escape or spacing instruction.")
+            if character in ("\\", "*") and code[index + 1] == "%":
+                printed_percent = True
             raw.extend(code[index:index + 2]); index += 2; continue
         if quoted:
+            printed_percent |= character == "%"
             raw.append(character); index += 1; continue
         if character == "[":
             end = code.find("]", index + 1)
@@ -57,14 +60,14 @@ def _sections(code):
             # operators. Their original text remains available in the receipt.
             raw.extend(code[index:end + 1]); index = end + 1; continue
         if character == ";":
-            sections.append({"code": "".join(raw), "tokens": "".join(tokens), "condition": condition})
-            raw, tokens, condition = [], [], None
+            sections.append({"code": "".join(raw), "tokens": "".join(tokens), "condition": condition, "printed_percent": printed_percent})
+            raw, tokens, condition, printed_percent = [], [], None, False
         else:
             raw.append(character); tokens.append(character)
         index += 1
     if quoted:
         raise ValueError("Number format has an unclosed quoted literal.")
-    sections.append({"code": "".join(raw), "tokens": "".join(tokens), "condition": condition})
+    sections.append({"code": "".join(raw), "tokens": "".join(tokens), "condition": condition, "printed_percent": printed_percent})
     if len(sections) > 4:
         raise ValueError("Number format has more than four sections.")
     if any(part["condition"] is not None for part in sections[2:]):
@@ -115,7 +118,7 @@ def analyze_number_format(code, value):
         if count and scaled_commas:
             raise ValueError("Combined percentage and comma scaling is not a plain percentage display.")
         answer.update(status="resolved", section=chosen, section_code=part["code"], conditional=conditional,
-                      percentage_scaling=count == 1, display_multiplier="100" if count else "1",
+                      printed_percent=part["printed_percent"], percentage_scaling=count == 1, display_multiplier="100" if count else "1",
                       required_unit="fraction" if count else None)
     except (ValueError, InvalidOperation) as exc:
         answer["reason"] = str(exc)
@@ -291,6 +294,10 @@ def check_write_format(write, fields, *, original_formula=None, overrides=()):
     unit = write.get("unit")
     if unit is not None and unit not in {"fraction", "percent_points"}:
         return {**observed, "category": "percentage_unit", "reason": "The numeric output declares an unsupported percentage unit."}, None
+    if unit == "fraction" and analysis["printed_percent"] and not analysis["percentage_scaling"]:
+        return {**observed, "category": "percentage_unit",
+                "reason": "A literal percent sign displays the stored fraction without multiplying by 100. "
+                          "Use a percentage format or supply verified percentage points."}, None
     if analysis["percentage_scaling"] and unit != "fraction":
         unchanged_formula = formula and write.get("value") == original_formula and original_formula
         if unit is None and unchanged_formula:

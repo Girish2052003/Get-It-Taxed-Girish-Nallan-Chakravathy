@@ -27,6 +27,7 @@ from .audit_memory_patterns import (CORRECTIONS, historical_labels, history_patt
 from .audit_memory_style import historical_styles
 from .audit_memory_guidance import correction_guidance, validate_guidance
 from .contracts import canonical, fingerprint, valid_checks, valid_result, validate_plan
+from .ledger import task_receipt
 from .paths import normalize_system_path
 from .workbooks import digest_file, inspect_template
 
@@ -971,12 +972,12 @@ class MemoryStore:
                 if not scope.get("company") or branch.get("status") != "verified" or branch.get("issues"):
                     raise ValueError("Each learned branch must have a verified explicit company scope")
                 key = json.dumps([scope.get("company"), scope.get("branch")], ensure_ascii=False)
-                rows = db.execute("SELECT task_id,state,receipt,attempts FROM audit_tasks WHERE run=? AND branch=?", (directory.name, key)).fetchall()
+                rows = db.execute("SELECT run,branch,logical,task_id,state,receipt,attempts FROM audit_tasks WHERE run=? AND branch=?", (directory.name, key)).fetchall()
                 if {row["task_id"] for row in rows} != {task["id"] for task in plan["tasks"]} or not rows:
                     raise ValueError("Local task receipts do not cover the learned execution plan")
                 learned_tasks, repaired = [], []
                 for row in rows:
-                    receipt = json.loads(row["receipt"]) if row["receipt"] else {}
+                    receipt = json.loads(task_receipt(db, row)) if row["receipt"] else {}
                     if row["state"] != "verified" or not valid_result(receipt.get("result")) or not valid_checks(receipt.get("verification")):
                         raise ValueError("Unverified task receipts cannot become trusted learning")
                     original = next(t for t in plan["tasks"] if t["id"] == row["task_id"])

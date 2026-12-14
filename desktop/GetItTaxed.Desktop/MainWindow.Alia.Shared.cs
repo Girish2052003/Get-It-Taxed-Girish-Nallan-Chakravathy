@@ -52,7 +52,21 @@ public partial class MainWindow
         public override string ToString() => JsonFields.Label(Value.Text("kind")) + " · " + JsonFields.Label(Value.Text("state"))
             + " · " + Value.NumberText("passes", "0") + " passes · " + Value.NumberText("failures", "0") + " failures";
     }
-    private string SelectedAuditMode => auditModeButtons.FirstOrDefault(item => item.Value.IsChecked is true).Key ?? "agentic";
+    private string SelectedAuditMode => auditModeButtons.FirstOrDefault(item => item.Value.IsChecked is true).Key ?? "deterministic";
+    // The sample RPCs take no parameters. Show their fixed modes until the first status arrives.
+    private static string SetQueuedAuditMode(JsonObject run, string method, JsonObject? input)
+    {
+        string mode = method switch
+        {
+            "demo.start" => "deterministic",
+            "models.acceptance.start" => "agentic",
+            "audit.start" => input.Text("execution_mode"),
+            _ => throw new ArgumentOutOfRangeException(nameof(method))
+        };
+        run["execution_mode"] = mode;
+        run["execution_mode_contract"] = 1;
+        return mode;
+    }
     private static string AuditModeLabel(JsonNode? run)
     {
         if (run is null || run.Text("run_id").Length == 0) return "No audit selected";
@@ -63,13 +77,24 @@ public partial class MainWindow
     private bool ModeHasProviders()
     {
         var profiles = settings["profiles"].Entries().Select(profile => profile.Text("id")).ToHashSet(StringComparer.Ordinal);
-        return new[] { "planner", "verifier", "repair" }.All(role => settings["roles"].Text(role).Length > 0 && profiles.Contains(settings["roles"].Text(role)));
+        var routes = AuditAdviceRoles;
+        return new[] { "planner", "verifier", "repair" }.All(role => routes.Text(role).Length > 0 && profiles.Contains(routes.Text(role)));
     }
-    private void ValidateAuditMode(string mode, bool reviewedPlan)
+    private async Task ValidateAuditModeAsync(string mode, bool reviewedPlan)
     {
         if (!AuditModes.Any(item => item.Id == mode)) throw new UserInputException("Choose one of the three audit modes.");
         if (mode == "agentic" && !reviewedPlan && !ModeHasProviders())
-            throw new UserInputException("Full agentic execution needs saved planner, verifier and repair profiles. Configure them in Providers, or explicitly select deterministic or hybrid execution.");
+        {
+            var profile = await RequestAsync("workspace.settings", new() { ["mode"] = mode });
+            var profiles = settings["profiles"].Entries().Select(item => item.Text("id")).ToHashSet(StringComparer.Ordinal);
+            foreach (string role in new[] { "planner", "verifier", "repair" })
+            {
+                string route = profile["effective"].Text(role + "_profile", "(inherit)");
+                if (route == "(inherit)") route = settings["roles"].Text(role);
+                if (route.Length == 0 || !profiles.Contains(route))
+                    throw new UserInputException("Full agentic execution needs saved planner, verifier and repair profiles. Configure them in Providers, or explicitly select deterministic or hybrid execution.");
+            }
+        }
     }
     private void AuditModeChanged()
     {
@@ -90,7 +115,7 @@ public partial class MainWindow
         bool configured = ModeHasProviders();
         var profiles = settings["profiles"].Entries().ToDictionary(profile => profile.Text("id"), StringComparer.Ordinal);
         bool endpointsUsable = configured && new[] { "planner", "verifier", "repair" }.All(role =>
-            Uri.TryCreate(profiles[settings["roles"].Text(role)].Text("base_url"), UriKind.Absolute, out var address)
+            Uri.TryCreate(profiles[AuditAdviceRoles.Text(role)].Text("base_url"), UriKind.Absolute, out var address)
             && (address.IsLoopback || settings.Text("network_mode") == "online" && settings.Flag("allow_remote_ai")));
         string suggested = endpointsUsable ? "hybrid" : "deterministic";
         string reason = endpointsUsable ? "Your saved model roles and network policy allow optional AI assistance. Local-first execution can escalate requirements while preserving completed local work."

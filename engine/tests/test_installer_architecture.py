@@ -133,6 +133,7 @@ class InstallerPayloadIntegrityTests(unittest.TestCase):
             self.assertTrue(checked["exact_archive_population_verified"])
             self.assertFalse(checked["native_execution_tested_by_inspection"])
             self.assertEqual(checked["archive_sha256"], hashlib.sha256(path.read_bytes()).hexdigest())
+            self.assertEqual(checked["manifest_sha256"], hashlib.sha256(files["manifest.json"]).hexdigest())
             with self.archive({**files, "app/engine/python.exe": b"changed after manifest"}) as archive:
                 path.write_bytes(archive.fp.getvalue())
             with self.assertRaisesRegex(ValueError, "bytes differ"):
@@ -191,6 +192,43 @@ class InstallerPayloadIntegrityTests(unittest.TestCase):
             stale.write_bytes(b"old native extension")
             with self.assertRaisesRegex(AssertionError, "stale, missing, or unlisted"):
                 installer.installed_population(root, "win-x64")
+
+    def test_setup_and_installed_payload_bind_to_same_universal_assembly(self):
+        files, manifest = self.fixture()
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for name, value in files.items():
+                target = root / ("package-manifest.json" if name == "manifest.json" else name)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(value)
+            setup = root / "test-setup.exe"
+            setup.write_bytes(b"synthetic setup")
+            path = root / "universal-build.json"
+            payloads = [dict(platform=platform, version=manifest["version"], archive_sha256=str(index)*64,
+                             application_files=len(manifest["files"]),
+                             launcher_sha256=installer.sha256_file(root / "GetItTaxed.Launcher.exe"),
+                             manifest_sha256=installer.sha256_file(root / "package-manifest.json"))
+                        for index, platform in enumerate(installer.PLATFORMS)]
+            receipt = dict(schema=1, assembly_status="compiled", x86_included=True, version=manifest["version"],
+                           setup_sha256=installer.sha256_file(setup), payloads=payloads)
+            path.write_text(json.dumps(receipt), encoding="utf-8-sig")
+            assembly = installer.checked_windows_assembly(setup)
+            self.assertEqual(assembly["assembly_receipt_sha256"], installer.sha256_file(path))
+            inputs = assembly["input_portable_commitments"]
+            self.assertEqual(set(inputs), set(installer.PLATFORMS))
+            installer.check_installed_payload(root, manifest, inputs["win-x64"])
+            for name in ("package-manifest.json", "GetItTaxed.Launcher.exe"):
+                target = root / name
+                original = target.read_bytes()
+                target.write_bytes(original + b" ")
+                with self.subTest(name=name), self.assertRaises(ValueError):
+                    installer.check_installed_payload(root, manifest, inputs["win-x64"])
+                target.write_bytes(original)
+            for change in (dict(payloads=payloads[:-1]), dict(payloads=payloads+[payloads[0]]),
+                           dict(setup_sha256="b"*64), dict(version="0.0.0"), dict(x86_included=1)):
+                path.write_text(json.dumps({**receipt, **change}), encoding="utf-8")
+                with self.subTest(change=change), self.assertRaises(ValueError):
+                    installer.checked_windows_assembly(setup)
 
 
 if __name__ == "__main__":

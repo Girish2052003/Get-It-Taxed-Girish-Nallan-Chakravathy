@@ -91,11 +91,7 @@ class _AttemptBudget:
 
     def __init__(self, context, task):
         settings = _config(context)
-        self.shared = SharedBudget(
-            Path(context["run_dir"]) / "model-budget.sqlite",
-            settings.get("max_tool_calls", 100),
-            settings.get("max_tokens_per_run", 1000000),
-        )
+        self.shared = SharedBudget.for_run(Path(context["run_dir"]) / "model-budget.sqlite", settings)
         self.remaining = context.get("max_tool_calls", settings.get("max_tool_calls", 100))
         self.charged = 0
         self.key = fingerprint(
@@ -377,7 +373,7 @@ def execute_task(task, context):
             "phase": _PHASE[attempt],
             "mode": "deterministic_reinspection",
         }
-        if result.get("status") != "computed":
+        if result.get("status") not in {"computed", "partial"}:
             result["reason"] = f"Deterministic reinspection: {result.get('reason') or 'Unresolved'}"[:1200]
         return result
     budget = None
@@ -498,7 +494,7 @@ def execute_task(task, context):
         repaired_context = {**context, "upstream": {dep: upstream[dep] for dep in effective["depends_on"]}}
         result = execution.execute_task(effective, repaired_context)
         result.update(effective_task=effective, repair_receipt=receipt)
-        if result.get("status") != "computed":
+        if result.get("status") not in {"computed", "partial"}:
             result["reason"] = f"Reviewed {_PHASE[attempt]} operation: {result.get('reason') or 'Unresolved'}"[
                 :1200
             ]

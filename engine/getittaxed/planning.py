@@ -8,16 +8,19 @@ from decimal import InvalidOperation
 from pathlib import Path
 
 from openpyxl.formula.tokenizer import Tokenizer
-from openpyxl.utils.cell import get_column_letter, range_boundaries
+from openpyxl.utils.cell import coordinate_to_tuple, get_column_letter, range_boundaries
 
-from .calendar_math import parse_period
+from .calendar_math import PERIOD_OPTIONS, parse_period, period_options
 from .config import atomic_json, planning_page_bytes
 from .contracts import (
     PlanError,
+    address,
     fingerprint,
     graph_issues,
+    named,
     query_is_tabular,
     query_output_offsets,
+    require,
     validate_plan,
 )
 from .planning_context import (
@@ -61,11 +64,11 @@ For tabular output, preserve each inventoried column_offset with operation.colum
 Only when the complete current population, row selection and order are independently established, a final table may set partial_output_contract:1 to retain independently verified cells while other requested columns remain unresolved. Keep every inventoried output heading and physical offset. An unresolved column uses unresolved:{category,reason,requested_expression,required_fields} instead of field/expression; cite the original request and identify the missing inputs. Never replace unknown values with zero, an empty successful result or a remembered answer. Unknown population, filters, join cardinality, grouping or order keys block the complete task. Partial tables remain visibly partial and cannot supply downstream task variables. Existing computed table contracts remain unchanged.
 A cell has sheet,cell,kind (output|observation|formula|unresolved),reason,task_id. Classify additional table footprints/tails; preserved cells and original formulas are handled locally.
 A task has id Sheet!A1,sheet,target,kind,depends_on,operation,requirement_refs [{sheet,cell,text}]. Cite every original requirement plus any numeric thresholds; retain cross-sheet citations. Worksheet-level notes without a cell use {sheet,instruction_id,text}. A reference can omit text when unambiguous. To cite all entries of a requirement, add requirement_ids:[id] and requirement_refs:[] plus any extra refs. When a requirement is paged, read its entire document before declaring a task. Return an explicit unresolved task with category and reason for insufficient evidence.
-kind equals operation.type: aggregate,table,lookup,expression,observation,unresolved. Queries specify exactly one table_id OR relation. Relations: {type:family,family_id,fields?,scope_fields?}, {type:source,table_id,fields?,scope_fields?}, {type:union,inputs:[relations],types?}, {type:join,left,right,how:inner|left|full|semi|anti,on:[{left,right,type:text|decimal|date|exact}],cardinality:one_to_one|one_to_many|many_to_one|many_to_many}. fields maps logical->physical. For a different source dataset a population_exclusions entry binds table_id or family_id, reason:'different_dataset', requirement:{sheet,cell,text}, selected:{table_id,kind,value}, candidate:{kind,value}. kind identifies an actual header, preamble, sheet or native_name. Show contrasting source labels and the original template request; read table details. Never infer exclusion from filename resemblance. Reconcile all applicable partitions; use full family for repeated exports.
-An intermediate relation can group before joining: {type:group,input:<relation>,group_by:[fields],measures:[{heading,aggregate:sum|count|min|max|average|single,field?,value_type?}],filters?,deduplicate?,deduplicate_by?,rounding?}. Output fields are the group keys followed by measure headings. count omits field; single requires one consistent nonmissing value per group and permits value_type exact|text|decimal|date. Aggregate each input at its required grain before a join when joining raw details would multiply amounts. Project a relation with {type:project,input:<relation>,columns:[{heading,field|expression,value_type?:exact|text|decimal|date,nullable?:boolean,unit?:fraction|percent_points}],rounding?}. nullable applies only to field projection. Each expression uses input fields and current grounded operation constants, never sibling projection outputs. Outer filters can select a projected ratio. Missing operands, inconsistent single values and zero denominators are unresolved evidence, never automatic zero. All stage literals, filters, deduplication and rounding require current template grounding.
+kind equals operation.type: aggregate,table,lookup,expression,observation,unresolved. Queries specify exactly one table_id OR relation. Relations: {type:family,family_id,fields?,scope_fields?}, {type:source,table_id,fields?,scope_fields?}, {type:union,inputs:[relations],types?}, {type:join,left,right,how:inner|left|right|full|semi|anti,on:[{left,right,type:text|decimal|date|exact}],cardinality:one_to_one|one_to_many|many_to_one|many_to_many}. fields maps logical->physical. For a different source dataset a population_exclusions entry binds table_id or family_id, reason:'different_dataset', requirement:{sheet,cell,text}, selected:{table_id,kind,value}, candidate:{kind,value}. kind identifies an actual header, preamble, sheet or native_name. Show contrasting source labels and the original template request; read table details. Never infer exclusion from filename resemblance. Reconcile all applicable partitions; use full family for repeated exports.
+An intermediate relation can group before joining: {type:group,input:<relation>,group_by:[fields],measures:[{heading,aggregate:sum|count|min|max|average|median|single,field?,value_type?}],filters?,deduplicate?,deduplicate_by?,rounding?}. Output fields are the group keys followed by measure headings. count omits field; single requires one consistent nonmissing value per group and permits value_type exact|text|decimal|date. Aggregate each input at its required grain before a join when joining raw details would multiply amounts. Project a relation with {type:project,input:<relation>,columns:[{heading,field|expression,value_type?:exact|text|decimal|date,nullable?:boolean,unit?:fraction|percent_points}],rounding?}. nullable applies only to field projection. Each expression uses input fields and current grounded operation constants, never sibling projection outputs. Outer filters can select a projected ratio. Missing operands, inconsistent single values and zero denominators are unresolved evidence, never automatic zero. All stage literals, filters, deduplication and rounding require current template grounding.
 Ordinary inferred headings and preceding preamble are candidate source records, including a text row followed by numbers. They are never automatically excluded. A source/family leaf can declare header:{mode:header|record,row:physical_row,cells:[{column:physical_1_based_column,value:exact_literal}],preamble?:[{row:physical_row,mode:header|record,cells:[{column,value}]}],requirement:{sheet,cell,text}}. Read the actual retained candidate and bind every occupied physical cell exactly. mode header excludes only its exact bound row; mode record admits that exact row as a record. Each optional preceding row has its own explicit mode and complete cell bindings. Cite the unchanged current template instruction supporting this interpretation; a plain no-header/count-every-row instruction needs no fabricated identifier names. The semantic reviewer must check whether the instruction actually supports the selected mode: matching a citation alone proves no such entailment. Unlisted preamble and later repeated heading text retain their own ambiguity. A family declaration applies only where every member's current physical layout matches. For explicitly different layouts, use header:{layouts:[{mode,row,cells,preamble?},...],requirement:{sheet,cell,text}} with at most 64 complete alternatives; each member must match exactly one full layout, including its bound preamble. Duplicate, competing and unmatched layouts remain unresolved; never select a layout by filename. Native declared Excel Tables have their own header/totals contract. Use a relation leaf for these explicit decisions; an unqualified population cannot omit a heading candidate.
 A source/family leaf can bind current section-heading text with context_fields:{logical_field:{kind:section,column:physical_1_based_column,prefix?:literal,suffix?:literal,after?:literal,before?:literal}}. Read original source metadata and headings before selecting the column or delimiters. prefix/suffix must match the actual boundaries; after/before must occur exactly once. Context adds a logical field and cannot replace a mapped physical field. Only a recognized preceding section within that source table supplies the value; a possible new heading interrupts inheritance. Missing text, changed/repeated delimiters and ambiguous boundaries stay unresolved. Section rows are evidence for their following detail records, never additional transactions. Context fields can feed projection/grouping and declared scope_fields; their physical cells, original text, extracted values and affected detail rows remain in the independently reconstructed evidence.
-Leaf scope_fields maps company,branch,date to columns; alternatively leaf scope_evidence binds a dimension to {kind:preamble,row,column} (1-based) or {kind:path_component,index} (0-based relative to source root). Literal prefix/suffix trimming and documented alias identity allowed. Date metadata includes mode:interval|as_of_start|as_of_end|as_of. Never bind a dimension twice or infer a scope value from unrelated text. A source/family leaf can classify inferred structural candidates with detail_key:{fields:[logical identifiers],exclude_roles:[ambiguous_summary|ambiguous_section|ambiguous_header],include_roles?:[ambiguous_summary|ambiguous_section|ambiguous_header],requirement:{sheet,cell,text}}. Cite actual template wording for those identifiers. Inclusion requires an explicitly permitted include_roles role and every cited physical identifier populated; exclusion requires a named exclude_roles role and every such identifier blank. Missing permission, partially populated identifiers or unavailable identifier columns remain unresolved. Exclusion-only contracts grant no inclusion permission. Grid-inferred structure is always a candidate; native declared totals remain separately identified. filters [{field,op:eq|ne|gt|ge|lt|le|in|contains,value,value_type?}]; calendar bounds {base:period_start|period_end,months:integer,end_of_month?:boolean}. Aggregate sum|count|min|max|average; field required except count. group_by:[fields], optional measures:[{heading,aggregate,field?}],having:[{field:$aggregate|groupfield,op,value}]; deduplicate_by only when explicitly required. Table columns [{heading,field|expression,value_type:text|decimal}], include_headers false under existing headings. Lookup requires field and one matching record.
+Leaf scope_fields maps company,branch,date to columns; alternatively leaf scope_evidence binds a dimension to {kind:preamble,row,column} (1-based) or {kind:path_component,index} (0-based relative to source root). Literal prefix/suffix trimming and documented alias identity allowed. Date metadata includes mode:interval|as_of_start|as_of_end|as_of. Never bind a dimension twice or infer a scope value from unrelated text. A source/family leaf can classify inferred structural candidates with detail_key:{fields:[logical identifiers],exclude_roles:[ambiguous_summary|ambiguous_section|ambiguous_header],include_roles?:[ambiguous_summary|ambiguous_section|ambiguous_header],requirement:{sheet,cell,text}}. Cite actual template wording for those identifiers. Inclusion requires an explicitly permitted include_roles role and every cited physical identifier populated; exclusion requires a named exclude_roles role and every such identifier blank. Missing permission, partially populated identifiers or unavailable identifier columns remain unresolved. Exclusion-only contracts grant no inclusion permission. Grid-inferred structure is always a candidate; native declared totals remain separately identified. filters [{field,op:eq|ne|gt|ge|lt|le|in|contains,value,value_type?}]; calendar bounds {base:period_start|period_end,months:integer,end_of_month?:boolean}. Aggregate sum|count|min|max|average|median; field required except count. group_by:[fields], optional measures:[{heading,aggregate,field?}],having:[{field:$aggregate|groupfield,op,value}]; deduplicate_by only when explicitly required. Table columns [{heading,field|expression,value_type:text|decimal}], include_headers false under existing headings. Lookup requires field and one matching record.
 Percentage predicates use value_type:percentage and an explicit current literal such as 7.5%; a plain decimal count threshold is different. Preserve the cited field and comparator. A ratio expression divides its current numerator by denominator and can declare unit:fraction; PERCENT_POINTS(numerator,denominator) produces percent_points and cannot be relabelled fraction. This helper is for declarative calculations, not a worksheet function. Use current template number_format metadata to select output representation: an effective unescaped % format scales a fraction for display, while a General/non-scaling cell may publish percentage points. Quoted/escaped % is literal text. Never double-scale or silently convert at publication. Numeric table/project columns may declare unit; scalar expressions/lookups/aggregates may declare operation.unit. Decide selection at the unrounded comparison boundary, then round the separately published amount; output rounding must not alter which records qualify. Unknown number-format overrides remain unresolved.
 Expression uses restricted arithmetic/functions; variables map names to declared task IDs or {task,sheet,cell}. Observation text may contain {variables} from verified tasks only. No fixed financial values. Optional rounding {places,mode:half_even|half_up|down} must be justified.
 """
@@ -76,8 +79,8 @@ For a single company, put its identity and citations together in scope.company a
 Separate the instruction/heading from the destination it describes. Read the actual adjacent cells, formulas, merged ranges and any explicit destination wording before choosing the target; never assume a fixed row or column offset. A formula cell is its own expression output, not a conflicting second requirement for its neighboring label. Use a scalar metric without output_columns or columns_unresolved for a single value. Use metric table for repeated output rows, with exactly one of output_columns or columns_unresolved. Plain detail columns all use role value; grouped columns are grouping keys followed by the requested aggregate measures.
 For each requirement, sheet is the exact worksheet name from the current workbook and target is the bare uppercase A1-style coordinate of the requested output cell. target is not a heading, descriptive label, sheet-qualified address, range or citation. refs select the original instruction/heading records that justify this output; their locations can differ from target. Determine placement from current workbook evidence, and report an issue if that evidence does not establish a destination.
 Every reference uses only {ref_id:"exact ID shown beside the original cell or instruction"}. Copy that ID into ref_id, never into cell or instruction_id. Select the original evidence; the engine supplies its exact sheet/location/text before all checks. IDs are bound to this template and usable only after the complete original record is delivered. Do not add sheet, cell, instruction_id or text to a reference. Cell values, formulas and comments have distinct references; headers, footers and text boxes also carry ref_id. A scope identity must cite original wording containing that company, branch or alias; a period must cite its original date expression rather than a nearby label. Correct unsupported citations using actual evidence. previous_failure describes a rejected proposal, not a template requirement or proof of missing evidence; do not erase documented scope merely to avoid that error.
-Return requirements:[{sheet,target,metric:count|sum|min|max|average|table|lookup|expression|observation|output,description,refs:[{ref_id}],predicates?:[{op:gt|ge|lt|le|eq,value:decimal-string-or-explicit-percentage,field?:literal-logical-field,value_type?:decimal|percentage}]}], scope:{company?,aliases?,branches?,period_start?,period_end?,companies?,metadata:{requirement_refs:[{ref_id}],period_refs:[{ref_id}],branch_aliases?:{canonical:[aliases]}}}, issues:[{category,reason,sheet?,cell?}]. Scope dimensions and metadata reference arrays are optional: include only documented declarations. Configuration-only pages may have no output requirements; put their documented scope in scope and leave requirements empty. A page with neither requested outputs nor scope declarations can return {"requirements":[],"scope":{},"issues":[]}. Never invent an output or scope value to fill an optional field.
-Every tabular/grouped request uses metric table, including an output with multiple grouped measures. Before any tasks exist, enumerate all its ordered output_columns:[{heading,role:value|group|count|sum|min|max|average,refs:[{ref_id}],column_offset?:zero-based-physical-offset-from-target}]. Each heading cites its own original literal label or requested wording. Preserve the actual physical positions and any spacer columns: explicit offsets begin at zero and strictly increase, with each position grounded in that heading's own template cell. Do not treat blank spacer columns as values or collapse them out of the layout. Include each grouping key and each separate requested aggregate. If layout is genuinely ambiguous, use columns_unresolved with a reason; do not omit a measure or invent a heading. Record explicit numeric row-selection comparisons with exact inequality boundaries. A percentage predicate retains its explicit current literal (for example 7.5%) and value_type:percentage, with original citations grounding that percentage, comparator and any named field. Never replace it with a bare count or silently scale it to a different unit. When the original comparison names its field, include the original literal logical field. Source bindings later map it to the physical column. Cite the original heading/instruction and every referenced rule incl. thresholds, and all scope values/periods. For existing worksheet formulas report metric expression and cite all requirements. Report unresolved placements and conflicting evidence explicitly. Do not copy a partial list from another page. Include only scope documented on these pages; other declarations are merged independently. Empty scope is valid. Reference workbook-index and sheet:<name> for related context.
+Return requirements:[{sheet,target,metric:count|sum|min|max|average|median|table|lookup|expression|observation|output,description,refs:[{ref_id}],predicates?:[{op:gt|ge|lt|le|eq,value:decimal-string-or-explicit-percentage,field?:literal-logical-field,value_type?:decimal|percentage}]}], scope:{company?,aliases?,branches?,period_start?,period_end?,companies?,metadata:{requirement_refs:[{ref_id}],period_refs:[{ref_id}],branch_aliases?:{canonical:[aliases]}}}, issues:[{category,reason,sheet?,cell?}]. Scope dimensions and metadata reference arrays are optional: include only documented declarations. Configuration-only pages may have no output requirements; put their documented scope in scope and leave requirements empty. A page with neither requested outputs nor scope declarations can return {"requirements":[],"scope":{},"issues":[]}. Never invent an output or scope value to fill an optional field.
+Every tabular/grouped request uses metric table, including an output with multiple grouped measures. Before any tasks exist, enumerate all its ordered output_columns:[{heading,role:value|group|count|sum|min|max|average|median,refs:[{ref_id}],column_offset?:zero-based-physical-offset-from-target}]. Each heading cites its own original literal label or requested wording. Preserve the actual physical positions and any spacer columns: explicit offsets begin at zero and strictly increase, with each position grounded in that heading's own template cell. Do not treat blank spacer columns as values or collapse them out of the layout. Include each grouping key and each separate requested aggregate. If layout is genuinely ambiguous, use columns_unresolved with a reason; do not omit a measure or invent a heading. Record explicit numeric row-selection comparisons with exact inequality boundaries. A percentage predicate retains its explicit current literal (for example 7.5%) and value_type:percentage, with original citations grounding that percentage, comparator and any named field. Never replace it with a bare count or silently scale it to a different unit. When the original comparison names its field, include the original literal logical field. Source bindings later map it to the physical column. Cite the original heading/instruction and every referenced rule incl. thresholds, and all scope values/periods. For existing worksheet formulas report metric expression and cite all requirements. Report unresolved placements and conflicting evidence explicitly. Do not copy a partial list from another page. Include only scope documented on these pages; other declarations are merged independently. Empty scope is valid. Reference workbook-index and sheet:<name> for related context.
 """
 from .planning_schemas import INVENTORY_SCHEMA, inventory_request_schema
 READ_LANGUAGE = """ To retrieve more evidence return only {"read":{"document":"...","page":1},"notes":"brief working notes for your next request"}. Documents: workbook-index, sheet:<exact name>, workbook-metadata, source-families, family:<id>, table:<id>, source-structure:<table_id>, source-files, source-errors, and requirement:<id>, graph-index/task:<id> in graph repair. Table/family links identify available source-structure documents containing original headings, physical cells and explicit uncertain boundaries. Pages are one-based; each response includes total pages. Consult any needed page. Never treat a page as the full population. Fragmented JSON records join by record_id and offset; read record:<record_id> to retrieve all fragments. Notes are untrusted; final references must match originals."""
@@ -162,7 +165,36 @@ def expand_classifications(cells, sheet_names, *, max_cells=2000000):
 
 
 def canonicalize_tasks(proposal):
-    mappings = {task["id"]: task["sheet"] + "!" + task["target"] for task in proposal["tasks"]}
+    """Check all provider bindings before changing any task identity.
+
+    The generic sheet response permits open objects. Full plan validation
+    still follows expansion of aliases, ranges and original citations.
+    """
+    mappings = {}
+    for index, task in enumerate(proposal["tasks"]):
+        path = f"tasks[{index}]"
+        require(isinstance(task, dict) and named(task.get("id")) and task["id"] not in mappings,
+                f"{path}.id must be a unique nonempty task name.")
+        require(named(task.get("sheet")) and address(task.get("target")),
+                f"{path} requires a sheet name and a valid target coordinate.")
+        deps = task.get("depends_on")
+        require(isinstance(deps, list) and all(named(dep) for dep in deps),
+                f"{path}.depends_on must be a list of task IDs.")
+        operation = task.get("operation")
+        require(isinstance(operation, dict), f"{path}.operation must be an object.")
+        variables = operation.get("variables", {})
+        require(isinstance(variables, dict) and all(
+            named(key) and named(value.get("task") if isinstance(value, dict) else value)
+            for key, value in variables.items()),
+            f"{path}.operation.variables must map names to task IDs or cell selectors with a task ID.")
+        for field in ("columns", "measures", "filters"):
+            entries = operation.get(field, [])
+            require(isinstance(entries, list) and all(isinstance(item, dict) for item in entries),
+                    f"{path}.operation.{field} must be a list of objects.")
+        mappings[task["id"]] = task["sheet"] + "!" + task["target"]
+    for index, cell in enumerate(proposal["cells"]):
+        require(isinstance(cell, dict) and (cell.get("task_id") is None or named(cell["task_id"])),
+                f"cells[{index}].task_id must identify a task when supplied.")
     for task in proposal["tasks"]:
         task["id"] = mappings[task["id"]]
         task["depends_on"] = [mappings.get(value, value) for value in task["depends_on"]]
@@ -484,6 +516,10 @@ class TemplatePlanner:
             read = result["read"]
             self.documents.read(read.get("document"), read.get("page"))
             notes = result.get("notes", "")
+            if (schema == INVENTORY_SCHEMA and self._form(payload) is not None
+                    and (read["document"], read["page"]) in delivered):
+                raise PlanError("Repeated retrieval after delivery of the complete workbook. "
+                                "Inspect each original output and scope before deciding.")
             if read == current and notes == cursor.get("notes", ""):
                 raise PlanError("Repeated retrieval of the same planning page without a decision.")
             if wire_size(notes) > self.documents.limit // 2:
@@ -502,7 +538,25 @@ class TemplatePlanner:
         if schema != INVENTORY_SCHEMA and getattr(self, "deterministic_query", None) is not None:
             from .modes.tools import DETERMINISTIC_TOOL_SCHEMA, DETERMINISTIC_TOOL_LANGUAGE
             contract = [contract, DETERMINISTIC_TOOL_SCHEMA, DETERMINISTIC_TOOL_LANGUAGE]
+        form = self._form(data)
+        if form is not None:
+            # Even a repair-only spelling changes the retained meaning of
+            # this checkpoint. Never reset an attempt on a contract change.
+            contract = [contract, form.contract(data), REVIEW_SCHEMA, SECURITY]
         return fingerprint([self.input_identity, system, data, contract])
+
+    def _form(self, data):
+        return getattr(self, "_decision_forms", {}).get(data.get("phase"))
+
+    def _expand_decisions(self, form, answer, data, schema):
+        from .providers import _validate_shape
+        _validate_shape(answer, form.schema)
+        result = form.expand(answer)
+        _validate_shape(result, schema)
+        if schema == INVENTORY_SCHEMA:
+            from .guided_planning import unpack_workbook
+            result = self.documents.resolve_inventory_references(result, unpack_workbook(data["workbook"]), ())
+        return result
 
     def _checked_request(self, identity, system, data, schema, checker=None, *, max_attempts=4,
                          proposal_role="planner", review_role="verifier"):
@@ -510,7 +564,29 @@ class TemplatePlanner:
         state = self.state.setdefault(identity, {"attempts": 0, "fingerprint": digest})
         if state["fingerprint"] != digest:
             raise PlanningContractIncompatible(identity, state["fingerprint"], digest)
+        guided = self._form(data)
+        delivery = guided.delivery(data) if guided else data
         if state.get("accepted"):
+            form = guided
+            if "interpretation" in state and (form is None or "decisions" not in state):
+                raise PlanningPaused("Retained comparison lacks its original field decisions.")
+            if form is not None and "decisions" in state:
+                # The editable workbook is not consulted on resume. Reproduce
+                # the retained expansion from the same immutable originals.
+                try:
+                    comparison = form.comparison(SECURITY, {"input": delivery, "attempt": state["attempts"]},
+                                                 state.get("rejections"))
+                    if comparison:
+                        comparison.check_retained(state.get("interpretation"), state["decisions"])
+                    elif "interpretation" in state:
+                        raise PlanError("Retained comparison has no matching response form.")
+                    expanded = self._expand_decisions(form, state["decisions"], delivery, schema)
+                except (ProviderError, ValueError, TypeError, KeyError) as error:
+                    raise PlanningPaused("Retained guided decisions no longer pass the original checks.") from error
+                if expanded != state.get("value"):
+                    raise PlanningPaused("Retained guided decisions do not reproduce the accepted proposal.")
+                if checker:
+                    checker(copy.deepcopy(expanded))
             return copy.deepcopy(state["value"])
         while state["attempts"] < max_attempts or state.get("in_flight"):
             _cancelled(self.cancel)
@@ -526,13 +602,34 @@ class TemplatePlanner:
                     state["attempt_start_calls"] = started_calls
             atomic_json(self.state_path, self.state)
             self.emit({"message": f"Interpreting {identity} (attempt {state['attempts']} of {max_attempts})", "completed": 0, "total": 0})
+            checkpoint_stage = "proposal"
             try:
                 payload = {"input": data, "previous_failure": state.get("failure"), "attempt": state["attempts"]}
                 proposal = state.get("proposal")
+                form = guided
+                decision_payload = {**payload, "input": delivery}
+                # Keep the measured first inventory dispatch. A last inventory
+                # repair can compare complete assignments after field mistakes.
+                # All other final attempts use the full planning language.
+                comparison = form.comparison(SECURITY, decision_payload, state.get("rejections")) if form else None
+                if ((state["attempts"] == max_attempts and comparison is None)
+                        or (schema == INVENTORY_SCHEMA and state["attempts"] == 1)):
+                    form = None
                 if proposal is None:
-                    proposal = self._ask(proposal_role, system, payload, schema, state)
+                    if form is None:
+                        proposal = self._ask(proposal_role, system, payload, schema, state)
+                    else:
+                        checkpoint_stage = "decision"
+                        decisions = form.request(self.gateway, proposal_role, SECURITY, decision_payload,
+                                                 comparison=comparison)
+                        checkpoint_stage = "expansion"
+                        proposal = self._expand_decisions(form, decisions, delivery, schema)
+                        state["decisions"] = decisions
+                        if comparison:
+                            state["interpretation"] = comparison.selected
                     _cancelled(self.cancel)
                     if checker:
+                        checkpoint_stage = "validation"
                         if data.get("phase") == "plan":
                             state["last_candidate"] = proposal
                         checker(copy.deepcopy(proposal))
@@ -540,8 +637,18 @@ class TemplatePlanner:
                     state["proposal"] = proposal
                     atomic_json(self.state_path, self.state)
                 if review_role is not None:
-                    review = self._ask(review_role, "Independently verify the original evidence against this proposal. Reject missing or changed requirements, scope, constants or dependencies. Use local document pages to verify any citation and population mapping. Return accepted and issues.",
-                                       {"requirements_and_evidence": data, "proposal": proposal, "contract": system}, REVIEW_SCHEMA, state)
+                    checkpoint_stage = "review"
+                    if form is not None:
+                        if comparison:
+                            comparison.check_retained(state.get("interpretation"), state["decisions"])
+                        if proposal != self._expand_decisions(form, state.get("decisions"), delivery, schema):
+                            raise PlanError("Retained model decisions do not reproduce the proposed interpretation.")
+                        review = form.request(self.gateway, review_role, SECURITY,
+                                              {"requirements_and_evidence": delivery},
+                                              proposal=proposal, review_schema=REVIEW_SCHEMA)
+                    else:
+                        review = self._ask(review_role, "Independently verify the original evidence against this proposal. Reject missing or changed requirements, scope, constants or dependencies. Use local document pages to verify any citation and population mapping. Return accepted and issues.",
+                                           {"requirements_and_evidence": data, "proposal": proposal, "contract": system}, REVIEW_SCHEMA, state)
                     _cancelled(self.cancel)
                     if not review["accepted"] or review["issues"]:
                         raise PlanError("Independent review rejected the proposal: " + json.dumps(review["issues"], ensure_ascii=False))
@@ -581,6 +688,13 @@ class TemplatePlanner:
                     raise
                 raise PlanningPaused(str(exc)) from exc
             except (ProviderError, ValueError, TypeError, KeyError) as exc:
+                # The last failure can obscure earlier decision errors. Keep
+                # bounded field identifiers only, never raw replies or evidence.
+                if self._form(data) is not None:
+                    from .guided_planning import DecisionConflict
+                    fields = exc.fields[:32] if isinstance(exc, DecisionConflict) else []
+                    state.setdefault("rejections", []).append({
+                        "attempt": state["attempts"], "stage": checkpoint_stage, "fields": fields})
                 state.pop("waiting_reason", None)
                 state.pop("waiting_details", None)
                 state.pop("waiting_category", None)
@@ -589,7 +703,7 @@ class TemplatePlanner:
                     state["failure_details"] = {"kind": "inventory_validation", "attempt": state["attempts"], "issues": exc.issues}
                 else:
                     state.pop("failure_details", None)
-                for k in ("proposal", "planner_retrieval", "verifier_retrieval", "attempt_start_calls"):
+                for k in ("proposal", "decisions", "interpretation", "planner_retrieval", "verifier_retrieval", "attempt_start_calls"):
                     state.pop(k, None)
                 atomic_json(self.state_path, self.state)
         raise PlanError(f"{identity} remains unresolved after {max_attempts} attempts: {state.get('failure', 'unknown failure')}")
@@ -602,6 +716,8 @@ class TemplatePlanner:
         return calls if type(calls) is int and calls >= 0 else None
 
     def _prepare(self, template, inventory):
+        self._decision_forms = {}
+        self._decision_layout = None
         self.documents = PlanningDocuments(template, inventory, planning_page_bytes(getattr(self.gateway, "settings", {})))
         self.evidence = evidence_index(template)
         self.input_identity = [template["sha256"], inventory.get("sha256") or fingerprint(inventory)]
@@ -651,11 +767,22 @@ class TemplatePlanner:
         declarations, issues, scopes, outcomes, failures = [], [], [], [], []
         self.reviewed_inventory = {"requirements": declarations, "issues": issues, "scopes": scopes}
         batches = list(inventory_inputs(self.documents))
+        self._decision_forms = {}
+        self._decision_layout = None
+        if (allow_partial and for_execution and len(batches) == 1
+                and getattr(self.gateway, "settings", {}).get("execution_mode_contract") == 1
+                and self.gateway.settings.get("execution_mode") == "agentic"):
+            from .guided_planning import complete_layout
+            self._decision_layout = complete_layout(template, batches[0]["workbook"])
+            if self._decision_layout is not None:
+                self._decision_forms["inventory"] = self._decision_layout.inventory()
         self._check_inventory_capacity(request for i, data in enumerate(batches, 1)
                                        for request in _inventory_passes(i, data))
         for i, data in enumerate(batches, 1):
             def check(proposal):
                 validate_inventory_proposal(template, proposal, self.evidence, allow_partial=allow_partial)
+                if self._decision_layout is not None:
+                    self._decision_layout.check_coverage(proposal, normalize_scope(proposal["scope"], self.evidence))
 
             accepted = 0
             pages = [{"document": page["document"], "page": page["page"]} for page in data["workbook"]]
@@ -721,8 +848,10 @@ class TemplatePlanner:
                 raise PlanError("A task must own an independently inventoried target assigned to this page.")
             refs = task.get("requirement_refs", [])
             ids = task.pop("requirement_ids", [])
-            if not isinstance(ids, list):
-                raise PlanError("Invalid bound requirement identifiers.")
+            if not isinstance(refs, list):
+                raise PlanError("requirement_refs must be a list of original citations.")
+            if not isinstance(ids, list) or not all(named(ident) for ident in ids):
+                raise PlanError("requirement_ids must be a list of requirement identifiers.")
             allowed = {r["id"]:r for r in assigned if (r["sheet"], r["target"]) == (task["sheet"], task["target"])}
             for ident in ids:
                 if ident not in allowed:
@@ -734,8 +863,8 @@ class TemplatePlanner:
             owner = owners.get(cell.get("task_id"))
             if cell["kind"] in {"output", "observation", "formula", "unresolved"} and (not owner or owner["sheet"] != cell["sheet"]):
                 raise PlanError("A proposed financial output classification must cite its assigned owner.")
-        check_mappings(proposal["cells"], proposal["tasks"], assigned)
         structural_plan_check({**plan, **proposal}, template, inventory, require_coverage=False)
+        check_mappings(proposal["cells"], proposal["tasks"], assigned)
         return proposal
 
     def build(self, template, inventory):
@@ -795,6 +924,12 @@ class TemplatePlanner:
                 data["historical_learning"] = learning
             if adaptive:
                 data["adaptive_intelligence"] = adaptive
+            self._decision_forms.pop("plan", None)
+            if (self._decision_layout is not None and not issues and len(assigned) == len(targets)
+                    and all(self.state.get(k, {}).get("decisions")
+                            for k in ("inventory:page:1", "inventory:blind:page:1"))):
+                from .guided_planning import source_form
+                self._decision_forms["plan"] = source_form(self._decision_layout, assigned, inventory, data)
             try:
                 if scope_uncertain:
                     raise PlanError("Conflicting scope declarations prevent a scoped financial result.")
@@ -1008,6 +1143,34 @@ def unresolved_targets(assigned, reason):
     return {"tasks":list(tasks.values()), "cells":cells, "issues":issues}
 
 
+def _period_citations(refs):
+    """Reconstruct the reporting calendar solely from grounded worksheet text."""
+    settings, consumed = [], set()
+    for i, ref in enumerate(refs):
+        label, separator, value = ref["text"].partition(":")
+        key = " ".join(label.casefold().split())
+        if key not in PERIOD_OPTIONS:
+            continue
+        if not separator:
+            if not ref.get("cell"):
+                raise PlanError("Missing cited value for " + label)
+            row, col = coordinate_to_tuple(ref["cell"])
+            adjacent = f"{get_column_letter(col + 1)}{row}"
+            candidates = [(j, other["text"]) for j, other in enumerate(refs)
+                          if other["sheet"] == ref["sheet"] and other.get("cell") == adjacent]
+            if len(candidates) != 1:
+                raise PlanError("Cite the unique adjacent calendar setting for " + label)
+            j, value = candidates[0]
+            consumed.add(j)
+        settings.append((key, value))
+        consumed.add(i)
+    try:
+        options = period_options(settings)
+    except ValueError as exc:
+        raise PlanError(str(exc)) from exc
+    return [parse_period(ref["text"], **options) for i, ref in enumerate(refs) if i not in consumed]
+
+
 def normalize_scope(scope, evidence, *, _path="scope"):
     """Check original citations and derive ISO calendar bounds from the cited scope text."""
     if not isinstance(scope, dict):
@@ -1052,9 +1215,9 @@ def normalize_scope(scope, evidence, *, _path="scope"):
                 "Select the original reference for that identity; an unrelated rule does not establish it.")
     if period or scope.get("period_start") or scope.get("period_end"):
         possible = period or refs
-        parsed = [parse_period(r["text"]) for r in possible]
+        parsed = _period_citations(possible)
         bounds = {(p["start"], p["end"]) for p in parsed if p["status"] == "resolved"}
-        if len(bounds) == 2 and period and len(period) == 2:
+        if len(bounds) == 2 and period and len(parsed) == 2:
             # Explicit start and end citations are ordered, not sorted.
             if all(p["status"] == "resolved" and p["start"] == p["end"] for p in parsed):
                 bounds = {(parsed[0]["start"], parsed[1]["end"])}
@@ -1134,7 +1297,7 @@ def merge_scopes(declarations):
 
 
 
-def attach_formula_dependencies(plan, template):
+def attach_formula_dependencies(plan, template, *, revision=None):
     """Translate existing basic Excel formulas; unsupported functions stay explicit."""
     originals = all_cells(template)
     tasks_by_cell = {(task["sheet"], task["target"]): task for task in plan["tasks"]}
@@ -1168,16 +1331,39 @@ def attach_formula_dependencies(plan, template):
         entry = classified.get(key)
         if entry:
             entry.update({"kind": "formula", "task_id": task["id"], "reason": "Existing formula parsed and independently evaluated, or explicitly unresolved."})
+    from . import formula_arrays as arrays
+    literal_spills = {}
+    for key, cell in originals.items():
+        if not cell.get("formula"):
+            continue
+        extent = arrays.literal_sequence(key[1], cell["formula"])
+        if extent:
+            literal_spills.setdefault(key[0], []).append((*extent, tasks_by_cell[key]))
+        old = arrays.declared(cell)
+        if old:
+            for follower in arrays.positions(key[1], old)[1:]:
+                loc = (key[0], follower)
+                if loc in tasks_by_cell and tasks_by_cell[loc]["id"] != tasks_by_cell[key]["id"]:
+                    raise PlanError(f"Overlapping array output at {loc}.")
+                tasks_by_cell[loc] = tasks_by_cell[key]
+                if loc in classified and classified[loc]['kind'] in {'blank', 'static'}:
+                    classified[loc].update(kind='output', task_id=tasks_by_cell[key]['id'],
+                                           reason='Previous array cache owned by its formula anchor.')
     for key, cell in originals.items():
         if not cell.get("formula"):
             continue
         task = tasks_by_cell[key]
+        if revision is not None:
+            cached = revision.restore(task["id"])
+            if cached is not None:
+                task.update(cached)
+                continue
         raw = cell["formula"]
         formula = raw if raw.startswith("=") else "=" + raw
         effective = cell.get('formula_effective', formula)
         pieces, variables, dependencies = [], {}, set(task.get("depends_on", []))
         try:
-            for token in Tokenizer(effective).items:
+            for token in Tokenizer(arrays.normalize(effective)).items:
                 if token.type == "OPERAND" and token.subtype == "RANGE":
                     from .workbooks import resolve_formula_reference
                     resolved = resolve_formula_reference(template, token.value, key[0], key[1])
@@ -1192,12 +1378,17 @@ def attach_formula_dependencies(plan, template):
                     for row in range(r1, r2+1):
                         for col in range(c1, c2+1):
                             location = (name, f"{get_column_letter(col)}{row}")
+                            if revision is not None:
+                                revision.reads[task["id"]].add(location)
                             upstream = tasks_by_cell.get(location)
                             if upstream is None:
                                 # A table can grow beyond its anchor. Conservatively
                                 # wait for possible owners in its actual columns;
                                 # the actual verified write set selects the operand.
-                                candidates = []
+                                candidates = [
+                                    owner for top, left, bottom, right, owner in literal_spills.get(name, [])
+                                    if top <= row <= bottom and left <= col <= right
+                                ]
                                 for candidate in plan["tasks"]:
                                     if not query_is_tabular(candidate["operation"]) or candidate["sheet"] != name:
                                         continue
@@ -1206,7 +1397,7 @@ def attach_formula_dependencies(plan, template):
                                     if row >= ar and col - ac in offsets:
                                         candidates.append(candidate)
                                 if len(candidates) > 1:
-                                    raise ValueError(f"Ambiguous potential table ownership at {name}!{location[1]}.")
+                                    raise ValueError(f"Ambiguous potential output ownership at {name}!{location[1]}.")
                                 upstream = candidates[0] if candidates else None
                             if upstream:
                                 variable = "v" + str(len(variables))

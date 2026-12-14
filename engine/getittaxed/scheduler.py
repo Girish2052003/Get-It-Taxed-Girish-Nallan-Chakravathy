@@ -188,7 +188,7 @@ def _policy(settings):
     return values
 
 
-def run_tasks(ledger, run_id, plan, context, *, execute_task, verify_task, branch_key="", cancel=None, emit=None):
+def run_tasks(ledger, run_id, plan, context, *, execute_task, verify_task, branch_key="", cancel=None, emit=None, scope_requests=None):
     """Run one branch and return verified receipts and task-scoped unresolved issues."""
     # This gate precedes ledger ownership/begin: even a fully cached old branch
     # cannot be recertified, claimed or have its counters changed by a resume.
@@ -208,10 +208,10 @@ def run_tasks(ledger, run_id, plan, context, *, execute_task, verify_task, branc
         ledger.begin(run_id, branch_key, signature, logical)
         with tempfile.TemporaryDirectory(prefix="gitax-attempt-", dir=context.get("run_dir")) as temp:
             return _schedule(ledger, run_id, branch_key, plan, context, policy, logical, temp,
-                             execute_task, verify_task, cancel, emit)
+                             execute_task, verify_task, cancel, emit, scope_requests)
 
 
-def _schedule(ledger, run, branch, plan, context, policy, logical, temp, execute_task, verify_task, cancel, emit):
+def _schedule(ledger, run, branch, plan, context, policy, logical, temp, execute_task, verify_task, cancel, emit, scope_requests):
     tasks = {t["id"]: t for t in plan["tasks"]}
     advice = context.get("adaptive_intelligence") or {}
     ordering = advice.get("task_ordering", []) if isinstance(advice, dict) else []
@@ -323,6 +323,38 @@ def _schedule(ledger, run, branch, plan, context, policy, logical, temp, execute
         if emit:
             emit({"completed": len(results) + len(issues), "total": len(tasks), "message": f"{k}: " + ("verified" if k in results else "unresolved")})
 
+    cancelled_tasks = set()
+
+    def apply_requests():
+        if scope_requests is None:
+            return
+        entire, selected = scope_requests()
+        if not entire and not selected:
+            return
+        # A committed receipt is never revoked by a cancellation request.
+        # A queued task has no claim to spend. A running claim remains spent.
+        candidates = set(tasks) if entire else set(selected)
+        candidates -= cancelled_tasks
+        if not candidates:
+            return
+        cancelled_tasks.update(candidates)
+        stopped = []
+        for k in candidates:
+            if k not in tasks or k in issues or k in results or k in retained:
+                continue
+            reason = "Outstanding branch work stopped by user" if entire else "Task stopped by user"
+            issues[k] = _failure("cancelled", reason)
+            if k in active:
+                process, _, _ = active.pop(k)
+                _stop(process)
+                ledger.complete_attempt(run, branch, logical[k], attempts[k], **issues[k])
+            stopped.append(k)
+        for k in stopped:
+            notify_terminal(k)
+        if emit and stopped:
+            emit({"completed": len(results) + len(issues), "total": len(tasks),
+                  "message": f"Stopped {len(stopped)} outstanding tasks. Verified evidence retained."})
+
     status = None
     ctx = mp.get_context("spawn")
     serial = 0
@@ -332,6 +364,7 @@ def _schedule(ledger, run, branch, plan, context, policy, logical, temp, execute
             if _cancelled(cancel) or now >= deadline:
                 status = "deadline" if now >= deadline else "cancelled"
                 break
+            apply_requests()
             while ready and status != "waiting" and len(active) < policy["max_workers"]:
                 if _cancelled(cancel) or time.monotonic() >= deadline:
                     break
@@ -371,6 +404,7 @@ def _schedule(ledger, run, branch, plan, context, policy, logical, temp, execute
             wait([p.sentinel for p, _, _ in active.values()][:60], timeout=interval)
             if _cancelled(cancel) or time.monotonic() >= deadline:
                 continue
+            apply_requests()
             for k, (process, end, path) in list(active.items()):
                 if process.is_alive():
                     if time.monotonic() < end:

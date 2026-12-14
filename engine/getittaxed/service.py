@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import copy
-import csv
 import errno
 import hashlib
 import html
@@ -25,10 +24,12 @@ from datetime import date, datetime, timezone
 from multiprocessing.connection import wait
 from pathlib import Path
 
+from .paths import within_protected_path
 from . import __version__
-from .config import SettingsStore, atomic_json, redact
+from .config import SettingsStore, atomic_json, redact, unique_fields
 from .contracts import PlanError, empty_table_result, fingerprint, validate_plan, query_is_tabular, query_output_offsets
 from .workers import execute_task, verify_task
+from .issue_export import issue_rows, write_issues
 from .ledger import Ledger
 from .planning import PlanningBudgetInsufficient, PlanningContractIncompatible, PlanningPaused, RequirementInventoryIncomplete, ScopeDeclarationsAmbiguous, TemplatePlanner, all_cells, attach_formula_dependencies, structural_plan_check
 from .providers import ModelResponseIncomplete, ProviderBudgetExhausted, ProviderGateway, ProviderUnavailable
@@ -100,7 +101,7 @@ def _withheld_notice_process(record, result):
             path = Path(value)
             if not path.is_absolute():
                 raise PlanError("A retained protected input path is invalid.")
-            if output.is_relative_to(path) or output.is_relative_to(path.resolve()):
+            if within_protected_path(output, path):
                 raise PlanError("The retained output folder overlaps protected audit inputs.")
 
         def recheck():
@@ -353,6 +354,10 @@ def discover_scopes(plan, inventory, issues=None, *, context=None):
             return
         yield from body
     def applicable(record, operation, scope):
+        if operation.get("scope_values", {}).get("date", {}).get("mode") == "validity":
+            # A reference schedule can price an observed transaction. It cannot
+            # establish a reporting company or branch in the absence of one.
+            return False
         if operation.get("scope_values", {}).get("date"):
             from .relations import metadata_period_matches
             try:
@@ -461,11 +466,22 @@ def final_accountability(plan, template, outcome, *, provisional_task=None):
     from openpyxl.utils.cell import range_boundaries
     from .contracts import valid_partial_result
 
+    def publication_copy(result):
+        # The gate edits writes and exposes some nested values in its return
+        # objects. Keep those independent. Physical source lineage can contain
+        # millions of records and is read-only throughout publication.
+        if not isinstance(result, dict) or "evidence" not in result:
+            return copy.deepcopy(result)
+        copied = copy.deepcopy({k: v for k, v in result.items() if k != "evidence"})
+        copied["evidence"] = result["evidence"]
+        return copied
+
     originals = all_cells(template)
-    results = copy.deepcopy(outcome["results"])
+    results = {identity: publication_copy(r) for identity, r in outcome["results"].items()}
     issues = copy.deepcopy(outcome["issues"])
     partial_ids = set()
-    for identity, receipt in copy.deepcopy(outcome.get("partial_results", {})).items():
+    for identity, raw in outcome.get("partial_results", {}).items():
+        receipt = publication_copy(raw)
         if identity in results or not valid_partial_result(receipt):
             results.pop(identity, None)
             issues.append({"task_id": identity, "category": "verification_failed",
@@ -553,14 +569,34 @@ def final_accountability(plan, template, outcome, *, provisional_task=None):
                 reject(owners[key], "output_conflict", f"Another task owns the same output {key[0]}!{key[1]}.")
             owners[key] = task_id
             classification = classifications.get(key)
+            operation = effective_tasks[task_id]["operation"]
+            if (kind == "table" and ("invoice_margin" in operation or "observed_scheme_listing" in operation
+                    or "sales_return_report" in operation or "observed_comparison" in operation)
+                    and table_contains(task_id, key) and write.get("kind") == "value"
+                    and classification and classification["kind"] == "blank" and not classification.get("task_id")
+                    and key in originals and originals[key].get("value") is None
+                    and not originals[key].get("formula")):
+                # Claim only concrete, verified writes beneath the cited output
+                # headings. Unused styled positions and spacers remain blank.
+                classifications[key] = classification = {**classification, "kind": "output", "task_id": task_id,
+                    "reason": "Verified report detail under its current cited heading."}
+            first = result["writes"][0] if result.get("writes") else {}
+            spill = (kind == "expression" and task["operation"].get("excel_formula")
+                     and write.get("spill_anchor") == task["target"] and key[0] == task["sheet"]
+                     and first.get("kind") == "formula" and first.get("cell") == task["target"]
+                     and first.get("sheet") == task["sheet"] and first.get("value") == task["operation"]["excel_formula"])
+            if (spill and classification and classification["kind"] == "blank" and not classification.get("task_id")
+                    and originals.get(key, {}).get("value") is None):
+                classifications[key] = classification = {**classification, "kind":"output", "task_id":task_id,
+                                                         "reason":"Dynamic array follower."}
             repaired_unresolved = (classification and classification["kind"] == "unresolved"
                                    and classification.get("task_id") == task_id and result.get("repair_receipt"))
             if classification and (classification.get("task_id") != task_id or
                                    classification["kind"] not in {"output", "formula", "observation"} and not repaired_unresolved):
                 reject(task_id, "output_ownership", f"Write to {key[0]}!{key[1]} conflicts with its declared cell purpose or owner.")
-            if not tabular(task_id) and key != (task["sheet"], task["target"]):
+            if not spill and not tabular(task_id) and key != (task["sheet"], task["target"]):
                 reject(task_id, "output_ownership", "A scalar task attempted to write outside its declared target.")
-            if classification is None and (not tabular(task_id) or key in originals):
+            if not spill and classification is None and (not tabular(task_id) or key in originals):
                 reject(task_id, "output_ownership", f"No explicit owner authorizes {key[0]}!{key[1]}.")
             if tabular(task_id):
                 if not table_contains(task_id, key):
@@ -602,6 +638,10 @@ def final_accountability(plan, template, outcome, *, provisional_task=None):
             results.pop(task_id, None)
 
     for task_id, result in results.items():
+        precision = result.get("evidence", {}).get("exact_decimal_text")
+        if precision and provisional_task is None:
+            issues.append({"sheet": tasks[task_id]["sheet"], "category": "exact_decimal_text",
+                           "reason": precision["notice"], "cells": [item["cell"] for item in precision["cells"]]})
         for issue in precision_issues(result.get("writes", [])):
             reject(task_id, issue["category"], issue["reason"],
                    **{k: value for k, value in issue.items() if k not in {"category", "reason", "task_id"}})
@@ -676,9 +716,11 @@ def final_accountability(plan, template, outcome, *, provisional_task=None):
     for key in partial_unknowns:
         formula = originals.get(key, {}).get("formula")
         writes.append({"sheet": key[0], "cell": key[1], "kind": "formula" if formula else "value", "value": formula or None})
-    issue_by_task = {i.get("task_id"): i for i in issues}
+    # Unowned warnings belong to the workbook or a specific source cell.
+    # A missing task ID is never a common identity for unrelated instructions.
+    issue_by_task = {i["task_id"]: i for i in issues if i.get("task_id") in tasks}
     failure_evidence_refs = {issue.get("task_id"): (index, issue) for index, issue in enumerate(outcome["issues"])
-                             if issue.get("evidence")}
+                             if issue.get("task_id") in tasks and issue.get("evidence")}
     entries = []
     def unresolved_projection_entry(key, classification=None):
         unknown = partial_unknowns[key]
@@ -741,7 +783,8 @@ def final_accountability(plan, template, outcome, *, provisional_task=None):
     for key, task_id in occupied.items():
         if key not in seen:
             entries.append({"sheet": key[0], "cell": key[1], "kind": "output", "status": "verified", "task_id": task_id,
-                            "reason": "Dynamically generated table output", "evidence_ref": evidence_ref(task_id)})
+                            "reason": "Dynamically generated table output" if tabular(task_id) else "Dynamic array follower.",
+                            "evidence_ref": evidence_ref(task_id)})
     for key in partial_unknowns:
         if key not in seen:
             entries.append(unresolved_projection_entry(key))
@@ -777,10 +820,11 @@ def final_accountability(plan, template, outcome, *, provisional_task=None):
 def _network_policy(original, current):
     levels = {"offline": 0, "local": 1, "online": 2}
     mode = min((original.get("network_mode", "offline"), current.get("network_mode", "offline")), key=lambda v: levels.get(v, 0))
-    return {"network_mode": mode, "allow_remote_ai": bool(original.get("allow_remote_ai") and current.get("allow_remote_ai"))}
+    return {"network_mode": mode, "allow_remote_ai": all(item.get("allow_remote_ai") is True
+                                                         for item in (original, current))}
 
 
-def _run_process(data_dir, run_id, cancel, events):
+def _run_process(data_dir, run_id, cancel, events, revision_key=None):
     """Killable boundary covering parsing, model I/O, execution and report writing."""
     parent = mp.parent_process()
     if parent is not None:
@@ -789,7 +833,12 @@ def _run_process(data_dir, run_id, cancel, events):
             os._exit(3)
         threading.Thread(target=watch_parent, daemon=True).start()
     app = Application(data_dir, emit=events.put, recover=False)
+    if revision_key is not None:
+        app._revision_key = revision_key
     app._run(run_id, cancel)
+
+
+_production_worker = _run_process
 
 
 class Application:
@@ -799,6 +848,8 @@ class Application:
         self.fresh_install = not (self.data_dir / "settings.json").exists() and not (self.data_dir / "intelligence").exists()
         self.store = SettingsStore(self.data_dir)
         self.emit = emit or (lambda value: None)
+        # Only this application session can authenticate its planning fragments.
+        self._revision_key = os.urandom(32)
         self.active = {}
         self.supervisors = set()
         self.supervisor_failures = {}
@@ -812,6 +863,7 @@ class Application:
         from .model_catalog import ModelCatalog
         self.model_catalog = ModelCatalog(self.data_dir, lambda: ProviderGateway(self.store.get(), self.store.credentials))
         self.intelligence_busy = False
+        self.workspace_cancel = None
         self.report_reviews = None
         self.ml_provisioner = None
         self.alia = None
@@ -925,17 +977,30 @@ class Application:
                 raise ValueError("An audit is already active. Finish or cancel it first.")
             if self.local_models.is_busy:
                 raise ValueError("Wait for local model provisioning to finish before starting an audit.")
+            # Keep profile and account changes out until this snapshot owns the run.
+            return self._start_checked(params, authored_requirements, model_acceptance, review_context)
+
+    def _start_checked(self, params, authored_requirements, model_acceptance, review_context):
         # Network-share stat/resolve calls can block indefinitely. The host only
         # checks lexical paths; all filesystem I/O is inside the watchdog below.
         template, source = (Path(os.path.abspath(params[key])) for key in ("template_path", "source_path"))
+        extras = params.get("extra_source_paths", [])
+        if not isinstance(extras, list) or not all(isinstance(item, str) and item.strip() for item in extras):
+            raise ValueError("Additional evidence roots must be a list of folder paths.")
+        extras = [os.path.abspath(item) for item in extras]
         if template.suffix.lower() not in {".xlsx", ".xlsm", ".xltx"}:
             raise ValueError("Choose an Excel master template.")
         output = Path(os.path.abspath(params["output_dir"]))
-        if output == source or source in output.parents or output == template:
+        if any(output.is_relative_to(root) for root in [source, *extras]) or output == template:
             raise ValueError("Choose an output folder outside SOURCE so generated reports cannot become input evidence.")
-        settings = self.store.get()
         from .modes.controller import capture_mode
-        execution_mode, settings = capture_mode(params, settings)
+        from .workspace_settings import Profiles, RUNTIME
+        profiles = Profiles(self)
+        execution_mode, settings = capture_mode(params, profiles.config, default=profiles.default_mode)
+        effective, include_hidden, preference_scope = profiles.audit_execution(execution_mode, params)
+        settings = {**settings, **{k: effective[k] for k in (*RUNTIME, "roles")}}
+        if execution_mode != "deterministic":
+            settings = self.store.with_credential_status(copy.deepcopy(settings))
         from .hardware import select_execution_workers
         settings, resource_selection = select_execution_workers(settings)
         # A plan file is a developer/import feature, never a hidden automatic fallback.
@@ -949,8 +1014,9 @@ class Application:
         directory.mkdir(parents=True)
         snapshot = directory / ("template" + template.suffix.lower())
         out = output / (datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + identity[:8])
-        intelligence_config, namespace_available = self._capture_learning()
+        intelligence_config, namespace_available = profiles.learning, profiles.available
         record = {"run_id": identity, "status": "queued", "created_at": now(), "template_path": str(template),
+                  "extra_source_paths": extras, "include_hidden_sources": include_hidden,
                   "source_path": str(source), "snapshot_path": str(snapshot), "output_dir": str(out),
                   "settings": settings, "initial_execution_settings": copy.deepcopy(settings),
                   "configuration_revisions": [], "resource_selection": resource_selection,
@@ -962,6 +1028,8 @@ class Application:
                   "intelligence_config": intelligence_config,
                   "intelligence_namespace_available": namespace_available,
                   "snapshot_sha256": None, "imported_plan_path": str(plan_file) if plan_file else None, "elapsed_seconds": 0}
+        if preference_scope is not None:
+            record["preference_scope"] = preference_scope
         if review_context is not None:
             record["review_context"] = copy.deepcopy(review_context)
         atomic_json(directory / "run.json", record)
@@ -983,6 +1051,7 @@ class Application:
             if self.active or self.reconfiguring:
                 raise ValueError("An audit is already active. Its branches and tasks execute concurrently; finish it before starting another run.")
             ctx = mp.get_context("spawn")
+            (self._run_path(run_id) / "active-scopes.json").unlink(missing_ok=True)
             cancel = ctx.Event()
             thread = threading.Thread(target=self._supervise, args=(run_id, cancel), daemon=True, name="audit-supervisor")
             foreground = self._foreground("audit")
@@ -1074,7 +1143,11 @@ class Application:
             except queue.Full:
                 pass
         threading.Thread(target=publish_events, daemon=True, name="audit-notifications").start()
-        process = ctx.Process(target=getattr(self, "_process_target", _run_process), args=(str(self.data_dir), run_id, cancel, events), name="audit-invocation")
+        target = getattr(self, "_process_target", _run_process)
+        args = (str(self.data_dir), run_id, cancel, events)
+        if target is _production_worker and record.get("execution_mode") == "deterministic":
+            args += (self._revision_key,)
+        process = ctx.Process(target=target, args=args, name="audit-invocation")
         reason = None
         optional_learning_stopped = False
         cancelled_at = None
@@ -1300,6 +1373,11 @@ class Application:
             validate_history(record)
             execution_mode = validate_run_mode(record)
             requested = copy.deepcopy(requested)
+            # Old routing clients may omit both price fields. Inherit from this
+            # audit, never from newer preferences for unrelated future runs.
+            if "max_run_cost_usd" not in requested and "max_usd_per_million_tokens" not in requested:
+                for field in ("max_run_cost_usd", "max_usd_per_million_tokens"):
+                    requested[field] = record["settings"].get(field, "")
             # Mode belongs to the captured audit, not global provider settings.
             # Ordinary routing drafts omit it; an explicit change must still
             # fail before credentials are saved or the running worker pauses.
@@ -1418,6 +1496,11 @@ class Application:
                             or source_capture.get("path", str(source_directory)) != str(source_directory)):
                         raise PlanError("The retained source inventory has an invalid SOURCE folder.")
             protected = {source_selection, current_source, source_directory, template_selection, template_source}
+            extra_paths = [Path(p) for p in record.get("extra_source_paths", [])]
+            for root in extra_paths:
+                protected.update({root, root.resolve()})
+            if expected_inventory_digest:
+                protected.update(Path(path) for path in inventory.get("roots", {}).values())
             if source_directory != current_source:
                 protected.add(source_directory.resolve())
             if record.get("snapshot_source_path"):
@@ -1427,7 +1510,7 @@ class Application:
                 raise PlanError("The retained template path failed the run's input integrity commitment.")
             output_selection = output
             output = output.resolve()
-            if any(output.is_relative_to(path) or output_selection.is_relative_to(path) for path in protected):
+            if any(output.is_relative_to(path) or within_protected_path(output_selection, path) for path in protected):
                 raise PlanError("Choose an output folder outside SOURCE and outside the template path.")
             if not record.get("snapshot_sha256"):
                 if not template_source.is_file():
@@ -1460,7 +1543,12 @@ class Application:
                 cache = directory / "evidence"
                 if cache.exists():
                     cache = Path(tempfile.mkdtemp(prefix="evidence-recapture-", dir=directory))
-                inventory = index_sources(str(source_directory), str(cache), lambda data: self._progress(run_id, data))
+                if extra_paths or not record.get("include_hidden_sources", True):
+                    from .workspace_discovery import index_roots
+                    inventory = index_roots([source_selection, *extra_paths], cache, lambda data: self._progress(run_id, data),
+                                            include_hidden=record.get("include_hidden_sources", True))
+                else:
+                    inventory = index_sources(str(source_directory), str(cache), lambda data: self._progress(run_id, data))
                 if Path(inventory["root"]) != source_directory:
                     raise PlanError("The selected SOURCE folder was redirected during capture.")
                 atomic_json(inventory_file, inventory)
@@ -1515,7 +1603,7 @@ class Application:
                 and record.get("requirements_origin") != "independently_authored"
                 and all(settings.get("roles", {}).get(role) for role in ("planner", "verifier"))):
                 from .planning_selection import retained_planning_selection
-                selection_budget = SharedBudget(directory / "model-budget.sqlite", settings["max_tool_calls"], settings["max_tokens_per_run"])
+                selection_budget = SharedBudget.for_run(directory / "model-budget.sqlite", settings)
                 selection_gateway = ProviderGateway({**settings, **privacy}, self.store.credentials, budget=selection_budget,
                     on_request=lambda value: atomic_json(directory / "model-budget.json", value))
                 selection = retained_planning_selection(selection_gateway, template, directory, commitment,
@@ -1560,7 +1648,7 @@ class Application:
                     gateway = None
                     if execution_mode == "hybrid":
                         budget_path = directory / "model-budget.json"
-                        budget = SharedBudget(directory / "model-budget.sqlite", settings["max_tool_calls"], settings["max_tokens_per_run"])
+                        budget = SharedBudget.for_run(directory / "model-budget.sqlite", settings)
                         gateway = ProviderGateway({**settings, **privacy}, self.store.credentials, budget=budget,
                             on_request=lambda value: atomic_json(budget_path, value))
                     planner = planner_for(execution_mode, directory, lambda data: self._progress(run_id, data), cancel,
@@ -1569,7 +1657,7 @@ class Application:
                     plan["scope"] = reviewed_scope
                     plan["issues"].extend(i for i in inventory_issues if i not in plan["issues"])
                 elif settings.get("roles", {}).get("planner") and settings.get("roles", {}).get("verifier"):
-                    budget = SharedBudget(directory / "model-budget.sqlite", settings["max_tool_calls"], settings["max_tokens_per_run"])
+                    budget = SharedBudget.for_run(directory / "model-budget.sqlite", settings)
                     gateway = ProviderGateway({**settings, **privacy}, self.store.credentials, budget=budget)
                     planner = TemplatePlanner(gateway, directory, lambda data: self._progress(run_id, data), cancel, memory_store=self.memory)
                     manifest, reviewed_scope, inventory_issues = planner.inventory_requirements(template)
@@ -1587,11 +1675,15 @@ class Application:
             else:
                 self._update(run_id, status="planning")
                 budget_path = directory / "model-budget.json"
-                budget = SharedBudget(directory / "model-budget.sqlite", settings["max_tool_calls"], settings["max_tokens_per_run"])
+                budget = SharedBudget.for_run(directory / "model-budget.sqlite", settings)
                 gateway = (ProviderGateway({**settings, **privacy}, self.store.credentials, budget=budget,
                            on_request=lambda value: atomic_json(budget_path, value)) if execution_mode != "deterministic" else None)
                 planner = planner_for(execution_mode, directory, lambda data: self._progress(run_id, data), cancel,
                                       gateway=gateway, memory_store=self.memory, settings=settings)
+                if (execution_mode == "deterministic" and record.get("intelligence_namespace_available")
+                        and not (directory / "deterministic-planning").exists()):
+                    from .deterministic.revisions import RevisionCache
+                    planner.revision = RevisionCache(directory, record, self._revision_key)
                 try:
                     plan = planner.build(template, inventory)
                 except (ProviderUnavailable, PlanningPaused):
@@ -1629,6 +1721,8 @@ class Application:
             discovery_issues = []
             scopes = discover_scopes(plan, inventory, discovery_issues,
                                     context={"template_path": record["snapshot_path"], "cell_input_policy": policy_receipt})
+            from . import audit_scopes
+            invocation = audit_scopes.publish(directory, scopes, plan)
             self._update(run_id, status="running")
             budget = max(1, settings["max_workers"])
             branch_workers = min(budget, max(1, len(scopes)))
@@ -1643,7 +1737,9 @@ class Application:
             if inventory.get("errors"):
                 run_issues.extend({"category": "source_processing", "reason": str(error)} for error in inventory["errors"])
             for file in inventory["files"]:
-                if file.get("status") not in {"indexed", "ok", "cached", "non_source"}:
+                # The verified container itself is inventory evidence. A failed
+                # decode or unreadable child has its own error and file status.
+                if file.get("status") not in {"indexed", "archive", "ok", "cached", "non_source"}:
                     run_issues.append({"category": "source_processing", "reason": f"{file['path']}: {file.get('status')}: {file.get('error', '')}"})
             # Immutable during concurrent branch work; sibling outcomes cannot
             # change another report's filename/status depending on finish order.
@@ -1671,7 +1767,9 @@ class Application:
                 # independent accepted tasks are never executed again.
                 for gate_round in range(4):
                     outcome = run_tasks(self.ledger, run_id, plan, context, execute_task=execute_task, verify_task=verify_task,
-                                        branch_key=branch_key, cancel=cancel, emit=lambda data: self._progress(run_id, {**data, "branch": scope.get("branch"), "company": scope.get("company")}))
+                                        branch_key=branch_key, cancel=cancel,
+                                        scope_requests=lambda: audit_scopes.read(directory, invocation, index),
+                                        emit=lambda data: self._progress(run_id, {**data, "branch": scope.get("branch"), "company": scope.get("company")}))
                     entries, writes, issues, summary = final_accountability(plan, template, outcome)
                     if outcome["status"] == "waiting":
                         # Verified sibling receipts remain in the durable
@@ -1719,6 +1817,8 @@ class Application:
                                                 "reason": publication_hold["reason"]}} if publication_hold else {})})
                 self._write_evidence_index(output / evidence_file, name + "-accountability.json", plan, outcome, entries, inventory)
                 return {"report": str(report_path), "scope": scope, "summary": summary, "issues": issues, "index": index,
+                        "accountability": {"name": name + "-accountability.json",
+                                           "sha256": sha256_file(output / (name + "-accountability.json"))},
                         "status": status, "attempts": outcome["attempts"], "structure": structure}
             with ThreadPoolExecutor(max_workers=branch_workers) as pool:
                 futures = {pool.submit(branch_run, index, scope): (index, scope) for index, scope in enumerate(scopes)}
@@ -1757,6 +1857,7 @@ class Application:
                         "execution_mode_contract": record.get("execution_mode_contract", 0),
                         "source_sha256": inventory["sha256"], "summary": summary, "reports": sorted(reports), "branches": branch_summaries,
                         "historical_reports": historical,
+                        "branch_issue_start": len(global_issues),
                         "issues": all_issues, "model_configuration": redact(settings), "finished_at": now(), "demonstration": record["demonstration"],
                         "model_acceptance":record.get("model_acceptance",False),
                         "planning_selection": record.get("planning_selection"),
@@ -1898,38 +1999,51 @@ class Application:
     @staticmethod
     def _write_evidence_index(path, accountability, plan, outcome, entries, inventory):
         esc = html.escape
-        sections = []
-        for task in plan["tasks"]:
-            partial = outcome.get("partial_results", {}).get(task["id"])
-            result = outcome["results"].get(task["id"]) or partial
-            failures = [i for i in outcome["issues"] if i.get("task_id") == task["id"]]
-            evidence = result.get("evidence", {}) if result else {}
-            # Row-level details remain lossless in the adjacent JSON ledger;
-            # the human index stays usable even for a million-row population.
-            brief = {k: v for k,v in evidence.items() if k not in {"selected_rows", "rows", "groups", "lineage", "population"}}
-            summary = json.dumps(brief, ensure_ascii=False, indent=2)
-            if len(summary) > 16000:
-                summary = "Detailed evidence is retained in the linked accountability JSON. " + str({k:len(v) for k,v in evidence.items() if isinstance(v,list)})
-            problems = [e for e in entries if e.get("task_id") == task["id"] and e["status"] == "unresolved"]
-            input_ids = {i["id"] for i in evidence.get("inputs", [])}
-            if evidence.get("table_id"):
-                input_ids.add(evidence["table_id"])
-            source_links = []
-            for source in inventory["files"]:
-                if input_ids.intersection(source.get("table_ids", [])) and source.get("snapshot_path"):
-                    uri = Path(source["snapshot_path"]).as_uri()
-                    source_links.append(f'<li><a href="{esc(uri,quote=True)}">{esc(source["path"])}</a> — SHA-256 {esc(source["sha256"])}</li>')
-            label = "PARTIAL — verified cells and unresolved cells" if partial else "UNRESOLVED" if problems or not result else "VERIFIED"
-            sections.append(f'<section id="{fingerprint(task["id"])[:24]}"><h2>{esc(task["sheet"])}!{esc(task["target"])}</h2>'
-                            f'<p>{label}</p><ul>{"".join(source_links)}</ul><pre>{esc(json.dumps(failures or problems, ensure_ascii=False, indent=2) if problems or failures else summary)}</pre></section>')
-        for entry in entries:
-            if entry["status"] == "unresolved" and not entry.get("task_id"):
-                anchor = fingerprint([entry["sheet"], entry["cell"]])[:24]
-                sections.append(f'<section id="{anchor}"><h2>{esc(entry["sheet"])}!{esc(entry["cell"])}</h2><p>UNRESOLVED: {esc(entry["reason"])}</p></section>')
-        page = '<!doctype html><meta charset="utf-8"><title>Get It Taxed — Evidence</title><style>body{font:16px system-ui;max-width:1000px;margin:auto;padding:2rem}pre{white-space:pre-wrap;overflow-wrap:anywhere}section{border-top:1px solid #ccc;padding:1rem 0}</style>'
-        page += f'<h1>Audit evidence and unresolved requirements</h1><p><a href="{esc(accountability,quote=True)}">Complete cell and row evidence ledger</a></p>' + ''.join(sections)
+        encoder = json.JSONEncoder(ensure_ascii=False, indent=2)
+
+        def summary(evidence):
+            # Stop the preview when it exceeds the existing display budget.
+            # The adjacent accountability JSON retains every row and source.
+            brief = {key: value for key, value in evidence.items()
+                     if key not in {"selected_rows", "rows", "groups", "lineage", "population"}}
+            parts, length = [], 0
+            for part in encoder.iterencode(brief):
+                length += len(part)
+                if length > 16000:
+                    counts = {key: len(value) for key, value in evidence.items() if isinstance(value, list)}
+                    return "Detailed evidence is retained in the linked accountability JSON. " + str(counts)
+                parts.append(part)
+            return "".join(parts)
+
         with _atomic_output_text(path) as handle:
-            handle.write(page)
+            handle.write('<!doctype html><meta charset="utf-8"><title>Get It Taxed — Evidence</title><style>body{font:16px system-ui;max-width:1000px;margin:auto;padding:2rem}pre{white-space:pre-wrap;overflow-wrap:anywhere}section{border-top:1px solid #ccc;padding:1rem 0}</style>')
+            handle.write(f'<h1>Audit evidence and unresolved requirements</h1><p><a href="{esc(accountability,quote=True)}">Complete cell and row evidence ledger</a></p>')
+            for task in plan["tasks"]:
+                partial = outcome.get("partial_results", {}).get(task["id"])
+                result = outcome["results"].get(task["id"]) or partial
+                failures = [i for i in outcome["issues"] if i.get("task_id") == task["id"]]
+                evidence = result.get("evidence", {}) if result else {}
+                problems = [e for e in entries if e.get("task_id") == task["id"] and e["status"] == "unresolved"]
+                label = "PARTIAL — verified cells and unresolved cells" if partial else "UNRESOLVED" if problems or not result else "VERIFIED"
+                handle.write(f'<section id="{fingerprint(task["id"])[:24]}"><h2>{esc(task["sheet"])}!{esc(task["target"])}</h2><p>{label}</p><ul>')
+                input_ids = {i["id"] for i in evidence.get("inputs", [])}
+                if evidence.get("table_id"):
+                    input_ids.add(evidence["table_id"])
+                for source in inventory["files"]:
+                    if input_ids.intersection(source.get("table_ids", [])) and source.get("snapshot_path"):
+                        uri = Path(source["snapshot_path"]).as_uri()
+                        handle.write(f'<li><a href="{esc(uri,quote=True)}">{esc(source["path"])}</a> — SHA-256 {esc(source["sha256"])}</li>')
+                handle.write('</ul><pre>')
+                if failures or problems:
+                    for part in encoder.iterencode(failures or problems):
+                        handle.write(esc(part))
+                else:
+                    handle.write(esc(summary(evidence)))
+                handle.write('</pre></section>')
+            for entry in entries:
+                if entry["status"] == "unresolved" and not entry.get("task_id"):
+                    anchor = fingerprint([entry["sheet"], entry["cell"]])[:24]
+                    handle.write(f'<section id="{anchor}"><h2>{esc(entry["sheet"])}!{esc(entry["cell"])}</h2><p>UNRESOLVED: {esc(entry["reason"])}</p></section>')
 
     def _write_summary(self, output, manifest):
         esc = html.escape
@@ -1940,23 +2054,65 @@ class Application:
             "Their original contents and verification labels describe the earlier publication.</p><ul>" + "".join(
                 f'<li>{esc(Path(item["path"]).name)} — {esc(item["reason"])}</li>' for item in historical) + "</ul>") if historical else ""
         report_links = "".join(f'<li><a href="{esc(Path(path).name, quote=True)}">{esc(Path(path).name)}</a></li>' for path in manifest["reports"])
-        issue_rows = "".join(f'<tr><td>{esc(str(i.get("category", "")))}</td><td>{esc(str(i.get("sheet", "")))}</td><td>{esc(str(i.get("cell", "")))}</td><td>{esc(str(i.get("reason", "")))}</td></tr>' for i in manifest["issues"])
+        def render_issue(row):
+            category, sheet, cell, _, reason, scope, company, branch, number, filename = row
+            details = ("Whole run" if scope == "run" else
+                       f"#{number} · {company or 'Company unspecified'} · {branch or 'Branch unspecified'} · {filename or 'No workbook'}")
+            return "<tr>" + "".join(f"<td>{esc(str(v)) if v is not None else ''}</td>"
+                                    for v in (details, category, sheet, cell, reason)) + "</tr>"
+        issue_table = "".join(render_issue(row) for row in issue_rows(manifest))
         page = f'''<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Get It Taxed audit result</title>
 <style>body{{font:16px system-ui;max-width:1100px;margin:48px auto;padding:24px;color:#16342c;background:#f6faf8}}h1{{font-size:36px}}.status{{font-weight:700;font-size:24px}}table{{border-collapse:collapse;width:100%;background:white}}td,th{{border:1px solid #d5e1dc;padding:12px;text-align:left}}pre{{white-space:pre-wrap}}</style>
 <h1>Get It Taxed</h1><p class="status">{esc(manifest['status'].upper())}{' — SYNTHETIC DEMONSTRATION' if manifest['demonstration'] else ''}</p>
 <p>Every report has a separate cell accountability file. Partial reports contain unresolved requirements and must be reviewed.</p><h2>Reports</h2><ul>{report_links}</ul>{historical_section}
-<h2>Coverage</h2><pre>{esc(json.dumps(manifest['summary'], indent=2))}</pre><h2>Issues</h2><table><tr><th>Category</th><th>Worksheet</th><th>Cell</th><th>Evidence-backed reason</th></tr>{issue_rows}</table>
+<h2>Coverage</h2><pre>{esc(json.dumps(manifest['summary'], indent=2))}</pre><h2>Issues</h2><p><a href="Unresolved issues.csv">Download the issue list</a></p><table><tr><th>Report</th><th>Category</th><th>Worksheet</th><th>Cell</th><th>Evidence-backed reason</th></tr>{issue_table}</table>
 <p>Run {esc(manifest['run_id'])} · engine {esc(__version__)}</p><p><a href="run-manifest.json">Run manifest</a> · <a href="Report status.json">Current and historical report status</a> · <a href="source-inventory.json">Source inventory</a> · <a href="audit-plan.json">Interpreted audit requirements</a></p></html>'''
         with _atomic_output_text(output / "Audit Summary.html") as handle:
             handle.write(page)
         with _atomic_output_text(output / "Unresolved issues.csv", "utf-8-sig") as handle:
-            writer = csv.DictWriter(handle, fieldnames=["category", "sheet", "cell", "task_id", "reason"], extrasaction="ignore")
-            writer.writeheader()
-            # Neutralize spreadsheet formula injection in diagnostic CSV cells.
-            for issue in manifest["issues"]:
-                writer.writerow({k: ("'"+str(v) if str(v).startswith(("=", "+", "-", "@")) else v) for k, v in issue.items()})
+            write_issues(handle, manifest)
 
     def dispatch(self, method, params):
+        if not isinstance(params, dict):
+            raise ValueError("Application parameters must be an object.")
+        if method in {"workspace.clarify", "workspace.bind_snapshot", "audit.export", "audit.consolidation.options", "audit.consolidate", "workspace.ocr.inspect", "workspace.ocr.confirm"}:
+            with self.lock:
+                if self.active or self.intelligence_busy or self.local_models.is_busy or self.reconfiguring or (
+                        self.ml_provisioner is not None and self.ml_provisioner.busy):
+                    raise ValueError("Finish the current operation before exporting or processing a scan.")
+                self.intelligence_busy = True
+            try:
+                with self._foreground("maintenance"):
+                    if method == "workspace.bind_snapshot":
+                        from .workspace_links import bind_snapshot
+                        return bind_snapshot(self, params)
+                    if method == "workspace.clarify":
+                        from .workspace_clarify import clarify
+                        return clarify(self, params)
+                    if method in {"audit.consolidation.options", "audit.consolidate"}:
+                        from .consolidation import dispatch
+                        return dispatch(self, method, params)
+                    if method == "audit.export":
+                        from .audit_exports import export_report
+                        return export_report(self, params)
+                    from .source_ocr import inspect_scan, confirm_scan
+                    if method == "workspace.ocr.inspect":
+                        return inspect_scan(params)
+                    if within_protected_path(params["export_path"], self.data_dir):
+                        raise ValueError("Choose an evidence folder outside private application data.")
+                    return confirm_scan(params)
+            finally:
+                with self.lock:
+                    self.intelligence_busy = False
+        if method == "workspace.discover":
+            from .workspace_discovery import discover
+            return discover(params)
+        if method == "workspace.capabilities":
+            from .workspace_discovery import capabilities
+            return capabilities(self, params)
+        if method.startswith("workspace."):
+            from .workspace import dispatch as dispatch_workspace
+            return dispatch_workspace(self, method, params)
         if method in {"intelligence.alia.policy", "intelligence.alia.runtime.status", "intelligence.alia.runtime.start",
                       "intelligence.alia.runtime.stop", "intelligence.alia.onboard", "intelligence.alia.configure"} or method.startswith(
                           ("intelligence.alia.source.", "intelligence.alia.operations.")):
@@ -2041,6 +2197,9 @@ class Application:
                 if (self.active or self.reconfiguring or self.intelligence_busy or (self.ml_provisioner is not None and self.ml_provisioner.busy)) and method not in {"models.local.status", "models.local.cancel", "models.local.recommendations"}:
                     raise ValueError("Wait for active audits to finish before changing managed inference.")
                 return self.local_models.dispatch(method, params)
+        if method in {"acceptance.history", "acceptance.review"}:
+            from .acceptance_history import dispatch
+            return dispatch(self, method, params)
         if method == "acceptance.compare":
             from .acceptance import compare_run
             return compare_run(self, params)
@@ -2084,11 +2243,23 @@ class Application:
         if method == "hardware.discover":
             from .hardware import discover_hardware
             return discover_hardware(self.data_dir)
+        if method == "audit.profile":
+            from .workspace_settings import Profiles
+            with self.lock:
+                profiles = Profiles(self)
+                names = {k: v for k, v in params.items() if k != "execution_mode"}
+                return profiles.audit_profile(params.get("execution_mode"), names)[0]
         if method == "audit.start":
             return self.start(params)
         if method == "audit.modes":
             from .modes.controller import catalog
             return catalog()
+        if method == "audit.review":
+            from .audit_review import review
+            return review(self, params)
+        if method in {"audit.scopes", "audit.cancel_scope"}:
+            from . import audit_scopes
+            return audit_scopes.dispatch(self, method, params)
         if method == "audit.cancel":
             return self.cancel(params["run_id"])
         if method == "audit.resume":
@@ -2124,25 +2295,20 @@ class Application:
             with self.state_lock:
                 runs = [_read_run_record(path) for path in (self.data_dir / "runs").glob("*/run.json")]
             return {"runs": [{key: value for key, value in run.items() if key != "settings"} for run in sorted(runs, key=lambda x: x["created_at"], reverse=True)]}
+        if method in {"demo.start", "models.acceptance.start"} and params != {}:
+            raise ValueError("This sample uses a fixed execution mode. It takes no parameters.")
         if method == "demo.start":
             from .demo import create_demo
             paths = create_demo(self.data_dir / "examples")
             manifest = json.loads(Path(paths["plan_path"]).read_text(encoding="utf-8"))["requirement_manifest"]
-            return self.start({**paths, "demonstration": True}, authored_requirements=manifest)
+            return self.start({**paths, "demonstration": True, "execution_mode": "deterministic"}, authored_requirements=manifest)
         if method == "models.acceptance.start":
             from .model_acceptance import start_sample
             return start_sample(self)
         if method == "diagnostics.export":
-            path = Path(params["output_path"]).resolve()
-            if path.exists():
-                raise ValueError("Choose a new diagnostic filename to avoid replacing another file.")
-            path.parent.mkdir(parents=True, exist_ok=True)
-            runs = self.dispatch("history.list", {})["runs"]
-            with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
-                archive.writestr("diagnostics.json", json.dumps({"engine_version": __version__, "created_at": now(),
-                    "runs": [{k: run.get(k) for k in ("run_id", "status", "created_at", "engine_version")} for run in runs],
-                    "privacy": "No source paths, records, template contents, prompts, credentials, or issue text included."}, indent=2))
-            return {"output_path": str(path)}
+            from .diagnostics import export_bundle
+            return export_bundle(params["output_path"], self.data_dir, self.ledger.path,
+                                 self.state_lock, _read_run_record, now())
         if method.startswith("updates."):
             if method in {"updates.install", "updates.rollback"} and (self.local_models.is_busy or self.intelligence_busy or (self.ml_provisioner is not None and self.ml_provisioner.busy)):
                 raise ValueError("Finish or cancel model provisioning before replacing the application.")
@@ -2181,6 +2347,8 @@ class Application:
 
     def shutdown(self):
         with self.lock:
+            if self.workspace_cancel is not None:
+                self.workspace_cancel.set()
             active = list(self.active.values())
             threads = set(self.supervisors) | {thread for _, thread in active}
             for cancel, _ in active:
@@ -2232,10 +2400,10 @@ def _serve_transport(data_dir, protocol_input):
             try:
                 if len(line) > 8 * 1024 * 1024:
                     raise ValueError("Request exceeds the IPC resource budget.")
-                request = json.loads(line)
+                request = json.loads(line, object_pairs_hook=unique_fields)
                 if not isinstance(request, dict) or not isinstance(request.get("id"), str):
                     raise ValueError("Invalid application request.")
-                if request["method"].startswith(("corrections.", "intelligence.alia.", "intelligence.behavior.", "intelligence.provisioning.")) or request["method"] == "intelligence.label_candidates" or request["method"] in {"models.list", "models.test", "models.catalog", "models.capabilities", "models.local.recommendations", "hardware.discover", "credentials.unlock", "updates.check", "updates.download", "updates.inspect", "acceptance.compare", "audit.reconfigure", "memory.import_history", "memory.export", "memory.backup", "memory.import", "memory.approve", "memory.delete", "memory.feedback", "intelligence.train", "intelligence.evaluate", "intelligence.promote", "intelligence.rollback", "intelligence.export", "intelligence.import", "intelligence.forget", "intelligence.feedback", "intelligence.demo", "intelligence.runtime.import", "intelligence.runtime.status", "intelligence.recommendations", "intelligence.preference", "intelligence.status", "intelligence.algorithms"}:
+                if request["method"].startswith(("corrections.", "intelligence.alia.", "intelligence.behavior.", "intelligence.provisioning.")) or request["method"] == "intelligence.label_candidates" or request["method"] in {"audit.review", "workspace.clarify", "workspace.bind_snapshot", "audit.export", "audit.consolidation.options", "audit.consolidate", "workspace.ocr.inspect", "workspace.ocr.confirm", "workspace.discover", "workspace.run", "workspace.save", "workspace.reset", "workspace.settings", "models.list", "models.test", "models.catalog", "models.capabilities", "models.local.recommendations", "hardware.discover", "credentials.unlock", "updates.check", "updates.download", "updates.inspect", "acceptance.compare", "acceptance.history", "acceptance.review", "audit.reconfigure", "memory.import_history", "memory.export", "memory.backup", "memory.import", "memory.approve", "memory.delete", "memory.feedback", "intelligence.train", "intelligence.evaluate", "intelligence.promote", "intelligence.rollback", "intelligence.export", "intelligence.import", "intelligence.forget", "intelligence.feedback", "intelligence.demo", "intelligence.runtime.import", "intelligence.runtime.status", "intelligence.recommendations", "intelligence.preference", "intelligence.status", "intelligence.algorithms"}:
                     slow_requests.submit(respond, request)
                 else:
                     respond(request)

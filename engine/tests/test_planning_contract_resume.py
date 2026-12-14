@@ -94,7 +94,7 @@ class PlanningContractResume(unittest.TestCase):
             settings = fixtures.model_settings(port)
             app.store.save(settings)
             server["fail_next"] = True
-            run = app.start(paths)["run_id"]
+            run = app.start({**paths, "execution_mode": "agentic"})["run_id"]
             waiting = fixtures.wait_for(app, run)
             self.assertEqual("waiting", waiting["status"], waiting["issues"])
             directory = app._run_path(run)

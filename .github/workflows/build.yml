@@ -29,7 +29,9 @@ jobs:
         BUILD_SCOPE: ${{ inputs.platform_scope || 'windows-linux' }}
       run: python scripts/select_build_targets.py --event "$BUILD_EVENT" --scope "$BUILD_SCOPE" --github-output "$GITHUB_OUTPUT"
   engine:
-    runs-on: ubuntu-latest
+    # Calc 24.2 cannot recalculate the XLOOKUP fixtures. Use a runner with
+    # an independent native implementation and require every original case.
+    runs-on: ubuntu-26.04
     steps:
     - uses: actions/checkout@v4
     - uses: actions/setup-python@v5
@@ -38,10 +40,22 @@ jobs:
     - run: python -m pip install -r engine/requirements.txt -r engine/requirements-dev.txt
     - name: Build and verify the private source-archive decoder
       run: python scripts/build_archive_decoder.py --engine-dir engine --platform linux-x64 --evidence artifacts/archive-decoder.json
+    - name: Install native Calc for the four generated workbook comparisons
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y --no-install-recommends libreoffice-calc
+        calc=$(command -v soffice)
+        test -x "$calc"
+        "$calc" --version
+        echo "GETITTAXED_NATIVE_CALC_ORACLE=$calc" >> "$GITHUB_ENV"
     - name: Run the complete engine regression suite with source-bound test outcomes
       run: python scripts/run_engine_checks.py --output artifacts/v06-requirements/engine-tests.json
       env:
         PYTHONPATH: engine
+    - name: Reconcile all 540 master obligations and the prior 145 gates
+      run: python scripts/verify_v07_requirements.py --suite artifacts/v06-requirements/engine-tests.json --output artifacts/v06-requirements/master-assessment.json
+    - name: Exercise post-checkout randomized financial oracles in each execution mode
+      run: python scripts/universal_acceptance.py --frozen-commit "$GITHUB_SHA" --output artifacts/v06-requirements/universal-acceptance.json
     - run: python -m getittaxed demo --data-dir artifacts/linux-demo
       env:
         PYTHONPATH: engine
@@ -81,12 +95,15 @@ jobs:
         export GETITTAXED_PYTHON="$(command -v python)"
         export GETITTAXED_ENGINE_DIR="$GITHUB_WORKSPACE/engine"
         dotnet run --project desktop/GetItTaxed.CrossPlatform.Tests/GetItTaxed.CrossPlatform.Tests.csproj --no-restore --configuration Release -- artifacts/desktop-form-validation
+        dotnet run --project desktop/GetItTaxed.CrossPlatform.Tests/GetItTaxed.CrossPlatform.Tests.csproj --no-build --configuration Release -- artifacts/desktop-form-validation/workspace --workspace-only
     - name: Preserve desktop form evidence
       if: always()
       uses: actions/upload-artifact@v4
       with:
         name: Desktop-form-validation
-        path: artifacts/desktop-form-validation/headless-*
+        path: |
+          artifacts/desktop-form-validation/headless-*
+          artifacts/desktop-form-validation/workspace/headless-*
         if-no-files-found: warn
     - name: Require traceable implementation and executed acceptance for all v0.6 requirements
       run: |
@@ -120,6 +137,11 @@ jobs:
         path: artifacts/optional-ml/
         if-no-files-found: error
         retention-days: 30
+    - uses: actions/upload-artifact@v4
+      with:
+        name: ML-receipts-model-assets
+        path: artifacts/optional-ml/*.json
+        if-no-files-found: error
   optional-ml-packs:
     name: Build checked optional ML packs (${{ matrix.platform }})
     needs: optional-ml-models
@@ -197,6 +219,11 @@ jobs:
         path: artifacts/optional-ml/
         if-no-files-found: warn
         retention-days: 30
+    - uses: actions/upload-artifact@v4
+      with:
+        name: ML-receipts-${{ matrix.platform }}
+        path: artifacts/optional-ml/*.json
+        if-no-files-found: error
   financial-scale:
     name: Verify saved financial results across 10000 unique workbooks
     runs-on: ubuntu-24.04
@@ -215,14 +242,14 @@ jobs:
         python scripts/benchmark_financial_execution.py \
           --workspace "$RUNNER_TEMP/getittaxed-financial-1000" \
           --report artifacts/financial-execution-1000.json \
-          --files 1000 --rows-per-file 2 --pilot-files 100 \
+          --files 1000 --rows-per-file 2 --pilot-files 100 --repeat \
           --reserve-bytes 1073741824 --workers 2 \
           --timeout-seconds 1800 --task-timeout-seconds 600 \
           2>&1 | tee artifacts/financial-execution-1000.log
         python scripts/benchmark_financial_execution.py \
           --workspace "$RUNNER_TEMP/getittaxed-financial-10000" \
           --report artifacts/financial-execution-10000.json \
-          --files 10000 --rows-per-file 2 --pilot-files 100 \
+          --files 10000 --rows-per-file 2 --pilot-files 100 --repeat \
           --reserve-bytes 1073741824 --workers 2 \
           --timeout-seconds 1800 --task-timeout-seconds 600 \
           2>&1 | tee artifacts/financial-execution.log
@@ -238,6 +265,13 @@ jobs:
         assert evidence['workload']['physical_xlsx_files'] == 10000
         assert evidence['workload']['detail_records'] == 20000
         assert evidence['verified_tasks'] == 3 and evidence['published_reports'] == 1
+        for size in (1000, 10000):
+            cold = json.loads(Path(f'artifacts/financial-execution-{size}.json').read_text())
+            warm = cold['warm_run']
+            assert cold['raw_run_record'] != warm['raw_run_record']
+            assert cold['physical_corpus_sha256'] == warm['physical_corpus_sha256']
+            assert cold['financial_values'] == warm['financial_values']
+            assert warm['passed'] and warm['verified_tasks'] == 3 and warm['published_reports'] == 1
         PYCODE
     - name: Preserve complete or unsuccessful financial measurement
       if: always()
@@ -325,7 +359,7 @@ jobs:
     - name: Run Windows engine tests
       shell: pwsh
       run: |
-        python -m unittest discover -s engine/tests -v 2>&1 | Tee-Object -FilePath artifacts/windows-engine-regression.log
+        python scripts/run_engine_checks.py --target-receipt --output artifacts/platform-tests.json 2>&1 | Tee-Object -FilePath artifacts/windows-engine-regression.log
         if ($LASTEXITCODE -ne 0) { throw 'Windows engine regression failed; the complete diagnostic log is retained.' }
       env:
         PYTHONPATH: engine
@@ -337,6 +371,7 @@ jobs:
         path: |
           artifacts/windows-boundaries.log
           artifacts/windows-engine-regression.log
+          artifacts/platform-tests.json
         if-no-files-found: warn
     - name: Exercise local runtime with measured controller and inference architectures
       if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
@@ -460,7 +495,7 @@ jobs:
       shell: bash
       run: |
         mkdir -p artifacts
-        python -m unittest discover -s engine/tests -v 2>&1 | tee artifacts/native-engine-regression.log
+        python scripts/run_engine_checks.py --target-receipt --output artifacts/platform-tests.json 2>&1 | tee artifacts/native-engine-regression.log
       env:
         PYTHONPATH: engine
     - name: Preserve native regression diagnostics before installation
@@ -468,7 +503,9 @@ jobs:
       uses: actions/upload-artifact@v4
       with:
         name: POSIX-regression-log-${{ matrix.platform }}
-        path: artifacts/native-engine-regression.log
+        path: |
+          artifacts/native-engine-regression.log
+          artifacts/platform-tests.json
         if-no-files-found: warn
     - name: Verify real native credential persistence and locking
       if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
@@ -534,8 +571,69 @@ jobs:
       run: sudo loginctl disable-linger "$(id -u)"
     needs:
     - targets
+  installed-evidence:
+    name: Reconcile installed and repeated financial results
+    needs: [engine, optional-ml-models, optional-ml-packs, financial-scale, source-scale, windows, posix, universal-install, universal-posix-install]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - run: python -m pip install -r engine/requirements.txt -r engine/requirements-dev.txt
+    - uses: actions/download-artifact@v4
+      with:
+        pattern: '*-validation-evidence-*'
+        path: incoming
+    - uses: actions/download-artifact@v4
+      with:
+        pattern: 'Universal-*-evidence-*'
+        path: incoming
+    - uses: actions/download-artifact@v4
+      with:
+        name: V06-requirements-validation
+        path: incoming/V06-requirements-validation
+    - uses: actions/download-artifact@v4
+      with:
+        name: Financial-scale-validation
+        path: incoming/Financial-scale-validation
+    - uses: actions/download-artifact@v4
+      with:
+        name: Source-scale-validation
+        path: incoming/Source-scale-validation
+    - uses: actions/download-artifact@v4
+      with:
+        name: Lifelong-learning-validation
+        path: incoming/Lifelong-learning-validation
+    - uses: actions/download-artifact@v4
+      with:
+        pattern: ML-receipts-*
+        path: incoming
+    - uses: actions/download-artifact@v4
+      with:
+        pattern: '*-regression-log-*'
+        path: incoming
+    - name: Require this workflow's installed programs, selection cases and physical measurements
+      env:
+        PYTHONPATH: engine
+      run: python -B scripts/verify_v07_matrix.py --directory incoming --commit "$GITHUB_SHA" --run "$GITHUB_RUN_ID" --output results/installed-assessment.json
+    - uses: actions/upload-artifact@v4
+      with:
+        name: Installed-assessment
+        path: results/installed-assessment.json
+        if-no-files-found: error
+    - name: Require strict acceptance before main can remove any candidate branches
+      if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+      run: |
+        python scripts/verify_v07_requirements.py --require-complete \
+          --suite incoming/V06-requirements-validation/engine-tests.json \
+          --output results/strict-assessment.json
   cleanup:
-    needs: [targets, engine, optional-ml-models, optional-ml-packs, financial-scale, source-scale, windows, posix, universal-build, universal-install, universal-posix-build, universal-posix-install]
+    needs: [installed-evidence, targets, engine, optional-ml-models, optional-ml-packs, financial-scale, source-scale, windows, posix, universal-build, universal-install, universal-posix-build, universal-posix-install]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.targets.outputs.publication_allowed == 'true'
     permissions:
       contents: write
@@ -544,6 +642,7 @@ jobs:
       tested_main_sha: ${{ github.sha }}
   release:
     needs:
+    - installed-evidence
     - engine
     - optional-ml-models
     - optional-ml-packs
@@ -584,6 +683,10 @@ jobs:
         path: release-files
     - uses: actions/download-artifact@v4
       with:
+        name: Installed-assessment
+        path: release-files
+    - uses: actions/download-artifact@v4
+      with:
         name: Lifelong-learning-validation
         path: lifelong-learning-evidence
     - run: cp lifelong-learning-evidence/lifelong-learning.json release-files/lifelong-learning.json
@@ -595,6 +698,7 @@ jobs:
     - name: Validate exact native optional libraries and stage their catalogue
       run: |
         python -m pip install -r engine/requirements.txt -r engine/requirements-dev.txt
+        python scripts/verify_v07_requirements.py --require-complete --suite release-files/engine-tests.json --output release-files/master-assessment.json
         python scripts/build_optional_ml_catalogue.py --merge optional-ml-evidence/optional-ml-catalogue-*.json --require-model-assets --output release-files/ML-Catalogue.json
         python scripts/verify_pretrained_release.py --catalogue release-files/ML-Catalogue.json --directory optional-ml-evidence
         python - <<'PYCODE'

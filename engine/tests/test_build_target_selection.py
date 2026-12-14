@@ -52,6 +52,19 @@ class BuildTargetSelectionTests(unittest.TestCase):
         self.assertLess(release.rindex("--require-only-main"), release.index("'gh', 'release', 'create'"))
         self.assertIn("financial-execution-10000.json", release)
 
+    def test_strict_check_precedes_branch_cleanup_and_is_repeated_before_staging(self):
+        workflow = (ROOT / ".github/workflows/build.yml").read_text(encoding="utf-8")
+        installed, after = workflow.split("\n  installed-evidence:\n", 1)[1].split("\n  cleanup:\n", 1)
+        cleanup, release = after.split("\n  release:\n", 1)
+        self.assertIn("verify_v07_matrix.py", installed)
+        self.assertIn("verify_v07_requirements.py --require-complete", installed)
+        self.assertIn("--suite incoming/V06-requirements-validation/engine-tests.json", installed)
+        self.assertIn("github.ref == 'refs/heads/main'", installed)
+        self.assertIn("needs: [installed-evidence,", cleanup)
+        self.assertIn("name: Installed-assessment", release)
+        self.assertLess(release.index("verify_v07_requirements.py --require-complete"),
+                        release.index("'gh', 'release', 'create'"))
+
     def invoke(self, event, scope="windows-linux", *extra):
         return subprocess.run([sys.executable, "-S", str(SCRIPT), "--event", event,
                                "--scope", scope, *extra], capture_output=True, text=True, timeout=15)

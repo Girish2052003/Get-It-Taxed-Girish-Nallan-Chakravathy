@@ -1,6 +1,7 @@
 """Incomplete global discovery retains candidates without publishing audit answers."""
 
 import copy
+import csv
 import json
 import sqlite3
 import tempfile
@@ -86,7 +87,7 @@ class PartialInventoryPublication(unittest.TestCase):
                                "reason": "Current sum"}], "issues": []}
 
         with patch.object(app, "_launch"), patch.object(ProviderGateway, "request_json", response):
-            run = app.start({"template_path": str(master), "source_path": str(source),
+            run = app.start({"execution_mode": "agentic", "template_path": str(master), "source_path": str(source),
                              "output_dir": str(self.root / "reports")})["run_id"]
             app._run(run, threading.Event())
         first = app.record(run)
@@ -95,6 +96,14 @@ class PartialInventoryPublication(unittest.TestCase):
         output = Path(first["output_dir"])
         accountability_path, = output.glob("*-accountability.json")
         accountability = json.loads(accountability_path.read_text(encoding="utf-8"))
+        with (output / "Unresolved issues.csv").open(encoding="utf-8-sig", newline="") as stream:
+            exported = list(csv.DictReader(stream))
+        self.assertEqual(len(exported), len(first["issues"]))
+        branch_rows = [row for row in exported if row["scope"] == "branch"]
+        self.assertTrue(branch_rows)
+        self.assertEqual(len(branch_rows), len(accountability["issues"]))
+        self.assertEqual({row["report_file"] for row in branch_rows}, {Path(report).name})
+        self.assertTrue(all(not row["report_file"] for row in exported if row["scope"] == "run"))
         candidates = accountability["tasks"]["results"]
         self.assertEqual(candidates["Current!B2"]["value"], "3.3")
         self.assertEqual(candidates["Current!C2"]["value"], "6.6")

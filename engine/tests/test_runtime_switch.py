@@ -98,7 +98,7 @@ class RuntimeSwitch(unittest.TestCase):
             settings = fixtures.model_settings(port)
             self.app.store.save(settings)
             server["blocked"] = True
-            run = self.app.start(paths)["run_id"]
+            run = self.app.start({**paths, "execution_mode": "agentic"})["run_id"]
             self.assertTrue(server["entered"].wait(15))
             updated = copy.deepcopy(settings)
             updated["profiles"][0]["model"] = "replacement-model"
@@ -126,7 +126,7 @@ class RuntimeSwitch(unittest.TestCase):
             settings = fixtures.model_settings(port)
             self.app.store.save(settings)
             server["blocked"] = True
-            run = self.app.start(paths)["run_id"]
+            run = self.app.start({**paths, "execution_mode": "agentic"})["run_id"]
             self.assertTrue(server["entered"].wait(15))
             updated = copy.deepcopy(settings)
             updated["profiles"][0]["model"] = ""
@@ -201,7 +201,7 @@ class RuntimeSwitch(unittest.TestCase):
             settings = fixtures.model_settings(port)
             self.app.store.save(settings)
             server["fail_next"] = True
-            run = self.app.start(paths)["run_id"]
+            run = self.app.start({**paths, "execution_mode": "agentic"})["run_id"]
             waiting = fixtures.wait_for(self.app, run)
             self.assertEqual("waiting", waiting["status"], waiting["issues"])
             self.assertNotIn(run, self.app.active)
@@ -405,7 +405,7 @@ class RuntimeSwitch(unittest.TestCase):
             settings = fixtures.model_settings(port)
             self.app.store.save(settings)
             server["blocked"] = True
-            run = self.app.start(paths)["run_id"]
+            run = self.app.start({**paths, "execution_mode": "agentic"})["run_id"]
             self.assertTrue(server["entered"].wait(15))
             updated = copy.deepcopy(settings)
             updated["max_tool_calls"] += 100
@@ -423,7 +423,7 @@ class RuntimeSwitch(unittest.TestCase):
         with _unchanged_operation_server() as (port, model_calls):
             settings = fixtures.model_settings(port, max_workers=2)
             self.app.store.save(settings)
-            run = self.app.start(paths, authored_requirements=plan["requirement_manifest"])["run_id"]
+            run = self.app.start({**paths, "execution_mode": "agentic"}, authored_requirements=plan["requirement_manifest"])["run_id"]
             directory = self.app._run_path(run)
             branch = json.dumps([plan["scope"]["company"], "East"], ensure_ascii=False)
             until = time.monotonic() + 15
@@ -471,7 +471,7 @@ class RuntimeSwitch(unittest.TestCase):
             settings = fixtures.model_settings(port)
             self.app.store.save(settings)
             server["blocked"] = True
-            run = self.app.start(paths)["run_id"]
+            run = self.app.start({**paths, "execution_mode": "agentic"})["run_id"]
             self.assertTrue(server["entered"].wait(15))
             updated = copy.deepcopy(settings)
             updated["profiles"][0]["model"] = "replacement-model"

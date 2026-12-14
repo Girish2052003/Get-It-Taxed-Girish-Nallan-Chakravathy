@@ -47,7 +47,7 @@ def receipt_fixture(platform="win-x64", source=None):
         registration.update(serialized_command_utf16_units=len(serialized.encode("utf-16-le")) // 2,
                             registration_sha256=probe.digest(serialized), invocation="windows_create_process_run_value")
     result = {"schema_version": 1, "kind": "installed_alia_lifecycle", "passed": True,
-              "platform": platform, "application_version": "0.6.0", "source_identity": copy.deepcopy(source),
+              "platform": platform, "application_version": "0.7.0", "source_identity": copy.deepcopy(source),
               "installed_engine_sha256": copy.deepcopy(source["engine_sha256"]),
               "runtime_architecture": {"process_platform": platform, "native_platform": platform,
                   "emulated": None if linux else False,
@@ -76,7 +76,7 @@ def receipt_fixture(platform="win-x64", source=None):
         else:
             row["runtime"] = {"pid": 101 if index < 3 else 102 if index == 3 else 103,
                               "generation": ("b" if index < 3 else "c" if index == 3 else "d") * 32,
-                              "version": "0.6.0", "protocol": 1, "authenticated": True,
+                              "version": "0.7.0", "protocol": 1, "authenticated": True,
                               "independent_of_desktop": True, "scheduler_running": True,
                               "persistent": True, "owns_scheduler": True, "recovered_jobs": 1}
             row["supervisor_pid"] = 202 if name == "registered_restart" else 201
@@ -98,7 +98,7 @@ def receipt_fixture(platform="win-x64", source=None):
 
 class InstalledReceiptContract(unittest.TestCase):
     def validate(self, value):
-        return probe.validate_result(value, value["platform"], "0.6.0", expected_source=receipt_fixture()["source_identity"])
+        return probe.validate_result(value, value["platform"], "0.7.0", expected_source=receipt_fixture()["source_identity"])
 
     def test_exact_native_and_environment_scoped_linux_receipts_validate(self):
         for platform in sorted(probe.PLATFORMS):
@@ -231,7 +231,7 @@ class ProbePrimitives(unittest.TestCase):
         client = SimpleNamespace(root=Path("synthetic-private"))
         with patch("socket.create_connection", return_value=connection), \
                 patch("getittaxed.intelligence.alia.lifecycle.read_private_json", return_value={"port": 12345}), \
-                patch("getittaxed.intelligence.alia.runtime._receive", return_value={"version": "0.6.0"}), \
+                patch("getittaxed.intelligence.alia.runtime._receive", return_value={"version": "0.7.0"}), \
                 patch("getittaxed.intelligence.alia.runtime._send"):
             connection.recv.return_value = b""
             self.assertTrue(probe.rejected_unauthenticated_request(client))
