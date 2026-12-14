@@ -44,3 +44,41 @@ jobs:
           engine.tests.test_exact_policy_contract
           engine.tests.test_relation_stages
           engine.tests.test_source_group_reconciliation
+
+  complete-engine:
+    needs: source-regression
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    env:
+      PYTHONPATH: engine
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r engine/requirements.txt -r engine/requirements-dev.txt
+      - name: Build and verify the private source-archive decoder
+        run: python scripts/build_archive_decoder.py --engine-dir engine --platform linux-x64 --evidence artifacts/archive-decoder.json
+      - name: Install independent native spreadsheet oracle
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libreoffice-calc
+          calc=$(command -v soffice)
+          test -x "$calc"
+          "$calc" --version
+          echo "GETITTAXED_NATIVE_CALC_ORACLE=$calc" >> "$GITHUB_ENV"
+      - name: Run complete discovered engine tests against frozen source
+        run: python scripts/run_engine_checks.py --output artifacts/engine-tests.json
+      - name: Reconcile unchanged master and prior acceptance registers
+        run: python scripts/verify_v07_requirements.py --suite artifacts/engine-tests.json --output artifacts/master-assessment.json
+      - name: Run randomized cross-mode financial acceptance challenges
+        run: python scripts/universal_acceptance.py --frozen-commit "$GITHUB_SHA" --output artifacts/universal-acceptance.json
+      - name: Retain source-bound evidence, including failures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Universal-audit-engine-evidence
+          path: artifacts/
+          if-no-files-found: warn

@@ -45,3 +45,17 @@ An explicit inclusive range can use two current workbook cell or fixed named-cel
 ### Source-local financial reconciliation
 
 The deterministic language accepts an explicit named source reduction, for example `summarize source Credits by [Credit claim], [Credit branch]: [Applied credit] = SUM([Amount]), [Events] = COUNT(*)`, when the named input participates in an ordinary typed join. Each named source is scoped and filtered before it is independently reduced. This prevents payment or credit multiplicity from multiplying parent invoices, and avoids cross-products between independent child populations. The exact declared keys and measures are checked against the current workbook at execution and verification. Grouped outputs cannot silently overlap prior join columns, and neither a missing credit nor a missing payment is treated as observed zero. These bounded declarations are not claims of complete arbitrary ledger interpretation or of reconciliation against the private historical audit.
+
+### Integration and acceptance boundaries
+
+Compiler contract 7 invalidates older cached deterministic compilation decisions. The branch-only workflow first runs focused source, numeric and relational checks on Windows and Linux, then runs the full discovered engine suite, the original register assessment and the randomized three-mode financial challenges with the native spreadsheet oracle. It cannot publish a release or change another branch. Evidence is source-commit-specific. This is not a substitute for the complete installed-platform gates or independent professional and private historical workbook acceptance.
+
+| Master obligation | New scoped evidence | Remaining boundary |
+|---|---|---|
+| GIT-061 | Iterative traversal plus real nested directories and synthetic deep traversal | Actual native maximum path lengths and disconnected/network volumes are separate checks. |
+| GIT-065 | Renamed OOXML template type and prior signature checks | Other proprietary formats and encrypted inputs remain distinct. |
+| GIT-087, GIT-088 | Nested JSON scalar path identity, named tables, JSONL and standard XML namespaces with whole-population safety | Array relationships are not inferred or exploded; XML mixed structures need explicit support. |
+| GIT-046, GIT-006 | Current referenced range endpoints, moved/case-varied sheet identity, exact percentage boundaries and mutation to verified saved output | Mixed literal/reference and formula-generated filter limits remain explicit unsupported cases. |
+| GIT-241, GIT-244–247, GIT-254 | Reusable source-local grouped reductions before ordinary joins; partial/full credits and independently reduced payment/adjustment populations | Full stock, ledger, tax, invoice allocation and private historical audit acceptance are still required. |
+
+The shared master register is deliberately left unchanged until these evidence links and any coverage promotions can be reconciled with the other engineering branch. None of the 675 obligations or the prior gates has been waived.
