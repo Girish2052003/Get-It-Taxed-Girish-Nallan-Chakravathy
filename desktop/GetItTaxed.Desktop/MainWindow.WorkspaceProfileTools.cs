@@ -64,6 +64,8 @@ public partial class MainWindow
         var resets = WsRow(body);
         WsButton(resets, "Reset appearance", () => ResetWorkspaceAsync(new() { ["group"] = "appearance" }, "Restore appearance defaults?"));
         WsButton(resets, "Reset adaptation", () => ResetWorkspaceAsync(new() { ["group"] = "intelligence" }, "Restore adaptive settings?"));
+        WsButton(resets, "Restore application experience", () => ResetWorkspaceAsync(new() { ["group"] = "maximum_application" },
+            "Restore all workspace profiles, shared runtime limits, AICL tuning and ALIA resources? Review the four steps. Protected data and separate permissions remain intact."));
         WsButton(resets, "Restore shared runtime limits", () => ResetWorkspaceAsync(new() { ["group"] = "runtime" },
             "Restore shared limits for every mode? Your profile overrides will remain in effect."));
         wsRuntimeUndo = WsButton(resets, "Undo shared limit reset", () => ResetWorkspaceAsync(new() { ["group"] = "runtime_undo" },
@@ -88,7 +90,9 @@ public partial class MainWindow
         wsEditorLevels.Clear();
         wsSearchCatalog.Clear();
         var categories = wsConfig["categories"].Entries().ToArray();
-        wsFactoryNote.Text = "Start with simple settings. Search to find any option, including advanced ones.";
+        wsFactoryNote.Text = "All applicable capabilities start enabled. Search to find any option, including advanced ones.";
+        if (wsConfig["factory_reset_progress"].Text("status") is "running" or "incomplete")
+            wsFactoryNote.Text += " A previous application reset needs review. Choose Restore application experience to review the remaining changes.";
         var list = new StackPanel();
         var picker = new Expander { Header = "Browse all settings categories", Content = list };
         wsSettings.Children.Add(picker);
@@ -270,7 +274,7 @@ public partial class MainWindow
     }
 
     private static bool SharedReset(string method, JsonObject request) =>
-        method == "workspace.reset" && request.Text("group") is "runtime" or "runtime_undo";
+        method == "workspace.reset" && request.Text("group") is "runtime" or "runtime_undo" or "maximum_application";
 
     private async Task ReviewWorkspaceAsync(string method, JsonObject request, string title)
     {

@@ -29,6 +29,7 @@ from .workspace_catalog import (
 )
 from .workspace_runtime import RuntimeChange, can_recover
 from .workspace_shared import catalog as shared_catalog, reviewed_change
+from .workspace_factory import restore as restore_application, progress as factory_progress
 
 
 def forecast_options(values):
@@ -846,6 +847,8 @@ class Profiles:
         ):
             raise ValueError("Unknown or incompatible workspace operation.")
         mode = requested_mode(params, self.default_mode)
+        if method == "workspace.reset" and params.get("group") == "maximum_application":
+            return restore_application(self, params, mode)
         if ((method == "workspace.save" and "shared_settings" in params)
                 or (method == "workspace.reset" and params.get("group") in ("aicl_tuning", "alia_resources"))):
             return reviewed_change(self, method, params, mode)
@@ -945,6 +948,7 @@ class Profiles:
             mode=mode,
             revision=self.data["revision"],
             runtime_undo_available=can_recover(self.app.store.path, self.root),
+            factory_reset_progress=factory_progress(self),
             undo_available=bool(
                 undo and undo["context"] == self._context_key(mode, params) and undo["scope"] == view["scope"]
             ),

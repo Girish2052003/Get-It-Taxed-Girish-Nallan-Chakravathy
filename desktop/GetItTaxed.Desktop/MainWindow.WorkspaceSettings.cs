@@ -162,9 +162,11 @@ public partial class MainWindow
                 await RefreshSharedRuntimeAsync();
                 if (closing || !ReferenceEquals(client, engine)) return;
             }
-            else if (method == "workspace.reset" || request.ContainsKey("import_path")) ResetAdaptiveDrafts();
+            if ((method == "workspace.reset" && (!SharedReset(method, request) || request.Text("group") == "maximum_application")) || request.ContainsKey("import_path")) ResetAdaptiveDrafts();
             AdoptWorkspaceProfile(wsModeIndex, response, preserveSession: true);
-            wsStatus.Text = response["shared_applied"] is JsonObject ? "Shared intelligence settings saved for all modes. Permissions remain unchanged." :
+            wsStatus.Text = response["factory_reset"] is JsonObject factory ?
+                (factory.Text("status") == "complete" ? "Application experience restored across all four reviewed settings stores." : "Factory restoration stopped before every store was confirmed. Review the remaining changes in Settings.") :
+                response["shared_applied"] is JsonObject ? "Shared intelligence settings saved for all modes. Permissions remain unchanged." :
                 SharedReset(method, request) ? "Shared runtime limits updated. Profile overrides remain in effect." :
                 request.Flag("clear_history") ? "Conversation history cleared." :
                 method == "workspace.save" ? "Profile saved. New work will use the displayed values." : "Overrides removed. The displayed values include any inherited settings.";
