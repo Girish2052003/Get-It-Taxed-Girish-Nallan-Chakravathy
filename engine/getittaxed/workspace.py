@@ -23,6 +23,7 @@ from .workspace_periods import UNITS as _UNITS, resolve as resolve_periods
 from .workspace_presentation import attach as present
 from .workspace_task_fields import plan_fields
 from .workspace_scenario import retain as retain_projection, preview as preview_scenario
+from .workspace_ui_learning import attach as attach_ui_learning, dispatch as dispatch_ui_learning
 
 _ROUTES = ("analytics", "forecast", "help")
 _SCHEMA = {"type": "object", "properties": {"action": {"type": "string", "enum": list(_ROUTES)}},
@@ -306,7 +307,8 @@ def run(app, profiles, params, cancel):
         raise ValueError("Use a short question without secrets. Manage credentials under AI providers.")
     if (params.get("action", "ask") == "ask" and not _restricted_request(text)
             and (params.get("run_id") or re.search(r"\b(annexure|unresolved)\b", text, re.I))):
-        return present({**_audit_review(app, params, text), "mode": mode, "action": "audit", "method": "local"}, values)
+        response = present({**_audit_review(app, params, text), "mode": mode, "action": "audit", "method": "local"}, values)
+        return attach_ui_learning(app, profiles, Profiles(app), mode, params, response)
     with execution_boundary(mode) as actual:
         if actual != mode:
             raise ValueError("The active execution boundary prevents this mode.")
@@ -410,7 +412,7 @@ def run(app, profiles, params, cancel):
         if suggestion := current.suggest(mode, params, action):
             result["suggestion"] = suggestion
     retain_projection(app, profiles, current, mode, params, result)
-    return present(result, values)
+    return attach_ui_learning(app, profiles, current, mode, params, present(result, values))
 
 
 def _concurrent_preferences(app, profiles, method, params):
@@ -430,6 +432,11 @@ def _concurrent_preferences(app, profiles, method, params):
 
 
 def dispatch(app, method, params):
+    if method in {"workspace.ui.feedback", "workspace.ui.recommend", "workspace.ui.forget"}:
+        with app.lock:
+            if app.active or app.intelligence_busy or app.reconfiguring:
+                raise ValueError("Finish the current operation before changing or evaluating learned views.")
+            return dispatch_ui_learning(app, Profiles(app), method, params)
     if method == "workspace.scenario.preview":
         with app.lock:
             return preview_scenario(app, Profiles(app), params)
@@ -450,6 +457,7 @@ def dispatch(app, method, params):
         if method != "workspace.run":
             return profiles.dispatch(method, params)
         app.workspace_projection = None
+        app.workspace_ui_opportunity = None
         app.intelligence_busy = True
         cancel = app.workspace_cancel = threading.Event()
     try:

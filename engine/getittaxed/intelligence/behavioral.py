@@ -30,20 +30,30 @@ ACTIONS = frozenset(NAVIGATION) | frozenset({
 })
 KINDS = frozenset({"navigation", "action", "duration", "suggestion", "outcome", "setting", "error"})
 OUTCOMES = frozenset({"success", "failure", "cancelled", "dismissed", "selected"})
+UI_COMPONENTS = frozenset({"cards", "chart", "comparison", "scenario", "table", "projection", "audit", "evidence"})
 SETTING_VALUES = {
+    "ui_component": UI_COMPONENTS,
     "network_mode": {"offline", "local", "online"},
     "worker_selection": {"automatic", "manual"},
     "planning_page_selection": {"automatic", "manual"},
     "selection_mode": {"adaptive", "single", "ensemble", "sequence"},
 }
 EVENT_KEYS = frozenset({"version", "event_id", "session_id", "kind", "page", "action_id", "previous_page",
-                        "duration_ms", "outcome", "decision_id", "setting", "setting_value", "target_token", "candidate_tokens"})
+                        "duration_ms", "outcome", "decision_id", "setting", "setting_value", "target_token", "candidate_tokens", "candidate_values"})
 
 
 def identifier(value, name):
     if not isinstance(value, str) or not re.fullmatch(r"(?:[a-fA-F0-9]{32}|[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12})", value):
         raise ValueError(name + " must be a random desktop session/event identifier.")
     return value.replace("-", "").lower()
+
+
+def _ui_candidates(values):
+    if (not isinstance(values, list) or not 2 <= len(values) <= len(UI_COMPONENTS)
+            or any(not isinstance(value, str) or value not in UI_COMPONENTS for value in values)
+            or len(set(values)) != len(values)):
+        raise ValueError("Choose the distinct registered views actually offered for the current result.")
+    return sorted(values)
 
 
 def validate_event(event):
@@ -78,6 +88,13 @@ def validate_event(event):
         if (not isinstance(event.get("setting"), str) or event["setting"] not in SETTING_VALUES
                 or not isinstance(event.get("setting_value"), str) or event["setting_value"] not in SETTING_VALUES[event["setting"]]):
             raise ValueError("Only the supported configuration categories can be recorded.")
+    if event.get("setting") == "ui_component" or "candidate_values" in event:
+        if event.get("setting") != "ui_component" or event["kind"] != "setting" or event["page"] != "workspace":
+            raise ValueError("View choices belong to the workspace setting category.")
+        candidates = _ui_candidates(event.get("candidate_values"))
+        if event["setting_value"] not in candidates:
+            raise ValueError("Select an offered view.")
+        result["candidate_values"] = candidates
     if event["kind"] == "suggestion" and ("decision_id" not in event or "action_id" not in event or event.get("outcome") not in {"selected", "dismissed"}):
         raise ValueError("Suggestion feedback needs the presented decision, action and an explicit choice.")
     if event["kind"] == "navigation" and "previous_page" not in event:
@@ -147,6 +164,9 @@ class BehavioralLearning:
         if not isinstance(events, list) or not 1 <= len(events) <= 64:
             raise ValueError("Send between one and 64 interaction events at a time.")
         prepared = [validate_event(event) for event in events]
+        ui_choices = any(event.get("setting") == "ui_component" for event in prepared)
+        if ui_choices and not (config["auto_learn"] and config["behavior_personalization"]):
+            return {"status": "disabled", "recorded": 0, "feedback_count": 0}
         company = params.get("company", "")
         scope_value = self.scope(company, params.get("expected_scope"), config, branch=params.get("branch", ""))
         scope = scope_value["key"]
@@ -166,7 +186,7 @@ class BehavioralLearning:
                     labels = [(action, action_features(action, previous, context), int(action == chosen),
                                "selected_from_visible_navigation") for action in NAVIGATION if action != "navigate_" + previous]
             elif config["auto_learn"] and event["kind"] == "setting" and "setting" in event:
-                for value in sorted(SETTING_VALUES[event["setting"]]):
+                for value in event.get("candidate_values", sorted(SETTING_VALUES[event["setting"]])):
                     action, features = preference_features("setting", event["setting"], value, event["page"])
                     labels.append((action, features, int(value == event["setting_value"]), "chosen_configuration_preference"))
             elif (config["auto_learn"] and event.get("action_id") == "models_local_use"
@@ -202,6 +222,8 @@ class BehavioralLearning:
             # was prepared. Recheck under the same write transaction.
             present = json.loads(db.execute("SELECT value FROM meta WHERE key='config'").fetchone()[0])
             if not present.get("enabled", True) or not present.get("behavior_enabled", False):
+                return {"status": "disabled", "recorded": 0, "feedback_count": 0}
+            if ui_choices and not (present.get("auto_learn") and present.get("behavior_personalization")):
                 return {"status": "disabled", "recorded": 0, "feedback_count": 0}
             if any(normalized(present[key]) != scope_value[key] for key in ("organization_id", "user_id")):
                 raise ValueError("The learning workspace changed. Reload it before recording interactions.")
@@ -316,6 +338,12 @@ class BehavioralLearning:
             if not isinstance(key, str) or key not in SETTING_VALUES:
                 raise ValueError("Choose one of the supported configuration categories.")
             kind, values = "setting", sorted(SETTING_VALUES[key])
+            if key == "ui_component":
+                if page != "workspace":
+                    raise ValueError("View suggestions belong to the workspace.")
+                values = _ui_candidates(params.get("candidate_values"))
+            elif "candidate_values" in params:
+                raise ValueError("View candidates are only supported for workspace views.")
         else:
             kind, key, values = "model", "local_model", params.get("candidate_tokens")
             if (not isinstance(values, list) or not 2 <= len(values) <= 32

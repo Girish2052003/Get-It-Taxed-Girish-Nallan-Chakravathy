@@ -216,6 +216,13 @@ public partial class MainWindow
         {
             run(); CaptureOrder(); Arrange(); ApplyWorkspaceAppearance(); return Task.CompletedTask;
         });
+        void Reveal(string id)
+        {
+            var choice = active.SingleOrDefault(p => p.Id == id);
+            if (choice is null) return;
+            choice.Dismissed = choice.Collapsed = false;
+            Arrange(); ApplyWorkspaceAppearance(); panels[id].BringIntoView();
+        }
         void Arrange()
         {
             // Detach the inner controls before reparenting to preserve the
@@ -234,6 +241,7 @@ public partial class MainWindow
                 panelChoices.Clear();
                 active = order.Select(b => new PanelChoice(b.Id)).ToList();
             });
+            BuildLearnedViewControls(controls, result, ids, Reveal);
             foreach (var c in active)
             {
                 var spec = blocks.Single(b => b.Id == c.Id);

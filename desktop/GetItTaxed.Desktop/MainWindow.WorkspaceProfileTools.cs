@@ -69,6 +69,15 @@ public partial class MainWindow
         wsRuntimeUndo = WsButton(resets, "Undo shared limit reset", () => ResetWorkspaceAsync(new() { ["group"] = "runtime_undo" },
             "Restore the previous shared limits for every mode?"));
         wsRuntimeUndo.IsEnabled = false;
+        WsButton(resets, "Forget learned views in this workspace", async () =>
+        {
+            if (!await WsConfirm("Clear the learned view choices for this mode and workspace? Your saved settings, reports and other learning stay unchanged.")) return;
+            var request = new JsonObject { ["mode"] = WorkspaceMode };
+            if (wsSelectedCompany.Length > 0) request["company"] = wsSelectedCompany;
+            if (wsSelectedWorkspace.Length > 0) request["workspace_id"] = wsSelectedWorkspace;
+            await RequestAsync("workspace.ui.forget", request);
+            wsStatus.Text = "Learned view choices cleared for this workspace. Saved preferences are unchanged.";
+        });
         WsButton(resets, "Maximum Experience", () => ReviewWorkspaceAsync("workspace.save",
             new() { ["preset"] = "maximum" }, "Apply Maximum Experience within the current permissions?"));
     }
