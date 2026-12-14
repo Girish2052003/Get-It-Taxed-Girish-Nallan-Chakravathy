@@ -1,0 +1,61 @@
+name: Independent live Chat Completions financial trial
+on:
+  push:
+    branches:
+      - 'diagnostics/independent-provider/**'
+
+permissions:
+  contents: read
+
+jobs:
+  financial:
+    name: CPU llama.cpp / ${{ matrix.model }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        model: ['qwen3-0.6b', 'qwen3-4b']
+    steps:
+      - name: Fetch the diagnostic harness only
+        uses: actions/checkout@v4
+        with:
+          path: diagnostic
+          ref: ${{ github.sha }}
+          sparse-checkout: scripts/provider_trial.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Fetch the exact R7 subject separately
+        uses: actions/checkout@v4
+        with:
+          path: subject
+          ref: '5860b5b955660dcb347b7df5950ccd302986ea92'
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r subject/engine/requirements.txt
+      - name: Check R7's built-in stock acceptance and offline scoring
+        working-directory: subject
+        env:
+          PYTHONPATH: engine
+        run: python -B -m unittest -v scripts.test_financial_local_model engine.tests.test_model_acceptance
+      - name: Verify provenance and offline profile
+        run: >-
+          python -B diagnostic/scripts/provider_trial.py --project subject
+          --model "${{ matrix.model }}" --check-only
+          --output "artifacts/preflight-${{ matrix.model }}.json"
+      - name: Run stock financial acceptance with local CPU inference
+        timeout-minutes: 50
+        run: >-
+          python -B diagnostic/scripts/provider_trial.py --project subject
+          --model "${{ matrix.model }}"
+          --output "artifacts/provider-trial-${{ matrix.model }}.json"
+      - name: Retain the bounded receipt even on failed financial checks
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: independent-provider-${{ matrix.model }}
+          path: artifacts/*.json
+          if-no-files-found: warn
+          retention-days: 7
