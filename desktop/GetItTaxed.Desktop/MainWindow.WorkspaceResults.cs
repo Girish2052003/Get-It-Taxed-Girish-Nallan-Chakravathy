@@ -152,6 +152,8 @@ public partial class MainWindow
         WsDetail(section, "Distribution and unusual observations", analytics["distribution"]);
         WsDetail(section, "Interpreted columns", analytics["roles"]);
 
+        bool hasComparisonBoard = WsEffective.Flag("dynamic_components") && WsEffective.Flag("show_comparison_component")
+            && analytics["comparisons"].Entries().Any();
         var allRows = analytics["rows"].Entries().OfType<JsonObject>().ToArray();
         string[] dimensions = allRows.Select(row => row.Text("dimension")).Distinct().ToArray();
         if (dimensions.Length > 0)
@@ -166,10 +168,11 @@ public partial class MainWindow
                 WsTable(view, group + "   ·   " + analytics.Text("metric"), null, "group", "value",
                     ["lines", "quantity", "invoices", "customers", "contribution_pct", "achievement_pct"],
                     allRows.Where(item => item.Text("dimension") == group).ToArray());
-                WsTable(view, "Comparative business KPIs", null, "kpi", "current",
+                var details = hasComparisonBoard ? OptionalSection(view, "All group comparison records") : view;
+                WsTable(details, "Comparative business KPIs", null, "kpi", "current",
                     ["group", "period", "previous", "difference", "change_pct", "unit"],
                     analytics["period_kpis"].Entries().OfType<JsonObject>().Where(item => item.Text("dimension") == group).ToArray());
-                var changes = OptionalSection(view, "What drove the recorded change?");
+                var changes = OptionalSection(details, "What drove the recorded change?");
                 WsLabel(changes, "These are arithmetic contributions, not causes. A blank side means there were no observed records for that group, not proven zero activity.");
                 WsTable(changes, "Change attribution", null, "period", "net_change",
                     ["positive_contributions", "negative_contributions", "omitted_groups_with_observations"],
@@ -181,8 +184,9 @@ public partial class MainWindow
             }
             choose.SelectionChanged += (_, _) => Draw(); Draw();
         }
-        WsTable(section, "Period comparisons", analytics["comparisons"], "period", "current", ["previous","difference","change_pct"]);
-        WsTable(section, "Overall comparative business KPIs", null, "kpi", "current",
+        var comparisons = hasComparisonBoard ? OptionalSection(section, "All period comparison records") : section;
+        WsTable(comparisons, "Period comparisons", analytics["comparisons"], "period", "current", ["previous","difference","change_pct"]);
+        WsTable(comparisons, "Overall comparative business KPIs", null, "kpi", "current",
             ["period", "previous", "difference", "change_pct", "unit"],
             analytics["period_kpis"].Entries().OfType<JsonObject>().Where(item => item["dimension"] is null).ToArray());
         WsTable(section, "Historical series", analytics["series"], "date", "value", []);

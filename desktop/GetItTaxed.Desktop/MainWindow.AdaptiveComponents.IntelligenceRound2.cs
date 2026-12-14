@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.IO;
 using System.Text.Json.Nodes;
 #if WINDOWS
 using System.Windows;
@@ -6,6 +7,7 @@ using System.Windows.Controls;
 #else
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Interactivity;
 #endif
 
 namespace GetItTaxed.Desktop;
@@ -17,7 +19,7 @@ public partial class MainWindow
         public override string ToString() => Label;
     }
 
-    private sealed record ComparisonProbe(ComboBox Period, ComboBox Dimension, ComboBox View, TextBlock Summary);
+    private sealed record ComparisonProbe(ComboBox Period, ComboBox Dimension, ComboBox View, TextBlock Summary, Func<int> VisibleRows);
     private sealed record ScenarioProbe(TextBox Percent, Slider Quick, Button Preview, TextBlock Summary,
         Func<JsonObject?> Last);
     private ComparisonProbe? probeComparison;
@@ -50,6 +52,7 @@ public partial class MainWindow
         WsField(controls, "Show", view, 175);
         var summary = WsLabel(host, "", 17);
         var body = new StackPanel(); host.Children.Add(body);
+        int visibleRows = 0;
         void Draw()
         {
             if (period.SelectedItem is not string chosen || dimension.SelectedItem is not CompareDimension selected
@@ -58,7 +61,7 @@ public partial class MainWindow
             var whole = periods.Single(row => row.Text("period") == chosen);
             summary.Text = $"{chosen} · {whole.Text("current_start")} – {whole.Text("current_end")} versus "
                 + $"{whole.Text("previous_start")} – {whole.Text("previous_end")}";
-            body.Children.Clear();
+            body.Children.Clear(); visibleRows = 0;
             WsLabel(body, $"Observed {WsValue(whole["current"])} · Earlier {WsValue(whole["previous"])}"
                 + $" · Change {WsValue(whole["difference"])} · {WsValue(whole["change_pct"])}%");
             WsLabel(body, "A dash means unavailable. All values refer to recorded observations in the selected source.");
@@ -66,7 +69,7 @@ public partial class MainWindow
                 (selected.Field is null ? row["dimension"] is null : row.Text("dimension") == selected.Field);
             if (shown == "Business measures")
             {
-                var rows = kpis.Where(Match).ToArray();
+                var rows = kpis.Where(Match).ToArray(); visibleRows = rows.Length;
                 if (rows.Length == 0) WsLabel(body, "No supported secondary measures for this selection.");
                 WsTable(body, "Business measures", null, "kpi", "current",
                     ["group", "previous", "difference", "change_pct", "unit"], rows);
@@ -78,7 +81,7 @@ public partial class MainWindow
                 else
                 {
                     WsLabel(body, "Arithmetic contributions are not causes. Missing records are not proven zero activity.");
-                    var rows = changes.Where(Match).ToArray();
+                    var rows = changes.Where(Match).ToArray(); visibleRows = rows.Length;
                     if (rows.Length == 0) WsLabel(body, "No complete comparative total is available for this breakdown.");
                     WsTable(body, "Change attribution", null, "period", "net_change",
                         ["positive_contributions", "negative_contributions", "omitted_groups_with_observations"],
@@ -88,11 +91,14 @@ public partial class MainWindow
                 }
             }
             else if (selected.Field is null)
+            {
+                visibleRows = 1;
                 WsTable(body, "Overall comparison", null, "period", "current",
                     ["previous", "difference", "change_pct", "current_lines", "previous_lines"], [whole]);
+            }
             else
             {
-                var rows = groups.Where(Match).ToArray();
+                var rows = groups.Where(Match).ToArray(); visibleRows = rows.Length;
                 if (rows.Length == 0) WsLabel(body, "No observed groups in these two periods.");
                 WsTable(body, "Group comparison", null, "group", "current",
                     ["previous", "difference", "change_pct", "current_lines", "previous_lines"], rows);
@@ -103,7 +109,76 @@ public partial class MainWindow
         dimension.SelectionChanged += (_, _) => Draw();
         view.SelectionChanged += (_, _) => Draw();
         Draw();
-        if (IntelligenceProbe) probeComparison = new(period, dimension, view, summary);
+        if (IntelligenceProbe) probeComparison = new(period, dimension, view, summary, () => visibleRows);
+    }
+
+    internal async Task<JsonObject> ExerciseRound2WorkspaceAsync(EngineClient client, JsonObject demo, string data)
+    {
+        if (!IntelligenceProbe || !demo.Flag("demonstration") || demo.Text("status") != "verified")
+            throw new InvalidOperationException("Synthetic verified audit and probe window required.");
+        var savedClient = engine; bool wasReady = ready;
+        engine = client; ready = true;
+        try
+        {
+            await NavigateBehaviorPageAsync("Workspace");
+            await LoadWorkspaceAsync();
+            string folder = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(data))!, "intelligence-round2-fixtures");
+            Directory.CreateDirectory(folder);
+            string file = Path.Combine(folder, "business.csv");
+            await File.WriteAllLinesAsync(file, new[] { "Date,Product,Customer,Sales" }.Concat(
+                Enumerable.Range(0, 36).SelectMany(i => new[] { 0, 1 }.Select(j => string.Create(CultureInfo.InvariantCulture,
+                    $"{new DateTime(2020, 1, 1).AddMonths(i):yyyy-MM-dd},P{j},C{(i+j)%3},{100+i+j}")))));
+            async Task Click(Button button)
+            {
+                wsProbeClick = null;
+                if (!button.IsEnabled) throw new InvalidOperationException("Disabled control: " + button.Content);
+                button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await (wsProbeClick ?? throw new InvalidOperationException("No control action: " + button.Content));
+            }
+            ClearAnalysisOptions(); LoadWorkspaceOverrides();
+            wsSource.Text = file; await Task.Yield();
+            wsMetric.Text = ""; wsDimension.Text = ""; wsPrompt.Text = "Compare sales by product and customer";
+            await Click(wsSend);
+            LearningRequire(wsLast["analytics"].Flag("verified") && wsLast["analytics"].Text("total") == "8496",
+                "Synthetic analysis failed: " + wsStatus.Text);
+            LearningRequire(wsLast["resolved"]?["dimensions"].Entries().Select(x => x.TextValue()).SequenceEqual(new[] { "Product", "Customer" }) == true,
+                "Conversational dimensions did not bind to the source.");
+            var comparison = probeComparison ?? throw new InvalidOperationException("No registered comparison component was generated.");
+            comparison.Period.SelectedItem = "MoM";
+            comparison.Dimension.SelectedItem = comparison.Dimension.ItemsSource!.Cast<CompareDimension>().Single(x => x.Field == "Product");
+            comparison.View.SelectedItem = "Change drivers";
+            LearningRequire(comparison.Summary.Text?.StartsWith("MoM · ", StringComparison.Ordinal) == true && comparison.VisibleRows() == 2,
+                "The period/group/view selectors did not expose the two verified product change rows.");
+            int drivers = comparison.VisibleRows();
+            comparison.View.SelectedItem = "Amounts";
+            LearningRequire(comparison.VisibleRows() == 2, "Comparative amount selection did not bind.");
+            wsDimension.Text = ""; wsPrompt.Text = "Forecast sales for the next six months";
+            await Click(wsSend);
+            LearningRequire(wsLast["forecast"].Text("status") == "ok" && wsLast["forecast"]?["predictions"].Entries().Count() == 6,
+                "Forecast failed: " + wsStatus.Text);
+            var scenario = probeScenario ?? throw new InvalidOperationException("No registered scenario component was generated.");
+            var frozen = wsLast.DeepClone();
+            scenario.Quick.Value = -20;
+            LearningRequire(WsText(scenario.Percent) == "-20", "The scenario slider did not update its exact control.");
+            await Click(scenario.Preview);
+            var preview = scenario.Last() ?? throw new InvalidOperationException("Scenario control returned no checked preview.");
+            LearningRequire(preview.Flag("verified_arithmetic") && !preview.Flag("forecast_is_audit_evidence")
+                && preview.Text("source_receipt_sha256") == wsLast["forecast"].Text("receipt_sha256")
+                && preview["rows"].Entries().Count() == 6 && JsonNode.DeepEquals(wsLast, frozen),
+                "Scenario preview changed its forecast or failed receipt binding.");
+            var rows = preview["rows"].Entries().ToArray();
+            foreach (var row in rows)
+            {
+                decimal original = decimal.Parse(row.Text("baseline"), CultureInfo.InvariantCulture);
+                decimal changed = decimal.Parse(row.Text("value"), CultureInfo.InvariantCulture);
+                LearningRequire(changed == original * .8m, "Scenario arithmetic did not match the independent check.");
+            }
+            return new JsonObject { ["actual_controls"] = true, ["synthetic_only"] = true,
+                ["total"] = "8496", ["dimensions"] = 2, ["comparison_driver_rows"] = drivers,
+                ["forecast_periods"] = 6, ["scenario_pct"] = "-20", ["scenario_rows"] = rows.Length,
+                ["forecast_unchanged"] = true, ["receipt_bound"] = true };
+        }
+        finally { engine = savedClient; ready = wasReady; RefreshWorkspaceAvailability(); }
     }
 
     private void BuildScenarioBoard(StackPanel host, JsonObject result, JsonObject forecast, ResultDraft draft)

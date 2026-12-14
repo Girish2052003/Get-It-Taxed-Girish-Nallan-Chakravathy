@@ -67,6 +67,8 @@ public sealed class ContractApp : Application
                     evidence["adaptive_visuals"] = await window.ExerciseAdaptiveVisualsAsync();
                 else if (desktop.Args?.Contains("--workspace-only", StringComparer.Ordinal) is true)
                     evidence["workspace"] = await window.ExerciseWorkspaceAsync(engine, run, data);
+                else if (desktop.Args?.Contains("--intelligence-round2-only", StringComparer.Ordinal) is true)
+                    evidence["intelligence_round2"] = await window.ExerciseRound2WorkspaceAsync(engine, run, data);
                 else if (aliaOnly || provisioningOnly)
                     evidence["alia_bindings"] = await window.ExerciseAliaBindingsAsync(engine, run, data, provisioningOnly);
                 else if (adaptiveOnly)
