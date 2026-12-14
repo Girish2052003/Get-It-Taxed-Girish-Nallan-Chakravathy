@@ -22,7 +22,7 @@ public partial class MainWindow
         public int Width;
         public string Encode() => $"{Id}:{(Pinned ? 1 : 0) + (Collapsed ? 2 : 0) + (Dismissed ? 4 : 0)}{Width},";
     }
-    private static readonly string[] ComponentIds = ["cards", "chart", "projection", "table", "evidence", "audit", "followup"];
+    private static readonly string[] ComponentIds = ["cards", "chart", "comparison", "projection", "scenario", "table", "evidence", "audit", "followup"];
     private List<PanelChoice> panelChoices = [];
     private Action? redrawChart;
     private ChartOptions? chartDraft;
@@ -41,6 +41,8 @@ public partial class MainWindow
         public double Zoom = 10;
         public int? RecommendationIndex;
         public bool ResolvedSuggestion;
+        public string? ComparisonPeriod, ComparisonDimension, ComparisonView, ScenarioPercent;
+        public int ScenarioOffset;
     }
     private readonly ConditionalWeakTable<JsonObject, ResultDraft> resultDrafts = new();
     private ResultDraft DraftFor(JsonObject response) => resultDrafts.GetValue(response, static _ => new ResultDraft());
@@ -53,7 +55,8 @@ public partial class MainWindow
     {
         string[] fields = ["adaptation_level", "adaptive_layout", "dynamic_components", "show_charts", "lock_layout",
             "lock_components", "auto_evidence", "dashboard_layout", "personalize_ui", "preferred_component",
-            "recommendation_frequency", "recommendation_relevance", "recommendation_style"];
+            "recommendation_frequency", "recommendation_relevance", "recommendation_style",
+            "show_comparison_component", "show_scenario_component"];
         return fields.Concat(ChartOptions.Read(previous).Export().Select(k => k.Key))
             .Any(key => !JsonNode.DeepEquals(previous[key], WsEffective[key]));
     }
@@ -64,6 +67,7 @@ public partial class MainWindow
         redrawChart = null;
         probeChart = null;
         probeDeck = null;
+        probeComparison = null; probeScenario = null;
     }
     private void ResetAdaptiveDrafts()
     {
@@ -100,7 +104,8 @@ public partial class MainWindow
             || plan["preferences"] is not JsonObject preferences || plan["components"] is not JsonArray components)
             return null;
         string[] fields = ["adaptation_level", "dynamic_components", "adaptive_layout",
-            "show_charts", "lock_layout", "lock_components", "preferred_component"];
+            "show_charts", "lock_layout", "lock_components", "preferred_component",
+            "show_comparison_component", "show_scenario_component"];
         if (preferences.Count != fields.Length || fields.Any(key => !preferences.ContainsKey(key)
             || !JsonNode.DeepEquals(preferences[key], WsEffective[key])))
             return null;
@@ -114,7 +119,8 @@ public partial class MainWindow
 
     private void ComposeAdaptiveResults(StackPanel summary, JsonObject result, JsonObject? analysis, JsonObject? forecast)
     {
-        bool projection = forecast.Text("status") == "ok";
+        bool projection = forecast.Text("status") == "ok" && forecast?["verification"].Flag("passed") == true
+            && forecast?["verification"].Flag("forecast_is_audit_evidence") == false;
         bool audit = result.Text("action") == "audit";
         var blocks = new List<AdaptiveBlock>();
         var context = new JsonArray(WorkspaceMode, wsProfileScope, wsSelectedCompany, wsSelectedWorkspace).ToJsonString();
@@ -141,7 +147,14 @@ public partial class MainWindow
                     || analysis["series"] is JsonArray { Count: > 0 } || projection))
                     blocks.Add(new("chart", "Explore values", host => BuildAdaptiveChart(host, analysis, projection ? forecast : null, DraftFor(result))));
             }
-            if (projection) blocks.Add(new("projection", "Forecast estimates and tests", host => ForecastTable(host, forecast!)));
+            if (DynamicEnabled && WsEffective.Flag("show_comparison_component") && analysis["comparisons"] is JsonArray { Count: > 0 })
+                blocks.Add(new("comparison", "Compare periods", host => BuildComparisonBoard(host, result, analysis, DraftFor(result))));
+            if (projection)
+            {
+                blocks.Add(new("projection", "Forecast estimates and tests", host => ForecastTable(host, forecast!)));
+                if (DynamicEnabled && WsEffective.Flag("show_scenario_component") && result["scenario_preview"].Flag("available"))
+                    blocks.Add(new("scenario", "Explore a what-if", host => BuildScenarioBoard(host, result, forecast!, DraftFor(result))));
+            }
             blocks.Add(new("table", "Observed data", host => ObservedTable(host, analysis)));
             blocks.Add(new("evidence", "Evidence and exclusions", host =>
             {
@@ -171,7 +184,8 @@ public partial class MainWindow
                 || analysis?["ranking"] is JsonObject { Count: > 0 } ? "table" : "cards");
             if (panelChoices.Count == 0) WsLabel(summary, first == "chart" ? projection ? "Forecast timeline selected because the engine returned dated estimates." : "Showing the checked values over time."
                 : first == "projection" ? "Showing forecast estimates and uncertainty by period."
-                : first == "table" ? "Tables selected for ranked or pivoted results."
+                : first == "comparison" ? "Showing the requested period comparison first."
+                : first == "table" ? "Showing exact results and group comparisons."
                 : audit ? "Showing evidence for the selected audit." : "Showing the checked total and its contributing rows.");
         }
         if (!DynamicEnabled)

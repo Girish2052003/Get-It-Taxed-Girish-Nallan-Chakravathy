@@ -73,7 +73,7 @@ class TaskFieldTests(TestCase):
                     self.assertTrue(response["analytics"]["verified"])
                     self.assertEqual(response["resolved"]["dimensions"], ["Item Code", "Customer ID"])
                     self.assertEqual(response["resolved"]["metric"], "Sales Amount")
-                    self.assertEqual(response["presentation"]["primary"], "table")
+                    self.assertEqual(response["presentation"]["primary"], "comparison")
                     self.assertFalse(response["routing"]["agent_attempted"])
         finally:
             app.shutdown()

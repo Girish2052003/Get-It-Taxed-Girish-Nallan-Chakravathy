@@ -22,6 +22,7 @@ from .workspace_settings import Profiles
 from .workspace_periods import UNITS as _UNITS, resolve as resolve_periods
 from .workspace_presentation import attach as present
 from .workspace_task_fields import plan_fields
+from .workspace_scenario import retain as retain_projection, preview as preview_scenario
 
 _ROUTES = ("analytics", "forecast", "help")
 _SCHEMA = {"type": "object", "properties": {"action": {"type": "string", "enum": list(_ROUTES)}},
@@ -408,6 +409,7 @@ def run(app, profiles, params, cancel):
         result["history"] = current.history(mode, params, {"prompt": text or action, "message": result["message"], "action": action})
         if suggestion := current.suggest(mode, params, action):
             result["suggestion"] = suggestion
+    retain_projection(app, profiles, current, mode, params, result)
     return present(result, values)
 
 
@@ -428,6 +430,9 @@ def _concurrent_preferences(app, profiles, method, params):
 
 
 def dispatch(app, method, params):
+    if method == "workspace.scenario.preview":
+        with app.lock:
+            return preview_scenario(app, Profiles(app), params)
     if method == "workspace.cancel":
         with app.lock:
             if app.workspace_cancel is None:
@@ -444,6 +449,7 @@ def dispatch(app, method, params):
                 raise ValueError("Finish or cancel the current audit, workspace task or maintenance first.")
         if method != "workspace.run":
             return profiles.dispatch(method, params)
+        app.workspace_projection = None
         app.intelligence_busy = True
         cancel = app.workspace_cancel = threading.Event()
     try:

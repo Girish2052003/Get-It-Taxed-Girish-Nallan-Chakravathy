@@ -13,11 +13,14 @@ ACTIONS = frozenset(("analytics", "forecast", "audit", "help"))
 PREFERENCE_KEYS = (
     "adaptation_level", "dynamic_components", "adaptive_layout",
     "show_charts", "lock_layout", "lock_components", "preferred_component",
+    "show_comparison_component", "show_scenario_component",
 )
 COMPONENTS = {
     "cards": ("observations", "analytics.overview"),
     "chart": ("visualization", "analytics.series"),
     "projection": ("estimates", "forecast.predictions"),
+    "comparison": ("interactive_comparison", "analytics.comparisons"),
+    "scenario": ("hypothetical_interaction", "scenario_preview"),
     "table": ("observations", "analytics.rows"),
     "evidence": ("evidence", "analytics.verification"),
     "audit": ("evidence", "evidence"),
@@ -51,6 +54,7 @@ def _preferences(values):
         "adaptation_level": "static", "dynamic_components": False,
         "adaptive_layout": False, "show_charts": False, "lock_layout": True,
         "lock_components": True, "preferred_component": "auto",
+        "show_comparison_component": True, "show_scenario_component": True,
     }
     out = {}
     for key in PREFERENCE_KEYS:
@@ -60,7 +64,7 @@ def _preferences(values):
         out[key] = value
     if out["adaptation_level"] not in ("static", "minimal", "balanced", "advanced", "maximum"):
         raise ValueError("Unknown interface adaptation level.")
-    if out["preferred_component"] not in ("auto", "cards", "table", "chart"):
+    if out["preferred_component"] not in ("auto", "cards", "table", "chart", "comparison", "scenario"):
         raise ValueError("Unknown preferred component.")
     return out
 
@@ -97,8 +101,12 @@ def compose(result, values):
             ids.append("cards")
         if chart:
             ids.append("chart")
+        if dynamic and p["show_comparison_component"] and _rows(analytics.get("comparisons")):
+            ids.append("comparison")
         if projected:
             ids.append("projection")
+            if dynamic and p["show_scenario_component"] and _mapping(result.get("scenario_preview")).get("available") is True:
+                ids.append("scenario")
         ids.extend(("table", "evidence"))
     else:
         ids.append("audit")
@@ -120,7 +128,7 @@ def compose(result, values):
             primary, reason = "table", "forecast_unavailable"
         elif observed:
             if _mapping(result.get("task_context")).get("focus") == "comparison":
-                primary, reason = "table", "requested_comparison"
+                primary, reason = ("comparison" if "comparison" in ids else "table"), "requested_comparison"
             elif _rows(analytics.get("pivot_cells")) or bool(analytics.get("ranking")):
                 primary, reason = "table", "group_table"
             elif chart and _rows(analytics.get("series")) and len(analytics["series"]) >= 2:

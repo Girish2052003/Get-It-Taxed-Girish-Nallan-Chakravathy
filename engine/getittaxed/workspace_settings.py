@@ -62,7 +62,7 @@ def forecast_options(values):
     return result
 
 
-def _validate_text(key, value):
+def _validate_text(key, value, *, persisted=False):
     if not value.isprintable() or value != value.strip() or len(value) > 262144:
         return False
     if key in {"accent", "surface_color", "background_color", "text_color"}:
@@ -73,7 +73,9 @@ def _validate_text(key, value):
         return len(value) <= 8 and all(c.isascii() and c.isalpha() or unicodedata.category(c) == "Sc" for c in value)
     if key == "dashboard_layout":
         keys = re.findall(r"([a-z]+):", value)
-        return re.fullmatch(r"(?:[a-z]{3,15}:[0-7][0-2],){0,12}", value) and len(keys) == len(set(keys))
+        from .workspace_presentation import COMPONENTS
+        return (re.fullmatch(r"(?:[a-z]{3,15}:[0-7][0-2],){0,12}", value)
+                and len(keys) == len(set(keys)) and (persisted or set(keys) <= COMPONENTS.keys()))
     parts = [piece.strip() for piece in value.split(",")] if value else []
     if len(parts) != len(set(parts)) or "" in parts:
         return False
@@ -116,7 +118,7 @@ def _validate(profile, fields, *, persisted=False):
                 and ("options" not in field or value in field["options"])
                 and ("min" not in field or field["min"] <= value <= field["max"])
                 and ("min_nonzero" not in field or value == 0 or value >= field["min_nonzero"])
-                and (field["type"] != "str" or _validate_text(key, value))
+                and (field["type"] != "str" or _validate_text(key, value, persisted=persisted))
             )
         except (ValueError, TypeError, OverflowError):
             ok = False
@@ -557,6 +559,10 @@ class Profiles:
             maximize = {
                 "adaptation_level",
                 "dynamic_components",
+                "show_comparison_component",
+                "show_scenario_component",
+                "analytics_change_drivers",
+                "analytics_distribution",
                 "adaptive_layout",
                 "recommendation_frequency",
                 "recommendation_relevance",

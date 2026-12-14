@@ -8,7 +8,7 @@ from .config import DEFAULTS
 from .modes import MODES, mode_name
 from .forecast_models import MODELS
 
-FACTORY_VERSION = "0.7.0-maximum.1"
+FACTORY_VERSION = "0.7.1-maximum.2"
 RUNTIME = (
     "worker_selection",
     "max_workers",
@@ -287,12 +287,14 @@ def schema(mode, config):
         "Adapt unlocked layouts to the current task.",
         dependencies=("adaptation_level", "lock_layout"),
     )
+    add("show_comparison_component", True, 12, "Generate a period-comparison workspace when checked comparisons exist.", dependencies=("dynamic_components",))
+    add("show_scenario_component", True, 12, "Offer receipt-bound what-if previews when a checked forecast is available.", dependencies=("dynamic_components",))
     add(
         "preferred_component",
         "auto",
         13,
         "Preferred presentation when compatible with the result.",
-        ("auto", "table", "chart", "cards"),
+        ("auto", "table", "chart", "cards", "comparison", "scenario"),
         dependencies=("dynamic_components",),
     )
     add(
