@@ -168,8 +168,8 @@ def _tables(result, accounting=None):
         yield "Accounting signs", headings, (
             tuple(str(row[col]) if row.get(col) is not None else "" for col in headings) for row in accounting)
     if any(trial.get("by_lead") for trial in result["trials"]):
-        yield "Selection by lead", ("model", "lead", "windows", "mae", "rmse", "bias", "folds_sha256"), (
-            (trial["model"], *(str(row[k]) for k in ("lead", "windows", "mae", "rmse", "bias", "folds_sha256")))
+        yield "Selection by lead", ("model", "lead", "windows", "mae", "rmse", "bias", "absolute_loss_sum", "squared_loss_sum", "folds_sha256"), (
+            (trial["model"], *(str(row[k]) for k in ("lead", "windows", "mae", "rmse", "bias", "absolute_loss_sum", "squared_loss_sum", "folds_sha256")))
             for trial in result["trials"] for row in trial.get("by_lead", []))
     if result.get("series_lineage"):
         yield "Source rows", ("Period", "Source row"), (

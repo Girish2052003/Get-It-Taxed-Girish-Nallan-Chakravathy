@@ -53,7 +53,12 @@ def evaluate(observed, start, end, lead_offset, lead_count, estimate, budget):
         rational_errors = [Fraction(row["actual"])-Fraction(row["prediction"]) for row in reversed(folds)]
         result = score(decimal_errors)
         verify_errors(rational_errors, result)
-        scores.append({"lead": lead, **result, "folds_sha256": digest(folds)})
+        absolute = sum(map(abs, decimal_errors))
+        squared = sum(e*e for e in decimal_errors)
+        if Fraction(absolute) != sum(map(abs, rational_errors)) or Fraction(squared) != sum(e*e for e in rational_errors):
+            raise ArithmeticError("Independent per-lead selection loss disagrees.")
+        scores.append({"lead": lead, **result, "absolute_loss_sum": format(absolute, "f"),
+                       "squared_loss_sum": format(squared, "f"), "folds_sha256": digest(folds)})
         errors.extend(decimal_errors)
         exact.extend(rational_errors)
     total = score(errors)
