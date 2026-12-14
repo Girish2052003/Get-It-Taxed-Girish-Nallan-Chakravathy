@@ -150,6 +150,7 @@ jobs:
               private async Task CaptureForReviewAsync()
               {
                   if (IntelligenceProbe) return;
+                  if (IntelligenceProbe) return;
                   try
                   {
                       for (int i = 0; i < 180 && !(ready && wsConfig.ContainsKey("effective")); i++) await Task.Delay(250);
@@ -197,14 +198,17 @@ jobs:
                           var probeWindow = new MainWindow(true);
                           probeWindow.Show();
                           await Task.Delay(250);
-                          probeWindow.engine = engine;
-                          probeWindow.ready = true;
-                          await probeWindow.NavigateBehaviorPageAsync("Workspace");
-                          await probeWindow.LoadWorkspaceAsync();
-                          var result = await probeWindow.ExerciseSmallScreenAsync();
-                          RecordLayout("ExerciseSmallScreenAsync PASS " + result.ToJsonString());
-                          probeWindow.engine = null;
-                          probeWindow.ready = false;
+                          var state = Directory.CreateTempSubdirectory("GetItTaxed-Standalone-").FullName;
+                          await using var testClient = EngineClient.Start(state);
+                          var demo = await testClient.RequestAsync("demo.start");
+                          string id = demo.Text("run_id");
+                          do
+                          {
+                              await Task.Delay(150);
+                              demo = await testClient.RequestAsync("audit.status", new JsonObject { ["run_id"] = id });
+                          } while (RunIsBusy(demo));
+                          var result = await probeWindow.ExerciseWorkspaceAsync(testClient, demo, state);
+                          RecordLayout("ExerciseWorkspaceAsync PASS " + result["responsive_layout"]!.ToJsonString());
                           probeWindow.Close();
                       }
                       await StopEngineAsync();
@@ -240,7 +244,7 @@ jobs:
                   cmd=['dbus-run-session','--','xvfb-run','-a','-s','-screen 0 '+geometry+'x24',
                        'bash','-c','openbox >/dev/null 2>&1 & sleep 1; exec "$@"','capture',*cmd]
               try:
-                  subprocess.run(cmd,env=env,timeout=150,check=True)
+                  subprocess.run(cmd,env=env,timeout=360,check=True)
                   assert (out/'00-startup.png').stat().st_size>10000, 'Blank window'
               except (subprocess.SubprocessError, OSError, AssertionError) as error:
                   failures.append(f'{out.name} {error}')

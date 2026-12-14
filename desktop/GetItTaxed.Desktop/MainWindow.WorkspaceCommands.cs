@@ -1,5 +1,8 @@
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+#if !WINDOWS
+using Avalonia.Controls;
+#endif
 
 namespace GetItTaxed.Desktop;
 
