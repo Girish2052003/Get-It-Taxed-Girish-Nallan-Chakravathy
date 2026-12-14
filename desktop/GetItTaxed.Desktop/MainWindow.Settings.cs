@@ -105,6 +105,7 @@ public partial class MainWindow
 
     private void InitializeSettings()
     {
+        BuildRunCostControls(RunCostHost);
         ProfileProtocol.ItemsSource = Protocols;
         ProfileTokenField.ItemsSource = new Choice[]
         {
@@ -141,6 +142,7 @@ public partial class MainWindow
         TaskTimeout.Text = settings.NumberText("task_timeout_seconds", "120");
         RunTimeout.Text = settings.NumberText("run_timeout_seconds", "7200");
         MaxToolCalls.Text = settings.NumberText("max_tool_calls", "100");
+        LoadRunCost(settings);
         MaxRunTokens.Text = settings.NumberText("max_tokens_per_run", "1000000");
         PlanningPageBytes.Text = settings.NumberText("planning_page_bytes", "11000");
         AutomaticPlanningPages.IsChecked = settings.Text("planning_page_selection", "manual") == "automatic";
@@ -191,6 +193,7 @@ public partial class MainWindow
         }
         AutomaticPlanningPages.IsEnabled = enabled && !TrackedAuditActive && !pendingSwitch;
         if (recommendedWorkersButton is not null) recommendedWorkersButton.IsEnabled = CanRunIdleOperation && hardwareRecommendation is not null;
+        runCostPanel.IsEnabled = enabled && !TrackedAuditActive && !pendingSwitch;
         RuntimePage.IsEnabled = enabled;
         string savedNetworkMode = settings.Text("network_mode", "offline");
         NetworkStatus.Text = !ready ? "" : savedNetworkMode switch
@@ -579,6 +582,7 @@ public partial class MainWindow
         next["task_timeout_seconds"] = ReadNumber(TaskTimeout.Text, "Task timeout", 1, 604800);
         next["run_timeout_seconds"] = ReadNumber(RunTimeout.Text, "Run timeout", 1, 604800);
         next["max_tool_calls"] = ReadInteger(MaxToolCalls.Text, "Maximum tool calls");
+        StoreRunCost(next);
         next["max_tokens_per_run"] = ReadInteger(MaxRunTokens.Text, "Tokens per run");
         next["planning_page_bytes"] = ReadInteger(PlanningPageBytes.Text, "Evidence page size in bytes");
         next["planning_page_selection"] = AutomaticPlanningPages.IsChecked is true ? "automatic" : "manual";

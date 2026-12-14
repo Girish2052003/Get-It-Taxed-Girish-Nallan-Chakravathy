@@ -9,6 +9,26 @@ import verify_v07_matrix as matrix
 
 
 class InstalledMatrix(unittest.TestCase):
+    def test_selected_clock_and_preserved_spend_controls_require_independent_evidence(self):
+        cost = dict(paired_save_reload=True, invalid_pair_blocked=True, exact_decimal=True,
+                    explicit_removal=True, draft_restored=True)
+        reset = dict(run_cost=cost, cost_guard_survived_reset=True)
+        dates = dict(ambiguity_blocked=True, review_opened=True, draft_isolated=True,
+                     cleared_on_source_change=True, invoice_dates=["2026-05-16", "2026-06-21"],
+                     posting_dates=["2026-03-03", "2026-03-04"])
+        data = dict(event_date=dates, runtime_reset=reset)
+        matrix.check_cost_and_event(data)
+        for group in (cost, reset, dates):
+            for field in group:
+                if field == "run_cost":
+                    continue
+                old = group[field]
+                group[field] = 1 if type(old) is bool else list(reversed(old))
+                with self.subTest(field=field), self.assertRaises(ValueError):
+                    matrix.check_cost_and_event(data)
+                group[field] = old
+
+
     def test_external_observation_does_not_replace_an_absent_failed_or_partial_test(self):
         for state in ("skipped", "failed", "error", "unexecuted", "expected_failure"):
             with self.subTest(state=state):

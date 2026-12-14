@@ -1361,6 +1361,11 @@ class Application:
             validate_history(record)
             execution_mode = validate_run_mode(record)
             requested = copy.deepcopy(requested)
+            # Old routing clients may omit both price fields. Inherit from this
+            # audit, never from newer preferences for unrelated future runs.
+            if "max_run_cost_usd" not in requested and "max_usd_per_million_tokens" not in requested:
+                for field in ("max_run_cost_usd", "max_usd_per_million_tokens"):
+                    requested[field] = record["settings"].get(field, "")
             # Mode belongs to the captured audit, not global provider settings.
             # Ordinary routing drafts omit it; an explicit change must still
             # fail before credentials are saved or the running worker pauses.
@@ -1586,7 +1591,7 @@ class Application:
                 and record.get("requirements_origin") != "independently_authored"
                 and all(settings.get("roles", {}).get(role) for role in ("planner", "verifier"))):
                 from .planning_selection import retained_planning_selection
-                selection_budget = SharedBudget(directory / "model-budget.sqlite", settings["max_tool_calls"], settings["max_tokens_per_run"])
+                selection_budget = SharedBudget.for_run(directory / "model-budget.sqlite", settings)
                 selection_gateway = ProviderGateway({**settings, **privacy}, self.store.credentials, budget=selection_budget,
                     on_request=lambda value: atomic_json(directory / "model-budget.json", value))
                 selection = retained_planning_selection(selection_gateway, template, directory, commitment,
@@ -1631,7 +1636,7 @@ class Application:
                     gateway = None
                     if execution_mode == "hybrid":
                         budget_path = directory / "model-budget.json"
-                        budget = SharedBudget(directory / "model-budget.sqlite", settings["max_tool_calls"], settings["max_tokens_per_run"])
+                        budget = SharedBudget.for_run(directory / "model-budget.sqlite", settings)
                         gateway = ProviderGateway({**settings, **privacy}, self.store.credentials, budget=budget,
                             on_request=lambda value: atomic_json(budget_path, value))
                     planner = planner_for(execution_mode, directory, lambda data: self._progress(run_id, data), cancel,
@@ -1640,7 +1645,7 @@ class Application:
                     plan["scope"] = reviewed_scope
                     plan["issues"].extend(i for i in inventory_issues if i not in plan["issues"])
                 elif settings.get("roles", {}).get("planner") and settings.get("roles", {}).get("verifier"):
-                    budget = SharedBudget(directory / "model-budget.sqlite", settings["max_tool_calls"], settings["max_tokens_per_run"])
+                    budget = SharedBudget.for_run(directory / "model-budget.sqlite", settings)
                     gateway = ProviderGateway({**settings, **privacy}, self.store.credentials, budget=budget)
                     planner = TemplatePlanner(gateway, directory, lambda data: self._progress(run_id, data), cancel, memory_store=self.memory)
                     manifest, reviewed_scope, inventory_issues = planner.inventory_requirements(template)
@@ -1658,7 +1663,7 @@ class Application:
             else:
                 self._update(run_id, status="planning")
                 budget_path = directory / "model-budget.json"
-                budget = SharedBudget(directory / "model-budget.sqlite", settings["max_tool_calls"], settings["max_tokens_per_run"])
+                budget = SharedBudget.for_run(directory / "model-budget.sqlite", settings)
                 gateway = (ProviderGateway({**settings, **privacy}, self.store.credentials, budget=budget,
                            on_request=lambda value: atomic_json(budget_path, value)) if execution_mode != "deterministic" else None)
                 planner = planner_for(execution_mode, directory, lambda data: self._progress(run_id, data), cancel,

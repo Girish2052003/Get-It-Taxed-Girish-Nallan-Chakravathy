@@ -115,6 +115,16 @@ def visuals(data):
     demand(type(data.get("native_backdrop_reported")) is bool, "Missing native material observation")
 
 
+def check_cost_and_event(workspace):
+    event = workspace["event_date"]
+    flags(event, "ambiguity_blocked", "review_opened", "draft_isolated", "cleared_on_source_change")
+    fields(event, invoice_dates=["2026-05-16", "2026-06-21"], posting_dates=["2026-03-03", "2026-03-04"])
+    runtime = workspace["runtime_reset"]
+    flags(runtime, "cost_guard_survived_reset")
+    flags(runtime["run_cost"], "paired_save_reload", "invalid_pair_blocked", "exact_decimal",
+          "explicit_removal", "draft_restored")
+
+
 def installed(platform, desktop, arch, portable, build):
     system, cpu = platform.split("-")
     wow = platform == "win-x86"
@@ -158,6 +168,7 @@ def installed(platform, desktop, arch, portable, build):
     fields(modes[2], status="waiting")
     demand(positive_integer(modes[2]["controlled_503_requests"]), "The offline provider failure was not exercised")
     workspace = controls["workspace"]
+    check_cost_and_event(workspace)
     flags(workspace, "actual_button_clicks", "mode_profile_isolation", "deterministic_no_provider", "synthetic_only")
     fields(workspace, analytical_total="2676", forecast_periods=1200)
     for check, count in (("adaptive_analysis", 3), ("adaptive_forecast", 1200)):

@@ -524,6 +524,57 @@ def _report_subtitle(ref, sheet, scope):
             "currency_label": unit, "supported_by": citations}
 
 
+def _unbound_listing_captions(entries, claimed):
+    """Keep a nominal exception schedule visible without assigning result cells.
+
+    A qualifying phrase over corroborating fields can specify a population
+    even when no verb introduces it. This evidence does not establish a
+    source, a predicate interpretation or permission to write below it.
+    """
+    rows = defaultdict(lambda: defaultdict(dict))
+    for ref, cell in entries:
+        if ref.get("cell"):
+            row, col = coordinate_to_tuple(ref["cell"])
+            rows[ref["sheet"]][row][col] = ref, cell
+    for sheet, occupied in rows.items():
+        ordered = sorted(occupied)
+        for top, below in zip(ordered, ordered[1:]):
+            if len(occupied[top]) != 1 or len(occupied[below]) < 3:
+                continue
+            start, (ref, caption) = next(iter(occupied[top].items()))
+            if ((sheet, ref["cell"]) in claimed or caption.get("formula")
+                    or start != min(occupied[below]) or below - top > 3):
+                continue
+            text = normalized(ref["text"])
+            match = re.fullmatch(
+                r"(?:(?:instances?|cases?|exceptions?) (?:of|for) )?"
+                r"(?P<subject>[a-z][a-z-]*(?: [a-z][a-z-]*){0,5}s) "
+                r"(?P<link>with|without) (?P<criterion>[a-z]+(?: [a-z-]+){0,12})[.:]?", text)
+            if not match or re.search(
+                    r"\b(?:notes?|examples?|footnotes?|labels?|settings|instructions?|templates?|"
+                    r"metadata|guidance|reference|samples?|illustrations?|headings?|descriptions?)\b", text):
+                continue
+            criterion = match["criterion"]
+            if not (re.match(r"(?:instances?|cases?|exceptions?) (?:of|for) ", text)
+                    or re.match(r"(?:opening|closing|outstanding|overdue) (?:credit|debit|balance|amount)\b",
+                                criterion)):
+                continue
+            headers = occupied[below]
+            if any(cell.get("formula") or not isinstance(cell.get("value"), str)
+                   or (sheet, label["cell"]) in claimed or MATERIAL.search(label["text"])
+                   or len(label["text"]) > 120 for label, cell in headers.values()):
+                continue
+            names = {normalized(label["text"]) for label, _ in headers.values()}
+            if not all(names) or len(names) != len(headers):
+                continue
+            # A populated table can be an input or a reference example.
+            if any(col in occupied.get(below + 1, {}) for col in headers):
+                continue
+            words = set(re.findall(r"[a-z]{3,}", criterion)) - {"the", "and", "for", "from", "not", "with"}
+            if len(words.intersection(re.findall(r"[a-z]{3,}", " ".join(names)))) >= 2:
+                yield ref
+
+
 def discover(template):
     original = {(sheet["name"], cell["address"]): cell for sheet in template["sheets"] for cell in sheet.get("cells", [])}
     sheets = {sheet["name"]: sheet for sheet in template["sheets"]}
@@ -655,6 +706,11 @@ def discover(template):
     if possible_labels:
         from .label_context import resolve_labels
         resolve_labels(template, possible_labels, original, scope, requirements, intents, issues)
+    for ref in _unbound_listing_captions(entries, consumed | used_labels | occupied):
+        issues.append({"category": "ambiguous", "sheet": ref["sheet"], "cell": ref["cell"],
+                       "reason": "A qualified listing above matching headings has no confirmed source, "
+                                 "selection rule or output mapping."})
+        consumed.add((ref["sheet"], ref["cell"]))
     try:
         manifest = make_manifest(template, requirements, issues=issues)
     except PlanError:

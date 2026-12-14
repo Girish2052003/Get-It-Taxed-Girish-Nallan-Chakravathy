@@ -59,7 +59,7 @@ public partial class MainWindow
 #endif
             throw new UserInputException("Wait for the current audit, settings, maintenance, model or background operation to finish before changing shared runtime limits.");
         ValidateRuntimeSnapshot(settings);
-        if (!RuntimeFieldsMatch(settings))
+        if (!RuntimeFieldsMatch(settings) || !RunCostMatches(settings))
             throw new UserInputException("Runtime has unsaved limits. Save your changes or restore the original values before changing shared limits.");
         if (wsDirty)
             throw new UserInputException("Save or discard the current workspace profile edits before changing shared runtime limits.");
@@ -75,9 +75,11 @@ public partial class MainWindow
         ValidateRuntimeSnapshot(saved);
         // Keep malformed or incomplete edits as entered, even if an external
         // change to a disabled editor arrives while settings.get is in flight.
-        bool edited = !RuntimeFieldsMatch(settings);
+        bool costDraft = !RunCostMatches(settings);
+        bool edited = !RuntimeFieldsMatch(settings) || costDraft;
         var previous = settings;
         settings = saved.DeepClone().AsObject();
+        if (!costDraft) LoadRunCost(saved);
         foreach (var (key, input) in RuntimeLimitFields())
             if (input.Text == previous.NumberText(key)) input.Text = saved.NumberText(key);
         foreach (var (key, input) in RuntimeChoiceFields())
@@ -137,8 +139,10 @@ public partial class MainWindow
         seeded["task_timeout_seconds"] = 71.5; seeded["run_timeout_seconds"] = 8132;
         seeded["max_tool_calls"] = 141; seeded["max_tokens_per_run"] = 65536;
         seeded["planning_page_selection"] = "manual"; seeded["planning_page_bytes"] = 9312;
+        seeded[CostKey] = "2.75"; seeded[PriceKey] = "21.125";
         try
         {
+            var costProbe = await ExerciseRunCostAsync(original, Snapshot);
             var saved = await SaveFixture(seeded);
             LoadSettings(saved);
             await WriteWorkspaceAsync("workspace.save", new() { ["values"] = new JsonObject { ["run_timeout_seconds"] = 8550 } });
@@ -174,6 +178,9 @@ public partial class MainWindow
             toggle.IsChecked = !oldToggle;
             MustBlock("an unsaved worker policy");
             toggle.IsChecked = oldToggle;
+            runCostLimit.Text = "0.5";
+            MustBlock("an unsaved cost limit");
+            LoadRunCost(settings);
             var oldRun = activeRun;
             try
             {
@@ -198,6 +205,9 @@ public partial class MainWindow
             }
             await WriteWorkspaceAsync("workspace.reset", new() { ["group"] = "runtime", ["confirmation"] = token });
             var factory = await Snapshot();
+            LearningRequire(factory.Text(CostKey) == "2.75" && factory.Text(PriceKey) == "21.125" &&
+                runCostLimit.Text == "2.75" && runTokenPrice.Text == "21.125",
+                "Restoring central performance limits changed the saved cost guard.");
             LearningRequire(RuntimeFieldsMatch(factory) && RuntimeFieldsMatch(initial) &&
                 JsonNode.DeepEquals(original["profiles"], factory["profiles"]) && JsonNode.DeepEquals(original["roles"], factory["roles"]) && wsRuntimeUndo.IsEnabled &&
                 provider.Text == providerDraft && updates.Text == updateDraft && OverrideRetained(),
@@ -216,6 +226,7 @@ public partial class MainWindow
                 "The profile editor did not preserve the fractional inherited timeout.");
             return new JsonObject
             {
+                ["run_cost"] = costProbe, ["cost_guard_survived_reset"] = true,
                 ["runtime_limits"] = 8, ["fractional_deadline_preserved"] = true, ["review_before_write"] = true, ["reset_controls"] = true, ["undo_controls"] = true,
                 ["draft_after_review_blocked"] = true, ["audit_maintenance_model_guards"] = true,
                 ["provider_and_update_drafts_preserved"] = true, ["workspace_overrides_preserved"] = true

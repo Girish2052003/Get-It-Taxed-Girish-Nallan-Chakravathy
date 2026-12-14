@@ -522,7 +522,8 @@ class TemplatePlanner:
         result = form.expand(answer)
         _validate_shape(result, schema)
         if schema == INVENTORY_SCHEMA:
-            result = self.documents.resolve_inventory_references(result, data["workbook"], ())
+            from .guided_planning import unpack_workbook
+            result = self.documents.resolve_inventory_references(result, unpack_workbook(data["workbook"]), ())
         return result
 
     def _checked_request(self, identity, system, data, schema, checker=None, *, max_attempts=4,
@@ -531,21 +532,23 @@ class TemplatePlanner:
         state = self.state.setdefault(identity, {"attempts": 0, "fingerprint": digest})
         if state["fingerprint"] != digest:
             raise PlanningContractIncompatible(identity, state["fingerprint"], digest)
+        guided = self._form(data)
+        delivery = guided.delivery(data) if guided else data
         if state.get("accepted"):
-            form = self._form(data)
+            form = guided
             if "interpretation" in state and (form is None or "decisions" not in state):
                 raise PlanningPaused("Retained comparison lacks its original field decisions.")
             if form is not None and "decisions" in state:
                 # The editable workbook is not consulted on resume. Reproduce
                 # the retained expansion from the same immutable originals.
                 try:
-                    comparison = form.comparison(SECURITY, {"input": data, "attempt": state["attempts"]},
+                    comparison = form.comparison(SECURITY, {"input": delivery, "attempt": state["attempts"]},
                                                  state.get("rejections"))
                     if comparison:
                         comparison.check_retained(state.get("interpretation"), state["decisions"])
                     elif "interpretation" in state:
                         raise PlanError("Retained comparison has no matching response form.")
-                    expanded = self._expand_decisions(form, state["decisions"], data, schema)
+                    expanded = self._expand_decisions(form, state["decisions"], delivery, schema)
                 except (ProviderError, ValueError, TypeError, KeyError) as error:
                     raise PlanningPaused("Retained guided decisions no longer pass the original checks.") from error
                 if expanded != state.get("value"):
@@ -571,11 +574,12 @@ class TemplatePlanner:
             try:
                 payload = {"input": data, "previous_failure": state.get("failure"), "attempt": state["attempts"]}
                 proposal = state.get("proposal")
-                form = self._form(data)
+                form = guided
+                decision_payload = {**payload, "input": delivery}
                 # Keep the measured first inventory dispatch. A last inventory
                 # repair can compare complete assignments after field mistakes.
                 # All other final attempts use the full planning language.
-                comparison = form.comparison(SECURITY, payload, state.get("rejections")) if form else None
+                comparison = form.comparison(SECURITY, decision_payload, state.get("rejections")) if form else None
                 if ((state["attempts"] == max_attempts and comparison is None)
                         or (schema == INVENTORY_SCHEMA and state["attempts"] == 1)):
                     form = None
@@ -584,10 +588,10 @@ class TemplatePlanner:
                         proposal = self._ask(proposal_role, system, payload, schema, state)
                     else:
                         checkpoint_stage = "decision"
-                        decisions = form.request(self.gateway, proposal_role, SECURITY, payload,
+                        decisions = form.request(self.gateway, proposal_role, SECURITY, decision_payload,
                                                  comparison=comparison)
                         checkpoint_stage = "expansion"
-                        proposal = self._expand_decisions(form, decisions, data, schema)
+                        proposal = self._expand_decisions(form, decisions, delivery, schema)
                         state["decisions"] = decisions
                         if comparison:
                             state["interpretation"] = comparison.selected
@@ -605,10 +609,10 @@ class TemplatePlanner:
                     if form is not None:
                         if comparison:
                             comparison.check_retained(state.get("interpretation"), state["decisions"])
-                        if proposal != self._expand_decisions(form, state.get("decisions"), data, schema):
+                        if proposal != self._expand_decisions(form, state.get("decisions"), delivery, schema):
                             raise PlanError("Retained model decisions do not reproduce the proposed interpretation.")
                         review = form.request(self.gateway, review_role, SECURITY,
-                                              {"requirements_and_evidence": data},
+                                              {"requirements_and_evidence": delivery},
                                               proposal=proposal, review_schema=REVIEW_SCHEMA)
                     else:
                         review = self._ask(review_role, "Independently verify the original evidence against this proposal. Reject missing or changed requirements, scope, constants or dependencies. Use local document pages to verify any citation and population mapping. Return accepted and issues.",

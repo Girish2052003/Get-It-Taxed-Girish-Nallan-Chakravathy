@@ -339,7 +339,15 @@ def _analyze(params):
     base, metric, metrics, duplicates = combine(tables, params, warnings)
     structural = [row for table in tables for row in table.info.pop("structural_evidence", [])]
     roles = base.roles
+    named_date = roles.get("date")
     records, excluded = scope(base, metric, params, warnings)
+    date_basis = None
+    if roles.get("date"):
+        selection = ("date_column" if params.get("date_column") else
+                     "role" if params.get("roles", {}).get("date") else
+                     "header" if named_date else "inferred")
+        date_basis = {"column": roles["date"], "selection": selection,
+                      "format": params.get("date_format") or "auto"}
     records, calendar, closed = select_calendar(records, params, excluded, warnings)
     verify_units(base, records, metric, params)
     if calendar:
@@ -449,6 +457,7 @@ def _analyze(params):
                 "scope": "Arithmetic and row membership for the selected named dumps. Business semantics and completeness beyond the supplied rows require review."},
               "metric_type": "physical_row_count" if params.get("metric") == COUNT_METRIC else "field",
               "structural_evidence": structural, "calendar": calendar.settings if calendar else {},
+              "date_basis": date_basis,
               "time_evidence": observed, "temporal_profile": temporal, "calendar_exclusions": closed,
               "metric": metric, "metrics": metrics, "dimensions": available, "roles": roles,
               "lines": len(records), "total": text(grand), "overview": overview,

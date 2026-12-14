@@ -59,8 +59,11 @@ def _lines(result):
 
 
 def _tabs(result):
+    basis = result.get("date_basis") or {}
     summary = [("Metric", result["metric"]), ("Selected lines", result["lines"]),
                ("Selected total", result["total"]), ("Converted to", result["currency_to"]), ("Frequency", result["frequency"]),
+               ("Date column", basis.get("column")), ("Date selection", basis.get("selection")),
+               ("Date format", basis.get("format")),
                ("Pivot rows", result["pivot_totals"].get("row_field")),
                ("Pivot columns", result["pivot_totals"].get("column_field")),
                ("Verification scope", result["verification"]["scope"]),

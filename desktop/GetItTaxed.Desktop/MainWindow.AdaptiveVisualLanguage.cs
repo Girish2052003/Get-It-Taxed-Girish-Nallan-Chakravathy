@@ -67,6 +67,7 @@ public partial class MainWindow
 #else
         foreach (var item in navigation) Set(item.Value, Label(item.Key));
 #endif
+        LocalizeEventDate();
         Set(VisualPin, words.Save);
         Set(wsSend, words.Send); Set(wsAnalyze, words.Analyze); Set(wsPredict, words.Forecast);
         wsPreferences.Header = words.Settings;

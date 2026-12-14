@@ -10,6 +10,7 @@ import re
 import socket
 import tempfile
 import time
+from fractions import Fraction
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -25,6 +26,7 @@ DEFAULTS = {
     "worker_selection": "manual",
     "task_timeout_seconds": 120, "run_timeout_seconds": 7200,
     "max_tool_calls": 100, "max_tokens_per_run": 1000000,
+    "max_run_cost_usd": "", "max_usd_per_million_tokens": "",
     "planning_page_bytes": DEFAULT_PLANNING_PAGE_BYTES,
     "planning_page_selection": "manual",
     "profiles": [], "roles": {},
@@ -35,6 +37,42 @@ DEFAULTS = {
 
 class ConfigurationError(ValueError):
     pass
+
+
+def effective_token_limit(settings):
+    """Apply the captured maximum price for both input and output reservations."""
+    limit = settings.get("max_tokens_per_run", DEFAULTS["max_tokens_per_run"])
+    if type(limit) is not int or limit < 0:
+        raise ConfigurationError("Invalid run token limit.")
+    cost = settings.get("max_run_cost_usd", "")
+    rate = settings.get("max_usd_per_million_tokens", "")
+    if cost == rate == "":
+        return limit
+    for value in (cost, rate):
+        if (type(value) is not str or len(value) > 64
+                or not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", value)):
+            raise ConfigurationError("Set both the USD run ceiling and maximum USD per million tokens "
+                                     "as ASCII decimals of up to 64 characters, or leave both blank.")
+    price = Fraction(rate)
+    if price == 0:
+        raise ConfigurationError("The maximum USD per million tokens must be positive.")
+    # Never round a fractional allowance up, even under a reduced decimal precision.
+    return min(limit, (Fraction(cost) * 1_000_000) // price)
+
+
+def cost_budget_receipt(settings, reserved_tokens):
+    """Maximum cost of the reserved units at the supplied rate, not an invoice."""
+    limit = effective_token_limit(settings)
+    if not settings.get("max_run_cost_usd"):
+        return {}
+    rate = settings["max_usd_per_million_tokens"]
+    whole, _, fraction = rate.partition(".")
+    places = 6 + len(fraction)
+    digits = str(int(whole + fraction) * reserved_tokens).zfill(places + 1)
+    amount = (digits[:-places] + "." + digits[-places:]).rstrip("0").rstrip(".")
+    return {"max_run_cost_usd": settings["max_run_cost_usd"],
+            "max_usd_per_million_tokens": rate, "effective_max_tokens_per_run": limit,
+            "reserved_cost_usd": amount}
 
 
 def unique_fields(pairs):
@@ -253,9 +291,16 @@ class SettingsStore:
         return settings
 
     def save(self, data: dict, *, validate_only: bool = False) -> dict:
-        previous_ids = {profile["id"] for profile in self.get().get("profiles", [])}
+        previous = self.get()
+        previous_ids = {profile["id"] for profile in previous.get("profiles", [])}
         settings = copy.deepcopy(DEFAULTS)
         settings.update(copy.deepcopy(data))
+        # Older clients saving unrelated preferences must not remove a ceiling.
+        if "max_run_cost_usd" not in data and "max_usd_per_million_tokens" not in data:
+            for key in ("max_run_cost_usd", "max_usd_per_million_tokens"):
+                settings[key] = previous.get(key, "")
+        elif "max_run_cost_usd" not in data or "max_usd_per_million_tokens" not in data:
+            raise ConfigurationError("Set or clear both run cost fields together.")
         settings.pop("credential_storage", None)
         settings["updates"] = {**DEFAULTS["updates"], **settings.get("updates", {}), "feed_configured": True}
         if any(not isinstance(settings["updates"].get(field), bool) for field in ("auto_check", "auto_download")):
@@ -270,6 +315,7 @@ class SettingsStore:
             value = settings[field]
             if isinstance(value, bool) or not isinstance(value, int) or value < 1:
                 raise ConfigurationError(f"{field} must be a positive whole number.")
+        effective_token_limit(settings)
         settings["planning_page_bytes"] = planning_page_bytes(settings)
         if settings.get("planning_page_selection") not in {"automatic", "manual"}:
             raise ConfigurationError("Evidence page selection must be automatic or manual.")

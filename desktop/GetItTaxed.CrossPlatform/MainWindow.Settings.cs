@@ -136,6 +136,7 @@ public sealed partial class MainWindow
         networkMode.SelectedItem = value.Text("network_mode", "offline"); allowRemote.IsChecked = value.Flag("allow_remote_ai");
         maxWorkers.Text = value.NumberText("max_workers", "4"); automaticWorkers.IsChecked = value.Text("worker_selection", "manual") == "automatic";
         taskTimeout.Text = value.NumberText("task_timeout_seconds", "120"); runTimeout.Text = value.NumberText("run_timeout_seconds", "7200");
+        LoadRunCost(value);
         maxCalls.Text = value.NumberText("max_tool_calls", "100"); maxRunTokens.Text = value.NumberText("max_tokens_per_run", "1000000");
         planningPageBytes.Text = value.NumberText("planning_page_bytes", "11000");
         automaticPlanningPages.IsChecked = value.Text("planning_page_selection", "manual") == "automatic";
@@ -239,6 +240,7 @@ public sealed partial class MainWindow
         next["version"] = 1; next["network_mode"] = Choice(networkMode); next["allow_remote_ai"] = Choice(networkMode) == "online" && allowRemote.IsChecked is true;
         next["worker_selection"] = automaticWorkers.IsChecked is true ? "automatic" : "manual"; next["max_workers"] = Integer(maxWorkers, "Concurrent workers");
         next["task_timeout_seconds"] = Number(taskTimeout, "Task deadline", 1); next["run_timeout_seconds"] = Number(runTimeout, "Audit deadline", 1);
+        StoreRunCost(next);
         next["max_tool_calls"] = Integer(maxCalls, "Maximum model calls"); next["max_tokens_per_run"] = Integer(maxRunTokens, "Audit token budget");
         next["planning_page_bytes"] = Integer(planningPageBytes, "Evidence page size in bytes");
         next["planning_page_selection"] = automaticPlanningPages.IsChecked is true ? "automatic" : "manual";
@@ -455,6 +457,7 @@ public sealed partial class MainWindow
         execution.Children.Add(automaticPlanningPages);
         Field(execution, "Evidence per model request (page bytes)", planningPageBytes);
         execution.Children.Add(Hint("Automatic mode measures the starting inventory requests with the selected provider's token-counting API and can reduce the page size. Measurement uses this audit's request budget and network policy. If unavailable, the saved value remains the fallback. Manual override: 2,048–22,000 bytes. Smaller pages need more calls. Set this before a new audit; resume and model switches retain its layout."));
+        BuildRunCostControls(execution);
         Action(Row(execution), "Save providers and execution settings", SaveSettingsAsync, () => ready && !savingSettings && !intelligenceBusy && !localJobRunning && !discoveryBusy);
         var hardware = Section(page, "Available hardware"); hardware.Children.Add(hardwareSummary); var buttons = Row(hardware);
         Action(buttons, "Measure available resources", RefreshHardwareAsync);

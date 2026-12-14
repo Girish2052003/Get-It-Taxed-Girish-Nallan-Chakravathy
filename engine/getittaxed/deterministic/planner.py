@@ -2,17 +2,99 @@
 from __future__ import annotations
 
 import copy
+from itertools import chain
 import json
 from pathlib import Path
+import re
 import time
 
+from openpyxl.utils.cell import coordinate_to_tuple, get_column_letter, range_boundaries
+
 from ..config import atomic_json
-from ..contracts import PlanError, fingerprint, graph_issues, validate_plan
+from ..contracts import PlanError, fingerprint, graph_issues, query_output_offsets, validate_plan
 from ..execution import build_cell_input_policy, grounding_cells, validate_task_grounding
 from ..planning import all_cells, attach_formula_dependencies, structural_plan_check
-from ..requirements import validate_requirement_manifest, validate_requirement_mapping
+from ..requirements import task_satisfies_requirement, validate_requirement_manifest, validate_requirement_mapping
 from .compiler import COMPILER_CONTRACT, compile_requirement, unresolved
 from .template_semantics import discover
+
+
+def _prepared_table_cells(template, original, grouped, owners, issues):
+    """Assign stored blanks in a prepared first row before binding formulas.
+
+    The operation and every physical heading must agree independently. Styling
+    by itself grants no write permission, nor does the rectangle between headers.
+    Never extend this inference below the first row or to a user-supplied plan.
+    """
+    tables = [task for task in owners.values() if task["kind"] == "table"]
+    if not tables:
+        return {}
+    blocked = {item.get("sheet") for item in issues}
+    sheets = {sheet["name"]: sheet for sheet in template["sheets"]}
+    # A note about preserving blanks can qualify a different row or worksheet.
+    # Leave existing ownership unchanged when its scope cannot be established.
+    preserve = re.compile(r"\b(?:blanks?|empty|spacers?|reserved?|untouched|do not (?:fill|write|populate))\b", re.I)
+    if any(preserve.search(text) for sheet in sheets.values()
+           for entry in chain(sheet["cells"], sheet.get("instructions", []))
+           if isinstance(text := entry.get("text", entry.get("value")), str) and not entry.get("formula")):
+        return {}
+    # A preceding output in the same column can expand into this first row.
+    # Keep only the earliest competing row and whether it has a unique owner.
+    earliest = {}
+    for task in tables:
+        name, target = task["sheet"], task["target"]
+        row, start = coordinate_to_tuple(target)
+        for offset in query_output_offsets(task["operation"]):
+            place = name, start + offset
+            if place not in earliest or row < earliest[place][0]:
+                earliest[place] = row, task["id"]
+            elif row == earliest[place][0]:
+                earliest[place] = row, None
+
+    result = {}
+    for task in tables:
+        name, target = task["sheet"], task["target"]
+        sheet = sheets[name]
+        requests = grouped[name, target]
+        if (None in blocked or name in blocked or len(requests) != 1
+                or task["operation"].get("include_headers") is not False
+                or sheet.get("instructions") or sheet.get("data_validations")):
+            continue
+        request = requests[0]
+        columns = request.get("output_columns", [])
+        if (request["metric"] != "table" or len(columns) < 2
+                or not task_satisfies_requirement(task, request)):
+            continue
+        row, start = coordinate_to_tuple(target)
+        if row < 2:
+            continue
+        positions = [start + offset for offset in query_output_offsets(task["operation"])]
+        if any(top <= row and bottom >= row - 1 and left <= positions[-1] and right >= start
+               for left, top, right, bottom in map(range_boundaries, sheet.get("merged_ranges", []))):
+            continue
+        prepared = {}
+        for column, position in zip(columns, positions, strict=True):
+            letter = get_column_letter(position)
+            heading = f"{letter}{row - 1}"
+            label = original.get((name, heading), {})
+            citation = {"sheet": name, "cell": heading, "text": label.get("value")}
+            if (label.get("formula") or column["refs"] != [citation] or citation not in request["refs"]
+                    or column["heading"] != citation["text"]):
+                break
+            key = name, f"{letter}{row}"
+            cell = original.get(key)
+            if not cell and position != start:
+                continue  # Unstored cells remain subject to normal table write checks.
+            if (not cell or not cell.get("style") or cell.get("kind") != "blank"
+                    or cell.get("value") is not None or cell.get("formula")
+                    or (position != start and key in grouped)
+                    or earliest[name, position][1] != task["id"]):
+                break
+            if position != start:
+                prepared[key] = task
+        else:
+            result.update(prepared)
+    return result
 
 
 class DeterministicPlanner:
@@ -143,13 +225,16 @@ class DeterministicPlanner:
             self.emit({"phase": "deterministic_compile", "message": "Compiled a current requirement or retained its explicit unresolved reason.",
                        "completed": index, "total": len(grouped), "task_id": task["id"], "status": task["kind"]})
         owners = {(task["sheet"], task["target"]): task for task in plan["tasks"]}
+        prepared = _prepared_table_cells(template, original, grouped, owners, issues)
+        owners.update(prepared)
         unknown = {(issue.get("sheet"), issue.get("cell")) for issue in issues if issue.get("sheet") and issue.get("cell")}
         for key in dict.fromkeys([*original, *owners]):
             cell, owner = original.get(key, {}), owners.get(key)
             if owner:
                 classification = "unresolved" if owner["kind"] == "unresolved" else "observation" if owner["kind"] == "observation" else "output"
                 plan["cells"].append({"sheet": key[0], "cell": key[1], "kind": classification, "task_id": owner["id"],
-                                      "reason": "Current requirement has an accountable deterministic task."})
+                                      "reason": ("First table row directly below its cited output heading."
+                                                 if key in prepared else "Current requirement has an accountable deterministic task.")})
             else:
                 classification = "unresolved" if key in unknown else "static" if cell.get("value") not in (None, "") else "blank"
                 plan["cells"].append({"sheet": key[0], "cell": key[1], "kind": classification,

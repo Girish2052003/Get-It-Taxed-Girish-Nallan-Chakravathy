@@ -253,6 +253,8 @@ public sealed partial class MainWindow : Window
         RefreshCorrectionAvailability();
         RefreshMlProvisioningAvailability();
         RefreshAliaAvailability();
+        runCostPanel.IsEnabled = ready && !closing && !savingSettings && !changingRun && !RunIsBusy(activeRun)
+            && !activeRun.Flag("configuration_update_pending") && !selectedRun.Flag("configuration_update_pending");
         RefreshWorkspaceAvailability();
     }
     private static long Integer(TextBox control, string label, long min = 1)

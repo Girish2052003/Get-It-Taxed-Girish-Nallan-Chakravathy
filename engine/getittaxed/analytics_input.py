@@ -414,6 +414,86 @@ def combine(tables, params, warnings):
     return base, metric, metrics, duplicates
 
 
+def _event_heading(column):
+    # Tokenize Date, ship_dt, orderDate, EventDT and similar spellings.
+    # A trailing identity or label is not an event, even if it looks numeric.
+    split = re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", " ", column)
+    parts = normalize(split).split()
+    if parts[-1] in {"id", "code", "label", "format", "key", "number", "notes", "name"}:
+        return False
+    return (bool({"date", "datetime", "day", "timestamp", "dt"}.intersection(parts))
+            or normalize(column) in _ALIASES["date"]
+            or bool(re.fullmatch(r"[A-Z0-9]+(?:DT|DATE)", column)))
+
+
+def _possible_event(raw):
+    """Evidence of a competing event only. Never return an inferred date value."""
+    if missing(raw):
+        return False
+    try:
+        day(raw)
+        return True
+    except ValueError:
+        pass
+    # Ambiguous day/month order may require a choice even though neither
+    # spelling is accepted by the default parser. Test calendar validity
+    # without using either interpretation in a calculation.
+    match = re.fullmatch(r"(\d{1,4})([./-])(\d{1,2})\2(\d{1,4})"
+                         r"(?:[ T]\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AaPp][Mm])?)?", str(raw).strip())
+    if not match:
+        return False
+    if len(match[1]) == 4 and len(match[4]) <= 2:
+        orders = [(match[1], match[3], match[4])]
+    elif len(match[4]) == 4 and len(match[1]) <= 2:
+        orders = [(match[4], match[1], match[3]), (match[4], match[3], match[1])]
+    else:
+        return False
+    for year, month, number in orders:
+        try:
+            date(int(year), int(month), int(number))
+            return True
+        except ValueError:
+            continue
+    return False
+
+
+def _date_field(base, params):
+    selected = params.get("date_column")
+    role = params.get("roles", {}).get("date")
+    if selected or role:
+        field = resolve(base.columns, selected or role)
+        if role and field != role:
+            raise ValueError("The chosen Date column and explicit date role disagree. Choose the same event.")
+        return field
+
+    named = base.roles.get("date")
+    possible = [named] if named else []
+    # Lookup dates do not date the original transaction. A recognized
+    # heading outranks unrelated text, but cannot settle competing events.
+    for column in base.info["mapping"].values():
+        if column in base.roles.values():
+            continue
+        event = _event_heading(column)
+        if not named:
+            try:
+                for record in base.records:
+                    day(record.fields[column], params.get("date_format"))
+            except ValueError:
+                pass
+            else:
+                possible.append(column)
+                continue
+        if event and any(_possible_event(r.fields[column]) for r in base.records):
+            possible.append(column)
+    if len(possible) > 1:
+        labels = ", ".join(" ".join(c.split())[:80] for c in possible[:6])
+        if len(possible) > 6:
+            labels += ", …"
+        raise ValueError(f"Multiple possible dates. Choose Date column (date_column) from {labels}. "
+                         "For regional dates, also choose the matching Date format (date_format).")
+    return possible[0] if possible else None
+
+
 def scope(base, metric, params, warnings):
     filters = params.get("filters", {})
     if not isinstance(filters, dict):
@@ -421,26 +501,7 @@ def scope(base, metric, params, warnings):
     bound = {resolve(base.columns, key): value for key, value in filters.items()}
     if len(bound) != len(filters):
         raise ValueError("Multiple filters resolve to the same field")
-    dates = base.roles.get("date")
-    if params.get("date_column"):
-        dates = resolve(base.columns, params["date_column"])
-    if not dates:
-        possible = []
-        # A master can carry dates for an unrelated business event. Discover
-        # only within the original fact schema unless explicitly directed.
-        for c in base.info["mapping"].values():
-            if c in base.roles.values():
-                continue
-            try:
-                for r in base.records:
-                    day(r.fields[c], params.get("date_format"))
-            except ValueError:
-                continue
-            possible.append(c)
-        if len(possible) == 1:
-            dates = possible[0]
-        if len(possible) > 1:
-            raise ValueError("Multiple possible dates. Choose date_column.")
+    dates = _date_field(base, params)
     start, end = clock_bound(params.get("start")), clock_bound(params.get("end"))
     if isinstance(start, datetime) and isinstance(end, datetime) and start.utcoffset() != end.utcoffset():
         raise ValueError("Timestamp filters require the same UTC offset.")

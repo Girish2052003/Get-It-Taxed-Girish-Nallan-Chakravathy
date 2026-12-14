@@ -91,11 +91,7 @@ class _AttemptBudget:
 
     def __init__(self, context, task):
         settings = _config(context)
-        self.shared = SharedBudget(
-            Path(context["run_dir"]) / "model-budget.sqlite",
-            settings.get("max_tool_calls", 100),
-            settings.get("max_tokens_per_run", 1000000),
-        )
+        self.shared = SharedBudget.for_run(Path(context["run_dir"]) / "model-budget.sqlite", settings)
         self.remaining = context.get("max_tool_calls", settings.get("max_tool_calls", 100))
         self.charged = 0
         self.key = fingerprint(

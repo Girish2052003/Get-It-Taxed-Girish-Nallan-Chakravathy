@@ -88,15 +88,16 @@ public partial class MainWindow
         host.Children.Add(block);
         return block;
     }
-    private static void WsField(Panel host, string label, Element control, int width = 0)
+    private static TextBlock WsField(Panel host, string label, Element control, int width = 0)
     {
         var box = new StackPanel { Margin = new Thickness(0, 4, 10, 4) };
         if (width > 0) box.Width = width;
-        WsLabel(box, label);
+        var caption = WsLabel(box, label);
         control.HorizontalAlignment = HorizontalAlignment.Stretch;
         AutomationProperties.SetName(control, label);
         box.Children.Add(control);
         host.Children.Add(box);
+        return caption;
     }
     private Button WsButton(Panel panel, string label, Func<Task> command, bool accent = false)
     {
@@ -136,6 +137,14 @@ public partial class MainWindow
 #endif
             wsStatus.Text = message;
             ShowNotice(message, true);
+            if (exception is EngineException { Code: "ValueError" } &&
+                (message.StartsWith("Multiple possible dates.", StringComparison.Ordinal)
+                 || message.StartsWith("Invalid or ambiguous date at ", StringComparison.Ordinal)))
+            {
+                wsDateWarning.Text = message;
+                WsVisible(wsDateWarning, true);
+                RevealEventDateFields();
+            }
         }
     }
     private Task WsBrowse(TextBox input, bool folder = false)
@@ -236,6 +245,7 @@ public partial class MainWindow
         wsSource.TextChanged += (_, _) =>
         {
             wsAccountingSign.SelectedIndex = 0;
+            wsDateColumn.Text = ""; wsDateFormat.SelectedIndex = 0;
             ClearWorkspaceResults(); wsStatus.Text = "";
         };
         var measure = WsRow(composer);
@@ -248,12 +258,13 @@ public partial class MainWindow
 #else
         wsCountRows.IsCheckedChanged += (_, _) => wsMetric.IsEnabled = wsCountRows.IsChecked != true;
 #endif
+        BuildEventDateFields(composer);
         var options = new StackPanel();
         composer.Children.Add(new Expander { Header = "Measures, filters, comparisons and what-if assumptions", Content = options });
         options.Children.Add(wsSuggestions);
         var fields = WsRow(options);
         WsField(fields, "Measure column", wsMetric, 185); WsField(fields, "Group by column", wsDimension, 185);
-        WsField(fields, "Keep group value", wsFilter, 165); WsField(fields, "Date column", wsDateColumn, 155);
+        WsField(fields, "Keep group value", wsFilter, 165);
         WsLabel(options, "Leave columns blank for automatic discovery. Row counting ignores the measure column and needs duplicate handling set to retain. A group filter requires a grouping column.");
         var comparison = WsRow(options);
         WsField(comparison, "Current start", wsStart, 152); WsField(comparison, "Current end", wsEnd, 152);
@@ -303,6 +314,8 @@ public partial class MainWindow
     }
     private void ClearWorkspaceResults()
     {
+        wsDateWarning.Text = ""; WsVisible(wsDateWarning, false);
+        wsDateEvidence = null; wsDateReview = null; wsDateBasis = null;
         ClearAdaptiveComponents(); wsAuditId = null; wsResults.Children.Clear(); wsSuggestions.Children.Clear(); wsLast = new();
     }
     private static int WsPositive(TextBox box, string label)

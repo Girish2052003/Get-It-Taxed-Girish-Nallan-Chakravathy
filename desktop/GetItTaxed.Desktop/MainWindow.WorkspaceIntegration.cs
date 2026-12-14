@@ -111,12 +111,17 @@ public partial class MainWindow
             LearningRequire(wsLast["analytics"].Flag("verified") && wsLast["analytics"].Text("total") == "2676"
                 && wsLast["analytics"]?["rows"].Entries().Count() == 3 && wsResults.Children.Count > 0,
                 "Business analysis did not match the independent synthetic total and three item groups. " + wsStatus.Text);
+            LearningRequire(wsDateBasis.Text("column") == "Date" && wsDateBasis.Text("selection") == "header"
+                && wsDateEvidence?.Text?.Contains(" ·   Date   · ") == true,
+                "The automatically selected date heading was absent from the analysis.");
             JsonObject adaptiveAnalysis = await ExerciseAdaptiveComponentsAsync(Click, false);
             wsDimension.Text = "";
             wsPrompt.Text = "Forecast the next six months";
             await Click(wsSend);
             LearningRequire(wsLast["forecast"].Text("status") == "ok" && wsLast["forecast"]?["predictions"].Entries().Count() == 6
                 && !wsLast["routing"].Flag("agent_attempted"), "The typed local forecast failed. " + wsStatus.Text);
+            LearningRequire(wsDateBasis.Text("column") == "Date" && wsDateEvidence?.Text?.Contains(" ·   Date   · ") == true,
+                "The typed forecast omitted its observed event field.");
             wsHorizon.Text = "1200"; wsScenario.Text = "-20";
             await Click(wsPredict);
             LearningRequire(wsLast["forecast"]?["predictions"].Entries().LastOrDefault().Text("date") == "2121-12-01"
@@ -152,10 +157,11 @@ public partial class MainWindow
             JsonObject calendars = await ExerciseWorkspaceCalendarAsync(Click, folder);
             JsonObject avde = await ExerciseAdaptiveVisualsAsync();
             var bookkeeping = await ExerciseWorkspaceSignsAsync(Click, folder);
+            var eventDates = await ExerciseEventDateAsync(Click, folder);
             JsonObject firstRun = await ExerciseMaximumProfilesAsync(Click);
             var runtimeReset = await ExerciseSharedRuntimeAsync(cleanSettings);
             var historyReview = await ExerciseHistoryReviewAsync(demo, Click);
-            return new JsonObject { ["history_review"] = historyReview, ["accounting_signs"] = bookkeeping, ["runtime_reset"] = runtimeReset, ["adaptive_visuals"] = avde, ["calendars"] = calendars, ["factory"] = firstRun,
+            return new JsonObject { ["event_date"] = eventDates, ["history_review"] = historyReview, ["accounting_signs"] = bookkeeping, ["runtime_reset"] = runtimeReset, ["adaptive_visuals"] = avde, ["calendars"] = calendars, ["factory"] = firstRun,
                 ["adaptive_analysis"] = adaptiveAnalysis, ["adaptive_forecast"] = adaptiveForecast, ["synthetic_only"] = true, ["actual_button_clicks"] = true, ["discover_templates"] = true, ["capabilities"] = true, ["forecast_periods"] = 1200,
                 ["physical_row_count"] = 48, ["raw_sum"] = "96", ["raw_body"] = "4–51", ["count_forecast_periods"] = 3,
                 ["mode_profile_isolation"] = true, ["deterministic_no_provider"] = true, ["analytical_total"] = "2676",
@@ -173,8 +179,8 @@ public partial class MainWindow
         var file = Path.Combine(folder, "Ledger.csv");
         File.WriteAllLines(file, ["Date,Amount", "2024-01-03,150.25 DR", "2024-01-04,25.50 CR"]);
         ClearAnalysisOptions(); LoadWorkspaceOverrides();
-        wsMetric.Text = "Amount"; wsDimension.Text = ""; wsDateColumn.Text = "Date";
         wsSource.Text = file; wsPrompt.Text = "";
+        wsMetric.Text = "Amount"; wsDimension.Text = ""; wsDateColumn.Text = "Date";
         var request = BuildWorkspaceRequest("analytics", "");
         LearningRequire(!request.ContainsKey("accounting_sign"), "A new input inherited a sign convention.");
         foreach (var (index, expected) in new[] { (1, 124.75m), (2, -124.75m) })
@@ -295,5 +301,56 @@ public partial class MainWindow
             AdoptWorkspaceProfile(originalMode, restored);
         }
         return checks;
+    }
+}
+
+public partial class MainWindow
+{
+    private async Task<JsonObject> ExerciseEventDateAsync(Func<Button,Task> click, string folder)
+    {
+        if (!IntelligenceProbe) throw new InvalidOperationException("Synthetic test only.");
+        const string first = "Invoice Dt", second = "Posting Date";
+        var file = Path.Combine(folder, "Event-days.csv");
+        await File.WriteAllLinesAsync(file, [$"{first},{second},Amount", "16/05/2026,2026-03-03,12", "21/06/2026,2026-03-04,8"]);
+        ClearAnalysisOptions(); LoadWorkspaceOverrides();
+        wsSource.Text = file; await Task.Yield();
+        wsMetric.Text = "Amount"; wsDimension.Text = ""; wsFrequency.SelectedItem = "daily";
+        wsEventDateOptions.IsExpanded = false;
+        await click(wsAnalyze);
+        LearningRequire(wsLast.Count == 0 && wsResults.Children.Count == 0 && wsEventDateOptions.IsExpanded
+            && wsDateWarning.Text?.Contains(first) == true && wsDateWarning.Text.Contains(second)
+            && WsText(wsDateColumn).Length == 0 && wsDateFormat.SelectedIndex == 0,
+            "The workspace failed to request an explicit event before calculating. " + wsStatus.Text);
+
+        async Task<JsonArray> Run(string field, int format, string day1, string day2)
+        {
+            wsDateColumn.Text = field; wsDateFormat.SelectedIndex = format;
+            wsEventDateOptions.IsExpanded = false;
+            await click(wsAnalyze);
+            var report = wsLast["analytics"];
+            string[] dates = (report?["series"]).Entries().Select(row => row.Text("date")).ToArray();
+            LearningRequire(report.Flag("verified") && dates.SequenceEqual([day1, day2])
+                && report?["date_basis"].Text("selection") == "date_column" && report["date_basis"].Text("column") == field
+                && report["date_basis"].Text("format") == EventDateFormats[format]
+                && wsDateEvidence?.Text?.Contains(field) == true && wsDateEvidence.Text.Contains(EventDateLabels[format])
+                && string.IsNullOrEmpty(wsDateWarning.Text),
+                "Chosen date did not reach the verified periods and visible result. " + wsStatus.Text);
+            return new JsonArray(dates.Select(day => (JsonNode)JsonValue.Create(day)!).ToArray());
+        }
+        var invoice = await Run(first, 1, "2026-05-16", "2026-06-21");
+        await click(wsDateReview ?? throw new InvalidOperationException("The date review control is unavailable."));
+        LearningRequire(wsEventDateOptions.IsExpanded, "Review did not reveal the date controls.");
+        wsDateColumn.Text = second; wsDateFormat.SelectedIndex = 0;
+        ApplyWorkspaceAppearance();
+        LearningRequire(wsDateEvidence?.Text?.Contains(first) == true && wsDateEvidence.Text.Contains("DD/MM/YYYY"),
+            "A draft edit changed the last accepted date basis.");
+        var posting = await Run(second, 0, "2026-03-03", "2026-03-04");
+        wsDateFormat.SelectedIndex = 1;
+        wsSource.Text = ""; await Task.Yield();
+        LearningRequire(WsText(wsDateColumn).Length == 0 && wsDateFormat.SelectedIndex == 0 && wsDateEvidence is null,
+            "The previous event selection leaked across sources.");
+        ClearAnalysisOptions(); LoadWorkspaceOverrides();
+        return new JsonObject { ["ambiguity_blocked"] = true, ["invoice_dates"] = invoice, ["posting_dates"] = posting,
+            ["review_opened"] = true, ["draft_isolated"] = true, ["cleared_on_source_change"] = true };
     }
 }

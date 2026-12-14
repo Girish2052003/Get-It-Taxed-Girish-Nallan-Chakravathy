@@ -20,7 +20,7 @@ public partial class MainWindow
     };
     private readonly ComboBox wsDecimal = new() { ItemsSource = new[] { ".", "," }, SelectedIndex = 0 };
     private readonly ComboBox wsDuplicates = new() { ItemsSource = new[] { "retain", "exact", "reject" }, SelectedIndex = 0 };
-    private readonly ComboBox wsDateFormat = new() { ItemsSource = new[] { "Auto / ISO", "DD/MM/YYYY", "MM/DD/YYYY", "DD-MM-YYYY", "YYYYMMDD" }, SelectedIndex = 0 };
+    private readonly ComboBox wsDateFormat = new() { ItemsSource = EventDateLabels, SelectedIndex = 0 };
     private readonly TextBox wsExchangeRates = new() { AcceptsReturn = true, MinHeight = 75, MaxHeight = 240 };
     private readonly TextBox wsCompany = new();
     private readonly ComboBox wsLayer = new();
@@ -91,7 +91,6 @@ public partial class MainWindow
         WsField(ranking, "Decimal separator", wsDecimal, 145);
         WsField(ranking, "DR / CR amounts", wsAccountingSign, 250);
         WsField(ranking, "Duplicate rows", wsDuplicates, 145);
-        WsField(ranking, "Date format", wsDateFormat, 182);
         ranking.Children.Add(wsTies);
         WsLabel(advanced, "Retain counts every record. Exact keeps one copy of identical rows. Reject stops at the first duplicate. Use a decimal point for exchange rates.");
         WsOptions(advanced, ("currency_to", "Result currency"), ("places", "Decimal places"), ("weight_column", "Weight column"));
@@ -161,7 +160,7 @@ public partial class MainWindow
             request["unpivot"] = new JsonArray(Read("unpivot").Split('|', StringSplitOptions.TrimEntries).Select(v => (JsonNode)JsonValue.Create(v)!).ToArray());
         if (wsDuplicates.SelectedIndex > 0) request["duplicates"] = wsDuplicates.SelectedItem?.ToString();
         if (wsDateFormat.SelectedIndex > 0)
-            request["date_format"] = new[] { "", "%d/%m/%Y", "%m/%d/%Y", "%d-%m-%Y", "%Y%m%d" }[wsDateFormat.SelectedIndex];
+            request["date_format"] = EventDateFormats[wsDateFormat.SelectedIndex];
         if (wsAccountingSign.SelectedIndex > 0)
             request["accounting_sign"] = wsAccountingSign.SelectedIndex == 1 ? "debit_positive" : "credit_positive";
         if (wsDecimal.SelectedIndex == 1) request["decimal_separator"] = ",";

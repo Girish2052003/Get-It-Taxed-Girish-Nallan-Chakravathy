@@ -82,6 +82,7 @@ public partial class MainWindow
         if (analytics is not null)
         {
             WsLabel(card, analytics.Text("summary"), 17);
+            ShowEventDateBasis(card, analytics);
             WsLabel(card, analytics["verification"].Text("scope"));
             foreach (var warning in analytics["warnings"].Entries()) WsLabel(card, warning.ToString());
             ShowSourceBoundaries(card, analytics);

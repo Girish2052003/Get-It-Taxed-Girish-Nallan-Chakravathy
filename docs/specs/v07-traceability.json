@@ -833,7 +833,8 @@
         "engine/getittaxed/requirements.py",
         "engine/getittaxed/deterministic/template_semantics.py",
         "engine/getittaxed/deterministic/label_context.py",
-        "engine/getittaxed/deterministic/compiler.py"
+        "engine/getittaxed/deterministic/compiler.py",
+        "engine/getittaxed/deterministic/planner.py"
       ],
       "test_refs": [
         "test_independent_completeness.IndependentCompleteness.test_descriptive_text_without_destination_does_not_invent_cell",
@@ -851,7 +852,11 @@
         "test_addressed_scalars.AddressedScalars.test_conflicting_operations_and_nonexistent_outputs_are_denied",
         "test_addressed_scalars.AddressedScalars.test_prohibition_stays_with_its_target_in_both_inventory_orders",
         "test_addressed_scalars.AddressedScalars.test_merged_report_purpose_retained_as_context_only_with_a_filtered_count",
-        "test_addressed_scalars.AddressedScalars.test_signed_context_requires_corresponding_sums_and_currency_labels"
+        "test_addressed_scalars.AddressedScalars.test_signed_context_requires_corresponding_sums_and_currency_labels",
+        "test_prepared_table_cells.PreparedTableCells.test_scoped_report_writes_both_prepared_cells_and_retains_repeats",
+        "test_prepared_table_cells.PreparedTableCells.test_exact_cited_offsets_own_only_prepared_columns",
+        "test_prepared_table_cells.PreparedTableCells.test_intentional_blanks_and_other_purposes_never_grant_ownership",
+        "test_prepared_table_cells.PreparedTableCells.test_later_styled_blanks_and_manual_classifications_remain_protected"
       ],
       "coverage": "direct"
     },
@@ -943,7 +948,10 @@
         "test_addressed_scalars.AddressedScalars.test_conflicting_operations_and_nonexistent_outputs_are_denied",
         "test_addressed_scalars.AddressedScalars.test_prohibition_stays_with_its_target_in_both_inventory_orders",
         "test_addressed_scalars.AddressedScalars.test_merged_report_purpose_retained_as_context_only_with_a_filtered_count",
-        "test_addressed_scalars.AddressedScalars.test_signed_context_requires_corresponding_sums_and_currency_labels"
+        "test_addressed_scalars.AddressedScalars.test_signed_context_requires_corresponding_sums_and_currency_labels",
+        "test_unbound_schedule_captions.UnboundSchedules.test_qualified_caption_is_localized_without_a_speculative_target",
+        "test_unbound_schedule_captions.UnboundSchedules.test_context_and_populated_input_are_not_treated_as_missing_output",
+        "test_unbound_schedule_captions.UnboundSchedules.test_partial_publication_keeps_caption_and_computes_unrelated_scalar"
       ],
       "coverage": "partial",
       "outstanding": "Unfamiliar paraphrases outside the grammar need independent challenges."
@@ -982,7 +990,13 @@
         "test_contextual_decisions.ContextualRepair.test_repeated_repair_selects_correct_operators_and_role_without_new_attempts",
         "test_contextual_decisions.ContextualRepair.test_conflicting_decisions_do_not_survive_forced_repair",
         "test_contextual_decisions.ContextualRepair.test_interrupted_review_keeps_the_original_decisions_and_binding",
-        "test_contextual_decisions.ContextualRepair.test_alternate_spelling_still_requires_full_saved_branch_oracle"
+        "test_contextual_decisions.ContextualRepair.test_alternate_spelling_still_requires_full_saved_branch_oracle",
+        "test_guided_evidence.GuidedEvidence.test_entire_original_reaches_both_inventories_source_and_reviews",
+        "test_guided_evidence.GuidedEvidence.test_adjacent_original_cells_preserve_wording_and_do_not_supply_decisions",
+        "test_guided_evidence.GuidedEvidence.test_modified_handle_value_and_shared_style_fail_original_page_check",
+        "test_guided_evidence.GuidedEvidence.test_lossy_encoder_is_rejected_and_native_tables_keep_general_protocol",
+        "test_guided_evidence.GuidedEvidence.test_all_alternatives_use_one_common_location_index_and_a_separate_decoder",
+        "test_guided_evidence.GuidedEvidence.test_different_record_contract_cannot_reuse_completed_inventory"
       ],
       "coverage": "partial",
       "outstanding": "Validate previously unseen synonyms across company boundaries."
@@ -1014,7 +1028,10 @@
         "test_addressed_scalars.AddressedScalars.test_conflicting_operations_and_nonexistent_outputs_are_denied",
         "test_addressed_scalars.AddressedScalars.test_prohibition_stays_with_its_target_in_both_inventory_orders",
         "test_addressed_scalars.AddressedScalars.test_merged_report_purpose_retained_as_context_only_with_a_filtered_count",
-        "test_addressed_scalars.AddressedScalars.test_signed_context_requires_corresponding_sums_and_currency_labels"
+        "test_addressed_scalars.AddressedScalars.test_signed_context_requires_corresponding_sums_and_currency_labels",
+        "test_unbound_schedule_captions.UnboundSchedules.test_qualified_caption_is_localized_without_a_speculative_target",
+        "test_unbound_schedule_captions.UnboundSchedules.test_context_and_populated_input_are_not_treated_as_missing_output",
+        "test_unbound_schedule_captions.UnboundSchedules.test_partial_publication_keeps_caption_and_computes_unrelated_scalar"
       ],
       "coverage": "partial",
       "outstanding": "Verify negated exceptions with changed wording."
@@ -1323,7 +1340,8 @@
         "engine/getittaxed/workbook_instructions.py",
         "engine/getittaxed/requirements.py",
         "engine/getittaxed/deterministic/label_context.py",
-        "engine/getittaxed/deterministic/compiler.py"
+        "engine/getittaxed/deterministic/compiler.py",
+        "engine/getittaxed/deterministic/planner.py"
       ],
       "test_refs": [
         "test_independent_completeness.IndependentCompleteness.test_descriptive_text_without_destination_does_not_invent_cell",
@@ -1341,7 +1359,14 @@
         "test_addressed_scalars.AddressedScalars.test_conflicting_operations_and_nonexistent_outputs_are_denied",
         "test_addressed_scalars.AddressedScalars.test_prohibition_stays_with_its_target_in_both_inventory_orders",
         "test_addressed_scalars.AddressedScalars.test_merged_report_purpose_retained_as_context_only_with_a_filtered_count",
-        "test_addressed_scalars.AddressedScalars.test_signed_context_requires_corresponding_sums_and_currency_labels"
+        "test_addressed_scalars.AddressedScalars.test_signed_context_requires_corresponding_sums_and_currency_labels",
+        "test_prepared_table_cells.PreparedTableCells.test_scoped_report_writes_both_prepared_cells_and_retains_repeats",
+        "test_prepared_table_cells.PreparedTableCells.test_exact_cited_offsets_own_only_prepared_columns",
+        "test_prepared_table_cells.PreparedTableCells.test_intentional_blanks_and_other_purposes_never_grant_ownership",
+        "test_prepared_table_cells.PreparedTableCells.test_later_styled_blanks_and_manual_classifications_remain_protected",
+        "test_unbound_schedule_captions.UnboundSchedules.test_qualified_caption_is_localized_without_a_speculative_target",
+        "test_unbound_schedule_captions.UnboundSchedules.test_context_and_populated_input_are_not_treated_as_missing_output",
+        "test_unbound_schedule_captions.UnboundSchedules.test_partial_publication_keeps_caption_and_computes_unrelated_scalar"
       ],
       "coverage": "direct"
     },
@@ -1402,7 +1427,10 @@
         "test_addressed_scalars.AddressedScalars.test_conflicting_operations_and_nonexistent_outputs_are_denied",
         "test_addressed_scalars.AddressedScalars.test_prohibition_stays_with_its_target_in_both_inventory_orders",
         "test_addressed_scalars.AddressedScalars.test_merged_report_purpose_retained_as_context_only_with_a_filtered_count",
-        "test_addressed_scalars.AddressedScalars.test_signed_context_requires_corresponding_sums_and_currency_labels"
+        "test_addressed_scalars.AddressedScalars.test_signed_context_requires_corresponding_sums_and_currency_labels",
+        "test_unbound_schedule_captions.UnboundSchedules.test_qualified_caption_is_localized_without_a_speculative_target",
+        "test_unbound_schedule_captions.UnboundSchedules.test_context_and_populated_input_are_not_treated_as_missing_output",
+        "test_unbound_schedule_captions.UnboundSchedules.test_partial_publication_keeps_caption_and_computes_unrelated_scalar"
       ],
       "coverage": "direct"
     },
@@ -2786,7 +2814,10 @@
         "engine/getittaxed/calendar_math.py",
         "engine/getittaxed/deterministic/template_semantics.py",
         "engine/getittaxed/planning.py",
-        "engine/getittaxed/analytics_input.py"
+        "engine/getittaxed/analytics_input.py",
+        "engine/getittaxed/analytics.py",
+        "engine/getittaxed/analytics_export.py",
+        "desktop/GetItTaxed.Desktop/MainWindow.WorkspaceEventDate.cs"
       ],
       "test_refs": [
         "test_deterministic_portable_operations.PortableOperationTests.test_declared_date_order_controls_both_source_scope_and_final_predicate",
@@ -2794,7 +2825,14 @@
         "test_calendar_century.CalendarCenturyTests.test_two_digit_years_without_a_full_year_remain_ambiguous",
         "test_universal_audit.ReportingCalendar.test_explicit_window_selects_the_correct_century_without_current_date",
         "test_universal_audit.DynamicAudit.test_explicit_calendar_order_and_contradiction",
-        "test_analytics.AnalyticsTests.test_refuse_ambiguous_dates_unless_format_supplied"
+        "test_analytics.AnalyticsTests.test_refuse_ambiguous_dates_unless_format_supplied",
+        "test_analytics_event_dates.EventDateTests.test_recognized_posting_and_regional_events_require_a_choice_even_with_format",
+        "test_analytics_event_dates.EventDateTests.test_competing_events_block_forecast_and_analytics_then_export_selected_basis",
+        "test_analytics_event_dates.EventDateTests.test_native_calendar_and_text_date_stay_ambiguous_in_either_order",
+        "test_analytics_event_dates.EventDateTests.test_blank_alternate_event_is_ignored_until_real_calendar_values_arrive",
+        "test_analytics_event_dates.EventDateTests.test_incomplete_event_does_not_vanish_and_selected_raw_dates_still_validate",
+        "test_analytics_event_dates.EventDateTests.test_unrelated_fields_and_lookup_dates_do_not_displace_or_block_fact_clock",
+        "test_analytics_event_dates.EventDateTests.test_sole_candidate_and_undated_table_keep_their_semantics"
       ],
       "coverage": "direct"
     },
@@ -2913,7 +2951,12 @@
         "engine/getittaxed/deterministic/compiler.py",
         "engine/getittaxed/execution.py",
         "engine/getittaxed/workers.py",
-        "engine/getittaxed/service.py"
+        "engine/getittaxed/service.py",
+        "scripts/verify_v07_matrix.py",
+        "engine/getittaxed/analytics.py",
+        "engine/getittaxed/analytics_input.py",
+        "engine/getittaxed/analytics_export.py",
+        "desktop/GetItTaxed.Desktop/MainWindow.WorkspaceEventDate.cs"
       ],
       "test_refs": [
         "test_deterministic_planner.DeterministicPlannerTests.test_chained_joins_bind_each_population_and_scope_date_separately",
@@ -2929,7 +2972,15 @@
         "test_sales_return_reports.SalesReturnReports.test_partial_retry_retains_machine_verified_reason_and_exact_text",
         "test_sales_return_reports.SalesReturnReports.test_rounded_output_does_not_change_membership_or_relabel_mixed_bases",
         "test_sales_return_reports.SalesReturnReports.test_incomplete_or_conflicting_current_evidence_never_assumes_the_prior_snapshot",
-        "test_sales_return_reports.SalesReturnReports.test_other_offices_cannot_supply_a_missing_sales_denominator"
+        "test_sales_return_reports.SalesReturnReports.test_other_offices_cannot_supply_a_missing_sales_denominator",
+        "test_installed_matrix.InstalledMatrix.test_selected_clock_and_preserved_spend_controls_require_independent_evidence",
+        "test_analytics_event_dates.EventDateTests.test_recognized_posting_and_regional_events_require_a_choice_even_with_format",
+        "test_analytics_event_dates.EventDateTests.test_competing_events_block_forecast_and_analytics_then_export_selected_basis",
+        "test_analytics_event_dates.EventDateTests.test_native_calendar_and_text_date_stay_ambiguous_in_either_order",
+        "test_analytics_event_dates.EventDateTests.test_blank_alternate_event_is_ignored_until_real_calendar_values_arrive",
+        "test_analytics_event_dates.EventDateTests.test_incomplete_event_does_not_vanish_and_selected_raw_dates_still_validate",
+        "test_analytics_event_dates.EventDateTests.test_unrelated_fields_and_lookup_dates_do_not_displace_or_block_fact_clock",
+        "test_analytics_event_dates.EventDateTests.test_sole_candidate_and_undated_table_keep_their_semantics"
       ],
       "coverage": "partial",
       "outstanding": "Exercise multiple distinct date roles in one population."
@@ -3146,7 +3197,8 @@
         "engine/getittaxed/analytics_input.py",
         "engine/getittaxed/analytics_relationships.py",
         "engine/getittaxed/analytics_windows.py",
-        "engine/getittaxed/analytics_export.py"
+        "engine/getittaxed/analytics_export.py",
+        "desktop/GetItTaxed.Desktop/MainWindow.WorkspaceEventDate.cs"
       ],
       "test_refs": [
         "test_relation_stages.RelationStageTests.test_projection_cannot_override_a_source_field_with_a_constant",
@@ -3167,7 +3219,14 @@
         "test_analytics_discovery.DiscoveryTests.test_period_shares_use_full_year_totals_after_ranking_and_survive_export",
         "test_analytics_discovery.DiscoveryTests.test_every_elapsed_and_rolling_window_matches_independent_daily_ledger",
         "test_analytics_discovery.DiscoveryTests.test_missing_group_days_cannot_inherit_aggregate_rolling_coverage",
-        "test_analytics_discovery.DiscoveryTests.test_verified_group_comparison_rejects_replaced_row_reference"
+        "test_analytics_discovery.DiscoveryTests.test_verified_group_comparison_rejects_replaced_row_reference",
+        "test_analytics_event_dates.EventDateTests.test_recognized_posting_and_regional_events_require_a_choice_even_with_format",
+        "test_analytics_event_dates.EventDateTests.test_competing_events_block_forecast_and_analytics_then_export_selected_basis",
+        "test_analytics_event_dates.EventDateTests.test_native_calendar_and_text_date_stay_ambiguous_in_either_order",
+        "test_analytics_event_dates.EventDateTests.test_blank_alternate_event_is_ignored_until_real_calendar_values_arrive",
+        "test_analytics_event_dates.EventDateTests.test_incomplete_event_does_not_vanish_and_selected_raw_dates_still_validate",
+        "test_analytics_event_dates.EventDateTests.test_unrelated_fields_and_lookup_dates_do_not_displace_or_block_fact_clock",
+        "test_analytics_event_dates.EventDateTests.test_sole_candidate_and_undated_table_keep_their_semantics"
       ],
       "coverage": "direct"
     },
@@ -5271,7 +5330,13 @@
         "test_contextual_decisions.ContextualRepair.test_repeated_repair_selects_correct_operators_and_role_without_new_attempts",
         "test_contextual_decisions.ContextualRepair.test_conflicting_decisions_do_not_survive_forced_repair",
         "test_contextual_decisions.ContextualRepair.test_interrupted_review_keeps_the_original_decisions_and_binding",
-        "test_contextual_decisions.ContextualRepair.test_alternate_spelling_still_requires_full_saved_branch_oracle"
+        "test_contextual_decisions.ContextualRepair.test_alternate_spelling_still_requires_full_saved_branch_oracle",
+        "test_guided_evidence.GuidedEvidence.test_entire_original_reaches_both_inventories_source_and_reviews",
+        "test_guided_evidence.GuidedEvidence.test_adjacent_original_cells_preserve_wording_and_do_not_supply_decisions",
+        "test_guided_evidence.GuidedEvidence.test_modified_handle_value_and_shared_style_fail_original_page_check",
+        "test_guided_evidence.GuidedEvidence.test_lossy_encoder_is_rejected_and_native_tables_keep_general_protocol",
+        "test_guided_evidence.GuidedEvidence.test_all_alternatives_use_one_common_location_index_and_a_separate_decoder",
+        "test_guided_evidence.GuidedEvidence.test_different_record_contract_cannot_reuse_completed_inventory"
       ],
       "coverage": "direct"
     },
@@ -5746,7 +5811,13 @@
         "test_contextual_decisions.ContextualRepair.test_repeated_repair_selects_correct_operators_and_role_without_new_attempts",
         "test_contextual_decisions.ContextualRepair.test_conflicting_decisions_do_not_survive_forced_repair",
         "test_contextual_decisions.ContextualRepair.test_interrupted_review_keeps_the_original_decisions_and_binding",
-        "test_contextual_decisions.ContextualRepair.test_alternate_spelling_still_requires_full_saved_branch_oracle"
+        "test_contextual_decisions.ContextualRepair.test_alternate_spelling_still_requires_full_saved_branch_oracle",
+        "test_guided_evidence.GuidedEvidence.test_entire_original_reaches_both_inventories_source_and_reviews",
+        "test_guided_evidence.GuidedEvidence.test_adjacent_original_cells_preserve_wording_and_do_not_supply_decisions",
+        "test_guided_evidence.GuidedEvidence.test_modified_handle_value_and_shared_style_fail_original_page_check",
+        "test_guided_evidence.GuidedEvidence.test_lossy_encoder_is_rejected_and_native_tables_keep_general_protocol",
+        "test_guided_evidence.GuidedEvidence.test_all_alternatives_use_one_common_location_index_and_a_separate_decoder",
+        "test_guided_evidence.GuidedEvidence.test_different_record_contract_cannot_reuse_completed_inventory"
       ],
       "coverage": "partial",
       "outstanding": "Real-model autonomy and investigation require live evidence."
@@ -5825,7 +5896,13 @@
         "test_contextual_decisions.ContextualRepair.test_repeated_repair_selects_correct_operators_and_role_without_new_attempts",
         "test_contextual_decisions.ContextualRepair.test_conflicting_decisions_do_not_survive_forced_repair",
         "test_contextual_decisions.ContextualRepair.test_interrupted_review_keeps_the_original_decisions_and_binding",
-        "test_contextual_decisions.ContextualRepair.test_alternate_spelling_still_requires_full_saved_branch_oracle"
+        "test_contextual_decisions.ContextualRepair.test_alternate_spelling_still_requires_full_saved_branch_oracle",
+        "test_guided_evidence.GuidedEvidence.test_entire_original_reaches_both_inventories_source_and_reviews",
+        "test_guided_evidence.GuidedEvidence.test_adjacent_original_cells_preserve_wording_and_do_not_supply_decisions",
+        "test_guided_evidence.GuidedEvidence.test_modified_handle_value_and_shared_style_fail_original_page_check",
+        "test_guided_evidence.GuidedEvidence.test_lossy_encoder_is_rejected_and_native_tables_keep_general_protocol",
+        "test_guided_evidence.GuidedEvidence.test_all_alternatives_use_one_common_location_index_and_a_separate_decoder",
+        "test_guided_evidence.GuidedEvidence.test_different_record_contract_cannot_reuse_completed_inventory"
       ],
       "coverage": "partial",
       "outstanding": "Investigation-specific routing needs separate evidence."
@@ -5862,7 +5939,13 @@
         "test_contextual_decisions.ContextualRepair.test_repeated_repair_selects_correct_operators_and_role_without_new_attempts",
         "test_contextual_decisions.ContextualRepair.test_conflicting_decisions_do_not_survive_forced_repair",
         "test_contextual_decisions.ContextualRepair.test_interrupted_review_keeps_the_original_decisions_and_binding",
-        "test_contextual_decisions.ContextualRepair.test_alternate_spelling_still_requires_full_saved_branch_oracle"
+        "test_contextual_decisions.ContextualRepair.test_alternate_spelling_still_requires_full_saved_branch_oracle",
+        "test_guided_evidence.GuidedEvidence.test_entire_original_reaches_both_inventories_source_and_reviews",
+        "test_guided_evidence.GuidedEvidence.test_adjacent_original_cells_preserve_wording_and_do_not_supply_decisions",
+        "test_guided_evidence.GuidedEvidence.test_modified_handle_value_and_shared_style_fail_original_page_check",
+        "test_guided_evidence.GuidedEvidence.test_lossy_encoder_is_rejected_and_native_tables_keep_general_protocol",
+        "test_guided_evidence.GuidedEvidence.test_all_alternatives_use_one_common_location_index_and_a_separate_decoder",
+        "test_guided_evidence.GuidedEvidence.test_different_record_contract_cannot_reuse_completed_inventory"
       ],
       "coverage": "partial",
       "outstanding": "Test unsupported narratives beyond bound numerical substitutions."
@@ -6094,7 +6177,13 @@
         "test_contextual_decisions.ContextualRepair.test_repeated_repair_selects_correct_operators_and_role_without_new_attempts",
         "test_contextual_decisions.ContextualRepair.test_conflicting_decisions_do_not_survive_forced_repair",
         "test_contextual_decisions.ContextualRepair.test_interrupted_review_keeps_the_original_decisions_and_binding",
-        "test_contextual_decisions.ContextualRepair.test_alternate_spelling_still_requires_full_saved_branch_oracle"
+        "test_contextual_decisions.ContextualRepair.test_alternate_spelling_still_requires_full_saved_branch_oracle",
+        "test_guided_evidence.GuidedEvidence.test_entire_original_reaches_both_inventories_source_and_reviews",
+        "test_guided_evidence.GuidedEvidence.test_adjacent_original_cells_preserve_wording_and_do_not_supply_decisions",
+        "test_guided_evidence.GuidedEvidence.test_modified_handle_value_and_shared_style_fail_original_page_check",
+        "test_guided_evidence.GuidedEvidence.test_lossy_encoder_is_rejected_and_native_tables_keep_general_protocol",
+        "test_guided_evidence.GuidedEvidence.test_all_alternatives_use_one_common_location_index_and_a_separate_decoder",
+        "test_guided_evidence.GuidedEvidence.test_different_record_contract_cannot_reuse_completed_inventory"
       ],
       "coverage": "direct"
     },
@@ -6433,12 +6522,19 @@
       "requirement": "The application shall populate noncontiguous output columns and cells without overwriting intervening formulas or unrelated content.",
       "implementation_refs": [
         "engine/getittaxed/contracts.py",
-        "engine/getittaxed/publication.py"
+        "engine/getittaxed/publication.py",
+        "engine/getittaxed/deterministic/planner.py",
+        "engine/getittaxed/deterministic/compiler.py",
+        "engine/getittaxed/requirements.py"
       ],
       "test_refs": [
         "test_noncontiguous_outputs.NoncontiguousOutputs.test_exact_header_coordinates_publish_into_separated_columns",
         "test_noncontiguous_outputs.NoncontiguousOutputs.test_final_gate_rejects_a_write_in_a_static_spacer",
-        "test_sparse_formula_dependencies.SparseFormulaDependencies.test_spacer_is_static_and_an_interleaved_table_keeps_its_own_formula_dependency"
+        "test_sparse_formula_dependencies.SparseFormulaDependencies.test_spacer_is_static_and_an_interleaved_table_keeps_its_own_formula_dependency",
+        "test_prepared_table_cells.PreparedTableCells.test_scoped_report_writes_both_prepared_cells_and_retains_repeats",
+        "test_prepared_table_cells.PreparedTableCells.test_exact_cited_offsets_own_only_prepared_columns",
+        "test_prepared_table_cells.PreparedTableCells.test_intentional_blanks_and_other_purposes_never_grant_ownership",
+        "test_prepared_table_cells.PreparedTableCells.test_later_styled_blanks_and_manual_classifications_remain_protected"
       ],
       "coverage": "direct"
     },
@@ -6649,7 +6745,13 @@
         "test_contextual_decisions.ContextualRepair.test_repeated_repair_selects_correct_operators_and_role_without_new_attempts",
         "test_contextual_decisions.ContextualRepair.test_conflicting_decisions_do_not_survive_forced_repair",
         "test_contextual_decisions.ContextualRepair.test_interrupted_review_keeps_the_original_decisions_and_binding",
-        "test_contextual_decisions.ContextualRepair.test_alternate_spelling_still_requires_full_saved_branch_oracle"
+        "test_contextual_decisions.ContextualRepair.test_alternate_spelling_still_requires_full_saved_branch_oracle",
+        "test_guided_evidence.GuidedEvidence.test_entire_original_reaches_both_inventories_source_and_reviews",
+        "test_guided_evidence.GuidedEvidence.test_adjacent_original_cells_preserve_wording_and_do_not_supply_decisions",
+        "test_guided_evidence.GuidedEvidence.test_modified_handle_value_and_shared_style_fail_original_page_check",
+        "test_guided_evidence.GuidedEvidence.test_lossy_encoder_is_rejected_and_native_tables_keep_general_protocol",
+        "test_guided_evidence.GuidedEvidence.test_all_alternatives_use_one_common_location_index_and_a_separate_decoder",
+        "test_guided_evidence.GuidedEvidence.test_different_record_contract_cannot_reuse_completed_inventory"
       ],
       "coverage": "direct"
     },
@@ -7888,12 +7990,21 @@
       "section": 22,
       "requirement": "The application shall support native OpenAI-compatible chat and OpenAI Responses protocols with declared capability validation.",
       "implementation_refs": [
-        "engine/getittaxed/providers.py"
+        "engine/getittaxed/providers.py",
+        "engine/getittaxed/provider_contract.py",
+        "engine/getittaxed/config.py"
       ],
       "test_refs": [
         "test_application.ProviderTests.test_all_protocols_and_parameter_mapping",
         "test_provider_release.ProviderReleaseTests.test_explicit_chat_token_field_preserves_one_enforced_limit",
-        "test_token_counting.TokenCountingTests.test_provider_count_routes_include_actual_system_schema_and_reasoning"
+        "test_token_counting.TokenCountingTests.test_provider_count_routes_include_actual_system_schema_and_reasoning",
+        "test_provider_contract.ConstrainedRequests.test_one_schema_with_full_evidence_and_reservation_for_both_supported_protocols",
+        "test_provider_contract.ConstrainedRequests.test_unavailable_structure_or_different_host_preserves_the_original_prompt",
+        "test_provider_contract.ConstrainedRequests.test_constrained_output_still_requires_exact_local_validation",
+        "test_provider_contract.ConstrainedRequests.test_repeated_alternatives_and_large_schemas_are_never_silently_truncated",
+        "test_provider_contract.ConstrainedRequests.test_cache_counts_are_a_subset_of_input_and_cannot_consume_arbitrary_strings",
+        "test_provider_contract.ConstrainedRequests.test_run_cost_denial_precedes_http_and_controls_retries",
+        "test_provider_contract.ConstrainedRequests.test_chat_does_not_send_an_extra_prompt_to_the_provider_specific_count_extension"
       ],
       "coverage": "direct"
     },
@@ -8065,12 +8176,36 @@
       "section": 22,
       "requirement": "The application shall provide adjustable request, token, time, cost and concurrency budgets and enforce their cumulative use durably.",
       "implementation_refs": [
-        "engine/getittaxed/shared_budget.py"
+        "engine/getittaxed/shared_budget.py",
+        "engine/getittaxed/config.py",
+        "engine/getittaxed/runtime_configuration.py",
+        "engine/getittaxed/service.py",
+        "engine/getittaxed/workers.py",
+        "engine/getittaxed/providers.py",
+        "engine/getittaxed/token_counting.py",
+        "desktop/GetItTaxed.Desktop/MainWindow.WorkspaceCost.cs",
+        "scripts/verify_v07_matrix.py",
+        "engine/getittaxed/provider_contract.py"
       ],
       "test_refs": [
         "test_model_budget_pause.ModelBudgetPause.test_refused_run_limits_preserve_unsent_attempt_and_spent_budget_on_resume",
         "test_repairs.BudgetTests.test_multiple_processes_cannot_overspend_and_restart_does_not_refund",
-        "test_runtime_switch.RuntimeSwitch.test_switch_cannot_reset_resource_or_repair_budget"
+        "test_runtime_switch.RuntimeSwitch.test_switch_cannot_reset_resource_or_repair_budget",
+        "test_cost_ceiling.CostCeilingTests.test_exact_floor_even_near_an_integer_and_under_reduced_precision",
+        "test_cost_ceiling.CostCeilingTests.test_strict_pair_survives_reload_unrelated_save_and_rejected_changes",
+        "test_cost_ceiling.CostCeilingTests.test_zero_disables_requests_and_old_unpriced_settings_remain_compatible",
+        "test_cost_ceiling.CostCeilingTests.test_worker_retries_and_changed_model_share_attempted_transport_charge",
+        "test_cost_ceiling.CostCeilingTests.test_atomic_cross_worker_reservations_cannot_overspend",
+        "test_cost_ceiling.CostCeilingTests.test_workspace_runtime_reset_undo_and_mode_overrides_retain_the_ceiling",
+        "test_cost_ceiling.CostCeilingTests.test_application_refuses_overspend_after_switch_and_restart",
+        "test_installed_matrix.InstalledMatrix.test_selected_clock_and_preserved_spend_controls_require_independent_evidence",
+        "test_provider_contract.ConstrainedRequests.test_one_schema_with_full_evidence_and_reservation_for_both_supported_protocols",
+        "test_provider_contract.ConstrainedRequests.test_unavailable_structure_or_different_host_preserves_the_original_prompt",
+        "test_provider_contract.ConstrainedRequests.test_constrained_output_still_requires_exact_local_validation",
+        "test_provider_contract.ConstrainedRequests.test_repeated_alternatives_and_large_schemas_are_never_silently_truncated",
+        "test_provider_contract.ConstrainedRequests.test_cache_counts_are_a_subset_of_input_and_cannot_consume_arbitrary_strings",
+        "test_provider_contract.ConstrainedRequests.test_run_cost_denial_precedes_http_and_controls_retries",
+        "test_provider_contract.ConstrainedRequests.test_chat_does_not_send_an_extra_prompt_to_the_provider_specific_count_extension"
       ],
       "coverage": "partial",
       "outstanding": "Cost budgeting requires a separate monetary policy and receipts."
@@ -8108,7 +8243,13 @@
         "test_contextual_decisions.ContextualRepair.test_repeated_repair_selects_correct_operators_and_role_without_new_attempts",
         "test_contextual_decisions.ContextualRepair.test_conflicting_decisions_do_not_survive_forced_repair",
         "test_contextual_decisions.ContextualRepair.test_interrupted_review_keeps_the_original_decisions_and_binding",
-        "test_contextual_decisions.ContextualRepair.test_alternate_spelling_still_requires_full_saved_branch_oracle"
+        "test_contextual_decisions.ContextualRepair.test_alternate_spelling_still_requires_full_saved_branch_oracle",
+        "test_guided_evidence.GuidedEvidence.test_entire_original_reaches_both_inventories_source_and_reviews",
+        "test_guided_evidence.GuidedEvidence.test_adjacent_original_cells_preserve_wording_and_do_not_supply_decisions",
+        "test_guided_evidence.GuidedEvidence.test_modified_handle_value_and_shared_style_fail_original_page_check",
+        "test_guided_evidence.GuidedEvidence.test_lossy_encoder_is_rejected_and_native_tables_keep_general_protocol",
+        "test_guided_evidence.GuidedEvidence.test_all_alternatives_use_one_common_location_index_and_a_separate_decoder",
+        "test_guided_evidence.GuidedEvidence.test_different_record_contract_cannot_reuse_completed_inventory"
       ],
       "coverage": "direct"
     },
@@ -8135,7 +8276,10 @@
         "engine/getittaxed/planning_context.py",
         "engine/getittaxed/planning_selection.py",
         "engine/getittaxed/guided_planning.py",
-        "engine/getittaxed/planning.py"
+        "engine/getittaxed/planning.py",
+        "engine/getittaxed/provider_contract.py",
+        "engine/getittaxed/providers.py",
+        "engine/getittaxed/config.py"
       ],
       "test_refs": [
         "test_inventory_capacity.InventoryCapacity.test_allowed_large_pages_are_split_before_native_prompt_ceiling_without_losing_originals",
@@ -8163,7 +8307,20 @@
         "test_contextual_decisions.ContextualRepair.test_repeated_repair_selects_correct_operators_and_role_without_new_attempts",
         "test_contextual_decisions.ContextualRepair.test_conflicting_decisions_do_not_survive_forced_repair",
         "test_contextual_decisions.ContextualRepair.test_interrupted_review_keeps_the_original_decisions_and_binding",
-        "test_contextual_decisions.ContextualRepair.test_alternate_spelling_still_requires_full_saved_branch_oracle"
+        "test_contextual_decisions.ContextualRepair.test_alternate_spelling_still_requires_full_saved_branch_oracle",
+        "test_provider_contract.ConstrainedRequests.test_one_schema_with_full_evidence_and_reservation_for_both_supported_protocols",
+        "test_provider_contract.ConstrainedRequests.test_unavailable_structure_or_different_host_preserves_the_original_prompt",
+        "test_provider_contract.ConstrainedRequests.test_constrained_output_still_requires_exact_local_validation",
+        "test_provider_contract.ConstrainedRequests.test_repeated_alternatives_and_large_schemas_are_never_silently_truncated",
+        "test_provider_contract.ConstrainedRequests.test_cache_counts_are_a_subset_of_input_and_cannot_consume_arbitrary_strings",
+        "test_provider_contract.ConstrainedRequests.test_run_cost_denial_precedes_http_and_controls_retries",
+        "test_provider_contract.ConstrainedRequests.test_chat_does_not_send_an_extra_prompt_to_the_provider_specific_count_extension",
+        "test_guided_evidence.GuidedEvidence.test_entire_original_reaches_both_inventories_source_and_reviews",
+        "test_guided_evidence.GuidedEvidence.test_adjacent_original_cells_preserve_wording_and_do_not_supply_decisions",
+        "test_guided_evidence.GuidedEvidence.test_modified_handle_value_and_shared_style_fail_original_page_check",
+        "test_guided_evidence.GuidedEvidence.test_lossy_encoder_is_rejected_and_native_tables_keep_general_protocol",
+        "test_guided_evidence.GuidedEvidence.test_all_alternatives_use_one_common_location_index_and_a_separate_decoder",
+        "test_guided_evidence.GuidedEvidence.test_different_record_contract_cannot_reuse_completed_inventory"
       ],
       "coverage": "direct"
     },
@@ -8173,12 +8330,21 @@
       "requirement": "The application shall validate structured model responses, handle partial or malformed streaming output and reject invalid plans before execution.",
       "implementation_refs": [
         "engine/getittaxed/providers.py",
-        "engine/getittaxed/planning_schemas.py"
+        "engine/getittaxed/planning_schemas.py",
+        "engine/getittaxed/provider_contract.py",
+        "engine/getittaxed/config.py"
       ],
       "test_refs": [
         "test_provider_incomplete_response.IncompleteProviderInventoryTests.test_explicit_noncomplete_envelopes_cannot_accept_a_partial_inventory",
         "test_provider_output_capacity.ProviderOutputCapacity.test_native_and_compatible_explicit_capacity_stops_pause_even_a_valid_json_prefix",
-        "test_provider_schema.ProviderSchemaTests.test_endpoint_receives_full_alternatives_but_local_validation_still_rejects_bad_answer"
+        "test_provider_schema.ProviderSchemaTests.test_endpoint_receives_full_alternatives_but_local_validation_still_rejects_bad_answer",
+        "test_provider_contract.ConstrainedRequests.test_one_schema_with_full_evidence_and_reservation_for_both_supported_protocols",
+        "test_provider_contract.ConstrainedRequests.test_unavailable_structure_or_different_host_preserves_the_original_prompt",
+        "test_provider_contract.ConstrainedRequests.test_constrained_output_still_requires_exact_local_validation",
+        "test_provider_contract.ConstrainedRequests.test_repeated_alternatives_and_large_schemas_are_never_silently_truncated",
+        "test_provider_contract.ConstrainedRequests.test_cache_counts_are_a_subset_of_input_and_cannot_consume_arbitrary_strings",
+        "test_provider_contract.ConstrainedRequests.test_run_cost_denial_precedes_http_and_controls_retries",
+        "test_provider_contract.ConstrainedRequests.test_chat_does_not_send_an_extra_prompt_to_the_provider_specific_count_extension"
       ],
       "coverage": "partial",
       "outstanding": "Explicit response and streaming truncation need separate coverage."
@@ -9911,7 +10077,8 @@
         "test_v06_requirements.FormalReleaseGateTests.test_release_still_blocks_when_other_gates_pass_but_installed_alia_has_not",
         "test_v07_traceability.ExpandedAcceptance.test_stale_repeated_omitted_and_skipped_tests_cannot_be_substituted",
         "test_platform_matrix.NativeTestPopulation.test_exact_five_targets_retain_all_skips_even_when_another_host_passes",
-        "test_platform_matrix.NativeTestPopulation.test_host_substitution_source_mutation_or_incomplete_test_set_fails"
+        "test_platform_matrix.NativeTestPopulation.test_host_substitution_source_mutation_or_incomplete_test_set_fails",
+        "test_installed_matrix.InstalledMatrix.test_selected_clock_and_preserved_spend_controls_require_independent_evidence"
       ],
       "coverage": "external",
       "outstanding": "Full exact-source suite, native and packaged distribution receipts required."
