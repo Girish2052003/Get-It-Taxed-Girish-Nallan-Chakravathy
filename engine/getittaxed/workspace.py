@@ -33,7 +33,7 @@ weight_column forecast_groups rank_limit rank_direction include_ties pivot unpiv
 roles target_grain eligible_areas consolidate duplicates decimal_separator accounting_sign places horizon model error_metric season_length
 training_window moving_window backtest_windows calibration_windows selection_windows ml_window epochs seed simulations
 interval_size interval_unit interval_anchor working_days holidays custom_boundaries frequencies resolution_horizons multiresolution
-training_budget_seconds risk_threshold stock_on_hand service_level profit_scenario scenario_pct confidence max_mae unit
+training_budget_seconds risk_threshold stock_on_hand service_level profit_scenario scenario_pct confidence max_mae unit forecast_baseline_policy forecast_min_coverage_pct forecast_lag_count forecast_neighbors forecast_ridge_pct
 """.split())
 
 
@@ -316,6 +316,8 @@ def run(app, profiles, params, cancel):
                                      "epochs", "seed", "simulations", "training_budget_seconds")}
     payload.update(analytics_change_drivers=values["analytics_change_drivers"],
                    analytics_distribution=values["analytics_distribution"])
+    payload.update({key: values[key] for key in ("forecast_baseline_policy", "forecast_min_coverage_pct",
+                   "forecast_lag_count", "forecast_neighbors", "forecast_ridge_pct")})
     for key in ("calibration_windows", "selection_windows"):
         if values[key]:
             payload[key] = values[key]

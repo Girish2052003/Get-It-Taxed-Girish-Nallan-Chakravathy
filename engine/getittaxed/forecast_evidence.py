@@ -141,6 +141,8 @@ def _tables(result, accounting=None):
     meta += [(k, json.dumps(result[k], sort_keys=True, ensure_ascii=False)) for k in (
         "settings", "interval", "diagnostics", "decisions", "evaluation", "verification")]
     yield "Method and limits", ("Field", "Value"), meta
+    if result.get("quality"):
+        yield "Forecast quality", ("Field", "Value"), ((k, "" if v is None else str(v)) for k, v in result["quality"].items())
     if result.get("calendar"):
         yield "Calendar", ("Field", "Position", "Value"), (
             (key, str(i), str(value))
@@ -173,13 +175,14 @@ def _tables(result, accounting=None):
         ("Forecast", result["predictions"], ("date", "value", "lower", "upper")),
         ("Hypothetical", result["scenario"], ("date", "value", "lower", "upper")),
         ("Errors by lead", result["backtest"]["by_lead"], (
-            "lead", "windows", "mae", "rmse", "bias", "calibration_count", "empirical_radius", "holdout_coverage")),
+            "lead", "windows", "mae", "rmse", "bias", "calibration_count", "empirical_radius", "holdout_coverage",
+            "wape_pct", "baseline_wape_pct", "mae_skill_pct", "baseline_comparison")),
         ("Held out", result["backtest"]["folds"], ("trained_through", "date", "prediction", "actual", "baseline")),
         ("Model trials", result["trials"], ("model", "family", "mae", "rmse", "windows", "trial_sha256")),
         ("Sources", result["sources"], ("path", "sheet", "sha256")),
     ):
         if items:
-            yield name, columns, (tuple(str(row.get(key, "")) for key in columns) for row in items)
+            yield name, columns, (tuple("" if row.get(key) is None else str(row[key]) for key in columns) for row in items)
 
 
 def _path(raw, source):

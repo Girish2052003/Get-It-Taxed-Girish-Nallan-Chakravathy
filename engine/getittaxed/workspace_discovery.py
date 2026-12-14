@@ -57,8 +57,9 @@ def capabilities(app, params):
     for name in ("sum", "count", "min", "max", "average", "count_distinct", "single", "median"):
         add("aggregate", name)
     for name, (_, minimum, family) in MODELS.items():
-        disabled = name in learning["disabled_algorithms"] or name in ML_MODELS and not learning["enabled"]
-        condition = (" Requires two complete training seasons." if name == "holt_winters_additive"
+        disabled = (name in learning["disabled_algorithms"] or name in ML_MODELS and not learning["enabled"]
+                    or name == "lag_quantile" and "quantile_regression" in learning["disabled_algorithms"])
+        condition = (" Requires two complete training seasons." if name in ("holt_winters_additive", "seasonal_drift")
                      else " Requires intermittent nonnegative demand with two positive occurrences."
                      if name in ("sba", "croston", "tsb") else "")
         add("forecast", name, "unavailable" if disabled else "experimental" if name == "neural" else "usable",

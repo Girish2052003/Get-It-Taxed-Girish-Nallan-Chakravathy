@@ -424,7 +424,12 @@ def schema(mode, config):
     add(
         "simulations", 1000, 30, "Number of simulated paths for risk estimates.", bounds=(1, 100000), unit="simulations"
     )
-    add("error_metric", "mae", 38, "Rank forecast candidates by holdout error.", ("mae", "rmse"))
+    add("error_metric", "mae", 38, "Rank forecast candidates by chronological selection error, before the independent holdout.", ("mae", "rmse"))
+    add("forecast_baseline_policy", "report", 38, "Show all evaluated estimates or require the final holdout to equal or beat the naive baseline.", ("report", "not_worse_than_baseline"))
+    add("forecast_min_coverage_pct", 0, 38, "Optional minimum final holdout interval coverage at the first forecast lead. Zero reports without rejecting.", bounds=(0, 100), unit="%")
+    add("forecast_lag_count", 3, 38, "Number of preceding observations used by fitted lag models.", bounds=(1, 12), unit="periods")
+    add("forecast_neighbors", 5, 38, "Number of nearest observed analogs for lag KNN.", bounds=(1, 32))
+    add("forecast_ridge_pct", 5, 38, "Regularization strength for the multi-lag ridge model.", bounds=(1, 100), unit="%")
     for key, low, high, default, minimum, unit, desc in (
         ("backtest_windows", 0, 256, 0, 2, "periods", "Rolling validation periods."),
         ("calibration_windows", 0, 256, 0, 2, "periods", "Periods reserved for interval calibration."),

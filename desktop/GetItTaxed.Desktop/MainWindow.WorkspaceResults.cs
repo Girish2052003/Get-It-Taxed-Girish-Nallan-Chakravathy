@@ -134,6 +134,7 @@ public partial class MainWindow
         WsDetail(section, "Combined group projections", forecast["bottom_up"]);
         WsDetail(section, "Scenario assumptions and decisions", forecast["decisions"]);
         WsDetail(section, "Prediction interval and calibration", forecast["interval"]);
+        WsDetail(section, "Forecast quality and relative errors", forecast["quality"]);
         WsDetail(section, "Model selection trials", forecast["trials"]);
         WsDetail(section, "Backtesting and error metrics", forecast["backtest"]);
         WsDetail(section, "Methods skipped", forecast["skipped"]);

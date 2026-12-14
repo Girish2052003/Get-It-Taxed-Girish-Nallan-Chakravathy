@@ -7,6 +7,7 @@ from decimal import Decimal as D
 from typing import Callable
 
 from .forecast_classical import ses, croston, tsb, holt_winters_additive
+from .forecast_lag_models import seasonal_drift, ridge_lags, lag_knn, lag_quantile
 
 
 def _constant(value, horizon):
@@ -170,8 +171,13 @@ MODELS: dict[str, tuple[Callable, int, str]] = {
     "croston": (croston, 6, "classical intermittent demand"),
     "tsb": (tsb, 6, "intermittent demand with decaying occurrence probability"),
     "holt_winters_additive": (holt_winters_additive, 4, "additive level, trend and seasonal smoothing"),
+    "seasonal_drift": (seasonal_drift, 4, "additive seasonal drift"),
+    "ridge_lags": (ridge_lags, 12, "regularized multi-lag autoregression"),
+    "lag_knn": (lag_knn, 12, "nearest historical lag analog regression"),
+    "lag_quantile": (lag_quantile, 12, "AICL fitted median lag regression"),
 }
-ML_MODELS = frozenset({"ridge", "quantile_regression", "neural"})
+ML_MODELS = frozenset({"ridge", "quantile_regression", "neural", "ridge_lags", "lag_knn", "lag_quantile"})
+LAG_MODELS = frozenset({"ridge_lags", "lag_knn", "lag_quantile"})
 
 
 def candidates(prefix, cfg):
@@ -180,7 +186,7 @@ def candidates(prefix, cfg):
         reason = None
         if model in ML_MODELS and not cfg["learning_enabled"]:
             reason = "Learning disabled"
-        elif model in cfg["disabled_algorithms"]:
+        elif model in cfg["disabled_algorithms"] or (model == "lag_quantile" and "quantile_regression" in cfg["disabled_algorithms"]):
             reason = "Disabled by algorithm preferences"
         elif len(prefix) < minimum:
             reason = f"Needs {minimum} periods before the first backtest"
@@ -188,8 +194,11 @@ def candidates(prefix, cfg):
             reason = "Configured ML training window is too short"
         elif model == "seasonal" and not (2 <= cfg["season_length"] <= len(prefix)):
             reason = "No complete training season"
-        elif model == "holt_winters_additive" and not (2 <= cfg["season_length"] <= len(prefix) // 2):
+        elif model in ("holt_winters_additive", "seasonal_drift") and not (2 <= cfg["season_length"] <= len(prefix) // 2):
             reason = "Requires two complete training seasons"
+        elif model in LAG_MODELS and min(len(prefix), cfg["ml_window"]) - cfg.get("forecast_lag_count", 3) < max(
+                2 * cfg.get("forecast_lag_count", 3), cfg.get("forecast_neighbors", 5) if model == "lag_knn" else 0):
+            reason = "Insufficient prefix history for selected lags or neighbors"
         elif model in ("sba", "croston", "tsb") and (min(prefix) != 0 or sum(v > 0 for v in prefix) < 2):
             reason = "Requires intermittent nonnegative demand with at least two occurrences"
         if reason:

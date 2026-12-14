@@ -19,6 +19,7 @@ from .forecast_decisions import scenarios
 from .forecast_evidence import (available_forecast_bytes, check_previous, digest, display, export_workbook,
                                 number, receipt, rounded, score, verify_row_counts, verify_scores)
 from .forecast_models import MODELS, candidates
+from .forecast_quality import POLICIES, relative_scores, gate as quality_gate
 
 
 class Rejected(ValueError):
@@ -46,6 +47,9 @@ def _settings(params, calendar, stamps, lead_offset):
     criterion = params.get("error_metric", "mae")
     if criterion not in ("mae", "rmse"):
         raise ValueError("Choose mae or rmse for model selection.")
+    quality_policy = params.get("forecast_baseline_policy", "report")
+    if quality_policy not in POLICIES:
+        raise ValueError("Choose a supported forecast baseline policy.")
     ml = params.get("learning_enabled", True)
     disabled = params.get("disabled_algorithms", [])
     if type(ml) is not bool or not isinstance(disabled, list) or not all(isinstance(s, str) for s in disabled):
@@ -70,6 +74,11 @@ def _settings(params, calendar, stamps, lead_offset):
                            "for training, model selection, interval calibration and independent evaluation.")
     return {"frequency": frequency, "horizon": horizon, "confidence": str(confidence),
             "model": model, "error_metric": criterion, "learning_enabled": ml,
+            "forecast_baseline_policy": quality_policy,
+            "forecast_min_coverage_pct": _int(params, "forecast_min_coverage_pct", 0, 0, 100),
+            "forecast_lag_count": _int(params, "forecast_lag_count", 3, 1, 12),
+            "forecast_neighbors": _int(params, "forecast_neighbors", 5, 1, 32),
+            "forecast_ridge_pct": _int(params, "forecast_ridge_pct", 5, 1, 100),
             "disabled_algorithms": sorted(disabled), "max_memory_mb": memory,
             "season_length": _int(params, "season_length", calendar.season, 0, MAX_PERIODS),
             "training_window": _int(params, "training_window", n, 4, MAX_PERIODS),
@@ -354,11 +363,14 @@ def _execute(params, deadline=None, *, row_count=False, lead_offset=0):
                       "holdout_coverage": display(D(covered) / len(rows))}
         verify_scores(observed, rows, evaluation, lead=lead)
         verify_scores(observed, rows, evaluation["baseline"], lead=lead, predictor="baseline")
+        evaluation.update(relative_scores(rows))
         lead_scores.append(evaluation)
     folds = tests[first_lead]
     errors = [D(row["actual"]) - D(row["prediction"]) for row in folds]
     baseline_errors = [D(row["actual"]) - D(row["baseline"]) for row in folds]
     backtest = {**lead_scores[0], "folds": folds, "by_lead": lead_scores}
+    if reason := quality_gate(folds, backtest, cfg):
+        raise Rejected(reason)
     if params.get("max_mae") not in (None, ""):
         threshold = number(params["max_mae"])
         if threshold < 0:
@@ -418,6 +430,11 @@ def _execute(params, deadline=None, *, row_count=False, lead_offset=0):
                     f"Holdout MAE {backtest['mae']} vs naive {backtest['baseline']['mae']}."),
         "interval": interval, "trials": trials, "skipped": skipped, "diagnostics": diagnostics,
         "backtest": backtest, "warnings": warnings, "sources": sources, "sources_sha256": digest(sources),
+        "quality": {"status": "accepted", "baseline_policy": cfg["forecast_baseline_policy"],
+                    "minimum_coverage_pct": cfg["forecast_min_coverage_pct"],
+                    "lead": first_lead, "baseline_comparison": backtest["baseline_comparison"],
+                    "mae_skill_pct": backtest["mae_skill_pct"], "wape_pct": backtest["wape_pct"],
+                    "basis": backtest["relative_error_basis"]},
         "series_sha256": series_sha256, "scope_sha256": digest(scope),
         "series_lineage": params.get("series_lineage", []),
         "evaluation": {"selection_start": observed[select_at]["date"], "calibration_start": observed[calibrate_at]["date"],
