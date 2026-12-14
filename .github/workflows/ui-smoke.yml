@@ -139,7 +139,7 @@ jobs:
                   WriteCapture(name, bmp);
                   CaptureFrame(name);
           #else
-                  RecordLayout($"{name} {Bounds.Width:0} x {Bounds.Height:0} DIP, scale {RenderScaling}, sidebar {VisualSidebar.Bounds.Width:0}, type {FontSize:0.#}, prompt {wsPrompt.FontSize:0.#}");
+                  RecordLayout($"{name} {Bounds.Width:0} x {Bounds.Height:0} DIP, scale {RenderScaling}, sidebar {(VisualSidebar.IsVisible ? VisualSidebar.Bounds.Width : 0):0}, type {FontSize:0.#}, prompt {wsPrompt.FontSize:0.#}");
                   var options = new ProcessStartInfo("import") { UseShellExecute = false };
                   foreach (var arg in new[] { "-silent", "-window", "root", Path.Combine(ReviewRoot, name + ".png") }) options.ArgumentList.Add(arg);
                   using var process = Process.Start(options)!;
@@ -194,7 +194,7 @@ jobs:
                       }
                       if (Environment.GetEnvironmentVariable("SCREENSHOT_DETAIL") == "full")
                       {
-                          RecordLayout("Running ExerciseSmallScreenAsync in a fresh probe window.");
+                          RecordLayout("Running native form integration with a fresh engine and display probe.");
                           var probeWindow = new MainWindow(true);
                           probeWindow.Show();
                           await Task.Delay(250);
@@ -207,8 +207,8 @@ jobs:
                               await Task.Delay(150);
                               demo = await testClient.RequestAsync("audit.status", new JsonObject { ["run_id"] = id });
                           } while (RunIsBusy(demo));
-                          var result = await probeWindow.ExerciseWorkspaceAsync(testClient, demo, state);
-                          RecordLayout("ExerciseWorkspaceAsync PASS " + result["responsive_layout"]!.ToJsonString());
+                          var result = await probeWindow.ExerciseControlBindingsAsync(testClient, demo, state);
+                          RecordLayout("ExerciseControlBindingsAsync PASS " + result["workspace"]!["responsive_layout"]!.ToJsonString());
                           probeWindow.Close();
                       }
                       await StopEngineAsync();
@@ -238,13 +238,13 @@ jobs:
               out.mkdir(parents=True)
               env = dict(os.environ, GETITTAXED_PYTHON=sys.executable, GETITTAXED_ENGINE_DIR=str(pathlib.Path("engine").resolve()),
                          SCREENSHOT_DIRECTORY=str(out), SCREENSHOT_DETAIL=detail)
-              cmd = ['dotnet',str(exe.resolve())]
+              cmd = [str(exe.resolve().with_suffix('.exe'))] if win else ['dotnet',str(exe.resolve())]
               if not win:
                   env.update(AVALONIA_SCREEN_SCALE_FACTORS=factor,XDG_DATA_HOME=str(pathlib.Path(os.environ['RUNNER_TEMP'],out.name).resolve()))
                   cmd=['dbus-run-session','--','xvfb-run','-a','-s','-screen 0 '+geometry+'x24',
                        'bash','-c','openbox >/dev/null 2>&1 & sleep 1; exec "$@"','capture',*cmd]
               try:
-                  subprocess.run(cmd,env=env,timeout=360,check=True)
+                  subprocess.run(cmd,env=env,timeout=580,check=True)
                   assert (out/'00-startup.png').stat().st_size>10000, 'Blank window'
               except (subprocess.SubprocessError, OSError, AssertionError) as error:
                   failures.append(f'{out.name} {error}')

@@ -252,12 +252,22 @@ public partial class MainWindow
         wsPrompt.TextChanged += (_, _) => RefreshComposerContext();
         wsPrompt.GotFocus += (_, _) => WsVisible(wsPlaceholder, false);
         wsPrompt.LostFocus += (_, _) => WsVisible(wsPlaceholder, string.IsNullOrEmpty(wsPrompt.Text));
-        wsSource.TextChanged += (_, _) =>
+        void ResetSourceOptions()
         {
             wsAccountingSign.SelectedIndex = 0;
             wsDateColumn.Text = ""; wsDateFormat.SelectedIndex = 0;
             ClearWorkspaceResults(); wsStatus.Text = "";
+        }
+#if WINDOWS
+        wsSource.TextChanged += (_, _) => ResetSourceOptions();
+#else
+        // Avalonia queues TextChanged. Clear file-specific choices synchronously
+        // so an immediate calculation cannot use the previous file's signs or dates.
+        wsSource.PropertyChanged += (_, change) =>
+        {
+            if (change.Property == TextBox.TextProperty) ResetSourceOptions();
         };
+#endif
 
         var quick = WsRow(home);
         quick.HorizontalAlignment = HorizontalAlignment.Center;
