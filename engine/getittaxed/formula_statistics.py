@@ -6,7 +6,7 @@ external code, or silently approximate a nonterminating decimal result.
 from functools import cmp_to_key
 from . import formula_functions as base
 
-MOMENTS = {"VAR.P", "VAR.S", "VARP", "VAR", "DEVSQ", "AVERAGEDEV", "AVEDEV"}
+MOMENTS = {"VAR.P", "VAR.S", "VARP", "VAR", "DEVSQ", "AVEDEV"}
 PAIRED = {"COVARIANCE.P", "COVARIANCE.S", "COVAR", "SLOPE", "INTERCEPT", "FORECAST.LINEAR", "FORECAST", "RSQ"}
 QUANTILES = {"PERCENTILE.INC", "PERCENTILE.EXC", "PERCENTILE", "QUARTILE.INC", "QUARTILE.EXC", "QUARTILE"}
 FUNCTIONS = MOMENTS | PAIRED | QUANTILES | {"RANK.AVG"}
@@ -63,7 +63,7 @@ def _moments(ev, name, args):
     sample = name in {"VAR.S", "VAR"}
     if len(values) < (2 if sample else 1):
         raise base.FormulaError("#DIV/0!", "Insufficient numeric observations")
-    if name in {"AVEDEV", "AVERAGEDEV"}:
+    if name == "AVEDEV":
         mean = _mean(ev, values)
         if ev.independent:
             deviations = [ev.arithmetic("-", max((value, mean), key=cmp_to_key(ev.compare)),
