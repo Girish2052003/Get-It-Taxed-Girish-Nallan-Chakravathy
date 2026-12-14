@@ -10,6 +10,8 @@ import argparse
 import hashlib
 import json
 import re
+from decimal import Decimal
+from statistics import mean
 from collections import Counter
 from pathlib import Path
 
@@ -24,13 +26,19 @@ WINDOWS = {"x64-native": ("x64", "auto", "native"), "arm64-native": ("arm64", "a
 MODES = ("deterministic", "hybrid", "agentic")
 OBSERVATIONS = {
     "GIT-281": "All three choices and actual audit-start clicks in both installed front ends.",
+    "GIT-362": "Verified the 51 bundled and 18 optional adapter identities. Per-host dispositions explicitly distinguish unavailable optional adapters from executed ones.",
+    "GIT-419": "Four chronological trials per learning arm with held-out recommendation accuracy, actual saved report correctness, CPU, RSS and elapsed times. Controlled idle signal and generated inputs. No causal speedup inferred.",
     "GIT-421": "Typed provider, model and endpoint editing with a settings round trip on each installed target.",
     "GIT-454": "Two full saved-report runs on each of 1,000 and 10,000 distinct workbooks with identical input bytes.",
     "GIT-455": "Two complete physical inventories with 100,000 and 1,000,000 paths and known repeated content.",
+    "GIT-481": "The same Windows setup installed and ran WPF with private Python, native libraries and local CRT on four architecture cases. The hosts also have development tools.",
     "GIT-482": "Three Windows and two Linux packages with executed desktop and private engine.",
     "GIT-483": "Four Windows selection cases and four Linux selection cases, including host and payload identity.",
     "GIT-485": "Bundled private Linux application and interpreter on both Linux hosts. See documented OS prerequisites.",
     "GIT-486": "Each target opened the installed window and completed two synthetic branch reports. Windows x86 used WOW64.",
+    "GIT-503": "Reviewed captured scope, dates and instructions for saved branch reports and exercised source binding on both installed interfaces.",
+    "GIT-512": "The installed history and inline recommendation actions preserved report selection, unsubmitted corrections and edited settings when refreshed.",
+    "GIT-518": "The installed history view enabled opening the verified report, showed branch-specific evidence and exposed the existing correction form.",
     "GIT-502": "Input, output and mode controls drove actual audit jobs on every installed target.",
     "UIRUN-12": "Freshly created input and card received a name, focus geometry, type scale and styling on every mode and target.",
 }
@@ -159,6 +167,11 @@ def installed(platform, desktop, arch, portable, build):
               "layout_controls", "unchanged_engine_response")
     fields(workspace["adaptive_analysis"], dynamic_disabled=True, saved_style_restored=True,
            filtered_followup_total="900", exact_value="900")
+    fields(workspace["history_review"], scope_and_period=True, plan_instructions=True, report_count=2,
+           report_open_enabled=True, correction_form_enabled=True, evidence_clicks=2, branch_evidence_isolated=True,
+           selection_and_drafts_preserved=True)
+    flags(controls["adaptive_workspace"], "recommendation_preserved_drafts",
+          "inline_correction_pending_confirmation_and_followup_guards")
     factory = workspace["factory"]
     demand(set(factory) == set(MODES), "Incomplete settings matrix")
     for record in factory.values():
@@ -182,6 +195,13 @@ def check_installers(read):
                independent_xlsx_oracle=True, x86_included=True, desktop_private_engine_handshake=True)
         fields(data["desktop_architecture"], native_arch=host, process_arch=cpu, payload_platform="win-"+cpu,
                emulated=host!=cpu)
+        engine = data["engine"]
+        fields(engine, process_arch=cpu, native_arch=host, payload_platform="win-"+cpu, emulated=host!=cpu)
+        demand(engine["python_version"].startswith("3.12.") and engine["loaded_crt"]
+               and set(engine["loaded_crt"].values()) == {"bundled_engine"}
+               and set(engine["native_imports"]) >= {"sqlite3", "lxml.etree", "cryptography.hazmat.bindings._rust", "_cffi_backend"},
+               "Windows installer private runtime not established")
+        demand(any(c.startswith("Reinstall removed stale") for c in data["checks"]), "Missing reinstall check")
         if host != cpu:
             flags(data, "architecture_migration_tested")
         observed[case] = digest(data["setup_sha256"])
@@ -222,6 +242,81 @@ def admit(report):
         yield key, dict(Counter(result)), dict(rows)
 
 
+def compare_learning(data, current):
+    fields(data, version=1, status="passed", synthetic=True)
+    demand(data["identity"] == current, "Mismatched learning benchmark")
+    flags(data["acceptance"], "all_saved_financial_outputs_match_independent_fixture_expectations",
+          "held_out_future_session_usefulness_improves", "cold_start_did_not_claim_learning",
+          "disabled_arm_kept_interaction_storage_off")
+    measurements = {}
+    seen = set()
+    reference = None
+    demand(len(data["rounds"]) == 8, "Missing chronological measurements")
+    summary = data["summary"]
+    fields(summary, financial_trials=8, financial_trials_correct=8)
+    for arm in ("off", "on"):
+        rounds = [row for row in data["rounds"] if row["arm"] == "learning_" + arm]
+        demand([r["round"] for r in rounds] == [1,2,3,4], "Unpaired learning rounds")
+        for r in rounds:
+            fields(r, recommendation_trials=4)
+            count = r["useful_recommendations"]
+            demand(type(count) is int and 0 <= count <= 4 and r["recommendation_usefulness"] == count/4,
+                   "Missing or inconsistent advice measurement")
+            if arm == "off":
+                fields(r, ordinary_interaction_events=0)
+            else:
+                demand(positive_integer(r["ordinary_interaction_events"]), "Enabled event trial missing")
+            item = r["financial"]
+            fields(item, checked_output_cells=6, status="verified", correct=True, missing_expected_branches=[],
+                   unresolved_cells=0, llm_requests=0, llm_tokens=0)
+            demand(re.fullmatch(r"[a-f0-9]{32}", item["run_id"]) and item["run_id"] not in seen, "Learning run reused")
+            seen.add(item["run_id"])
+            demand(positive_integer(item["host_resident_bytes_after"]), "Missing resident sample")
+            for value in (item["elapsed_seconds"], item["host_cpu_seconds"], r["recommendation_seconds"], r["training_seconds"]):
+                demand(finite_measurement(value, positive=True), "Missing learning measurement")
+            coords = {}
+            for c in item["checks"]:
+                flags(c, "passed")
+                demand(Decimal(c["expected"]).is_finite() and Decimal(c["expected"]) == Decimal(c["actual"]),
+                       "Learning test financial answers differ")
+                coords[c["branch"],c["cell"]] = c["expected"]
+            demand(len(item["checks"]) == 6 and len(coords) == 6 and len({b for b,_ in coords}) == 2
+                   and {cell for _,cell in coords} == {"B1", "B2", "B3"}, "Incomplete measured financial check")
+            if reference is None:
+                reference = coords
+            demand(coords == reference, "Financial inputs changed between learning arms")
+        accuracy = sum(row["useful_recommendations"] for row in rounds[1:]) / 12
+        timing = mean(row["financial"]["elapsed_seconds"] for row in rounds)
+        demand(summary["warm_recommendation_usefulness_" + arm] == accuracy
+               and summary["mean_audit_seconds_" + arm] == timing, "Inconsistent longitudinal summary")
+        measurements[arm] = {"warm_top1":accuracy, "mean_elapsed_seconds":timing,
+                             "mean_host_cpu_seconds":mean(row["financial"]["host_cpu_seconds"] for row in rounds),
+                             "max_observed_host_bytes_after":max(row["financial"]["host_resident_bytes_after"] for row in rounds)}
+    demand(measurements["on"]["warm_top1"] > measurements["off"]["warm_top1"], "Unconfirmed improvement")
+    return measurements
+
+
+def check_update(platform, data):
+    if platform.startswith("win-"):
+        fields(data, status="passed", platform="win32", payload_platform=platform, native_execution=platform!="win-x86")
+        stage = data["signed_stage"]
+        fields(stage, same_version=True, published_upgrade=False, ephemeral_test_key=True, wrong_key_rejected=True,
+               package_verified=True, version=CANDIDATE, platform=platform)
+        demand(positive_integer(stage["files"]), "Empty signed stage")
+        digest(stage["manifest_sha256"])
+        digest(stage["package_sha256"])
+        prefix = ("Complete staged version activated", "Explicit previous-version rollback passed",
+                  "Initialization failure restored", "Staged bytes changed")
+    else:
+        fields(data, passed=True, platform=platform, version=CANDIDATE, same_version_activation_test=True,
+               published_version_upgrade_tested=False, ephemeral_signing_key_used_only_in_isolated_test_installation=True)
+        prefix = ("Authenticated same-version native payload activated", "Explicit rollback passed",
+                  "Changed staged bytes were rejected")
+    for start in prefix:
+        demand(any(c.startswith(start) for c in data["checks"]), "Missing activation or recovery evidence")
+    return {"same_version_test": True, "publisher_upgrade_tested": False, "launcher_sha256":digest(data["launcher_sha256"])}
+
+
 def review(directory, sha, run):
     current = capture()
     demand(current["git_head"]==sha and re.fullmatch("[0-9a-f]{40}", sha), "Unexpected candidate")
@@ -244,6 +339,12 @@ def review(directory, sha, run):
     sources = {n: read("Source-scale-validation", f"source-scale-{n}.json") for n in (100000,1000000)}
     verify_scale_receipts(financial, sources, source_commit=sha, current=current)
     timings = {str(n):check_repeat(r,n) for n,r in financial.items()}
+    from benchmark_lifelong_learning import implementation_identity
+    from verify_v06_requirements import verify_benchmark
+    verify_benchmark(read("V06-requirements-validation","alia-longitudinal.json"),sha,kind="longitudinal",current=current)
+    learning = compare_learning(read("Lifelong-learning-validation","lifelong-learning.json"),implementation_identity())
+    from verify_v07_ml import verify_ml
+    ml = verify_ml(read, sha)
     native = {}
     for p in sorted(PLATFORMS):
         windows = p.startswith("win-")
@@ -251,12 +352,13 @@ def review(directory, sha, run):
         native[p] = installed(p, read(folder,"installed-demo/desktop-integration.json"),
                               read(folder,"installed-native-architecture.json"), read(folder,"portable-integrity.json"),
                               {} if windows else read(folder,"posix-build.json"))
+        native[p]["update_recovery"] = check_update(p,read(folder,"update-validation.json"))
     installers = check_installers(read)
     demand(capture()==current, "Source changed during verification")
     (_, master, _), (_, additions, observations) = admit(report)
     return {"schema":1,"commit":sha,"source_sha256":current["bundle_sha256"],"run":int(run),
             "version": CANDIDATE, "input_sha256":commitments, "native":native, "installers":installers,
-            "cold_and_repeat_seconds":timings, "additional_scoped_passes":observations,
+            "qualified_adapters":ml, "chronological_synthetic_comparison":learning, "cold_and_repeat_seconds":timings, "additional_scoped_passes":observations,
             "master_summary":master,"amendment_summary":additions, "publication_allowed":False,
             "limits":["Only accepted with original same-run hosted artifacts and verified workflow provenance.",
                       "OS input events and pressure in the three-mode visual tests are simulated.",

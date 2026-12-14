@@ -10,8 +10,9 @@ namespace GetItTaxed.Desktop;
 public partial class MainWindow
 {
     // An invocation token binds a choice to one live execution, including after a resume.
-    private void BuildScopedCancellation(Panel host, Func<string> selectedRunId)
+    private void BuildScopedCancellation(Panel host, Func<string> selectedRunId, bool history = false)
     {
+        BuildAuditReview(host, selectedRunId, history);
         var panel = new StackPanel();
         host.Children.Add(new Expander { Header = "Stop one task or branch", Content = panel });
         WsLabel(panel, "Refresh while the audit is running. Completed work is retained. Other branches can continue, but dependent values may remain unresolved.");

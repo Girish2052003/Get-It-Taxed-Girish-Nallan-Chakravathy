@@ -22,3 +22,11 @@ PYTHONPATH=engine python -B scripts/verify_v07_matrix.py --directory incoming \
 The required evidence folders are V06-requirements-validation, Financial-scale-validation, Source-scale-validation, Windows-validation-evidence-*, POSIX-validation-evidence-*, Universal-installer-evidence-* and Universal-POSIX-installer-evidence-*. A local copy checks consistency. Verify artifact provenance with the build service separately.
 
 The additional observations apply only to the named assertions. They do not alter the strict register or its open conditions. For details see [calendar checks](ufe-calendar-verification.md), [audit preferences](audit-preferences.md), [sales returns](sales-return-comparisons.md), [analytics](ubae-relationships-and-periods.md) and [planning recovery](guided-planning.md).
+
+## Additional measured controls
+
+Include Lifelong-learning-validation, ML-receipts-model-assets and all five ML-receipts platform folders. The verifier checks the source population again and recomputes the learning comparison from both arms. It requires distinct run identifiers, the same six expected financial answers in every run, real wall and host CPU measurements and resident samples after execution. It does not infer a speedup or a saving in provider costs from changes in recommendation quality.
+
+The optional library evidence separates retained interfaces, qualified fits or predictions, and unavailable adapters by target. A policy or a registered name cannot substitute for measured execution. The release workflow still needs the actual libraries and weights.
+
+The Windows recovery probe signs a temporary archive containing the exact staged population. The updater must reject a different test publisher, accept the correct one and check every file before the stable launcher exercises activation and rollback. Linux uses its isolated test pin. These are same-version tests. They cannot approve a production feed or replace the historical-client upgrade matrix. Production signing credentials are never supplied to these probes.

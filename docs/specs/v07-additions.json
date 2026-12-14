@@ -2466,7 +2466,8 @@
         "test_installed_matrix.InstalledMatrix.test_synthetic_visual_evidence_requires_executed_checks_and_explicit_backdrop_result",
         "test_installed_matrix.InstalledMatrix.test_repeated_timing_cannot_substitute_a_duplicate_run_or_altered_source",
         "test_installed_matrix.InstalledMatrix.test_native_scope_requires_a_linked_success_and_cannot_override_a_failure",
-        "test_installed_matrix.InstalledMatrix.test_master_and_addition_statements_still_match_the_original_ordered_specification"
+        "test_installed_matrix.InstalledMatrix.test_master_and_addition_statements_still_match_the_original_ordered_specification",
+        "test_installed_matrix.InstalledMatrix.test_trial_comparison_requires_two_controlled_arms_and_independent_financial_runs"
       ]
     },
     {
@@ -3267,7 +3268,8 @@
         "test_installed_matrix.InstalledMatrix.test_synthetic_visual_evidence_requires_executed_checks_and_explicit_backdrop_result",
         "test_installed_matrix.InstalledMatrix.test_repeated_timing_cannot_substitute_a_duplicate_run_or_altered_source",
         "test_installed_matrix.InstalledMatrix.test_native_scope_requires_a_linked_success_and_cannot_override_a_failure",
-        "test_installed_matrix.InstalledMatrix.test_master_and_addition_statements_still_match_the_original_ordered_specification"
+        "test_installed_matrix.InstalledMatrix.test_master_and_addition_statements_still_match_the_original_ordered_specification",
+        "test_installed_matrix.InstalledMatrix.test_trial_comparison_requires_two_controlled_arms_and_independent_financial_runs"
       ]
     }
   ],

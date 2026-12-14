@@ -170,6 +170,7 @@ public sealed partial class MainWindow
     };
     private void RenderAudit()
     {
+        checkLiveReview?.Invoke();
         auditStatus.Text = Summary(activeRun) + Environment.NewLine + activeRun["progress"].Text("message", activeRun.Text("message"));
         RefreshActions();
     }
@@ -181,7 +182,7 @@ public sealed partial class MainWindow
         historyList.SelectionChanged += async (_, _) =>
         {
             if (!refreshingHistory && ready && historyList.SelectedItem is HistoryItem row)
-                await RunUiAsync(async () => { await LoadHistoryAsync(row.Id); QueueBehavior("action", "history", "history_review"); });
+                await RunUiAsync(async () => { clearHistoryReview?.Invoke(); await LoadHistoryAsync(row.Id); QueueBehavior("action", "history", "history_review"); });
         };
         var details = Section(page, "Selected audit"); details.Children.Add(historySummary); details.Children.Add(reportList);
         BuildResultExport(details);
@@ -194,7 +195,7 @@ public sealed partial class MainWindow
         Action(buttons, "Cancel this audit", () => ChangeRunAsync("audit.cancel", selectedRun.Text("run_id")), () => ready && IsActiveRun(selectedRun.Text("status")));
         Action(buttons, "Export diagnostics…", ExportDiagnosticsAsync);
         details.Children.Add(new Expander { Header = "Issues, saved evidence and run details", Content = historyDetails });
-        reportList.SelectionChanged += (_, _) => RefreshActions();
+        reportList.SelectionChanged += (_, _) => { clearHistoryReview?.Invoke(); RefreshActions(); };
         var baseline = Section(page, "Compare an independently accepted report", "Select a generated report above. The baseline must cover the same company, branch and period. A saved comparison receipt does not change the audit's own verification status.");
         FileField(baseline, "Accepted workbook", baselinePath, false, "*.xlsx", "*.xlsm", "*.xltx");
         Field(baseline, "Company", baselineCompany); Field(baseline, "Branch (blank for all)", baselineBranch);
@@ -245,11 +246,15 @@ public sealed partial class MainWindow
         long revision = ++historyRevision;
         var record = await RequestAsync("run.details", new JsonObject { ["run_id"] = id });
         if (revision != historyRevision || (historyList.SelectedItem as HistoryItem)?.Id != id) return;
+        bool sameRun = CorrectionRunId == id;
+        string previousReport = sameRun ? CorrectionReportPath : "";
         selectedRun = record; selectedRun["run_id"] ??= id;
         historySummary.Text = Summary(record) + Environment.NewLine + record.Text("message");
         historyDetails.Text = record.ToJsonString(JsonFields.Indented);
         reportList.ItemsSource = record["reports"].Entries().Select(report => new ReportItem(report.TextValue(report.Text("path")))).Where(r => r.Path.Length > 0).ToArray();
-        reportList.SelectedIndex = reportList.ItemCount > 0 ? 0 : -1; RefreshActions();
+        var reports = reportList.ItemsSource!.Cast<ReportItem>();
+        reportList.SelectedItem = sameRun ? reports.FirstOrDefault(r => r.Path == previousReport) : reports.FirstOrDefault();
+        RefreshActions();
         await RefreshCorrectionsAsync();
     }
     private async Task CompareBaselineAsync()

@@ -100,6 +100,8 @@ def _filter(args):
     selected = [i for i, flag in enumerate(flags) if (
         flag if isinstance(flag, bool) else False if isinstance(flag, fx.Blank) else _nonzero(flag))]
     if not selected and len(args) == 3:
+        if not isinstance(args[2], fx.Area):
+            return fx.ScalarFilterFallback(((args[2],),))
         return _area(fx._matrix(args[2]))
     if by_column:
         return _area(tuple(row[i] for i in selected) for row in matrix)
@@ -247,6 +249,35 @@ def elementwise(a, b, calculate):
                   for c in range(cols)] for r in range(rows))
 
 
+def single_reduction(cell):
+    """An explicit, single-cell matrix with a scalar outer reduction.
+
+    Check the full call boundary, not just a function occurring inside the
+    formula. A multi-cell declaration must never shrink to fit a scalar.
+    """
+    attrs = cell.get("formula_attributes", {})
+    ref = attrs.get("ref", "")
+    if attrs.get("t") != "array" or not ref or set(attrs) - {"t", "ref", "aca", "ca"}:
+        return False
+    anchor = ref.partition(":")[0]
+    if ref not in (anchor, anchor + ":" + anchor) or cell.get("address", anchor) != anchor:
+        return False
+    from openpyxl.formula.tokenizer import Tokenizer, TokenizerError
+    try:
+        tokens = [t for t in Tokenizer(normalize(cell["formula"])).items if t.type != "WSPACE"]
+    except (ValueError, TokenizerError, IndexError):
+        return False
+    if (not tokens or tokens[0].type != "FUNC" or tokens[0].subtype != "OPEN"
+            or function_name(tokens[0].value[:-1]) not in fx.AGGREGATES | {"SUMPRODUCT", "ROWS", "COLUMNS"}):
+        return False
+    depth = 0
+    for i, t in enumerate(tokens):
+        depth += int(t.subtype == "OPEN") - int(t.subtype == "CLOSE")
+        if depth <= 0:
+            return depth == 0 and i == len(tokens) - 1
+    return False
+
+
 def declared(cell):
     attrs = cell.get("formula_attributes", {})
     if attrs.get("t") != "array" or not attrs.get("ref") or set(attrs) - {"t", "ref", "aca", "ca"}:
@@ -257,7 +288,7 @@ def declared(cell):
     except (ValueError, TokenizerError, IndexError):
         return None
     if not any(t.type == "FUNC" and t.subtype == "OPEN" and function_name(t.value[:-1]) in FUNCTIONS
-               for t in tokens):
+               for t in tokens) and not single_reduction(cell):
         return None
     return attrs["ref"]
 
@@ -293,6 +324,8 @@ def geometry(sheet, tables, anchor, area):
     cells = {c['address']: c for c in sheet['cells']}
     cell = cells[anchor]
     old = declared(cell)
+    if single_reduction(cell) and area != old:
+        raise ValueError("A one-cell array reduction cannot change its declared range.")
     if not cell.get("formula") or (cell.get("formula_attributes") and not old):
         raise ValueError("Only eligible template formulas may spill.")
     previous = set(positions(anchor, old)) if old else set()

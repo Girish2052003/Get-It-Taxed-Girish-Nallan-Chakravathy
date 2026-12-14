@@ -405,7 +405,7 @@ def _input_key(sheet, cell):
 
 def _observed_listing(operation):
     report = operation.get("sales_return_report")
-    return ("invoice_margin" in operation or "observed_scheme_listing" in operation
+    return ("invoice_margin" in operation or "observed_scheme_listing" in operation or "observed_comparison" in operation
             or isinstance(report, dict) and report.get("grain") == "customer")
 
 
@@ -595,6 +595,9 @@ def validate_task_grounding(task, context=None, *, template_cells=None, cell_pol
     from .sales_return_reports import check_grounding as check_returns, cites_report
     if "sales_return_report" in op or kind == "table" and cites_report(task):
         check_returns(task, _template_cells(context, template_cells), context)
+    from .comparison_reports import check_grounding as check_comparison, cites_report as cites_comparison
+    if "observed_comparison" in op or kind == "table" and cites_comparison(task):
+        check_comparison(task, _template_cells(context, template_cells), context)
     if "observed_scheme_listing" in op or kind == "table" and any(
         re.match(r"\s*sales? (?:quantity|qty\.?)\s+(?:having )?(?:more than|above|at least|>=|>)",
                  ref.get("text", ""), re.I) for ref in task.get("requirement_refs", [])
@@ -1280,7 +1283,7 @@ def formula_result(task, context, evaluate):
                 elif isinstance(val, str):
                     typ = "text"
             verified[pos] = (val, dep, typ)
-            if w.get("spill_anchor") == pos[1] and w["kind"] == "formula":
+            if w.get("spill_anchor") == pos[1] and w["kind"] == "formula" and not w.get("array_reduction"):
                 spills[pos] = w["spill_range"]
     from .formula_functions import Area, RANGE_FUNCTIONS, Scalar
 
@@ -1361,15 +1364,20 @@ def formula_result(task, context, evaluate):
         name = f"cell_{len(bindings)}"
         bindings[name] = Area(tuple(rows)) if ":" in area else rows[0][0]
         pieces.append(name)
+    reduction = arrays.single_reduction(cell)
     val = evaluate("=" + "".join(pieces), bindings, rounding=op.get("rounding"),
-                   date_system=snapshot["metadata"]["date_system"])
+                   date_system=snapshot["metadata"]["date_system"], array_context=reduction)
     spill = None
+    if reduction:
+        need(not isinstance(val, Area), "unsupported", "A one-cell array reduction must yield a scalar.")
+        val = Area(((val,),))
     if isinstance(val, Area):
         matrix = val.rows
         from .workbooks import coordinates
         r, c = coordinates(target[1])
         nr, nc = len(matrix), len(matrix[0])
-        extent = target[1] + ":" + address(r + nr - 1, c + nc - 1)
+        extent = (cell["formula_attributes"]["ref"] if reduction
+                  else target[1] + ":" + address(r + nr - 1, c + nc - 1))
         sheet = next(s for s in snapshot["sheets"] if s["name"] == task["sheet"])
         current, stale = arrays.geometry(sheet, snapshot["metadata"]["tables"], target[1], extent)
         spill = {"range": extent, "rows": nr, "columns": nc, "cleared": stale}
@@ -1397,6 +1405,10 @@ def formula_result(task, context, evaluate):
     if spill:
         meta = {"sheet": task["sheet"], "spill_anchor": target[1], "spill_range": extent}
         writes[0].update(meta)
+        if reduction:
+            # Publication must preserve the OOXML array reservation. A
+            # closed scalar reduction does not introduce a spill reference.
+            writes[0]["array_reduction"] = True
         for i, pos in enumerate(current[1:], 1):
             item = matrix[i // nc][i % nc]
             writes.append({**meta, "cell": pos, "kind": "value",
@@ -1581,7 +1593,8 @@ def _withhold_unrepresentable_amounts(task, rows, matrix, writes, evidence):
     """Keep independently proved report fields when Excel cannot store a numeric value."""
     from .workbooks import precision_issues
     op = task["operation"]
-    if (not op.get("observed_scheme_listing") and "sales_return_report" not in op) or op.get("partial_output_contract") != 1:
+    if (not op.get("observed_scheme_listing") and "sales_return_report" not in op
+            and "observed_comparison" not in op) or op.get("partial_output_contract") != 1:
         return
     issues = precision_issues(writes)
     if not issues:

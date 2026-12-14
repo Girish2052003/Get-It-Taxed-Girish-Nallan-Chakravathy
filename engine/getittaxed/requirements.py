@@ -75,6 +75,7 @@ def _explicit_requirements(sheet, ref):
     text = ref.get("text")
     if not isinstance(text, str):
         return
+    yield from _addressed_scalar(sheet, ref)
     for match in _EXPLICIT_DESTINATION.finditer(text):
         target = match.group("target").replace("$", "").upper()
         if address(target):
@@ -138,6 +139,47 @@ _COMPARATORS = {
     "eq": ("=", "equal to", "exactly"),
     "ne": ("!=", "<>", "≠", "not equal to"),
 }
+
+
+def _addressed_scalar(sheet, ref):
+    """Pin new same-sheet scalar captions independently of the compiler."""
+    location = r"(?:cell\s+)?(\$?[A-Za-z]{1,3}\$?[1-9]\d{0,6})"
+    payload = ref["text"].strip().removesuffix(".").rstrip()
+    prefix = re.fullmatch(r"(?:output|result)\s+" + location + r"\s*:\s*(.+)", payload, re.I)
+    if prefix:
+        target, operation = prefix.groups()
+    else:
+        delivered = re.fullmatch(r"(.+?)\s+and\s+(?:put|enter|write|place|display|show|record|report)\s+"
+                                 r"(?:the\s+)?(?:result|answer|value|total)\s+(?:in|into|at|to)\s+" + location,
+                                 payload, re.I)
+        if not delivered:
+            delivered = re.fullmatch(r"((?:write|enter|report|record|display|show|put)\s+.+?)\s+to\s+" +
+                                     location, payload, re.I)
+            if not delivered or re.search(r"\swhere\s", delivered[1], re.I):
+                return
+        operation, target = delivered.groups()
+    target = target.upper().replace("$", "")
+    op_words = "|".join(re.escape(token) for words in _COMPARATORS.values() for token in words)
+    parts = re.fullmatch(
+        r"(?:(?:write|enter|report|record|display|show|put|calculate|compute)\s+(?:the\s+)?)?"
+        r"(count|number|sum|total|average|mean|minimum|maximum|median)\s+(?:of\s+)?"
+        r"(\[[^\[\]]+\]|rows|records|transactions|entries|items|instances|occurrences)"
+        r"(?:\s+where\s+\[([^\[\]]+)\]\s*(?:is\s+)?(" + op_words + r")\s*([+-]?\d+(?:\.\d+)?))?",
+        operation, re.I)
+    if not parts or not address(target):
+        return
+    verb, subject, field, comparator, value = parts.groups()
+    metric = _EXPLICIT_METRICS[verb.casefold()]
+    if metric == "count" and subject.startswith("["):
+        metric = "count_nonblank"
+    result = {"sheet": sheet, "target": target, "metric": metric,
+              "description": "Evaluate the scalar named by the original output directive.", "refs": [ref]}
+    if field:
+        operator = next(k for k, words in _COMPARATORS.items() if comparator.casefold() in words)
+        result["predicates"] = [{"field": field.strip(), "op": operator, "value": value}]
+    yield result
+
+
 _NUMBER = re.compile(r"(?<![\w.])[+-]?\d+(?:,\d{3})*(?:\.\d+)?(?!\w|\.\d)")
 
 

@@ -10,6 +10,18 @@ from getittaxed.demo import create_demo
 
 
 class LocalFinancialDiagnostic(unittest.TestCase):
+    def test_decision_rejection_metadata_does_not_export_workbook_text(self):
+        private = "a local path, model response or workbook label"
+        sample = {"rejections": [
+            {"attempt": 2, "stage": "expansion", "fields": ["comparison", "output_7", private], "reason": private},
+            {"attempt": 3, "stage": "review", "fields": ["column_2", "column_1 | " + private]},
+            {"attempt": 4, "stage": private, "fields": []},
+            {"attempt": False, "stage": "decision", "fields": ["source_row"]}]}
+        self.assertEqual(diag._rejections(sample), [
+            {"attempt": 2, "stage": "expansion", "fields": ["comparison", "output_7"]},
+            {"attempt": 3, "stage": "review", "fields": ["column_2"]}])
+        self.assertEqual(diag._rejections({"failure": private}), [])
+
     def trial(self, wrong=False):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)

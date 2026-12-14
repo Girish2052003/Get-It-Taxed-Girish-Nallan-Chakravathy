@@ -126,6 +126,10 @@ def _numeric_cells(ev, args):
 def _stats(ev, name, args):
     if name in {"ROWS", "COLUMNS"}:
         base._arity(name, args, 1)
+        if isinstance(args[0], base.ScalarFilterFallback):
+            # Calc can return #VALUE! even when the direct fallback value
+            # is valid. This is a compatibility gap, not an IFERROR input.
+            raise ValueError(f"{name} cannot verify the shape of an empty FILTER with a scalar fallback")
         matrix = base._matrix(args[0])
         return ev.number(len(matrix) if name == "ROWS" else len(matrix[0]))
     if name == "SUMPRODUCT":

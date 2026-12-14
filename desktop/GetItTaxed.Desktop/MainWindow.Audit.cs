@@ -416,6 +416,7 @@ public partial class MainWindow
 
     private void RenderActiveRun()
     {
+        checkLiveReview?.Invoke();
         ActiveRunCard.Visibility = Visibility.Visible;
         string status = activeRun.Text("status");
         JsonNode? progress = activeRun?["progress"];
@@ -538,6 +539,7 @@ public partial class MainWindow
     private void ClearHistoryDetails()
     {
         historyDetailsRevision++;
+        clearHistoryReview?.Invoke();
         historyRun = null;
         RunDetailsCard.Visibility = Visibility.Collapsed;
         ReportsList.ItemsSource = Array.Empty<ReportRow>();
@@ -557,6 +559,7 @@ public partial class MainWindow
             return;
         }
         record["run_id"] ??= runId;
+        string previousReport = CorrectionRunId == runId ? CorrectionReportPath : "";
         historyRun = record;
         RunDetailsCard.Visibility = Visibility.Visible;
         HistoryDetailsTitle.Text = $"{PathName(record.Text("template_path"))} · {JsonFields.Label(record.Text("status"))}";
@@ -574,6 +577,7 @@ public partial class MainWindow
         var reports = record["reports"].Entries().Select(item => item.TextValue(item.Text("path")))
             .Where(path => path.Length > 0).Select(path => new ReportRow(path, PathName(path))).ToArray();
         ReportsList.ItemsSource = reports;
+        ReportsList.SelectedItem = reports.FirstOrDefault(r => r.Path == previousReport);
         ReportsList.Visibility = reports.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         ReportsEmpty.Visibility = reports.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
 
@@ -606,8 +610,12 @@ public partial class MainWindow
         }.Where(value => value.Length > 0));
     }
 
-    private void ReportSelection_Changed(object sender, SelectionChangedEventArgs args) =>
+    private void ReportSelection_Changed(object sender, SelectionChangedEventArgs args)
+    {
+        clearHistoryReview?.Invoke();
         OpenReportButton.IsEnabled = ReportsList.SelectedItem is ReportRow;
+        RefreshCorrectionAvailability();
+    }
 
     private async void OpenReport_Click(object sender, RoutedEventArgs args) =>
         await ExecuteUiAsync(() =>

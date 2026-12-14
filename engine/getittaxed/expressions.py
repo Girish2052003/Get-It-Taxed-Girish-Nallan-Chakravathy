@@ -456,16 +456,16 @@ def _bounded_text(value):
     return value
 
 
-def _evaluate(expression, variables, rounding, independent, date_system):
+def _evaluate(expression, variables, rounding, independent, date_system, array_context=False):
     parser = _Parser(expression)
     tree = parser.parse()
     if parser.items[parser.index][0] != "end":
         raise ExpressionError("Unexpected trailing tokens")
     try:
         evaluator = _Evaluator(variables, independent, date_system, parser.excel)
-        evaluator.arrays = parser.excel and any(
+        evaluator.arrays = parser.excel and (array_context or any(
             t == "name" and arrays.function_name(name) in arrays.FUNCTIONS and parser.items[i+1][1] == "("
-            for i, (t, name) in enumerate(parser.items))
+            for i, (t, name) in enumerate(parser.items)))
         result = evaluator.visit(tree)
     except fx.FormulaError as exc:
         raise ExpressionError(exc.code + ': ' + str(exc)) from exc
@@ -487,14 +487,14 @@ def _evaluate(expression, variables, rounding, independent, date_system):
     return result
 
 
-def evaluate(expression, variables, *, rounding=None, date_system="1900"):
+def evaluate(expression, variables, *, rounding=None, date_system="1900", array_context=False):
     """Evaluate an exact expression; nonterminating decimal results require rounding."""
-    return _evaluate(expression, variables, rounding, False, date_system)
+    return _evaluate(expression, variables, rounding, False, date_system, array_context)
 
 
-def evaluate_independent(expression, variables, *, rounding=None, date_system="1900"):
+def evaluate_independent(expression, variables, *, rounding=None, date_system="1900", array_context=False):
     """Recalculate with independent rational arithmetic and a shared validated grammar."""
-    return _evaluate(expression, variables, rounding, True, date_system)
+    return _evaluate(expression, variables, rounding, True, date_system, array_context)
 
 
 def inspect_expression(expression, *, generated=False):

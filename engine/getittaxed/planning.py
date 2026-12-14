@@ -559,6 +559,7 @@ class TemplatePlanner:
                     state["attempt_start_calls"] = started_calls
             atomic_json(self.state_path, self.state)
             self.emit({"message": f"Interpreting {identity} (attempt {state['attempts']} of {max_attempts})", "completed": 0, "total": 0})
+            checkpoint_stage = "proposal"
             try:
                 payload = {"input": data, "previous_failure": state.get("failure"), "attempt": state["attempts"]}
                 proposal = state.get("proposal")
@@ -572,11 +573,14 @@ class TemplatePlanner:
                     if form is None:
                         proposal = self._ask(proposal_role, system, payload, schema, state)
                     else:
+                        checkpoint_stage = "decision"
                         decisions = form.request(self.gateway, proposal_role, SECURITY, payload)
+                        checkpoint_stage = "expansion"
                         proposal = self._expand_decisions(form, decisions, data, schema)
                         state["decisions"] = decisions
                     _cancelled(self.cancel)
                     if checker:
+                        checkpoint_stage = "validation"
                         if data.get("phase") == "plan":
                             state["last_candidate"] = proposal
                         checker(copy.deepcopy(proposal))
@@ -584,6 +588,7 @@ class TemplatePlanner:
                     state["proposal"] = proposal
                     atomic_json(self.state_path, self.state)
                 if review_role is not None:
+                    checkpoint_stage = "review"
                     if form is not None:
                         if proposal != self._expand_decisions(form, state.get("decisions"), data, schema):
                             raise PlanError("Retained model decisions do not reproduce the proposed interpretation.")
@@ -632,6 +637,13 @@ class TemplatePlanner:
                     raise
                 raise PlanningPaused(str(exc)) from exc
             except (ProviderError, ValueError, TypeError, KeyError) as exc:
+                # The last failure can obscure earlier decision errors. Keep
+                # bounded field identifiers only, never raw replies or evidence.
+                if self._form(data) is not None:
+                    from .guided_planning import DecisionConflict
+                    fields = exc.fields[:32] if isinstance(exc, DecisionConflict) else []
+                    state.setdefault("rejections", []).append({
+                        "attempt": state["attempts"], "stage": checkpoint_stage, "fields": fields})
                 state.pop("waiting_reason", None)
                 state.pop("waiting_details", None)
                 state.pop("waiting_category", None)

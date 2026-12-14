@@ -1,0 +1,244 @@
+"""Finite admission and publication checks for observed prices at moved locations."""
+
+from copy import deepcopy
+from fractions import Fraction
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from openpyxl import Workbook, load_workbook
+from openpyxl.styles import PatternFill
+
+from getittaxed import execution, service, sources, workbooks
+from getittaxed.deterministic import DeterministicPlanner
+
+
+class ObservedPrices(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.src = self.root / "source"
+        self.src.mkdir()
+        self.template = self.root / "plan.xlsx"
+        self.counter = 0
+
+    @staticmethod
+    def save(path, rows, merge=()):
+        wb = Workbook()
+        wb.active.title = "Renamed"
+        for row in rows:
+            wb.active.append(row)
+        for number in merge:
+            wb.active.merge_cells(start_row=number, start_column=1, end_row=number, end_column=wb.active.max_column)
+        wb.save(path)
+        wb.close()
+
+    def master(self, instructions, columns, policy="Remove exact repeats"):
+        self.save(self.template, [["Company: Wave"], ["Period: Q1 2126"],
+                                  ["Repeated source rows", policy] if policy else [],
+                                  [], [instructions], [None, None, *columns]])
+
+    def export(self, title, labels, rows, filename="arbitrary", office="Delta"):
+        self.save(self.src / (filename + ".xlsx"),
+                  [["Wave"], ["Branch: " + office], [title], ["From: 01-Jan-26 To: 31-Mar-26"], [], labels, *rows],
+                  [1, 2, 3, 4, *(i for i, row in enumerate(rows, 7) if len(row) == 1)])
+
+    def plan(self):
+        snapshot = workbooks.inspect_template(self.template)
+        inventory = sources.index_sources(self.src, self.root / "cache")
+        self.counter += 1
+        self.planned = DeterministicPlanner(self.root / f"run{self.counter}").build(snapshot, inventory)
+        self.context = {"template_path": str(self.template), "inventory": inventory, "upstream": {},
+                        "cell_input_policy": execution.build_cell_input_policy(self.planned, snapshot)}
+        (task,) = self.planned["tasks"]
+        if task["kind"] == "table":
+            self.scopes = service.discover_scopes(self.planned, inventory, context=self.context)
+            self.context["scope"] = self.scopes[0]
+        return task
+
+    def execute(self, task, expected="partial"):
+        self.assertEqual("table", task["kind"], task["operation"].get("reason"))
+        result = execution.execute_task(task, self.context)
+        self.assertEqual(expected, result["status"], result.get("reason"))
+        if expected != "unresolved":
+            receipt = execution.verify_task(task, result, self.context)
+            self.assertTrue(receipt["passed"], receipt.get("reason"))
+        return result
+
+    def batch(self, rows=None, policy="Remove exact repeats"):
+        self.master("Show products in the same batch with distinct prices",
+                    ["Lot", "Product name", "Pack", "Maker", "Quantity", None, "Price", "Variance %"], policy)
+        self.labels = ["Company", "Rack", "Item Name", "Pack", "Qty", "Batch", "Rate"]
+        if rows is None:
+            rows = [
+                ["Wave", "A", "Gem", "Small", 3, "0001", "3.20"],
+                ["Wave", "A", "Gem", "Small", 3, "0001", "3.20"],
+                ["Wave", "B", "Gem", "Small", 6, "0001", 3.2],
+                ["Wave", "B", "Gem", "Large", 6, "0001", 2],
+                ["Tide", "B", "Gem", "Small", 6, "0001", 9],
+                ["Wave", "B", "Gem", "Small", 0, "1", 2],
+                ["Wave", "C", "Gem", "Small", 2, "1", "1.99999999999999"],
+            ]
+        self.export("Multi-rate items", self.labels, rows)
+        return self.plan()
+
+    def bill(self, rows=None):
+        self.master("List of items by bill with selling rate below both retail price and purchase rate",
+                    ["Bill no", "Date", "Code", "Product", "Pack", "Batch", "Customer", "Qty",
+                     "Selling rate", "Purchase price", "PTR", "Variation per unit", "Value variance"])
+        self.labels = ["Barcode", "Date", "Party name", "Pack", "Item", "Quantity", "Invoice no", "Batch",
+                       "Price to retailer", "Purchase price", "S.Rate"]
+        if rows is None:
+            common = ["001", "2126-01-03", "Client", "Pack", "Gem"]
+            yes = [*common, 0, "0007", "A", 9, 7, 5]
+            rows = [
+                ["Manufacturer: North"], yes, yes,
+                [*common, 3, "0008", "A", 9, 7, 7],
+                [*common, 4, "0009", "B", 8, 1, 4],
+                [*common, 9, "0010", "B", 3, 9, 3],
+                ["Manufacturer: South"], yes,
+                [*common, 2, "0011", "C", 10, 11, 9],
+            ]
+        self.export("Items sold below PTR", self.labels, rows)
+        return self.plan()
+
+    def test_batch_membership_uses_complete_identity_distinct_exact_rates_and_new_locations(self):
+        task = self.batch()
+        result = self.execute(task)
+        self.assertEqual(12, len(result["writes"]))
+        self.assertEqual(["J7", "J8"], [c["cell"] for c in result["unresolved_cells"]])
+        self.assertEqual(["1", "Gem", "Small", "Wave", "0", "2"], result["value"][0][:6])
+        self.assertEqual("1.99999999999999", result["value"][1][5])
+        self.assertEqual(1, len(result["evidence"]["source_repeats"][0]["decisions"]))
+        comparison = result["evidence"]["price_comparison"]
+        self.assertEqual(4, comparison["batch_groups"])
+        self.assertEqual(1, comparison["different_rate_groups"])
+        self.assertEqual(1, len(comparison["selected_nonpositive_quantities"]))
+        self.assertTrue(all(u["category"] == "ambiguous" for u in result["unresolved_cells"]))
+
+    def test_bill_preserves_section_identity_exact_zero_and_both_strict_tests(self):
+        task = self.bill()
+        result = self.execute(task)
+        self.assertEqual(["0007", "0007", "0011"], [r[0] for r in result["value"]])
+        self.assertEqual(33, len(result["writes"]))
+        self.assertEqual(6, len(result["unresolved_cells"]))
+        for row in result["value"]:
+            self.assertLess(Fraction(row[8]), min(map(Fraction, row[9:11])))
+        comparison = result["evidence"]["price_comparison"]
+        self.assertEqual(6, comparison["observed_count"])
+        self.assertEqual(2, len(comparison["selected_nonpositive_quantities"]))
+        self.assertEqual(2, len(result["evidence"]["comparison_sources"][0]["sections"]))
+        self.assertIn("benchmark", result["unresolved_cells"][0]["reason"])
+        forged = deepcopy(result)
+        forged["evidence"]["price_comparison"]["selected_count"] = 2
+        self.assertFalse(execution.verify_task(task, forged, self.context)["passed"])
+
+    def test_missing_fields_dates_or_unproved_sections_fail_atomically(self):
+        valid = ["01", "2126-01-03", "A", "Box", "Gem", 9, "006", "B", 9, 8, 6]
+        for rows in ([valid, [*valid[:-1], None]], [["Heading"], valid], [valid, ["Manufacturer: North"]],
+                     [[valid[0], "2126-04-01", *valid[2:]]]):
+            with self.subTest(rows=rows):
+                self.assertFalse(self.execute(self.bill(rows), "unresolved").get("writes"))
+        self.assertEqual("ambiguous", self.execute(self.batch(policy=None), "unresolved")["category"])
+
+    def test_cross_office_population_and_competing_exports_never_mix(self):
+        self.batch([["Wave", "A", "Gem", "Small", 3, "0001", "3.20"]])
+        records = [["Wave", "B", "Gem", "Small", 4, "0001", 2]]
+        self.export("Multi-rate items", self.labels, records, filename="second", office="Bay")
+        task = self.plan()
+        self.assertEqual(2, len(self.scopes))
+        for scope in self.scopes:
+            self.context["scope"] = scope
+            self.assertEqual("no_matching_records", self.execute(task, "computed")["outcome"])
+        self.export("Multi-rate items", self.labels, records, filename="third", office="Delta")
+        self.assertEqual("unresolved", self.plan()["kind"])
+
+    def test_unapproved_switches_of_measure_variance_or_placement_fail_grounding(self):
+        task = self.bill()
+        for change in ("switch", "invent", "remove", "target"):
+            altered = deepcopy(task)
+            op = altered["operation"]
+            if change == "switch":
+                op["relation"]["fields"]["retail"] = "Purchase price"
+            elif change == "invent":
+                op["columns"][-1] = {"heading": "Value variance", "expression": "([sale]-[purchase])*[quantity]"}
+            elif change == "remove":
+                del op["observed_comparison"]
+            else:
+                altered["target"] = "C9"
+            self.assertEqual("ungrounded_requirement", self.execute(altered, "unresolved")["category"])
+
+    def test_published_partial_keeps_ambiguity_spacer_and_original_text(self):
+        self.batch()
+        wb = load_workbook(self.template)
+        for row in (7, 8):
+            for col in range(3, 11):
+                wb.active.cell(row, col).fill = PatternFill(patternType="solid")
+        wb.active["H7"] = "Keep this note"
+        caption = wb.active["A5"].value
+        wb.save(self.template)
+        wb.close()
+        subprocess.run([sys.executable, "-B", "-m", "getittaxed", "run", "--mode", "deterministic",
+                        "--data-dir", str(self.root / "state"), "--source", str(self.src),
+                        "--template", str(self.template), "--output", str(self.root / "out")],
+                       capture_output=True, timeout=60)
+        run = json.loads(next((self.root / "state").glob("runs/*/run.json")).read_text())
+        self.assertEqual("partial", run["status"], run.get("issues", [])[:2])
+        self.assertEqual(12, run["summary"]["verified_cells"], run["issues"][:4])
+        saved = load_workbook(run["reports"][0], data_only=True)
+        self.assertEqual(caption, saved.active["A5"].value)
+        self.assertEqual("Keep this note", saved.active["H7"].value)
+        self.assertEqual(0, saved.active["G7"].value)
+        self.assertEqual(2, saved.active["I7"].value)
+        self.assertIsNone(saved.active["J7"].value)
+        self.assertIn("UNRESOLVED", saved.active["J7"].comment.text)
+        saved.close()
+
+    def orders(self, rows, bounds="20% to 80%"):
+        self.save(self.template, [["Company: Wave"], ["Period: Q1 2126"],
+                                  ["Repeated source rows", "Remove exact repeats"], [],
+                                  ["Item-wise list of order shortfalls due to partial fulfillment"],
+                                  [f"List of orders not fulfilled - {bounds} listed"],
+                                  ["Order date", "Order No", "Party Code", "Party Name", "Item Code", "Item Name",
+                                   "Pack", "Avg Sale 3 Mon", "Ord.Qty", "Loss Ord.", "Sale rate",
+                                   "Loss Order Amt", "Issue Qty", "%", "Remarks"]])
+        self.export("Loss of orders",
+                    ["Ord.No", "Ord.Date", "PartyCode", "Party Name", "ItemCode", "Item Name", "Pack", "Avg Sale 3 Mon",
+                     "Ord.Qty", "Loss Ord.", "Sale Rate", "Loss Order Amt.", "Iss.Qty", "%", "Remarks"], rows)
+        return self.plan()
+
+    @staticmethod
+    def order(number, lost, date="2126-03-17", points=None):
+        return [number, date, "007", "Delta", "001", "Gem", "Box", 9, 20, lost, 8, 8 * lost,
+                20 - lost, 5 * lost if points is None else points, "Note"]
+
+    def test_order_checks_both_edges_retains_missing_evidence_and_blocks_code_guess(self):
+        changed = self.order("C", 16)
+        changed[7] = changed[14] = None
+        rows = [["Party Name: [007] Delta"], self.order("A", 4), self.order("B", 3),
+                ["Party Name: [7] Delta"], changed, self.order("D", 17)]
+        result = self.execute(self.orders(rows))
+        self.assertEqual(["A", "C"], [r[1] for r in result["value"]])
+        self.assertEqual(["C9", "H9", "O9"], [u["cell"] for u in result["unresolved_cells"]])
+        self.assertEqual("contradictory", result["unresolved_cells"][0]["category"])
+        self.assertEqual("007", result["value"][0][2])
+        self.assertEqual(27, len(result["writes"]))
+        self.assertEqual(["20", "80"], result["evidence"]["order_comparison"]["inclusive_points"])
+        self.assertTrue(any("Observed partial orders" in issue["reason"] for issue in self.planned["issues"]))
+
+    def test_order_never_uses_ambiguous_dates_unreconciled_facts_or_modified_range(self):
+        bad_amount = self.order("B", 4)
+        bad_amount[11] = 100
+        bad_qty = self.order("C", 4)
+        bad_qty[12] = 4
+        for row in (bad_amount, bad_qty, self.order("A", 4, points=80), self.order("X", 4, date="02/03/2126")):
+            with self.subTest(row=row[0]):
+                self.assertFalse(self.execute(self.orders([row]), "unresolved").get("writes"))
+        task = self.orders([self.order("X", 4, date="22/02/2126"), self.order("Y", 9, date="02/03/2126")])
+        self.assertEqual(30, len(self.execute(task, "computed")["writes"]))
+        task["operation"]["order_loss_bounds"][0] = "30"
+        self.assertEqual("ungrounded_requirement", self.execute(task, "unresolved")["category"])

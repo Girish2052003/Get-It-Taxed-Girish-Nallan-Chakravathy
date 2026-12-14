@@ -127,6 +127,11 @@ jobs:
         path: artifacts/optional-ml/
         if-no-files-found: error
         retention-days: 30
+    - uses: actions/upload-artifact@v4
+      with:
+        name: ML-receipts-model-assets
+        path: artifacts/optional-ml/*.json
+        if-no-files-found: error
   optional-ml-packs:
     name: Build checked optional ML packs (${{ matrix.platform }})
     needs: optional-ml-models
@@ -204,6 +209,11 @@ jobs:
         path: artifacts/optional-ml/
         if-no-files-found: warn
         retention-days: 30
+    - uses: actions/upload-artifact@v4
+      with:
+        name: ML-receipts-${{ matrix.platform }}
+        path: artifacts/optional-ml/*.json
+        if-no-files-found: error
   financial-scale:
     name: Verify saved financial results across 10000 unique workbooks
     runs-on: ubuntu-24.04
@@ -550,7 +560,7 @@ jobs:
     - targets
   installed-evidence:
     name: Reconcile installed and repeated financial results
-    needs: [engine, financial-scale, source-scale, windows, posix, universal-install, universal-posix-install]
+    needs: [engine, optional-ml-models, optional-ml-packs, financial-scale, source-scale, windows, posix, universal-install, universal-posix-install]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -582,6 +592,14 @@ jobs:
       with:
         name: Source-scale-validation
         path: incoming/Source-scale-validation
+    - uses: actions/download-artifact@v4
+      with:
+        name: Lifelong-learning-validation
+        path: incoming/Lifelong-learning-validation
+    - uses: actions/download-artifact@v4
+      with:
+        pattern: ML-receipts-*
+        path: incoming
     - name: Require this workflow's installed programs, selection cases and physical measurements
       env:
         PYTHONPATH: engine

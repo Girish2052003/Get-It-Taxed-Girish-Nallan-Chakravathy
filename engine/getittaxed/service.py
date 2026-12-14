@@ -560,7 +560,7 @@ def final_accountability(plan, template, outcome, *, provisional_task=None):
             classification = classifications.get(key)
             operation = effective_tasks[task_id]["operation"]
             if (kind == "table" and ("invoice_margin" in operation or "observed_scheme_listing" in operation
-                    or "sales_return_report" in operation)
+                    or "sales_return_report" in operation or "observed_comparison" in operation)
                     and table_contains(task_id, key) and write.get("kind") == "value"
                     and classification and classification["kind"] == "blank" and not classification.get("task_id")
                     and key in originals and originals[key].get("value") is None
@@ -2218,6 +2218,9 @@ class Application:
         if method == "audit.modes":
             from .modes.controller import catalog
             return catalog()
+        if method == "audit.review":
+            from .audit_review import review
+            return review(self, params)
         if method in {"audit.scopes", "audit.cancel_scope"}:
             from . import audit_scopes
             return audit_scopes.dispatch(self, method, params)
@@ -2364,7 +2367,7 @@ def _serve_transport(data_dir, protocol_input):
                 request = json.loads(line, object_pairs_hook=unique_fields)
                 if not isinstance(request, dict) or not isinstance(request.get("id"), str):
                     raise ValueError("Invalid application request.")
-                if request["method"].startswith(("corrections.", "intelligence.alia.", "intelligence.behavior.", "intelligence.provisioning.")) or request["method"] == "intelligence.label_candidates" or request["method"] in {"workspace.clarify", "workspace.bind_snapshot", "audit.export", "audit.consolidation.options", "audit.consolidate", "workspace.ocr.inspect", "workspace.ocr.confirm", "workspace.discover", "workspace.run", "workspace.save", "workspace.reset", "workspace.settings", "models.list", "models.test", "models.catalog", "models.capabilities", "models.local.recommendations", "hardware.discover", "credentials.unlock", "updates.check", "updates.download", "updates.inspect", "acceptance.compare", "audit.reconfigure", "memory.import_history", "memory.export", "memory.backup", "memory.import", "memory.approve", "memory.delete", "memory.feedback", "intelligence.train", "intelligence.evaluate", "intelligence.promote", "intelligence.rollback", "intelligence.export", "intelligence.import", "intelligence.forget", "intelligence.feedback", "intelligence.demo", "intelligence.runtime.import", "intelligence.runtime.status", "intelligence.recommendations", "intelligence.preference", "intelligence.status", "intelligence.algorithms"}:
+                if request["method"].startswith(("corrections.", "intelligence.alia.", "intelligence.behavior.", "intelligence.provisioning.")) or request["method"] == "intelligence.label_candidates" or request["method"] in {"audit.review", "workspace.clarify", "workspace.bind_snapshot", "audit.export", "audit.consolidation.options", "audit.consolidate", "workspace.ocr.inspect", "workspace.ocr.confirm", "workspace.discover", "workspace.run", "workspace.save", "workspace.reset", "workspace.settings", "models.list", "models.test", "models.catalog", "models.capabilities", "models.local.recommendations", "hardware.discover", "credentials.unlock", "updates.check", "updates.download", "updates.inspect", "acceptance.compare", "audit.reconfigure", "memory.import_history", "memory.export", "memory.backup", "memory.import", "memory.approve", "memory.delete", "memory.feedback", "intelligence.train", "intelligence.evaluate", "intelligence.promote", "intelligence.rollback", "intelligence.export", "intelligence.import", "intelligence.forget", "intelligence.feedback", "intelligence.demo", "intelligence.runtime.import", "intelligence.runtime.status", "intelligence.recommendations", "intelligence.preference", "intelligence.status", "intelligence.algorithms"}:
                     slow_requests.submit(respond, request)
                 else:
                     respond(request)

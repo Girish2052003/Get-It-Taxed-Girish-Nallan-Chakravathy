@@ -67,3 +67,37 @@ class InstalledMatrix(unittest.TestCase):
         ):
             rows = verifier.load(path)["requirements"]
             self.assertEqual(verifier.identity([[r["id"], r["requirement"]] for r in rows]), digest)
+
+    def test_trial_comparison_requires_two_controlled_arms_and_independent_financial_runs(self):
+        def sample(active, number):
+            checked = [dict(passed=True, branch=branch, cell=cell, expected="1.0", actual="1")
+                       for branch in ("One", "Two") for cell in ("B1", "B2", "B3")]
+            hits = int(active and number > 1)
+            return dict(arm="learning_on" if active else "learning_off", round=number, recommendation_trials=4,
+                        useful_recommendations=hits * 4, recommendation_usefulness=hits, recommendation_seconds=.04,
+                        ordinary_interaction_events=int(active)*4, training_seconds=.2,
+                        financial=dict(checked_output_cells=6, status="verified", correct=True,
+                                       missing_expected_branches=[], checks=checked, unresolved_cells=0,
+                                       llm_requests=0, llm_tokens=0, run_id=f"{4*int(active)+number:032x}",
+                                       host_resident_bytes_after=101, elapsed_seconds=3.0, host_cpu_seconds=.5))
+        identity = {"commit":"example"}
+        receipt = dict(version=1, status="passed", synthetic=True, identity=identity,
+                       acceptance=dict(all_saved_financial_outputs_match_independent_fixture_expectations=True,
+                                       held_out_future_session_usefulness_improves=True,
+                                       cold_start_did_not_claim_learning=True, disabled_arm_kept_interaction_storage_off=True),
+                       rounds=[sample(active,n) for n in range(1,5) for active in (False,True)],
+                       summary=dict(financial_trials=8, financial_trials_correct=8, mean_audit_seconds_on=3.,
+                                    mean_audit_seconds_off=3., warm_recommendation_usefulness_on=1.,
+                                    warm_recommendation_usefulness_off=0.))
+        results = matrix.compare_learning(receipt,identity)
+        self.assertEqual(results["on"]["mean_host_cpu_seconds"], .5)
+        for modify in (lambda d:d["rounds"].pop(), lambda d:d.update(identity={}),
+                       lambda d:d["rounds"][0].update(ordinary_interaction_events=1),
+                       lambda d:d["rounds"][1]["financial"].update(host_cpu_seconds=float("nan")),
+                       lambda d:d["rounds"][2]["financial"].update(run_id=d["rounds"][0]["financial"]["run_id"]),
+                       lambda d:d["rounds"][0]["financial"]["checks"][0].update(actual="0.99"),
+                       lambda d:d["summary"].update(mean_audit_seconds_on=.8)):
+            bad = copy.deepcopy(receipt)
+            modify(bad)
+            with self.assertRaises(ValueError):
+                matrix.compare_learning(bad,identity)

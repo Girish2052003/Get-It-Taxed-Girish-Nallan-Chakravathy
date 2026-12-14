@@ -25,6 +25,10 @@ class Area:
     rows: tuple
 
 
+class ScalarFilterFallback(Area):
+    """A scalar if_empty value is publishable, but its dimensions are ambiguous."""
+
+
 @dataclass(frozen=True)
 class Blank:
     """An explicitly verified empty worksheet cell, never missing evidence."""
@@ -294,8 +298,12 @@ def _lookup(ev, name, args):
             raise ValueError("A rectangular INDEX needs an explicit row and column")
         if len(args) == 2 and len(matrix) == 1:
             row, col = 1, row
-        if not (1 <= row <= len(matrix) and 1 <= col <= len(matrix[0])):
-            raise ValueError("INDEX is outside the verified range")
+        if row <= 0 or col <= 0:
+            # Zero can request a whole vector. It is not a missing element
+            # that IFERROR may replace with a fabricated scalar.
+            raise ValueError("INDEX needs supported positive scalar coordinates")
+        if row > len(matrix) or col > len(matrix[0]):
+            raise FormulaError("#REF!", "INDEX is outside the verified range")
         return matrix[row-1][col-1]
     match_mode, search_mode = 0, 1
     if name in {"VLOOKUP", "HLOOKUP"}:

@@ -36,7 +36,58 @@ SCOPE_LABELS = {
 }
 OUTPUT_MARKERS = {"?", "tbd", "[output]", "<output>", "output", "result", "to be calculated"}
 MATERIAL = re.compile(r"\b(?:write|enter|report|record|display|show|put|list|select|lookup|calculate|compute|where|include|exclude|must|should|having|threshold|group by|sort by|deduplicate|closing stock basis|source header|detail records|apply|use approved|review|reassess|reconcile|identify|assess|investigate|verify|ensure|check|prepare|populate|provide|obtain|derive|normalize)\b", re.I)
-DESTINATION = re.compile(r"\s+(?:(?:starting|beginning)\s+)?(?:in|into|at)\s+(?:cell\s+)?(?:(?:'(?P<quoted>(?:[^']|'')+)'|(?P<plain>[A-Za-z_][\w .-]*))!)?(?P<cell>\$?[A-Za-z]{1,3}\$?[1-9][0-9]{0,6})\s*\.?$", re.I)
+_ADDRESS = (r"(?:cell\s+)?(?:(?:'(?P<quoted>(?:[^']|'')+)'|(?P<plain>[A-Za-z_][\w .-]*))!)?"
+            r"(?P<cell>\$?[A-Za-z]{1,3}\$?[1-9][0-9]{0,6})")
+DESTINATION = re.compile(r"\s+(?:(?:starting|beginning)\s+)?(?:in|into|at)\s+" + _ADDRESS + r"\s*\.?$", re.I)
+_PREFIX = re.compile(r"(?:output|result)\s+" + _ADDRESS + r"\s*:\s*", re.I)
+_PROHIBITED = re.compile(r"(?:do\s+not|don['’]t|never|avoid)\s+(?:output|populate|fill|write\s+(?:to|in))\s+"
+                         + _ADDRESS + r"(?=\s|[:.!?]|$)", re.I)
+_TO = re.compile(r"\s+to\s+" + _ADDRESS + r"\s*\.?$", re.I)
+_DELIVERY = re.compile(r"\s+and\s+(?:put|enter|write|place|display|show|record|report)\s+"
+                       r"(?:the\s+)?(?:result|answer|value|total)\s*$", re.I)
+_SCALAR = re.compile(r"(?:(?:write|enter|report|record|display|show|put|calculate|compute)\s+(?:the\s+)?)?"
+                     r"(?:" + AGG_PATTERN + r")\s+(?:of\s+)?"
+                     r"(?:\[[^\[\]\r\n]+\]|rows|records|transactions|entries|items|instances|occurrences)"
+                     r"(?:\s+where\s+.+)?\.?$", re.I)
+
+
+def directed_caption(text):
+    """Resolve the destination before interpreting the original operation.
+
+    A trailing 'to' may be part of a comparison or expression. Only accept
+    the shorthand immediately after an unambiguous scalar subject, or after
+    an explicit delivery clause. Keep the unmodified citation separately.
+    """
+    if negative := _PROHIBITED.match(text):
+        # Keep a prohibition attached to its address. It must conflict with
+        # any positive claim on that cell, regardless of inventory order.
+        return negative, text
+    prefix = _PREFIX.match(text)
+    suffix = DESTINATION.search(text)
+    to = _TO.search(text)
+    if prefix:
+        body = text[prefix.end():].strip()
+        if suffix or to or _PREFIX.match(body) or not _SCALAR.fullmatch(body):
+            raise RuleError("ambiguous", "A prefixed output needs one scalar operation and one destination.", clause=text)
+        return prefix, body
+    if re.match(r"(?:output|result)\s+(?:cell\s+)?\$?[A-Z]{1,3}\$?\d+\b", text, re.I):
+        raise RuleError("ambiguous", "Use one explicit output address followed by a colon and a scalar operation.", clause=text)
+    matched = suffix or to
+    if not matched:
+        return None, text
+    body = text[:matched.start()].strip()
+    if DESTINATION.search(body) or _TO.search(body):
+        raise RuleError("ambiguous", "A caption cannot place one value at two destinations.", clause=text)
+    delivery = _DELIVERY.search(body)
+    if delivery:
+        primary = body[:delivery.start()].strip()
+        if not _SCALAR.fullmatch(primary) or DESTINATION.search(primary) or _TO.search(primary):
+            raise RuleError("ambiguous", "The result must refer to one complete scalar operation.", clause=text)
+        return matched, primary
+    if to and (not _SCALAR.fullmatch(body) or re.search(r"\swhere\s", body, re.I)
+               or not re.match(r"(?:write|enter|report|record|display|show|put)\s+", body, re.I)):
+        return None, text
+    return matched, body
 
 
 def records(template):
@@ -393,6 +444,86 @@ def _following_modifiers(ref, sheet, original):
     return modifiers
 
 
+def _report_subtitle(ref, sheet, scope):
+    """Recognize descriptive masthead context only with a corroborating layout.
+
+    The second of two equally wide merged bands can state the team's purpose
+    or describe signed inputs. Neither licenses a new operation, filter or
+    currency conversion. Keep its exact location and the corroborating outputs.
+    """
+    if "cell" not in ref or not re.search("[•·]", ref["text"]):
+        return None
+    parts = [normalized(x) for x in re.split("[•·]", ref["text"])]
+    if len(parts) not in (2, 3) or not re.fullmatch(
+            r"[a-z]+(?: [a-z]+){0,2} (?:team|desk|office|department|unit|division|close|statement|summary)",
+            parts[0]):
+        return None
+    if re.search(r"\b(?:no|not|only|except|never|omit|ignore|without|must|should|less|more|under|over|before|after|"
+                 r"including|excluding|filter|last|current|prior|previous|next|this|branch|company|year|month|week|"
+                 r"period|from|sort|by|and|or|minus|plus|limit|adjust|convert|reverse|positive|negative)\b",
+                 parts[0] + " " + parts[1]) or MATERIAL.search(parts[0]):
+        return None
+    signed = re.fullmatch(r"(?:(?:posted|recorded|net|gross|line|source) )?"
+                          r"(?:amounts|charges|totals|values|payments|transactions|entries|balances|costs|sales|fees)"
+                          r" include signed (?:adjustments|reversals|returns|refunds|credits|corrections)", parts[1])
+    purpose = re.fullmatch(r"review (?:demand|usage|utilisation|utilization|capacity|volume|activity)"
+                           r" for (?:the|our|an?) ([a-z]+(?: [a-z]+){0,4})", parts[1])
+    if not signed and not (purpose and len(parts) == 2 and not MATERIAL.search(purpose[1])):
+        return None
+    unit = None
+    if len(parts) == 3:
+        declared = re.fullmatch(r"currency in ([a-z]{3}|euros?|us dollars?|pounds sterling|yen|rupees?)", parts[2])
+        if not declared:
+            return None
+        currency = declared[1]
+        unit = {"euro": "EUR", "euros": "EUR", "us dollar": "USD", "us dollars": "USD",
+                "pounds sterling": "GBP", "yen": "JPY", "rupee": "INR", "rupees": "INR"}.get(
+                    currency, currency.upper())
+    row, col = coordinate_to_tuple(ref["cell"])
+    spans = [range_boundaries(x) for x in sheet.get("merged_ranges", [])]
+    widths = {end for start, r, end, stop in spans if start == col and end > col and r == row == stop}
+    if len(widths) != 1 or not any(start == col and end in widths and stop == row-1
+                                   for start, _, end, stop in spans):
+        return None
+    previous, citations = [], []
+    for cell in sheet.get("cells", []):
+        if cell.get("value") is None and not cell.get("formula"):
+            continue
+        r, c = coordinate_to_tuple(cell["address"])
+        if r < row:
+            previous.append((r, c, cell))
+        elif r == row and c != col:
+            return None
+        elif r > row and isinstance(cell.get("value"), str) and not cell.get("formula"):
+            try:
+                location, body = directed_caption(cell["value"].strip())
+                if not location:
+                    continue
+                intent = parse_instruction(body, scope=scope)
+            except RuleError:
+                return None
+            if (location["quoted"] or location["plain"] or intent.get("kind") != "aggregate"
+                    or intent["group_by"] or len(intent["coverage"]) != 1):
+                return None
+            if signed:
+                if intent["aggregate"] != "sum" or intent["filters"] or intent.get("where"):
+                    return None
+                if unit and not re.search(r"(?<![A-Z])" + unit + r"$", intent["field"]):
+                    return None
+            elif intent["aggregate"] != "count" or not intent["filters"]:
+                return None
+            citations.append(_reference(sheet["name"], cell))
+    if not citations or len(previous) != 1:
+        return None
+    r, c, title = previous[0]
+    if (c != col or not isinstance(title.get("value"), str) or title.get("formula")
+            or (col, r, next(iter(widths)), row-1) not in spans):
+        return None
+    return {"role": "signed_source_description" if signed else "report_purpose",
+            "header": _reference(sheet["name"], title), "subtitle": ref,
+            "currency_label": unit, "supported_by": citations}
+
+
 def discover(template):
     original = {(sheet["name"], cell["address"]): cell for sheet in template["sheets"] for cell in sheet.get("cells", [])}
     sheets = {sheet["name"]: sheet for sheet in template["sheets"]}
@@ -402,8 +533,10 @@ def discover(template):
     unlocated = defaultdict(list)
     from ..invoice_reports import discover as invoice_reports
     from ..sales_return_reports import discover as sales_return_reports
+    from ..comparison_reports import discover as comparison_reports
     from ..scheme_reports import discover as scheme_reports
-    for requirement, intent, review in (*invoice_reports(entries), *scheme_reports(entries), *sales_return_reports(entries)):
+    for requirement, intent, review in (*invoice_reports(entries), *scheme_reports(entries),
+                                        *sales_return_reports(entries), *comparison_reports(entries)):
         requirements.append(requirement)
         intents[requirement["sheet"],requirement["target"]] = intent
         used_labels.update((item["sheet"], item["cell"]) for item in requirement["refs"])
@@ -417,12 +550,22 @@ def discover(template):
         text = ref["text"].strip()
         if normalized(text) in OUTPUT_MARKERS:
             continue
-        destination = DESTINATION.search(text)
+        context = _report_subtitle(ref, sheets[ref["sheet"]], scope)
+        if context:
+            scope["metadata"].setdefault("report_context", []).append(context)
+            consumed.add(key)
+            continue
+        try:
+            destination, text = directed_caption(text)
+        except RuleError as exc:
+            issues.append({"category": exc.category, "reason": str(exc), "sheet": ref["sheet"],
+                           **{k: ref[k] for k in ("cell", "instruction_id") if k in ref}})
+            consumed.add(key)
+            continue
         target_sheet, target = ref["sheet"], None
         if destination:
             target_sheet = (destination["quoted"] or destination["plain"] or target_sheet).replace("''", "'")
             target = destination["cell"].replace("$", "").upper()
-            text = text[:destination.start()].strip()
             if target_sheet not in sheets or not address(target):
                 issues.append({"category": "ambiguous", "reason": "The requested output destination does not exist in this workbook.", "sheet": ref["sheet"], "cell": ref.get("cell")})
                 consumed.add(key)

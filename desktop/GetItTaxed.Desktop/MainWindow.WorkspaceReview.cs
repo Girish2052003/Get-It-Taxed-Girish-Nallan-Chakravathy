@@ -77,7 +77,7 @@ public partial class MainWindow
             wsStatus.Text = $"Audit {id} selected. Send this question or add a worksheet and cell address.";
             wsPrompt.Focus(); wsPrompt.BringIntoView();
         });
-        BuildScopedCancellation(parent, () => ReviewedRunId);
+        BuildScopedCancellation(parent, () => ReviewedRunId, history: true);
         BuildConsolidation(parent);
     }
 

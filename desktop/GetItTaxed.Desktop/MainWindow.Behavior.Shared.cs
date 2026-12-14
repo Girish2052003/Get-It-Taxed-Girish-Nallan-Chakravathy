@@ -160,6 +160,8 @@ public partial class MainWindow
         {
             behaviorPending.Clear(); behaviorRevision++; behaviorSuggestion = new(); behaviorVisibleActions = [];
             RenderBehaviorSuggestions([]); behaviorScope = nextScope;
+            clearLiveReview?.Invoke();
+            clearHistoryReview?.Invoke();
             correctionRevision++; correctionEntries = []; correctionReviews.ItemsSource = Array.Empty<CorrectionEntry>();
             correctionDetails.Text = ""; correctionLoadedRun = "";
         }
@@ -484,7 +486,8 @@ public partial class MainWindow
                 "A failed ordinary action did not produce its typed, value-free operational outcome.");
             evidence["request_payload_and_error_text_excluded"] = true;
 
-            await ReadBehaviorSuggestionsAsync();
+            await ExerciseRecommendationDraftAsync();
+            evidence["recommendation_preserved_drafts"] = true;
             LearningRequire(behaviorVisibleActions.Length > 0 && behaviorSuggestion.Number("actions_performed", -1) == 0,
                 "Existing-page suggestions were absent or performed an action without a click.");
             LearningRequire(!behaviorSuggestion.Flag("learned"), "A fresh user session claimed evaluated personalization without independent training groups.");

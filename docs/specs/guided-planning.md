@@ -15,6 +15,16 @@ scope without raising an issue also fail. The next two attempts can use a
 smaller response schema. The original workbook evidence is delivered again.
 The last allowed attempt keeps the complete planning language available.
 
+On the third inventory attempt, a labelled form can put each original heading
+or question immediately next to the model's answer. The second source-mapping
+attempt can use the same presentation. Each option represents exactly one
+choice from the original form, in the same order. Every choice remains
+available. If a key cannot be faithfully represented or the longer request
+would exceed the byte budget, the shorter form remains available. The model
+must answer every question again. No earlier partial answer is copied into
+the new proposal. The engine validates both spellings and checks the same
+expanded declaration. These changes do not add attempts or provider calls.
+
 The agent selects the company and date citations, comparison, branch policy,
 duplicate policy and role of each potential output. Every question permits an
 uncertain answer. A wrong role, invented field, unrecognized key, missing
@@ -67,7 +77,7 @@ contracts.
 
 ## Reproduction
 
-Run `python -m unittest engine.tests.test_guided_planning` with the engine on
+Run `python -m unittest engine.tests.test_guided_planning engine.tests.test_contextual_decisions` with the engine on
 the Python module search path. The local protocol doubles exercise a failed
 retrieval loop and real service execution, including a separate inspection
 schedule with moved cells, reordered fields, duplicate events, an inclusive
@@ -75,3 +85,6 @@ threshold, a leap-day cutoff and a second office. Other cases check altered
 roles and citations, interrupted review, rejected proposals, changed request
 contracts and exhausted attempts. These tests use no downloaded model weights.
 A fresh, source-bound real-model evaluation is required to claim live success.
+The synthetic financial diagnostic records rejected stages and canonical
+field identifiers where available. It omits free-text failures, raw model
+replies and copied worksheet labels from those rejection records.

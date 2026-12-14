@@ -19,6 +19,7 @@ from getittaxed import __version__
 from getittaxed.architecture import architecture_info, installed_platform
 from getittaxed.updates import UpdateError, UpdateManager, sha256_file
 from windows_runtime import require_execution
+from verify_windows_signed_stage import validate_stage
 
 
 def main():
@@ -58,7 +59,9 @@ def main():
     assert require_execution(launcher_architecture, expected_arch, args.allow_emulation) == execution_mode
     assert launcher_architecture["payload_platform"] == payload_platform
 
-    def stage(change=None):
+    signed_stage = {}
+
+    def stage(change=None, *, authenticate=False):
         staging = root / ".update-staging"
         shutil.rmtree(staging, ignore_errors=True)
         incoming = staging / "app"
@@ -67,6 +70,8 @@ def main():
             change(incoming)
         files = {"app/" + path.relative_to(incoming).as_posix(): sha256_file(path)
                  for path in sorted(incoming.rglob("*")) if path.is_file()}
+        if authenticate:
+            signed_stage.update(validate_stage(incoming, payload_platform, files))
         atomic_json(incoming / "installed-release.json", {"version": __version__, "platform": payload_platform, "files": files})
         manager._prepare_activation(root, incoming, rollback=False, wait_pids=[])
         return incoming
@@ -76,7 +81,7 @@ def main():
         assert not (root / "update-transaction.json").exists()
         run("--smoke-test")
 
-    stage()
+    stage(authenticate=True)
     run("--activate", "--no-launch")
     unchanged()
     assert (root / "rollback/GetItTaxed.Desktop.exe").is_file()
@@ -161,7 +166,7 @@ def main():
     checks.append("Stable launcher independently rejected a foreign-platform receipt even when its journal hash was changed to match")
 
     shutil.rmtree(root / ".update-staging", ignore_errors=True)
-    atomic_json(evidence_path, {"status": "passed", "platform": sys.platform, "checks": checks,
+    atomic_json(evidence_path, {"status": "passed", "platform": sys.platform, "checks": checks, "signed_stage": signed_stage,
                                "payload_platform": payload_platform, "runtime_architecture": runtime,
                                "execution_mode": execution_mode, "native_execution": execution_mode == "native",
                                "launcher_architecture": launcher_architecture,

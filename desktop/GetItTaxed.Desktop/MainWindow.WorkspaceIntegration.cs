@@ -154,7 +154,8 @@ public partial class MainWindow
             var bookkeeping = await ExerciseWorkspaceSignsAsync(Click, folder);
             JsonObject firstRun = await ExerciseMaximumProfilesAsync(Click);
             var runtimeReset = await ExerciseSharedRuntimeAsync(cleanSettings);
-            return new JsonObject { ["accounting_signs"] = bookkeeping, ["runtime_reset"] = runtimeReset, ["adaptive_visuals"] = avde, ["calendars"] = calendars, ["factory"] = firstRun,
+            var historyReview = await ExerciseHistoryReviewAsync(demo, Click);
+            return new JsonObject { ["history_review"] = historyReview, ["accounting_signs"] = bookkeeping, ["runtime_reset"] = runtimeReset, ["adaptive_visuals"] = avde, ["calendars"] = calendars, ["factory"] = firstRun,
                 ["adaptive_analysis"] = adaptiveAnalysis, ["adaptive_forecast"] = adaptiveForecast, ["synthetic_only"] = true, ["actual_button_clicks"] = true, ["discover_templates"] = true, ["capabilities"] = true, ["forecast_periods"] = 1200,
                 ["physical_row_count"] = 48, ["raw_sum"] = "96", ["raw_body"] = "4–51", ["count_forecast_periods"] = 3,
                 ["mode_profile_isolation"] = true, ["deterministic_no_provider"] = true, ["analytical_total"] = "2676",

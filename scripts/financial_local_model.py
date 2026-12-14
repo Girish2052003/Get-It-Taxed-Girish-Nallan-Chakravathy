@@ -149,6 +149,22 @@ def score_saved(record):
     return {"branches": branch_scores, "stock_csv_sha256": STOCK_CSV, "passed": passed}
 
 
+def _rejections(checkpoint):
+    """Export only bounded stage and field codes, never free-text failures."""
+    events = checkpoint.get("rejections", [])
+    safe = []
+    for event in events[:4] if isinstance(events, list) else ():
+        if (not isinstance(event, dict) or type(event.get("attempt")) is not int
+                or not 1 <= event["attempt"] <= 4 or not isinstance(event.get("fields"), list)
+                or event.get("stage") not in ("proposal", "decision", "expansion", "validation", "review")):
+            continue
+        safe.append({"attempt": event["attempt"], "stage": event["stage"],
+                     "fields": [field for field in event["fields"][:32] if isinstance(field, str)
+                                and re.fullmatch(r"company_cell|period_cell|branches|comparison|duplicates|"
+                                                 r"source_row|company|branch|date|(?:output|column)_[1-9]\d{0,5}", field)]})
+    return safe
+
+
 def audit_evidence(app, run_id):
     """Distinguish charged requests from actual responses, including rejected proposals."""
     record = app.record(run_id)
@@ -166,7 +182,7 @@ def audit_evidence(app, run_id):
     saved = json.loads(checkpoints.read_text(encoding="utf-8")) if checkpoints.exists() else {}
     attempts = [{"phase": key if re.fullmatch(r"(?:inventory(?::blind)?|plan|graph):page:[0-9]{1,6}", key) else "other",
                  "attempts": item["attempts"], "accepted": bool(item.get("accepted")),
-                 "in_flight": bool(item.get("in_flight"))}
+                 "in_flight": bool(item.get("in_flight")), "rejections": _rejections(item)}
                 for key, item in saved.items() if isinstance(item, dict) and type(item.get("attempts")) is int]
     categories = Counter()
     for issue in record.get("issues", []):

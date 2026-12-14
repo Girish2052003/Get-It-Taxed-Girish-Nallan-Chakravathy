@@ -102,6 +102,114 @@ class SpillTests(unittest.TestCase):
         planning.attach_formula_dependencies(self.blueprint, self.template)
         planning.structural_plan_check(self.blueprint, self.template, {})
 
+    def test_single_cell_matrix_reductions_preserve_declared_formula_and_cache(self):
+        for i, (qty, price) in enumerate([(2, 1.25), (3, 0.5), (-1, 0.75)], 1):
+            self.sheet.cell(i, 1, qty)
+            self.sheet.cell(i, 2, price)
+        examples = (
+            ('D1', '=SUM(A1:A3*B1:B3)', 3.25),
+            ('D2:D2', '=SUMPRODUCT(A1:A3,B1:B3)', 3.25),
+            ('D3', '=ROWS(_xlfn._xlws.FILTER(A1:B3,B1:B3>0.5,-1))', 2),
+            ('D4:D4', '=COLUMNS(_xlfn._xlws.FILTER(A1:B3,A1:A3<0,-1))', 2),
+            ('D5', '=ROWS(_xlfn.UNIQUE(_xlfn.SEQUENCE(3,2)))', 3),
+            ('D6', '=COLUMNS(TRANSPOSE(B1:B3))', 3),
+        )
+        for ref, text, expected in examples:
+            self.sheet[ref.split(':')[0]] = ArrayFormula(ref, text)
+        self.sheet['F1'] = '=D1+D2'
+        report = self.publish()
+        stored = load_workbook(self.dst)
+        try:
+            self.assertEqual([], self.template['metadata']['unsupported'])
+            self.assertEqual(6.5, report.active['F1'].value)
+            for ref, text, expected in examples:
+                pos = ref.split(':')[0]
+                value = stored.active[pos].value
+                self.assertEqual((text, ref), (value.text, value.ref))
+                self.assertEqual(expected, report.active[pos].value)
+        finally:
+            stored.close()
+            report.close()
+        task = next(t for t in self.tasks if t['target'] == 'D1')
+        result = self.results[task['id']]
+        self.assertEqual(1, len(result['writes']))
+        result['writes'][0]['spill_range'] = 'D1:D3'
+        self.assertFalse(execution.verify_task(task, result, self.context)['passed'])
+        self.assertTrue(execution.final_formula_issues(self.src, self.results, self.tasks, cell_policy=self.policy))
+        with self.assertRaises(ValueError):
+            workbooks.write_report(self.src, self.root / 'forged.xlsx', result['writes'])
+
+    def test_closed_matrix_reduction_does_not_authorize_a_spill_reference(self):
+        self.sheet['B1'] = ArrayFormula('B1', '=SUM(_xlfn.SEQUENCE(3))')
+        self.sheet['C1'] = '=SUM(B1#)'
+        tasks = self.plan()
+        task = next(t for t in tasks if t['target'] == 'B1')
+        value = execution.execute_task(task, self.context)
+        self.assertEqual('6', value['value'])
+        self.assertTrue(execution.verify_task(task, value, self.context)['passed'])
+        self.results[task['id']] = value
+        denied = execution.execute_task(next(t for t in tasks if t['target'] == 'C1'), self.context)
+        self.assertEqual([], denied['writes'])
+        self.assertIn('#REF!', denied['reason'])
+
+    def test_matrix_shape_mismatch_and_unavailable_inputs_never_publish(self):
+        for ref, text in [('D1:D2', '=ROWS(_xlfn.SEQUENCE(2,2))'),
+                          ('D1', '=SUM(A1:A3*B1:B2)'),
+                          ('D1', '=SUM(A1:A3*B1:B4)'),
+                          ('D1', '=SUM(A1:A3*B1:B3)+0')]:
+            with self.subTest(ref=ref, text=text):
+                self.book = Workbook()
+                self.sheet = self.book.active
+                self.sheet.append([1, 2])
+                self.sheet.append([3, 4])
+                self.sheet.append([5, 6])
+                self.sheet['D1'] = ArrayFormula(ref, text)
+                self.sheet['D2'] = 9999
+                task = self.plan()[0]
+                result = execution.execute_task(task, self.context)
+                self.assertEqual('unresolved', result['status'], result)
+                self.assertEqual([], result['writes'])
+                self.assertFalse(execution.verify_task(task, result, self.context)['passed'])
+                self.assertEqual(9999, load_workbook(self.src).active['D2'].value)
+
+    def test_empty_filter_scalar_shape_cannot_be_guessed_or_masked_by_iferror(self):
+        self.sheet.append([99, 2])
+        self.sheet.append([66, 4])
+        fallback = '_xlfn._xlws.FILTER(A1:B2,B1:B2<0,-99)'
+        self.sheet['D1'] = '=' + fallback
+        self.sheet['D2'] = ArrayFormula('D2', '=ROWS(' + fallback + ')')
+        self.sheet['D3'] = ArrayFormula('D3:D3', '=COLUMNS(' + fallback + ')')
+        self.sheet['D4'] = '=IFERROR(ROWS(' + fallback + '),1)'
+        for task in self.plan():
+            result = execution.execute_task(task, self.context)
+            if task['target'] == 'D1':
+                self.assertEqual('-99', result['value'])
+                self.assertTrue(execution.verify_task(task, result, self.context)['passed'])
+            else:
+                self.assertEqual('unsupported', result['category'])
+                self.assertIn('empty FILTER', result['reason'])
+                self.assertEqual([], result['writes'])
+
+    def test_index_ref_error_is_distinct_from_unsupported_or_unavailable_coordinates(self):
+        self.sheet.append([5, 8])
+        self.sheet.append([7, 9])
+        self.sheet['C1'] = '=1/0'
+        formulas = ('=INDEX(A1:B2,3,2)', '=INDEX(A1:B2,1,3)', '=INDEX(A1:B1,3)',
+                    '=IFERROR(INDEX(A1:B2,3,2),-9)', '=IFNA(INDEX(A1:B2,3,2),-9)',
+                    '=IFERROR(INDEX(A1:B2,0,2),-9)', '=IFERROR(INDEX(A1:B2,-1,2),-9)',
+                    '=IFERROR(INDEX(A1:B2,1.5,2),-9)', '=IFERROR(INDEX(A1:C2,9,2),-9)')
+        for i, expr in enumerate(formulas, 1):
+            self.sheet.cell(i, 4, expr)
+        for task in self.plan():
+            result = execution.execute_task(task, self.context)
+            if task['target'] == 'D4':
+                self.assertEqual('-9', result['value'])
+                self.assertTrue(execution.verify_task(task, result, self.context)['passed'])
+            else:
+                self.assertEqual([], result['writes'], result)
+                self.assertEqual(task['target'] in {'D1', 'D2', 'D3', 'D5'},
+                                 result['reason'].startswith('#REF!:'), result)
+
     def test_final_independent_gate_and_partial_publication(self):
         self.sheet['A1'] = '=SEQUENCE(2,2)'
         self.execute()

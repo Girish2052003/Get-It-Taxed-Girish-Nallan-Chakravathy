@@ -14,7 +14,7 @@ from .language import RuleError, aggregate, expression, field_key, heading_defin
 from .source_binding import SourceBinder
 
 
-COMPILER_CONTRACT = 2
+COMPILER_CONTRACT = 3
 
 
 def unresolved(requirement, category, reason, *, clause=None, candidates=None):
@@ -742,7 +742,7 @@ def _partial_queries(requirement, intent, template, inventory, scope, guidance, 
 
 
 def intent_from_requirement(requirement, scope):
-    from .template_semantics import DESTINATION, SCOPE_LABELS
+    from .template_semantics import directed_caption, SCOPE_LABELS
     heading_refs = [ref for column in requirement.get("output_columns", []) for ref in column.get("refs", [])]
     captions = []
     for ref in requirement.get("refs", []):
@@ -751,13 +751,12 @@ def intent_from_requirement(requirement, scope):
         text = ref["text"].strip()
         if normalized(text.split(":", 1)[0]) in SCOPE_LABELS or re.fullmatch(r"[+\-]?[0-9.,]+", text):
             continue
-        destination = DESTINATION.search(text)
+        destination, text = directed_caption(text)
         if destination:
             target_sheet = (destination["quoted"] or destination["plain"] or ref["sheet"]).replace("''", "'")
             target_cell = destination["cell"].replace("$", "").upper()
             if (target_sheet, target_cell) != (requirement["sheet"], requirement["target"]):
                 continue
-            text = text[:destination.start()].strip()
         if text and text not in captions:
             captions.append(text)
     if not captions:
@@ -800,6 +799,10 @@ def compile_requirement(requirement, template, inventory, scope, *, intent=None,
             dependencies, bindings = [], []
         elif intent["kind"] == "sales_return_report":
             from ..sales_return_reports import compile_report
+            operation = compile_report(requirement, intent, inventory, scope)
+            dependencies, bindings = [], []
+        elif intent["kind"] == "observed_comparison":
+            from ..comparison_reports import compile_report
             operation = compile_report(requirement, intent, inventory, scope)
             dependencies, bindings = [], []
         elif intent["kind"] == "expression":

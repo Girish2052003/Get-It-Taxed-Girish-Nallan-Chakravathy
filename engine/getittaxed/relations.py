@@ -663,6 +663,18 @@ def _source(node, op, context, verify, trace, files, checked, seen):
             # every physical row attributed to the actual scope exclusion.
             _, heading = interpret_header(table, mapped, node.spec["header"], verify=verify)
         kept, excluded = [], {"metadata_" + rejected: [r["row"] for r in mapped]}
+    elif "observed_comparison" in op:
+        from .comparison_reports import records
+        from .source_headers import interpret_header
+        mapped = _mapped_source_records(table, node.mapping)
+        detail, heading = interpret_header(table, mapped, node.spec["header"], verify=verify)
+        if op["observed_comparison"] == "order":
+            from .order_reports import records as orders
+            kept, excluded, receipt = orders(detail, dims["date"], node)
+        else:
+            kept, excluded, receipt = records(detail, op["observed_comparison"], dims["date"])
+        excluded["source_header"] = [item["row"] for item in heading]
+        trace.setdefault("comparison_sources", []).append({"table_id": table["id"], **receipt})
     elif "sales_return_report" in op:
         from .sales_return_reports import records
         from .source_headers import interpret_header
@@ -699,6 +711,8 @@ def _source(node, op, context, verify, trace, files, checked, seen):
     if structural:
         excluded["detail_key"] = [r["row"] for r in structural]
     row_policy = trace.get("source_row_policy")
+    if not row_policy and "observed_comparison" in op:
+        row_policy = "review"
     if row_policy and kept:
         kept, decisions = _physical_repeats(kept, table, dims, row_policy, seen, verify)
         if decisions:
@@ -908,6 +922,15 @@ def select_relation(op, context, *, verify=False, requirement_refs=()):
         from .sales_return_reports import reconcile
         population.rows, trace["return_comparison"] = reconcile(
             population.rows, op["sales_return_report"], trace["return_sources"], verify)
+    if "observed_comparison" in op:
+        from .comparison_reports import reconcile
+        if op["observed_comparison"] == "order":
+            from .order_reports import reconcile as reconcile_orders
+            demand(len(trace["comparison_sources"]) == 1, "ambiguous", "Order comparisons require one current office")
+            population.rows, trace["order_comparison"] = reconcile_orders(population.rows, op["order_loss_bounds"], verify)
+        else:
+            population.rows, trace["price_comparison"] = reconcile(
+                population.rows, op["observed_comparison"], trace["comparison_sources"], verify)
     demand(
         set(op.get("constants", {})).isdisjoint(root.columns),
         "ambiguous",

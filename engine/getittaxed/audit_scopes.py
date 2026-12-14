@@ -11,7 +11,8 @@ from .config import atomic_json
 def publish(directory, scopes, plan):
     invocation = uuid.uuid4().hex
     view = {"invocation": invocation,
-            "branches": [{"index": i, "company": s.get("company"), "branch": s.get("branch")}
+            "branches": [{"index": i, **{k: s.get(k) for k in (
+                "company", "branch", "period_start", "period_end", "aliases", "branch_aliases")}}
                          for i, s in enumerate(scopes)],
             "tasks": [{k: t[k] for k in ("id", "sheet", "target")} for t in plan["tasks"]]}
     atomic_json(directory / "active-scopes.json", view)
@@ -50,6 +51,8 @@ def dispatch(app, method, params):
             except FileNotFoundError:
                 pass
         if method == "audit.scopes":
+            # Cancellation never needs aliases, dates or other review metadata.
+            current["branches"] = [{k: b[k] for k in ("index", "company", "branch")} for b in current["branches"]]
             return current
         invocation, index = params.get("invocation"), params.get("index")
         path = _path(directory, invocation, index)
