@@ -1,0 +1,283 @@
+name: Stage the tested 0.7.1 stable packages for signed distribution
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/stage-tested-071.yml']
+permissions:
+  contents: write
+  actions: write
+concurrency: stage-stable-071
+jobs:
+  stage:
+    if: github.repository == 'Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy' && github.event.before == '710b7822d612d93165fc5944a0240840e8111be2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      RELEASE_COMMIT: 710b7822d612d93165fc5944a0240840e8111be2
+      RELEASE_RUN_ID: '49363820882'
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: 710b7822d612d93165fc5944a0240840e8111be2
+        fetch-depth: 0
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Require only the original tested tree on main and verify the build evidence
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD)" = "$RELEASE_COMMIT"
+        git diff --exit-code HEAD "$GITHUB_SHA" -- . ':!.github/workflows/stage-tested-071.yml'
+        for i in {1..120}; do
+          live=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [ "$live" != "$GITHUB_SHA" ]; then break; fi
+          sleep 5
+        done
+        git fetch origin "$live"
+        test "$(git rev-parse "$live^")" = "$GITHUB_SHA"
+        git diff --exit-code "$RELEASE_COMMIT" "$live"
+        cat > "$RUNNER_TEMP/check-071.py" <<'CHECK'
+        import argparse, json, pathlib, re, subprocess
+        p = argparse.ArgumentParser()
+        p.add_argument('--repo', default='.')
+        p.add_argument('--tested-main', required=True)
+        p.add_argument('--receipt')
+        args = p.parse_args()
+        assert re.fullmatch('[0-9a-f]{40}', args.tested_main)
+        allowed = set(['refs/heads/engineering/intelligence-completion', 'refs/heads/engineering/universal-audit-completion'])
+        def read():
+            out = subprocess.check_output(['git', '-C', args.repo, 'ls-remote', '--refs', '--heads', 'origin'], text=True)
+            observed = {}
+            for line in out.splitlines():
+                sha, ref = line.split()
+                assert re.fullmatch('[a-f0-9]{40}', sha) and ref not in observed
+                observed[ref] = sha
+            assert observed.get('refs/heads/main') == args.tested_main
+            assert set(observed) - {'refs/heads/main'} <= allowed, 'Review any new workstream before continuing'
+            return observed
+        heads = read()
+        assert heads == read(), 'Remote branches moved during verification'
+        receipt = dict(schema=1, mode='parallel-071', expected_main=args.tested_main, observed_heads=heads,
+                       only_main_verified=len(heads)==1, tested_main_verified=True, deletion_attempted=False,
+                       excluded_parallel_heads={k:v for k,v in heads.items() if k != 'refs/heads/main'}, passed=True)
+        if args.receipt:
+            pathlib.Path(args.receipt).write_text(json.dumps(receipt, indent=2)+'\n')
+        print(json.dumps(receipt))
+        CHECK
+        python "$RUNNER_TEMP/check-071.py" --tested-main "$live"
+        echo "LIVE_MAIN=$live" >> "$GITHUB_ENV"
+        gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RELEASE_RUN_ID/jobs?per_page=100" > "$RUNNER_TEMP/jobs.json"
+        gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RELEASE_RUN_ID/artifacts?per_page=100" > "$RUNNER_TEMP/artifacts.json"
+        python - <<'PY'
+        import json, os, pathlib
+        temp=pathlib.Path(os.environ['RUNNER_TEMP'])
+        jobs=json.loads((temp/'jobs.json').read_text())['jobs']
+        assert all(j['head_sha']==os.environ['RELEASE_COMMIT'] for j in jobs)
+        assert len([j for j in jobs if j['conclusion']=='success'])==25
+        failed,=[j for j in jobs if j['conclusion']=='failure']
+        assert failed['id']==151975592274
+        assert [s['name'] for s in failed['steps'] if s['conclusion']=='failure']==['Require strict acceptance before main can remove any candidate branches']
+        assert {j['name'] for j in jobs if j['conclusion']=='skipped'}=={'cleanup','release'}
+        artifacts=json.loads((temp/'artifacts.json').read_text())['artifacts']
+        assert all(not a['expired'] for a in artifacts)
+        assert {a['name']:a['digest'] for a in artifacts}=={"Universal-installer-evidence-arm64-native":"sha256:84e85c763bb97f6ffa6eb7e6fa403c52f78979a30663c189c2eed8ab838c7fc2","Universal-installer-evidence-arm64-compatible-x64":"sha256:74672daa6a22bad64532e408fd4f764f0e10c144ff380e22b1d5d9b44eb965be","Universal-installer-evidence-x64-compatible-x86":"sha256:74c3a5021eb6ceb0eb5f564c873b6d8e7b29f42937f47891dfd019e784744395","GetItTaxed-Universal":"sha256:32c298a84e5633063fd42d8e36480c16b986115fbc31c75457e9afd949ae1cf3","Installed-assessment":"sha256:9ad204346f30ad68ec6462489850e5089748964b53542a2515f5366b1dd5a447","Universal-installer-evidence-x64-native":"sha256:5323ea64c2f63a3fdb4fe91bb8b63836335bd4a37f8a767605199e4ffe0452da","Windows-validation-evidence-arm64":"sha256:5c2d1f7126d032ca666fcd946aa6852125b6ff05280733c809ca43087e6f0616","GetItTaxed-Windows-arm64":"sha256:afc632d30532d436a3da19a9a6d7b355af02773fe021b7bc175894126ff46b47","Windows-validation-evidence-x86":"sha256:1b0e0ac8d7bff0d77d39117cbab51f56e3a684a2ac482d8964df8aebf9a2d038","Native-model-evidence-win-x86":"sha256:e82753fca67a5cf9788832a14b2d3273e7a7f69ae6dd8b2bba3266b48060df96","Native-model-evidence-win-arm64":"sha256:72e124394335bbb5e444e200c85c16d98cfeefff2f31b8705f0e0cbc7af579d3","Windows-validation-evidence-x64":"sha256:15f9bf519ba09ec29db934fddb6b74dfb6a55982fab0d7f8b55f484c78fe2873","Windows-regression-log-arm64":"sha256:afc346cc79f9b7d007bea9c2d9f55eff2ee2f5fe03a040f60df8f99cd9f954b3","GetItTaxed-Windows-x64":"sha256:39a6cd2a201362665e538ffe2e3ae61e34c5390c7e648c29f1e092da890ff859","Windows-regression-log-x64":"sha256:c0651d1a9301c8f0eaa6a41912bfb3c2c7bb9a1b946423dcb30a283db4dabb48","GetItTaxed-Windows-x86":"sha256:b0ac68d3df9dd20ea434041e89cbfb9bf86e25bd3cb9d915d12030e171faafa2","Native-model-evidence-win-x64":"sha256:d19d85c6df4558a71997e239028f06dbd1d4b922a0c2f71c89c4a991d3290193","Windows-regression-log-x86":"sha256:b38944dd71bfd475360d8ac9874a64e99b7718de410bcf6760b74b830a16bd13","POSIX-regression-log-linux-arm64":"sha256:03afa8bd9cbf15e0502413f03063fb5daebbfc693b2d57a1b1c5fb7c1ea39226","Optional-ML-linux-arm64":"sha256:7866717207953052d868442d47206ad5417bd3882a506acfd7e538ea32575ab6","Native-model-evidence-linux-arm64":"sha256:4b5627adce4e4b9c1dad51397072ae5e85472723f92bb68d44c62548198950e2","POSIX-regression-log-linux-x64":"sha256:0c5fa0275e3f0b6f599bff06e59d13ca7c520dcf4da8db193ef8dd82e7d11374","Lifelong-learning-validation":"sha256:815cf38c97e23fdf8e17a812e3ae52ad702e3b72229f915a98bddaba2f4f8773","Universal-POSIX-installer-evidence-linux-arm64-deb":"sha256:014cbf936b62ec15e9b5d63328b63724075129acdb05d93ad4462f1f7b64cee8","ML-receipts-linux-arm64":"sha256:166b379949269c63ece18819c3e4cfeff7654b75933e9bf6e38dca0f4b739fc6","Financial-scale-validation":"sha256:ebf8f9b288d640b8f7ab5577caed0322cdcf168e74420dd10456d09f4d1a24f9","POSIX-validation-evidence-linux-arm64":"sha256:80ee84ea35dd62fd6be389a09b624c1c8c07c9c1baac4f915f72bb2495dab8da","GetItTaxed-linux-arm64":"sha256:fdd2f31cd53b7bceeba197b20c36ccf0c0ce19011f0c4490a8d82b3d7d55f3b1","Universal-POSIX-installer-evidence-linux-arm64-tar":"sha256:d57b283519f07a05462340db142082a4694571858deb10023db7771684464a5a","Desktop-form-validation":"sha256:3d855438c1884169caab57b0f0f40604e92249121b00f29cad05d1747b7eba41","Optional-ML-win-arm64":"sha256:f310a9baf160d21453ec02cd1b32b71bc6de7b91c6d4b31c2ea5b6920df38943","Universal-POSIX-installer-evidence-linux-x64-tar":"sha256:ef7861305c8d0797e8a2252ca187f7654178c020a4dc458262ae7130e9b3779a","Source-scale-validation":"sha256:028794c6f4f9feb640d1557a7082d47022a81e8012d984a907cd33467ce26c8e","Native-model-evidence-linux-x64":"sha256:5bc8cb5a92e088b88e7b325a507827946b524cdc44eba54ddd43aecb785b67e5","ML-receipts-win-arm64":"sha256:a8c29942fc31cca51294e8161eef3115591286848b8dff831bf2ec59b771a70b","ML-receipts-win-x64":"sha256:a928b355d9fa41e39500b4533df7ae2e89578d306ba56a5804476be7f4ffb3b0","Optional-ML-win-x64":"sha256:142363b128c59d9e45c579772455fa92fdb4fe68d00215121601ae5c6dbf94d8","POSIX-validation-evidence-linux-x64":"sha256:be83c9e6b300c9b318faf0d3cce936e764630c941b05f348260bad9fe7db113f","Optional-ML-linux-x64":"sha256:461b266c28fc287f9c2e9d6e37f63e4579698a7f662bf6a9a468f17b115ae456","V06-requirements-validation":"sha256:7b450ac734a4261be1856356c3fecb72bd3a7a160b750d3687d7c56fedb23b62","GetItTaxed-Universal-linux":"sha256:e16c032767bf9d88edfe87d6d58f0d450e59a390c161ab5bee5bf0758cdd0417","GetItTaxed-linux-x64":"sha256:174ce9998b32e3e99f7b1bb025cbb69753d24deb736a60f4e651c45530c1689a","ML-receipts-linux-x64":"sha256:846a293afb5be1eae5853cc85eefefa365c8f85a205102aa295469654a147b15","Optional-ML-model-assets":"sha256:9bbf4b7d9851e6d64adeb5a1ab50a8bcabcf7e344abcb055fbee252ee9a65700","ML-receipts-model-assets":"sha256:0e4676cf9d571047763fe871df05fa41a692a3a8a7d5a7ff986130ea6b84e925","Universal-POSIX-installer-evidence-linux-x64-deb":"sha256:70263f7512d9f80ee883429c0620ea5fdc618d6f4d7146098991385621a18d66","Optional-ML-win-x86":"sha256:3a771c8a4ebf156aeff09ef5dc60d7a62d4d79e5aac37e048e1dadbd370956e9","ML-receipts-win-x86":"sha256:3a771c8a4ebf156aeff09ef5dc60d7a62d4d79e5aac37e048e1dadbd370956e9"}
+        PY
+    - name: Prepare the verified packages
+      run: mkdir -p release-files
+    - uses: actions/download-artifact@v4
+      with:
+        github-token: ${{ github.token }}
+        run-id: 49363820882
+        name: Financial-scale-validation
+        path: financial-scale-evidence
+    - run: cp financial-scale-evidence/financial-execution-1000.json financial-scale-evidence/financial-execution-10000.json release-files/
+    - uses: actions/download-artifact@v4
+      with:
+        github-token: ${{ github.token }}
+        run-id: 49363820882
+        name: Source-scale-validation
+        path: release-files
+    - uses: actions/download-artifact@v4
+      with:
+        github-token: ${{ github.token }}
+        run-id: 49363820882
+        name: V06-requirements-validation
+        path: release-files
+    - uses: actions/download-artifact@v4
+      with:
+        github-token: ${{ github.token }}
+        run-id: 49363820882
+        name: Installed-assessment
+        path: release-files
+    - uses: actions/download-artifact@v4
+      with:
+        github-token: ${{ github.token }}
+        run-id: 49363820882
+        name: Lifelong-learning-validation
+        path: lifelong-learning-evidence
+    - run: cp lifelong-learning-evidence/lifelong-learning.json release-files/lifelong-learning.json
+    - uses: actions/download-artifact@v4
+      with:
+        github-token: ${{ github.token }}
+        run-id: 49363820882
+        pattern: Optional-ML-*
+        path: optional-ml-evidence
+        merge-multiple: true
+    - name: Validate exact native optional libraries and stage their catalogue
+      run: |
+        python -m pip install -r engine/requirements.txt -r engine/requirements-dev.txt
+        python scripts/verify_v07_requirements.py --suite release-files/engine-tests.json --output "$RUNNER_TEMP/actual.json"
+        python - <<'PY'
+        import json, pathlib, os
+        d=pathlib.Path('release-files')
+        m=json.loads((d/'master-assessment.json').read_text())
+        assert m==json.loads((pathlib.Path(os.environ['RUNNER_TEMP'])/'actual.json').read_text())
+        i=json.loads((d/'installed-assessment.json').read_text())
+        assert i['commit']==os.environ['RELEASE_COMMIT']==m['source']['git_head']
+        assert i['run']==int(os.environ['RELEASE_RUN_ID'])
+        assert i['source_sha256']==m['source']['bundle_sha256']
+        assert len(m['prior_gates'])==145 and m['tests_run']==2469 and len(m['nonpassing_tests'])==23 and set(m['nonpassing_tests'].values())=={'skipped'}
+        assert i['master_summary']=={'PARTIAL':156, 'PASS (declared scope)':352,'WAITING FOR EXTERNAL EVIDENCE':32}
+        assert i['amendment_summary']=={'PARTIAL':91, 'PASS (declared scope)':30,'WAITING FOR EXTERNAL EVIDENCE':14}
+        assert len(i['native'])==5 and len(i['installers'])==8
+        assert i['publication_allowed'] is False and not m['master_complete'] and not m['amendments_complete']
+        PY
+        python scripts/build_optional_ml_catalogue.py --merge optional-ml-evidence/optional-ml-catalogue-*.json --require-model-assets --output release-files/ML-Catalogue.json
+        python scripts/verify_pretrained_release.py --catalogue release-files/ML-Catalogue.json --directory optional-ml-evidence
+        python - <<'PYCODE'
+        import json, os, shutil
+        from pathlib import Path
+        catalogue = json.loads(Path('release-files/ML-Catalogue.json').read_text())
+        assert catalogue['source_commit'] == os.environ['RELEASE_COMMIT']
+        assert catalogue['source_dirty'] is False
+        assert {runtime['platform'] for runtime in catalogue['runtimes']} == {'win-x86', 'win-x64', 'win-arm64', 'linux-x64', 'linux-arm64'}
+        assert len(catalogue['runtimes']) == 5
+        for pack in catalogue['packs']:
+            shutil.copyfile(Path('optional-ml-evidence') / pack['filename'], Path('release-files') / pack['filename'])
+        for path in Path('optional-ml-evidence').glob('optional-ml-catalogue-*.json'):
+            shutil.copyfile(path, Path('release-files') / path.name)
+        for path in Path('optional-ml-evidence').glob('pretrained-provisioning-*.json'):
+            shutil.copyfile(path, Path('release-files') / path.name)
+        PYCODE
+    - uses: actions/download-artifact@v4
+      with:
+        github-token: ${{ github.token }}
+        run-id: 49363820882
+        pattern: GetItTaxed-*
+        path: release-files
+        merge-multiple: true
+    - uses: actions/download-artifact@v4
+      with:
+        github-token: ${{ github.token }}
+        run-id: 49363820882
+        pattern: Universal-installer-evidence-*
+        path: release-files
+        merge-multiple: true
+    - uses: actions/download-artifact@v4
+      with:
+        github-token: ${{ github.token }}
+        run-id: 49363820882
+        pattern: Universal-POSIX-installer-evidence-*
+        path: release-files
+        merge-multiple: true
+    - uses: actions/download-artifact@v4
+      with:
+        github-token: ${{ github.token }}
+        run-id: 49363820882
+        pattern: Windows-validation-evidence-*
+        path: native-evidence
+    - uses: actions/download-artifact@v4
+      with:
+        github-token: ${{ github.token }}
+        run-id: 49363820882
+        pattern: POSIX-validation-evidence-*
+        path: native-evidence
+    - name: Retain native execution evidence
+      run: |
+        for architecture in x64 arm64 x86; do
+          for evidence in native-architecture installed-native-architecture update-validation managed-runtime-validation runtime-preparation crt-bundle-validation portable-integrity; do
+            cp "native-evidence/Windows-validation-evidence-$architecture/$evidence.json" "release-files/$evidence-$architecture.json"
+          done
+          cp "native-evidence/Windows-validation-evidence-$architecture/installed-demo/desktop-integration.json" "release-files/desktop-learning-win-$architecture.json"
+          cp "native-evidence/Windows-validation-evidence-$architecture/alia-installed.json" "release-files/alia-installed-win-$architecture.json"
+        done
+        for platform in linux-x64 linux-arm64; do
+          for evidence in native-credentials managed-runtime-validation runtime-preparation native-architecture installed-native-architecture portable-integrity installer-validation update-validation posix-build; do
+            cp "native-evidence/POSIX-validation-evidence-$platform/$evidence.json" "release-files/$evidence-$platform.json"
+          done
+          cp "native-evidence/POSIX-validation-evidence-$platform/installed-demo/desktop-integration.json" "release-files/desktop-learning-$platform.json"
+          cp "native-evidence/POSIX-validation-evidence-$platform/alia-installed.json" "release-files/alia-installed-$platform.json"
+        done
+    - name: Stage the tested version as a source-bound draft
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GH_REPO: ${{ github.repository }}
+      run: |
+        python "$RUNNER_TEMP/check-071.py" --tested-main "$LIVE_MAIN" --receipt release-files/branch-publication-check.json
+        version=$(PYTHONPATH=engine python -c 'from getittaxed import __version__; print(__version__)')
+        tag="v$version"
+        if gh release view "$tag" --json isDraft,targetCommitish > existing-release.json 2>/dev/null; then
+          if python -c 'import json,sys; sys.exit(0 if json.load(open("existing-release.json"))["isDraft"] else 1)'; then
+            gh release download "$tag" --pattern BUILD-RECEIPT.txt --dir existing-draft
+            python - <<'PY'
+        import json, os
+        from pathlib import Path
+        release = json.loads(Path('existing-release.json').read_text())
+        receipt = Path('existing-draft/BUILD-RECEIPT.txt').read_text().splitlines()
+        commit = os.environ['RELEASE_COMMIT']
+        assert release['targetCommitish'] == commit, 'Existing draft belongs to another source commit; do not silently reuse stale bytes.'
+        assert 'Source commit: ' + commit in receipt, 'Existing draft build receipt does not match this source.'
+        print('Retaining the exact existing draft for this source commit; authenticated upgrade gates still control publication.')
+        PY
+          else
+            echo "Release $tag already exists; use a new version for different application bytes."
+          fi
+          exit 0
+        fi
+        test "$version" = "0.7.1"
+        cat > "$RUNNER_TEMP/stable-notes.md" <<'NOTES'
+        ## Get It Taxed 0.7.1
+
+        Download **GetItTaxed-0.7.1-Setup.exe** for Windows or **GetItTaxed-0.7.1-Linux-Universal.deb** for Debian-based Linux. A Linux universal tar archive is also available.
+
+        The window now fits the available screen space and adjusts its default text size as you resize it. On a smaller screen, select **Menu** to open navigation. Choose **Help** on any page for instructions.
+
+        Add a file or folder in **Workspace** and type a question. Press Enter to send. Choose **Data options** for filters, dates and forecasts. For a template-based report, choose **New audit**. Open **Learning** to change what the app may remember.
+
+        ### Scope and known limitations
+
+        The five Windows and Linux builds and eight universal installer checks passed. Windows x86 was tested under WOW64. The product owner approved stable distribution with user acceptance testing outstanding. The full requirements check remains incomplete. Of 675 entries, 382 passed within the tested scenarios, 247 have partial coverage and 46 await external evidence. See the attached assessments for details.
+
+        Financial validation is still in progress. Reports may be partial, and fully agentic work can time out on local models. Review scope, dates, unresolved cells and calculations against the original records before relying on any report. A qualified reviewer should check the results before professional use.
+
+        [Installation guide](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/blob/710b7822d612d93165fc5944a0240840e8111be2/docs/FIRST-START.md) · [Workspace guide](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/blob/710b7822d612d93165fc5944a0240840e8111be2/docs/WORKSPACE.md) · [Test results](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/actions/runs/49363820882)
+        NOTES
+        cp docs/FIRST-START.md release-files/FIRST-START.md
+        cp docs/LEARNING.md release-files/LEARNING.md
+        cp docs/RELEASE-VALIDATION.md release-files/RELEASE-VALIDATION.md
+        cd release-files
+        cp "GetItTaxed-$version-Setup.exe" GetItTaxed-Setup.exe
+        cp "GetItTaxed-$version-Linux-Universal.deb" GetItTaxed-Linux.deb
+        python - <<'PY'
+        import hashlib
+        from pathlib import Path
+        files = sorted(path for path in Path('.').glob('GetItTaxed-*') if path.is_file() and (path.suffix in {'.exe', '.zip', '.deb', '.pkg', '.dmg', '.gitml', '.gitmodel'} or path.name.endswith('.tar.gz')))
+        with Path('SHA256SUMS.txt').open('w') as output:
+            for path in files:
+                with path.open('rb') as source:
+                    output.write(hashlib.file_digest(source, 'sha256').hexdigest() + '  ' + path.name + '\n')
+        PY
+        printf '%s\n' "Product: Get It Taxed" "Version: $version" "Source commit: $RELEASE_COMMIT" "Build and acceptance workflow: https://github.com/$GH_REPO/actions/runs/$RELEASE_RUN_ID" "Acceptance scope: Stable distribution approved with outstanding user acceptance and engineering work. Full 0.7.1 acceptance incomplete. See installed-assessment.json and master-assessment.json." "Required jobs: engine including all 145 traced requirements, longitudinal learning-on/off and actual three-mode comparisons, pinned pretrained model assets and verified optional-library catalogues for all five native process targets, complete synthetic financial-scale validation (1000 and 10000 unique workbooks), source indexing validation (100000 and 1000000 physical files), native Windows x64/ARM64 and Linux x64/ARM64, Windows x86 execution on x64 under WOW64, universal Windows automatic and explicit compatibility cases, universal Linux deb/tar on x64/ARM64" "Execution checks: installed desktop/private-engine audit, independent workbook oracle, secure credentials, local inference lifecycle, update/recovery and architecture rejection" "x86 boundary: WOW64 execution does not establish a native 32-bit Windows OS or native 32-bit inference runtime" "Binary hashes: SHA256SUMS.txt" > BUILD-RECEIPT.txt
+        python - <<'PY'
+        import os, subprocess, sys
+        from pathlib import Path
+        assets = sorted(str(p) for p in Path('.').iterdir() if p.is_file() and (p.name.startswith('GetItTaxed-') or p.suffix == '.json' or p.name in {'FIRST-START.md', 'LEARNING.md', 'RELEASE-VALIDATION.md', 'SHA256SUMS.txt', 'BUILD-RECEIPT.txt'}))
+        version = next(line.split(': ', 1)[1] for line in Path('BUILD-RECEIPT.txt').read_text().splitlines() if line.startswith('Version: '))
+        subprocess.run([sys.executable, str(Path(os.environ['RUNNER_TEMP'])/'check-071.py'), '--repo', '..',
+                        '--tested-main', os.environ['LIVE_MAIN'],
+                        '--receipt', 'branch-publication-check.json'], check=True)
+        subprocess.run(['gh', 'release', 'create', 'v' + version, '--draft', '--target', os.environ['RELEASE_COMMIT'], '--title', 'Get It Taxed ' + version, '--notes-file', os.path.join(os.environ['RUNNER_TEMP'],'stable-notes.md'), *assets], check=True)
+        PY
+
