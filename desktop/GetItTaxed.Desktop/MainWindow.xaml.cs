@@ -172,7 +172,7 @@ public partial class MainWindow : Window
 
     private async Task PollWorkspaceAsync()
     {
-        if (!ready || closing || pollingWorkspace) return;
+        if (!ready || closing || pollingWorkspace || refreshingApp) return;
         pollingWorkspace = true;
         bool checkingAudit = TrackedAuditActive;
         try

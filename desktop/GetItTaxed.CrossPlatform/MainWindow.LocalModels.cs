@@ -30,7 +30,7 @@ public sealed partial class MainWindow
         Action(operations, "Import Ollama…", ImportRuntimeAsync, () => Idle && !localJobRunning);
         Action(operations, "Start Ollama", StartLocalRuntimeAsync, () => Idle && !localJobRunning);
         Action(operations, "Stop Ollama", async () => { await RequestAsync("models.local.stop"); await RefreshLocalModelsAsync(); }, () => Idle && !localJobRunning);
-        Action(operations, "Refresh", RefreshLocalModelsAsync);
+        Action(operations, "Refresh models", RefreshLocalModelsAsync);
         var options = OptionalSection(runtime, "Connection settings");
         Field(options, "Local server address", localEndpoint);
         Field(options, "Runtime startup timeout in seconds (1–300)", localStartupTimeout);

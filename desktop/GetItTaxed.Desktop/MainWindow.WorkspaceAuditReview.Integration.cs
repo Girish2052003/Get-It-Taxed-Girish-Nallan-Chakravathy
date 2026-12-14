@@ -19,6 +19,8 @@ public partial class MainWindow
 #if WINDOWS
         HistoryGrid.SelectedItem = HistoryGrid.ItemsSource.Cast<HistoryRow>().Single(r => r.RunId == id);
         await LoadHistoryDetailsAsync(id);
+        LearningRequire(HistoryReviewTools.IsVisible && !HistoryEmpty.IsVisible,
+            "The selected Windows audit must expose its review tools.");
         var reports = ReportsList;
         var provider = ProfileName;
         var open = OpenReportButton;
@@ -26,6 +28,8 @@ public partial class MainWindow
 #else
         historyList.SelectedItem = historyList.ItemsSource!.Cast<HistoryItem>().Single(r => r.Id == id);
         await LoadHistoryAsync(id);
+        LearningRequire(selectedAuditPanel.IsVisible && !historyEmpty.IsVisible && historyList.IsVisible,
+            "The selected Linux audit must expose its review tools.");
         var reports = reportList;
         var provider = profileName;
         var open = actions.Single(p => p.Button.Content?.ToString() == "Open selected report").Button;
@@ -69,6 +73,8 @@ public partial class MainWindow
 #else
             await LoadHistoryAsync(id);
 #endif
+            LearningRequire(await RequestAppRefreshAsync() && GuidePage == "History" && ReviewedRunId == id,
+                "Refreshing all pages changed the selected audit or left Audit history.");
             LearningRequire(CorrectionReportPath == path && provider.Text == "Unsaved synthetic provider" &&
                 correctionReason.Text == "Review this source selection." && wsPrompt.Text == "Unsent synthetic follow-up"
                 && reviewCorrectionCategory.SelectedIndex == 2, "A real status response changed the selection or a form draft.");

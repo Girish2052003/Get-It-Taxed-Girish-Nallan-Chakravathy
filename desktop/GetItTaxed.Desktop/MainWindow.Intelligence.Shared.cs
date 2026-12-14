@@ -115,7 +115,7 @@ public partial class MainWindow
         intelligenceSuggestionStatus.Text = "Refresh suggestions for the current learning workspace.";
     }
 
-    private async Task RefreshIntelligenceAsync(bool reloadPreferences = false)
+    private async Task RefreshIntelligenceAsync(bool reloadPreferences = false, bool suggestions = true)
     {
         await intelligenceRefreshGate.WaitAsync();
         try
@@ -144,7 +144,7 @@ public partial class MainWindow
                     ?? throw new InvalidOperationException("The engine did not return learning preferences."));
             RenderIntelligenceRows(await algorithmsRead, await modelsRead, await eventsRead, company);
             intelligenceLastRead = DateTime.UtcNow;
-            if (!intelligenceBusy && (DateTime.UtcNow - intelligenceLastSuggestion).TotalMinutes >= 1)
+            if (suggestions && !intelligenceBusy && (DateTime.UtcNow - intelligenceLastSuggestion).TotalMinutes >= 1)
                 await ReadIntelligenceSuggestionsAsync(status);
         }
         finally

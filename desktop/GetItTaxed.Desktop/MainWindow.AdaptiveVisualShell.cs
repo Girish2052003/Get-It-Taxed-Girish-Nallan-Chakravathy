@@ -52,6 +52,8 @@ public partial class MainWindow
     {
         InitializeWindowBounds();
         InitializePageFinder();
+        AdaptiveName(AppRefreshButton, "Refresh all pages, Control R");
+        AppRefreshButton.Click += async (_, _) => await RequestAppRefreshAsync();
         VisualToggle.Click += (_, _) => ToggleNavigation();
         VisualPin.Click += async (_, _) => await GuardWorkspaceAsync(async () =>
         {
@@ -72,11 +74,18 @@ public partial class MainWindow
         SystemParameters.StaticPropertyChanged += VisualSystemChanged;
         PreviewKeyDown += (_, args) =>
         {
-            if (Keyboard.Modifiers == ModifierKeys.Control && HandleShellKey(args.Key)) args.Handled = true;
+            if (Keyboard.Modifiers == ModifierKeys.Control && args.Key == Key.R && args.IsRepeat) args.Handled = true;
+            else if (Keyboard.Modifiers == ModifierKeys.Control && HandleShellKey(args.Key)) args.Handled = true;
             else if (args.Key == Key.Escape && LeaveMenu()) args.Handled = true;
         };
 #else
         if (Application.Current?.PlatformSettings is { } settings) settings.ColorValuesChanged += VisualSystemChanged;
+        // Catch refresh before a focused editor can consume the shortcut.
+        AddHandler(KeyDownEvent, (_, args) =>
+        {
+            if (args.KeyModifiers == KeyModifiers.Control && args.Key == Key.R)
+                args.Handled = HandleShellKey(args.Key);
+        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         KeyDown += (_, args) =>
         {
             if (args.KeyModifiers == KeyModifiers.Control && HandleShellKey(args.Key)) args.Handled = true;
@@ -155,6 +164,7 @@ public partial class MainWindow
     }
     private bool HandleShellKey(Key key)
     {
+        if (key == Key.R) { _ = RequestAppRefreshAsync(); return true; }
         if (key == Key.K) { FocusPageFinder(); return true; }
         if (key == Key.F6) { ToggleNavigation(); return true; }
         if (key == Key.OemComma)

@@ -10,6 +10,8 @@ For the combined build, choose the installer with **Combined** in the name on th
 
 Press **Ctrl+K** and type a task such as “reports” or “text size”. Press **Enter** to open the first match. Press **Esc** to leave search. Choose **Help** for guidance on the current page.
 
+Choose **Refresh** at the top of any page or press **Ctrl+R**. The app reloads saved information and checks progress. It keeps your page, unfinished question and open results. If an audit is running, the same audit continues. To recalculate a result after editing the original file, run the analysis again.
+
 The window adjusts to the space on your display. On a small screen the sidebar may close to make room. Choose **Menu** or press **Ctrl+F6** to see the other pages. The default text size adapts to the window. Your own font size and text scale take priority.
 
 Open **Learning** to review what the app may remember. Select the options you want and choose **Accept and save choices**. Existing opt-outs remain in place. Running after the window closes and starting at login require separate permissions. See the [learning guide](LEARNING.md) for export and deletion options.

@@ -12,6 +12,8 @@ public sealed partial class MainWindow
     private readonly ListBox historyList = new() { MinHeight = 130, MaxHeight = 300 };
     private readonly ListBox reportList = new() { MinHeight = 65, MaxHeight = 180 };
     private readonly TextBlock historySummary = Hint("");
+    private readonly TextBlock historyEmpty = Hint("No saved audits yet. Choose New audit to start one.");
+    private readonly StackPanel selectedAuditPanel = new() { Spacing = 14, IsVisible = false };
     private readonly TextBox baselinePath = Input(), baselineCompany = Input(), baselineBranch = Input(), baselineStart = Input(), baselineEnd = Input();
     private readonly CheckBox baselineConfirmed = Check("This workbook is independently accepted for the company, branch and period entered here.");
     private readonly TextBlock baselineResult = Hint("");
@@ -49,7 +51,7 @@ public sealed partial class MainWindow
         var operations = Row(progress);
         Action(operations, "Cancel audit", () => ChangeRunAsync("audit.cancel", activeRun.Text("run_id")), () => ready && IsActiveRun(activeRun.Text("status")));
         Action(operations, "Resume or recheck audit", () => ChangeRunAsync("audit.resume", activeRun.Text("run_id")), () => Idle && CanResume(activeRun.Text("status")));
-        Action(operations, "Refresh", RefreshActiveAsync);
+        Action(operations, "Refresh status", RefreshActiveAsync);
         Action(operations, "Choose models for this audit", () => NavigateAsync("Providers"),
             () => ready && (RunIsBusy(activeRun) || AuditModelRouting.IsPaused(activeRun)));
         Action(operations, "Open output folder", () => { OpenLocal(activeRun.Text("output_dir")); return Task.CompletedTask; }, () => ready && Directory.Exists(activeRun.Text("output_dir")));
@@ -186,12 +188,16 @@ public sealed partial class MainWindow
                 new TextBlock { Text = row?.ToString(), TextWrapping = Avalonia.Media.TextWrapping.Wrap });
         }
         var list = Section(page, "Saved audits"); Action(Row(list), "Refresh history", RefreshHistoryAsync); list.Children.Add(historyList);
+        historyEmpty.IsVisible = false;
+        list.Children.Add(historyEmpty);
+        page.Children.Add(selectedAuditPanel);
         historyList.SelectionChanged += async (_, _) =>
         {
+            if (!refreshingHistory) selectedAuditPanel.IsVisible = false;
             if (!refreshingHistory && ready && historyList.SelectedItem is HistoryItem row)
                 await RunUiAsync(async () => { clearHistoryReview?.Invoke(); await LoadHistoryAsync(row.Id); QueueBehavior("action", "history", "history_review"); });
         };
-        var details = Section(page, "Selected audit"); details.Children.Add(historySummary); details.Children.Add(reportList);
+        var details = Section(selectedAuditPanel, "Selected audit"); details.Children.Add(historySummary); details.Children.Add(reportList);
         BuildResultExport(details);
         var buttons = Row(details);
         Action(buttons, "Open selected report", () => { OpenLocal(SelectedReport()); QueueBehavior("action", "reports", "report_open"); return Task.CompletedTask; }, () => ready && reportList.SelectedItem is ReportItem);
@@ -203,7 +209,7 @@ public sealed partial class MainWindow
         Action(buttons, "Export diagnostics…", ExportDiagnosticsAsync);
         details.Children.Add(new Expander { Header = "Issues, saved evidence and run details", Content = historyDetails });
         reportList.SelectionChanged += (_, _) => { clearHistoryReview?.Invoke(); ResetComparisonSelection(); RefreshActions(); };
-        var baseline = OptionalSection(page, "Compare with an approved report", "Choose reports for the same company, branch and period. Comparing reports leaves the audit status unchanged.");
+        var baseline = OptionalSection(selectedAuditPanel, "Compare with an approved report", "Choose reports for the same company, branch and period. Comparing reports leaves the audit status unchanged.");
         FileField(baseline, "Accepted workbook", baselinePath, false, "*.xlsx", "*.xlsm", "*.xltx");
         Field(baseline, "Company", baselineCompany); Field(baseline, "Branch (blank for all)", baselineBranch);
         Field(baseline, "Period start (YYYY-MM-DD)", baselineStart); Field(baseline, "Period end (YYYY-MM-DD)", baselineEnd);
@@ -212,7 +218,7 @@ public sealed partial class MainWindow
         Action(compare, "Compare every cell", CompareBaselineAsync, () => Idle && reportList.SelectedItem is ReportItem);
         Action(compare, "Open comparison receipt", () => { OpenLocal(baselineReceipt!); return Task.CompletedTask; }, () => baselineReceipt is not null && File.Exists(baselineReceipt));
         baseline.Children.Add(baselineResult); BuildComparisonHistory(baseline); refreshers["History"] = RefreshHistoryAsync;
-        BuildCorrectionPanel(page);
+        BuildCorrectionPanel(selectedAuditPanel);
     }
     private async Task SelectRetainedModelsAsync(string id)
     {
@@ -250,6 +256,9 @@ public sealed partial class MainWindow
                 $"{LocalTime(run.Text("created_at"))} · {JsonFields.Label(run.Text("status"))} · {AuditModeLabel(run)} · " +
                 (run.Flag("model_acceptance") ? "Configured-model sample" : run.Flag("demonstration") ? "Offline demonstration" : Path.GetFileName(run.Text("template_path"))))).ToArray();
             historyList.ItemsSource = rows; historyList.SelectedItem = rows.FirstOrDefault(row => row.Id == selected);
+            historyEmpty.IsVisible = rows.Length == 0;
+            historyList.IsVisible = rows.Length > 0;
+            if (historyList.SelectedItem is null) selectedAuditPanel.IsVisible = false;
             if (activeRun.Text("run_id").Length == 0 && runs.FirstOrDefault(run => IsActiveRun(run.Text("status"))) is JsonObject active)
             { activeRun = (JsonObject)active.DeepClone(); RenderAudit(); }
         }
@@ -268,6 +277,7 @@ public sealed partial class MainWindow
         reportList.ItemsSource = record["reports"].Entries().Select(report => new ReportItem(report.TextValue(report.Text("path")))).Where(r => r.Path.Length > 0).ToArray();
         var reports = reportList.ItemsSource!.Cast<ReportItem>();
         reportList.SelectedItem = sameRun ? reports.FirstOrDefault(r => r.Path == previousReport) : reports.FirstOrDefault();
+        selectedAuditPanel.IsVisible = true;
         RefreshActions();
         await RefreshCorrectionsAsync();
     }

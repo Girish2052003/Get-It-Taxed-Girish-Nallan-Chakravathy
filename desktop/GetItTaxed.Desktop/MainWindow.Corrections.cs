@@ -48,7 +48,7 @@ public partial class MainWindow
             () => CorrectionIdle && !correctionBusy && SelectedCorrection is not null && historyRun.Text("status") == "verified" && CorrectionReportPath.Length > 0);
         panel.Children.Add(new TextBlock { Text = "To finish: wait for the investigation, choose its verified audit and report above, review the differences, confirm the method, then approve. If evidence is missing or the investigation is unresolved, the proposal stays pending.", TextWrapping = TextWrapping.Wrap, Style = (Style)FindResource("Hint") });
         panel.Children.Add(new Expander { Header = "Original request, cell differences and review evidence", Content = correctionDetails });
-        HistoryPage.Children.Add(new Expander { Header = "Review a report correction", Content = panel, Margin = new Thickness(0, 4, 0, 8) });
+        HistoryReviewTools.Children.Add(new Expander { Header = "Review a report correction", Content = panel, Margin = new Thickness(0, 4, 0, 8) });
     }
 
     private void CorrectionButton(Panel panel, string label, Func<Task> action, Func<bool> enabled)

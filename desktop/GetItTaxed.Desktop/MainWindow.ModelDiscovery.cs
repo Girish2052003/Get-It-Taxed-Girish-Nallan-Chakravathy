@@ -120,7 +120,7 @@ public partial class MainWindow
 
     private async void QueueModelDiscovery(bool catalogue = false)
     {
-        if (loadingProfile || savingSettings || !ready || closing || currentProfile is null) return;
+        if (refreshingApp || loadingProfile || savingSettings || !ready || closing || currentProfile is null) return;
         if (autoCapabilities?.IsChecked is true) pendingModelDiscovery = true;
         // Visibility changes before Navigate_Checked commits currentPage.
         if (catalogue && ProvidersPage.IsVisible && AutomaticCatalogueEnabled) pendingCatalogueDiscovery = true;

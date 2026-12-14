@@ -337,6 +337,20 @@ public partial class MainWindow
         control.MinWidth = Math.Max(basis.MinWidth, style.Target);
         if (control is Button or TextBox or ComboBox)
             control.Padding = new Thickness(style.Padding, Math.Max(2, style.Padding * .45), style.Padding, Math.Max(2, style.Padding * .45));
+#if WINDOWS
+        if (control == wsMode)
+        {
+            // The first WPF wrap pass can size the box to the selection alone.
+            // Reserve room for every label and the drop-down button before layout.
+            var face = new Typeface(wsMode.FontFamily, wsMode.FontStyle, wsMode.FontWeight, wsMode.FontStretch);
+            double pixelsPerDip = VisualTreeHelper.GetDpi(wsMode).PixelsPerDip;
+            double label = WorkspaceModeNames.Max(name => new FormattedText(name, VisualCulture, FlowDirection,
+                face, wsMode.FontSize, wsMode.Foreground, pixelsPerDip).WidthIncludingTrailingWhitespace);
+            double arrow = Math.Max(SystemParameters.VerticalScrollBarWidth, style.Target);
+            wsMode.MinWidth = Math.Max(wsMode.MinWidth, Math.Ceiling(label + wsMode.Padding.Left +
+                wsMode.Padding.Right + arrow + 2 * style.FocusWidth));
+        }
+#endif
         if (control is not (CheckBox or RadioButton or Slider))
             control.Background = BrushFor(basis.Primary ? Palette.Accent : Palette.Surface);
 #if WINDOWS
@@ -356,7 +370,7 @@ public partial class MainWindow
     {
         if (visualDesign is not { } style) return;
         bool colored = control.Background is SolidColorBrush fill && fill.Color == BrushFor(Palette.Accent).Color;
-        bool subtle = control == wsPrompt || control == GuideToggle || control == VisualToggle ||
+        bool subtle = control == wsPrompt || control == GuideToggle || control == AppRefreshButton || control == VisualToggle ||
             control == wsSend || control == wsAttach || control == wsPickFolder || control == wsRemove ||
             (control is Button button && button.Parent == wsShortcuts);
         control.BorderBrush = !active && subtle && !Palette.HighContrast ? Brushes.Transparent :

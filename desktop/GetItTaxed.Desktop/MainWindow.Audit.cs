@@ -332,7 +332,7 @@ public partial class MainWindow
         }
     }
 
-    private async Task RefreshRunAsync(string? runId)
+    private async Task RefreshRunAsync(string? runId, bool refreshHistoryDetails = true)
     {
         if (string.IsNullOrEmpty(runId))
         {
@@ -349,7 +349,7 @@ public partial class MainWindow
             activeRun = snapshot;
             RenderActiveRun();
         }
-        if (SelectedHistoryId == runId)
+        if (refreshHistoryDetails && SelectedHistoryId == runId)
         {
             await LoadHistoryDetailsAsync(runId);
         }
@@ -564,6 +564,10 @@ public partial class MainWindow
             return;
         }
         record["run_id"] ??= runId;
+        // Replacing report rows fires SelectionChanged and discards the worksheet
+        // filter, current comparison and report review. Keep them only for the
+        // exact same audit snapshot. A recheck can reuse a previous report path.
+        bool unchanged = JsonNode.DeepEquals(historyRun, record);
         string previousReport = CorrectionRunId == runId ? CorrectionReportPath : "";
         historyRun = record;
         RunDetailsCard.Visibility = Visibility.Visible;
@@ -581,8 +585,13 @@ public partial class MainWindow
 
         var reports = record["reports"].Entries().Select(item => item.TextValue(item.Text("path")))
             .Where(path => path.Length > 0).Select(path => new ReportRow(path, PathName(path))).ToArray();
-        ReportsList.ItemsSource = reports;
-        ReportsList.SelectedItem = reports.FirstOrDefault(r => r.Path == previousReport);
+        if (!unchanged || !ReportsList.Items.OfType<ReportRow>().SequenceEqual(reports))
+        {
+            string filter = comparisonSheet.Text;
+            ReportsList.ItemsSource = reports;
+            ReportsList.SelectedItem = reports.FirstOrDefault(r => r.Path == previousReport);
+            if (previousReport.Length > 0 && previousReport == CorrectionReportPath) comparisonSheet.Text = filter;
+        }
         ReportsList.Visibility = reports.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         ReportsEmpty.Visibility = reports.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
 
@@ -590,11 +599,24 @@ public partial class MainWindow
             JsonFields.Label(item.Text("category")),
             string.Join("!", new[] { item.Text("sheet"), item.Text("cell") }.Where(value => value.Length > 0)),
             item.Text("reason", item.Text("message")))).ToArray();
-        IssuesGrid.ItemsSource = issues;
+        if (!unchanged || IssuesGrid.ItemsSource is null) IssuesGrid.ItemsSource = issues;
         IssuesGrid.Visibility = issues.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         IssuesEmpty.Visibility = issues.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         RunDetailsJson.Text = record.ToJsonString(JsonFields.Indented);
         RefreshAvailability();
+        // A refresh must never grant approval. Keep the existing check only
+        // while both the report and the reviewed correction are unchanged.
+        if (unchanged && correctionConfirmed.IsChecked == true && SelectedCorrection is { } reviewed)
+        {
+            long prior = correctionRevision;
+            var result = await RequestAsync("corrections.list", RunParams(runId));
+            if (closing || !ReferenceEquals(client, engine) || revision != historyDetailsRevision ||
+                prior != correctionRevision || SelectedHistoryId != runId || reviewed != SelectedCorrection) return;
+            var reviews = result["reviews"].Entries().ToArray();
+            if (reviews.Length == correctionEntries.Length &&
+                reviews.Zip(correctionEntries).All(pair => JsonNode.DeepEquals(pair.First, pair.Second.Value))) return;
+            correctionConfirmed.IsChecked = false;
+        }
         await RefreshCorrectionsAsync();
     }
 
@@ -618,6 +640,7 @@ public partial class MainWindow
     private void ReportSelection_Changed(object sender, SelectionChangedEventArgs args)
     {
         clearHistoryReview?.Invoke();
+        correctionConfirmed.IsChecked = false;
         OpenReportButton.IsEnabled = ReportsList.SelectedItem is ReportRow;
         RefreshCorrectionAvailability();
     }

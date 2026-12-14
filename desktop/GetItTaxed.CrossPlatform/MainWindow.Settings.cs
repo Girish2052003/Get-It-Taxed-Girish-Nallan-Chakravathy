@@ -357,7 +357,7 @@ public sealed partial class MainWindow
     }
     private async Task MaybeDiscoverAutomaticallyAsync()
     {
-        if (!ready || closing || savingSettings || discoveryBusy || pageName != "Providers" || currentProfile is null) return;
+        if (!ready || closing || refreshingApp || savingSettings || discoveryBusy || pageName != "Providers" || currentProfile is null) return;
         try { CaptureProfile(); } catch (InvalidOperationException) { return; }
         var draft = currentProfile;
         if (draft.Secret.Length > 0 || draft.ClearKey || draft.Data.Text("base_url").TrimEnd('/') != draft.Saved.Text("base_url").TrimEnd('/') || draft.Data.Text("protocol") != draft.Saved.Text("protocol"))

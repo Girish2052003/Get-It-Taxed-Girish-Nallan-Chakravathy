@@ -35,6 +35,21 @@ public partial class MainWindow
         {
             PreviewAdaptiveVisuals(new() { ["theme"] = "dark", ["motion"] = "off", ["material"] = "solid" });
             LearningRequire(Palette.Dark && visualDesign is { Motion: 0 }, "A visual change did not reach the running desktop.");
+#if !WINDOWS
+            // The Linux test host starts the demonstration before constructing a
+            // saved run list. Refresh that same engine while its audit is live.
+            var previous = (engine, ready, activeRun);
+            try
+            {
+                engine = client; ready = true; activeRun = before;
+                LoadSettings((await client.RequestAsync("settings.get"))["settings"]!.AsObject());
+                bool refreshed = await RequestAppRefreshAsync();
+                LearningRequire(refreshed && activeRun.Text("run_id") == runId &&
+                    historyList.Items.OfType<HistoryItem>().Count(item => item.Id == runId) == 1,
+                    "App refresh did not preserve the current audit. " + notice.Text);
+            }
+            finally { (engine, ready, activeRun) = previous; }
+#endif
             var after = await State();
             LearningRequire(after.Text("run_id") == runId && (RunIsBusy(after) || after.Text("status") == "verified"),
                 "Appearance change disrupted the audit.");
@@ -145,10 +160,10 @@ public partial class MainWindow
         void CheckPage(string key)
         {
 #if WINDOWS
-            bool single = currentPage == key && pages[key].IsVisible && pages.Values.Count(p => p.IsVisible) == 1;
+            bool single = AppRefreshButton.IsVisible && currentPage == key && pages[key].IsVisible && pages.Values.Count(p => p.IsVisible) == 1;
             double offset = Math.Max(ContentScroller.HorizontalOffset, ContentScroller.VerticalOffset);
 #else
-            bool single = pageName == key && ReferenceEquals(pageHost.Content, pages[key]);
+            bool single = AppRefreshButton.IsEffectivelyVisible && pageName == key && ReferenceEquals(pageHost.Content, pages[key]);
             double offset = Math.Max(ContentScroller.Offset.X, ContentScroller.Offset.Y);
 #endif
             LearningRequire(single && offset < 1 && !GuidePanel.IsVisible &&
@@ -162,6 +177,9 @@ public partial class MainWindow
             double width = element.ActualWidth, height = element.ActualHeight;
             double right = ContentScroller.ActualWidth, bottom = ContentScroller.ActualHeight;
             bool visible = element.IsVisible;
+            if (element == wsMode && System.Windows.Controls.Primitives.LayoutInformation.GetLayoutClip(element) is { } clip)
+                LearningRequire(clip.Bounds.Left <= 1 && clip.Bounds.Right >= width - 1,
+                    $"The mode selector was clipped to {clip.Bounds} at width {width}.");
 #else
             var origin = element.TranslatePoint(new Point(), ContentScroller)
                 ?? throw new InvalidOperationException($"Missing {label} in the active page.");
@@ -210,6 +228,7 @@ public partial class MainWindow
                 CheckAction(wsSend, "Send");
                 CheckAction(wsAttach, "Add file");
                 CheckAction(wsPickFolder, "Add folder");
+                CheckAction(wsMode, "How to check your data");
                 sizes.Add(new JsonObject { ["display_scale_pct"] = percent, ["width_dip"] = area.Width,
                     ["height_dip"] = area.Height, ["sidebar_dip"] = sidebar });
             }
@@ -228,6 +247,7 @@ public partial class MainWindow
             CheckAction(wsPrompt, "Large question box", true);
             CheckAction(wsAttach, "Large Add file", true);
             CheckAction(wsPickFolder, "Large Add folder", true);
+            CheckAction(wsMode, "Large mode selector", true);
             CheckAction(wsSend, "Large Send", true);
             LearningRequire(wsQuestionExamples.IsVisible && !wsAnalyze.IsVisible && !wsPredict.IsVisible,
                 "The empty workspace must offer examples and defer file actions until data is selected.");

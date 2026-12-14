@@ -2194,7 +2194,9 @@ class Application:
                     return self.memory.dispatch(method, params)
         if method.startswith("models.local."):
             with self.lock:
-                if (self.active or self.reconfiguring or self.intelligence_busy or (self.ml_provisioner is not None and self.ml_provisioner.busy)) and method not in {"models.local.status", "models.local.cancel", "models.local.recommendations"}:
+                if (self.active or self.reconfiguring or self.intelligence_busy or (self.ml_provisioner is not None and self.ml_provisioner.busy)) and method not in {
+                    "models.local.status", "models.local.snapshot", "models.local.cancel", "models.local.recommendations"
+                }:
                     raise ValueError("Wait for active audits to finish before changing managed inference.")
                 return self.local_models.dispatch(method, params)
         if method in {"acceptance.history", "acceptance.review"}:

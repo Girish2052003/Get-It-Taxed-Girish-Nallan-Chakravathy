@@ -39,6 +39,16 @@ class LocalModelTests(unittest.TestCase):
         self.manager = LocalModelManager(self.root / "app", self.store.get, settings_saver=self.store.save)
         self.addCleanup(self.manager.close)
 
+    def test_app_refresh_snapshot_does_not_contact_model_server(self):
+        before = self.manager.status(probe=False)
+        with patch.object(self.manager, "_http", side_effect=AssertionError("unexpected network request")):
+            snapshot = self.manager.dispatch("models.local.snapshot", {"probe": True})
+        self.assertNotIn("reachable", snapshot)
+        self.assertNotIn("models", snapshot)
+        self.assertEqual(snapshot["managed_running"], before["managed_running"])
+        self.assertEqual(snapshot.get("job"), before.get("job"))
+        self.assertEqual(self.manager.status(probe=False), before)
+
     def archive(self, name="runtime.zip", entries=None):
         path = self.root / name
         native = architecture_info()["native_arch"]

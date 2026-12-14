@@ -72,13 +72,29 @@ public partial class MainWindow
         if (closing || !ReferenceEquals(client, engine)) return;
         if (reply["settings"] is not JsonObject saved)
             throw new UserInputException("The engine did not return the saved runtime limits. Reconnect before saving settings.");
+        if (MergeRuntimeSnapshot(saved))
+            throw new UserInputException("Shared limits changed. An edit made during refresh was preserved. Review the Runtime page before saving.");
+    }
+
+    private bool MergeRuntimeSnapshot(JsonObject saved, bool runtimeOnly = false)
+    {
         ValidateRuntimeSnapshot(saved);
         // Keep malformed or incomplete edits as entered, even if an external
         // change to a disabled editor arrives while settings.get is in flight.
         bool costDraft = !RunCostMatches(settings);
         bool edited = !RuntimeFieldsMatch(settings) || costDraft;
         var previous = settings;
-        settings = saved.DeepClone().AsObject();
+        settings = (runtimeOnly ? previous : saved).DeepClone().AsObject();
+        if (runtimeOnly)
+        {
+            // A refresh must not acknowledge unrelated changes behind an open provider editor.
+            foreach (string key in RuntimeLimitFields().Select(x => x.Key).Concat(RuntimeChoiceFields().Select(x => x.Key))
+                .Append(CostKey).Append(PriceKey))
+            {
+                if (saved.TryGetPropertyValue(key, out var value)) settings[key] = value?.DeepClone();
+                else settings.Remove(key);
+            }
+        }
         if (!costDraft) LoadRunCost(saved);
         foreach (var (key, input) in RuntimeLimitFields())
             if (input.Text == previous.NumberText(key)) input.Text = saved.NumberText(key);
@@ -89,8 +105,7 @@ public partial class MainWindow
 #else
         RefreshActions();
 #endif
-        if (edited)
-            throw new UserInputException("Shared limits changed. An edit made during refresh was preserved. Review the Runtime page before saving.");
+        return edited;
     }
 
     // Only the isolated desktop acceptance probe can change a synthetic

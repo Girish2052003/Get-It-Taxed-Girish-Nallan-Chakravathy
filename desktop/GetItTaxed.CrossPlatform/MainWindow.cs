@@ -41,10 +41,12 @@ public sealed partial class MainWindow : Window
         Width = 1180; Height = 700; MinWidth = 520; MinHeight = 410;
         Background = new SolidColorBrush(Color.Parse("#F5F7FA"));
         var layout = VisualShell = new Grid { ColumnDefinitions = new ColumnDefinitions("220,6,*"), RowDefinitions = new RowDefinitions("Auto,*") };
-        var heading = new Grid { Margin = new Thickness(16, 10, 16, 8), ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto") };
+        var heading = new Grid { Margin = new Thickness(16, 10, 16, 8), ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto") };
         heading.Children.Add(VisualToggle);
         Grid.SetColumn(VisualPageTitle, 1); heading.Children.Add(VisualPageTitle);
-        Grid.SetColumn(GuideToggle, 2); heading.Children.Add(GuideToggle);
+        Grid.SetColumn(AppRefreshButton, 2); heading.Children.Add(AppRefreshButton);
+        ToolTip.SetTip(AppRefreshButton, "Refresh all pages (Ctrl+R)");
+        Grid.SetColumn(GuideToggle, 3); heading.Children.Add(GuideToggle);
         VisualHeader = new ScrollViewer { Content = heading, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled };
         Grid.SetColumn(VisualHeader, 2); layout.Children.Add(VisualHeader);
         var nav = new StackPanel { Spacing = 5, Margin = new Thickness(12, 14) };
@@ -111,7 +113,7 @@ public sealed partial class MainWindow : Window
         };
         pollTimer.Tick += async (_, _) =>
         {
-            if (!ready || closing || polling) return;
+            if (!ready || closing || polling || refreshingApp) return;
             polling = true;
             try
             {

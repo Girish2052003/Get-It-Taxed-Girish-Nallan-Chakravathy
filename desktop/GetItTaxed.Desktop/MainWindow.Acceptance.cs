@@ -65,7 +65,7 @@ public partial class MainWindow
         content.Children.Add(buttons);
         content.Children.Add(acceptanceResult);
         BuildComparisonHistory(content);
-        HistoryPage.Children.Add(new Expander { Header = "Compare with an approved report", Content = content, Margin = new Thickness(0, 4, 0, 8) });
+        HistoryReviewTools.Children.Add(new Expander { Header = "Compare with an approved report", Content = content, Margin = new Thickness(0, 4, 0, 8) });
         ReportsList.SelectionChanged += (_, _) => { ResetComparisonSelection(); RefreshAcceptanceAvailability(); };
     }
 

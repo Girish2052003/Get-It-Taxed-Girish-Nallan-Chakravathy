@@ -10,6 +10,8 @@ Use the installer named **Combined**. Match the file with `COMBINED-071-SHA256SU
 2. Apply a question filter, review a past audit and return to the file. The filter should disappear during audit review and return with the file.
 3. Collapse a result and select **Show**. Edit a shared option, change profiles and check for a warning before discarding the edit.
 4. Check a date range and a financial calculation against the original worksheet. Review report cells and supporting evidence before relying on any result.
+5. Open **Workspace** and analyze a sample file. Type another question without sending it. Press **Ctrl+R**. The question, file and result should stay in place. Select a saved report in **Audit history**, start a correction and choose **Refresh** in the top bar. Verify the same report stays selected and the unfinished correction is still there.
+6. Start the offline example. Choose **Refresh** while the example is running. Check that the run appears only once and keeps its progress.
 
 ## Check the desktop
 

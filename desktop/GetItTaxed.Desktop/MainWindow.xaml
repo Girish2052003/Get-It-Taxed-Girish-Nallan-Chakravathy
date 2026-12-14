@@ -17,7 +17,7 @@
         </Grid.ColumnDefinitions>
         <Border x:Name="VisualSidebar" Background="{DynamicResource Sidebar}" Padding="12,14,12,12">
             <ScrollViewer x:Name="VisualMenu" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto">
-            <DockPanel LastChildFill="True">
+            <DockPanel LastChildFill="True" Margin="0,0,14,0">
                 <TextBlock DockPanel.Dock="Top" Text="Get It Taxed" Margin="10,8,2,22"
                            FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" />
                 <StackPanel DockPanel.Dock="Bottom" Margin="4,0,4,0">
@@ -73,6 +73,8 @@
                     <Button x:Name="VisualToggle" DockPanel.Dock="Left" Content="Menu" VerticalAlignment="Center" />
                     <Button x:Name="GuideToggle" DockPanel.Dock="Right" Content="Help" VerticalAlignment="Center"
                             AutomationProperties.Name="Help for this page" />
+                    <Button x:Name="AppRefreshButton" DockPanel.Dock="Right" Content="Refresh" VerticalAlignment="Center"
+                            Margin="0,0,6,0" ToolTip="Refresh all pages (Ctrl+R)" />
                     <TextBlock x:Name="VisualPageTitle" Text="Workspace" TextWrapping="Wrap" FontSize="19"
                                FontWeight="SemiBold" Margin="14,0" VerticalAlignment="Center" />
                 </DockPanel>
@@ -174,14 +176,14 @@
 
                     <StackPanel x:Name="HistoryPage" Visibility="Collapsed">
                         <DockPanel>
-                            <Button x:Name="RefreshHistoryButton" DockPanel.Dock="Right" Content="_Refresh" VerticalAlignment="Center"
+                            <Button x:Name="RefreshHistoryButton" DockPanel.Dock="Right" Content="Refresh _history" VerticalAlignment="Center"
                                     IsEnabled="False" Click="RefreshHistory_Click" />
                         </DockPanel>
                         <TextBlock Text="Choose an audit to open its reports or review items that need attention."
                                    Style="{StaticResource Hint}" Margin="0,5,0,20" />
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
-                                <TextBlock x:Name="HistoryEmpty" Text="No runs yet." Style="{StaticResource Hint}" />
+                                <TextBlock x:Name="HistoryEmpty" Text="No saved audits yet. Choose New audit to start one." Style="{StaticResource Hint}" />
                                 <DataGrid x:Name="HistoryGrid" SelectionChanged="HistorySelection_Changed" MaxHeight="270"
                                           AutomationProperties.Name="Audit runs" Visibility="Collapsed">
                                     <DataGrid.Columns>
@@ -252,6 +254,7 @@
                                 </Expander>
                             </StackPanel>
                         </Border>
+                        <StackPanel x:Name="HistoryReviewTools" Visibility="{Binding Visibility, ElementName=RunDetailsCard}" />
                     </StackPanel>
 
                     <StackPanel x:Name="ProvidersPage" Visibility="Collapsed">

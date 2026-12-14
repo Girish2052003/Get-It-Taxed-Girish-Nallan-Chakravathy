@@ -1276,6 +1276,13 @@ class LocalModelManager:
         if not method.startswith("models.local."):
             raise LocalModelError("Unknown local-model operation.")
         action = method.removeprefix("models.local.")
+        if action == "snapshot":
+            # App-wide refresh only reads managed state. An unprobed server
+            # has unknown reachability and inventory, even when it is running.
+            result = self.status(probe=False)
+            result.pop("reachable", None)
+            result.pop("models", None)
+            return result
         if action == "status":
             return self.status()
         if action == "recommendations":

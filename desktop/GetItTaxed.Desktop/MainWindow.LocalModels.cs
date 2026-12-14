@@ -45,14 +45,14 @@ public partial class MainWindow
             Text = "Install Ollama, then start it and choose a model. You can import files offline or allow downloads in Settings.",
             Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 12)
         });
-        localModelsStatus = new TextBlock { Text = "Choose Refresh to see the models on this computer.", TextWrapping = TextWrapping.Wrap };
+        localModelsStatus = new TextBlock { Text = "Choose Refresh models to see the models on this computer.", TextWrapping = TextWrapping.Wrap };
         localModelsPanel.Children.Add(localModelsStatus);
         var runtimeButtons = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
         AddLocalButton(runtimeButtons, "Install Ollama", async () => await LocalJobAsync("runtime.install", new()));
         AddLocalButton(runtimeButtons, "Import Ollama ZIP", ImportLocalRuntimeAsync);
         AddLocalButton(runtimeButtons, "Start Ollama", StartLocalRuntimeAsync);
         AddLocalButton(runtimeButtons, "Stop Ollama", StopLocalRuntimeAsync);
-        localRefreshButton = AddLocalButton(runtimeButtons, "Refresh", RefreshLocalModelsAsync, mutation: false);
+        localRefreshButton = AddLocalButton(runtimeButtons, "Refresh models", RefreshLocalModelsAsync, mutation: false);
         localModelsPanel.Children.Add(runtimeButtons);
         localModelsPanel.Children.Add(LocalLabel("Installed models"));
         localInstalledModels = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };

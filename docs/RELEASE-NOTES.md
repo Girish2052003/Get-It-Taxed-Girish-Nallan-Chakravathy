@@ -4,6 +4,7 @@
 
 Use the [combined installation steps](FIRST-START.md#installing-the-combined-071-release) to get the desktop changes and both engineering updates in one installation. This build still reports 0.7.1.
 
+* Choose **Refresh** or press **Ctrl+R** on any page. **Refreshed** appears when the check finishes. Your drafts stay open. Refresh leaves running audits alone and does not send questions or check online for updates.
 * Ask for several figures in one question. For example, try “Forecast sales and quantity for the next six months” with a file that has both columns and enough dated history. Check the units and results separately. Choose a figure to try a what-if change without changing its original forecast.
 * Review the filters the app understood from your question. These stay with the selected data. Opening a saved audit hides the file filters until you return to your data.
 * Check the new date, financial and statistical calculations. The source reader can also handle more structured documents, including some Word, HTML and XML tables. Check the evidence in each report. Unsupported layouts and ambiguous calculations can still require review.
