@@ -1,0 +1,248 @@
+name: Check desktop layout on native windows
+on:
+  push:
+    branches: ['ui/verify-install-071']
+permissions:
+  contents: read
+concurrency:
+  group: desktop-layout-${{ github.sha }}
+  cancel-in-progress: false
+jobs:
+  layout:
+    name: Display ${{ matrix.project }}
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - host: windows-2022
+            project: Desktop
+    env:
+      PROJECT: ${{ matrix.project }}
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      AVALONIA_TELEMETRY_OPTOUT: '1'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build unmodified desktop
+        run: dotnet build "desktop/GetItTaxed.$PROJECT" --configuration Release
+      - name: Set up a disposable Linux desktop
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends xvfb xauth openbox imagemagick libx11-6 libice6 libsm6 libfontconfig1 libglib2.0-0 libgl1 libicu74 libssl3 zlib1g gnome-keyring dbus-x11 fonts-dejavu-core
+      - name: Install local audit engine dependencies
+        run: python -m pip install -r engine/requirements.txt
+      - name: Attach a temporary screenshot observer in the runner checkout
+        run: |
+          python - <<'PY'
+          import os, pathlib
+          win = os.name == 'nt'
+          parent = pathlib.Path('desktop') / ('GetItTaxed.' + os.environ['PROJECT'])
+          source = parent / ('MainWindow.xaml.cs' if win else 'MainWindow.cs')
+          data = source.read_text(encoding="utf-8-sig")
+          hook = 'InitializeAdaptiveVisuals();'
+          assert data.count(hook) == 1
+          event = 'Loaded' if win else 'Opened'
+          source.write_text(data.replace(hook,hook + '\n        ' + event + ' += async (_, _) => await CaptureForReviewAsync();'), encoding="utf-8")
+          PY
+          cat > "desktop/GetItTaxed.$PROJECT/CaptureForReview.cs" <<'CS'
+          using System.IO;
+          using System.Diagnostics;
+          using System.Text.Json.Nodes;
+          #if WINDOWS
+          using System.Windows;
+          using System.Windows.Interop;
+          using System.Windows.Media;
+          using System.Windows.Media.Imaging;
+          using System.Runtime.InteropServices;
+          #endif
+          namespace GetItTaxed.Desktop;
+          public partial class MainWindow
+          {
+              private static readonly string ReviewRoot = Environment.GetEnvironmentVariable("SCREENSHOT_DIRECTORY")!;
+              private static void RecordLayout(string s) => File.AppendAllText(Path.Combine(ReviewRoot, "layout.txt"), s + Environment.NewLine);
+          #if WINDOWS
+              [StructLayout(LayoutKind.Sequential)] private struct CaptureBounds { internal int X, Y, Right, Bottom; }
+              [DllImport("user32.dll", EntryPoint="GetWindowRect")] private static extern bool CaptureGetWindowRect(IntPtr window, out CaptureBounds rect);
+              [DllImport("user32.dll")] private static extern IntPtr GetWindowDC(IntPtr window);
+              [DllImport("user32.dll")] private static extern int ReleaseDC(IntPtr window, IntPtr dc);
+              [DllImport("user32.dll")] private static extern bool PrintWindow(IntPtr window, IntPtr dc, uint options);
+              [DllImport("gdi32.dll")] private static extern IntPtr CreateCompatibleBitmap(IntPtr dc, int width, int height);
+              [DllImport("gdi32.dll")] private static extern IntPtr CreateCompatibleDC(IntPtr dc);
+              [DllImport("gdi32.dll")] private static extern IntPtr SelectObject(IntPtr dc, IntPtr item);
+              [DllImport("gdi32.dll")] private static extern bool DeleteObject(IntPtr item);
+              [DllImport("gdi32.dll")] private static extern bool DeleteDC(IntPtr dc);
+              private static void WriteCapture(string label, BitmapSource picture)
+              {
+                  var encoder = new PngBitmapEncoder();
+                  encoder.Frames.Add(BitmapFrame.Create(picture));
+                  using var stream = File.Create(Path.Combine(ReviewRoot, label + ".png"));
+                  encoder.Save(stream);
+              }
+              private void CaptureFrame(string name)
+              {
+                  var hwnd = new WindowInteropHelper(this).Handle;
+                  if (!CaptureGetWindowRect(hwnd, out var r)) return;
+                  var w = r.Right - r.X;
+                  var h = r.Bottom - r.Y;
+                  RecordLayout($"Window in pixels {r.X},{r.Y} through {r.Right},{r.Bottom} / work area in DIP {SystemParameters.WorkArea}");
+                  var source = GetWindowDC(hwnd);
+                  var dc = CreateCompatibleDC(source);
+                  var image = CreateCompatibleBitmap(source, w, h);
+                  var old = SelectObject(dc, image);
+                  try
+                  {
+                      if (PrintWindow(hwnd, dc, 2))
+                          WriteCapture(name + "-window", Imaging.CreateBitmapSourceFromHBitmap(image, IntPtr.Zero,
+                              Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions()));
+                  }
+                  finally
+                  {
+                      SelectObject(dc, old);
+                      DeleteObject(image);
+                      DeleteDC(dc);
+                      ReleaseDC(hwnd, source);
+                  }
+              }
+          #endif
+              private async Task RecordScreenshotAsync(string name)
+              {
+                  await Task.Delay(650);
+          #if WINDOWS
+                  RecordLayout($"{name} {ActualWidth:0} x {ActualHeight:0} DIP, sidebar {VisualSidebar.ActualWidth:0}, type {FontSize:0.#}, prompt {wsPrompt.FontSize:0.#}");
+                  var bmp = new RenderTargetBitmap((int)Math.Ceiling(VisualShell.ActualWidth), (int)Math.Ceiling(VisualShell.ActualHeight),
+                      96, 96, PixelFormats.Pbgra32);
+                  bmp.Render(VisualShell);
+                  WriteCapture(name, bmp);
+                  CaptureFrame(name);
+          #else
+                  RecordLayout($"{name} {Bounds.Width:0} x {Bounds.Height:0} DIP, scale {RenderScaling}, sidebar {(VisualSidebar.IsVisible ? VisualSidebar.Bounds.Width : 0):0}, type {FontSize:0.#}, prompt {wsPrompt.FontSize:0.#}");
+                  var options = new ProcessStartInfo("import") { UseShellExecute = false };
+                  foreach (var arg in new[] { "-silent", "-window", "root", Path.Combine(ReviewRoot, name + ".png") }) options.ArgumentList.Add(arg);
+                  using var process = Process.Start(options)!;
+                  await process.WaitForExitAsync();
+                  if (process.ExitCode != 0) throw new InvalidOperationException("Failed to capture private Xvfb desktop");
+          #endif
+              }
+              private async Task CaptureForReviewAsync()
+              {
+                  if (IntelligenceProbe) return;
+                  if (IntelligenceProbe) return;
+                  try
+                  {
+                      for (int i = 0; i < 180 && !(ready && wsConfig.ContainsKey("effective")); i++) await Task.Delay(250);
+                      await RecordScreenshotAsync("00-startup");
+                      if (!ready || !wsConfig.ContainsKey("effective")) throw new InvalidOperationException("The private engine or workspace has not become ready.");
+                      if (Environment.GetEnvironmentVariable("SCREENSHOT_DETAIL") == "full")
+                      {
+                          foreach (string page in pages.Keys.ToArray())
+                          {
+                              if (page == "Workspace") continue;
+                              await NavigateBehaviorPageAsync(page);
+                              await RecordScreenshotAsync("page-" + page.Replace(' ', '-'));
+                          }
+                          await NavigateBehaviorPageAsync("Workspace");
+                          foreach (var (w,h) in new[] { (1342,700), (1068,558), (760,460) })
+                          {
+          #if WINDOWS
+                              Left = 12; Top = 12;
+          #else
+                              Position = new Avalonia.PixelPoint(10,10);
+          #endif
+                              Width = w;
+                              Height = h;
+                              await RecordScreenshotAsync($"resize-request-{w}x{h}");
+                          }
+                          Width = 1068; Height = 558;
+                          systemPreview = ObserveSystem() with { Scale = 150 };
+                          var options = WsEffective.DeepClone().AsObject();
+                          options["theme"] = "dark";
+                          options["follow_accessibility"] = true;
+                          PreviewAdaptiveVisuals(options);
+                          await RecordScreenshotAsync("text-150-dark");
+                      }
+                      if (Environment.GetEnvironmentVariable("SCREENSHOT_DETAIL") == "wide")
+                      {
+                          Width = 1550; Height = 860;
+          #if !WINDOWS
+                          Position = new Avalonia.PixelPoint(10,10);
+          #endif
+                          await RecordScreenshotAsync("wide");
+                      }
+                      if (Environment.GetEnvironmentVariable("SCREENSHOT_DETAIL") == "full")
+                      {
+                          RecordLayout("Running native form integration with a fresh engine and display probe.");
+                          var probeWindow = new MainWindow(true);
+                          probeWindow.Show();
+                          await Task.Delay(250);
+                          probeWindow.engine = engine;
+                          probeWindow.ready = true;
+                          await probeWindow.NavigateBehaviorPageAsync("Workspace");
+                          await probeWindow.LoadWorkspaceAsync();
+                          var result = await probeWindow.ExerciseSmallScreenAsync();
+                          RecordLayout("ExerciseSmallScreenAsync PASS " + result.ToJsonString());
+                          probeWindow.engine = null;
+                          probeWindow.ready = false;
+                          probeWindow.Close();
+                      }
+                      await StopEngineAsync();
+                      Environment.Exit(0);
+                  }
+                  catch (Exception ex)
+                  {
+                      RecordLayout(ex.ToString());
+                      Environment.Exit(1);
+                  }
+              }
+          }
+          CS
+          dotnet build "desktop/GetItTaxed.$PROJECT" --configuration Release --no-restore
+      - name: Open real windows using only fresh hosted-runner profiles
+        run: |
+          python - <<'PY'
+          import os, pathlib, sys, subprocess
+          win = os.name == 'nt'
+          project = pathlib.Path('desktop') / ('GetItTaxed.' + os.environ['PROJECT'])
+          exe = project / 'bin/Release' / ('net10.0-windows' if win else 'net10.0') / 'GetItTaxed.Desktop.dll'
+          assert exe.exists(), exe
+          tests = [('native', '1', 'full')] if win else [('1366x768', '1', 'full'), ('1366x768', '1.25', 'startup'), ('1920x1080', '1', 'wide')]
+          failures = []
+          for geometry, factor, detail in tests:
+              out = pathlib.Path('captures', geometry+'-scale-'+factor).resolve()
+              out.mkdir(parents=True)
+              env = dict(os.environ, GETITTAXED_PYTHON=sys.executable, GETITTAXED_ENGINE_DIR=str(pathlib.Path("engine").resolve()),
+                         SCREENSHOT_DIRECTORY=str(out), SCREENSHOT_DETAIL=detail)
+              cmd = [str(exe.resolve().with_suffix('.exe'))] if win else ['dotnet',str(exe.resolve())]
+              if not win:
+                  env.update(AVALONIA_SCREEN_SCALE_FACTORS=factor,XDG_DATA_HOME=str(pathlib.Path(os.environ['RUNNER_TEMP'],out.name).resolve()))
+                  cmd=['dbus-run-session','--','xvfb-run','-a','-s','-screen 0 '+geometry+'x24',
+                       'bash','-c','openbox >/dev/null 2>&1 & sleep 1; exec "$@"','capture',*cmd]
+              try:
+                  subprocess.run(cmd,env=env,timeout=580,check=True)
+                  assert (out/'00-startup.png').stat().st_size>10000, 'Blank window'
+              except (subprocess.SubprocessError, OSError, AssertionError) as error:
+                  failures.append(f'{out.name} {error}')
+              finally:
+                  log = out / 'layout.txt'
+                  if log.exists(): print(log.read_text(encoding='utf-8'))
+          if failures: raise SystemExit('\n'.join(failures))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: desktop-screens-${{ matrix.project }}
+          path: captures/
+          if-no-files-found: warn
+          retention-days: 3
