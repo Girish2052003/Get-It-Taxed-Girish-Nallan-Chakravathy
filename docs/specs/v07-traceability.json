@@ -7421,11 +7421,14 @@
       "implementation_refs": [
         "desktop/GetItTaxed.Desktop/MainWindow.xaml",
         "desktop/GetItTaxed.CrossPlatform/MainWindow.cs",
-        "engine/getittaxed/intelligence/behavioral.py"
+        "engine/getittaxed/intelligence/behavioral.py",
+        "engine/getittaxed/intelligence/service.py",
+        "engine/getittaxed/intelligence/orchestrator.py"
       ],
       "test_refs": [
         "test_intelligence_lifecycle.LearningLifecycle.test_personalized_desktop_suggestion_changes_after_real_choices",
-        "test_behavior_background.BehavioralBackground.test_idle_job_uses_existing_algorithm_and_changes_real_page_suggestions"
+        "test_behavior_background.BehavioralBackground.test_idle_job_uses_existing_algorithm_and_changes_real_page_suggestions",
+        "test_recommendation_receipts.RecommendationReceipts.test_simultaneous_choices_survive_same_clock_tick_and_replay_is_idempotent"
       ],
       "coverage": "external",
       "outstanding": "Execute every named page on installed desktops."
