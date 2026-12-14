@@ -137,7 +137,9 @@ public partial class MainWindow
         WsDetail(section, "Scenario assumptions and decisions", forecast["decisions"]);
         WsDetail(section, "Prediction interval and calibration", forecast["interval"]);
         WsDetail(section, "Forecast quality and relative errors", forecast["quality"]);
-        WsDetail(section, "Model selection trials", forecast["trials"]);
+        if (forecast["evaluation"]?["selection_leads"] is JsonValue leads)
+            WsLabel(section, $"Model selection checked {WsValue(leads)} lead(s) and {WsValue(forecast["evaluation"]?["selection_pairs"])} forecast/actual pairs before the independent holdout.");
+        WsDetail(section, "Model selection trials by lead", forecast["trials"]);
         WsDetail(section, "Backtesting and error metrics", forecast["backtest"]);
         WsDetail(section, "Methods skipped", forecast["skipped"]);
         WsDetail(section, "Diagnostics and evidence checks", forecast["diagnostics"]);

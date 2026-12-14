@@ -167,6 +167,10 @@ def _tables(result, accounting=None):
                     "accounting_sign", "signed_value")
         yield "Accounting signs", headings, (
             tuple(str(row[col]) if row.get(col) is not None else "" for col in headings) for row in accounting)
+    if any(trial.get("by_lead") for trial in result["trials"]):
+        yield "Selection by lead", ("model", "lead", "windows", "mae", "rmse", "bias", "folds_sha256"), (
+            (trial["model"], *(str(row[k]) for k in ("lead", "windows", "mae", "rmse", "bias", "folds_sha256")))
+            for trial in result["trials"] for row in trial.get("by_lead", []))
     if result.get("series_lineage"):
         yield "Source rows", ("Period", "Source row"), (
             (row["date"], ref) for row in result["series_lineage"] for ref in row["evidence"])
@@ -178,7 +182,7 @@ def _tables(result, accounting=None):
             "lead", "windows", "mae", "rmse", "bias", "calibration_count", "empirical_radius", "holdout_coverage",
             "wape_pct", "baseline_wape_pct", "mae_skill_pct", "baseline_comparison")),
         ("Held out", result["backtest"]["folds"], ("trained_through", "date", "prediction", "actual", "baseline")),
-        ("Model trials", result["trials"], ("model", "family", "mae", "rmse", "windows", "trial_sha256")),
+        ("Model trials", result["trials"], ("model", "family", "mae", "rmse", "windows", "origins", "selection_population_sha256", "trial_sha256")),
         ("Sources", result["sources"], ("path", "sheet", "sha256")),
     ):
         if items:

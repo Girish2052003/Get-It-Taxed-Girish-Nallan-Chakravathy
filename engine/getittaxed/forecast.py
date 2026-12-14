@@ -20,6 +20,7 @@ from .forecast_evidence import (available_forecast_bytes, check_previous, digest
                                 number, receipt, rounded, score, verify_row_counts, verify_scores)
 from .forecast_models import MODELS, candidates
 from .forecast_quality import POLICIES, relative_scores, gate as quality_gate
+from .forecast_selection import evaluate as selection_evaluate, selected_leads
 
 
 class Rejected(ValueError):
@@ -72,7 +73,12 @@ def _settings(params, calendar, stamps, lead_offset):
     if n < required:
         raise Insufficient(f"Need at least {required} consecutive observations "
                            "for training, model selection, interval calibration and independent evaluation.")
+    requested_leads = _int(params, "forecast_selection_leads", 0, 0, 256)
+    lead_count = selected_leads(requested_leads, horizon, selection)
+    if n * 2048 + (horizon + lead_offset) * 3072 + selection * lead_count * 640 > available_forecast_bytes(memory):
+        raise Rejected("Model selection lead population exceeds the estimated memory budget.")
     return {"frequency": frequency, "horizon": horizon, "confidence": str(confidence),
+            "forecast_selection_leads": requested_leads, "selection_leads": lead_count,
             "model": model, "error_metric": criterion, "learning_enabled": ml,
             "forecast_baseline_policy": quality_policy,
             "forecast_min_coverage_pct": _int(params, "forecast_min_coverage_pct", 0, 0, 100),
@@ -282,11 +288,9 @@ def _execute(params, deadline=None, *, row_count=False, lead_offset=0):
     for name in admitted:
         if model not in ("auto", "ensemble", name, "naive"):
             continue
-        forecasts = []
         try:
-            for origin in range(start, selection_end - lead_offset):
-                budget()
-                forecasts.append(_estimate(values, origin, [name], cfg, first_lead)[-1])
+            selection = selection_evaluate(observed, start, selection_end, lead_offset, cfg["selection_leads"],
+                lambda origin, count: _estimate(values, origin, [name], cfg, count), budget)
         except Rejected:
             raise
         except (ValueError, ArithmeticError, ImportError) as exc:
@@ -294,13 +298,18 @@ def _execute(params, deadline=None, *, row_count=False, lead_offset=0):
                 raise Rejected(f"{name} could not complete its evaluation.") from exc
             skipped[name] = "Failed training or evaluation"
             continue
-        errors = [known - estimate for known, estimate in zip(values[select_at:selection_end], forecasts)]
-        # Selection uses unrounded total losses on a common population. Division
-        # and the square root are monotone and applied only for presentation.
-        losses[name] = sum(map(abs, errors)) if cfg["error_metric"] == "mae" else sum(e * e for e in errors)
-        trials.append({"model": name, "selection_loss_sum": format(losses[name], "f"), "family": MODELS[name][2], "version": 1, **score(errors),
-                       "trial_sha256": digest([name, cfg, observed[:selection_end], [str(p) for p in forecasts]])})
+        # Every candidate receives the same triangular population; longer
+        # leads have fewer observed targets. Compare exact pooled losses.
+        losses[name] = selection["absolute_loss" if cfg["error_metric"] == "mae" else "squared_loss"]
+        trials.append({"model": name, "selection_loss_sum": format(losses[name], "f"), "family": MODELS[name][2], "version": 2,
+                       **selection["scores"], "origins": selection["origins"], "by_lead": selection["by_lead"],
+                       "selection_population_sha256": selection["population_sha256"],
+                       "trial_sha256": digest([name, cfg, observed[:selection_end], selection["by_lead"], selection["population_sha256"]])})
+    if len({trial["selection_population_sha256"] for trial in trials}) != 1:
+        raise ArithmeticError("Model candidates were evaluated on different populations.")
     trials.sort(key=lambda trial: losses[trial["model"]])
+    warnings.append(f"Selection compared {cfg['selection_leads']} displayed lead(s) on a shared chronological population. "
+                    "Longer leads have fewer observed validation targets; no holdout outcomes enter selection.")
     if model == "ensemble":
         selected = [row["model"] for row in trials[:3]]
         if len(selected) < 2:
@@ -437,7 +446,9 @@ def _execute(params, deadline=None, *, row_count=False, lead_offset=0):
                     "basis": backtest["relative_error_basis"]},
         "series_sha256": series_sha256, "scope_sha256": digest(scope),
         "series_lineage": params.get("series_lineage", []),
-        "evaluation": {"selection_start": observed[select_at]["date"], "calibration_start": observed[calibrate_at]["date"],
+        "evaluation": {"selection_start": observed[select_at]["date"], "selection_last_target": observed[selection_end-1]["date"],
+                       "selection_leads": cfg["selection_leads"], "selection_pairs": trials[0]["windows"],
+                       "calibration_start": observed[calibrate_at]["date"],
                        "holdout_start": observed[test_at]["date"], "mae": backtest["mae"], "rmse": backtest["rmse"],
                        "naive_mae": backtest["baseline"]["mae"]},
         "verification": {"passed": True, "holdout_score": "independent rational recomputation", "units": "original measure",
