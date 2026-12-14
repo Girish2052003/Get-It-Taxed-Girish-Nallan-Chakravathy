@@ -52,6 +52,7 @@ jobs:
           engine.tests.test_revision_planning
           engine.tests.test_audit_calendar_periods
           engine.tests.test_calendar_century
+          engine.tests.test_universal_audit.ReportingCalendar
 
   complete-engine:
     needs: source-regression

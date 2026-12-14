@@ -79,3 +79,5 @@ Source-local reductions now require the exact declared pre-join filter and dupli
 ### Explicit reporting calendars
 
 The shared calendar parser resolves ISO week-year ranges, named calendar half-years, fixed-length inclusive periods with a stated starting/ending day, and explicitly anchored mid-month fiscal years and quarters. Fiscal boundaries are derived from the original anchor, not chained clamping; a missing day requires an explicit clamp or month-end policy. Invalid weeks, reversed ranges, contradictory fiscal years and incomplete declarations cannot silently resolve as single days. Saved-output challenges mutate the actual workbook period and independently check boundary amounts. This is explicit calendar support, not a guess about jurisdiction-specific fiscal or retail calendars.
+
+The full run at e1b451b executed 2,495 tests (2,471 passed, 23 skipped, one failure). The previously unsupported mid-month fiscal start now has an exact positive oracle; invalid fiscal dates and contradictory labels remain negative tests. The earlier focused suite did not include that legacy calendar class; it is now included.
