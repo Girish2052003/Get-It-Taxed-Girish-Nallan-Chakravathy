@@ -12,13 +12,15 @@ from .intelligence.store import (
     SELECTION_MODES, TUNING_CHOICES, digest, validate_config,
 )
 from .intelligence.alia.policy import DEFAULT_POLICY, RESOURCE_LIMITS, PolicyStore, validate_policy
+from .intelligence.algorithm_policy import options as algorithm_options, validate_exclusions
 
-_VERSION = 1
+_VERSION = 2
 ALIA_PERMISSIONS = ("persistent_runtime", "login_startup", "proactive",
                     "autonomous_provisioning", "prepare_selected_sources")
 LEARNING_PERMISSIONS = ("enabled", "auto_learn", "auto_promote", "behavior_enabled",
                         "behavior_personalization", "background_learning", "strategy_learning")
 _DESCRIPTIONS = {
+    "disabled_algorithms": "Exclude selected registered AICL and UFE methods. Allowed methods still require suitable data, resources and installed dependencies.",
     "max_runtime_ms": "Maximum time for a learning inference.",
     "training_timeout_ms": "Maximum time for a training job.",
     "worker_startup_timeout_ms": "Maximum time to start a local worker.",
@@ -47,7 +49,7 @@ def _unit(key):
     return ""
 
 
-def _fields(subsystem, current):
+def _fields(subsystem, current, registry=None):
     if subsystem == "aicl":
         defaults, integers, numbers, permissions = (
             LEARNING_DEFAULTS, INTEGER_TUNING_LIMITS, REAL_TUNING_LIMITS, LEARNING_PERMISSIONS)
@@ -68,6 +70,9 @@ def _fields(subsystem, current):
             item["min"], item["max"] = (integers if key in integers else numbers)[key]
         if key == "selection_mode":
             item["options"] = list(SELECTION_MODES)
+        if key == "disabled_algorithms":
+            item["type"] = "algorithm_exclusions"
+            item["options"] = algorithm_options(registry, current[key])
         fields.append(item)
     return fields, [{"key": k, "factory": defaults[k], "current": current[k],
                      "editable_here": False} for k in permissions]
@@ -77,7 +82,7 @@ def catalog(app, learning, available, *, policy=None):
     """Expose typed, non-secret settings from the actual stores, without a model call."""
     result = []
     if available:
-        fields, permissions = _fields("aicl", learning)
+        fields, permissions = _fields("aicl", learning, app.intelligence.registry)
         result.append({"id": "aicl", "label": "Shared machine learning tuning", "available": True,
                        "factory_version": _VERSION, "fields": fields, "permissions": permissions})
     else:
@@ -140,6 +145,8 @@ def reviewed_change(profiles, method, params, mode):
         changes = {key: defaults[key] for key in sorted(allowed)}
     if set(changes) - allowed:
         raise ValueError("Permissions, identities, model assets and other settings require their dedicated editor.")
+    if subsystem == "aicl" and "disabled_algorithms" in changes:
+        validate_exclusions(app.intelligence.registry, changes["disabled_algorithms"], current["disabled_algorithms"])
     candidate = (validate_config(changes, current) if subsystem == "aicl"
                  else validate_policy({**current, **changes}))
     delta = [{"key": key, "before": current[key], "after": candidate[key]}

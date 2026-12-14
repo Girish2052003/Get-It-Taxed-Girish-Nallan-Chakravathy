@@ -66,6 +66,35 @@ class SharedTuning(unittest.TestCase):
         self.assertFalse(restored["behavior_enabled"])
         self.assertFalse(restored["background_learning"])
 
+    def test_actual_algorithm_policy_registry_preview_and_reset(self):
+        from getittaxed.forecast_models import MODELS, candidates
+        from decimal import Decimal
+        service = self.app.intelligence
+        original = service.config()
+        settings = self.call()
+        field = next(f for f in settings["shared_configuration"][0]["fields"] if f["key"] == "disabled_algorithms")
+        registered = {s["id"] for s in service.registry.specifications()}
+        ids = {x["id"] for x in field["options"]}
+        self.assertEqual(ids, registered | set(MODELS))
+        self.assertEqual(field["factory"], [])
+        for invalid in (["invented"], ["naive"], ["holt", "holt"], "holt"):
+            with self.assertRaises(ValueError):
+                self.review("aicl", {"disabled_algorithms": invalid})
+        changes = {"disabled_algorithms": ["content_recommendation", "holt"]}
+        preview = self.review("aicl", changes)
+        self.assertEqual(service.config(), original)
+        self.apply("aicl", changes, preview)
+        config = service.config()
+        self.assertEqual(config["disabled_algorithms"], changes["disabled_algorithms"])
+        self.assertFalse(next(x for x in service.registry.catalogue(config) if x["id"] == "content_recommendation")["available"])
+        active, skipped = candidates([Decimal(i) for i in range(60)], {**config, "learning_enabled": True, "ml_window": 256, "season_length": 12})
+        self.assertIn("holt", skipped)
+        self.assertNotIn("holt", active)
+        self.assertEqual({k:v for k,v in config.items() if k != "disabled_algorithms"}, {k:v for k,v in original.items() if k != "disabled_algorithms"})
+        reset = self.call("workspace.reset", group="aicl_tuning", preview=True)
+        self.call("workspace.reset", group="aicl_tuning", confirmation=reset["preview"]["token"])
+        self.assertEqual(service.config()["disabled_algorithms"], [])
+
     def test_alia_joint_limits_and_scope_preservation(self):
         before = self.policy.get()
         values = {"max_pack_bytes": 2 * 1024**3, "daily_download_bytes": 3 * 1024**3}

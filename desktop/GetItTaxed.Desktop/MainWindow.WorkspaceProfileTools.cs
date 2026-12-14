@@ -153,7 +153,12 @@ public partial class MainWindow
                 var row = WsRow(wrap);
                 initial[key] = item["current"]?.DeepClone();
                 Element editor;
-                if (kind == "choice")
+                if (kind == "algorithm_exclusions")
+                {
+                    editor = BuildAlgorithmExclusions(item, out var read);
+                    readers[key] = read;
+                }
+                else if (kind == "choice")
                 {
                     var choices = item["options"].Entries().Select(WsValue).ToArray();
                     var choice = new ComboBox { ItemsSource = choices, SelectedItem = WsValue(item["current"]) };

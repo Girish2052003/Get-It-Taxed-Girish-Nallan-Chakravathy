@@ -123,6 +123,9 @@ class IntelligenceService:
         if not isinstance(updates, dict) or set(updates) - TUNING_CHOICES:
             raise ValueError("Use the dedicated editor for permissions, identities, or assets.")
         with self.lock:
+            if "disabled_algorithms" in updates:
+                from .algorithm_policy import validate_exclusions
+                validate_exclusions(self.registry, updates["disabled_algorithms"], expected["disabled_algorithms"])
             configured = self.store.configure(updates, expected=expected)
         # Notification is advisory; the durable configuration is authoritative.
         try:

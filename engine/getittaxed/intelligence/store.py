@@ -65,7 +65,7 @@ REAL_TUNING_LIMITS = {"holdout_fraction": (.1, .5), "min_improvement": (0., 1.),
                       "drift_tolerance": (0., 1.)}
 SELECTION_MODES = ("adaptive", "single", "ensemble", "sequence")
 TUNING_CHOICES = frozenset(INTEGER_TUNING_LIMITS) | frozenset(REAL_TUNING_LIMITS) | {
-    "selection_mode", "resource_adaptation", "neural_acceleration"}
+    "selection_mode", "resource_adaptation", "neural_acceleration", "disabled_algorithms"}
 # Identity, permissions, assets and model-specific parameters are deliberately
 # excluded from this transaction. They remain in their specialized editors.
 

@@ -43,6 +43,10 @@ class AlgorithmRegistry:
             raise ValueError("A learning algorithm must implement fitting.")
         self._algorithms[spec.id] = algorithm
 
+    def specifications(self):
+        """Declared metadata without evaluating dependencies or opening models."""
+        return [adapter.spec.public() for adapter in self._algorithms.values()]
+
     def get(self, identity):
         if identity not in self._algorithms:
             raise ValueError("Unknown installed learning algorithm: " + str(identity))
