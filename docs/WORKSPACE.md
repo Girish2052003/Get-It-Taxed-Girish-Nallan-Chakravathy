@@ -2,6 +2,8 @@
 
 Open **Workspace** to ask about data or review a past audit. To start a new audit from a template, choose **New audit**. To find reports or resume work, open **Audit history**. If the menu is hidden, choose **Menu** or press **Ctrl+F6**.
 
+In the desktop refresh, press **Ctrl+K** and type the name of a page or a task. Try “forecast”, “reports” or “font”. Press **Enter** to open the first result. On a small screen, press **Esc** to close the menu and return to what you were typing.
+
 ## Ask your first question
 
 1. Choose **Add file** for a spreadsheet or **Add folder** for related exports. Check the name above the question box.

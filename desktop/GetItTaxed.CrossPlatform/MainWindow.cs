@@ -26,6 +26,10 @@ public sealed partial class MainWindow : Window
     private readonly TextBlock connection = Hint("Starting…");
     private readonly Button reconnectApp = new() { Content = "Reconnect", IsVisible = false };
     private readonly TextBlock notice = Hint("");
+    private readonly Button dismissNotice = new() { Content = "Dismiss", VerticalAlignment = VerticalAlignment.Top };
+    private readonly TextBox noticeDetails = Readout(72);
+    private readonly Expander noticeMore = new() { Header = "Error details", HorizontalAlignment = HorizontalAlignment.Stretch };
+    private bool applicationNotice;
     private readonly DispatcherTimer pollTimer = new() { Interval = TimeSpan.FromSeconds(2) };
     private string pageName = "Workspace";
     private JsonObject settings = new();
@@ -46,7 +50,7 @@ public sealed partial class MainWindow : Window
         var nav = new StackPanel { Spacing = 5, Margin = new Thickness(12, 14) };
         nav.Children.Add(new TextBlock { Text = "Get It Taxed", FontSize = 20, FontWeight = FontWeight.SemiBold,
             TextWrapping = TextWrapping.Wrap, Margin = new Thickness(10, 6, 2, 15) });
-        foreach (string name in new[] { "Workspace", "Audit", "History", "Providers", "Local models", "Runtime", "Audit memory", "Learning", "Updates" })
+        foreach (string name in new[] { "Workspace", "Audit", "History", "Providers", "Local models", "Runtime", "Audit memory", "Learning", "Updates", "Diagnostics" })
         {
             var button = new Button { Content = name, HorizontalAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(12, 9) };
             button.Click += async (_, _) => await RunUiAsync(() => NavigateAsync(name));
@@ -65,10 +69,15 @@ public sealed partial class MainWindow : Window
         HighlightPage();
         Grid.SetRowSpan(navScroll, 2); layout.Children.Add(navScroll);
         var area = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), Margin = new Thickness(18, 8, 18, 14) };
-        var alerts = new StackPanel();
-        notice.IsVisible = false; notice.Margin = new Thickness(8, 0, 8, 12); alerts.Children.Add(notice);
+        var alerts = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), RowDefinitions = new RowDefinitions("Auto,Auto") };
+        notice.Margin = new Thickness(8, 0, 8, 12); alerts.Children.Add(notice);
+        AdaptiveName(dismissNotice, "Dismiss message");
+        dismissNotice.Click += (_, _) => ShowNotice("");
+        Grid.SetColumn(dismissNotice, 1); alerts.Children.Add(dismissNotice);
+        noticeMore.Content = noticeDetails;
+        Grid.SetRow(noticeMore, 1); Grid.SetColumnSpan(noticeMore, 2); alerts.Children.Add(noticeMore);
         var activity = BuildBehaviorPanel();
-        VisualAlerts = new ScrollViewer { Content = alerts };
+        VisualAlerts = new ScrollViewer { Content = alerts, IsVisible = false };
         area.Children.Add(VisualAlerts);
         var currentView = new StackPanel { MaxWidth = 1120, HorizontalAlignment = HorizontalAlignment.Stretch };
         currentView.Children.Add(GuidePanel); currentView.Children.Add(pageHost);
@@ -116,7 +125,7 @@ public sealed partial class MainWindow : Window
                 await MaybeDiscoverAutomaticallyAsync();
                 _ = MaybeCheckUpdatesAsync();
             }
-            catch (Exception exception) { ShowNotice(SafeMessage(exception), true); }
+            catch (Exception exception) { ShowError(exception, applicationWide: true); }
             finally { polling = false; RefreshActions(); }
         };
         RefreshActions();
@@ -140,12 +149,19 @@ public sealed partial class MainWindow : Window
         await StopEngineAsync();
         var connected = EngineClient.Start(); engine = connected;
         connected.EventReceived += signal => Dispatcher.UIThread.Post(() => { if (ReferenceEquals(engine, connected)) ApplyEvent(signal); });
-        connected.Disconnected += message => Dispatcher.UIThread.Post(() => { if (!ReferenceEquals(engine, connected)) return; ready = false; connection.Text = "Disconnected"; ShowNotice(SafeMessage(new InvalidOperationException(message)), true); RefreshActions(); });
+        connected.Disconnected += message => Dispatcher.UIThread.Post(() =>
+        {
+            if (!ReferenceEquals(engine, connected)) return;
+            ready = false; connection.Text = "Disconnected";
+            ShowNotice("The app lost its connection. Open the menu and choose Reconnect.", true,
+                details: RedactDraftKeys(message), applicationWide: true);
+            RefreshActions();
+        });
         JsonObject hello = await RequestAsync("hello");
         connection.Text = $"Ready · {hello.Text("version")}";
         var result = await RequestAsync("settings.get");
         LoadSettings(result["settings"] as JsonObject ?? throw new InvalidOperationException("The engine did not return settings."));
-        ready = true; RefreshActions(); pollTimer.Start();
+        ready = true; ShowNotice(""); RefreshActions(); pollTimer.Start();
         behaviorLoaded = false; behaviorScope = ""; behaviorPending.Clear(); behaviorRevision++;
         await PollBehaviorAsync();
         ApplyMlProvisioningStatus(await RequestAsync("intelligence.provisioning.status"));
@@ -173,23 +189,47 @@ public sealed partial class MainWindow : Window
         if (button is not null) { inFlightActions.Add(button); button.IsEnabled = false; }
         try { await action(); }
         catch (Exception exception) when (exception is not OutOfMemoryException and not StackOverflowException)
-        { ShowNotice(SafeMessage(exception), true); }
+        { ShowError(exception, applicationWide: !ready); }
         finally { if (button is not null) inFlightActions.Remove(button); RefreshActions(); }
     }
 
-    private string SafeMessage(Exception exception)
+    private string SafeMessage(Exception exception) => exception is OperationCanceledException
+        ? "The action timed out or was cancelled. Refresh to see the latest status."
+        : RedactDraftKeys(exception.Message);
+
+    private string RedactDraftKeys(string message)
     {
-        string message = exception is OperationCanceledException ? "The operation timed out or was cancelled. Its retained state is available after refresh." : exception.Message;
-        foreach (string secret in profileDrafts.Select(p => p.Secret).Append(profileKey.Text ?? "").Where(s => !string.IsNullOrEmpty(s)))
+        foreach (string secret in profileDrafts.Select(p => p.Secret).Append(profileKey.Text ?? "")
+            .Where(s => !string.IsNullOrEmpty(s)).OrderByDescending(s => s.Length))
             message = message.Replace(secret, "[credential removed]", StringComparison.Ordinal);
         return message;
     }
 
-    private void ShowNotice(string message, bool error = false)
+    private void ShowError(Exception exception, bool applicationWide)
+    {
+        string? summary = exception switch
+        {
+            UnauthorizedAccessException => "The app cannot access that file or folder. Check your permissions.",
+            IOException => "The app could not open the file or folder. Check its location and try again.",
+            ArgumentException => "Check the file path or setting and try again.",
+            EngineException or InvalidOperationException or OperationCanceledException => null,
+            _ => "The app could not finish this action. Open Error details for more information."
+        };
+        string message = SafeMessage(exception);
+        ShowNotice(summary ?? message, true, summary is null ? "" : message, applicationWide);
+    }
+
+    private void ShowNotice(string message, bool error = false, string details = "", bool applicationWide = false)
     {
         visualError = error;
-        notice.Text = error ? "Attention · " + message : message; notice.IsVisible = message.Length > 0;
+        applicationNotice = applicationWide;
+        notice.Text = error ? "Attention · " + message : message;
         notice.Foreground = WsColor(error ? Palette.Warning : Palette.Text);
+        noticeMore.IsExpanded = false;
+        noticeDetails.Text = details;
+        noticeMore.IsVisible = details.Length > 0;
+        VisualAlerts.Offset = default;
+        VisualAlerts.IsVisible = message.Length > 0 && (!compactSidebar || sidebarHidden);
     }
 
     private void HighlightPage()
@@ -210,7 +250,7 @@ public sealed partial class MainWindow : Window
         bool changed = pageName != name;
         pageName = name; pageHost.Content = pages[name]; HighlightPage(); RefreshActions();
         ResetGuide();
-        if (changed && !visualError) notice.IsVisible = false;
+        if (changed && !applicationNotice) ShowNotice("");
         ContentScroller.Offset = default;
         BehaviorNavigated(name); ApplyAdaptiveVisuals(); AnimateNavigation();
         if (ready && refreshers.TryGetValue(name, out var refresh)) await refresh();

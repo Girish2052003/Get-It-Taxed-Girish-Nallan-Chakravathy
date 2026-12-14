@@ -49,6 +49,7 @@ public partial class MainWindow
     private void InitializeAdaptiveVisuals()
     {
         InitializeWindowBounds();
+        InitializePageFinder();
         VisualToggle.Click += (_, _) => ToggleNavigation();
         VisualPin.Click += async (_, _) => await GuardWorkspaceAsync(async () =>
         {
@@ -70,12 +71,14 @@ public partial class MainWindow
         PreviewKeyDown += (_, args) =>
         {
             if (Keyboard.Modifiers == ModifierKeys.Control && HandleShellKey(args.Key)) args.Handled = true;
+            else if (args.Key == Key.Escape && LeaveMenu()) args.Handled = true;
         };
 #else
         if (Application.Current?.PlatformSettings is { } settings) settings.ColorValuesChanged += VisualSystemChanged;
         KeyDown += (_, args) =>
         {
             if (args.KeyModifiers == KeyModifiers.Control && HandleShellKey(args.Key)) args.Handled = true;
+            else if (args.Key == Key.Escape && LeaveMenu()) args.Handled = true;
         };
         Opened += (_, _) => { visualDesign = null; ApplyAdaptiveVisuals(); };
         PropertyChanged += (_, args) =>
@@ -131,11 +134,7 @@ public partial class MainWindow
     }
     private void AnimateNavigation()
     {
-        if (compactSidebar && !sidebarHidden)
-        {
-            manualSidebar = null;
-            UpdateResponsiveLayout();
-        }
+        FinishPageChoice();
         FinishTransition();
         if (visualDesign is not { Motion: > 0 } design || design.Colors.HighContrast) return;
         motionStarted = Environment.TickCount64;
@@ -144,24 +143,26 @@ public partial class MainWindow
     }
     private bool HandleShellKey(Key key)
     {
+        if (key == Key.K) { FocusPageFinder(); return true; }
         if (key == Key.F6) { ToggleNavigation(); return true; }
         if (key == Key.OemComma)
         {
             _ = GuardWorkspaceAsync(async () =>
             {
-                await NavigateBehaviorPageAsync("Workspace");
+                await ChoosePageAsync("Workspace");
                 OpenWorkspacePreferences();
             });
             return true;
         }
-        int index = (int)key - (int)Key.D1;
-        if (index < 0 || index >= pages.Count || index > 8) return false;
+        if ((int)key < (int)Key.D0 || (int)key > (int)Key.D9) return false;
+        int index = key == Key.D0 ? 9 : (int)key - (int)Key.D1;
+        if (index < 0 || index >= pages.Count || index > 9) return false;
 #if WINDOWS
         string page = pages.Keys.ElementAt(index);
 #else
         string page = navigation.Keys.ElementAt(index);
 #endif
-        _ = GuardWorkspaceAsync(() => NavigateBehaviorPageAsync(page));
+        _ = GuardWorkspaceAsync(() => ChoosePageAsync(page));
         return true;
     }
 
@@ -170,12 +171,14 @@ public partial class MainWindow
         ReadSidebarWidth();
         manualSidebar = !sidebarHidden;
         UpdateResponsiveLayout();
+        if (sidebarHidden) VisualToggle.Focus();
+        else if (compactSidebar) FocusPageFinder();
     }
     private void ReadSidebarWidth()
     {
         // A temporary width cap on a small screen is not a user resize.
         double width = VisualShell.ColumnDefinitions[0].Width.Value;
-        if (!sidebarHidden && Math.Abs(width - renderedSidebar) > .5)
+        if (!sidebarHidden && !compactSidebar && Math.Abs(width - renderedSidebar) > .5)
             currentSidebar = Math.Clamp((int)Math.Round(width), 150, 450);
     }
 
@@ -210,27 +213,37 @@ public partial class MainWindow
         sidebarHidden = manualSidebar ?? (style.Collapsed || compact);
         int limit = Math.Min(responsive ? SidebarLimit(width) : 450, Math.Max(150, (int)width - 260));
         column.MaxWidth = limit;
-        if (sidebarHidden) column.MinWidth = 0;
-        renderedSidebar = sidebarHidden ? 0 : Math.Min(currentSidebar, limit);
+        bool docked = !compact && !sidebarHidden;
+        column.MinWidth = docked ? 150 : 0;
+        renderedSidebar = docked ? Math.Min(currentSidebar, limit) : 0;
         column.Width = new GridLength(renderedSidebar);
-        if (!sidebarHidden) column.MinWidth = 150;
-        VisualShell.ColumnDefinitions[1].Width = new GridLength(sidebarHidden ? 0 : 6);
-        WsVisible(VisualSidebar, !sidebarHidden); WsVisible(VisualSplitter, !sidebarHidden);
+        VisualShell.ColumnDefinitions[1].Width = new GridLength(docked ? 6 : 0);
+        WsVisible(VisualSidebar, !sidebarHidden); WsVisible(VisualSplitter, docked);
+        ArrangePageMenu(compact && !sidebarHidden);
         var words = LanguageForShell();
         string label = sidebarHidden ? words.Show : words.Hide;
         VisualToggle.Content = VisualCulture.TwoLetterISOLanguageName is "en" or "iv"
             ? (sidebarHidden ? "☰  Menu" : "☰  Hide menu") : label;
         AdaptiveName(VisualToggle, label + ", Control F6");
         VisualSplitter.Background = WsColor(Palette.HighContrast ? Palette.Border : Mix(Palette.Surface, Palette.Border, .22));
-        // Keep a finite layout width for wrapping. Scroll sideways only as a last resort
-        // when a large accessibility font or very small window cannot fit a form.
-        bool narrow = width - renderedSidebar < Math.Max(465, style.Size * 25);
-        VisualMenu.HorizontalScrollBarVisibility = style.Size > 15 || renderedSidebar < 215 ||
-            (VisualCulture.TwoLetterISOLanguageName is not ("en" or "iv"))
-            ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
+        // A horizontally scrollable parent measures its children at infinite
+        // width. Bound each page so text and action rows reflow before scrolling.
+        double available = width - renderedSidebar - (docked ? 6 : 0);
+#if WINDOWS
+        bool stacked = available < Math.Max(760, style.Size * 63);
+        foreach (var item in HistoryGrid.Columns)
+            item.Visibility = (item == HistorySummaryColumn) == stacked ? Visibility.Visible : Visibility.Collapsed;
+        HistoryGrid.RowHeight = stacked ? double.NaN : Math.Max(style.Target, style.Size * 1.8);
+#endif
+        bool narrow = available < Math.Max(500, style.Size * 30);
+        if (ContentScroller.Content is StackPanel page)
+            page.MaxWidth = narrow ? Math.Clamp(available - 76, 280, 1120) : 1120;
         ContentScroller.HorizontalScrollBarVisibility = narrow ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
-        VisualHeader.HorizontalScrollBarVisibility = narrow ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
-        VisualAlerts.HorizontalScrollBarVisibility = narrow ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
+        VisualMenu.HorizontalScrollBarVisibility = docked && (style.Size > 15 || renderedSidebar < 215 ||
+            VisualCulture.TwoLetterISOLanguageName is not ("en" or "iv"))
+            ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
+        VisualHeader.HorizontalScrollBarVisibility = available < style.Size * 16 ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
+        VisualAlerts.HorizontalScrollBarVisibility = available < style.Size * 14 ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
     }
 
     private sealed record WindowPlacement(double Width, double Height, double Left, double Top, bool Maximized,

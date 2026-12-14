@@ -5,10 +5,22 @@ namespace GetItTaxed.Desktop;
 
 public sealed partial class MainWindow
 {
-    private readonly CheckBox memoryEnabled = Check("Use approved memory when planning and repairing"), memoryAutoLearn = Check("Automatically learn reusable methods from verified audits");
+    private readonly CheckBox memoryEnabled = Check("Use approved methods when planning or fixing an audit"), memoryAutoLearn = Check("Learn methods from verified audits automatically");
     private readonly TextBlock memoryStatus = Hint("");
     private readonly TextBox memoryCompany = Input(), memoryTitle = Input(), memoryNote = Input(multiline: true), memoryLogical = Input(), memoryPhysical = Input();
-    private readonly ComboBox memoryLayer = Choices("All layers", "working", "episodic", "procedural", "corrective", "semantic");
+    private static readonly string[] memoryKinds = ["", "working", "episodic", "procedural", "corrective", "semantic"];
+    private static string MemoryLabel(string value) => value switch
+    {
+        "" => "All entries", "working" => "Work in progress", "episodic" => "Past audits",
+        "procedural" => "Saved methods", "corrective" => "Corrections", "semantic" => "Names and labels",
+        "user_approved" => "Approved by you", "engine_verified" => "Checked by the app",
+        "pending" => "Needs review", _ => JsonFields.Label(value)
+    };
+    private readonly ComboBox memoryLayer = Choices(memoryKinds.Select(MemoryLabel).ToArray());
+    private (bool Enabled, bool AutoLearn)? savedMemoryChoices;
+    private (bool Enabled, bool AutoLearn) MemoryChoices => (memoryEnabled.IsChecked is true, memoryAutoLearn.IsChecked is true);
+    private Expander memoryImports = null!;
+    private readonly StackPanel selectedMemoryActions = new();
     private readonly ComboBox correctionCategory = Choices("source_population", "scope_mapping", "threshold", "formula", "dependency", "duplicate", "missing_evidence", "output_mapping", "other");
     private readonly ComboBox mappingKind = Choices("field", "scope", "alias");
     private readonly ListBox memoryEntries = new() { MinHeight = 140, MaxHeight = 300 };
@@ -20,7 +32,7 @@ public sealed partial class MainWindow
     private long memoryRevision;
     private sealed record MemoryItem(string Id, string Title, string Layer, string Trust, string State, string Scope, string Company)
     {
-        public override string ToString() => $"{Title} · {JsonFields.Label(Layer)} · {JsonFields.Label(Trust)} · {JsonFields.Label(State)} · {(Scope == "global" ? "Global method" : Company)}";
+        public override string ToString() => $"{Title} · {MemoryLabel(Layer)} · {MemoryLabel(Trust)} · {JsonFields.Label(State)} · {(Scope == "global" ? "Global method" : Company)}";
     }
     private MemoryItem? SelectedMemory => memoryEntries.SelectedItem as MemoryItem;
     private bool MemoryAvailable => Idle && !memoryBusy;
@@ -42,8 +54,9 @@ public sealed partial class MainWindow
             await RefreshMemoryAsync();
         });
         Action(preferencesButtons, "Refresh memory", RefreshMemoryAsync); preferences.Children.Add(memoryStatus);
-        var imports = Section(page, "Past reports and backups", "Add original files if available. Review imported methods before using them.");
-        Field(imports, "Company for past reports and field labels", memoryCompany); Field(imports, "Example name (optional)", memoryTitle);
+        Field(preferences, "Company for new examples and field labels", memoryCompany);
+        var imports = OptionalSection(page, "Past reports and backups", out memoryImports, "Add original files if available. Review imported methods before using them.");
+        Field(imports, "Example name (optional)", memoryTitle);
         FileField(imports, "Original template (optional)", historicalTemplate, false, "*.xlsx", "*.xlsm", "*.xltx");
         FileField(imports, "Original source folder (optional)", historicalSource, true);
         Field(imports, "Past reports (one file path per line)", historicalReports);
@@ -67,17 +80,21 @@ public sealed partial class MainWindow
             ShowNotice("Private memory backup saved: " + path + ". Imported copies require approval before use.");
         });
         imports.Children.Add(Hint("Without original files, the app cannot check the sources. Backups contain private data."));
-        var review = Section(page, "Review saved methods"); Field(review, "Layer filter", memoryLayer);
+        var review = Section(page, "Review saved methods"); Field(review, "Type of saved entry", memoryLayer);
         var paging = Row(review);
         Action(paging, "Apply filter", async () => { memoryOffset = 0; await RefreshMemoryAsync(); });
         Action(paging, "Previous", async () => { memoryOffset = Math.Max(0, memoryOffset - 50); await RefreshMemoryAsync(); }, () => ready && !memoryBusy && memoryOffset > 0);
         Action(paging, "Next", async () => { memoryOffset = memoryNextOffset ?? memoryOffset; await RefreshMemoryAsync(); }, () => ready && !memoryBusy && memoryNextOffset is not null);
         review.Children.Add(memoryEntries);
+        selectedMemoryActions.IsVisible = false;
+        review.Children.Add(selectedMemoryActions);
         memoryEntries.SelectionChanged += async (_, _) =>
         {
+            selectedMemoryActions.IsVisible = SelectedMemory is not null;
+            memoryDetails.Text = "";
             RefreshActions(); if (!refreshingMemory && ready && SelectedMemory is { } entry) await RunUiAsync(() => ReadMemoryAsync(entry.Id));
         };
-        var actions = Row(review);
+        var actions = Row(selectedMemoryActions);
         MemoryAction(actions, "Approve selected example", async () => { await RequestAsync("memory.approve", new JsonObject { ["id"] = MemoryId() }, TimeSpan.FromMinutes(30)); await RefreshMemoryAsync(); },
             () => SelectedMemory is { State: "active" } entry && entry.Layer != "working");
         MemoryAction(actions, "Create deidentified global method", async () =>
@@ -96,14 +113,14 @@ public sealed partial class MainWindow
             if (!await ConfirmAsync("Delete retained memory?", "Delete this entry, its derived methods and snapshots no other memory uses? Original workbooks and audit run files remain available.")) return;
             await RequestAsync("memory.delete", new JsonObject { ["id"] = id }, TimeSpan.FromMinutes(30)); memoryDetails.Text = ""; await RefreshMemoryAsync();
         }, () => SelectedMemory is not null);
-        OptionalSection(review, "View entry details").Children.Add(memoryDetails);
-        var feedback = Row(review);
+        OptionalSection(selectedMemoryActions, "View entry details").Children.Add(memoryDetails);
+        var feedback = Row(selectedMemoryActions);
         MemoryAction(feedback, "This memory was useful", () => SubmitMemoryUsefulnessAsync(true),
             () => SelectedMemory is { State: "active", Trust: "user_approved" or "engine_verified", Layer: "procedural" or "semantic" or "corrective" });
         MemoryAction(feedback, "This memory was not useful", () => SubmitMemoryUsefulnessAsync(false),
             () => SelectedMemory is { State: "active", Trust: "user_approved" or "engine_verified", Layer: "procedural" or "semantic" or "corrective" });
-        review.Children.Add(Hint("Rating a method helps improve suggestions. It does not approve any financial results."));
-        review.Children.Add(Hint("You can approve lessons from a failed attempt without approving the failed method."));
+        selectedMemoryActions.Children.Add(Hint("Rating a method helps improve suggestions. It does not approve any financial results."));
+        selectedMemoryActions.Children.Add(Hint("You can approve lessons from a failed attempt without approving the failed method."));
         var corrections = OptionalSection(page, "Correct a saved method", "Explain the correction for this company. Review the saved method before using it again.");
         Field(corrections, "Correction category", correctionCategory); Field(corrections, "Correction or invalidation explanation", memoryNote);
         MemoryAction(Row(corrections), "Approve correction and invalidate the old method", async () =>
@@ -139,10 +156,17 @@ public sealed partial class MainWindow
         refreshingMemory = true;
         try
         {
-            var status = await RequestAsync("memory.status"); memoryEnabled.IsChecked = status.Flag("enabled"); memoryAutoLearn.IsChecked = status.Flag("auto_learn");
-            memoryStatus.Text = $"{status.NumberText("entries")} retained entries · {status.NumberText("pending")} awaiting approval · {Bytes(status, "artifact_bytes")} of retained evidence. " +
-                (status.Flag("enabled") ? "Approved hints are enabled." : "Memory use is disabled; retained history remains inspectable.");
-            var parameters = new JsonObject { ["offset"] = memoryOffset, ["limit"] = 50 }; if (memoryLayer.SelectedIndex > 0) parameters["layer"] = Choice(memoryLayer);
+            var status = await RequestAsync("memory.status");
+            var loaded = (Enabled: status.Flag("enabled"), AutoLearn: status.Flag("auto_learn"));
+            if (savedMemoryChoices is null || MemoryChoices == savedMemoryChoices.Value)
+            {
+                memoryEnabled.IsChecked = loaded.Enabled;
+                memoryAutoLearn.IsChecked = loaded.AutoLearn;
+            }
+            savedMemoryChoices = loaded;
+            memoryStatus.Text = $"Saved methods: {status.NumberText("entries")} · To review: {status.NumberText("pending")}. " +
+                (loaded.Enabled ? "Approved methods are on." : "Memory is off. You can still review saved entries.");
+            var parameters = new JsonObject { ["offset"] = memoryOffset, ["limit"] = 50 }; if (memoryLayer.SelectedIndex > 0) parameters["layer"] = memoryKinds[memoryLayer.SelectedIndex];
             var result = await RequestAsync("memory.list", parameters); string? selected = SelectedMemory?.Id;
             var rows = result["entries"].Entries().Select(entry => new MemoryItem(entry.Text("id"), entry.Text("title"), entry.Text("layer"), entry.Text("trust"), entry.Text("state"), entry.Text("scope"), entry.Text("company"))).ToArray();
             memoryEntries.ItemsSource = rows; memoryEntries.SelectedItem = rows.FirstOrDefault(entry => entry.Id == selected);

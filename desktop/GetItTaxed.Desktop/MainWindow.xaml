@@ -4,6 +4,11 @@
         Title="Get It Taxed" Width="1180" Height="700" MinWidth="520" MinHeight="410"
         WindowStartupLocation="CenterScreen" Background="{DynamicResource Surface}" Foreground="{DynamicResource Ink}"
         FontFamily="Segoe UI" FontSize="13">
+    <Window.Resources>
+        <DataTemplate x:Key="WrappedOption">
+            <TextBlock Text="{Binding}" TextWrapping="Wrap" />
+        </DataTemplate>
+    </Window.Resources>
     <Grid x:Name="VisualShell">
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="220" MaxWidth="450" />
@@ -37,7 +42,11 @@
                     <Border BorderBrush="{DynamicResource SidebarHover}" BorderThickness="0,1,0,0" Margin="0,13,0,9" />
                     <RadioButton x:Name="ProvidersNavigation" GroupName="Page" Tag="Providers" Content="AI _providers"
                                  Style="{StaticResource NavButton}" Checked="Navigate_Checked" />
+                    <RadioButton x:Name="LocalModelsNavigation" GroupName="Page" Tag="Local models" Content="Local models"
+                                 Style="{StaticResource NavButton}" Checked="Navigate_Checked" />
                     <RadioButton x:Name="RuntimeNavigation" GroupName="Page" Tag="Runtime" Content="_Settings"
+                                 Style="{StaticResource NavButton}" Checked="Navigate_Checked" />
+                    <RadioButton x:Name="AuditMemoryNavigation" GroupName="Page" Tag="Audit memory" Content="Audit memory"
                                  Style="{StaticResource NavButton}" Checked="Navigate_Checked" />
                     <RadioButton x:Name="LearningNavigation" GroupName="Page" Tag="Learning" Content="_Learning"
                                  Style="{StaticResource NavButton}" Checked="Navigate_Checked" />
@@ -176,6 +185,13 @@
                                 <DataGrid x:Name="HistoryGrid" SelectionChanged="HistorySelection_Changed" MaxHeight="270"
                                           AutomationProperties.Name="Audit runs" Visibility="Collapsed">
                                     <DataGrid.Columns>
+                                        <DataGridTemplateColumn x:Name="HistorySummaryColumn" Header="Saved audits" Width="*" Visibility="Collapsed" SortMemberPath="CreatedAt">
+                                            <DataGridTemplateColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <TextBlock Text="{Binding Summary}" TextWrapping="Wrap" Margin="4,6" />
+                                                </DataTemplate>
+                                            </DataGridTemplateColumn.CellTemplate>
+                                        </DataGridTemplateColumn>
                                         <DataGridTextColumn Header="Template" Binding="{Binding TemplateName}" Width="2*" />
                                         <DataGridTextColumn Header="Started" Binding="{Binding CreatedAt}" Width="*" MinWidth="108" />
                                         <DataGridTextColumn Header="Mode" Binding="{Binding ModeLabel}" Width="*" MinWidth="130" />
@@ -198,8 +214,12 @@
                                 </WrapPanel>
                                 <TextBlock Text="Reports" Style="{StaticResource FieldLabel}" />
                                 <TextBlock x:Name="ReportsEmpty" Text="No reports are available for this run." Style="{StaticResource Hint}" />
-                                <ListBox x:Name="ReportsList" DisplayMemberPath="Display" SelectionChanged="ReportSelection_Changed"
-                                         MaxHeight="155" AutomationProperties.Name="Generated reports" />
+                                <ListBox x:Name="ReportsList" SelectionChanged="ReportSelection_Changed"
+                                         MaxHeight="155" ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Generated reports">
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate><TextBlock Text="{Binding Display}" TextWrapping="Wrap" /></DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
                                 <Button x:Name="OpenReportButton" Content="Open selected report" Click="OpenReport_Click"
                                         IsEnabled="False" HorizontalAlignment="Left" Margin="0,7,0,0" />
                                 <StackPanel x:Name="ResultExportHost" />
@@ -269,7 +289,7 @@
                                     <TextBlock Text="API key" Style="{StaticResource FieldLabel}" />
                                     <PasswordBox x:Name="ProfileKey" AutomationProperties.Name="Provider API key" />
                                     <TextBlock x:Name="KeyStatus" Style="{StaticResource Hint}" Margin="0,4,0,0" />
-                                    <CheckBox x:Name="ClearProfileKey" Content="Remove saved key when settings are saved" />
+                                    <CheckBox x:Name="ClearProfileKey" ContentTemplate="{StaticResource WrappedOption}" Content="Remove saved key when settings are saved" />
                                     <TextBlock Text="Model" Style="{StaticResource FieldLabel}" />
                                     <DockPanel>
                                         <Button x:Name="DiscoverModelsButton" DockPanel.Dock="Right" Content="Discover models"
@@ -353,6 +373,8 @@
                         </Border>
                     </StackPanel>
 
+                    <StackPanel x:Name="LocalModelsPage" Visibility="Collapsed" />
+                    <StackPanel x:Name="AuditMemoryPage" Visibility="Collapsed" />
                     <StackPanel x:Name="RuntimePage" Visibility="Collapsed">
                         <StackPanel x:Name="WindowOptions" Margin="0,0,0,12">
                             <Expander Header="Window and text size" HorizontalContentAlignment="Stretch">
@@ -372,7 +394,7 @@
                                 <ComboBox x:Name="NetworkMode" DisplayMemberPath="Label" SelectedValuePath="Value"
                                           SelectionChanged="NetworkMode_Changed" AutomationProperties.Name="Network mode" />
                                 <TextBlock x:Name="NetworkHint" Style="{StaticResource Hint}" Margin="0,5,0,0" />
-                                <CheckBox x:Name="AllowRemoteAi" Content="Allow the selected online AI services to receive audit data" />
+                                <CheckBox x:Name="AllowRemoteAi" ContentTemplate="{StaticResource WrappedOption}" Content="Allow the selected online AI services to receive audit data" />
                             </StackPanel>
                         </Border>
                         <Expander Header="Choose AI models for each step" Margin="0,2,0,16" HorizontalContentAlignment="Stretch">
@@ -407,7 +429,7 @@
                         <Expander Header="Time and usage limits" Margin="0,2,0,16" HorizontalContentAlignment="Stretch">
                             <StackPanel Margin="4,12,4,6">
 
-                                <CheckBox x:Name="AutomaticPlanningPages" Content="Adjust the amount of data sent to the model automatically" Margin="0,0,0,12" />
+                                <CheckBox x:Name="AutomaticPlanningPages" ContentTemplate="{StaticResource WrappedOption}" Content="Adjust the amount of data sent to the model automatically" Margin="0,0,0,12" />
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
@@ -459,8 +481,8 @@
                                            Style="{StaticResource Hint}" Margin="0,4,0,0" />
                                     </StackPanel>
                                 </Expander>
-                                <CheckBox x:Name="AutomaticUpdateCheck" Content="Check for updates automatically" Margin="0,10,0,0" />
-                                <CheckBox x:Name="AutomaticUpdateDownload" Content="Download and check updates when the app is idle" />
+                                <CheckBox x:Name="AutomaticUpdateCheck" ContentTemplate="{StaticResource WrappedOption}" Content="Check for updates automatically" Margin="0,10,0,0" />
+                                <CheckBox x:Name="AutomaticUpdateDownload" ContentTemplate="{StaticResource WrappedOption}" Content="Download and check updates when the app is idle" />
                                 <TextBlock Text="The app checks at most once every six hours while online and idle. You choose when to install and restart."
                                            Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,4,0,0" />
                                 <WrapPanel Margin="0,15,0,0">
@@ -486,9 +508,12 @@
                                     <Button x:Name="RollbackButton" Content="Roll _back" Click="Rollback_Click" Margin="0,0,8,6" />
                                 </WrapPanel>
                                 <TextBlock x:Name="UpdateStatus" TextWrapping="Wrap" Style="{StaticResource Hint}" Margin="0,6,0,0" />
-                                <TextBox x:Name="UpdateDetails" IsReadOnly="True" TextWrapping="Wrap" FontFamily="Consolas" FontSize="12"
-                                         MaxHeight="220" VerticalScrollBarVisibility="Auto" Visibility="Collapsed" Margin="0,9,0,0"
-                                         AutomationProperties.Name="Update details" />
+                                <Expander x:Name="UpdateMore" Header="Technical details" Visibility="Collapsed"
+                                          HorizontalContentAlignment="Stretch" Margin="0,9,0,0">
+                                    <TextBox x:Name="UpdateDetails" IsReadOnly="True" TextWrapping="Wrap" FontFamily="Consolas" FontSize="12"
+                                             MaxHeight="220" VerticalScrollBarVisibility="Auto" Margin="0,6,0,0"
+                                             AutomationProperties.Name="Update details" />
+                                </Expander>
                             </StackPanel>
                         </Border>
                     </StackPanel>

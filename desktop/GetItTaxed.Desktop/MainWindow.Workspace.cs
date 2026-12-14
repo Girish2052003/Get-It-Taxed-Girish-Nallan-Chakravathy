@@ -440,10 +440,11 @@ public partial class MainWindow
         bool hasSource = !audit && path.Length > 0;
         bool writing = WsText(wsPrompt).Length > 0;
         string name = Path.GetFileName(Path.TrimEndingDirectorySeparator(path));
-        wsSourceName.Text = audit ? "Selected audit" : name.Length > 0 ? name : path;
+        wsSourceName.Text = audit ? selectedAuditCaption : name.Length > 0 ? name : path;
         WsVisible(wsSourceName, audit || hasSource);
         WsVisible(wsRemove, audit || hasSource);
         WsVisible(wsAttach, !audit); WsVisible(wsPickFolder, !audit);
+        WsVisible(wsOpenTools, !audit);
         WsVisible(wsQuestionExamples, !writing && wsLast.Count == 0);
         wsPlaceholder.Text = audit ? "Ask about this audit" : hasSource ? "Ask a question about this data" : "Ask a question";
         WsVisible(wsPlaceholder, string.IsNullOrEmpty(wsPrompt.Text) && !wsPrompt.IsKeyboardFocusWithin);
@@ -482,12 +483,14 @@ public partial class MainWindow
         RefreshActions();
 #endif
     }
-    private void ClearWorkspaceResults()
+    private void ClearWorkspaceResults(bool keepAudit = false)
     {
         wsDateWarning.Text = ""; WsVisible(wsDateWarning, false);
         wsReplyHeading = null;
         wsDateEvidence = null; wsDateReview = null; wsDateBasis = null;
-        ClearAdaptiveComponents(); wsResults.Children.Clear(); wsSuggestions.Children.Clear(); wsLast = new(); wsAuditId = null;
+        ClearAdaptiveComponents(); wsResults.Children.Clear(); wsSuggestions.Children.Clear(); wsLast = new();
+        if (!keepAudit) wsAuditId = null;
+        else RefreshComposerContext();
     }
     private static int WsPositive(TextBox box, string label)
     {
@@ -501,8 +504,12 @@ public partial class MainWindow
             ["prompt"] = action == "ask" ? WsText(wsPrompt) : "", ["frequency"] = wsFrequency.SelectedItem?.ToString() ?? "auto" };
         if (action == "ask" && WsText(wsPrompt).Length == 0) throw new UserInputException("Type a question first.");
         if (export is not null) data["export_path"] = export;
-        if (action == "ask" && wsAuditId is not null)
+        if (wsAuditId is not null)
+        {
+            if (action != "ask" || export is not null)
+                throw new UserInputException("Leave this audit before working with a file.");
             return new JsonObject { ["action"] = action, ["mode"] = WorkspaceMode, ["run_id"] = wsAuditId, ["prompt"] = WsText(wsPrompt) };
+        }
         if (wsCountRows.IsChecked == true)
         {
             if (wsDuplicates.SelectedIndex != 0 || WsText(wsOptions["unpivot"]).Length > 0)
@@ -574,12 +581,15 @@ public partial class MainWindow
             }
             var input = BuildWorkspaceRequest(action, path);
             wsStatus.Text = "Reading your selection and checking results…";
-            ClearWorkspaceResults();
+            // A failed or cancelled question must still target the selected audit
+            // when retried, even when a file was attached before the audit.
+            ClearWorkspaceResults(keepAudit: input.ContainsKey("run_id"));
+            long revision = ++workspaceSelectionRevision;
             JsonObject response;
             wsRunning = true; RefreshWorkspaceAvailability();
             try { response = await RequestAsync("workspace.run", input, TimeSpan.FromMinutes(120)); }
             finally { wsRunning = false; }
-            if (closing || !ReferenceEquals(client, engine)) return;
+            if (closing || !ReferenceEquals(client, engine) || revision != workspaceSelectionRevision) return;
             wsLast = response;
             if (response["resolved"] is JsonObject bound)
             {
@@ -592,7 +602,6 @@ public partial class MainWindow
                 if (action == "ask" && response["analytics"]?["calendar"] is JsonObject schedule)
                     AdoptRequestedCalendar(schedule);
             }
-            if (response.Text("action") == "audit") wsAuditId = input.Text("run_id");
             if (action == "ask" && response["forecast"] is JsonObject { Count: > 0 } projection && projection["settings"] is JsonObject actual)
             {
                 wsHorizon.Text = actual.NumberText("horizon", WsText(wsHorizon));

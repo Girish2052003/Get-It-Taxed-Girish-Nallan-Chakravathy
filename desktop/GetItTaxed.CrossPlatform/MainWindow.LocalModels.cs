@@ -24,12 +24,12 @@ public sealed partial class MainWindow
     private void BuildLocalModelsPage()
     {
         var page = Page("Local models", "Local models", "Run AI on this computer with Ollama. For an existing server, open AI providers.");
-        var runtime = Section(page, "Optional Ollama runtime"); runtime.Children.Add(localStatus);
+        var runtime = Section(page, "Ollama on this computer"); runtime.Children.Add(localStatus);
         var operations = Row(runtime);
-        Action(operations, "Install official native runtime", () => StartLocalJobAsync("runtime.install", new()), () => Idle && !localJobRunning);
-        Action(operations, "Import runtime archive…", ImportRuntimeAsync, () => Idle && !localJobRunning);
-        Action(operations, "Start runtime", StartLocalRuntimeAsync, () => Idle && !localJobRunning);
-        Action(operations, "Stop runtime", async () => { await RequestAsync("models.local.stop"); await RefreshLocalModelsAsync(); }, () => Idle && !localJobRunning);
+        Action(operations, "Install Ollama", () => StartLocalJobAsync("runtime.install", new()), () => Idle && !localJobRunning);
+        Action(operations, "Import Ollama…", ImportRuntimeAsync, () => Idle && !localJobRunning);
+        Action(operations, "Start Ollama", StartLocalRuntimeAsync, () => Idle && !localJobRunning);
+        Action(operations, "Stop Ollama", async () => { await RequestAsync("models.local.stop"); await RefreshLocalModelsAsync(); }, () => Idle && !localJobRunning);
         Action(operations, "Refresh", RefreshLocalModelsAsync);
         var options = OptionalSection(runtime, "Connection settings");
         Field(options, "Local server address", localEndpoint);
@@ -41,7 +41,7 @@ public sealed partial class MainWindow
         runtime.Children.Add(Hint("Allow downloads in Settings or import a ZIP or GGUF file offline."));
         var models = Section(page, "Installed models"); Field(models, "Selected model", installedModels);
         var manage = Row(models);
-        Action(manage, "Use for all agent roles", UseLocalModelAsync, () => Idle && !localJobRunning && !savingSettings && installedModels.SelectedItem is string);
+        Action(manage, "Use this model for every step", UseLocalModelAsync, () => Idle && !localJobRunning && !savingSettings && installedModels.SelectedItem is string);
         Action(manage, "Delete selected model", async () =>
         {
             string name = SelectedModel();
@@ -49,18 +49,18 @@ public sealed partial class MainWindow
                 await StartLocalJobAsync("delete", new JsonObject { ["model"] = name });
         }, () => Idle && !localJobRunning && installedModels.SelectedItem is string);
         installedModels.SelectionChanged += (_, _) => RefreshActions();
-        Field(models, "Model identifier for download or a name for imported GGUF weights", localModelName);
+        Field(models, "Model name for download or import", localModelName);
         var add = Row(models);
         Action(add, "Download model", () => StartLocalJobAsync("pull", new JsonObject { ["model"] = Text(localModelName) }), () => Idle && !localJobRunning);
         Action(add, "Import GGUF files…", ImportGgufAsync, () => Idle && !localJobRunning);
-        Action(add, "Cancel provisioning", async () => { await RequestAsync("models.local.cancel"); localProgress.Text = "Cancellation requested…"; }, () => ready && localJobRunning);
+        Action(add, "Cancel setup", async () => { await RequestAsync("models.local.cancel"); localProgress.Text = "Cancellation requested…"; }, () => ready && localJobRunning);
         models.Children.Add(localProgress);
         var integrity = new StackPanel { Spacing = 8 };
         Field(integrity, "Expected publisher SHA-256 (required for custom downloads)", runtimeChecksum);
         Field(integrity, "Custom runtime archive download URL", runtimeDownloadUrl);
         Action(Row(integrity), "Download verified runtime archive", () => StartLocalJobAsync("runtime.download", new JsonObject
         { ["url"] = Text(runtimeDownloadUrl), ["sha256"] = Text(runtimeChecksum) }), () => Idle && !localJobRunning);
-        runtime.Children.Add(new Expander { Header = "Custom runtime source and integrity", Content = integrity });
+        runtime.Children.Add(new Expander { Header = "Use a different download link", Content = integrity });
         var recommendations = OptionalSection(page, "Which model fits this computer?", "Suggestions are estimates based on memory and file size. You choose the model.");
         recommendations.Children.Add(recommendationSummary); recommendations.Children.Add(modelRecommendations);
         var recommendationsButtons = Row(recommendations);
@@ -69,7 +69,7 @@ public sealed partial class MainWindow
         {
             if (modelRecommendations.SelectedItem is not ModelSuggestion choice) throw new InvalidOperationException("Choose a recommendation.");
             installedModels.SelectedItem = choice.Id; localModelName.Text = choice.Id;
-            ShowNotice("Model selected. Choose ‘Use for all agent roles’ to apply it, or configure separate provider roles."); return Task.CompletedTask;
+            ShowNotice("Model selected. Choose ‘Use this model for every step’ to apply it, or configure separate provider roles."); return Task.CompletedTask;
         }, () => ready && modelRecommendations.SelectedItem is ModelSuggestion);
         modelRecommendations.SelectionChanged += (_, _) => RefreshActions();
         recommendations.Children.Add(new Expander { Header = "Measurements, estimates and limitations", Content = recommendationDetails });
@@ -86,10 +86,10 @@ public sealed partial class MainWindow
             int revision = localOptionsRevision;
             var status = await RequestAsync("models.local.status");
             localStatus.Text = status.Flag("reachable") ? $"Ready · {status.Text("server_version", "version unknown")} · {status.Text("endpoint")}" :
-                status["runtime"] is JsonObject ? "Runtime installed. Start it to load or use a local model." : "No managed runtime is installed.";
+                status["runtime"] is JsonObject ? "Ollama is installed. Start it to use a model." : "Install Ollama here or import it from a file.";
             string architecture = status.Text("recommended_runtime_architecture");
-            if (architecture.Length > 0) localStatus.Text += " · recommended native architecture: " + architecture;
-            if (status["runtime"] is JsonObject runtime) localStatus.Text += " · installed: " + runtime.Text("architecture", "unknown");
+            if (architecture.Length > 0) localStatus.Text += " Choose the " + architecture + " version for this computer.";
+            if (status["runtime"] is JsonObject runtime) localStatus.Text += " Installed version: " + runtime.Text("architecture", "unknown");
             string? selected = installedModels.SelectedItem as string;
             var models = status["models"].Entries().Select(m => m.Text("name")).Where(m => m.Length > 0).ToArray();
             installedModels.ItemsSource = models; installedModels.SelectedItem = models.Contains(selected) ? selected : models.FirstOrDefault();

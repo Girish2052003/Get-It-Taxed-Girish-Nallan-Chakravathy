@@ -140,7 +140,7 @@ public partial class MainWindow
             (fontUnavailable ? " · Using your computer’s font" : "");
         string hint = $"{material}. Text contrast {Math.Min(Contrast(Palette.Text, Palette.Background), Contrast(Palette.Text, Palette.Surface)):F1} to 1. " +
             $"Regional formats   {DateTime.Today.ToString("d", VisualCulture)} · {12345.67m.ToString("N2", VisualCulture)}. " +
-            "Control F6 toggles navigation. Control 1–9 opens a page. Control comma opens settings.";
+            "Control F6 toggles navigation. Control K finds a page. Control 1–9 and 0 open pages. Control comma opens settings.";
 #if WINDOWS
         VisualStatus.ToolTip = hint;
 #else
@@ -311,7 +311,9 @@ public partial class MainWindow
             grid.RowBackground = grid.Background = BrushFor(Palette.Surface);
             grid.AlternatingRowBackground = BrushFor(Palette.Background);
             grid.HorizontalGridLinesBrush = BrushFor(Palette.Border);
-            grid.RowHeight = Math.Max(style.Target, style.Size * 1.8);
+            grid.MinRowHeight = Math.Max(style.Target, style.Size * 1.8);
+            grid.RowHeight = grid == HistoryGrid && HistorySummaryColumn.Visibility == Visibility.Visible
+                ? double.NaN : grid.MinRowHeight;
         }
 #endif
         if (control is ProgressBar bar)

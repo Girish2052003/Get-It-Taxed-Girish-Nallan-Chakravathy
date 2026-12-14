@@ -1,0 +1,228 @@
+name: Deliver verified 0.7.1 desktop installers for user testing
+'on':
+  push:
+    branches: [main]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  publish-desktop:
+    if: github.repository == 'Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy' && github.event.before == '3c6c499befbcb9c8609957fd3fd0c2c2c6c8b7e3'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      UI_SHA: '17d62b7e85ff7ee8e0d13c108c8912ea681b88ca'
+      TEST_RUN: '49386931394'
+      UI_REF: refs/heads/ui/desktop-071
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Require this exact desktop source and its completed native tests
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor "$UI_SHA" HEAD
+          git diff --exit-code "$UI_SHA" HEAD -- desktop scripts engine packaging updates publisher
+          test "$(git ls-remote --refs origin "$UI_REF" | cut -f1)" = "$UI_SHA"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$TEST_RUN" > tested.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$TEST_RUN/jobs?per_page=100" > jobs.json
+          python3 - <<'PY'
+          import json, os
+          r = json.load(open('tested.json'))
+          assert r['head_sha']==os.environ['UI_SHA'] and r['head_branch']=='ui/desktop-071'
+          assert r['head_repository']['full_name']==os.environ['GITHUB_REPOSITORY']
+          assert r['event']=='push' and r['conclusion']=='success' and r['path']=='.github/workflows/desktop-071.yml'
+          jobs = json.load(open('jobs.json'))['jobs']
+          for prefix, total in [('Display ',3),('Windows (',3),('Native desktop (linux',2),('Universal installer (',8)]:
+              assert sum(j['name'].startswith(prefix) and j['conclusion']=='success' for j in jobs)==total
+          PY
+      - name: Fetch only the latest passing build of each installer and its test evidence
+        run: |
+          python3 - <<'PY'
+          import concurrent.futures
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import shutil
+          import subprocess
+          import time
+          import zipfile
+
+          api = 'repos/' + os.environ['GITHUB_REPOSITORY'] + '/actions'
+          run_id = os.environ['TEST_RUN']
+          assets = json.loads(subprocess.check_output(['gh','api',f'{api}/runs/{run_id}/artifacts?per_page=100']))
+          assert len(assets['artifacts']) == assets['total_count']
+          names = ['GetItTaxed-Universal', 'GetItTaxed-Universal-linux']
+          names += ['Universal-installer-evidence-' + choice for choice in ['arm64-native','x64-native','arm64-compatible-x64','x64-compatible-x86']]
+          names += [f'Universal-POSIX-installer-evidence-linux-{arch}-{form}' for arch in ['x64','arm64'] for form in ['deb','tar']]
+
+          def fetch(name):
+              choices = [a for a in assets['artifacts'] if a['name']==name]
+              item = max(choices, key=lambda a: (a['created_at'], a['id']))
+              assert not item['expired'] and item['workflow_run']['head_sha'] == os.environ['UI_SHA']
+              assert item['workflow_run']['id'] == int(run_id)
+              folder = Path('incoming')/name
+              folder.mkdir(parents=True,exist_ok=False)
+              archive = folder/'bundle.zip'
+              for attempt in range(3):
+                  with archive.open('wb') as out:
+                      result = subprocess.run(['gh','api',f"{api}/artifacts/{item['id']}/zip"],stdout=out)
+                  if result.returncode==0 and archive.stat().st_size==item['size_in_bytes']:
+                      break
+                  time.sleep(3)
+              with archive.open('rb') as f:
+                  assert 'sha256:'+hashlib.file_digest(f,'sha256').hexdigest() == item['digest']
+              with zipfile.ZipFile(archive) as z:
+                  for member in z.infolist():
+                      if member.is_dir(): continue
+                      path = folder / member.filename
+                      assert path.resolve().is_relative_to(folder.resolve())
+                      path.parent.mkdir(parents=True,exist_ok=True)
+                      with z.open(member) as src, path.open('xb') as target:
+                          shutil.copyfileobj(src,target)
+              archive.unlink()
+              print(name,item['id'],item['digest'],flush=True)
+          with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+              list(pool.map(fetch,names))
+          PY
+      - name: Check installer bytes against every native selection and installed audit
+        run: |
+          python3 - <<'PY'
+          """One-time receipt cross-check for the separate 0.7.1 desktop installers."""
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import shutil
+          import subprocess
+
+          source, run = os.environ["UI_SHA"], os.environ["TEST_RUN"]
+          repo = os.environ["GITHUB_REPOSITORY"]
+          version = "0.7.1"
+          prefix = f"GetItTaxed-{version}"
+          incoming = Path("incoming")
+          out = Path("refresh")
+          out.mkdir(exist_ok=True)
+
+          def read(p):
+              return json.loads(p.read_text(encoding="utf-8-sig"))
+
+          def digest(p):
+              with p.open('rb') as f:
+                  return hashlib.file_digest(f, 'sha256').hexdigest()
+
+          windows = incoming / 'GetItTaxed-Universal'
+          linux = incoming / 'GetItTaxed-Universal-linux'
+          win = read(windows / 'universal-build.json')
+          lin = read(linux / 'universal-posix-build-linux.json')
+          assert win['version'] == lin['version'] == version
+          assert win['assembly_status'] == 'compiled' and win['x86_included'] and win['x64_on_arm64_included']
+          assert lin['assembly_passed'] is True and lin['operating_system'] == 'linux'
+          files = {}
+          def export(path, label, expected):
+              target = out / (prefix + '-Desktop-' + label)
+              assert path.is_file() and not path.is_symlink() and digest(path) == expected
+              shutil.copyfile(path,target)
+              assert digest(target) == expected
+              files[target.name] = expected
+
+          export(windows / (prefix + '-Setup.exe'), 'Setup.exe', win['setup_sha256'])
+          sums = {'windows':win['setup_sha256']}
+          for form, ext in (('deb','deb'), ('tar','tar.gz')):
+              filename = prefix + '-Linux-Universal.' + ext
+              [receipt] = [item for item in lin['artifacts'] if item['name'] == filename]
+              export(linux / filename, 'Linux.' + ext, receipt['sha256'])
+              sums[form] = receipt['sha256']
+
+          cases = {}
+          for case, platform in {'arm64-native':'win-arm64','x64-native':'win-x64','arm64-compatible-x64':'win-x64','x64-compatible-x86':'win-x86',
+                                 **{f'linux-{arch}-{form}':f'linux-{arch}' for arch in ['arm64','x64'] for form in ['deb','tar']}}.items():
+              posix = platform.startswith('linux')
+              evidence = 'Universal-' + ('POSIX-' if posix else '') + 'installer-evidence-' + case
+              [record] = (incoming/evidence).rglob('universal-' + case + '.json')
+              r = read(record)
+              assert r['passed'] is True and r['version']==version and r['platform']==platform and r['independent_xlsx_oracle'] is True
+              assert r['private_engine_handshake' if posix else 'desktop_private_engine_handshake'] is True
+              form = case.rsplit('-', 1)[1] if posix else 'windows'
+              assert r['installer_sha256' if posix else 'setup_sha256'] == sums[form]
+              if posix:
+                  assert r['separate_writable_user_data_preserved'] and r['actual_native_window_opened'] and r['prior_audit_fixture_preserved']
+              cases[case] = {'platform': platform,'passed':True,'installer_sha256':sums[form],'receipt_sha256':digest(record)}
+          receipt = out / 'DESKTOP-071-RECEIPT.json'
+          receipt.write_text(json.dumps({'version':version,'source':source,'build':f'https://github.com/{repo}/actions/runs/{run}',
+              'purpose':'Desktop refresh for user acceptance testing. Install separately. The signed update remains unchanged.',
+              'master_acceptance_complete':False,'installer_checks':cases,'files':files},indent=2,sort_keys=True)+'\n')
+          files[receipt.name] = digest(receipt)
+          (out / 'DESKTOP-071-SHA256SUMS.txt').write_text(''.join(f'{sha}  {name}\n' for name,sha in sorted(files.items())))
+          print(receipt.read_text())
+          PY
+      - name: Add only desktop refresh files and verify downloaded bytes
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/v0.7.1" > old.json
+          python3 - <<'PY'
+          import json, pathlib
+          old = json.load(open('old.json'))
+          assert old['tag_name']=='v0.7.1' and not old['draft'] and not old['prerelease']
+          assert not old.get('immutable')
+          current = {a['name']:a for a in old['assets']}
+          assert 'GetItTaxed-0.7.1-Setup.exe' in current
+          assert all(f.name not in current for f in pathlib.Path('refresh').iterdir())
+          PY
+          test "$(git ls-remote --refs origin "$UI_REF" | cut -f1)" = "$UI_SHA"
+          gh release upload v0.7.1 refresh/*
+          mkdir redownload
+          for file in refresh/*; do
+            gh release download v0.7.1 --dir redownload --pattern "${file##*/}"
+            cmp "$file" "redownload/${file##*/}"
+          done
+          (cd redownload && sha256sum --check DESKTOP-071-SHA256SUMS.txt)
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/v0.7.1" > current.json
+          python3 - <<'PY'
+          import json
+          def contents(path):
+              return {a["name"]:(a["id"],a["size"],a.get("digest")) for a in json.load(open(path))['assets']}
+          current=contents('current.json')
+          assert all(current.get(k)==v for k,v in contents('old.json').items())
+          PY
+      - name: Link the verified desktop downloads and preserve the original release information
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/v0.7.1" > before-notes.json
+          python3 - <<'PY'
+          import json, os, pathlib
+          original = json.load(open('before-notes.json'))
+          assert original['body'] == json.load(open('old.json'))['body']
+          assert original['id'] == 482225812
+          base = 'https://github.com/' + os.environ['GITHUB_REPOSITORY'] + '/releases/download/v0.7.1/'
+          title = '## Desktop refresh for Get It Taxed 0.7.1'
+          assert title not in original['body']
+          lines = [title, '',
+                   f'[Windows setup]({base}GetItTaxed-0.7.1-Desktop-Setup.exe) · [Linux Debian package]({base}GetItTaxed-0.7.1-Desktop-Linux.deb) · [Linux archive]({base}GetItTaxed-0.7.1-Desktop-Linux.tar.gz)',
+                   '', 'Press **Ctrl+K** to find a page by task. In a narrow window, the menu takes the place of the page until you choose where to go. **Esc** returns to the question you were typing.',
+                   '', 'Close the app and run the desktop installer for these extra changes. The in-app updater accepts newer versions only. Linux keeps existing private installations. See the [installation guide](https://github.com/' + os.environ['GITHUB_REPOSITORY'] + '/blob/' + os.environ['UI_SHA'] + '/docs/FIRST-START.md#installing-the-071-desktop-refresh) for an existing Linux installation.',
+                   '', f'[Checksums]({base}DESKTOP-071-SHA256SUMS.txt) · [Desktop test receipt]({base}DESKTOP-071-RECEIPT.json)',
+                   '', 'User acceptance testing remains open. The original signed updates, installers and known limitations below remain unchanged.', '', '---', '', original['body']]
+          pathlib.Path('notes.md').write_text(chr(10).join(lines))
+          PY
+          gh release edit v0.7.1 --notes-file notes.md
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/v0.7.1" > after-notes.json
+          python3 - <<'PY'
+          import json, pathlib
+          release = json.load(open('after-notes.json'))
+          assert release['body'].replace(chr(13), '').strip() == pathlib.Path('notes.md').read_text().strip()
+          assert release['id']==482225812 and not release['draft'] and not release['prerelease']
+          PY
+      - name: Retire only the unchanged merged desktop branch
+        run: |
+          set -euo pipefail
+          git fetch origin main
+          git merge-base --is-ancestor "$UI_SHA" origin/main
+          test "$(git ls-remote --refs origin "$UI_REF" | cut -f1)" = "$UI_SHA"
+          git push --atomic --no-follow-tags --force-with-lease="$UI_REF:$UI_SHA" origin ":$UI_REF"
+          test -z "$(git ls-remote --refs origin "$UI_REF")"

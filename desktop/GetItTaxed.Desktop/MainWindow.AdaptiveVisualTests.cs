@@ -92,6 +92,12 @@ public partial class MainWindow
                     $"A saved or new window extended beyond the work area at {percent}%.");
             }
         }
+        LearningRequire(CaptionPointVisible(-1, 12, -1366, 0, 0, 728) &&
+            CaptionPointVisible(1362, 4, 0, 0, 1366, 728) &&
+            !CaptionPointVisible(1366, 12, 0, 0, 1366, 728) &&
+            !CaptionPointVisible(1040, -1, 0, 0, 1366, 728) &&
+            !CaptionPointVisible(1040, 732, 0, 0, 1366, 728),
+            "The title bar must be reachable inside a display work area.");
         LearningRequire(CompactNavigation(760, 14) && CompactNavigation(1068, 28) &&
             !CompactNavigation(1068, 14) && SidebarLimit(1068) <= 232 && SidebarLimit(1190) <= 248,
             "The sidebar would obscure the working area on a small display.");
@@ -140,16 +146,16 @@ public partial class MainWindow
         {
 #if WINDOWS
             bool single = currentPage == key && pages[key].IsVisible && pages.Values.Count(p => p.IsVisible) == 1;
-            double offset = ContentScroller.VerticalOffset;
+            double offset = Math.Max(ContentScroller.HorizontalOffset, ContentScroller.VerticalOffset);
 #else
             bool single = pageName == key && ReferenceEquals(pageHost.Content, pages[key]);
-            double offset = ContentScroller.Offset.Y;
+            double offset = Math.Max(ContentScroller.Offset.X, ContentScroller.Offset.Y);
 #endif
             LearningRequire(single && offset < 1 && !GuidePanel.IsVisible &&
                 VisualPageTitle.Text?.Replace("_", "") == PageCaption(key),
                 $"Navigation did not show just {key} from the top with its matching title.");
         }
-        void CheckAction(ProbeElement element, string label)
+        void CheckAction(ProbeElement element, string label, bool allowVerticalScroll = false)
         {
 #if WINDOWS
             var origin = element.TranslatePoint(new Point(), ContentScroller);
@@ -164,7 +170,7 @@ public partial class MainWindow
             bool visible = element.IsEffectivelyVisible;
 #endif
             LearningRequire(visible && width > 0 && height > 0 && origin.X >= -1 && origin.Y >= -1 &&
-                origin.X + width <= right + 1 && origin.Y + height <= bottom + 1,
+                origin.X + width <= right + 1 && (allowVerticalScroll || origin.Y + height <= bottom + 1),
                 $"{label} did not fit in the initial view ({origin.X},{origin.Y},{width},{height} in {right}×{bottom}).");
         }
         try
@@ -207,11 +213,78 @@ public partial class MainWindow
                 sizes.Add(new JsonObject { ["display_scale_pct"] = percent, ["width_dip"] = area.Width,
                     ["height_dip"] = area.Height, ["sidebar_dip"] = sidebar });
             }
+            // With enlarged text the user may scroll down, but the question,
+            // attachments and Send must all fit without sideways movement.
+            Width = 520; Height = Math.Min(530, workHeight - 24);
+            PreviewAdaptiveVisuals(new() { ["font_size"] = 20, ["adaptive_layout"] = true, ["motion"] = "off" });
+            for (int attempt = 0; attempt < 100 && Math.Abs(ShellWidth - 520) > 1; attempt++)
+            {
+                await AwaitProbeLayoutAsync();
+                await Task.Delay(20);
+            }
+            await AwaitProbeLayoutAsync();
+            LearningRequire(Math.Abs(ShellWidth - 520) <= 1 && compactSidebar && sidebarHidden &&
+                wsPrompt.FontSize == 20, "Narrow windows must collapse the menu and keep the chosen text size.");
+            CheckAction(wsPrompt, "Large question box", true);
+            CheckAction(wsAttach, "Large Add file", true);
+            CheckAction(wsPickFolder, "Large Add folder", true);
+            CheckAction(wsSend, "Large Send", true);
             LearningRequire(wsQuestionExamples.IsVisible && !wsAnalyze.IsVisible && !wsPredict.IsVisible,
                 "The empty workspace must offer examples and defer file actions until data is selected.");
             wsPrompt.Text = "Count rows";
             await AwaitProbeLayoutAsync();
             LearningRequire(!wsQuestionExamples.IsVisible, "Examples stayed visible while typing a question.");
+            LearningRequire(!HandleShellKey(Key.A), "Page shortcuts must leave Select All available.");
+            LearningRequire(HandleShellKey(Key.K), "The page shortcut was not handled.");
+            findPage.Text = "not-a-page";
+            await AwaitProbeLayoutAsync();
+            LearningRequire(!sidebarHidden && closeMenu.IsVisible && !ContentScroller.IsVisible && menuHint.IsVisible &&
+                menuItems.Values.All(item => !item.IsVisible), "The compact menu overlapped the page or showed stale choices.");
+            findPage.Text = "reports";
+            await AwaitProbeLayoutAsync();
+            LearningRequire(MatchingPages().Single() == "History" && menuItems["History"].IsVisible &&
+                !menuItems["Workspace"].IsVisible, "Task search did not isolate audit history.");
+            LearningRequire(LeaveMenu(), "Escape did not leave the menu.");
+            await AwaitProbeLayoutAsync();
+            CheckPage("Workspace");
+            LearningRequire(WsText(findPage).Length == 0 && wsPrompt.Text == "Count rows",
+                "Closing search changed the question or retained a filter.");
+
+            // Exercise every real menu destination without starting unrelated network
+            // or refresh operations. The live form probes cover their data bindings.
+            bool connected = ready;
+            int visited = 0;
+            try
+            {
+                ready = false;
+                LearningRequire(menuItems.Count == pages.Count && pages.Count == 10, "A page is missing from the menu.");
+                foreach (var key in menuItems.Keys)
+                {
+                    FocusPageFinder();
+                    await AwaitProbeLayoutAsync();
+                    LearningRequire(menuItems[key].IsVisible && !ContentScroller.IsVisible, $"Menu did not offer {key}.");
+                    await ChoosePageAsync(key);
+                    await AwaitProbeLayoutAsync();
+                    CheckPage(key);
+                    LearningRequire(sidebarHidden && ContentScroller.IsVisible, $"Selecting {key} left its menu open.");
+                    GuideToggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    await AwaitProbeLayoutAsync();
+                    LearningRequire(GuidePanel.IsVisible && !string.IsNullOrWhiteSpace(guideTip.Text) &&
+                        pages.ContainsKey(guideDestination), $"Missing guide or destination for {key}.");
+                    visited++;
+                }
+                await NavigateBehaviorPageAsync("Workspace");
+            }
+            finally
+            {
+                ready = connected;
+#if WINDOWS
+                RefreshAvailability();
+#else
+                RefreshActions();
+#endif
+            }
+            await AwaitProbeLayoutAsync();
             GuideToggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await AwaitProbeLayoutAsync();
             LearningRequire(GuidePanel.IsVisible && !string.IsNullOrWhiteSpace(guideTip.Text) && pages.ContainsKey(guideDestination),
@@ -231,7 +304,8 @@ public partial class MainWindow
             wsPrompt.Text = "";
             return new JsonObject { ["simulated_work_area"] = true, ["placement_reference_pixels"] = "1366x768",
                 ["work_pixels"] = $"{workWidth}x{workHeight}", ["layouts"] = sizes, ["single_page"] = true,
-                ["native_controls_enabled"] = true, ["composer_and_attachments_visible"] = true };
+                ["native_controls_enabled"] = true, ["composer_and_attachments_visible"] = true,
+                ["narrow_width"] = 520, ["text_size"] = 20, ["guided_pages"] = visited, ["task_search"] = true };
         }
         finally
         {

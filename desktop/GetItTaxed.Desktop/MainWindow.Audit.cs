@@ -21,7 +21,10 @@ public partial class MainWindow
     private readonly HashSet<string> changingRuns = new(StringComparer.Ordinal);
 
     private sealed record HistoryRow(string RunId, string TemplateName, string CreatedAt, string StatusLabel,
-                                     string Verified, string Unresolved, string ModeLabel);
+                                     string Verified, string Unresolved, string ModeLabel)
+    {
+        public string Summary => $"{TemplateName} · {StatusLabel}\n{CreatedAt} · {ModeLabel}\nVerified: {Verified} · Unresolved: {Unresolved}";
+    }
     private sealed record ReportRow(string Path, string Display);
     private sealed record IssueRow(string Category, string Location, string Reason);
 

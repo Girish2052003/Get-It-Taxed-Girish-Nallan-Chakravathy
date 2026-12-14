@@ -50,7 +50,7 @@ public partial class MainWindow
         inspectedPackage = null;
         updateInspectionRevision++;
         UpdateStatus.Text = "";
-        UpdateDetails.Visibility = Visibility.Collapsed;
+        UpdateMore.Visibility = Visibility.Collapsed;
         RefreshMaintenanceAvailability();
     }
 
@@ -93,7 +93,7 @@ public partial class MainWindow
         if (UpdateStatus is not null && UpdateDetails is not null)
         {
             UpdateStatus.Text = "";
-            UpdateDetails.Visibility = Visibility.Collapsed;
+            UpdateMore.Visibility = Visibility.Collapsed;
             RefreshMaintenanceAvailability();
         }
     }
@@ -166,7 +166,7 @@ public partial class MainWindow
     private void RenderUpdateResponse(JsonObject response)
     {
         string version = response.Text("version");
-        string message = response.Text("message", "The update request completed.");
+        string message = UpdateSummary(response);
         string files = response.NumberText("files");
         UpdateStatus.Text = version.Length == 0 ? message : $"{version} · {message}";
         string notes = response.Text("release_notes");
@@ -177,7 +177,8 @@ public partial class MainWindow
             files.Length > 0 ? $"Verified files: {files}" : "",
             notes,
         }.Where(line => line.Length > 0));
-        UpdateDetails.Visibility = UpdateDetails.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        UpdateMore.IsExpanded = false;
+        UpdateMore.Visibility = UpdateDetails.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private async Task MaybeCheckUpdatesAsync()
@@ -289,7 +290,7 @@ public partial class MainWindow
         RequireIdleOperation();
         maintenanceBusy = true;
         UpdateStatus.Text = message;
-        UpdateDetails.Visibility = Visibility.Collapsed;
+        UpdateMore.Visibility = Visibility.Collapsed;
         RefreshAvailability();
         try
         {

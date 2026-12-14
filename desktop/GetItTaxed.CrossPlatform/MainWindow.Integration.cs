@@ -25,11 +25,36 @@ public sealed partial class MainWindow
             LoadSettings(original); await NavigateAsync("Providers");
             await InvokeBindingAsync("Add profile");
             string profileId = currentProfile!.Id;
+            // Exercise the display contract without sending a provider request.
+            const string privateKey = "synthetic-hidden-test-key";
+            profileKey.Text = privateKey;
+            ShowConnectionTest(new JsonObject { ["ok"] = true, ["model"] = "Example model",
+                ["protocol"] = "example_protocol", ["message"] = "Checked " + privateKey });
+            Require(connectionSummary.IsVisible && connectionSummary.Text is string summary &&
+                summary.Contains("Example model") && summary.Contains("sample audit") && !summary.Contains("example_protocol")
+                && !summary.Contains('{') && connectionMore.IsVisible && !connectionMore.IsExpanded
+                && Text(connectionDetails).Contains("example_protocol") && !Text(connectionDetails).Contains(privateKey),
+                "The model check must explain its limits and keep technical details separate and redacted.");
+            connectionMore.IsExpanded = true;
+            profileKey.Text = "";
+            Require(!connectionSummary.IsVisible && !connectionMore.IsVisible && !connectionMore.IsExpanded &&
+                Text(connectionDetails).Length == 0, "Editing a connection kept the previous test result.");
+            ShowConnectionTest(new JsonObject { ["message"] = "Missing confirmation" });
+            Require(connectionSummary.Text?.Contains("did not pass") == true && !connectionMore.IsExpanded,
+                "A missing success flag was treated as a successful connection.");
+            evidence["provider_response_display_only"] = true;
             profileName.Text = "Synthetic desktop profile"; protocol.SelectedItem = "openai_chat";
             profileEndpoint.Text = "http://127.0.0.1:9/v1"; profileModel.Text = "synthetic-uncontacted-model";
             profileTokens.Text = "1536"; profileTimeout.Text = "17"; profileTokenField.SelectedItem = "max_tokens";
             autoCatalogue.IsChecked = false; autoCapabilities.IsChecked = false;
-            networkMode.SelectedItem = "offline"; allowRemote.IsChecked = false;
+            networkMode.SelectedItem = "online";
+            Require(allowRemote.IsEnabled && allowRemote.IsVisible, "Online AI permission was unavailable.");
+            allowRemote.IsChecked = true;
+            networkMode.SelectedItem = "local";
+            Require(!allowRemote.IsVisible && allowRemote.IsChecked is false, "Online permission carried into private network mode.");
+            networkMode.SelectedItem = "offline";
+            Require(!allowRemote.IsEnabled && !allowRemote.IsVisible, "Offline mode offered online AI permission.");
+            evidence["network_permission_follows_mode"] = true;
             automaticWorkers.IsChecked = false; maxWorkers.Text = "2"; taskTimeout.Text = "90"; runTimeout.Text = "600";
             maxCalls.Text = "30"; maxRunTokens.Text = "200000";
             planningPageBytes.Text = "4096";
@@ -78,11 +103,22 @@ public sealed partial class MainWindow
             await RequestAsync("settings.save", new JsonObject { ["settings"] = original.DeepClone() }); LoadSettings(original);
             Require(Text(planningPageBytes) == original.NumberText("planning_page_bytes", "11000"), "Evidence page size did not reload the saved audit configuration.");
 
+            ShowError(new IOException("Synthetic file read failure"), applicationWide: false);
+            Require(VisualAlerts.IsVisible && noticeMore.IsVisible && !noticeMore.IsExpanded &&
+                Text(noticeDetails).Contains("Synthetic file") && notice.Text?.Contains("Synthetic file") == false,
+                "A file error was missing or exposed its technical details by default.");
             await NavigateAsync("Runtime");
+            Require(!VisualAlerts.IsVisible && Text(noticeDetails).Length == 0, "A page error remained on an unrelated page.");
             await InvokeBindingAsync("Use recommended worker count");
             Require(hardwareRecommendation is not null && Text(maxWorkers) == hardwareRecommendation.NumberText("recommended_workers"), "Hardware worker guidance did not reach its actual control.");
             evidence["hardware_and_worker_controls"] = true;
+            ShowNotice("Synthetic application alert", true, applicationWide: true);
             await NavigateAsync("Local models");
+            Require(VisualAlerts.IsVisible && visualError && notice.Text?.Contains("Synthetic application alert") == true,
+                "Navigation lost an application alert.");
+            dismissNotice.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            Require(!VisualAlerts.IsVisible && !visualError && notice.Text == "", "The Dismiss button left a stale alert.");
+            evidence["page_and_application_notice_controls"] = true;
             await InvokeBindingAsync("Measure and rank installed models");
             Require(recommendationDetails.Text?.Length > 0, "Local-model recommendation controls did not render the measured engine response.");
             evidence["local_model_status_and_recommendation_read"] = true;
@@ -116,13 +152,21 @@ public sealed partial class MainWindow
             }
             LoadSettings(original);
 
-            await NavigateAsync("Audit memory"); memoryEnabled.IsChecked = true; memoryAutoLearn.IsChecked = false;
+            await NavigateAsync("Audit memory");
+            Require(!memoryImports.IsExpanded && !selectedMemoryActions.IsVisible, "Memory tools appeared before selection.");
+            memoryEnabled.IsChecked = !originalMemory.Flag("enabled");
+            await NavigateAsync("Diagnostics");
+            await NavigateAsync("Audit memory");
+            Require(memoryEnabled.IsChecked == !originalMemory.Flag("enabled"), "A page change erased unsaved memory choices.");
+            memoryImports.IsExpanded = true;
+            memoryEnabled.IsChecked = true; memoryAutoLearn.IsChecked = false;
             await InvokeBindingAsync("Save memory preferences");
             memoryCompany.Text = "Example Trading"; memoryTitle.Text = "Synthetic desktop historical example";
             historicalTemplate.Text = demo.Text("template_path"); historicalSource.Text = demo.Text("source_path");
             historicalReports.Text = string.Join(Environment.NewLine, demo["reports"].Entries().Select(r => r.TextValue(r.Text("path"))));
             await InvokeBindingAsync("Import historical audit…");
             memoryEntries.SelectedItem = memoryEntries.ItemsSource!.Cast<MemoryItem>().Single(entry => entry.Layer == "episodic" && entry.Title == "Synthetic desktop historical example");
+            Require(selectedMemoryActions.IsVisible, "Choosing an example did not reveal its actions.");
             string episode = MemoryId();
             var pending = await RequestAsync("memory.get", new JsonObject { ["id"] = episode });
             Require(pending.Text("trust") == "pending", "Imported historical evidence was trusted before review.");

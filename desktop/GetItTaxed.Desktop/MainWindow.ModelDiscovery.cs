@@ -78,10 +78,6 @@ public partial class MainWindow
         };
         catalogueTimer.Start();
         Closed += (_, _) => catalogueTimer.Stop();
-        ProvidersPage.IsVisibleChanged += (_, args) =>
-        {
-            if (args.NewValue is true) QueueModelDiscovery(catalogue: true);
-        };
         var hardware = new StackPanel();
         automaticWorkers = new CheckBox { Content = "Choose how many tasks can run at once for each audit", IsChecked = true };
         automaticWorkers.Checked += (_, _) => RefreshSettingsAvailability();
@@ -96,11 +92,6 @@ public partial class MainWindow
         recommendedWorkersButton = AddDiscoveryButton(hardwareButtons, "Apply recommended workers", () => { ApplyRecommendedWorkers(); return Task.CompletedTask; });
         hardware.Children.Add(hardwareButtons);
         RuntimePage.Children.Add(new Expander { Header = "Check this computer", Content = hardware, Margin = new Thickness(0, 4, 0, 8) });
-        RuntimePage.IsVisibleChanged += async (_, args) =>
-        {
-            if (args.NewValue is true && ready && !closing)
-                await ExecuteUiAsync(RefreshHardwareRecommendationAsync);
-        };
         hardwareTimer.Tick += async (_, _) =>
         {
             if (ready && !closing && currentPage == "Runtime" && !measuringHardware)
