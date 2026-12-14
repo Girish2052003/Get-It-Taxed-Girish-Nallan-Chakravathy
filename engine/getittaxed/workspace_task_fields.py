@@ -111,7 +111,14 @@ def plan_fields(text, action):
         # measure name. More complex calculations need the explicit controls.
         if focus == "comparison" and measure.casefold().endswith(" growth"):
             measure = measure[:-7].strip()
-        result["metric"] = _reference(measure, literals)
+        measures = re.split(r"\s+and\s+|,\s*", measure, flags=re.I)
+        if len(measures)>1 and action!="analytics":
+            raise ValueError("Choose one forecast measure at a time; compare multiple observed measures separately.")
+        if len(measures)>9:
+            raise ValueError("Choose one primary and at most eight additional measures.")
+        result["metric"] = _reference(measures[0], literals)
+        if len(measures)>1:
+            result["measures"] = [_reference(name, literals) for name in measures[1:]]
     if len(pieces) == 2:
         group_text = _trim_temporal(pieces[1])
         if not group_text:
@@ -146,7 +153,7 @@ def _check(reference):
 
 
 def validate(plan):
-    if not isinstance(plan, dict) or set(plan) - {"focus", "metric", "dimensions", "scope"}:
+    if not isinstance(plan, dict) or set(plan) - {"focus", "metric", "dimensions", "scope", "measures"}:
         raise ValueError("Unknown source binding request.")
     if plan.get("focus", "default") not in ("default", "comparison"):
         raise ValueError("Unknown analytical presentation focus.")
@@ -154,6 +161,11 @@ def validate(plan):
         validate_scope(plan["scope"])
     if "metric" in plan:
         _check(plan["metric"])
+    if "measures" in plan:
+        if "metric" not in plan or not isinstance(plan["measures"],list) or not 1<=len(plan["measures"])<=8:
+            raise ValueError("Choose a primary and up to eight additional named measures.")
+        for item in plan["measures"]:
+            _check(item)
     if "dimensions" in plan:
         if not isinstance(plan["dimensions"], list) or not 1 <= len(plan["dimensions"]) <= 16:
             raise ValueError("Choose between one and 16 grouping dimensions.")

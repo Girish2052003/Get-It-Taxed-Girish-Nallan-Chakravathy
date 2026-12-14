@@ -85,6 +85,7 @@ public partial class MainWindow
         controls.Children.Add(wsConsolidate);
         var advanced = new StackPanel();
         options.Children.Add(new Expander { Header = "Ranks, pivots, currencies and formats", Content = advanced });
+        WsOptions(advanced, ("additional_metrics", "Other additive measures, use |"));
         WsOptions(advanced, ("rank_limit", "Number of ranks"), ("pivot", "Pivot column"), ("unpivot", "Unpivot columns, use |"));
         var ranking = WsRow(advanced);
         WsField(ranking, "Ranking direction", wsRankOrder, 170);
@@ -116,7 +117,7 @@ public partial class MainWindow
     }
     private void ClearAnalysisOptions()
     {
-        ClearQuestionScope();
+        ClearQuestionScope(); ClearAdditionalMeasureDraft();
         if (wsMultiDimensions.Length > 1 && WsText(wsDimension) == MultiDimensionCaption) wsDimension.Text = "";
         wsMultiDimensions = []; wsMultiDimensionSource = "";
         wsCountRows.IsChecked = false;
@@ -129,6 +130,7 @@ public partial class MainWindow
         if (wsSelectedCompany.Length > 0) request["company"] = wsSelectedCompany;
         if (wsSelectedWorkspace.Length > 0) request["workspace_id"] = wsSelectedWorkspace;
         string Read(string key) => WsText(wsOptions[key]);
+        ApplyAdditionalMeasures(request);
         string companyField = Read("company_key"), companyValue = Read("company_value");
         if (companyField.Length > 0 || companyValue.Length > 0)
         {

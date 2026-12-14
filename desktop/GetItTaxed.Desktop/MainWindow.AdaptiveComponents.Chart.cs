@@ -45,6 +45,8 @@ public partial class MainWindow
             views.Add(new("Verified · " + group.Key, "group", group.ToArray(), false, [("value", "Calculated total")]));
         }
         Add("Observed history", "date", analysis["series"], true, [("value", "Observed")], analysis["series_lineage"] as JsonArray);
+        foreach (var metric in analysis["additional_measures"]?["series"].Entries().OfType<JsonObject>().GroupBy(row=>row.Text("metric")) ?? [])
+            if (metric.Key.Length>0) views.Add(new("Observed · "+metric.Key,"date",metric.ToArray(),true,[("value","Observed "+metric.Key)]));
         Add("Period comparison", "period", analysis["comparisons"], false, [("current", "Current"), ("previous", "Previous")]);
         if (views.Count == 0) throw new FormatException("No chartable data.");
         return views;

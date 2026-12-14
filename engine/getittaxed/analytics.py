@@ -21,6 +21,7 @@ from .analytics_change_drivers import change_drivers
 from .analytics_distribution import describe as describe_distribution
 from .workspace_task_fields import bind_measure, bind_dimensions, validate as validate_field_plan
 from .workspace_scope_intent import bind_scope
+from .analytics_multi_measures import analyze_measures
 from .analytics_transforms import unpivot, currency_conversion, pivot, ranked
 from .analytics_input import (
     COUNT_METRIC, read_tables, combine, scope, resolve, normalize, decimal_value, verify_units, missing,
@@ -348,6 +349,11 @@ def _analyze(params):
         if params.get("unpivot") and normalize(bound) != normalize("Value"):
             raise ValueError("Choose the unpivoted Value measure or remove the unpivot option.")
         params = {**params, "metric": bound}
+    if "measures" in plan:
+        requested = [bind_measure(tables, item) for item in plan["measures"]]
+        if params.get("additional_metrics") and params["additional_metrics"] != requested:
+            raise ValueError("Additional measures conflict with the current controls. Review or clear them first.")
+        params = {**params,"additional_metrics":requested}
     check_radix = params.get("decimal_separator") == "check"
     if check_radix:
         params = dict(params)
@@ -465,6 +471,8 @@ def _analyze(params):
     if type(distribution_enabled) is not bool:
         raise ValueError("analytics_distribution must be true or false.")
     distribution = describe_distribution(values, places) if distribution_enabled else {}
+    multi = analyze_measures(records,base,tables,metric,metrics,rows,ranking,lineage,comparisons,group_windows,params,warnings,
+                             check_radix=check_radix,rolling=bool(calendar and calendar.rolling_days))
     if params.get("weight_column") and overview["weighted_mean"] is None:
         warnings.append("Weights sum to zero. Weighted mean is undefined.")
     checks = ["snapshot and reader integrity", "named table row counts", "decimal totals versus exact rational sums",
@@ -488,6 +496,8 @@ def _analyze(params):
         checks.append("comparative business KPIs on reconciled period populations; exact quantities and scoped identity counts")
     if attribution:
         checks.append("observed change attribution; independent group membership and exact partition margins")
+    if multi["names"]:
+        checks.append("additional additive measures; exact common row membership, separate units, period sums and rank residuals")
     if distribution:
         checks.append("inclusive quantiles, median absolute deviation and exact distribution fences")
     if accounting:
@@ -513,6 +523,7 @@ def _analyze(params):
               "time_evidence": observed, "temporal_profile": temporal, "calendar_exclusions": closed,
               "metric": metric, "metrics": metrics, "dimensions": available, "roles": roles,
               "selected_dimensions": dimensions if selected else [],
+              "additional_metrics": multi["names"], "additional_measures":multi,
               "field_binding": {"metric": metric, "dimensions": dimensions if selected else [],
                                 "focus": plan.get("focus", "default"), "question_scope": question_scope,
                                 "basis": "named source headings and unique declared semantic roles"},

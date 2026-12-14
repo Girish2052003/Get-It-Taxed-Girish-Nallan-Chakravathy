@@ -255,6 +255,7 @@ public partial class MainWindow
         wsPrompt.LostFocus += (_, _) => WsVisible(wsPlaceholder, string.IsNullOrEmpty(wsPrompt.Text));
         void ResetSourceOptions()
         {
+            ClearAdditionalMeasureDraft();
             wsAccountingSign.SelectedIndex = 0;
             wsDateColumn.Text = ""; wsDateFormat.SelectedIndex = 0;
             ClearWorkspaceResults(); wsStatus.Text = "";
@@ -604,6 +605,7 @@ public partial class MainWindow
             if (response["resolved"] is JsonObject bound)
             {
                 AdoptQuestionScope(bound["question_scope"]);
+                AdoptAdditionalMeasures(bound["additional_metrics"]);
                 wsMultiDimensions = bound["dimensions"].Entries().Select(value => value.TextValue()).Where(value => value.Length > 0).ToArray();
                 wsMultiDimensionSource = WsText(wsSource);
                 wsDimension.Text = wsMultiDimensions.Length > 1 ? MultiDimensionCaption : bound.Text("dimension", WsText(wsDimension));

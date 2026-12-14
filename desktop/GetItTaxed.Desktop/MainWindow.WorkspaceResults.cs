@@ -153,6 +153,7 @@ public partial class MainWindow
         WsDetail(section, "Statistics", analytics["statistics"]);
         WsDetail(section, "Distribution and unusual observations", analytics["distribution"]);
         WsDetail(section, "Interpreted columns", analytics["roles"]);
+        BuildAdditionalMeasures(section, analytics);
 
         bool hasComparisonBoard = WsEffective.Flag("dynamic_components") && WsEffective.Flag("show_comparison_component")
             && analytics["comparisons"].Entries().Any();
