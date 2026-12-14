@@ -1,0 +1,33 @@
+name: Recalculate generated financial workbooks with native Calc
+on:
+  push:
+    branches: ['diagnostics/native-calc/**']
+permissions:
+  contents: read
+jobs:
+  recalculate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y --no-install-recommends libreoffice-calc
+        python -m pip install -r engine/requirements.txt
+    - name: Check four independent native workbook comparisons
+      env:
+        PYTHONPATH: engine:engine/tests
+      run: |
+        export GETITTAXED_NATIVE_CALC_ORACLE="$(command -v soffice)"
+        test -x "$GETITTAXED_NATIVE_CALC_ORACLE"
+        "$GETITTAXED_NATIVE_CALC_ORACLE" --version
+        python -m unittest -v \
+          test_formula_wildcards.WildcardFormulaTests.test_generated_macro_free_workbook_matches_fresh_native_calculations \
+          test_universal_audit.FinancialSchedules.test_amortization_and_depreciation_against_recalculated_native_workbook \
+          test_universal_audit_literals.ExcelLiteralTests.test_recalculated_native_literal_cases \
+          test_universal_audit_time.ClockFormulas.test_native_clock_recalculation
