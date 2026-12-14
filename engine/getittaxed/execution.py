@@ -592,6 +592,17 @@ def validate_task_grounding(task, context=None, *, template_cells=None, cell_pol
     policy = load_cell_input_policy(context, cell_policy)
     if kind == "unresolved":
         return
+    from .bound_parameters import cites_reference, verify_bound_parameters
+    if kind in {"aggregate", "table", "lookup"} and cites_reference(task):
+        current = context or {}
+        snapshot = current.get("template_snapshot")
+        if snapshot is None and current.get("template_path"):
+            snapshot = inspect_template(current["template_path"])
+        if snapshot is not None or task.get("deterministic", {}).get("filter_parameters"):
+            try:
+                verify_bound_parameters(task, snapshot, current.get("inventory"), current.get("scope"), policy)
+            except ValueError as exc:
+                raise EvidenceError("ungrounded_requirement", str(exc)) from exc
     from .source_grouping import cites_source_summary, verify_source_summaries
     if cites_source_summary(task):
         try:

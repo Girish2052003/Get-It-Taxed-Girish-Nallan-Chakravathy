@@ -14,7 +14,7 @@ from .language import RuleError, aggregate, expression, field_key, heading_defin
 from .source_binding import SourceBinder
 
 
-COMPILER_CONTRACT = 11
+COMPILER_CONTRACT = 12
 
 
 def unresolved(requirement, category, reason, *, clause=None, candidates=None):
@@ -246,43 +246,58 @@ def _filter_reference(template, ref, owner):
 
 
 def _bound_filter_cells(intent, requirement, template):
+    from decimal import Decimal
+    from ..percentages import percentage_literal
     cells = {(sheet["name"], cell["address"]): cell for sheet in template["sheets"] for cell in sheet["cells"]}
     refs = copy.deepcopy(requirement["refs"])
     for selection in [intent, *intent.get("source_selections", {}).values()]:
         ranges = {}
         for clause in _selection_leaves(selection):
-            if "value_cell" not in clause:
-                continue
-            ref = _filter_reference(template, clause.pop("value_cell"), requirement["sheet"])
-            sheet, address = ref["sheet"], ref["cell"]
-            cell = cells.get((sheet, address), {})
-            if cell.get("formula") or cell.get("data_type") != "n" or cell.get("value") is None:
-                raise RuleError("dependency_blocked", "A filter bound needs a current numeric input cell; formulas and output dependencies require their verified results.", clause=sheet + "!" + address)
-            from ..numeric_literals import parse_number_literal
-            value = parse_number_literal(str(cell["value"]))
-            if value is None:
-                raise RuleError("ambiguous", "The referenced threshold is not a finite exact numeric input.")
-            current_sheet = next(item for item in template["sheets"] if item["name"] == sheet)
-            formats = SnapshotNumberFormats(current_sheet, template.get("metadata", {}).get("number_formats", {}))
-            format_fields = formats.fields(address)
-            if format_fields.get("number_format_status") != "resolved":
-                raise RuleError("unsupported", "The referenced threshold's current number format is unresolved.")
-            semantics = analyze_number_format(format_fields.get("number_format"), value)
-            if semantics.get("status") != "resolved":
-                raise RuleError("unsupported", "The referenced threshold's current numeric display semantics are unresolved.")
-            if semantics.get("percentage_scaling") and intent.get("units", {}).get(clause["field"]) != "fraction":
-                raise RuleError("ambiguous", "A percentage-formatted threshold cell requires a current fraction unit declaration for its compared field.")
-            original = {"sheet": sheet, "cell": address, "text": str(cell["value"])}
-            if original not in refs:
-                refs.append(original)
-            intent.setdefault("filter_parameters", []).append({**ref, "field": clause["field"],
-                                                                "op": clause["op"], "value": value})
+            if "value_cell" in clause:
+                ref = _filter_reference(template, clause.pop("value_cell"), requirement["sheet"])
+                sheet, address = ref["sheet"], ref["cell"]
+                cell = cells.get((sheet, address), {})
+                if cell.get("formula") or cell.get("data_type") != "n" or cell.get("value") is None:
+                    raise RuleError("dependency_blocked", "A filter bound needs a current numeric input cell; formulas and output dependencies require their verified results.", clause=sheet + "!" + address)
+                from ..numeric_literals import parse_number_literal
+                value = parse_number_literal(str(cell["value"]))
+                if value is None:
+                    raise RuleError("ambiguous", "The referenced threshold is not a finite exact numeric input.")
+                current_sheet = next(item for item in template["sheets"] if item["name"] == sheet)
+                formats = SnapshotNumberFormats(current_sheet, template.get("metadata", {}).get("number_formats", {}))
+                format_fields = formats.fields(address)
+                if format_fields.get("number_format_status") != "resolved":
+                    raise RuleError("unsupported", "The referenced threshold's current number format is unresolved.")
+                semantics = analyze_number_format(format_fields.get("number_format"), value)
+                if semantics.get("status") != "resolved":
+                    raise RuleError("unsupported", "The referenced threshold's current numeric display semantics are unresolved.")
+                if semantics.get("percentage_scaling") and intent.get("units", {}).get(clause["field"]) != "fraction":
+                    raise RuleError("ambiguous", "A percentage-formatted threshold cell requires a current fraction unit declaration for its compared field.")
+                original = {"sheet": sheet, "cell": address, "text": str(cell["value"])}
+                if original not in refs:
+                    refs.append(original)
+                intent.setdefault("filter_parameters", []).append({**ref, "field": clause["field"],
+                                                                    "op": clause["op"], "value": value})
+                clause.update(value=value, value_type="decimal")
             if pair := clause.pop("range_pair", None):
-                ranges.setdefault(pair, {})[clause["op"]] = value
-            clause.update(value=value, value_type="decimal")
+                unit = intent.get("units", {}).get(clause["field"])
+                kind = clause["value_type"]
+                if kind == "percentage":
+                    if unit not in {"fraction", "percent_points"}:
+                        raise RuleError("ambiguous", "A mixed percentage range needs an explicit fraction or percentage-point field unit.")
+                    magnitude = percentage_literal(clause["value"])
+                    if unit == "percent_points":
+                        sign, digits, exponent = magnitude.as_tuple()
+                        magnitude = Decimal((sign, digits, exponent + 2))
+                elif kind == "percent_points":
+                    if unit != "percent_points":
+                        raise RuleError("contradictory", "A percentage-point range requires a percentage-point source field.")
+                    magnitude = Decimal(clause["value"])
+                else:
+                    magnitude = Decimal(clause["value"])
+                ranges.setdefault(pair, {})[clause["op"]] = magnitude
         for pair, endpoints in ranges.items():
-            from decimal import Decimal
-            if set(endpoints) != {"ge", "le"} or Decimal(endpoints["ge"]) > Decimal(endpoints["le"]):
+            if set(endpoints) != {"ge", "le"} or endpoints["ge"] > endpoints["le"]:
                 raise RuleError("contradictory", "The current workbook range has reversed or missing bounds.", clause=pair)
     return {**requirement, "refs": refs}
 

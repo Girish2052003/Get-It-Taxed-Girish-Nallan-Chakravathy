@@ -213,8 +213,10 @@ def filter_cell_reference(text):
     """Recognize only explicit workbook-local cell and defined-name operands."""
     cell = re.fullmatch(r"(?:cell|value in cell|value at)\s+((?:'(?:[^']|'')+'|[A-Za-z_][\w .-]*)!)?(\$?[A-Za-z]{1,3}\$?[1-9][0-9]{0,6})", text.strip(), re.I)
     if cell:
-        return {"sheet": cell[1][:-1].strip("'").replace("''", "'") if cell[1] else None,
-                "cell": cell[2].replace("$", "").upper()}
+        sheet = cell[1][:-1] if cell[1] else None
+        if sheet and sheet.startswith("'"):
+            sheet = sheet[1:-1].replace("''", "'")
+        return {"sheet": sheet, "cell": cell[2].replace("$", "").upper()}
     parameter = re.fullmatch(r"(?:named cell|defined name|named range)\s+([^\W\d][\w.]{0,254})",
                              text.strip(), re.I)
     if parameter:
@@ -264,12 +266,21 @@ def condition(text, scope):
         field = clean_field(between[1])
         low_ref, high_ref = filter_cell_reference(between[2]), filter_cell_reference(between[3])
         if low_ref is not None or high_ref is not None:
-            if low_ref is None or high_ref is None:
-                raise RuleError("unsupported", "A workbook-bound range needs two explicit current cell or named-cell bounds.", clause=raw)
-            # Keep a pairing marker until the compiler checks both current
-            # values. It never enters the executable predicate contract.
-            return [{"field": field, "op": "ge", "value_cell": low_ref, "range_pair": raw},
-                    {"field": field, "op": "le", "value_cell": high_ref, "range_pair": raw}]
+            # A range can combine an actual workbook input and an explicit
+            # numeric/percentage literal. Keep both roles until the current
+            # values and units are checked, then remove the compiler marker.
+            result = []
+            for op, reference, text in (("ge", low_ref, between[2]), ("le", high_ref, between[3])):
+                leaf = {"field": field, "op": op, "range_pair": raw}
+                if reference is not None:
+                    leaf["value_cell"] = reference
+                else:
+                    value, kind = literal(text, field, scope)
+                    if kind not in {"decimal", "percentage", "percent_points"}:
+                        raise RuleError("unsupported", "A workbook numeric range requires a numeric or percentage endpoint.", clause=raw)
+                    leaf.update(value=value, value_type=kind)
+                result.append(leaf)
+            return result
         low, low_type = literal(between[2], field, scope)
         high, high_type = literal(between[3], field, scope)
         if high_type == "percentage" and low_type == "decimal":

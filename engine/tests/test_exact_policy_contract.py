@@ -285,3 +285,48 @@ class AuthoredCalculations(VerifiedOutputCase):
         self.assertCountEqual([("Rates", "B2"), ("Rates", "B3")],
                               [(ref["sheet"], ref["cell"]) for ref in bound["refs"]])
         self.assertTrue(all("range_pair" not in item and "value_cell" not in item for item in intent["filters"]))
+
+    def test_mixed_current_bound_range_and_exact_parameter_tamper(self):
+        import copy
+        from openpyxl.workbook.defined_name import DefinedName
+        from getittaxed import execution
+        from openpyxl import load_workbook
+
+        self.records([{"Units": "24", "Amount": 1}, {"Units": "25", "Amount": 2},
+                      {"Units": "50", "Amount": 4}, {"Units": "51", "Amount": 8}])
+        settings = self.book.create_sheet("Owner's settings")
+        settings["B2"], settings["B3"] = 25, 50
+        self.book.defined_names.add(DefinedName("Floor", attr_text="'Owner''s settings'!$B$2"))
+        self.book.active["A1"] = "Write sum of Amount where [Units] between named cell Floor and cell 'Owner''s settings'!B3 in C5"
+        saved = load_workbook(self.checked_report(), data_only=True)
+        try:
+            self.assertEqual(6, saved.active["C5"].value)
+        finally:
+            saved.close()
+        task, = self.plan["tasks"]
+        for mutation in ("wrong_cell_value", "swapped", "operator", "missing", "extra"):
+            forged = copy.deepcopy(task)
+            filters = forged["operation"]["filters"]
+            if mutation == "wrong_cell_value":
+                filters[0]["value"] = "50"
+            elif mutation == "swapped":
+                filters[0]["value"], filters[1]["value"] = filters[1]["value"], filters[0]["value"]
+            elif mutation == "operator":
+                filters[0]["op"] = "gt"
+            elif mutation == "missing":
+                filters.pop()
+            else:
+                filters.append(dict(filters[0], op="lt"))
+            result = execution.execute_task(forged, self.context)
+            self.assertEqual(("unresolved", "ungrounded_requirement", []),
+                             (result["status"], result["category"], result["writes"]), mutation)
+        for caption, expected in (
+            ("Write sum of Amount where [Units] between named cell Floor and 51 in C5", 14),
+            ("Write sum of Amount where [Units] between 24 and cell 'Owner''s settings'!B3 in C5", 7),
+        ):
+            self.book.active["A1"] = caption
+            saved = load_workbook(self.checked_report(), data_only=True)
+            try:
+                self.assertEqual(expected, saved.active["C5"].value)
+            finally:
+                saved.close()
