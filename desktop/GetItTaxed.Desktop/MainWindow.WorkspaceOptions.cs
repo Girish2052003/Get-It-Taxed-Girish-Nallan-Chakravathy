@@ -116,6 +116,8 @@ public partial class MainWindow
     }
     private void ClearAnalysisOptions()
     {
+        if (wsMultiDimensions.Length > 1 && WsText(wsDimension) == MultiDimensionCaption) wsDimension.Text = "";
+        wsMultiDimensions = []; wsMultiDimensionSource = "";
         wsCountRows.IsChecked = false;
         foreach (var input in wsOptions.Values) input.Text = "";
         wsConsolidate.IsChecked = false; wsTies.IsChecked = true; wsExchangeRates.Text = "";

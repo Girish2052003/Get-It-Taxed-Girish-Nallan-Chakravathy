@@ -21,6 +21,7 @@ from .providers import ProviderGateway, ProviderError
 from .workspace_settings import Profiles
 from .workspace_periods import UNITS as _UNITS, resolve as resolve_periods
 from .workspace_presentation import attach as present
+from .workspace_task_fields import plan_fields
 
 _ROUTES = ("analytics", "forecast", "help")
 _SCHEMA = {"type": "object", "properties": {"action": {"type": "string", "enum": list(_ROUTES)}},
@@ -29,7 +30,7 @@ _SECRET = re.compile(r"(?i)\b(?:api[ _-]?key|password|passphrase|access[ _-]?tok
 _HELP = ('Choose a file or folder, then ask “Compare sales by product” or “Forecast the next 6 months”. '
          'Use metric and dimension controls to select exact fields. Ask “show unresolved” with a run selected to review evidence.')
 _FIELDS = frozenset("""
-weight_column forecast_groups rank_limit rank_direction include_ties pivot unpivot currency_to exchange_rates source metric dimension frequency filters start end date_column date_format fiscal_month rolling_days current previous analytics_change_drivers analytics_distribution
+weight_column forecast_groups rank_limit rank_direction include_ties pivot unpivot currency_to exchange_rates source metric dimension dimensions frequency filters start end date_column date_format fiscal_month rolling_days current previous analytics_change_drivers analytics_distribution
 roles target_grain eligible_areas consolidate duplicates decimal_separator accounting_sign places horizon model error_metric season_length
 training_window moving_window backtest_windows calibration_windows selection_windows ml_window epochs seed simulations
 interval_size interval_unit interval_anchor working_days holidays custom_boundaries frequencies resolution_horizons multiresolution
@@ -103,7 +104,7 @@ def interpret(text, *, metric=None):
     count = _count_query(text, metric)
     if count is not None:
         return count
-    command = text.casefold().strip().rstrip("?.!")
+    command = re.sub(r'"[^"]*"|\[[^\]]*\]', " ", text).casefold().strip().rstrip("?.!")
     if _restricted_request(text):
         return "help", {}
     forecast = re.search(r"\b(?:forecast\w*|predict\w*|project(?:ion|ed)?s?|what if|outlook)\b", command)
@@ -327,6 +328,17 @@ def run(app, profiles, params, cancel):
     payload.update({k: v for k, v in params.items() if k in _FIELDS and v not in (None, "")})
     if params.get("action", "ask") == "ask" or edits.get("metric") == COUNT_METRIC:
         payload.update(edits)
+    if params.get("action", "ask") == "ask" and edits.get("metric") != COUNT_METRIC:
+        field_plan = plan_fields(text, action)
+        if field_plan:
+            payload["_intent_fields"] = field_plan
+            # Quoted dimension edits from the older parser must not obscure
+            # the original UI grouping/filter when the full list is resolved.
+            if "dimensions" in field_plan:
+                if params.get("dimension"):
+                    payload["dimension"] = params["dimension"]
+                else:
+                    payload.pop("dimension", None)
     # Determine the active calendar after explicit controls and prompt edits.
     # An empty selection explicitly clears saved simultaneous resolutions.
     active_options = {**values, "frequency": payload["frequency"]}
@@ -364,7 +376,7 @@ def run(app, profiles, params, cancel):
                            {k: payload.get(k) for k in ("metric", "frequency", "filters", "date_column", "roles",
                                                         "start", "unit", "duplicates", "decimal_separator", "accounting_sign", "date_format",
                                                         "currency_to", "exchange_rates", "unpivot", "consolidate",
-                                                        "dimension", "weight_column", "target_grain", "interval_size",
+                                                        "dimension", "dimensions", "_intent_fields", "weight_column", "target_grain", "interval_size",
                                                         "interval_unit", "interval_anchor", "working_days", "holidays",
                                                         "custom_boundaries", "frequencies", "resolution_horizons",
                                                         "multiresolution", "fiscal_month", "rolling_days")}])
@@ -376,6 +388,11 @@ def run(app, profiles, params, cancel):
     result.update(mode=mode, action=action, routing=routing, elapsed_ms=int((time.monotonic() - started) * 1000))
     result["resolved"] = {k: payload[k] for k in ("metric", "dimension", "frequency", "horizon", "scenario_pct") if k in payload}
     result["resolved"]["metric"] = result["analytics"]["metric"]
+    actual_dimensions = result["analytics"].get("selected_dimensions", [])
+    if actual_dimensions:
+        result["resolved"]["dimensions"] = actual_dimensions
+        result["resolved"]["dimension"] = actual_dimensions[0] if len(actual_dimensions) == 1 else ""
+    result["task_context"] = result["analytics"].get("field_binding", {})
     result["requested_periods"] = {k: payload[k] for k in ("frequency", "horizon") if k in payload}
     projection = result.get("forecast") or {}
     period = projection.get("frequency") or result["analytics"].get("frequency")

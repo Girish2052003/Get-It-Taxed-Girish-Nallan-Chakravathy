@@ -30,6 +30,7 @@ REASONS = {
     "forecast_table": "Show forecast estimates and validation by period.",
     "forecast_unavailable": "Review observed data before attempting another forecast.",
     "group_table": "A table helps compare ranked or pivoted values.",
+    "requested_comparison": "Show the requested period and group comparisons first.",
     "timeline": "A timeline helps compare observed periods.",
     "observations": "Start with checked totals and their contributing records.",
     "audit": "Review evidence for the selected audit.",
@@ -118,7 +119,9 @@ def compose(result, values):
         elif observed and action == "forecast":
             primary, reason = "table", "forecast_unavailable"
         elif observed:
-            if _rows(analytics.get("pivot_cells")) or _mapping(analytics.get("ranking")):
+            if _mapping(result.get("task_context")).get("focus") == "comparison":
+                primary, reason = "table", "requested_comparison"
+            elif _rows(analytics.get("pivot_cells")) or bool(analytics.get("ranking")):
                 primary, reason = "table", "group_table"
             elif chart and _rows(analytics.get("series")) and len(analytics["series"]) >= 2:
                 primary, reason = "chart", "timeline"

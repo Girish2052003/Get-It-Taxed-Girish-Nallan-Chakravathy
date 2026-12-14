@@ -84,6 +84,8 @@ public partial class MainWindow
         {
             WsLabel(card, analytics.Text("summary"), 17);
             ShowEventDateBasis(card, analytics);
+            if (analytics["selected_dimensions"] is JsonArray { Count: > 1 } groups)
+                WsLabel(card, "Separate breakdowns by " + string.Join(", ", groups.Entries().Select(x => x.TextValue())) + ". Follow-up questions keep these fields until you change the grouping or source.");
             WsLabel(card, analytics["verification"].Text("scope"));
             foreach (var warning in analytics["warnings"].Entries()) WsLabel(card, warning.ToString());
             ShowSourceBoundaries(card, analytics);
