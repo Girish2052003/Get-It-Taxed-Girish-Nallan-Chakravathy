@@ -1,0 +1,58 @@
+name: Verify the three host-specific regression cases on the frozen candidate
+on:
+  push:
+    branches:
+      - diagnostics/separate-checks/r12
+permissions:
+  contents: read
+jobs:
+  checks:
+    name: Native memory, CPU and path checks on ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 'bb44664c00c86969d2c46880eae191dbf0ad9191'
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r engine/requirements.txt -r engine/requirements-dev.txt
+      - name: Require each real native test to execute without skips
+        env:
+          PYTHONPATH: engine:engine/tests:scripts
+        run: |
+          python -B - <<'PY'
+          import json, platform, subprocess, sys, unittest
+          from pathlib import Path
+          from scripts.source_identity import capture
+          root = Path.cwd()
+          head = 'bb44664c00c86969d2c46880eae191dbf0ad9191'
+          before = capture(root)
+          assert before["git_head"] == head and sys.platform == "darwin"
+          ids = [
+              "test_hardware_discovery.HardwareDiscoveryTests.test_actual_macos_memory_and_metal_enumeration",
+              "test_posix_architecture_updates.NativeIdentityTests.test_actual_macos_cpu_and_translation_queries_establish_native_identity",
+              "test_system_paths.SystemPathTests.test_actual_macos_temporary_memory_roundtrip_uses_canonical_directory",
+          ]
+          suite = unittest.defaultTestLoader.loadTestsFromNames(ids)
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          assert result.testsRun == len(ids) and result.wasSuccessful()
+          assert not (result.skipped or result.expectedFailures or result.unexpectedSuccesses)
+          assert before == capture(root) and not subprocess.check_output(["git","status","--porcelain"])
+          Path("native-regression.json").write_text(json.dumps({
+              "source": head, "bundle_sha256": before["bundle_sha256"],
+              "os": platform.platform(), "architecture": platform.machine(),
+              "passed": ids, "scope": "Native regression cases only. No package or release approval."
+          }, indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: host-only-${{ matrix.runner }}
+          path: native-regression.json
+          if-no-files-found: error
