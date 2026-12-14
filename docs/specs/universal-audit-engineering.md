@@ -75,3 +75,7 @@ Audit expressions now support `POSTING_AMOUNT([Amount], "debit_positive")` for e
 ### Independent reconciliation policy checks
 
 Source-local reductions now require the exact declared pre-join filter and duplicate policy, each named source population, and the original ordinary join sequence, key types, mode and cardinality. A numerically consistent plan with a removed cutoff or altered join is not accepted. The full workbook snapshot is supplied to planning-time checks and re-read for execution/final verification, including named numeric limits. These checks complement the independent arithmetic path rather than substituting for it.
+
+### Explicit reporting calendars
+
+The shared calendar parser resolves ISO week-year ranges, named calendar half-years, fixed-length inclusive periods with a stated starting/ending day, and explicitly anchored mid-month fiscal years and quarters. Fiscal boundaries are derived from the original anchor, not chained clamping; a missing day requires an explicit clamp or month-end policy. Invalid weeks, reversed ranges, contradictory fiscal years and incomplete declarations cannot silently resolve as single days. Saved-output challenges mutate the actual workbook period and independently check boundary amounts. This is explicit calendar support, not a guess about jurisdiction-specific fiscal or retail calendars.

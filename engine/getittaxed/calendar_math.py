@@ -93,42 +93,102 @@ def period_options(settings):
     return options
 
 
+def _fiscal_boundary(anchor, months, policy):
+    year, month = divmod(anchor.year * 12 + anchor.month - 1 + months, 12)
+    last = calendar.monthrange(year, month + 1)[1]
+    if policy == "preserving month ends":
+        day = last
+    elif anchor.day <= last:
+        day = anchor.day
+    elif policy == "using clamped calendar months":
+        day = last
+    else:
+        raise _Ambiguous("A fiscal boundary has no matching day; declare clamped calendar months or a month-end policy.")
+    return date(year, month + 1, day)
+
+
 def _named_period(text):
-    """Return a complete calendar/fiscal period, or None for ordinary date syntax."""
-    # The year on fiscal declarations denotes the start year, never a guess about
-    # the user's jurisdiction or accounting calendar. The starting month is required.
+    """Recognize explicitly anchored calendar periods, never infer a clock or fiscal year."""
     prefix = r"(?:(?:sample |audit |report(?:ing)? )?period\s*:\s*)?"
     declaration = re.fullmatch(prefix + r"(.+?)\.?\s*", text.strip(), re.I)
     if not declaration:
         return None
     label = declaration[1]
+
+    # ISO week-year is deliberately separate from Gregorian calendar year.
+    week = re.fullmatch(
+        r"(?:iso week\s+)?([0-9]{4})-w([0-9]{2})(?:\s+(?:to|through|until)\s+(?:iso week\s+)?([0-9]{4})-w([0-9]{2}))?",
+        label, re.I)
+    numbered_week = re.fullmatch(r"iso week\s+([0-9]{1,2})\s+of\s+([0-9]{4})", label, re.I)
+    if week or numbered_week:
+        if week:
+            y1, w1, y2, w2 = week.groups()
+        else:
+            w1, y1 = numbered_week.groups()
+            y2 = w2 = None
+        first = date.fromisocalendar(int(y1), int(w1), 1)
+        last = date.fromisocalendar(int(y2 or y1), int(w2 or w1), 7)
+        if first > last:
+            raise ValueError("The ISO week range ends before it starts.")
+        return first.isoformat(), last.isoformat(), label
+
+    anchored = re.fullmatch(
+        rf"(week|fortnight|([0-9]{{1,7}})[ -]day period)\s+(starting|ending)\s+({_ISO})", label, re.I)
+    if anchored:
+        kind, count, direction, day = anchored.groups()
+        length = int(count) if count else 7 if kind.casefold() == "week" else 14
+        if not 1 <= length <= date.max.toordinal():
+            raise ValueError("The stated day-count period must be positive and within the calendar.")
+        anchor = iso_day(day)
+        delta = timedelta(days=length - 1)
+        first, last = (anchor, anchor + delta) if direction.casefold() == "starting" else (anchor - delta, anchor)
+        return first.isoformat(), last.isoformat(), label
+
     quarter = re.fullmatch(r"(?:calendar\s+)?(?:q|quarter\s*)([1-4])\s+(?:of\s+)?(\d{4})", label, re.I)
+    half = re.fullmatch(r"calendar\s+(?:h|half[ -]year\s*)([12])\s+(?:of\s+)?(\d{4})", label, re.I)
     year = re.fullmatch(r"calendar year\s+(\d{4})", label, re.I)
     fiscal = re.fullmatch(
         rf"(?:(?:q|quarter\s*)([1-4])\s+(?:of\s+)?)?(?:fy|fiscal year|financial year)\s+"
         rf"(?:(\d{{4}})(?:[-/](\d{{2}}|\d{{4}}))?\s+)?(?:starting|starts|beginning)\s+"
-        rf"(?:0?1[\s-]+)?({_MONTH})(?:[\s-]+(\d{{4}}))?", label, re.I)
+        rf"(?:(\d{{1,2}})[\s-]+)?({_MONTH})(?:[\s-]+(\d{{4}}))?"
+        r"(?:\s+(using clamped calendar months|preserving month ends))?", label, re.I)
     if quarter:
         first = date(int(quarter[2]), 1 + (int(quarter[1]) - 1) * 3, 1)
         duration = 3
+    elif half:
+        first = date(int(half[2]), 1 + (int(half[1]) - 1) * 6, 1)
+        duration = 6
     elif year:
         first = date(int(year[1]), 1, 1)
         duration = 12
     elif fiscal:
-        q, initial, end_year, month, anchor_year = fiscal.groups()
+        q, initial, end_year, day, month, anchor_year, policy = fiscal.groups()
         if not (initial or anchor_year) or initial and anchor_year and initial != anchor_year:
             raise _Ambiguous("Specify one fiscal start year and month.")
         initial = int(initial or anchor_year)
-        start_month = _MONTHS[month.casefold()]
-        final = initial + int(start_month != 1)
+        start_month, start_day = _MONTHS[month.casefold()], int(day or 1)
+        final = initial + int((start_month, start_day) != (1, 1))
         if end_year and str(final).zfill(4)[-len(end_year):] != end_year:
-            raise ValueError("Fiscal year label contradicts the starting month and year.")
-        first = date(initial, start_month, 1)
-        if q:
-            first = iso_day(add_months(first.isoformat(), (int(q) - 1) * 3))
-        duration = 3 if q else 12
-    elif re.search(r"\b(?:fy|fiscal year|financial year|calendar year|quarter|q[0-9])\b", label, re.I):
-        raise _Ambiguous("Give one complete quarter or year with its calendar basis, or a full date range.")
+            raise ValueError("Fiscal year label contradicts the starting month and day.")
+        anchor = date(initial, start_month, start_day)
+        offset, duration = (int(q) - 1) * 3 if q else 0, 3 if q else 12
+        if policy:
+            policy = policy.casefold()
+        if policy == "preserving month ends" and anchor.day != calendar.monthrange(anchor.year, anchor.month)[1]:
+            raise ValueError("A month-end fiscal policy requires an actual month-end start.")
+        if start_day == 1 and not policy:
+            # Retain the original first-of-month semantics, including the
+            # terminal supported year whose next January cannot be represented.
+            first = iso_day(add_months(anchor.isoformat(), offset))
+        else:
+            # Both boundaries derive from the original anchor, never from a
+            # previously clamped quarter, so adjacent periods cannot drift.
+            first = _fiscal_boundary(anchor, offset, policy)
+            last = _fiscal_boundary(anchor, offset + duration, policy) - timedelta(days=1)
+            return first.isoformat(), last.isoformat(), label
+    elif (re.search(r"\b(?:fy|fiscal year|financial year|calendar year|quarter|q[0-9]|iso week)\b", label, re.I)
+          or re.match(r"(?:[0-9]{4}-w|calendar\s+(?:h[0-9]|half[ -]year)|(?:week|fortnight|[0-9]+[ -]day period)\s+(?:starting|ending))", label, re.I)):
+        raise _Ambiguous("Give one complete calendar or fiscal period with its explicit anchor, or a full date range.")
     else:
         return None
     return first.isoformat(), add_months(first.isoformat(), duration - 1, True), label

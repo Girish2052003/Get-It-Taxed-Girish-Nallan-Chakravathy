@@ -50,6 +50,8 @@ jobs:
           engine.tests.test_workbook_computation_features
           engine.tests.test_continual_source_strategy
           engine.tests.test_revision_planning
+          engine.tests.test_audit_calendar_periods
+          engine.tests.test_calendar_century
 
   complete-engine:
     needs: source-regression
