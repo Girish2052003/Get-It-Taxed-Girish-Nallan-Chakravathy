@@ -418,7 +418,7 @@ def _table_columns(ref, sheet, original, intent, target=None):
     return target, []
 
 
-MODIFIER = re.compile(r"^(?:where|having|with|filter|include|exclude|group by|sort by|order by|top|bottom|source\s*:|from\s*:|(?:company|branch|date) field|date basis|date format|as of|as at|source header|header row|detail records|calculate .+?=|compute .+?=|define .+?=|alias|field alias|map field|round|deduplicate|remove duplicates|(?:inner|left|right|full|semi|anti) join|join|normalize case|ignore case|unit of|.+? is (?:a )?fraction|.+? is percentage points)(?=\s|$)", re.I)
+MODIFIER = re.compile(r"^(?:where|having|with|filter|include|exclude|group by|summarize source|sort by|order by|top|bottom|source\s*:|from\s*:|(?:company|branch|date) field|date basis|date format|as of|as at|source header|header row|detail records|calculate .+?=|compute .+?=|define .+?=|alias|field alias|map field|round|deduplicate|remove duplicates|(?:inner|left|right|full|semi|anti) join|join|normalize case|ignore case|unit of|.+? is (?:a )?fraction|.+? is percentage points)(?=\s|$)", re.I)
 
 
 def _following_modifiers(ref, sheet, original):

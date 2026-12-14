@@ -41,3 +41,7 @@ and release gates.
 ### Workbook-controlled ranges
 
 An explicit inclusive range can use two current workbook cell or fixed named-cell operands. Sheet spelling follows workbook-local case-insensitive identity, both endpoints retain exact current-cell citations, and a reversed range is unresolved rather than reported as a verified empty population. Percent-formatted inputs require the existing fraction-unit declaration. Reversed literal numeric, percentage and ISO-date bounds are also contradictory. Mixed reference/literal ranges, formula-produced limits and nonlocal or dynamic named ranges are not silently inferred.
+
+### Source-local financial reconciliation
+
+The deterministic language accepts an explicit named source reduction, for example `summarize source Credits by [Credit claim], [Credit branch]: [Applied credit] = SUM([Amount]), [Events] = COUNT(*)`, when the named input participates in an ordinary typed join. Each named source is scoped and filtered before it is independently reduced. This prevents payment or credit multiplicity from multiplying parent invoices, and avoids cross-products between independent child populations. The exact declared keys and measures are checked against the current workbook at execution and verification. Grouped outputs cannot silently overlap prior join columns, and neither a missing credit nor a missing payment is treated as observed zero. These bounded declarations are not claims of complete arbitrary ledger interpretation or of reconciliation against the private historical audit.

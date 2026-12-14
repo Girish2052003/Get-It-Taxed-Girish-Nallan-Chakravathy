@@ -43,3 +43,4 @@ jobs:
           engine.tests.test_source_structure_documents
           engine.tests.test_exact_policy_contract
           engine.tests.test_relation_stages
+          engine.tests.test_source_group_reconciliation

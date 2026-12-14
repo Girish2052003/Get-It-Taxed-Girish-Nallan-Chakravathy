@@ -437,6 +437,40 @@ def _definition(clause):
     return match
 
 
+def source_group_declaration(text):
+    """Explicit source-local grain and measures, before any join.
+
+    Each measure reduces one observed field (or counts physical rows).  An
+    unknown expression, duplicate label, or implicit key is never inferred.
+    """
+    prefix = re.match(r"summarize\s+source\s+", text, re.I)
+    if not prefix:
+        return None
+    parts = split_outside(text[prefix.end():], r":")
+    if len(parts) != 2 or not all(parts):
+        raise RuleError("unsupported", "A source summary requires its dataset, grouping fields and named measures.", clause=text)
+    head = split_outside(parts[0], r"\s+by\s+")
+    if len(head) != 2:
+        raise RuleError("unsupported", "A source summary must state its grouping grain.", clause=text)
+    source = head[0].strip(' []"')
+    keys = fields_list(head[1])
+    measures = []
+    for item in split_outside(parts[1], r","):
+        binding = split_outside(item, r"=")
+        if len(binding) != 2:
+            raise RuleError("unsupported", "Each source summary measure needs one explicit heading and reduction.", clause=item)
+        heading, spec = clean_field(binding[0]), aggregate(binding[1])
+        if not spec or spec["aggregate"] == "single":
+            raise RuleError("unsupported", "A source summary needs a supported numeric reduction or count.", clause=item)
+        if spec.get("field"):
+            spec["field"] = clean_field(spec["field"])
+        measures.append({"heading": heading, **spec})
+    names = [*keys, *(m["heading"] for m in measures)]
+    if not source or not keys or not measures or len(set(map(normalized, names))) != len(names):
+        raise RuleError("ambiguous", "Source summary keys and measure headings must be nonempty and distinct.", clause=text)
+    return source, {"group_by": keys, "measures": measures}
+
+
 def parse_instruction(text, *, scope=None):
     """Compile complete clauses without consulting source values or a model."""
     scope = scope or {}
@@ -452,7 +486,7 @@ def parse_instruction(text, *, scope=None):
         index += 1
         while index < len(raw_clauses):
             part = raw_clauses[index]
-            if re.match(r"(?:calculate|compute|define|sort|order|top|bottom|source|from|group|join|inner join|left join|right join|full join|semi join|anti join|where|having|round|deduplicate|date (?:basis|format)|alias|field alias)\b", part, re.I):
+            if re.match(r"(?:calculate|compute|define|summarize source|sort|order|top|bottom|source|from|group|join|inner join|left join|right join|full join|semi join|anti join|where|having|round|deduplicate|date (?:basis|format)|alias|field alias)\b", part, re.I):
                 break
             member = re.sub(r"^\s*(?:[-•]\s+|\d+[.)]\s+)", "", part).strip()
             boolean_condition(member, scope)
@@ -464,7 +498,7 @@ def parse_instruction(text, *, scope=None):
         raise RuleError("unsupported", "The output has no current instruction.")
     result = {"version": VERSION, "filters": [], "having": [], "group_by": [], "order_by": [],
               "definitions": {}, "definition_types": {}, "window_groups": {}, "single_comparisons": {}, "aliases": {}, "scope_fields": {}, "scope_fields_by_source": {},
-              "source_selections": {}, "date_format_by_source": {}, "date_basis_by_source": {}, "date_basis_declarations": [], "units": {}, "joins": [], "coverage": []}
+              "source_selections": {}, "source_groups": {}, "date_format_by_source": {}, "date_basis_by_source": {}, "date_basis_declarations": [], "units": {}, "joins": [], "coverage": []}
     for original, compiled_clause in clauses:
         clause = re.sub(r"^\s*(?:[-•]\s+|\d+[.)]\s+)", "", compiled_clause).strip()
         cover = {"text": original, "status": "parsed"}
@@ -490,6 +524,12 @@ def parse_instruction(text, *, scope=None):
                 result["joins"][-1]["as_of"] = {"event": clean_field(match[6]), "start": clean_field(match[7]),
                     "end": clean_field(match[9]), "inclusive": normalized(match[8]) == "through"}
             cover["kind"] = "join"
+        elif summary := source_group_declaration(clause):
+            population, spec = summary
+            if any(normalized(name) == normalized(population) for name in result["source_groups"]):
+                raise RuleError("contradictory", "A source has more than one explicit pre-join summary.", clause=clause)
+            result["source_groups"][population] = spec
+            cover["kind"] = "source_group"
         elif match := re.fullmatch(r"(?:unit of\s+)?(.+?)\s+(?:unit\s*:?|is(?: stored as)?(?: a)?|:)\s+(fraction|percent(?:age)?[ _-]points?)", clause, re.I):
             result["units"][clean_field(match[1])] = "fraction" if normalized(match[2]) == "fraction" else "percent_points"
             cover["kind"] = "unit"
@@ -653,6 +693,8 @@ def parse_instruction(text, *, scope=None):
     if result["kind"] == "aggregate" and result.get("aggregate") == "single" and not result["group_by"]:
         result["kind"] = "lookup"
         result.pop("aggregate")
+    if result["source_groups"] and (not result["joins"] or result["window_groups"] or any(j.get("as_of") for j in result["joins"])):
+        raise RuleError("unsupported", "A source summary must feed an explicit ordinary join; combine separately with validity or partitioned-window calculations.")
     if result["kind"] == "expression" and any(item["kind"] not in {"selection", "calculation", "presentation"}
                                                for item in result["coverage"]):
         raise RuleError("unsupported", "A scalar worksheet expression cannot ignore source or selection clauses.", clause=text)

@@ -592,6 +592,12 @@ def validate_task_grounding(task, context=None, *, template_cells=None, cell_pol
     policy = load_cell_input_policy(context, cell_policy)
     if kind == "unresolved":
         return
+    from .source_grouping import cites_source_summary, verify_source_summaries
+    if cites_source_summary(task):
+        try:
+            verify_source_summaries(task, _template_cells(context, template_cells), (context or {}).get("inventory"))
+        except PlanError as exc:
+            raise EvidenceError("ungrounded_requirement", str(exc)) from exc
     from .sales_return_reports import check_grounding as check_returns, cites_report
     if "sales_return_report" in op or kind == "table" and cites_report(task):
         check_returns(task, _template_cells(context, template_cells), context)

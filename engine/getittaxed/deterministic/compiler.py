@@ -83,6 +83,7 @@ def _expression_task(requirement, intent, template):
 def _schema_fields(inventory, intent, guidance):
     fields = {field for table in inventory.get("tables", []) for field in table.get("columns", [])}
     fields.update(intent.get("aliases", {}))
+    fields.update(m["heading"] for spec in intent.get("source_groups", {}).values() for m in spec["measures"])
     for hint in (guidance or {}).get("hints", []):
         if hint.get("trust") in {"user_approved", "engine_verified"}:
             fields.update(label["logical"] for label in hint.get("labels", []) if label.get("mapping_kind") == "field")
@@ -306,9 +307,28 @@ def _rename_relation(relation, mapping):
                     leaf[key] = mapping.get(leaf[key], leaf[key])
 
 
+def _relation_output_fields(node):
+    """Logical output grain of compiler-built finite relation stages."""
+    kind = node["type"]
+    if kind == "source":
+        return list(node["fields"])
+    if kind == "union":
+        return _relation_output_fields(node["inputs"][0])
+    if kind == "group":
+        return [*node["group_by"], *(m["heading"] for m in node["measures"])]
+    if kind == "project":
+        return [column["heading"] for column in node["columns"]]
+    if kind == "join":
+        left = _relation_output_fields(node["left"])
+        return left if node["how"] in {"semi", "anti"} else [*left, *_relation_output_fields(node["right"])]
+    raise RuleError("unsupported", "Unrecognized compiler relation output grain.")
+
+
 def _bind_population(required, intent, binder, refs):
     joins = intent.get("joins", [])
     if not joins:
+        if intent.get("source_groups"):
+            raise RuleError("unsupported", "Source-local reduction requires an explicit join.")
         return binder.bind(sorted(required), intent, refs)
     if not intent.get("source"):
         raise RuleError("unsupported", "A typed join needs an explicit current left dataset.")
@@ -317,12 +337,44 @@ def _bind_population(required, intent, binder, refs):
     populations = [[table for table in binder.inventory.get("tables", []) if binder._label(table, title)] for title in titles]
     if any(not tables for tables in populations):
         raise RuleError("missing", "A named join input is not present in the current source catalog.")
+    groups = {}
+    for population, spec in intent.get("source_groups", {}).items():
+        matches = [index for index, title in enumerate(titles) if normalized(title) == normalized(population)]
+        if len(matches) != 1 or matches[0] in groups:
+            raise RuleError("ambiguous", "A source summary must identify exactly one named join input.", clause=population)
+        groups[matches[0]] = spec
+    if groups:
+        if any(join.get("as_of") for join in joins) or intent.get("window_groups"):
+            raise RuleError("unsupported", "Source-local summaries cannot silently change effective-date or window semantics.")
+        ids = [table["id"] for tables in populations for table in tables]
+        if len(set(ids)) != len(ids):
+            raise RuleError("ambiguous", "Pre-join summaries require distinct physical input populations.")
+        headings = [m["heading"] for spec in groups.values() for m in spec["measures"]]
+        if len(set(map(field_key, headings))) != len(headings):
+            raise RuleError("ambiguous", "Pre-join measure names must distinguish their source populations.")
     assignments = [set() for _ in titles]
-    def belongs(field, tables):
+    def group_fields(spec):
+        return [*spec["group_by"], *(m["heading"] for m in spec["measures"])]
+    def belongs(field, index):
+        if index in groups:
+            return field in group_fields(groups[index])
         try:
-            return all(binder.bind_field(field, table, intent.get("aliases")) for table in tables)
+            return all(binder.bind_field(field, table, intent.get("aliases")) for table in populations[index])
         except RuleError:
             return False
+    def bind_input(index):
+        group = groups.get(index)
+        fields = assignments[index]
+        if group:
+            if not fields <= set(group_fields(group)):
+                raise RuleError("missing", "A join or output uses a field outside its declared pre-join grain.",
+                                candidates=sorted(fields - set(group_fields(group))))
+            fields = set(group["group_by"]) | set().union(*(measure_fields(m) for m in group["measures"]))
+        relation, excluded = binder.bind(sorted(fields), {**intent, "source": titles[index],
+                                         "validity_master": bool(index and joins[index-1].get("as_of"))}, refs)
+        if group:
+            relation = {"type": "group", "input": relation, **copy.deepcopy(group)}
+        return relation, excluded
     for index, join in enumerate(joins, 1):
         if validity := join.get("as_of"):
             if index != 1:
@@ -330,7 +382,7 @@ def _bind_population(required, intent, binder, refs):
             assignments[0].add(validity["event"])
             assignments[index].update((validity["start"], validity["end"]))
         for key in join["on"]:
-            eligible = [i for i in range(index) if belongs(key["left"], populations[i])]
+            eligible = [i for i in range(index) if belongs(key["left"], i)]
             prior = [i for i in eligible if key["left"] in assignments[i]]
             if prior:
                 eligible = [prior[0]]
@@ -342,7 +394,7 @@ def _bind_population(required, intent, binder, refs):
         prior = [i for i, assigned in enumerate(assignments) if field in assigned]
         if prior:
             continue
-        eligible = [index for index, tables in enumerate(populations) if belongs(field, tables)]
+        eligible = [index for index in range(len(populations)) if belongs(field, index)]
         if len(eligible) != 1:
             raise RuleError("ambiguous" if eligible else "missing", "A joined field must bind to exactly one named current input: " + field)
         assignments[eligible[0]].add(field)
@@ -352,13 +404,15 @@ def _bind_population(required, intent, binder, refs):
         if specific.setdefault(titles[0], {}).setdefault("date", event) != event:
             raise RuleError("contradictory", "The reporting date conflicts with the validity-join event date.")
         intent = {**intent, "scope_fields_by_source": specific}
-    relation, exclusions = binder.bind(sorted(assignments[0]), intent, refs)
-    available = set(next(node for node in relation_specs(relation) if node.get("type") == "source")["fields"])
+    relation, exclusions = bind_input(0)
+    available = set(_relation_output_fields(relation))
     for index, join in enumerate(joins, 1):
-        right, additional = binder.bind(sorted(assignments[index]), {**intent, "source": titles[index],
-                                         "validity_master": bool(join.get("as_of"))}, refs)
-        right_leaves = [node for node in relation_specs(right) if node.get("type") == "source"]
-        renames = {name: "join" + str(index) + "." + name for name in right_leaves[0]["fields"] if name in available}
+        right, additional = bind_input(index)
+        right_fields = _relation_output_fields(right)
+        if index in groups and set(right_fields) & available:
+            raise RuleError("ambiguous", "A pre-join summary needs distinct output names from its previous inputs.",
+                            candidates=sorted(set(right_fields) & available))
+        renames = {name: "join" + str(index) + "." + name for name in right_fields if name in available}
         _rename_relation(right, renames)
         keys = [{**key, "right": renames.get(key["right"], key["right"])} for key in join["on"]]
         if not all(key["left"] in available for key in keys):
@@ -369,7 +423,7 @@ def _bind_population(required, intent, binder, refs):
                 raise RuleError("ambiguous", "Name distinct validity fields on the effective-dated source.")
             relation["as_of"] = {**validity, "source": titles[index]}
         if join["how"] not in {"semi", "anti"}:
-            available.update(right_leaves[0]["fields"])
+            available.update(_relation_output_fields(right))
         exclusions.extend(additional)
     selected = {node["table_id"] for node in relation_specs(relation) if node.get("type") == "source"}
     # Each named input proposes exclusions relative to itself. After all
@@ -494,7 +548,8 @@ def _queries(requirement, intent, template, inventory, scope, guidance, advice, 
                        *intent.get("source_selections", {}), *intent.get("date_format_by_source", {})}:
         if not any(binder._label(table, population) for table in selected_tables):
             raise RuleError("missing", "A current source-specific declaration names an unselected or unavailable population: " + population)
-    available = list(dict.fromkeys(field for node in leaves for field in node["fields"]))
+    available = (_relation_output_fields(relation) if intent.get("source_groups")
+                 else list(dict.fromkeys(field for node in leaves for field in node["fields"])))
     pending = {label: item["expression"] for label, item in definitions.items() if "expression" in item}
     units = dict(declared_units)
     for index, column in enumerate(outputs):
