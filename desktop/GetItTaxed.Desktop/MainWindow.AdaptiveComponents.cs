@@ -158,11 +158,19 @@ public partial class MainWindow
                 blocks.Add(new("comparison", "Compare periods", host => BuildComparisonBoard(host, result, analysis, DraftFor(result))));
             if (projection)
             {
-                blocks.Add(new("projection", "Forecast estimates and tests", host => ForecastTable(host, forecast!)));
+                blocks.Add(new("projection", "Forecast estimates and tests", host =>
+                {
+                    ForecastTable(host, forecast!);
+                    BuildMeasureForecasts(host, forecast!);
+                }));
                 if (DynamicEnabled && WsEffective.Flag("show_scenario_component") && result["scenario_preview"].Flag("available"))
                     blocks.Add(new("scenario", "Explore a what-if", host => BuildScenarioBoard(host, result, forecast!, DraftFor(result))));
             }
-            blocks.Add(new("table", "Observed data", host => ObservedTable(host, analysis)));
+            blocks.Add(new("table", "Observed data", host =>
+            {
+                ObservedTable(host, analysis);
+                if (!projection && forecast is not null) BuildMeasureForecasts(host, forecast);
+            }));
             blocks.Add(new("evidence", "Evidence and exclusions", host =>
             {
                 if (DynamicEnabled && WsEffective.Flag("auto_evidence"))

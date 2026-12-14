@@ -60,6 +60,12 @@ def analyze_measures(records,base,tables,metric,metrics,rows,ranking,lineage,com
     if cost>params.get("max_memory_mb",256)*1024**2//3:
         raise ValueError("Additional measures exceed the memory budget. Narrow the scope or choose fewer measures.")
     result={"names":names,"totals":[],"groups":[],"series":[],"comparisons":[],"partitions":[]}
+    if params.get("action") == "forecast":
+        # The private worker uses these independently read values to reconstruct
+        # calendar and group histories. They are not a caller-provided series.
+        if len(names)*len(records)*384+cost > params.get("max_memory_mb",256)*1024**2//3:
+            raise ValueError("Additional forecast evidence exceeds the memory budget.")
+        result["forecast_basis"] = {}
     primary_groups=defaultdict(list)
     for row in rows:
         primary_groups[row["dimension"]].append(row)
@@ -79,6 +85,8 @@ def analyze_measures(records,base,tables,metric,metrics,rows,ranking,lineage,com
                 radix.observe(record.ref,raw)
         if radix:
             radix.verify(name,check_radix,warnings)
+        if "forecast_basis" in result:
+            result["forecast_basis"][name] = {ref:text(value) for ref,value in values.items()}
         def amount(refs):
             if len(set(refs))!=len(refs) or any(ref not in values for ref in refs):
                 raise ArithmeticError("Additional measure source membership disagrees.")

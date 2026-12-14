@@ -480,7 +480,7 @@ def forecast(params: dict) -> dict:
     return _forecast(params, None)
 
 
-def _forecast(params, analysis):
+def _forecast(params, analysis, *, allow_bundle=True, deadline=None):
     """The worker passes verified analytics separately. Caller-supplied series stay signed."""
     try:
         if not isinstance(params, dict):
@@ -494,6 +494,13 @@ def _forecast(params, analysis):
                                         "disabled_algorithms": params.get("disabled_algorithms", [])}
             request["action"] = "forecast"
             analysis = analyze(request)
+        if analysis is None and params.get("additional_metrics"):
+            raise ValueError("Additional forecasts require a verified source population and named additive measures.")
+        if allow_bundle and analysis is not None and analysis.get("additional_metrics"):
+            if analysis.get("verified") is not True or analysis.get("verification", {}).get("passed") is not True:
+                raise Insufficient("Analysis must complete before forecasting multiple measures.")
+            from .forecast_measure_bundle import run as run_measures
+            return run_measures(params, analysis, _forecast, deadline=deadline)
         row_count = False
         if analysis is not None:
             if analysis.get("verified") is not True or analysis.get("verification", {}).get("passed") is not True:
@@ -523,7 +530,7 @@ def _forecast(params, analysis):
             ctx.rounding = ROUND_HALF_EVEN
             from .multiresolution import complete_source, requested, run
             if requested(params):
-                report = run(params, analysis, _execute)
+                report = run(params, analysis, _execute, deadline=deadline)
             else:
                 lead_offset = 0
                 if analysis is not None:
@@ -531,7 +538,7 @@ def _forecast(params, analysis):
                     params = check_group_periods(params, analysis)
                 elif "series" in params and frequency(params.get("frequency", "monthly")) == "rolling":
                     params = rolling_input(params)
-                report = _execute(params, row_count=row_count, lead_offset=lead_offset)
+                report = _execute(params, deadline, row_count=row_count, lead_offset=lead_offset)
             if evidence and report["status"] == "ok":
                 report["verification"] = {**report["verification"], "accounting_evidence_sha256": digest(evidence)}
                 report["receipt_sha256"] = receipt(report)

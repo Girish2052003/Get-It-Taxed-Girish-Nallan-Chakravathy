@@ -188,6 +188,25 @@ def _tables(result, accounting=None):
         if items:
             yield name, columns, (tuple("" if row.get(key) is None else str(row[key]) for key in columns) for row in items)
 
+    if result.get("measure_forecasts"):
+        bundle = result["measure_forecasts"]
+        yield "Measure forecast status", ("Measure", "Status", "Coverage", "Sheet prefix", "Unit basis", "Summary"), (
+            (row["metric"], row["status"], row["coverage"], f"M{i}" if row["status"]=="ok" else "", row["unit_basis"], row["summary"])
+            for i,row in enumerate(bundle["results"],1))
+        for i,entry in enumerate(bundle["results"],1):
+            if entry["status"] != "ok":
+                continue
+            child=entry["report"]
+            if child["receipt_sha256"] != receipt(child):
+                raise ArithmeticError("An additional forecast changed before export.")
+            names=set()
+            for title, headings, rows in _tables(child):
+                name=(f"M{i} "+title)[:31]
+                if name in names:
+                    raise ArithmeticError("Additional forecast worksheet names collide.")
+                names.add(name)
+                yield name,headings,rows
+
 
 def _path(raw, source):
     path = normalize_system_path(raw)

@@ -57,8 +57,8 @@ class MultiMeasures(unittest.TestCase):
         query='Analyze sales and [Expenses] and quantity by product where [Region] = "East"'
         plan=plan_fields(query,"analytics")
         self.assertEqual([x["label"] for x in plan["measures"]],["Expenses","quantity"])
-        with self.assertRaises(ValueError):
-            plan_fields("Forecast sales and expenses for the next six months","forecast")
+        self.assertEqual(plan_fields("Forecast sales and expenses for the next six months","forecast")["measures"],
+                         [{"label":"expenses","exact":False}])
         app=Application(self.root/"state")
         try:
             result=app.dispatch("workspace.run",{"source":str(self.file),"mode":"deterministic","prompt":query})

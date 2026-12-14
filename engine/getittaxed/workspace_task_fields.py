@@ -112,8 +112,6 @@ def plan_fields(text, action):
         if focus == "comparison" and measure.casefold().endswith(" growth"):
             measure = measure[:-7].strip()
         measures = re.split(r"\s+and\s+|,\s*", measure, flags=re.I)
-        if len(measures)>1 and action!="analytics":
-            raise ValueError("Choose one forecast measure at a time; compare multiple observed measures separately.")
         if len(measures)>9:
             raise ValueError("Choose one primary and at most eight additional measures.")
         result["metric"] = _reference(measures[0], literals)

@@ -256,6 +256,7 @@ def _worker(directory, payload):
             response = {"analytics": observed, "message": observed["summary"], "status": "ok"}
             if payload["action"] == "forecast":
                 projection = _forecast(payload, observed)
+                observed.get("additional_measures", {}).pop("forecast_basis", None)
                 response.update(forecast=projection, status=projection["status"], message=projection["summary"])
             export = response.get("forecast", observed).get("export_path")
             if export:
@@ -376,7 +377,7 @@ def run(app, profiles, params, cancel):
              learning["auto_learn"] and values["track_forecasts"])
     if action == "forecast":
         payload["scope_id"] = digest([mode, params.get("company"), params.get("workspace_id"), str(source),
-                           {k: payload.get(k) for k in ("metric", "frequency", "filters", "date_column", "roles",
+                           {k: payload.get(k) for k in ("metric", "additional_metrics", "frequency", "filters", "date_column", "roles",
                                                         "start", "unit", "duplicates", "decimal_separator", "accounting_sign", "date_format",
                                                         "currency_to", "exchange_rates", "unpivot", "consolidate",
                                                         "dimension", "dimensions", "_intent_fields", "weight_column", "target_grain", "interval_size",
