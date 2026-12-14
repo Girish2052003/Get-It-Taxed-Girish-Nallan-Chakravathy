@@ -1429,7 +1429,8 @@
         "test_workspace_maximum.MaximumProfiles.test_invalid_transactions_leave_previous_bytes_and_all_layers_usable",
         "test_workspace_maximum.MaximumProfiles.test_legacy_migration_and_permission_safe_exports",
         "test_workspace_maximum.MaximumProfiles.test_resource_advice_preserves_explicit_choices",
-        "test_workspace_maximum.MaximumProfiles.test_scope_and_factory_reset_atomic_interruption_and_recovery"
+        "test_workspace_maximum.MaximumProfiles.test_scope_and_factory_reset_atomic_interruption_and_recovery",
+        "test_workspace_recovery.ProfileRecovery.test_removed_routes_are_repairable_without_switching_providers"
       ]
     },
     {
@@ -1503,7 +1504,8 @@
         "test_workspace_maximum.MaximumProfiles.test_invalid_transactions_leave_previous_bytes_and_all_layers_usable",
         "test_workspace_maximum.MaximumProfiles.test_legacy_migration_and_permission_safe_exports",
         "test_workspace_maximum.MaximumProfiles.test_resource_advice_preserves_explicit_choices",
-        "test_workspace_maximum.MaximumProfiles.test_scope_and_factory_reset_atomic_interruption_and_recovery"
+        "test_workspace_maximum.MaximumProfiles.test_scope_and_factory_reset_atomic_interruption_and_recovery",
+        "test_workspace_recovery.ProfileRecovery.test_deterministic_reset_cannot_remove_hidden_assisted_mode_budgets"
       ]
     },
     {
@@ -2635,7 +2637,8 @@
         "test_forecast_cadence_proof.CadenceProof.test_whole_period_precision_and_overlap_refusals",
         "test_forecast_cadence_proof.CadenceProof.test_prior_calendar_and_intervals_are_checked_even_when_pending",
         "test_forecast_cadence_proof.CadenceProof.test_published_intervals_can_exceed_input_magnitude",
-        "test_forecast_cadence_proof.CadenceProof.test_later_observations_are_read_back_and_prior_windows_remain_frozen"
+        "test_forecast_cadence_proof.CadenceProof.test_later_observations_are_read_back_and_prior_windows_remain_frozen",
+        "test_forecast_period_precision.ForecastPeriodPrecision.test_equal_spacing_does_not_turn_partial_month_samples_into_period_totals"
       ]
     },
     {
@@ -2826,7 +2829,13 @@
         "test_forecast_cadence_proof.CadenceProof.test_later_observations_are_read_back_and_prior_windows_remain_frozen",
         "test_forecast_calendar_cover.CalendarCover.test_leap_and_common_years_from_nonoverlapping_days_and_weeks",
         "test_forecast_calendar_cover.CalendarCover.test_uncovered_day_and_overlapping_rolling_windows_stay_direct",
-        "test_forecast_calendar_cover.CalendarCover.test_short_month_readback_and_request_order_independence"
+        "test_forecast_calendar_cover.CalendarCover.test_short_month_readback_and_request_order_independence",
+        "test_forecast_period_precision.ForecastPeriodPrecision.test_equal_spacing_does_not_turn_partial_month_samples_into_period_totals",
+        "test_forecast_period_precision.ForecastPeriodPrecision.test_every_month_counts_and_boundary_months_still_use_separate_leads",
+        "test_forecast_period_precision.ForecastPeriodPrecision.test_mixed_whole_years_and_months_require_complete_years_of_monthly_history",
+        "test_forecast_period_precision.ForecastPeriodPrecision.test_group_gap_cannot_be_filled_by_another_route_or_hidden_in_quarterly_totals",
+        "test_forecast_period_precision.ForecastPeriodPrecision.test_missing_open_day_in_mixed_period_and_event_data_is_not_zero",
+        "test_forecast_period_precision.ForecastPeriodPrecision.test_phase_shifted_periods_cannot_fill_civil_days_but_can_fill_aligned_custom_days"
       ]
     },
     {

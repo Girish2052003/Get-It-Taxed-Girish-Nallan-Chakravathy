@@ -1,4 +1,4 @@
-"""Observed comparisons from scoped bill, batch and order reports.
+"""Observed comparisons from scoped bill, batch, customer and order reports.
 
 The source rates identify membership. A benchmark, sign and denominator for a
 derived variance require separate authority. No such convention is implicit.
@@ -16,6 +16,12 @@ from .relation_schema import RelationError, demand, source_labels, validate_quer
 from .source_scope import contains_identity, metadata_scope, normalized
 
 _CAPTIONS = {
+    "customer_margin": re.compile(
+        r"(?:instances? (?:of|for)|show|report|list(?: of)?) "
+        r"(?:customer[ -]wise sales?|sales? by customer|customers? with sales?) below cost(?: price)?"
+        r"(?:\s*[-–—]\s*(?:need to )?(?:review|check|verify) "
+        r"(?:(?:whether|if) (?:these|sales) are covered (?:under|by) (?:a )?claims? and "
+        r"(?:we )?received (?:the )?)?(?:claims?|(?:claim )?(?:credit notes?|cn)))?\.?"),
     "bill": re.compile(
         r"(?:list(?: of)?|report|show) (?:items?\s*(?:wise|by item)\s*(?:&|and)\s*bill\s*wise |"
         r"items? (?:by|per) (?:bill|invoice) (?:with )?)"
@@ -26,6 +32,8 @@ _CAPTIONS = {
         r"(?:in|of|from) the same batch) (?:with|having) (?:multiple|different|distinct) (?:rates|prices)\.?"),
 }
 _TITLES = {
+    "customer_margin": {"grossprofitcustomerwise", "grossprofitbycustomer", "customergrossprofit",
+                        "customerwisegrossprofit"},
     "order": {"lossoforder", "lossoforders", "ordershortfalls"},
     "bill": {"listofitemssoldbelowptr", "itemssoldbelowptr", "itemssoldbelowretailprice",
              "itemssoldbelowretailerrate", "itemssoldbelowpricetoretailer"},
@@ -38,6 +46,15 @@ _COMMON = {
     "quantity": {"quantity", "qty", "units"},
 }
 _FIELDS = {
+    "customer_margin": {
+        "code": {"code", "customercode", "customerid", "accountcode"},
+        "customer": {"name", "customer", "customername", "partyname"},
+        "quantity": {"quantity", "qty", "units"},
+        "sale": {"sale", "sales", "saleamount", "salesamount", "saleamt"},
+        "cost": {"cost", "costamount", "costamt"},
+        "profit": {"gpamt", "grossprofit", "grossprofitamount"},
+        "points": {"gp%", "grossprofit%", "grossprofitpercentage"},
+    },
     "order": order_reports.FIELDS,
     "batch": {**_COMMON, "company": {"company", "manufacturer", "maker"}, "rate": {"rate", "price", "unitprice"}},
     "bill": {**_COMMON, "code": {"barcode", "code", "itemcode", "productcode"},
@@ -49,6 +66,7 @@ _FIELDS = {
              "retail": {"ptr", "pricetoretailer", "retailprice", "retailerrate"}},
 }
 _VARIATIONS = {
+    "customer_margin": {},
     "order": {},
     "bill": {"unit_gap": {"variationperunit", "varianceperunit", "unitvariance"},
              "value_gap": {"variationinvalue", "valuevariation", "valuevariance"}},
@@ -58,7 +76,7 @@ _PENDING = {
     "bill": "The benchmark and sign for the variation are absent. The retailer and purchase rates are separate measures.",
     "batch": "A percentage variation requires an explicit reference rate, sign and denominator.",
 }
-_NUMERIC = {"quantity", "rate", "sale", "purchase", "retail"} | order_reports.NUMERIC
+_NUMERIC = {"quantity", "rate", "sale", "purchase", "retail", "profit"} | order_reports.NUMERIC
 _KEYS = ("company", "item", "pack", "batch")
 
 
@@ -103,6 +121,9 @@ def discover(entries):
                       "No purchase document reconciliation or positive sale volume is inferred."
                       if kind == "bill" else
                       "Observed batch prices only. A complete inventory of all transactions remains unproved.")
+            if kind == "customer_margin":
+                review = ("Observed customer totals with positive sales below cost only. "
+                          "Returns, unreported customers and separate claims are not established.")
             if set(roles) & set(_VARIATIONS[kind]):
                 review += " " + _PENDING[kind]
             yield requirement, {"kind": "observed_comparison", "comparison": kind, "roles": roles}, {

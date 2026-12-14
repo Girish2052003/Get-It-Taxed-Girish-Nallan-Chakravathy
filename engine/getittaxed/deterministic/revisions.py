@@ -17,7 +17,7 @@ from openpyxl.utils.cell import coordinate_to_tuple, get_column_letter
 from ..config import atomic_json
 from ..number_formats import SnapshotNumberFormats
 from ..contracts import fingerprint
-from .compiler import COMPILER_CONTRACT, _plain_operand, _schema_fields, _selection_leaves
+from .compiler import COMPILER_CONTRACT, _filter_reference, _plain_operand, _schema_fields, _selection_leaves
 from .language import RuleError
 from .source_binding import SourceBinder, approved_labels, scoped_guidance
 
@@ -184,7 +184,16 @@ class RevisionCache:
                 for selection in [intent, *intent.get("source_selections", {}).values()]:
                     for clause in _selection_leaves(selection):
                         if ref := clause.get("value_cell"):
-                            sheet = ref.get("sheet") or key[0]
+                            try:
+                                ref = _filter_reference(template, ref, key[0])
+                            except RuleError:
+                                # Recompile so a missing, invalid or ambiguous name
+                                # cannot recover an earlier numeric parameter.
+                                dirty.add(ident)
+                                continue
+                            if "name" in ref:
+                                extra.append(ref)
+                            sheet = ref["sheet"]
                             self.reads[ident].add((sheet, ref["cell"]))
                             if sheet in formats:
                                 extra.append(formats[sheet].fields(ref["cell"]))

@@ -671,6 +671,9 @@ def _source(node, op, context, verify, trace, files, checked, seen):
         if op["observed_comparison"] == "order":
             from .order_reports import records as orders
             kept, excluded, receipt = orders(detail, dims["date"], node)
+        elif op["observed_comparison"] == "customer_margin":
+            from .customer_margins import records as customers
+            kept, excluded, receipt = customers(detail, verify, node, files[table["path"]])
         else:
             kept, excluded, receipt = records(detail, op["observed_comparison"], dims["date"])
         excluded["source_header"] = [item["row"] for item in heading]
@@ -928,6 +931,10 @@ def select_relation(op, context, *, verify=False, requirement_refs=()):
             from .order_reports import reconcile as reconcile_orders
             demand(len(trace["comparison_sources"]) == 1, "ambiguous", "Order comparisons require one current office")
             population.rows, trace["order_comparison"] = reconcile_orders(population.rows, op["order_loss_bounds"], verify)
+        elif op["observed_comparison"] == "customer_margin":
+            from .customer_margins import reconcile as reconcile_customers
+            demand(len(trace["comparison_sources"]) == 1, "ambiguous", "Compare one office at a time")
+            population.rows, trace["customer_comparison"] = reconcile_customers(population.rows, verify)
         else:
             population.rows, trace["price_comparison"] = reconcile(
                 population.rows, op["observed_comparison"], trace["comparison_sources"], verify)

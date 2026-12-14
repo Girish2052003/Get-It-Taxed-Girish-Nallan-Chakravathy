@@ -9,6 +9,7 @@ from unittest.mock import patch
 import uuid
 
 from openpyxl import Workbook, load_workbook
+from openpyxl.workbook.defined_name import DefinedName
 
 from getittaxed import execution, sources, workbooks
 from getittaxed.config import atomic_json
@@ -114,6 +115,70 @@ class RevisionPlanning(unittest.TestCase):
         plan = self.compile(verify=False)
         self.assertEqual("unresolved", next(t["kind"] for t in plan["tasks"] if t["target"] == "C4"))
         self.assertNotIn("Sheet!C4", self.receipt["reused"])
+
+    def test_named_threshold_rebinds_after_edits_moves_and_local_shadowing(self):
+        controls = self.book.create_sheet("Owner's settings")
+        controls["B4"], controls["D9"] = 1, 2
+        self.sheet["A1"] = "Write sum of Units where Units > named cell Floor_Units in C4"
+        self.book.defined_names.add(DefinedName("floor_units", attr_text="'Owner''s settings'!$B$4"))
+        self.assertEqual("20", self.compile()["Sheet!D6"])
+        self.assertEqual("20", self.compile()["Sheet!D6"])
+        self.assertIn("Sheet!C4", self.receipt["reused"])
+        controls["B4"] = 2
+        self.assertEqual("12", self.compile()["Sheet!D6"])
+        self.assertEqual(["Sheet!C4", "Sheet!D5", "Sheet!D6"], self.receipt["replanned"])
+        controls["D9"] = 1
+        self.book.defined_names["floor_units"].attr_text = "'Owner''s settings'!$D$9"
+        self.assertEqual("20", self.compile()["Sheet!D6"])
+        self.sheet.defined_names.add(DefinedName("Floor_Units", attr_text="'Owner''s settings'!$B$4"))
+        self.assertEqual("12", self.compile()["Sheet!D6"])
+        self.assertIn("Sheet!C5", self.receipt["reused"])
+        task = next(t for t in json.loads((self.run / "plan.json").read_text())["tasks"] if t["target"] == "C4")
+        self.assertIn({"sheet": "Owner's settings", "cell": "B4", "text": "2"}, task["requirement_refs"])
+        self.assertEqual("Floor_Units", task["deterministic"]["filter_parameters"][0]["name"])
+        controls["B4"].number_format = "0.00%"
+        self.assertEqual("unresolved", next(t["kind"] for t in self.compile(verify=False)["tasks"] if t["target"] == "C4"))
+
+    def test_named_threshold_rejects_stale_unverifiable_and_output_inputs(self):
+        self.sheet["A1"] = "Write sum of Units where Units > named cell UnitGate in C4"
+        self.sheet["L2"], self.sheet["L3"], self.sheet["L4"] = 1, "=1+1", "2"
+        self.sheet["C5"] = 1
+        gate = DefinedName("UnitGate", attr_text="Sheet!$L$2")
+        self.book.defined_names.add(gate)
+        self.assertEqual("20", self.compile()["Sheet!D6"])
+        for raw in ("Sheet!$L$2:$L$3", "Sheet!$L$3", "Sheet!$L$4", "Sheet!L2", "Sheet!$C$5",
+                    "UnitGate", "absent", "'[Other.xlsx]Sheet'!$L$2", "1", "Sheet!$L$6"):
+            with self.subTest(raw=raw):
+                gate.attr_text = raw
+                plan = self.compile(verify=False, status="partial")
+                task = next(t for t in plan["tasks"] if t["target"] == "C4")
+                self.assertEqual("unresolved", task["kind"], task)
+                self.assertNotIn("Sheet!C4", self.receipt["reused"])
+
+    def test_changed_parameter_reaches_saved_workbook_and_dependent_formula(self):
+        controls = self.book.create_sheet("Limits")
+        self.book.defined_names.add(DefinedName("MinimumUnits", attr_text="'Limits'!$F$7"))
+        self.sheet["A1"] = "Write sum of Units where Units > named range MinimumUnits in C4"
+        self.units.write_text('[{"Units":25},{"Units":50},{"Units":51}]')
+        app = Application(self.root / "app")
+        self.addCleanup(app.shutdown)
+        for threshold, total in ((25, 101), (50, 51)):
+            controls["F7"] = threshold
+            self.book.save(self.path)
+            ident = app.start({"source_path": str(self.source), "template_path": str(self.path),
+                               "output_dir": str(self.root / "out"), "execution_mode": "deterministic"})["run_id"]
+            deadline = time.monotonic() + 90
+            while ident in app.active and time.monotonic() < deadline:
+                time.sleep(.025)
+            record = app.record(ident)
+            self.assertEqual("verified", record["status"], record["issues"])
+            report = load_workbook(record["reports"][0], data_only=True)
+            try:
+                self.assertEqual(threshold, report["Limits"]["F7"].value)
+                self.assertEqual(total, report.active["C4"].value)
+                self.assertEqual(total * 4, report.active["D6"].value)
+            finally:
+                report.close()
 
     def test_formula_cycle_cannot_reuse_old_edges(self):
         self.compile()

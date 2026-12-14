@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import statistics
-from datetime import datetime
+from calendar import monthrange
+from collections import Counter
+from datetime import date, datetime, timedelta
 from decimal import Decimal as D
 
 from .forecast_calendar import calendar_for, stamp
@@ -31,13 +33,24 @@ def labels(data):
     return entries
 
 
-def series(data, stamps, calendar, horizon):
+def validate_native_label(stamp, precision, calendar):
+    """Each label in a direct series represents one complete native interval."""
     from .analytics_temporal import validate_precision
 
+    validate_precision(stamp, precision, calendar)
+    if precision in ("year", "month"):
+        last = (stamp.replace(month=12, day=31) if precision == "year"
+                else stamp.replace(day=monthrange(stamp.year, stamp.month)[1]))
+        if calendar.bucket(stamp) != stamp or calendar.end(stamp) != last + timedelta(days=1):
+            raise Insufficient(f"A single {precision} total does not cover the declared interval. "
+                               "Supply consecutive source periods before combining them.")
+
+
+def series(data, stamps, calendar, horizon):
     for row, d in zip(data, stamps, strict=True):
         raw = row["date"]
         if isinstance(raw, str) and len(raw) in (4, 7):
-            validate_precision(d, "year" if len(raw) == 4 else "month", calendar)
+            validate_native_label(d, "year" if len(raw) == 4 else "month", calendar)
     result = sorted(({"date": d.isoformat(), "value": format(number(row["value"]), "f")}
                      for d, row in zip(stamps, data)), key=lambda row: row["date"])
     first = min(stamps)
@@ -62,9 +75,12 @@ def series(data, stamps, calendar, horizon):
 
 
 def check_period_overlap(analysis):
-    """Block ambiguous totals blended with finer activity in the same source period."""
+    """Reject mixed-grain histories that double count or leave hidden holes."""
     events = analysis.get("time_evidence", [])
+    if not any(row["precision"] in ("year", "month") for row in events):
+        return
     years, months, detail_months = set(), set(), set()
+    detail_days = set()
     for event in events:
         day = event["instant"]
         if event["precision"] == "year":
@@ -73,9 +89,46 @@ def check_period_overlap(analysis):
             months.add(day[:7])
         else:
             detail_months.add(day[:7])
+            detail_days.add(day[:10])
     if months & detail_months or any(key[:4] in years for key in months | detail_months):
         raise Insufficient("Whole-period amounts overlap finer observations. "
                            "Separate them or supply a reconciled series at one grain.")
+    if years and any(count != 12 for count in Counter(m[:4] for m in months | detail_months).values()):
+        raise Insufficient("Incomplete monthly coverage alongside whole-year amounts. "
+                           "Supply all twelve months for each year of finer observations.")
+    # A history mixing whole months/years with dated transactions needs
+    # evidence for every open day before those transactions can replace a
+    # whole-period amount. A closed day is excluded only by the chosen calendar.
+    calendar = analysis.get("calendar", {})
+    weekdays = set(calendar.get("working_days", range(1, 8)))
+    holidays = set(calendar.get("holidays", []))
+    for key in detail_months:
+        year, month = map(int, key.split("-"))
+        for day in range(1, monthrange(year, month)[1] + 1):
+            current = date(year, month, day)
+            if (current.isoweekday() in weekdays and current.isoformat() not in holidays
+                    and current.isoformat() not in detail_days):
+                raise Insufficient("Incomplete open-day coverage alongside whole-period amounts. "
+                                   "Supply the missing observations or a reconciled single-grain history.")
+
+
+def check_group_periods(data, analysis):
+    """Keep the evidenced totals while marking groups with hidden gaps inside them."""
+    events = analysis.get("time_evidence", [])
+    groups = data.get("group_series", [])
+    if not groups or not any(row["precision"] in ("year", "month") for row in events):
+        return data
+    # Whole-period labels were checked for overlap before aggregation.
+    # Distinct dates identify their component periods even across a switch
+    # from annual to monthly data or from monthly to daily observations.
+    dates = {row["ref"]: row["instant"][:10] for row in events}
+    expected = {p["date"]: {dates[ref] for ref in p["evidence"]} for p in data["series_lineage"]}
+    checked = []
+    for group in groups:
+        incomplete = any({dates[ref] for ref in p["evidence"]} != expected[p["date"]]
+                         for p in group["series_lineage"])
+        checked.append({**group, "incomplete_period": True} if incomplete else group)
+    return {**data, "group_series": checked}
 
 
 def rolling_input(params):

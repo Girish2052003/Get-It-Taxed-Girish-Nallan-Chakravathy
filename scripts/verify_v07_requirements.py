@@ -19,9 +19,9 @@ from verify_v06_requirements import CANDIDATE, EXPECTED_IDS, demand, load
 from verify_v06_requirements import verify_register as verify_prior
 
 REGISTER = ROOT / "docs/specs/v07-traceability.json"
-REGISTER_IDENTITY = "59280cef6c95414b3a72122fa7366a878d75bd43f340c6367a570f6e6a4c3295"
+REGISTER_IDENTITY = "ecaad1670ecfc562e2db63c7ae53813b6178cbccce62b087a59bdf708cf35465"
 ADDITIONS = ROOT / "docs/specs/v07-additions.json"
-ADDITIONS_IDENTITY = "9e0dc880c79aa0f8cb5a83ec19bfb6794a0ec4f08f464e68fa6a656bd1940d32"
+ADDITIONS_IDENTITY = "44dde5357c4670e9fd5ac4c162601c6b146f2970a8a84e25fe062b72b429cd8d"
 PASS = "PASS (declared scope)"
 WAIT = "WAITING FOR EXTERNAL EVIDENCE"
 GAP = "NOT IMPLEMENTED"

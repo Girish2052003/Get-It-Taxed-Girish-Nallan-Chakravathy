@@ -9,6 +9,70 @@ import verify_v07_matrix as matrix
 
 
 class InstalledMatrix(unittest.TestCase):
+    def test_windows_compatibility_requires_migration_of_the_selected_application_state(self):
+        state = dict(source_platform="win-arm64", target_platform="win-x64", credential_backend="Windows DPAPI",
+                     preserved_file_count=44, audit_task_count=10, source_record_count=16,
+                     before_process=dict(native_arch="arm64", process_arch="arm64", emulated=False),
+                     after_process=dict(native_arch="arm64", process_arch="x64", emulated=True))
+        for key in ("private_data_outside_program_tree", "private_files_unchanged", "settings_equal",
+                    "credential_decrypted_by_both_installed_engines", "audit_tasks_and_attempt_counts_equal",
+                    "approved_memory_entry_equal", "source_populations_equal", "approved_memory_hint_retrieved",
+                    "company_isolation_retained"):
+            state[key] = True
+        data = dict(architecture_migration_tested=True, architecture_migration_user_data=state,
+                    legacy_source_migration_guard=None, active_desktop_migration_guard=None)
+        matrix.check_migration(data, "arm64", "x64")
+        for key in state:
+            bad = dict(data, architecture_migration_user_data=dict(state, **{key: 0}))
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                matrix.check_migration(bad, "arm64", "x64")
+        with self.assertRaises(ValueError):
+            matrix.check_migration(data, "x64", "x64")
+        state.update(source_platform="win-x64", target_platform="win-x86",
+                     before_process=dict(native_arch="x64", process_arch="x64", emulated=False),
+                     after_process=dict(native_arch="x64", process_arch="x86", emulated=True))
+        with self.assertRaises(ValueError):
+            matrix.check_migration(data, "x64", "x86")
+        legacy = dict(legacy_index_sha256="b"*64, legacy_records_checked=1, migration_rejected=True,
+                      application_files_unchanged=True, private_files_unchanged=True, legacy_source_commitments_rewritten=False)
+        active = dict(actual_installed_gui_opened=True, visible_owned_window=True, migration_rejected=True,
+                      cross_process_default_directory_identity=True, active_gui_preserved=True,
+                      application_files_unchanged=True, retained_fixture_data_unchanged=True,
+                      normal_shutdown_released_coordination=True)
+        data.update(legacy_source_migration_guard=legacy, active_desktop_migration_guard=active)
+        matrix.check_migration(data, "x64", "x86")
+        for group in (legacy, active):
+            for key, value in group.items():
+                group[key] = 0
+                with self.subTest(key=key), self.assertRaises(ValueError):
+                    matrix.check_migration(data, "x64", "x86")
+                group[key] = value
+
+    def test_universal_assembly_matches_every_native_archive_and_component(self):
+        for system in ("win", "linux"):
+            native = {}
+            for i, platform in enumerate(sorted(matrix.PLATFORMS)):
+                if not platform.startswith(system + "-"):
+                    continue
+                item = dict(platform=platform, version=matrix.CANDIDATE, archive_sha256=str(i)*64,
+                            application_files=i+1, manifest_sha256=str(i+1)*64)
+                if system == "win":
+                    item.update(launcher_sha256=str(i+2)*64)
+                else:
+                    item.update(install_manifest_sha256=str(i+2)*64, installation_files=i+5)
+                native[platform] = item
+            matrix.check_payloads(system, native, native)
+            for platform, item in native.items():
+                for field in item:
+                    bad = copy.deepcopy(native)
+                    bad[platform][field] = "e"*64 if isinstance(item[field], str) else True
+                    with self.subTest(platform=platform, field=field), self.assertRaises(ValueError):
+                        matrix.check_payloads(system, bad, native)
+                bad = dict(native)
+                del bad[platform]
+                with self.assertRaises(ValueError):
+                    matrix.check_payloads(system, bad, native)
+
     def test_selected_clock_and_preserved_spend_controls_require_independent_evidence(self):
         cost = dict(paired_save_reload=True, invalid_pair_blocked=True, exact_decimal=True,
                     explicit_removal=True, draft_restored=True)

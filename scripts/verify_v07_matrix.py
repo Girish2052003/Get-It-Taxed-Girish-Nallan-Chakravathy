@@ -196,7 +196,54 @@ def installed(platform, desktop, arch, portable, build):
             "settings": {m: factory[m]["registered"] for m in MODES}}
 
 
-def check_installers(read):
+def check_payloads(system, inputs, portables):
+    """Match every assembly input to the independently inspected native archive."""
+    expected = {p for p in PLATFORMS if p.startswith(system + "-")}
+    demand(isinstance(inputs, dict) and set(inputs) == expected and expected, "Unexpected universal installer inputs")
+    for platform in expected:
+        original = portables[platform]
+        fields(original, platform=platform, version=CANDIDATE)
+        hashes = ("archive_sha256", "manifest_sha256",
+                  "launcher_sha256" if system == "win" else "install_manifest_sha256")
+        counts = ("application_files",) if system == "win" else ("application_files", "installation_files")
+        demand(all(positive_integer(original.get(k)) for k in counts), "Invalid native payload population")
+        fields(inputs[platform], platform=platform, version=CANDIDATE,
+               **{k: digest(original.get(k)) for k in hashes}, **{k: original[k] for k in counts})
+
+
+def check_migration(data, host, cpu):
+    """Recheck the migration evidence, including the two Windows x86 refusal cases."""
+    fields(data, architecture_migration_tested=host != cpu)
+    if host == cpu:
+        fields(data, architecture_migration_user_data=None, legacy_source_migration_guard=None,
+               active_desktop_migration_guard=None)
+        return
+    state = data.get("architecture_migration_user_data")
+    demand(isinstance(state, dict), "Missing Windows migration evidence")
+    fields(state, source_platform="win-"+host, target_platform="win-"+cpu, credential_backend="Windows DPAPI")
+    flags(state, "private_data_outside_program_tree", "private_files_unchanged", "settings_equal",
+          "credential_decrypted_by_both_installed_engines", "audit_tasks_and_attempt_counts_equal",
+          "approved_memory_entry_equal", "source_populations_equal", "approved_memory_hint_retrieved",
+          "company_isolation_retained")
+    for key in ("preserved_file_count", "audit_task_count", "source_record_count"):
+        demand(positive_integer(state.get(key)), "Missing migrated population " + key)
+    for key, arch in (("before_process", host), ("after_process", cpu)):
+        demand(isinstance(state.get(key), dict), "Missing process identity " + key)
+        fields(state[key], native_arch=host, process_arch=arch, emulated=host != arch)
+    if cpu == "x86":
+        legacy = data.get("legacy_source_migration_guard")
+        active = data.get("active_desktop_migration_guard")
+        demand(isinstance(legacy, dict) and isinstance(active, dict), "Missing x86 migration refusal results")
+        fields(legacy, migration_rejected=True, application_files_unchanged=True, private_files_unchanged=True,
+               legacy_source_commitments_rewritten=False)
+        demand(positive_integer(legacy.get("legacy_records_checked")), "Missing legacy records")
+        digest(legacy.get("legacy_index_sha256"))
+        flags(active, "actual_installed_gui_opened", "visible_owned_window", "cross_process_default_directory_identity",
+              "migration_rejected", "active_gui_preserved", "application_files_unchanged",
+              "retained_fixture_data_unchanged", "normal_shutdown_released_coordination")
+
+
+def check_installers(read, portables):
     groups = {}
     observed = {}
     for case,(cpu,choice,execution) in WINDOWS.items():
@@ -214,8 +261,10 @@ def check_installers(read):
                and set(engine["native_imports"]) >= {"sqlite3", "lxml.etree", "cryptography.hazmat.bindings._rust", "_cffi_backend"},
                "Windows installer private runtime not established")
         demand(any(c.startswith("Reinstall removed stale") for c in data["checks"]), "Missing reinstall check")
-        if host != cpu:
-            flags(data, "architecture_migration_tested")
+        check_migration(data, host, cpu)
+        check_payloads("win", data.get("input_portable_commitments"), portables)
+        fields(data, launcher_sha256=portables["win-"+cpu]["launcher_sha256"])
+        groups.setdefault("windows-assembly", set()).add(digest(data.get("assembly_receipt_sha256")))
         observed[case] = digest(data["setup_sha256"])
         groups.setdefault("windows", set()).add(observed[case])
     for cpu in ("x64", "arm64"):
@@ -228,7 +277,8 @@ def check_installers(read):
                    actual_native_window_opened=True, independent_xlsx_oracle=True, prior_audit_fixture_preserved=True,
                    ordinary_user_owns_application=True, separate_writable_user_data_preserved=True)
             fields(data["desktop_native_architecture"], native_arch=cpu, process_arch=cpu, payload_platform=platform)
-            demand(set(data["input_portable_commitments"]) == {"linux-x64", "linux-arm64"}, "Missing Linux seed")
+            check_payloads("linux", data.get("input_portable_commitments"), portables)
+            groups.setdefault("linux-assembly", set()).add(digest(data.get("assembly_receipt_sha256")))
             observed[case] = digest(data["installer_sha256"])
             groups.setdefault(form, set()).add(observed[case])
     demand(all(len(g)==1 for g in groups.values()), "Different installer bytes across hosts")
@@ -359,15 +409,16 @@ def review(directory, sha, run):
     ml = verify_ml(read, sha)
     from verify_platform_suites import compare_suites
     outcomes = compare_suites(read,suite,current)
-    native = {}
+    native, portables = {}, {}
     for p in sorted(PLATFORMS):
         windows = p.startswith("win-")
         folder = ("Windows-validation-evidence-" + p[4:]) if windows else ("POSIX-validation-evidence-"+p)
+        portables[p] = read(folder, "portable-integrity.json")
         native[p] = installed(p, read(folder,"installed-demo/desktop-integration.json"),
-                              read(folder,"installed-native-architecture.json"), read(folder,"portable-integrity.json"),
+                              read(folder,"installed-native-architecture.json"), portables[p],
                               {} if windows else read(folder,"posix-build.json"))
         native[p]["update_recovery"] = check_update(p,read(folder,"update-validation.json"))
-    installers = check_installers(read)
+    installers = check_installers(read, portables)
     demand(capture()==current, "Source changed during verification")
     (_, master, _), (_, additions, observations) = admit(report)
     return {"schema":1,"commit":sha,"source_sha256":current["bundle_sha256"],"run":int(run),

@@ -142,9 +142,9 @@ def _input(params, analysis, memory):
     if analysis is not None:
         _validate_source(analysis, origin)
     else:
-        from .analytics_temporal import validate_precision
+        from .forecast_history import validate_native_label
         for stamp, row in ordered:
-            validate_precision(stamp, observation(row["date"], allow_year=True)[1], origin)
+            validate_native_label(stamp, observation(row["date"], allow_year=True)[1], origin)
             if (origin.minutes or origin.days == 1) and not origin.is_open(stamp):
                 raise Insufficient("The supplied series includes observations on closed dates.")
     return origin, ordered
@@ -167,7 +167,12 @@ def _windows(origin, target, stamps, sparse):
         if width > len(days):
             raise Insufficient("No complete trailing window is observed.")
         return [(days[i][0], days[i + 1 - width][1], days[i][2]) for i in range(width - 1, len(days))], warnings
-    starts = [origin.bucket(s) for s in stamps]
+    # A directly supplied hourly interval can start at 00:30. Replacing
+    # that label by 00:00 invents coverage across the midnight boundary.
+    # The analytics path has already assigned its events to real buckets.
+    starts = stamps if origin.timed else [origin.bucket(s) for s in stamps]
+    if origin.frequency == "custom" and origin.timed and any(origin.bucket(s) != s for s in stamps):
+        raise Insufficient("Use declared custom interval starts before combining timestamped amounts.")
     if origin.frequency in ("weekly", "fortnightly") and any(_clock(s) != _clock(b) for s, b in zip(stamps, starts)):
         raise Insufficient("Use declared week starts as labels before combining weekly intervals.")
     ends = [origin.end(s) for s in starts]
@@ -201,7 +206,7 @@ def _windows(origin, target, stamps, sparse):
     return windows, warnings
 
 
-def _pack(rows, lineage, labels, windows, rolling):
+def _pack(rows, lineage, labels, windows, rolling, *, check_components=False):
     """Aggregate one series without assigning a value to a missing group."""
     if not isinstance(rows, list) or not isinstance(lineage, list):
         raise ValueError("Dated group observations and evidence must be lists.")
@@ -219,6 +224,7 @@ def _pack(rows, lineage, labels, windows, rolling):
         exact.append(exact[-1] + Fraction(values[d]))
         decimal.append(decimal[-1] + values[d])
     points, origins = [], []
+    incomplete = False
     cumulative = Decimal(0)
     for stamp, lo, hi in windows:
         a, b = bisect_left(positions, lo), bisect_left(positions, hi)
@@ -227,6 +233,8 @@ def _pack(rows, lineage, labels, windows, rolling):
             raise Insufficient("A group lacks observations on one or more trailing-window dates.")
         if a == b:
             continue
+        if check_components and b - a != hi - lo:
+            incomplete = True
         key = stamp.isoformat()
         amount = decimal[b] - decimal[a]
         if Fraction(amount) != exact[b] - exact[a]:
@@ -241,7 +249,10 @@ def _pack(rows, lineage, labels, windows, rolling):
                             "cumulative": None if rolling else format(cumulative, "f")})
             if rolling:
                 origins[-1].update(window_start=days[a].isoformat(), window_end=days[b - 1].isoformat())
-    return {"series": points, "series_lineage": origins}
+    packed = {"series": points, "series_lineage": origins}
+    if incomplete:
+        packed["incomplete_period"] = True
+    return packed
 
 
 def _cutoff(origin, cal, stamps, sparse):
@@ -266,7 +277,10 @@ def complete_source(params, analysis):
     not participate in this path.
     """
     profile = analysis.get("temporal_profile", {})
-    if not profile.get("merged_timestamps") or not params.get("series"):
+    # One labelled month per quarter still needs a coverage check, even
+    # though no two timestamps were merged into the same output bucket.
+    whole_periods = any(key in profile.get("source_precision", {}) for key in ("month", "year"))
+    if not params.get("series") or not (profile.get("merged_timestamps") or whole_periods):
         return params, 0
     instants = [_stamp(row["instant"]) for row in analysis["time_evidence"]]
     target = calendar_for(analysis["calendar"], instants)
@@ -351,8 +365,12 @@ def _population(params, analysis, origin, ordered, cal, memory, earlier):
         raise Rejected("Combined forecasts exceed the estimated memory budget.")
     data = _pack([r for _, r in ordered], params.get("series_lineage", []), labels, windows, rolling)
     data["group_series"] = [
-        {**g, **_pack(g["series"], g.get("series_lineage", []), labels, windows, rolling)} for g in groups
+        {**g, **_pack(g["series"], g.get("series_lineage", []), labels, windows, rolling,
+                      check_components=analysis is None and bool(origin.months))} for g in groups
     ]
+    if analysis is not None:
+        from .forecast_history import check_group_periods
+        data = check_group_periods(data, analysis)
     return data, warnings, retained, lead_offset
 
 
@@ -360,7 +378,8 @@ def _spans(result, cal):
     """Turn period labels into observed calendar edges without assuming week or year lengths."""
     spans = []
     for row in result["predictions"]:
-        start = cal.bucket(_stamp(row["date"]))
+        label = _stamp(row["date"])
+        start = label if cal.timed else cal.bucket(label)
         lo, hi = _edge(cal, start), _edge(cal, cal.end(start))
         if lo >= hi or (spans and spans[-1][1] != lo):
             raise ValueError("Projection periods are not adjacent, nonempty intervals.")

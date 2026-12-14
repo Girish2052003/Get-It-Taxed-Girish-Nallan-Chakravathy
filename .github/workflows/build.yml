@@ -29,7 +29,9 @@ jobs:
         BUILD_SCOPE: ${{ inputs.platform_scope || 'windows-linux' }}
       run: python scripts/select_build_targets.py --event "$BUILD_EVENT" --scope "$BUILD_SCOPE" --github-output "$GITHUB_OUTPUT"
   engine:
-    runs-on: ubuntu-latest
+    # Calc 24.2 cannot recalculate the XLOOKUP fixtures. Use a runner with
+    # an independent native implementation and require every original case.
+    runs-on: ubuntu-26.04
     steps:
     - uses: actions/checkout@v4
     - uses: actions/setup-python@v5
@@ -38,6 +40,14 @@ jobs:
     - run: python -m pip install -r engine/requirements.txt -r engine/requirements-dev.txt
     - name: Build and verify the private source-archive decoder
       run: python scripts/build_archive_decoder.py --engine-dir engine --platform linux-x64 --evidence artifacts/archive-decoder.json
+    - name: Install native Calc for the four generated workbook comparisons
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y --no-install-recommends libreoffice-calc
+        calc=$(command -v soffice)
+        test -x "$calc"
+        "$calc" --version
+        echo "GETITTAXED_NATIVE_CALC_ORACLE=$calc" >> "$GITHUB_ENV"
     - name: Run the complete engine regression suite with source-bound test outcomes
       run: python scripts/run_engine_checks.py --output artifacts/v06-requirements/engine-tests.json
       env:
@@ -616,6 +626,12 @@ jobs:
         name: Installed-assessment
         path: results/installed-assessment.json
         if-no-files-found: error
+    - name: Require strict acceptance before main can remove any candidate branches
+      if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+      run: |
+        python scripts/verify_v07_requirements.py --require-complete \
+          --suite incoming/V06-requirements-validation/engine-tests.json \
+          --output results/strict-assessment.json
   cleanup:
     needs: [installed-evidence, targets, engine, optional-ml-models, optional-ml-packs, financial-scale, source-scale, windows, posix, universal-build, universal-install, universal-posix-build, universal-posix-install]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.targets.outputs.publication_allowed == 'true'
@@ -664,6 +680,10 @@ jobs:
     - uses: actions/download-artifact@v4
       with:
         name: V06-requirements-validation
+        path: release-files
+    - uses: actions/download-artifact@v4
+      with:
+        name: Installed-assessment
         path: release-files
     - uses: actions/download-artifact@v4
       with:

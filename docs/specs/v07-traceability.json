@@ -1100,14 +1100,18 @@
       "requirement": "The application shall resolve parameter references such as a threshold specified in another sheet rather than copying the old value into the plan.",
       "implementation_refs": [
         "engine/getittaxed/deterministic/compiler.py",
-        "engine/getittaxed/workbook_references.py"
+        "engine/getittaxed/workbook_references.py",
+        "engine/getittaxed/deterministic/language.py",
+        "engine/getittaxed/deterministic/revisions.py"
       ],
       "test_refs": [
         "test_deterministic_planner.DeterministicPlannerTests.test_explicit_expression_resolves_quoted_sheet_constant_and_output_dependency",
-        "test_excel_references.WorkbookReferenceTests.test_named_dependency_uses_verified_output_and_rejects_stale_placeholder"
+        "test_excel_references.WorkbookReferenceTests.test_named_dependency_uses_verified_output_and_rejects_stale_placeholder",
+        "test_revision_planning.RevisionPlanning.test_named_threshold_rebinds_after_edits_moves_and_local_shadowing",
+        "test_revision_planning.RevisionPlanning.test_named_threshold_rejects_stale_unverifiable_and_output_inputs",
+        "test_revision_planning.RevisionPlanning.test_changed_parameter_reaches_saved_workbook_and_dependent_formula"
       ],
-      "coverage": "partial",
-      "outstanding": "Test a named threshold governing a source predicate."
+      "coverage": "direct"
     },
     {
       "id": "GIT-047",
@@ -8107,7 +8111,13 @@
       "test_refs": [
         "test_credentials.CredentialTests.test_locked_native_reference_remains_visible_without_secret_fallback",
         "test_credentials.CredentialTests.test_native_windows_dpapi_persists_without_plaintext",
-        "test_native_keyring_readiness.NativeKeyringReadinessTests.test_already_registered_owned_daemon_reads_the_exact_persistent_collection"
+        "test_native_keyring_readiness.NativeKeyringReadinessTests.test_already_registered_owned_daemon_reads_the_exact_persistent_collection",
+        "test_credential_transaction.CredentialTransactions.test_preflight_and_unrelated_edits_never_retrieve_saved_keys",
+        "test_credential_transaction.CredentialTransactions.test_failed_settings_replace_restores_changed_removed_and_added_credentials",
+        "test_credential_transaction.CredentialTransactions.test_failed_read_of_last_affected_key_leaves_all_others_untouched",
+        "test_credential_transaction.CredentialTransactions.test_vault_failure_after_mutation_rolls_back_the_failed_entry_too",
+        "test_credential_transaction.CredentialTransactions.test_vault_recovery_failure_is_explicit_and_does_not_skip_other_entries",
+        "test_credential_transaction.CredentialTransactions.test_error_after_committed_replacement_cannot_reconnect_old_key_to_new_profile"
       ],
       "coverage": "external",
       "outstanding": "Verify credentials and endpoint isolation on each native OS."
@@ -8376,7 +8386,9 @@
       ],
       "test_refs": [
         "test_model_acceptance.ModelAcceptance.test_selected_model_protocol_double_passes_saved_two_branch_known_answer",
-        "test_model_acceptance.ModelAcceptance.test_model_agreement_on_wrong_source_field_fails_independent_sample"
+        "test_model_acceptance.ModelAcceptance.test_model_agreement_on_wrong_source_field_fails_independent_sample",
+        "test_guided_evidence.GuidedEvidence.test_repeated_single_conflict_reasks_all_fields_and_preserves_every_choice",
+        "test_guided_evidence.GuidedEvidence.test_changed_formula_comparison_cannot_resume_old_decisions"
       ],
       "coverage": "external",
       "outstanding": "Require independently scored live providers and local models. Protocol doubles cannot establish quality."
@@ -8627,7 +8639,13 @@
       ],
       "test_refs": [
         "test_financial_execution_benchmark.FinancialExecutionBenchmark.test_full_execution_preflight_is_explicitly_a_pilot_and_leaves_no_large_corpus",
-        "test_unique_workbook_benchmark.UniqueWorkbookBenchmark.test_preflight_executes_only_pilot_and_reports_projection_as_estimate"
+        "test_unique_workbook_benchmark.UniqueWorkbookBenchmark.test_preflight_executes_only_pilot_and_reports_projection_as_estimate",
+        "test_chunked_receipts.ChunkedReceipts.test_round_trip_historical_and_repaired_receipts_are_distinct_and_immutable",
+        "test_chunked_receipts.ChunkedReceipts.test_corrupted_chunk_is_rejected_before_receipt_reuse",
+        "test_chunked_receipts.ChunkedReceipts.test_mid_write_failure_rolls_back_chunks_state_and_verification",
+        "test_chunked_receipts.ChunkedReceipts.test_small_receipts_retain_the_original_inline_wire",
+        "test_evidence_index_streaming.EvidenceIndexStreamTests.test_large_evidence_preserves_all_escaped_source_links_and_limits_preview",
+        "test_evidence_index_streaming.EvidenceIndexStreamTests.test_failed_stream_does_not_replace_previous_index"
       ],
       "coverage": "external",
       "outstanding": "Require measured million-distinct-workbook run. Preflight and repeated files are insufficient."
@@ -8859,7 +8877,14 @@
         "test_application.ConfigurationTests.test_api_secret_never_serialized_and_removal_clears",
         "test_audit_memory.AuditMemoryTests.test_guidance_redacts_entire_authorization_and_quoted_credential_values",
         "test_declarative_provider.DeclarativeProviderTests.test_settings_validate_adapter_and_keep_key_out_of_saved_json",
-        "test_workspace_discovery.WorkspaceDiscoveryTests.test_settings_validate_and_export_no_private_fields"
+        "test_workspace_discovery.WorkspaceDiscoveryTests.test_settings_validate_and_export_no_private_fields",
+        "test_credential_transaction.CredentialTransactions.test_preflight_and_unrelated_edits_never_retrieve_saved_keys",
+        "test_credential_transaction.CredentialTransactions.test_misplaced_credentials_are_rejected_before_public_read_or_save",
+        "test_credential_transaction.CredentialTransactions.test_failed_settings_replace_restores_changed_removed_and_added_credentials",
+        "test_credential_transaction.CredentialTransactions.test_failed_read_of_last_affected_key_leaves_all_others_untouched",
+        "test_credential_transaction.CredentialTransactions.test_vault_failure_after_mutation_rolls_back_the_failed_entry_too",
+        "test_credential_transaction.CredentialTransactions.test_vault_recovery_failure_is_explicit_and_does_not_skip_other_entries",
+        "test_credential_transaction.CredentialTransactions.test_error_after_committed_replacement_cannot_reconnect_old_key_to_new_profile"
       ],
       "coverage": "external",
       "outstanding": "Native OS storage and all output surfaces require verification."
@@ -9076,7 +9101,8 @@
         "test_installed_matrix.InstalledMatrix.test_repeated_timing_cannot_substitute_a_duplicate_run_or_altered_source",
         "test_installed_matrix.InstalledMatrix.test_native_scope_requires_a_linked_success_and_cannot_override_a_failure",
         "test_installed_matrix.InstalledMatrix.test_master_and_addition_statements_still_match_the_original_ordered_specification",
-        "test_installed_matrix.InstalledMatrix.test_trial_comparison_requires_two_controlled_arms_and_independent_financial_runs"
+        "test_installed_matrix.InstalledMatrix.test_trial_comparison_requires_two_controlled_arms_and_independent_financial_runs",
+        "test_installed_matrix.InstalledMatrix.test_universal_assembly_matches_every_native_archive_and_component"
       ],
       "coverage": "external",
       "outstanding": "Verify real universal installer selection on each target."
@@ -9265,7 +9291,8 @@
       "test_refs": [
         "test_upgrade_learning_fixture.UpgradeLearningFixtureTests.test_real_evaluated_model_and_preferences_are_reusable_after_service_restart",
         "test_upgrade_memory_fixture.UpgradeMemoryFixtureTests.test_existing_history_is_retrieved_without_mutating_approved_examples_or_artifacts",
-        "test_published_upgrade_gate.PublishedUpgradeGateTests.test_receipt_requires_private_runtime_and_every_financial_state_preservation_check"
+        "test_published_upgrade_gate.PublishedUpgradeGateTests.test_receipt_requires_private_runtime_and_every_financial_state_preservation_check",
+        "test_installed_matrix.InstalledMatrix.test_windows_compatibility_requires_migration_of_the_selected_application_state"
       ],
       "coverage": "external",
       "outstanding": "Exercise signed upgrade, rollback and re-upgrade on all five targets."
@@ -10025,7 +10052,12 @@
       "test_refs": [
         "test_financial_execution_benchmark.FinancialExecutionBenchmark.test_complete_row_identity_oracle_rejects_a_duplicate_even_when_totals_are_unchanged",
         "test_financial_execution_benchmark.FinancialExecutionBenchmark.test_saved_numeric_tampering_is_rejected_despite_verified_application_status",
-        "test_full_acceptance.FullAcceptance.test_wrong_amount_and_formula_cache_both_fail"
+        "test_full_acceptance.FullAcceptance.test_wrong_amount_and_formula_cache_both_fail",
+        "test_price_reports.ObservedPrices.test_customer_comparison_scopes_membership_and_proves_terminal_sum_ranges",
+        "test_price_reports.ObservedPrices.test_customer_conflicts_in_nonqualifying_rows_or_truncated_summaries_block_selection",
+        "test_price_reports.ObservedPrices.test_customer_selection_uses_exact_sales_and_cost_not_rounded_percentage",
+        "test_price_reports.ObservedPrices.test_customer_rate_precision_is_source_bound_and_halfway_is_unresolved",
+        "test_price_reports.ObservedPrices.test_customer_equivalence_retains_exact_decimal_and_rejects_real_hidden_digits"
       ],
       "coverage": "partial",
       "outstanding": "Saved-value, identity and cache tampering are detected. Compare every eligible record and output with the independent business reference."
@@ -10081,7 +10113,8 @@
         "test_v07_traceability.ExpandedAcceptance.test_stale_repeated_omitted_and_skipped_tests_cannot_be_substituted",
         "test_platform_matrix.NativeTestPopulation.test_exact_five_targets_retain_all_skips_even_when_another_host_passes",
         "test_platform_matrix.NativeTestPopulation.test_host_substitution_source_mutation_or_incomplete_test_set_fails",
-        "test_installed_matrix.InstalledMatrix.test_selected_clock_and_preserved_spend_controls_require_independent_evidence"
+        "test_installed_matrix.InstalledMatrix.test_selected_clock_and_preserved_spend_controls_require_independent_evidence",
+        "test_build_target_selection.BuildTargetSelectionTests.test_strict_check_precedes_branch_cleanup_and_is_repeated_before_staging"
       ],
       "coverage": "external",
       "outstanding": "Full exact-source suite, native and packaged distribution receipts required."

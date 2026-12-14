@@ -809,7 +809,8 @@ def final_accountability(plan, template, outcome, *, provisional_task=None):
 def _network_policy(original, current):
     levels = {"offline": 0, "local": 1, "online": 2}
     mode = min((original.get("network_mode", "offline"), current.get("network_mode", "offline")), key=lambda v: levels.get(v, 0))
-    return {"network_mode": mode, "allow_remote_ai": bool(original.get("allow_remote_ai") and current.get("allow_remote_ai"))}
+    return {"network_mode": mode, "allow_remote_ai": all(item.get("allow_remote_ai") is True
+                                                         for item in (original, current))}
 
 
 def _run_process(data_dir, run_id, cancel, events, revision_key=None):
@@ -1986,38 +1987,51 @@ class Application:
     @staticmethod
     def _write_evidence_index(path, accountability, plan, outcome, entries, inventory):
         esc = html.escape
-        sections = []
-        for task in plan["tasks"]:
-            partial = outcome.get("partial_results", {}).get(task["id"])
-            result = outcome["results"].get(task["id"]) or partial
-            failures = [i for i in outcome["issues"] if i.get("task_id") == task["id"]]
-            evidence = result.get("evidence", {}) if result else {}
-            # Row-level details remain lossless in the adjacent JSON ledger;
-            # the human index stays usable even for a million-row population.
-            brief = {k: v for k,v in evidence.items() if k not in {"selected_rows", "rows", "groups", "lineage", "population"}}
-            summary = json.dumps(brief, ensure_ascii=False, indent=2)
-            if len(summary) > 16000:
-                summary = "Detailed evidence is retained in the linked accountability JSON. " + str({k:len(v) for k,v in evidence.items() if isinstance(v,list)})
-            problems = [e for e in entries if e.get("task_id") == task["id"] and e["status"] == "unresolved"]
-            input_ids = {i["id"] for i in evidence.get("inputs", [])}
-            if evidence.get("table_id"):
-                input_ids.add(evidence["table_id"])
-            source_links = []
-            for source in inventory["files"]:
-                if input_ids.intersection(source.get("table_ids", [])) and source.get("snapshot_path"):
-                    uri = Path(source["snapshot_path"]).as_uri()
-                    source_links.append(f'<li><a href="{esc(uri,quote=True)}">{esc(source["path"])}</a> — SHA-256 {esc(source["sha256"])}</li>')
-            label = "PARTIAL — verified cells and unresolved cells" if partial else "UNRESOLVED" if problems or not result else "VERIFIED"
-            sections.append(f'<section id="{fingerprint(task["id"])[:24]}"><h2>{esc(task["sheet"])}!{esc(task["target"])}</h2>'
-                            f'<p>{label}</p><ul>{"".join(source_links)}</ul><pre>{esc(json.dumps(failures or problems, ensure_ascii=False, indent=2) if problems or failures else summary)}</pre></section>')
-        for entry in entries:
-            if entry["status"] == "unresolved" and not entry.get("task_id"):
-                anchor = fingerprint([entry["sheet"], entry["cell"]])[:24]
-                sections.append(f'<section id="{anchor}"><h2>{esc(entry["sheet"])}!{esc(entry["cell"])}</h2><p>UNRESOLVED: {esc(entry["reason"])}</p></section>')
-        page = '<!doctype html><meta charset="utf-8"><title>Get It Taxed — Evidence</title><style>body{font:16px system-ui;max-width:1000px;margin:auto;padding:2rem}pre{white-space:pre-wrap;overflow-wrap:anywhere}section{border-top:1px solid #ccc;padding:1rem 0}</style>'
-        page += f'<h1>Audit evidence and unresolved requirements</h1><p><a href="{esc(accountability,quote=True)}">Complete cell and row evidence ledger</a></p>' + ''.join(sections)
+        encoder = json.JSONEncoder(ensure_ascii=False, indent=2)
+
+        def summary(evidence):
+            # Stop the preview when it exceeds the existing display budget.
+            # The adjacent accountability JSON retains every row and source.
+            brief = {key: value for key, value in evidence.items()
+                     if key not in {"selected_rows", "rows", "groups", "lineage", "population"}}
+            parts, length = [], 0
+            for part in encoder.iterencode(brief):
+                length += len(part)
+                if length > 16000:
+                    counts = {key: len(value) for key, value in evidence.items() if isinstance(value, list)}
+                    return "Detailed evidence is retained in the linked accountability JSON. " + str(counts)
+                parts.append(part)
+            return "".join(parts)
+
         with _atomic_output_text(path) as handle:
-            handle.write(page)
+            handle.write('<!doctype html><meta charset="utf-8"><title>Get It Taxed — Evidence</title><style>body{font:16px system-ui;max-width:1000px;margin:auto;padding:2rem}pre{white-space:pre-wrap;overflow-wrap:anywhere}section{border-top:1px solid #ccc;padding:1rem 0}</style>')
+            handle.write(f'<h1>Audit evidence and unresolved requirements</h1><p><a href="{esc(accountability,quote=True)}">Complete cell and row evidence ledger</a></p>')
+            for task in plan["tasks"]:
+                partial = outcome.get("partial_results", {}).get(task["id"])
+                result = outcome["results"].get(task["id"]) or partial
+                failures = [i for i in outcome["issues"] if i.get("task_id") == task["id"]]
+                evidence = result.get("evidence", {}) if result else {}
+                problems = [e for e in entries if e.get("task_id") == task["id"] and e["status"] == "unresolved"]
+                label = "PARTIAL — verified cells and unresolved cells" if partial else "UNRESOLVED" if problems or not result else "VERIFIED"
+                handle.write(f'<section id="{fingerprint(task["id"])[:24]}"><h2>{esc(task["sheet"])}!{esc(task["target"])}</h2><p>{label}</p><ul>')
+                input_ids = {i["id"] for i in evidence.get("inputs", [])}
+                if evidence.get("table_id"):
+                    input_ids.add(evidence["table_id"])
+                for source in inventory["files"]:
+                    if input_ids.intersection(source.get("table_ids", [])) and source.get("snapshot_path"):
+                        uri = Path(source["snapshot_path"]).as_uri()
+                        handle.write(f'<li><a href="{esc(uri,quote=True)}">{esc(source["path"])}</a> — SHA-256 {esc(source["sha256"])}</li>')
+                handle.write('</ul><pre>')
+                if failures or problems:
+                    for part in encoder.iterencode(failures or problems):
+                        handle.write(esc(part))
+                else:
+                    handle.write(esc(summary(evidence)))
+                handle.write('</pre></section>')
+            for entry in entries:
+                if entry["status"] == "unresolved" and not entry.get("task_id"):
+                    anchor = fingerprint([entry["sheet"], entry["cell"]])[:24]
+                    handle.write(f'<section id="{anchor}"><h2>{esc(entry["sheet"])}!{esc(entry["cell"])}</h2><p>UNRESOLVED: {esc(entry["reason"])}</p></section>')
 
     def _write_summary(self, output, manifest):
         esc = html.escape

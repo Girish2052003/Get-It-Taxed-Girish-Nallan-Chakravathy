@@ -14,7 +14,7 @@ from .language import RuleError, aggregate, expression, field_key, heading_defin
 from .source_binding import SourceBinder
 
 
-COMPILER_CONTRACT = 5
+COMPILER_CONTRACT = 6
 
 
 def unresolved(requirement, category, reason, *, clause=None, candidates=None):
@@ -217,6 +217,24 @@ def _selection_leaves(intent):
     yield from leaves(intent.get("having_where"))
 
 
+def _filter_reference(template, ref, owner):
+    """Resolve the current workbook name in the requesting sheet's scope."""
+    from ..workbook_references import resolve_formula_reference
+    if "name" not in ref:
+        return {"sheet": ref.get("sheet") or owner, "cell": ref["cell"]}
+    name = ref["name"]
+    try:
+        resolved = resolve_formula_reference(template, name, owner)
+    except ValueError as exc:
+        raise RuleError("dependency_blocked", str(exc), clause=name) from exc
+    if (not resolved.get("definitions") or "table" in resolved
+            or "range" not in resolved or ":" in resolved["range"]):
+        raise RuleError("ambiguous", "A named filter parameter must identify a single fixed worksheet cell.",
+                        clause=name)
+    return {"name": name, "definitions": resolved["definitions"],
+            "sheet": resolved["sheet"], "cell": resolved["range"]}
+
+
 def _bound_filter_cells(intent, requirement, template):
     cells = {(sheet["name"], cell["address"]): cell for sheet in template["sheets"] for cell in sheet["cells"]}
     refs = copy.deepcopy(requirement["refs"])
@@ -224,8 +242,8 @@ def _bound_filter_cells(intent, requirement, template):
         for clause in _selection_leaves(selection):
             if "value_cell" not in clause:
                 continue
-            ref = clause.pop("value_cell")
-            sheet, address = ref.get("sheet") or requirement["sheet"], ref["cell"]
+            ref = _filter_reference(template, clause.pop("value_cell"), requirement["sheet"])
+            sheet, address = ref["sheet"], ref["cell"]
             cell = cells.get((sheet, address), {})
             if cell.get("formula") or cell.get("data_type") != "n" or cell.get("value") is None:
                 raise RuleError("dependency_blocked", "A filter bound needs a current numeric input cell; formulas and output dependencies require their verified results.", clause=sheet + "!" + address)
@@ -246,6 +264,9 @@ def _bound_filter_cells(intent, requirement, template):
             original = {"sheet": sheet, "cell": address, "text": str(cell["value"])}
             if original not in refs:
                 refs.append(original)
+            if "name" in ref:
+                intent.setdefault("filter_parameters", []).append({**ref, "field": clause["field"],
+                                                                    "op": clause["op"], "value": value})
             clause.update(value=value, value_type="decimal")
     return {**requirement, "refs": refs}
 
@@ -824,6 +845,7 @@ def compile_requirement(requirement, template, inventory, scope, *, intent=None,
                 "requirement_refs": copy.deepcopy(requirement["refs"]),
                 "deterministic": {"compiler_contract": COMPILER_CONTRACT, "status": "compiled", "clause_coverage": intent.get("coverage", []),
                                   "bindings": bindings, "rules_sha256": fingerprint(intent),
+                                  **({"filter_parameters": intent["filter_parameters"]} if intent.get("filter_parameters") else {}),
                                   **({"partial_output_intents": [copy.deepcopy(column["unresolved"]) for column in operation.get("columns", []) if "unresolved" in column]}
                                      if any("unresolved" in column for column in operation.get("columns", [])) else {}),
                                   **({"reused_method": reused_method} if reused_method else {})}}

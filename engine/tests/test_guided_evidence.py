@@ -103,6 +103,72 @@ class GuidedEvidence(unittest.TestCase):
         self.assertEqual(prompt_json(context).count("=F10/F14"), 1)
         self.assertIn("uncertain", comparison.schema["properties"]["interpretation"]["enum"])
 
+    def test_formula_caption_and_blank_caption_require_different_operations(self):
+        # The same mean caption can require a new aggregate or an existing
+        # formula. The original destination is the distinguishing evidence.
+        from getittaxed.guided_planning import DecisionConflict, FORMULA_ACTIONS
+        self.assertIn(FORMULA_ACTIONS, self.form.prompt)
+        with self.assertRaises(DecisionConflict):
+            self.form.expand({**INVENTORY, "output_3": "average"})
+        template = copy.deepcopy(self.template)
+        target = next(cell for cell in template["sheets"][0]["cells"] if cell["address"] == "F17")
+        target.update(formula=None, value=None)
+        self.planner._prepare(template, self.inventory)
+        data = next(inventory_inputs(self.planner.documents))
+        form = complete_layout(template, data["workbook"]).inventory()
+        self.assertNotIn(FORMULA_ACTIONS, form.prompt)
+        self.assertEqual(form.schema, self.form.schema)
+        with self.assertRaises(DecisionConflict):
+            form.expand(INVENTORY)
+        result = form.expand({**INVENTORY, "output_3": "average"})
+        req = next(row for row in result["requirements"] if row["target"] == "F17")
+        self.assertEqual(req["metric"], "average")
+
+    def test_repeated_single_conflict_reasks_all_fields_and_preserves_every_choice(self):
+        from getittaxed.guided_planning import DecisionConflict
+        from getittaxed.providers import ProviderError
+        events = [{"attempt": n, "stage": "expansion", "fields": ["output_3"]} for n in (2, 3)]
+        data = self.form.delivery(self.data)
+        payload = {"input": data, "attempt": 4}
+        repair = self.form.comparison(SECURITY, payload, events)
+        self.assertEqual(repair.body["disputed_output"], "output_3")
+        self.assertEqual(repair.body["decision_context"], self.form.evidence)
+        self.assertEqual(repair.body["input"], data)
+        self.assertNotIn("previous_failure", repair.body)
+        self.assertEqual(set(repair.schema["required"]), set(self.form.labelled))
+        self.assertEqual([opt["output_3"] for opt in repair.options.values()] + ["uncertain"],
+                         self.form.schema["properties"]["output_3"]["enum"])
+        self.assertEqual(repair.schema["properties"][repair.selector]["enum"], [*repair.options, "uncertain"])
+        reply = {question: next(label for label, value in names.items() if value == INVENTORY[key])
+                 for question, (key, names) in repair.fields.items()}
+        for action in ("fill blank with average", "uncertain", "invented", "preserve existing Excel formula"):
+            with self.subTest(action=action):
+                with patch.object(self.gateway, "request_json", return_value={**reply, repair.selector: action}):
+                    def request():
+                        answer = self.form.request(self.gateway, "planner", SECURITY, payload, comparison=repair)
+                        return self.form.expand(answer)
+                    if action == "preserve existing Excel formula":
+                        self.assertEqual(request(), self.form.expand(INVENTORY))
+                        repair.check_retained(action, INVENTORY)
+                        with self.assertRaises(PlanError):
+                            repair.check_retained("fill blank with average", INVENTORY)
+                    else:
+                        with self.assertRaises((DecisionConflict, ProviderError)):
+                            request()
+        # A previous conflicting target or stage does not qualify.
+        for change in ({"fields": ["output_1"]}, {"stage": "review"}, {"attempt": 1}):
+            fallback = self.form.comparison(SECURITY, payload, [dict(events[0], **change), events[1]])
+            self.assertEqual(fallback.options, self.form.options(data))
+        self.assertIsNone(self.form.comparison(SECURITY, dict(payload, attempt=3), events))
+
+    def test_changed_formula_comparison_cannot_resume_old_decisions(self):
+        self.planner.build(self.template, self.inventory)
+        calls = len(self.gateway.calls)
+        with patch("getittaxed.guided_planning.ACTION_PROMPT", "changed action comparison"):
+            with self.assertRaises(PlanningContractIncompatible):
+                TemplatePlanner(self.gateway, self.run).build(self.template, self.inventory)
+        self.assertEqual(len(self.gateway.calls), calls)
+
     def test_different_record_contract_cannot_reuse_completed_inventory(self):
         self.planner.build(self.template, self.inventory)
         calls = len(self.gateway.calls)

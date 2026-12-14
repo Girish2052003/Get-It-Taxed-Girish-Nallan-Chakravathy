@@ -12,6 +12,12 @@ For a simple one-field aggregate, the planner rechecks the field against every c
 
 The retained fragments precede dependency repair. Every run repeats grounding, mapping, structural validation, execution, independent verification and saved report checks. The cache never supplies prior financial results. Inspect `deterministic-revision.json` in the run directory to see the prior run, direct changes, removed tasks, recompiled and reused task IDs and the plan digest.
 
+## Named filter parameters
+
+For example, write `Sum of Units where Units > named cell MinimumUnits in C4` and define `MinimumUnits` in Excel as a reference to one fixed numeric input. You can also use `named range` or `defined name`. The output sheet's local definition takes precedence over a workbook definition. The plan retains the definition chain, source address and observed value. Edits to the definition, referenced value or effective number format invalidate the affected operation and its dependents.
+
+The compiler rejects relative names, multiple cells, external workbooks, cycles, formulas and unverified output placeholders as fixed numeric inputs. A percentage-formatted bound requires explicit fraction units on the compared field. The revision tests change a cutoff from 25 to 50, reopen each saved report and check both the strict comparison and a dependent formula.
+
 ## Scope of verification
 
 Run `python -m unittest engine.tests.test_revision_planning` with the engine on the Python module path. The suite compares selectively recompiled plans to fresh compilation, exercises mutations and cycles, checks tampered artifacts and opens reports from two real worker invocations. Cross-session, imported, hybrid and agentic plans use their existing planning paths. These tests establish bounded evidence for GIT-269. They do not prove global minimality for arbitrary models or source semantics.

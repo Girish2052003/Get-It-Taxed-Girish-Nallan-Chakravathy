@@ -98,11 +98,17 @@ def _validate_text(key, value):
     return False
 
 
-def _validate(profile, fields):
+def _validate(profile, fields, *, persisted=False):
     if not isinstance(profile, dict) or set(profile) - fields.keys():
         raise ValueError("Unknown or incompatible workspace setting. Check the execution mode.")
     for key, value in profile.items():
         field = fields[key]
+        # A provider may have been removed since this override was saved.
+        # Keep the original identifier editable without accepting a new
+        # assignment or silently substituting an inherited route.
+        if (persisted and key.endswith("_profile") and isinstance(value, str)
+                and re.fullmatch(r"[A-Za-z0-9._-]{1,80}", value)):
+            continue
         try:
             ok = (
                 (type(value) in (int, float) if field["type"] == "number" else type(value) is type(field["default"]))
@@ -156,6 +162,7 @@ def _prune(snapshot):
 
 def _other_overrides(snapshot):
     """Audit the reach of a profile-wide change without exporting profile identifiers."""
+    yield ("global", "all", None), snapshot["global"]
     for mode, values in snapshot["profiles"].items():
         yield ("mode", mode, None), values
     for section, layer in (("companies", "company"), ("workspaces", "workspace")):
@@ -226,6 +233,8 @@ def _policy(raw, learning):
         apply("adaptive_layout", False, "The layout is locked.")
     if not effective["dynamic_components"]:
         apply("adaptive_layout", False, "Dynamic components are turned off.")
+    if not learning.get("enabled") or not learning.get("auto_learn"):
+        apply("track_forecasts", False, "Tracking requires authorized automatic learning.")
     if (
         level in {"minimal", "static"}
         or not raw["remember_history"]
@@ -298,16 +307,25 @@ class Profiles:
             if name == layer:
                 inherited = dict(configured)
                 saved = dict(changes)
-            _validate(changes, fields)
+            _validate(changes, fields, persisted=True)
             configured.update(changes)
             overrides.update(changes)
             origins.update(dict.fromkeys(changes, name))
         if configured["theme"] == "scheduled" and configured["light_hour"] == configured["dark_hour"]:
             raise ValueError("Choose different starting hours for light and dark themes.")
         effective, reasons = _policy(configured, self.learning)
+        # A mode override may shadow the global value. The editor must show
+        # (and increment) the selected layer, while execution follows the
+        # most specific applicable override.
+        editing = {**inherited, **saved}
+        for role in ROLES:
+            key = role + "_profile"
+            if key in fields and configured[key] not in fields[key]["options"]:
+                reasons[key] = "Saved provider unavailable. Choose a provider or reset this assignment before use."
         return {
             "fields": fields,
             "defaults": defaults,
+            "editing": editing,
             "configured": configured,
             "effective": effective,
             "reasons": reasons,
@@ -343,6 +361,8 @@ class Profiles:
         for role in ROLES:
             identity = values.get(role + "_profile", "(inherit)")
             if identity != "(inherit)":
+                if not any(profile["id"] == identity for profile in config["profiles"]):
+                    raise ValueError(f"The saved {role} provider is unavailable. Select or reset it in Settings.")
                 config["roles"][role] = identity
         return config
 
@@ -531,7 +551,7 @@ class Profiles:
                 if k in fields and k not in PERMISSIONS and not k.endswith("_profile") and not fields[k]["global_only"]
             }
         elif "instruction" in params:
-            changes = instruction(params["instruction"], fields, before["configured"])
+            changes = instruction(params["instruction"], fields, before["editing"])
         elif action == "maximum":
             maximize = {
                 "adaptation_level",
@@ -548,7 +568,7 @@ class Profiles:
                 "motion",
             }
             changes = {
-                k: fields[k]["default"] for k in sorted(maximize) if before["configured"][k] != fields[k]["default"]
+                k: fields[k]["default"] for k in sorted(maximize) if before["editing"][k] != fields[k]["default"]
             }
         elif action == "recommended":
             changes = {
@@ -588,8 +608,12 @@ class Profiles:
         # retention on through inheritance from a more general scope.
         opt_outs = {k: False for k in PERMISSIONS if target.get(k) is False and before["inherited"][k]}
         if not selectors:
-            target.clear()
-            target.update(opt_outs)
+            # A global profile also stores budgets hidden in deterministic
+            # mode. Reset only the fields in the current editor. Resetting
+            # every mode has its own cross-profile review above.
+            for key in before["fields"]:
+                if key not in opt_outs:
+                    target.pop(key, None)
             candidate["rejections"].pop(self._context_key(mode, params), None)
             return
         fields = before["fields"]
@@ -645,7 +669,7 @@ class Profiles:
                         "key": key,
                         "before": old,
                         "after": new,
-                        "saved": after["configured"][key],
+                        "saved": after["editing"][key],
                         "reason": after["reasons"].get(key, field["description"]),
                     }
                 )
@@ -653,6 +677,15 @@ class Profiles:
             "Applies to new work. Captured runs retain their settings.",
             "Verification, remote access policy, credentials, reports and source files stay protected.",
         ]
+        for change in changes:
+            key = change["key"]
+            if before["editing"][key] != after["editing"][key] and (
+                before["editing"][key] != change["before"] or after["editing"][key] != change["after"]
+            ):
+                consequences.append(
+                    f"{key} in {before['scope']} changes from {before['editing'][key]} to {after['editing'][key]}. "
+                    "Other overrides or permissions can change the effective value."
+                )
         if method == "workspace.reset" and any(
             after["saved"].get(k) is False and after["inherited"][k] for k in PERMISSIONS
         ):
@@ -680,10 +713,12 @@ class Profiles:
                     continue
                 old_profile, new_profile = previous.get(identifier, {}), upcoming.get(identifier, {})
                 for key in sorted(old_profile.keys() | new_profile.keys()):
+                    if scope == before["scope"] == "global" and key in before["fields"]:
+                        continue
                     if old_profile.get(key) != new_profile.get(key):
                         changes.append(
                             {
-                                "key": f"{other_mode} {scope} {i} {key}",
+                                "key": f"global {key}" if scope == "global" else f"{other_mode} {scope} {i} {key}",
                                 "before": old_profile.get(key),
                                 "after": new_profile.get(key),
                                 "reason": "Saved override outside the active profile.",
@@ -885,6 +920,12 @@ class Profiles:
             with path.open("x", encoding="utf-8") as file:
                 file.write(raw)
         view.pop("fields")
+        # The native selector must be able to display a retired provider. Do
+        # this only after validation, never in the schema for incoming writes.
+        for item in items:
+            key = item["key"]
+            if key.endswith("_profile") and view["editing"][key] not in item["options"]:
+                item["options"].append(view["editing"][key])
         undo = self.data.get("undo")
         return dict(
             version=2,

@@ -10,10 +10,11 @@ From the repository root with the engine environment active, run the following c
 PYTHONPATH=engine python -B -m unittest -v \
   engine.tests.test_forecast_cadence_proof \
   engine.tests.test_forecast_calendar_cover \
+  engine.tests.test_forecast_period_precision \
   engine.tests.test_multiresolution
 ```
 
-The two new test modules generate dates with the standard library and compare independently computed totals and scores with the engine responses. The existing multiple resolution tests also exercise the workspace protocol, including three modes with a local test provider.
+These tests generate dates with the standard library and compare independently computed totals and scores with the engine responses. The multiple resolution tests also exercise the workspace protocol, including three modes with a local test provider.
 
 ## Frequency, horizon and source precision
 
@@ -25,9 +26,15 @@ A repeated day such as the 30th may move to the last available February day. The
 
 **FREQ-10.** Compact year and month labels represent entire periods. Splitting a supplied monthly total into daily values is refused. A source containing a whole month and finer observations inside that month could double count activity. Forecasting stops until the data are separated or reconciled. The same guard applies before a multiple resolution request. A date printed on a row cannot reveal every possible subtotal or reporting convention.
 
+A series containing January, April, July and October totals still has eight missing months each year. Supply each month before combining them into quarters. When a file switches from annual to monthly amounts, check that each later year contains twelve months. When it switches to individual transactions, the forecast requires observations on each open day of those finer months. The working week and holidays come from the selected calendar. These checks identify missing dates. They cannot establish that every transaction was recorded.
+
+**FREQ-07.** In a forecast by group, a missing monthly total for one group can be hidden when another group has records for that month. The forecast checks each group's component periods before using its combined amounts. A gap withholds the affected group's estimate and the sum of group estimates. Review the direct estimate separately. It describes only the recorded population.
+
 ## Complete calendar reconciliation
 
 **FREQ-04 and FREQ-05.** Each resolution keeps its own fitted predictions, backtests and intervals. Pairwise comparisons show the sum of complete child periods against a direct estimate. The separate nested view first uses a complete single calendar. If none covers the parent, a backward search looks for adjacent whole periods drawn from several finer calendars. It can discard an overlapping day to use a full week beginning that day. It checks every boundary and verifies the sum again using exact rational arithmetic.
+
+For a directly supplied series of hourly amounts starting at 00:30, the final hour crosses midnight. Those amounts can fill custom days beginning at 00:30. Civil days remain unavailable because splitting an hour would require knowing the amount in each half.
 
 For 2028, two initial days and 52 full weeks cover the year. One initial day leaves a gap. A rolling sum reuses dates, so it cannot close that gap. The tests also cover 2017, 2023 and a month starting on Friday. The mixed result records the first and last child label, period count and subtotal of each segment in JSON and the **Mixed calendar coverage** sheet.
 

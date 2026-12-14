@@ -290,6 +290,11 @@ def condition(text, scope):
             return [{"field": field, "op": COMPARISONS[normalized(match[2])],
                      "value_cell": {"sheet": cell[1][:-1].strip("'").replace("''", "'") if cell[1] else None,
                                     "cell": cell[2].replace("$", "").upper()}}]
+        parameter = re.fullmatch(r"(?:named cell|defined name|named range)\s+([^\W\d][\w.]{0,254})",
+                                 match[3].strip(), re.I)
+        if parameter:
+            return [{"field": field, "op": COMPARISONS[normalized(match[2])],
+                     "value_cell": {"name": parameter[1]}}]
         operand = re.fullmatch(r"\[([^\[\]\r\n]+)\](?:\s+as\s+(exact|text|decimal|date))?", match[3].strip(), re.I)
         if operand:
             operator = COMPARISONS[normalized(match[2])]

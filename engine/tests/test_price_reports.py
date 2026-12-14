@@ -106,6 +106,127 @@ class ObservedPrices(unittest.TestCase):
         self.export("Items sold below PTR", self.labels, rows)
         return self.plan()
 
+    def customer_margin(self, rows=None, footer=None, *, extra=False, caption=None, formats=None):
+        self.master(caption or "Show sales by customer below cost - verify credit notes",
+                    ["Customer ID", "Customer", "Gross Profit %", None, "Cost", "Qty", "Sales", "Gross Profit"])
+        labels = ["Code", "Name", "Qty", "Sale", "Cost", "G.P.Amt", "G.P(%)"]
+        if rows is None:
+            rows = [
+                ["0001", "Delta", 1, 100, 105, -5, -5],
+                ["01", "Delta", 3, 100, 100, 0, 0],
+                ["1", "Gamma", 4, 100, 95, 5, 5],
+                ["002", "Delta", -1, -100, -90, -10, 10],
+            ]
+        if footer is not None:
+            rows = [*rows, footer]
+        self.export("Gross profit by customer", labels, rows)
+        if formats:
+            path = self.src / "arbitrary.xlsx"
+            workbook = load_workbook(path)
+            for cell, pattern in formats.items():
+                workbook.active[cell].number_format = pattern
+            workbook.save(path)
+            workbook.close()
+        if extra:
+            self.export("Customer gross profit", labels, [["0001", "Delta", 1, 20, 25, -5, -25]],
+                        filename="other", office="Bay")
+        return self.plan()
+
+    def test_customer_comparison_scopes_membership_and_proves_terminal_sum_ranges(self):
+        footer = ["Total", None, None, "=SUM(D7:D10)", "=SUM(E7:E10)", "=SUM(F7:F10)", -5]
+        task = self.customer_margin(footer=footer, extra=True)
+        self.assertEqual(len(self.scopes), 2)
+        results = {}
+        for scope in self.scopes:
+            self.context["scope"] = scope
+            results[scope["branch"]] = self.execute(task, "computed")
+        result = results["Delta"]
+        self.assertEqual([["0001", "Delta", "-5", "105", "1", "100", "-5"]], result["value"])
+        self.assertEqual(["C7", "D7", "E7", "G7", "H7", "I7", "J7"], [w["cell"] for w in result["writes"]])
+        self.assertEqual("-25", results["Bay"]["value"][0][2])
+        self.assertTrue(result["evidence"]["comparison_sources"][0]["summary_reconstructed"])
+        receipt = result["evidence"]["customer_comparison"]
+        self.assertEqual(4, receipt["observed_customers"])
+        self.assertEqual(1, len(receipt["nonpositive_sales"]))
+        self.assertEqual(2, len(receipt["not_below_cost"]))
+        self.assertTrue(any("claims" in issue["reason"] for issue in self.planned["issues"]))
+        self.context["scope"] = next(s for s in self.scopes if s["branch"] == "Delta")
+        forged = deepcopy(result)
+        forged["evidence"]["customer_comparison"]["not_below_cost"] = []
+        self.assertFalse(execution.verify_task(task, forged, self.context)["passed"])
+        tampered = deepcopy(task)
+        tampered["operation"]["columns"][0]["field"] = "customer"
+        self.assertEqual("ungrounded_requirement", self.execute(tampered, "unresolved")["category"])
+
+    def test_customer_conflicts_in_nonqualifying_rows_or_truncated_summaries_block_selection(self):
+        first = ["01", "Alpha", 2, 100, 102, -2, -2]
+        for other in (["02", "Beta", 2, 100, 98, 1, 1],
+                      ["02", "Beta", 2, 100, 98, 2, 4],
+                      ["01", "Alpha", 2, 100, 98, 2, 2],
+                      ["02", "Beta", 2, 100, 98, "=D8-E8", 2]):
+            with self.subTest(other=other):
+                result = self.execute(self.customer_margin([first, other]), "unresolved")
+                self.assertFalse(result.get("writes"))
+        for formula, points in (("=SUM(E7:E9)", -5), ("=SUM(F7:F10)", -5), ("=SUM(E7:E10)", 8)):
+            footer = ["Total", None, None, "=SUM(D7:D10)", formula, "=SUM(F7:F10)", points]
+            self.assertFalse(self.execute(self.customer_margin(footer=footer), "unresolved").get("writes"))
+
+    def test_customer_selection_uses_exact_sales_and_cost_not_rounded_percentage(self):
+        task = self.customer_margin([["0004", "Alpha", 1, 100, "100.001", "-0.001", 0]],
+                                    formats={"G7": "0.00"}, caption="List of customer-wise sales below cost price")
+        result = self.execute(task, "computed")
+        self.assertEqual("0004", result["value"][0][0])
+        self.assertEqual("-0.001", result["value"][0][-1])
+
+    def test_customer_rate_precision_is_source_bound_and_halfway_is_unresolved(self):
+        for sale, pattern, expected in ((20001, "0.00", "computed"), (20000, "0.00", "unresolved"),
+                                        (19999, "0.00", "unresolved"), (20001, "0.000", "unresolved"),
+                                        (20001, "General", "unresolved"), (20001, "0.00%", "unresolved")):
+            with self.subTest(sale=sale, pattern=pattern):
+                task = self.customer_margin([["04", "Beta", 1, sale, sale + 1, -1, 0]],
+                                            formats={"G7": pattern})
+                result = self.execute(task, expected)
+                if expected == "computed":
+                    write, = [w for w in result["writes"] if w["cell"] == "E7"]
+                    self.assertEqual("percent_points", write["unit"])
+                    self.assertEqual("0", write["value"])
+                else:
+                    self.assertFalse(result.get("writes"))
+        # No fixed money tolerance, even when the displayed cents agree.
+        for pattern in ("General", "0.00"):
+            bad = self.customer_margin([["01", "Beta", 1, 100, 105, -5.0000001, -5]],
+                                       formats={"F7": pattern, "G7": "0.00"})
+            self.assertFalse(self.execute(bad, "unresolved").get("writes"))
+        # Exact-scale printed totals agree only with the declared rate format.
+        for text, expected in (("-0.33", "computed"), ("-0.330", "unresolved")):
+            footer = ["Total", None, None, "=SUM(D7:D7)", "=SUM(E7:E7)", "=SUM(F7:F7)", text]
+            task = self.customer_margin([["01", "Beta", 1, 300, 301, -1, -0.33]], footer=footer,
+                                        formats={"G7": "0.00", "G8": "0.00"})
+            self.execute(task, expected)
+        # A fraction stored under a scaling format cannot be copied as points.
+        bad = self.customer_margin([["01", "Beta", 1, 100, 105, -5, -0.05]],
+                                   formats={"G7": "0.00%"})
+        self.assertEqual("unsupported", self.execute(bad, "unresolved")["category"])
+
+    def test_customer_equivalence_retains_exact_decimal_and_rejects_real_hidden_digits(self):
+        from zipfile import ZipFile
+        self.customer_margin([["01", "Gamma", 1, 100, 100.1, -0.1, -0.1]],
+                             formats={"E7": "0.00", "F7": "0.00", "G7": "0.00"})
+        path = self.src / "arbitrary.xlsx"
+        with ZipFile(path) as book:
+            files = {f: book.read(f) for f in book.namelist()}
+        for number, expected in ((b"100.09999999999999", "computed"), (b"100.09999999999998", "unresolved")):
+            with ZipFile(path, "w") as book:
+                for name, payload in files.items():
+                    book.writestr(name, payload.replace(b"<v>100.1</v>", b"<v>" + number + b"</v>"))
+            result = self.execute(self.plan(), expected)
+            if expected == "computed":
+                proof, = result["evidence"]["comparison_sources"][0]["binary64_equivalences"]
+                self.assertEqual("E7", proof["cell"])
+                self.assertEqual(number.decode(), result["value"][0][3])
+            else:
+                self.assertEqual("contradictory", result["category"])
+
     def test_batch_membership_uses_complete_identity_distinct_exact_rates_and_new_locations(self):
         task = self.batch()
         result = self.execute(task)

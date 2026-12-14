@@ -26,7 +26,7 @@ from engine.tests.update_fixtures import elf_header, macho_header
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
-from posix_portable import REQUIRED, prepare_portable, sha256_file
+from posix_portable import REQUIRED, inspect_portable, prepare_portable, sha256_file
 
 
 def load(name, relative):
@@ -162,7 +162,9 @@ class UniversalPosixTests(unittest.TestCase):
         base = self.root / "bundle"
         inputs = {}
         for platform in ("linux-x64", "linux-arm64"):
-            inputs[platform] = prepare_portable(self.portable(platform), base / "seeds" / platform, platform, __version__)
+            portable = self.portable(platform)
+            inputs[platform] = prepare_portable(portable, base / "seeds" / platform, platform, __version__)
+            self.assertEqual(inputs[platform], inspect_portable(portable, platform, __version__))
         metadata = {"schema": 1, "version": __version__, "operating_system": "linux", "selection": "automatic_native",
                     "inputs": inputs, "native_build_receipts": {}}
         (base / "universal-installer.json").write_text(json.dumps(metadata))

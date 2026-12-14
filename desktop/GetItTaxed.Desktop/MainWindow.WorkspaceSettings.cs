@@ -22,7 +22,7 @@ public partial class MainWindow
     private readonly List<(Element Row, string Search)> wsSearchIndex = new();
     private Button wsSaveButton = null!;
     private bool wsDirty, savingWorkspace;
-    private JsonObject WsConfigured => wsConfig["configured"] as JsonObject ?? WsEffective;
+    private JsonObject WsConfigured => wsConfig["editing"] as JsonObject ?? wsConfig["configured"] as JsonObject ?? WsEffective;
 
     private async Task SwitchWorkspaceNamespaceAsync()
     {

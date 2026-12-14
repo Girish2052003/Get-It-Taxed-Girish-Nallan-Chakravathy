@@ -13,7 +13,8 @@ from datetime import datetime
 from decimal import Decimal as D, ROUND_CEILING, ROUND_HALF_EVEN, localcontext
 
 from .forecast_calendar import MAX_PERIODS, automatic_horizon, calendar_for, frequency
-from .forecast_history import Insufficient, check_period_overlap, diagnostics as _diagnostics, labels, rolling_input, series
+from .forecast_history import (Insufficient, check_group_periods, check_period_overlap,
+                               diagnostics as _diagnostics, labels, rolling_input, series)
 from .forecast_decisions import scenarios
 from .forecast_evidence import (available_forecast_bytes, check_previous, digest, display, export_workbook,
                                 number, receipt, rounded, score, verify_row_counts, verify_scores)
@@ -144,6 +145,8 @@ def _group_forecasts(params, result, deadline):
             try:
                 if missing:
                     raise Insufficient("The group key is missing.")
+                if child.get("incomplete_period"):
+                    raise Insufficient("The group lacks one or more source periods inside a combined total.")
                 if not child["series"] or max(v["date"] for v in child["series"]) != result["observed"][-1]["date"]:
                     raise Insufficient("The group has no observations in the last selected period.")
                 run = _execute(dict(common, series=child["series"], series_lineage=child.get("series_lineage", []),
@@ -493,6 +496,7 @@ def _forecast(params, analysis):
                 lead_offset = 0
                 if analysis is not None:
                     params, lead_offset = complete_source(params, analysis)
+                    params = check_group_periods(params, analysis)
                 elif "series" in params and frequency(params.get("frequency", "monthly")) == "rolling":
                     params = rolling_input(params)
                 report = _execute(params, row_count=row_count, lead_offset=lead_offset)

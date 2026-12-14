@@ -128,12 +128,13 @@ def inspect_portable(archive_path, expected_platform, version):
     with Path(archive_path).open("rb") as source:
         with zipfile.ZipFile(source) as archive:
             manifest, entries = validate_portable(archive, expected_platform, version)
+            manifest_hash = hashlib.sha256(archive.read(entries["manifest.json"])).hexdigest()
             with archive.open(entries["GetItTaxed.Launcher.exe"]) as launcher:
                 launcher_hash = hashlib.file_digest(launcher, "sha256").hexdigest()
         source.seek(0)
         archive_hash = hashlib.file_digest(source, "sha256").hexdigest()
     return {"platform": expected_platform, "version": version, "archive_sha256": archive_hash,
-            "launcher_sha256": launcher_hash, "application_files": len(manifest["files"]),
+            "manifest_sha256": manifest_hash, "launcher_sha256": launcher_hash, "application_files": len(manifest["files"]),
             "exact_archive_population_verified": True, "application_hashes_verified": True,
             "native_execution_tested_by_inspection": False}
 
@@ -420,6 +421,42 @@ def installation_execution(native, architecture, expected_platform, x86_included
     raise ValueError("This requested application/Windows architecture pair is unsupported")
 
 
+def checked_windows_assembly(setup):
+    """Bind the three-platform setup to the assembly receipt supplied by the same build."""
+    path = setup.with_name("universal-build.json")
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_MANIFEST_BYTES:
+        raise ValueError("Missing or invalid universal Windows assembly receipt")
+    raw = path.read_bytes()
+    receipt = json.loads(raw)
+    if (type(receipt.get("schema")) is not int or receipt["schema"] != 1
+            or receipt.get("assembly_status") != "compiled" or receipt.get("x86_included") is not True
+            or receipt.get("setup_sha256") != sha256_file(setup)):
+        raise ValueError("Universal Windows installer differs from the assembly receipt")
+    payloads = receipt.get("payloads")
+    if (not isinstance(payloads, list) or len(payloads) != len(PLATFORMS)
+            or {p.get("platform") for p in payloads} != set(PLATFORMS)):
+        raise ValueError("Missing or repeated Windows portable payload")
+    for payload in payloads:
+        if (payload.get("version") != receipt.get("version") or not payload.get("version")
+                or type(payload.get("application_files")) is not int or payload["application_files"] <= 0
+                or not all(isinstance(payload.get(key), str) and re.fullmatch("[a-f0-9]{64}", payload[key])
+                           for key in ("archive_sha256", "manifest_sha256", "launcher_sha256"))):
+            raise ValueError("Invalid Windows portable commitment")
+    return {"assembly_receipt_sha256": hashlib.sha256(raw).hexdigest(),
+            "input_portable_commitments": {p["platform"]: p for p in payloads},
+            "setup_sha256": receipt["setup_sha256"]}
+
+
+def check_installed_payload(root, manifest, expected):
+    # installed_population has already verified every member against this manifest.
+    # Compare that exact file and the separate startup program with the selected ZIP.
+    if (manifest["version"] != expected["version"] or manifest["platform"] != expected["platform"]
+            or len(manifest["files"]) != expected["application_files"]
+            or sha256_file(root / "package-manifest.json") != expected["manifest_sha256"]
+            or sha256_file(root / "GetItTaxed.Launcher.exe") != expected["launcher_sha256"]):
+        raise ValueError("Installed Windows payload differs from the selected universal assembly input")
+
+
 def verify_installer(setup, destination, evidence, architecture, expected_platform, x86_included=False):
     if os.name != "nt":
         raise RuntimeError("Installed architecture acceptance requires an actual Windows host")
@@ -427,6 +464,7 @@ def verify_installer(setup, destination, evidence, architecture, expected_platfo
     native = windows_runtime.native_process()["native_arch"]
     expected_arch = expected_platform.removeprefix("win-")
     execution_mode = installation_execution(native, architecture, expected_platform, x86_included)
+    assembly = checked_windows_assembly(setup) if x86_included else {}
     emulated = execution_mode != "native"
     no_link_ancestors(destination)
     if destination.exists():
@@ -459,7 +497,9 @@ def verify_installer(setup, destination, evidence, architecture, expected_platfo
     first_choice = "auto" if emulated else architecture
     first_platform = "win-" + native if emulated else expected_platform
     install(first_choice, destination, "initial-install")
-    installed_population(destination, first_platform)
+    first_manifest = installed_population(destination, first_platform)
+    if assembly:
+        check_installed_payload(destination, first_manifest, assembly["input_portable_commitments"][first_platform])
     checks.append("Initial installation exactly matches its selected portable population")
     if emulated:
         checked([sys.executable, Path(__file__).with_name("windows_runtime.py"), "verify",
@@ -537,6 +577,8 @@ def verify_installer(setup, destination, evidence, architecture, expected_platfo
         if user_probe.read_bytes() != b"keep separate settings-history-memory data":
             raise AssertionError("Installer changed separate user data")
         manifest = installed_population(destination, expected_platform)
+        if assembly:
+            check_installed_payload(destination, manifest, assembly["input_portable_commitments"][expected_platform])
         checks.append("Reinstall removed stale native extensions and preserved root/user-data sentinels")
         runtime_evidence = logs / "installed-runtime.json"
         runtime_command = [sys.executable, Path(__file__).with_name("windows_runtime.py"), "verify",
@@ -630,6 +672,10 @@ def verify_installer(setup, destination, evidence, architecture, expected_platfo
               "engine": runtime["engine"], "launcher": runtime["launcher"],
               "launcher_execution_mode": runtime["launcher_execution_mode"], "desktop_architecture": desktop_architecture,
               "desktop_private_engine_handshake": True, "independent_xlsx_oracle": True}
+    if assembly:
+        if result["setup_sha256"] != assembly["setup_sha256"]:
+            raise ValueError("Universal Windows installer changed during validation")
+        result.update(assembly)
     evidence.write_text(json.dumps(result, indent=2, sort_keys=True), encoding="utf-8")
     return result
 

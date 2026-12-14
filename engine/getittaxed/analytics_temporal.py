@@ -48,13 +48,14 @@ def _stamps(records):
 
 
 def _recommend(records):
-    result = recommend(_stamps(records))
+    # Gaps between explicitly labelled totals cannot extend their coverage.
+    # January and April supply only two months of evidence.
     units = {r.precision for r in records}
-    if "year" in units and result["frequency"] != "yearly":
+    if "year" in units:
         return {"frequency": "yearly", "reason": "A source observation covers a whole year."}
-    if "month" in units and result["frequency"] not in ("yearly", "half_yearly", "quarterly", "monthly"):
+    if "month" in units:
         return {"frequency": "monthly", "reason": "A source observation covers a whole month."}
-    return result
+    return recommend(_stamps(records))
 
 
 def select_calendar(records, params, excluded, warnings):
