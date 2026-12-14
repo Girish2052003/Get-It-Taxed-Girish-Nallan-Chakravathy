@@ -318,14 +318,20 @@ class SourceBinder:
             if ref:
                 selected_ids = {table["id"] for table, _ in candidates}
                 for table in tables:
-                    if table["id"] in selected_ids:
+                    if (table["id"] in selected_ids
+                            or table.get("metadata", {}).get("record_type", "table") != "table"):
                         continue
-                    for kind in (selected["kind"], "native_name", "sheet"):
-                        alternatives = [value for value in source_labels(table, kind) if normalized(value) != normalized(title)]
-                        if alternatives:
-                            exclusions.append({"table_id": table["id"], "reason": "different_dataset", "requirement": ref,
-                                               "selected": selected, "candidate": {"kind": kind, "value": alternatives[0]}})
-                            break
+                    # A different-dataset exclusion must compare like labels.
+                    # Non-tabular text and absent labels cannot supply negative
+                    # classification evidence. The catalogue gate still checks
+                    # every unaccounted compatible financial population.
+                    kind = selected["kind"]
+                    alternatives = [value for value in source_labels(table, kind)
+                                    if isinstance(value, str) and value.strip()
+                                    and normalized(value) != normalized(title)]
+                    if alternatives:
+                        exclusions.append({"table_id": table["id"], "reason": "different_dataset", "requirement": ref,
+                                           "selected": selected, "candidate": {"kind": kind, "value": alternatives[0]}})
         for population, selection in intent.get("source_selections", {}).items():
             matches = [bool(self._label(table, population)) for table, _ in candidates]
             if any(matches):

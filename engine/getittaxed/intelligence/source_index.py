@@ -213,24 +213,38 @@ class SourceIndex:
                     db.execute("INSERT OR REPLACE INTO source_progress VALUES(?,?,?,?,?,?,?)",
                                (scope, collection, table_id, member, last, visited, int(was_complete or reached_end)))
                     candidates = [row_builder(table, record) for record in window]
-                    # A deterministic rotating probe reaches late physical rows
-                    # before a huge table has completed its sequential pass.
+                    # Reserve an actual late probe on alternate epochs even
+                    # when the quota is one. Previously the reservoir and
+                    # novelty preference could discard every late probe.
+                    # Sequential cursors still independently cover all rows.
+                    probe_items = []
+                    reserve_probe = epoch % 2 == 0
                     if scanned < budget:
-                        probe = _read_window(table, -1, min(quota, budget - scanned),
-                            seek=random.Random(digest([member, epoch, "population-probe"])).random())
+                        seek = random.Random(digest([member, epoch, "population-probe"])).random()
+                        if reserve_probe:
+                            seek = 0.5 + seek / 2
+                        probe = _read_window(table, -1, min(quota, budget - scanned), seek=seek)
                         scanned += len(probe)
-                        candidates.extend(row_builder(table, record) for record in probe)
+                        probe_items = [row_builder(table, record) for record in probe]
+                        candidates.extend(probe_items)
                     unique = {item["id"]: item for item in candidates}
-                    selected, _ = reservoir(unique.values(), min(quota, maximum - len(rows)), digest([member, epoch]))
-                    # Prefer one structurally unfamiliar row without making its
-                    # financial value a label or replacing the random sample.
-                    if selected and len(unique) > len(selected):
+                    capacity = min(quota, maximum - len(rows))
+                    reserved = probe_items[0] if reserve_probe and probe_items and capacity else None
+                    remaining = (item for item in unique.values() if reserved is None or item["id"] != reserved["id"])
+                    selected, _ = reservoir(remaining, capacity - int(reserved is not None), digest([member, epoch]))
+                    # Structural novelty may use only an unreserved slot. It
+                    # must not erase the only late observation.
+                    if selected and len(unique) > len(selected) + int(reserved is not None):
                         previous_features = {json.loads(row[0]).get("feature_signature") for row in db.execute(
                             "SELECT payload FROM source_items WHERE scope=? AND collection=? AND table_id=? LIMIT ?",
                             (scope, collection, table_id, maximum))}
-                        novel = next((item for item in unique.values() if item.get("feature_signature") not in previous_features), None)
+                        novel = next((item for item in unique.values()
+                                      if (reserved is None or item["id"] != reserved["id"])
+                                      and item.get("feature_signature") not in previous_features), None)
                         if novel and novel["id"] not in {item["id"] for item in selected}:
                             selected[-1] = novel
+                    if reserved is not None:
+                        selected.append(reserved)
                     selected.sort(key=lambda item: item.get("row", 0))
                     rows.extend(selected)
                     for item in selected:

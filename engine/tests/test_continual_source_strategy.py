@@ -89,6 +89,9 @@ class SourceCoverageTests(unittest.TestCase):
         self.assertGreater(later["sampling"]["cumulative_sequential_rows"], first["sampling"]["cumulative_sequential_rows"])
         self.assertEqual(16, later["sampling"]["metadata_tables_covered"])
         self.assertGreater(max(observed), 32)
+        # Epoch eight is an even epoch: its quota-one reserved probe must
+        # itself reach a late row, regardless of the changed catalogue hash.
+        self.assertGreater(max(row["row"] for row in later["rows"]), 32)
         reopened = LearningStore(self.root / "private")
         self.assertEqual(self.scope, reopened.scope("Synthetic firm")["key"])
         self.store = reopened
