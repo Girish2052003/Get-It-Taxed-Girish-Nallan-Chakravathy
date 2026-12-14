@@ -177,7 +177,7 @@ class SourceHeaderCompatibilityTests(unittest.TestCase):
                     self.assertEqual(contents, Path(filename).read_bytes())
                 verify_catalog(legacy)
                 current, current_table = self.index()
-                self.assertEqual("v22", current["index_version"])
+                self.assertEqual("v23", current["index_version"])
                 self.assertNotEqual(table["data_path"], current_table["data_path"])
                 self.assertEqual([1, 2], [record["row"] for record in sources.iter_records(current, current_table["id"])])
 

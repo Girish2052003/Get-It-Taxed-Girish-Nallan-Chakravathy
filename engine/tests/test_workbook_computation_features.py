@@ -647,7 +647,7 @@ class WorkbookComputationFeatureTests(unittest.TestCase):
         self.assertEqual(original, sources.encoded(legacy))
         self.assertEqual(shard, Path(table["data_path"]).read_bytes())
         current = self.index()
-        self.assertEqual("v22", current["index_version"])
+        self.assertEqual("v23", current["index_version"])
         self.assertNotEqual(table["data_path"], self.rows(current)[0]["data_path"])
 
     def test_versionless_historical_catalog_checks_current_execution_but_plain_schemas_still_compile(self):
