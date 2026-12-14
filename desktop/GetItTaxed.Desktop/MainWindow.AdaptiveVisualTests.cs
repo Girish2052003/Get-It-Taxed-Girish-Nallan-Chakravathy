@@ -128,6 +128,14 @@ public partial class MainWindow
         if (!IntelligenceProbe) throw new InvalidOperationException("Synthetic test only.");
         var saved = (Width, Height, manualSidebar, visualPreview, systemPreview);
         var sizes = new JsonArray();
+        // A 1024-wide Windows host caps even a programmatic resize at 1044.
+        // Exercise the real, smaller work area there. ExercisePlacement still
+        // checks the full 1366 by 768 geometry for every scale on every host.
+        double workWidth = 1366, workHeight = 728;
+#if WINDOWS
+        workWidth = Math.Min(workWidth, SystemParameters.WorkArea.Width);
+        workHeight = Math.Min(workHeight, SystemParameters.WorkArea.Height);
+#endif
         void CheckPage(string key)
         {
 #if WINDOWS
@@ -175,7 +183,7 @@ public partial class MainWindow
             foreach (int percent in new[] { 100, 125 })
             {
                 double scale = percent / 100.0;
-                var area = FitWorkArea(0, 0, 1190, 820, 0, 0, 1366 / scale, 728 / scale, true);
+                var area = FitWorkArea(0, 0, 1190, 820, 0, 0, workWidth / scale, workHeight / scale, true);
                 Width = area.Width; Height = area.Height;
                 // A window manager can acknowledge a resize after the UI queue goes idle.
                 // Wait for the new native frame before measuring the controls it contains.
@@ -221,8 +229,8 @@ public partial class MainWindow
             CheckPage("Workspace");
             LearningRequire(wsPrompt.Text == "Count rows", "Switching pages lost an unsent question.");
             wsPrompt.Text = "";
-            return new JsonObject { ["simulated_work_area"] = true, ["display_pixels"] = "1366x768",
-                ["work_pixels"] = "1366x728", ["layouts"] = sizes, ["single_page"] = true,
+            return new JsonObject { ["simulated_work_area"] = true, ["placement_reference_pixels"] = "1366x768",
+                ["work_pixels"] = $"{workWidth}x{workHeight}", ["layouts"] = sizes, ["single_page"] = true,
                 ["native_controls_enabled"] = true, ["composer_and_attachments_visible"] = true };
         }
         finally
