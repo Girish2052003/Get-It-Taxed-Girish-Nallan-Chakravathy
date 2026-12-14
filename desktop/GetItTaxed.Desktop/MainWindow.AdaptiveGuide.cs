@@ -42,6 +42,15 @@ public partial class MainWindow
         }).Replace("_", "");
     }
 
+    private static string UpdateSummary(System.Text.Json.Nodes.JsonObject result)
+    {
+        if (result.Flag("verified") && result.Flag("compatible"))
+            return "The publisher and files passed the checks. You can install and restart when you’re ready.";
+        if (result.Flag("verified") && result.ContainsKey("available"))
+            return result.Flag("available") ? "An update is available. Download it to check the files." : "You’re up to date.";
+        return result.Text("message", "Check the update details before continuing.");
+    }
+
     private void InitializeGuide()
     {
         var panel = WsCard(GuidePanel);
@@ -52,19 +61,6 @@ public partial class MainWindow
         guideNext.Margin = new Thickness(0, 6, 8, 4);
         guideNext.Click += async (_, _) => await GuardWorkspaceAsync(() => NavigateBehaviorPageAsync(guideDestination));
         buttons.Children.Add(guideNext);
-#if !WINDOWS
-        var support = WsButton(buttons, "Help & diagnostics", () =>
-        {
-            ResetGuide();
-            diagnosticsGroup.IsExpanded = true;
-            Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-            {
-                diagnosticsGroup.Focus();
-                diagnosticsGroup.BringIntoView();
-            }, Avalonia.Threading.DispatcherPriority.Loaded);
-            return Task.CompletedTask;
-        });
-#endif
         WsButton(buttons, "Close help", () => { ResetGuide(); GuideToggle.Focus(); return Task.CompletedTask; });
         panel.Children.Add(behaviorSuggestionStatus);
         panel.Children.Add(behaviorSuggestions);
@@ -81,27 +77,25 @@ public partial class MainWindow
                 "Audit" => ("Choose a mode and your template. Select the folder with the records and a separate folder for reports. Start the audit, then review the results in Audit history.", "History"),
                 "History" => ("Select a saved audit to see its reports. Check any missing or unclear entries before using the figures.", "Audit"),
                 "Providers" => ("Choose a service, enter the connection details and test the model. Save it before starting an audit that uses AI.", "Runtime"),
-                "Local models" => ("Choose a model that fits this computer. Download it or import your own file, then start the service.", "Providers"),
+                "Local models" => ("Install and start Ollama. Download a model or import your own files. To use different models for each step, open AI providers.", "Providers"),
                 "Runtime" => ("Open Window and text size to change how the app looks. For offline work, keep internet access off. Save your changes before the next audit.", "Providers"),
-                "Audit memory" => ("Select a company before reviewing saved work. Check that the old information still applies to your new audit.", "History"),
+                "Audit memory" => ("Select an entry to review it. To add an example, enter the company and open Past reports and backups.", "History"),
                 "Learning" => ("Open Activity and privacy to choose what the app may remember. You can pause learning or clear saved choices here.", "Workspace"),
-                "Updates" => ("Finish or stop any running audit. Check for an update or choose a saved update file. Review it before restarting.", "History"),
+                "Updates" => ("Finish or stop any running audit. Check online or choose a saved update file. Review it before restarting. If an update fails, open Help & diagnostics.", "Diagnostics"),
                 "Diagnostics" => ("Save a support file when something goes wrong. Check it before sharing it with anyone.", "Updates"),
                 _ => ("Choose a file or folder and ask a question in your own words. For a report based on a template, choose New audit.", "Audit")
             };
             guideTip.Text = tip;
-#if !WINDOWS
-            WsVisible(support, GuidePage == "Updates");
-#endif
             guideDestination = next;
             guideNext.Content = "Open " + PageCaption(next);
             AdaptiveName(guideNext, "Open " + PageCaption(next));
             GuideToggle.Content = "Close help";
+            AdaptiveName(GuideToggle, "Close help");
             guideOpen = true;
             WsVisible(GuidePanel, true);
             ApplyAdaptiveVisuals();
 #if WINDOWS
-            ContentScroller.ScrollToTop();
+            ContentScroller.ScrollToHome();
 #else
             ContentScroller.Offset = default;
 #endif

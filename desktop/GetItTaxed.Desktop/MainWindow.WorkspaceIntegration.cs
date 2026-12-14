@@ -3,8 +3,10 @@ using System.IO;
 using System.Text.Json.Nodes;
 #if WINDOWS
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 #else
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.LogicalTree;
@@ -112,6 +114,7 @@ public partial class MainWindow
             LearningRequire(wsSourceName.IsVisible && wsSourceName.Text == Path.GetFileName(file) &&
                 wsAnalyze.IsVisible && wsPredict.IsVisible,
                 "Choosing a file must show its name and the available data actions.");
+            var auditRetry = await ExerciseAuditQuestionRetryAsync(demo, file, Click);
             await Click(wsAnalyze);
             LearningRequire(wsLast["analytics"].Flag("verified") && wsLast["analytics"].Text("total") == "2676"
                 && wsLast["analytics"]?["rows"].Entries().Count() == 3 && wsResults.Children.Count > 0,
@@ -166,13 +169,66 @@ public partial class MainWindow
             JsonObject firstRun = await ExerciseMaximumProfilesAsync(Click);
             var runtimeReset = await ExerciseSharedRuntimeAsync(cleanSettings);
             var historyReview = await ExerciseHistoryReviewAsync(demo, Click);
-            return new JsonObject { ["responsive_layout"] = responsive, ["event_date"] = eventDates, ["history_review"] = historyReview, ["accounting_signs"] = bookkeeping, ["runtime_reset"] = runtimeReset, ["adaptive_visuals"] = avde, ["calendars"] = calendars, ["factory"] = firstRun,
+            return new JsonObject { ["audit_question_retry"] = auditRetry,
+                ["responsive_layout"] = responsive, ["event_date"] = eventDates, ["history_review"] = historyReview, ["accounting_signs"] = bookkeeping, ["runtime_reset"] = runtimeReset, ["adaptive_visuals"] = avde, ["calendars"] = calendars, ["factory"] = firstRun,
                 ["adaptive_analysis"] = adaptiveAnalysis, ["adaptive_forecast"] = adaptiveForecast, ["synthetic_only"] = true, ["actual_button_clicks"] = true, ["discover_templates"] = true, ["capabilities"] = true, ["forecast_periods"] = 1200,
                 ["physical_row_count"] = 48, ["raw_sum"] = "96", ["raw_body"] = "4–51", ["count_forecast_periods"] = 3,
                 ["mode_profile_isolation"] = true, ["deterministic_no_provider"] = true, ["analytical_total"] = "2676",
                 ["group_count"] = 3, ["local_question_periods"] = 6, ["scenario_pct"] = "-20" };
         }
         finally { engine = savedClient; ready = wasReady; RefreshWorkspaceAvailability(); }
+    }
+
+    private async Task<JsonObject> ExerciseAuditQuestionRetryAsync(JsonObject demo, string file, Func<Button, Task> click)
+    {
+        if (!IntelligenceProbe || !demo.Flag("demonstration")) throw new InvalidOperationException("Synthetic test only.");
+#if WINDOWS
+        IEnumerable<T> Results<T>() => LogicalDescendants(wsResults).OfType<T>();
+#else
+        IEnumerable<T> Results<T>() => wsResults.GetLogicalDescendants().OfType<T>();
+#endif
+        string id = demo.Text("run_id"), name = Path.GetFileName(demo.Text("template_path"));
+        await ShowAuditsAsync("");
+        Results<TextBox>().Single(box => AutomationProperties.GetName(box) == "Find in Past audits").Text = id;
+        await AwaitProbeLayoutAsync();
+        await click(Results<Button>().Single(b => b.Content is TextBlock title && title.Text == name));
+        await AwaitProbeLayoutAsync();
+        LearningRequire(wsAuditId == id && wsSourceName.Text?.Contains(name) == true &&
+            !wsOpenTools.IsVisible && !wsAttach.IsVisible && !wsAnalyze.IsVisible && !wsPredict.IsVisible,
+            "The selected audit and the previously attached file shared controls.");
+        var details = Results<Expander>().Single(group => group.Header as string == "Technical details");
+        LearningRequire(!details.IsExpanded && details.Content is null &&
+            !Results<TextBox>().Any(box => box.IsReadOnly && box.Text?.Contains(id) == true),
+            "The audit selection exposed the full internal record before it was requested.");
+        details.IsExpanded = true;
+        await AwaitProbeLayoutAsync();
+        LearningRequire(details.Content is TextBox record && record.Text?.Contains(id) == true,
+            "The full audit record was unavailable on request.");
+        details.IsExpanded = false;
+
+        // The real engine rejects questions above its 4,096-character limit.
+        string rejected = new string('x', 4097);
+        wsPrompt.Text = rejected;
+        await click(wsSend);
+        await AwaitProbeLayoutAsync();
+        LearningRequire(wsStatus.Text?.Contains("short question") == true && wsLast.Count == 0 &&
+            wsPrompt.Text == rejected && wsAuditId == id && !wsOpenTools.IsVisible && !wsAnalyze.IsVisible,
+            "A rejected audit question lost the draft or switched back to the file.");
+        wsPrompt.Text = "Show audit evidence";
+        var retry = BuildWorkspaceRequest("ask");
+        LearningRequire(retry.Text("run_id") == id && !retry.ContainsKey("source"),
+            "The retry included the previous file or a different audit.");
+        await click(wsSend);
+        LearningRequire(wsAuditId == id && wsLast.Text("action") == "audit" &&
+            wsLast["evidence"].Entries().Any() && wsLast["analytics"] is null,
+            "The corrected question did not produce the selected audit’s evidence. " + wsStatus.Text);
+        await click(wsRemove);
+        await AwaitProbeLayoutAsync();
+        LearningRequire(wsAuditId is null && WsText(wsSource) == file && wsOpenTools.IsVisible &&
+            wsAnalyze.IsVisible && wsSourceName.Text == Path.GetFileName(file),
+            "Leaving the audit failed to restore the previous file.");
+        return new() { ["details_on_request"] = true, ["engine_rejection"] = true,
+            ["retry_bound_to_audit"] = true, ["file_restored_on_exit"] = true };
     }
 }
 

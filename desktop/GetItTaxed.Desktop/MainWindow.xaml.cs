@@ -18,7 +18,7 @@ public partial class MainWindow : Window
     private string currentPage = "Workspace";
     private readonly bool installationProbe;
     private readonly System.Windows.Threading.DispatcherTimer workspaceTimer = new() { Interval = TimeSpan.FromSeconds(1) };
-    private bool pollingWorkspace;
+    private bool pollingWorkspace, applicationNotice;
 
     public MainWindow() : this(false)
     {
@@ -38,6 +38,9 @@ public partial class MainWindow : Window
             ["Learning"] = LearningPage,
             ["Updates"] = UpdatesPage,
             ["Diagnostics"] = DiagnosticsPage,
+            // Append new destinations to retain existing Ctrl+number shortcuts.
+            ["Local models"] = LocalModelsPage,
+            ["Audit memory"] = AuditMemoryPage,
         };
         InitializeSettings();
         InitializeLocalModels();
@@ -142,6 +145,7 @@ public partial class MainWindow : Window
                 await ExecuteUiAsync(() => RefreshHistoryAsync());
             }
             if (currentPage == "Learning") await ExecuteUiAsync(() => RefreshIntelligenceAsync());
+            await LoadSelectedToolsAsync();
             await PollBehaviorAsync();
             ApplyMlProvisioningStatus(await RequestAsync("intelligence.provisioning.status"));
             aliaDraftLoaded = false; aliaLoaded = false; await PollAliaAsync(true);
@@ -170,16 +174,21 @@ public partial class MainWindow : Window
     {
         if (!ready || closing || pollingWorkspace) return;
         pollingWorkspace = true;
+        bool checkingAudit = TrackedAuditActive;
         try
         {
             if (activeRunId is not null && RunIsBusy(activeRun)) await RefreshRunAsync(activeRunId);
             else if (historyRun is not null && RunIsBusy(historyRun)) await LoadHistoryDetailsAsync(historyRun.Text("run_id"));
+            checkingAudit = false;
             if (currentPage == "Learning") await PollIntelligenceAsync();
             await PollBehaviorAsync();
             await PollMlProvisioningAsync();
             await PollAliaAsync();
         }
-        catch (Exception exception) when (IsUiException(exception)) { if (!closing) ShowNotice(UserMessage(exception), error: true); }
+        catch (Exception exception) when (IsUiException(exception))
+        {
+            if (!closing) ShowNotice(UserMessage(exception), error: true, applicationWide: checkingAudit || !ready);
+        }
         finally { pollingWorkspace = false; }
     }
 
@@ -189,7 +198,7 @@ public partial class MainWindow : Window
         ConnectionStatus.Text = "Disconnected";
         NetworkStatus.Text = "";
         ReconnectButton.Visibility = Visibility.Visible;
-        ShowNotice(message, error: true);
+        ShowNotice(message, error: true, applicationWide: true);
         RefreshAvailability();
     }
 
@@ -212,6 +221,7 @@ public partial class MainWindow : Window
         {
             button.IsEnabled = false;
         }
+        bool auditAction = currentPage is "Audit" or "History";
         try
         {
             await action();
@@ -220,7 +230,7 @@ public partial class MainWindow : Window
         {
             if (!closing)
             {
-                ShowNotice(UserMessage(exception), error: true);
+                ShowNotice(UserMessage(exception), error: true, applicationWide: !ready || (auditAction && AuditOwnsWorkspace));
             }
         }
         finally
@@ -243,14 +253,16 @@ public partial class MainWindow : Window
         _ => "The requested action could not be completed.",
     };
 
-    private void ShowNotice(string message, bool error = false)
+    private void ShowNotice(string message, bool error = false, bool applicationWide = false)
     {
+        applicationNotice = applicationWide;
+        VisualAlerts.ScrollToHome();
         visualError = error;
         NoticeSeverity.Visibility = error ? Visibility.Visible : Visibility.Collapsed;
         NoticeSeverity.Foreground = WsColor(Palette.Warning);
         NoticeText.Text = message;
         NoticeText.Foreground = WsColor(error ? Palette.Warning : Palette.Text);
-        NoticeBar.Visibility = Visibility.Visible;
+        NoticeBar.Visibility = message.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void DismissNotice_Click(object sender, RoutedEventArgs args) => NoticeBar.Visibility = Visibility.Collapsed;
@@ -267,16 +279,43 @@ public partial class MainWindow : Window
         }
         currentPage = page;
         ResetGuide();
-        if (!visualError) NoticeBar.Visibility = Visibility.Collapsed;
+        if (ready && !applicationNotice) NoticeBar.Visibility = Visibility.Collapsed;
         BehaviorNavigated(page);
-        ContentScroller.ScrollToTop();
+        ContentScroller.ScrollToHome();
         ApplyAdaptiveVisuals(); AnimateNavigation();
         if (page == "History" && ready)
         {
             await ExecuteUiAsync(() => RefreshHistoryAsync(), RefreshHistoryButton);
         }
         if (page == "Learning" && ready) await ExecuteUiAsync(() => RefreshIntelligenceAsync());
+        await LoadSelectedToolsAsync();
         if (ready && !installationProbe) _ = PollBehaviorAsync();
+    }
+
+    private async Task LoadSelectedToolsAsync()
+    {
+        if (!ready || closing) return;
+        // Opening and closing the compact menu changes visibility, but must
+        // never start a fresh model catalogue request or hardware measurement.
+        if (currentPage == "Providers") QueueModelDiscovery(catalogue: true);
+        else if (currentPage == "Runtime" && !measuringHardware)
+            await ExecuteUiAsync(RefreshHardwareRecommendationAsync);
+        // Loading these pages only reads local state. Their changes require
+        // a separate user action and the existing idle / settings guards.
+        if (currentPage == "Local models" && !localModelsBusy && !readingLocalRecommendations && !readingLocalPage)
+        {
+            readingLocalPage = true;
+            RefreshLocalModelsAvailability();
+            try { await ExecuteUiAsync(RefreshLocalModelsAsync); }
+            finally { readingLocalPage = false; RefreshLocalModelsAvailability(); }
+        }
+        else if (currentPage == "Audit memory" && !memoryBusy && !readingMemoryPage)
+        {
+            readingMemoryPage = true;
+            RefreshMemoryAvailability();
+            try { await ExecuteUiAsync(RefreshMemoryAsync); }
+            finally { readingMemoryPage = false; RefreshMemoryAvailability(); }
+        }
     }
 
     private void RefreshAvailability()

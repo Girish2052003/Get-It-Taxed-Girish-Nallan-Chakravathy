@@ -263,13 +263,14 @@ public partial class MainWindow
                 if (labelKey == "template_path") name = Path.GetFileName(name);
                 var inspect = WsButton(line, "Inspect", async () =>
                 {
+                    // A custom selection owns its summary and scroll target.
+                    if (select is not null) { await select(item); return; }
                     details.Children.Clear();
                     WsLabel(details, title + "   ·   " + name, 16);
                     var exact = WsReadout(WsDetails(item));
                     AdaptiveName(exact, title + " details and evidence for " + name);
                     details.Children.Add(exact);
                     if (item.ContainsKey("evidence")) DrillThrough(details, item);
-                    if (select is not null) await select(item);
                     ApplyWorkspaceAppearance(); details.BringIntoView();
                 });
                 inspect.Content = new TextBlock { Text = name.Length == 0 ? "(empty)" : name, MaxWidth = 210, TextWrapping = TextWrapping.Wrap };
@@ -301,16 +302,26 @@ public partial class MainWindow
 
     private TextBlock? wsReplyHeading;
     private string? selectedWorkspaceAudit;
+    private string selectedAuditCaption = "Selected audit";
+    private long workspaceSelectionRevision;
     private string? wsAuditId
     {
         get => selectedWorkspaceAudit;
-        set { selectedWorkspaceAudit = value; RefreshComposerContext(); }
+        set
+        {
+            ++workspaceSelectionRevision;
+            if (value != selectedWorkspaceAudit) selectedAuditCaption = "Selected audit";
+            selectedWorkspaceAudit = value;
+            if (value is not null) wsTools.IsExpanded = false;
+            RefreshComposerContext();
+        }
     }
     private async Task ShowAuditsAsync(string prompt)
     {
         var client = engine;
+        long pending = ++workspaceSelectionRevision;
         var runs = await RequestAsync("history.list");
-        if (!ReferenceEquals(client, engine) || closing) return;
+        if (!ReferenceEquals(client, engine) || closing || pending != workspaceSelectionRevision) return;
         ClearWorkspaceResults();
         var panel = WsCard(wsResults);
         wsTools.IsExpanded = wsHistory.IsExpanded = wsPreferences.IsExpanded = false;
@@ -321,15 +332,21 @@ public partial class MainWindow
         WsTable(panel, "Past audits", runs["runs"], "template_path", "status", ["created_at","execution_mode"], select: async run =>
         {
             string id = run.Text("run_id");
+            long selection = ++workspaceSelectionRevision;
             var record = await RequestAsync("run.details", new() { ["run_id"] = id });
-            if (!ReferenceEquals(client, engine) || closing) return;
+            if (!ReferenceEquals(client, engine) || closing || selection != workspaceSelectionRevision) return;
+            if (id.Length == 0 || record.Text("run_id") != id)
+                throw new UserInputException("Choose the audit again. Its details could not be matched.");
             wsAuditId = id;
+            string template = Path.GetFileName(record.Text("template_path"));
+            selectedAuditCaption = template.Length > 0 ? "Audit · " + template : "Selected audit";
+            if (DateTimeOffset.TryParse(record.Text("created_at"), out var started))
+                selectedAuditCaption += " · " + started.LocalDateTime.ToString("g", VisualCulture);
+            RefreshComposerContext();
             wsStatus.Text = $"Audit selected   ·   {record.Text("status")}";
             selected.Children.Clear();
-            WsLabel(selected, record["progress"].Text("message"), 17);
-            WsDetail(selected, "Scope and completion", record["summary"]);
-            WsTable(selected, "Issues", record["issues"], "category", "reason", ["sheet","cell","branch"]);
-            WsDetail(selected, "Current report locations", record["reports"]);
+            var title = WsLabel(selected, selectedAuditCaption, 17);
+            WsLabel(selected, record["progress"].Text("message"));
             var actions = WsRow(selected);
             if (record["issues"] is JsonArray { Count: > 0 } issues)
                 WsButton(actions, "Save issues as text", async () =>
@@ -341,7 +358,7 @@ public partial class MainWindow
                     foreach (var item in issues) await writer.WriteLineAsync(WsDetails(item) + Environment.NewLine);
                     wsStatus.Text = "Issue list saved to " + path;
                 });
-            WsButton(actions, "Review branch populations", () =>
+            WsButton(actions, "Check included and excluded rows", () =>
             {
                 wsAuditId = id;
                 wsPrompt.Text = "Show selected and excluded branch rows";
@@ -352,8 +369,12 @@ public partial class MainWindow
                 wsPrompt.Text = prompt.Length > 0 ? prompt : "Show all unresolved audit requirements";
                 wsPrompt.BringIntoView(); wsPrompt.Focus(); return Task.CompletedTask;
             });
-            WsButton(actions, "Open history and corrections", () => NavigateBehaviorPageAsync("History"));
-            ApplyWorkspaceAppearance(); selected.BringIntoView();
+            WsButton(actions, "Open audit history", () => NavigateBehaviorPageAsync("History"));
+            WsTable(selected, "Issues", record["issues"], "category", "reason", ["sheet","cell","branch"]);
+            WsDetail(selected, "What the audit checked", record["summary"]);
+            WsDetail(selected, "Where to find the reports", record["reports"]);
+            WsDetail(selected, "Technical details", record);
+            ApplyWorkspaceAppearance(); title.BringIntoView();
         });
         panel.Children.Add(selected);
         if (!runs["runs"].Entries().Any()) WsLabel(panel, "No audits yet. Choose New audit to start one.");

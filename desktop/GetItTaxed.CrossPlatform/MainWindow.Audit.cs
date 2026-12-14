@@ -179,6 +179,12 @@ public sealed partial class MainWindow
     private void BuildHistoryPage()
     {
         var page = Page("History", "Audit history", "Select an audit to see reports, review results or continue your work.");
+        foreach (var listBox in new[] { historyList, reportList })
+        {
+            listBox.SetValue(ScrollViewer.HorizontalScrollBarVisibilityProperty, Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled);
+            listBox.ItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<object>((row, _) =>
+                new TextBlock { Text = row?.ToString(), TextWrapping = Avalonia.Media.TextWrapping.Wrap });
+        }
         var list = Section(page, "Saved audits"); Action(Row(list), "Refresh history", RefreshHistoryAsync); list.Children.Add(historyList);
         historyList.SelectionChanged += async (_, _) =>
         {
@@ -238,8 +244,10 @@ public sealed partial class MainWindow
             string? selected = (historyList.SelectedItem as HistoryItem)?.Id;
             var response = await RequestAsync("history.list");
             var runs = response["runs"].Entries().OfType<JsonObject>().ToArray();
+            string LocalTime(string stamp) => DateTimeOffset.TryParse(stamp, out var time)
+                ? time.LocalDateTime.ToString("g", VisualCulture) : stamp;
             var rows = runs.Select(run => new HistoryItem(run.Text("run_id"),
-                $"{run.Text("created_at")} · {JsonFields.Label(run.Text("status"))} · {AuditModeLabel(run)} · " +
+                $"{LocalTime(run.Text("created_at"))} · {JsonFields.Label(run.Text("status"))} · {AuditModeLabel(run)} · " +
                 (run.Flag("model_acceptance") ? "Configured-model sample" : run.Flag("demonstration") ? "Offline demonstration" : Path.GetFileName(run.Text("template_path"))))).ToArray();
             historyList.ItemsSource = rows; historyList.SelectedItem = rows.FirstOrDefault(row => row.Id == selected);
             if (activeRun.Text("run_id").Length == 0 && runs.FirstOrDefault(run => IsActiveRun(run.Text("status"))) is JsonObject active)

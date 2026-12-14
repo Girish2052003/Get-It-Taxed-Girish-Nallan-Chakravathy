@@ -87,11 +87,6 @@ public partial class MainWindow
         {
             string label = item.Text("label"), description = item.Text("description");
             string destination = item.Text("destination", "Workspace");
-#if WINDOWS
-            destination = destination switch { "Local models" => "Providers", "Audit memory" => "Runtime", _ => destination };
-#else
-            if (destination == "Diagnostics") destination = "Updates";
-#endif
             if (item["id"] is not null) wsSearchCatalog[WsValue(item["id"])] = label + " " + description;
             var row = WsRow(list);
             WsButton(row, label, async () =>
@@ -104,8 +99,8 @@ public partial class MainWindow
                 else await NavigateBehaviorPageAsync(destination);
             });
             if (destination != "Workspace" && item["keys"].Entries().Any())
-                WsButton(row, "Open " + destination, () => NavigateBehaviorPageAsync(destination));
-            WsLabel(row, description + "   ·   " + destination).MaxWidth = 470;
+                WsButton(row, "Open " + PageCaption(destination), () => NavigateBehaviorPageAsync(destination));
+            WsLabel(row, description + "   ·   " + PageCaption(destination)).MaxWidth = 470;
             if (item["controls"].Entries().Any())
             {
                 var details = new StackPanel();

@@ -8,6 +8,8 @@ Download the installer for your system from the [latest stable release](https://
 * To ask about a spreadsheet, open **Workspace**, choose **Add file**, then type “Count rows” and press Enter. See the [workspace guide](WORKSPACE.md) for comparisons and forecasts.
 * To check your own template, follow [Start a real audit](#start-a-real-audit). Open **Audit history** to return to a previous run.
 
+Press **Ctrl+K** and type a task such as “reports” or “text size”. Press **Enter** to open the first match. Press **Esc** to leave search. Choose **Help** for guidance on the current page.
+
 The window adjusts to the space on your display. On a small screen the sidebar may close to make room. Choose **Menu** or press **Ctrl+F6** to see the other pages. The default text size adapts to the window. Your own font size and text scale take priority.
 
 Open **Learning** to review what the app may remember. Select the options you want and choose **Accept and save choices**. Existing opt-outs remain in place. Running after the window closes and starting at login require separate permissions. See the [learning guide](LEARNING.md) for export and deletion options.
@@ -17,6 +19,14 @@ Open **Learning** to review what the app may remember. Select the options you wa
 ## Install once
 
 Choose the installation section for your operating system. Each package includes the application runtimes and private audit engine. Model weights are a separate choice. Microsoft Excel is not required for the implemented calculations, but unsupported Excel/VBA features do not become supported merely because a workbook opens.
+
+### Installing the 0.7.1 desktop refresh
+
+Look for **Desktop** in the installer name. The signed in-app updater only offers newer versions. The original 0.7.1 installers are described below.
+
+* On Windows, finish any audit and close Get It Taxed. Open `GetItTaxed-0.7.1-Desktop-Setup.exe` and keep your usual installation folder.
+* On a new Linux installation, use `GetItTaxed-0.7.1-Desktop-Linux.deb` or extract `GetItTaxed-0.7.1-Desktop-Linux.tar.gz` and run **Install Get It Taxed.sh**.
+* On Linux, an existing private copy is kept. To open the refresh alongside it, install the new Debian package, close the app and run `/usr/bin/get-it-taxed --destination "$HOME/.local/opt/get-it-taxed-desktop-071"` as your regular user. Choose a new folder for the refresh. The launcher registers the new copy. Keep the old folder until you have checked your saved work.
 
 ### Windows
 
@@ -107,7 +117,7 @@ Set only reasoning options supported by that model. Providers do not all use the
 
 New installations choose the recommended concurrent worker count automatically when each new audit starts. Open **Settings** to see your hardware and the current recommendation. Leave automatic selection enabled, apply the recommendation once, or choose your own worker count. Existing saved manual settings are retained. The selected count is recorded with the audit and stays fixed when it resumes or changes models.
 
-Full hardware guidance also reports observed CPU, RAM, free storage and available GPU/VRAM metadata, with the measurement source and unknown fields. Missing telemetry does not mean that no GPU exists. Local-model guidance ranks the installed models returned by the selected runtime using actual reported sizes, loaded-model state and conservative memory estimates. It does not choose a mandatory model, sum unrelated GPUs, prove GPU acceleration or establish audit reasoning quality. Use **Measure and rank installed models** and explicitly select/apply a model if the recommendation fits your needs. Context length and model-specific memory demand can exceed the estimate. See [the measurement contract](specs/hardware-and-managed-runtimes.md).
+Full hardware guidance also reports observed CPU, RAM, free storage and available GPU/VRAM metadata, with the measurement source and unknown fields. Missing telemetry does not mean that no GPU exists. Local-model guidance ranks the installed models returned by the selected runtime using actual reported sizes, loaded-model state and conservative memory estimates. It does not choose a mandatory model, sum unrelated GPUs, prove GPU acceleration or establish audit reasoning quality. Open **Local models**, expand **Which model fits this computer?**, choose **Measure and rank installed models** and explicitly select/apply a model if the recommendation fits your needs. Context length and model-specific memory demand can exceed the estimate. See [the measurement contract](specs/hardware-and-managed-runtimes.md).
 
 After saving your profiles and role assignments, choose **Test configured models** on the audit screen. This sends a synthetic two-branch exercise through your actual planner, verifier and repair configuration. A separate known-answer check evaluates the resulting workbook. A successful connection alone is not enough: this exercise also checks whether the selected models produce an executable interpretation. Its audit-history entry is labelled **MODEL-SAMPLE**, and failures include the actual issue. The sample contains no customer source data. Hosted models may charge their normal API fees.
 
@@ -119,7 +129,9 @@ Choose the appropriate network mode:
 | Local network | A model service on a reachable private network address. |
 | Online | An authorized remote provider or VPS over HTTPS. Remote AI processing must also be enabled before sending audit context. |
 
-A remote VPS requires a network connection. Offline interpretation needs local model software and model weights. The optional local-model manager can select the official runtime archive for the measured native OS/processor or import a compatible local archive. Supported archive containers include ZIP, TAR, TGZ/TAR.GZ and TAR.ZST; the decompressor is bundled. Download a model in online mode or import a local GGUF, choose its name yourself, start the runtime and create a profile for it. A custom runtime download requires its expected SHA-256. Imported files are hashed and confined before use; incompatible runtime binaries are rejected.
+To run AI on this computer, open **Local models**. You can install Ollama and download a model, or import files offline. For a service you already run, enter its address in **AI providers**. A remote server needs a network connection.
+
+The optional local-model manager can select the official runtime archive for the measured native OS/processor or import a compatible local archive. Supported archive containers include ZIP, TAR, TGZ/TAR.GZ and TAR.ZST; the decompressor is bundled. Download a model in online mode or import a local GGUF, choose its name yourself, start the runtime and create a profile for it. A custom runtime download requires its expected SHA-256. Imported files are hashed and confined before use; incompatible runtime binaries are rejected.
 
 Provisioning shows progress, cancellation and durable completed/failed/interrupted status. The local-model panel also lets you save its startup timeout, from 1 to 300 seconds, with a 60-second default. This includes runtime integrity checks and initialization; first-time hardware discovery may take longer than a later start. During an audit, startup cannot exceed the audit's remaining time. This setting does not change a model's request timeout or reset an audit's budgets.
 
@@ -127,7 +139,7 @@ The application owns the loopback server and its isolated model storage, and blo
 
 ## Audit Memory & Learning
 
-On Windows, open **Settings** and find **Audit memory**. On Linux, choose **Audit memory** from the menu. Learning is local to this application and continues to be available after provider changes and software updates.
+Choose **Audit memory** from the menu. Select a saved entry to review it. To add an example, enter the company and open **Past reports and backups**. Your saved work stays on this computer when you change models or update the app.
 
 - Import a historical template, its source folder and completed reports, and state the company they belong to. Import creates reviewable candidates; approval is explicit.
 - Review learned entries, their provenance, trust and scope. Approve an applicable historical example, add a correction or invalidate an obsolete method. An approved historical report is a learning example; it is not automatically a same-period financial baseline.

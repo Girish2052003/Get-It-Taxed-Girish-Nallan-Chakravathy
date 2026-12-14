@@ -10,6 +10,12 @@ This update changes how the Windows and Linux desktop displays pages, text and n
 4. Add a sample file, enter “Count rows” and send it. Check the result against the file. Open **Data options**, then **Past questions**. Check that only the selected panel stays open.
 5. Run the [offline example](FIRST-START.md#run-the-included-example) and find it in **Audit history**. Select a past audit in **Workspace** and check that the suggestions match the audit.
 
+### Additional checks for the desktop refresh
+
+At 520 units wide, use a font size of 20. Type a question, press **Ctrl+K**, and search for “reports”. Try an unknown word and then press **Esc**. Check that the question is still there. Visit all ten pages and use **Help** on each. Check long report names and dates in **Audit history**. An unsuccessful question about a selected audit must remain with that audit when you retry, even if a different file was open earlier.
+
+Use the separate desktop receipt and checksums for this build. The original signed package and upgrade results apply to the original build only.
+
 ## Release evidence and remaining work
 
 Use the [engine assessment](specs/v07-acceptance.md) and [installed application checks](specs/v07-installed-acceptance.md) together. Match the source commit in `BUILD-RECEIPT.txt` to the tested build and the package hashes to `SHA256SUMS.txt`. Check the Windows and Linux installation results, publisher verification, upgrades from prior clients including 0.7.0, and rollback evidence.

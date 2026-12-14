@@ -8,8 +8,8 @@ namespace GetItTaxed.Desktop;
 
 public partial class MainWindow
 {
-    private readonly CheckBox memoryEnabled = new() { Content = "Use approved audit memory when planning and repairing" };
-    private readonly CheckBox memoryAutoLearn = new() { Content = "Automatically learn methods from verified audit runs" };
+    private readonly CheckBox memoryEnabled = new() { Content = "Use approved methods when planning or fixing an audit" };
+    private readonly CheckBox memoryAutoLearn = new() { Content = "Learn methods from verified audits automatically" };
     private readonly TextBlock memoryStatus = new() { TextWrapping = TextWrapping.Wrap };
     private readonly ListBox memoryEntries = new() { MinHeight = 120, MaxHeight = 240 };
     private readonly TextBox memoryDetails = new()
@@ -29,7 +29,12 @@ public partial class MainWindow
     private readonly TextBox memoryLogical = new();
     private readonly TextBox memoryPhysical = new();
     private readonly List<Button> memoryButtons = [];
-    private bool memoryBusy;
+    private bool memoryBusy, readingMemoryPage;
+    private (bool Enabled, bool AutoLearn)? savedMemoryChoices;
+    private (bool Enabled, bool AutoLearn) MemoryChoices => (memoryEnabled.IsChecked is true, memoryAutoLearn.IsChecked is true);
+    private Button? saveMemoryChoices;
+    private Expander memoryImports = null!;
+    private readonly StackPanel selectedMemoryActions = new();
     private int memoryOffset;
     private int? memoryNextOffset;
     private Button? memoryNextButton;
@@ -43,9 +48,17 @@ public partial class MainWindow
     private Button? memoryNotUsefulButton;
     private bool memoryInitialized;
 
+    private static string MemoryLabel(string value) => value switch
+    {
+        "working" => "Work in progress", "episodic" => "Past audits", "procedural" => "Saved methods",
+        "corrective" => "Corrections", "semantic" => "Names and labels", "user_approved" => "Approved by you",
+        "engine_verified" => "Checked by the app", "pending" => "Needs review",
+        _ => JsonFields.Label(value)
+    };
+
     private sealed record MemoryRow(string Id, string Title, string Layer, string Trust, string State, string Scope, string Company)
     {
-        public override string ToString() => $"{Title} · {JsonFields.Label(Layer)} · {JsonFields.Label(Trust)} · {JsonFields.Label(State)} · {(Scope == "global" ? "Global method" : Company)}";
+        public override string ToString() => $"{Title} · {MemoryLabel(Layer)} · {MemoryLabel(Trust)} · {MemoryLabel(State)} · {(Scope == "global" ? "Global method" : Company)}";
     }
 
     private void InitializeMemory()
@@ -53,12 +66,13 @@ public partial class MainWindow
         if (memoryInitialized) return;
         memoryInitialized = true;
         var content = new StackPanel();
-        content.Children.Add(new TextBlock { Text = "Audit memory", Style = (Style)FindResource("CardTitle") });
+        content.Children.Add(new TextBlock { Text = "What to remember", Style = (Style)FindResource("CardTitle") });
         content.Children.Add(new TextBlock
         {
-            Text = "Choose whether to remember methods from past audits. Import a previous report below to review its methods.",
+            Text = "Decide which methods the app can reuse. Each audit still checks the current figures.",
             Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 5, 0, 12)
         });
+        memoryEnabled.ContentTemplate = memoryAutoLearn.ContentTemplate = (DataTemplate)FindResource("WrappedOption");
         content.Children.Add(memoryEnabled);
         content.Children.Add(memoryAutoLearn);
         content.Children.Add(new TextBlock
@@ -67,7 +81,7 @@ public partial class MainWindow
             Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 3)
         });
         var settings = new WrapPanel { Margin = new Thickness(0, 6, 0, 10) };
-        AddMemoryButton(settings, "Save memory preferences", async () =>
+        saveMemoryChoices = AddMemoryButton(settings, "Save memory preferences", async () =>
         {
             await RequestAsync("memory.configure", new JsonObject
             {
@@ -79,32 +93,34 @@ public partial class MainWindow
         content.Children.Add(settings);
         content.Children.Add(memoryStatus);
 
-        content.Children.Add(new TextBlock { Text = "Company for past reports and field labels", Style = (Style)FindResource("FieldLabel"), Margin = new Thickness(0, 12, 0, 4) });
+        content.Children.Add(new TextBlock { Text = "Company for new examples and field labels", Style = (Style)FindResource("FieldLabel"), Margin = new Thickness(0, 12, 0, 4) });
         content.Children.Add(memoryCompany);
-        content.Children.Add(new TextBlock { Text = "Example name (optional)", Style = (Style)FindResource("FieldLabel"), Margin = new Thickness(0, 8, 0, 4) });
-        content.Children.Add(memoryHistoryTitle);
-        AddHistoricalPathField(content, "Original template (optional)", historicalTemplate, false);
-        AddHistoricalPathField(content, "Original source folder (optional)", historicalSource, true);
-        content.Children.Add(new TextBlock { Text = "Past reports (one file path per line)", Style = (Style)FindResource("FieldLabel"), Margin = new Thickness(0, 8, 0, 4) });
-        content.Children.Add(historicalReports);
+        var pastReports = OptionalSection(content, "Past reports and backups", out memoryImports);
+        pastReports.Children.Add(new TextBlock { Text = "Example name (optional)", Style = (Style)FindResource("FieldLabel"), Margin = new Thickness(0, 8, 0, 4) });
+        pastReports.Children.Add(memoryHistoryTitle);
+        AddHistoricalPathField(pastReports, "Original template (optional)", historicalTemplate, false);
+        AddHistoricalPathField(pastReports, "Original source folder (optional)", historicalSource, true);
+        pastReports.Children.Add(new TextBlock { Text = "Past reports (one file path per line)", Style = (Style)FindResource("FieldLabel"), Margin = new Thickness(0, 8, 0, 4) });
+        pastReports.Children.Add(historicalReports);
         var chooseReports = new WrapPanel { Margin = new Thickness(0, 4, 0, 4) };
-        AddMemoryButton(chooseReports, "Choose completed historical reports…", () =>
+        AddMemoryButton(chooseReports, "Choose past reports…", () =>
         {
-            var dialog = new OpenFileDialog { Title = "Choose completed historical reports", Filter = "Excel workbooks|*.xlsx;*.xlsm;*.xltx", Multiselect = true };
+            var dialog = new OpenFileDialog { Title = "Choose past reports", Filter = "Excel workbooks|*.xlsx;*.xlsm;*.xltx", Multiselect = true };
             if (dialog.ShowDialog(this) is true) historicalReports.Text = string.Join(Environment.NewLine, dialog.FileNames);
             return Task.CompletedTask;
         });
-        content.Children.Add(chooseReports);
+        pastReports.Children.Add(chooseReports);
         var imports = new WrapPanel { Margin = new Thickness(0, 6, 0, 8) };
-        AddMemoryButton(imports, "Import historical audit…", ImportHistoricalMemoryAsync);
+        AddMemoryButton(imports, "Import past audit…", ImportHistoricalMemoryAsync);
         AddMemoryButton(imports, "Import memory package…", ImportMemoryPackageAsync);
         AddMemoryButton(imports, "Export / back up memory…", ExportMemoryAsync);
-        content.Children.Add(imports);
-        content.Children.Add(new TextBlock
+        pastReports.Children.Add(imports);
+        pastReports.Children.Add(new TextBlock
         {
             Text = "Add original files if available. Without them, the app cannot check the sources. Review imported methods before use. Backups contain private data.",
             Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap
         });
+        content.Children.Add(new TextBlock { Text = "Review saved methods", Style = (Style)FindResource("CardTitle"), Margin = new Thickness(0, 12, 0, 5) });
         content.Children.Add(new TextBlock
         {
             Text = "Approving a method or a lesson from a failed attempt never approves past figures.",
@@ -112,19 +128,24 @@ public partial class MainWindow
         });
 
         var filters = new WrapPanel { Margin = new Thickness(0, 12, 0, 6) };
-        foreach (string value in new[] { "All layers", "working", "episodic", "procedural", "corrective", "semantic" })
-            memoryLayer.Items.Add(value);
+        memoryLayer.SelectedValuePath = "Tag";
+        foreach (string value in new[] { "", "working", "episodic", "procedural", "corrective", "semantic" })
+            memoryLayer.Items.Add(new ComboBoxItem { Tag = value, Content = value.Length == 0 ? "All entries" : MemoryLabel(value) });
+        AdaptiveName(memoryLayer, "Type of saved entry");
         memoryLayer.SelectedIndex = 0;
         filters.Children.Add(memoryLayer);
-        AddMemoryButton(filters, "Apply layer filter", async () => { memoryOffset = 0; await RefreshMemoryAsync(); });
+        AddMemoryButton(filters, "Apply filter", async () => { memoryOffset = 0; await RefreshMemoryAsync(); });
         memoryPreviousButton = AddMemoryButton(filters, "Previous", async () => { memoryOffset = Math.Max(0, memoryOffset - 50); await RefreshMemoryAsync(); });
         memoryNextButton = AddMemoryButton(filters, "Next", async () => { memoryOffset = memoryNextOffset ?? memoryOffset; await RefreshMemoryAsync(); });
         content.Children.Add(filters);
+        AdaptiveName(memoryEntries, "Saved entries");
         content.Children.Add(memoryEntries);
+        content.Children.Add(selectedMemoryActions);
         memoryEntries.SelectionChanged += async (_, _) =>
         {
             RefreshMemoryAvailability();
-            if (!memoryBusy && ready && memoryEntries.SelectedItem is MemoryRow row)
+            memoryDetails.Clear();
+            if (!memoryBusy && !readingMemoryPage && ready && memoryEntries.SelectedItem is MemoryRow row)
                 await ExecuteUiAsync(() => ReadMemoryDetailsAsync(row));
         };
         var controls = new WrapPanel { Margin = new Thickness(0, 7, 0, 7) };
@@ -134,14 +155,14 @@ public partial class MainWindow
             await RequestAsync("memory.approve", new JsonObject { ["id"] = row.Id }, timeout: TimeSpan.FromMinutes(30));
             await RefreshMemoryAsync();
         });
-        memoryGlobalButton = AddMemoryButton(controls, "Create deidentified global method", async () =>
+        memoryGlobalButton = AddMemoryButton(controls, "Copy without company details for all companies", async () =>
         {
             var row = SelectedMemory();
             await RequestAsync("memory.approve", new JsonObject { ["id"] = row.Id, ["scope"] = "global" }, timeout: TimeSpan.FromMinutes(30));
-            ShowNotice("A global method was created with company labels, aliases, notes and financial values removed. Fresh current bindings remain mandatory.");
+            ShowNotice("The copy leaves out company names, notes and amounts. The app will check it against each new audit.");
             await RefreshMemoryAsync();
         });
-        memoryInvalidateButton = AddMemoryButton(controls, "Invalidate example and derived methods", async () =>
+        memoryInvalidateButton = AddMemoryButton(controls, "Stop using this entry and related methods", async () =>
         {
             await RequestAsync("memory.invalidate", new JsonObject
             {
@@ -160,36 +181,37 @@ public partial class MainWindow
             memoryDetails.Clear();
             await RefreshMemoryAsync();
         });
-        content.Children.Add(controls);
+        selectedMemoryActions.Children.Add(controls);
         var feedback = new WrapPanel { Margin = new Thickness(0, 3, 0, 7) };
         memoryUsefulButton = AddMemoryButton(feedback, "This memory was useful", () => SubmitMemoryUsefulnessAsync(true));
         memoryNotUsefulButton = AddMemoryButton(feedback, "This memory was not useful", () => SubmitMemoryUsefulnessAsync(false));
-        content.Children.Add(feedback);
-        content.Children.Add(new TextBlock
+        selectedMemoryActions.Children.Add(feedback);
+        selectedMemoryActions.Children.Add(new TextBlock
         {
             Text = "Rating a method helps improve suggestions. It does not approve any financial results.",
             Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap
         });
-        OptionalSection(content, "View entry details").Children.Add(memoryDetails);
+        OptionalSection(selectedMemoryActions, "Technical details").Children.Add(memoryDetails);
 
-        var correction = OptionalSection(content, "Correct a saved method");
+        var correction = OptionalSection(selectedMemoryActions, "Correct a saved method");
         correction.Children.Add(new TextBlock
         {
             Text = "Explain the correction for this company. Review the saved method before using it again.",
             Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 5)
         });
         foreach (string value in new[] { "source_population", "scope_mapping", "threshold", "formula", "dependency", "duplicate", "missing_evidence", "output_mapping", "other" })
-            memoryCorrectionKind.Items.Add(value);
+            memoryCorrectionKind.Items.Add(new ComboBoxItem { Tag = value, Content = MemoryLabel(value) });
+        memoryCorrectionKind.SelectedValuePath = "Tag";
         memoryCorrectionKind.SelectedIndex = 0;
         correction.Children.Add(memoryCorrectionKind);
         correction.Children.Add(memoryCorrection);
         var correctionButtons = new WrapPanel();
-        memoryCorrectButton = AddMemoryButton(correctionButtons, "Approve correction and invalidate old method", async () =>
+        memoryCorrectButton = AddMemoryButton(correctionButtons, "Approve correction and retire old method", async () =>
         {
             if (string.IsNullOrWhiteSpace(memoryCorrection.Text)) throw new UserInputException("Explain the correction first.");
             await RequestAsync("memory.correct", new JsonObject
             {
-                ["id"] = SelectedMemory().Id, ["category"] = memoryCorrectionKind.SelectedItem?.ToString(), ["note"] = memoryCorrection.Text.Trim()
+                ["id"] = SelectedMemory().Id, ["category"] = memoryCorrectionKind.SelectedValue?.ToString(), ["note"] = memoryCorrection.Text.Trim()
             });
             memoryCorrection.Clear();
             await RefreshMemoryAsync();
@@ -205,9 +227,9 @@ public partial class MainWindow
         foreach (string value in new[] { "field", "scope", "alias" }) memoryMappingKind.Items.Add(value);
         memoryMappingKind.SelectedIndex = 0;
         mappings.Children.Add(memoryMappingKind);
-        mappings.Children.Add(new TextBlock { Text = "Logical field / company, branch or date / canonical company name", Style = (Style)FindResource("FieldLabel") });
+        mappings.Children.Add(new TextBlock { Text = "Name used in the audit", Style = (Style)FindResource("FieldLabel") });
         mappings.Children.Add(memoryLogical);
-        mappings.Children.Add(new TextBlock { Text = "Physical source heading / alternative company name", Style = (Style)FindResource("FieldLabel") });
+        mappings.Children.Add(new TextBlock { Text = "Matching name in the source files", Style = (Style)FindResource("FieldLabel") });
         mappings.Children.Add(memoryPhysical);
         var mappingButtons = new WrapPanel();
         AddMemoryButton(mappingButtons, "Approve company mapping", async () =>
@@ -222,13 +244,14 @@ public partial class MainWindow
         });
         mappings.Children.Add(mappingButtons);
         content.Children.Add(new Expander { Header = "Company names and field labels", Content = mappings, Margin = new Thickness(0, 12, 0, 0) });
-        RuntimePage.Children.Add(new Border { Style = (Style)FindResource("Card"), Child = content });
+        AuditMemoryPage.Children.Add(new Border { Style = (Style)FindResource("Card"), Child = content });
         RefreshMemoryAvailability();
     }
 
     private Button AddMemoryButton(Panel panel, string label, Func<Task> action)
     {
-        var button = new Button { Content = label, Margin = new Thickness(0, 3, 7, 3) };
+        var button = new Button { Content = label, ContentTemplate = (DataTemplate)FindResource("WrappedOption"),
+            Margin = new Thickness(0, 3, 7, 3) };
         button.Click += async (_, _) => await ExecuteUiAsync(async () =>
         {
             RequireIdleOperation();
@@ -262,7 +285,8 @@ public partial class MainWindow
     private void RefreshMemoryAvailability()
     {
         if (!memoryInitialized) return;
-        bool available = CanRunIdleOperation;
+        bool available = CanRunIdleOperation && !readingMemoryPage;
+        selectedMemoryActions.Visibility = memoryEntries.SelectedItem is MemoryRow ? Visibility.Visible : Visibility.Collapsed;
         foreach (var button in memoryButtons) button.IsEnabled = available;
         var row = memoryEntries.SelectedItem as MemoryRow;
         if (memoryPreviousButton is not null) memoryPreviousButton.IsEnabled = available && memoryOffset > 0;
@@ -276,20 +300,39 @@ public partial class MainWindow
         bool canRate = available && row is { State: "active", Trust: "user_approved" or "engine_verified", Layer: "procedural" or "semantic" or "corrective" };
         if (memoryUsefulButton is not null) memoryUsefulButton.IsEnabled = canRate;
         if (memoryNotUsefulButton is not null) memoryNotUsefulButton.IsEnabled = canRate;
-        memoryEnabled.IsEnabled = available;
-        memoryAutoLearn.IsEnabled = available;
+        bool canEdit = available && savedMemoryChoices.HasValue;
+        memoryEnabled.IsEnabled = memoryAutoLearn.IsEnabled = canEdit;
+        if (saveMemoryChoices is not null) saveMemoryChoices.IsEnabled = canEdit;
     }
 
     private async Task RefreshMemoryAsync()
     {
+        var connected = engine;
         var status = await RequestAsync("memory.status");
-        memoryEnabled.IsChecked = status.Flag("enabled");
-        memoryAutoLearn.IsChecked = status.Flag("auto_learn");
-        memoryStatus.Text = $"{status.NumberText("entries")} local entries · {status.NumberText("pending")} awaiting approval · {status.NumberText("artifact_bytes")} bytes of retained evidence. "
-            + (status.Flag("enabled") ? "Approved hints are available." : "Memory use is disabled; retained history remains inspectable.");
+        if (!ready || closing || !ReferenceEquals(connected, engine)) return;
+        if (status.ContainsKey("namespace_available") && !status.Flag("namespace_available"))
+        {
+            memoryEntries.ItemsSource = null;
+            memoryDetails.Clear();
+            memoryStatus.Text = "Saved work is unavailable for this profile. Choose Refresh memory to try again.";
+            memoryStatus.ToolTip = null;
+            savedMemoryChoices = null;
+            return;
+        }
+        // A trip to another page or an import must not undo unsaved choices.
+        if (savedMemoryChoices is null || MemoryChoices == savedMemoryChoices.Value)
+        {
+            memoryEnabled.IsChecked = status.Flag("enabled");
+            memoryAutoLearn.IsChecked = status.Flag("auto_learn");
+        }
+        savedMemoryChoices = (status.Flag("enabled"), status.Flag("auto_learn"));
+        memoryStatus.Text = $"Saved methods: {status.NumberText("entries")} · To review: {status.NumberText("pending")}. "
+            + (status.Flag("enabled") ? "Approved methods are available." : "Memory is off. You can still review saved entries.");
+        memoryStatus.ToolTip = $"{status.NumberText("artifact_bytes")} bytes of saved evidence";
         var request = new JsonObject { ["offset"] = memoryOffset, ["limit"] = 50 };
-        if (memoryLayer.SelectedIndex > 0) request["layer"] = memoryLayer.SelectedItem?.ToString();
+        if (memoryLayer.SelectedIndex > 0) request["layer"] = memoryLayer.SelectedValue?.ToString();
         var result = await RequestAsync("memory.list", request);
+        if (!ready || closing || !ReferenceEquals(connected, engine)) return;
         string? selected = (memoryEntries.SelectedItem as MemoryRow)?.Id;
         var rows = result["entries"].Entries().Select(entry => new MemoryRow(entry.Text("id"), entry.Text("title"), entry.Text("layer"),
             entry.Text("trust"), entry.Text("state"), entry.Text("scope"), entry.Text("company"))).ToList();
@@ -330,11 +373,11 @@ public partial class MainWindow
         if (template.Length > 0) parameters["template_path"] = template;
         if (source.Length > 0) parameters["source_path"] = Path.GetFullPath(source);
         if (memoryHistoryTitle.Text.Trim().Length > 0) parameters["title"] = memoryHistoryTitle.Text.Trim();
-        memoryStatus.Text = "Retaining and hashing the supplied historical reports and any original inputs…";
+        memoryStatus.Text = "Saving and checking your reports and any original files…";
         await RequestAsync("memory.import_history", parameters, timeout: TimeSpan.FromMinutes(30));
         memoryOffset = 0;
         await RefreshMemoryAsync();
-        ShowNotice("Historical evidence and candidate patterns imported. Select its episodic entry to inspect the provenance and approve the example when appropriate.");
+        ShowNotice("Reports imported. Choose Past audits, apply the filter and review the example before approving it.");
     }
 
     private void AddHistoricalPathField(StackPanel parent, string label, TextBox input, bool directory)
@@ -342,7 +385,7 @@ public partial class MainWindow
         parent.Children.Add(new TextBlock { Text = label, Style = (Style)FindResource("FieldLabel"), Margin = new Thickness(0, 8, 0, 4) });
         parent.Children.Add(input);
         var buttons = new WrapPanel { Margin = new Thickness(0, 3, 0, 3) };
-        AddMemoryButton(buttons, "Choose " + (directory ? "original SOURCE folder…" : "original master…"), () =>
+        AddMemoryButton(buttons, "Choose " + (directory ? "source folder…" : "template…"), () =>
         {
             if (directory)
             {
@@ -356,7 +399,7 @@ public partial class MainWindow
             }
             return Task.CompletedTask;
         });
-        AddMemoryButton(buttons, "Clear unavailable " + (directory ? "SOURCE" : "master"), () => { input.Text = ""; return Task.CompletedTask; });
+        AddMemoryButton(buttons, "Clear " + (directory ? "folder" : "template"), () => { input.Text = ""; return Task.CompletedTask; });
         parent.Children.Add(buttons);
     }
 

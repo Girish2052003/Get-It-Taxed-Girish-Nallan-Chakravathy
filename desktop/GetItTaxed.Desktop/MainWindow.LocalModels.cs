@@ -9,7 +9,8 @@ namespace GetItTaxed.Desktop;
 
 public partial class MainWindow
 {
-    private StackPanel? localModelsPanel;
+    private bool readingLocalPage;
+    private readonly TextBlock localSystemDetails = new() { TextWrapping = TextWrapping.Wrap };
     private TextBlock? localModelsStatus;
     private TextBlock? localModelsProgress;
     private ComboBox? localInstalledModels;
@@ -36,23 +37,25 @@ public partial class MainWindow
 
     private void InitializeLocalModels()
     {
-        localModelsPanel = OptionalSection(ProvidersPage, "Local models");
+        var localModelsPanel = new StackPanel();
+        LocalModelsPage.Children.Add(new Border { Style = (Style)FindResource("Card"), Child = localModelsPanel });
+        localModelsPanel.Children.Add(new TextBlock { Text = "Run AI on this computer", Style = (Style)FindResource("CardTitle") });
         localModelsPanel.Children.Add(new TextBlock
         {
-            Text = "Run AI on this computer with Ollama. Import a runtime ZIP and GGUF models offline or allow downloads in Settings.",
+            Text = "Install Ollama, then start it and choose a model. You can import files offline or allow downloads in Settings.",
             Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 12)
         });
-        localModelsStatus = new TextBlock { Text = "Refresh to see the installed runtime and models.", TextWrapping = TextWrapping.Wrap };
+        localModelsStatus = new TextBlock { Text = "Choose Refresh to see the models on this computer.", TextWrapping = TextWrapping.Wrap };
         localModelsPanel.Children.Add(localModelsStatus);
         var runtimeButtons = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
-        AddLocalButton(runtimeButtons, "Install official native Ollama runtime", async () => await LocalJobAsync("runtime.install", new()));
-        AddLocalButton(runtimeButtons, "Import runtime ZIP", ImportLocalRuntimeAsync);
-        AddLocalButton(runtimeButtons, "Start runtime", StartLocalRuntimeAsync);
-        AddLocalButton(runtimeButtons, "Stop runtime", StopLocalRuntimeAsync);
+        AddLocalButton(runtimeButtons, "Install Ollama", async () => await LocalJobAsync("runtime.install", new()));
+        AddLocalButton(runtimeButtons, "Import Ollama ZIP", ImportLocalRuntimeAsync);
+        AddLocalButton(runtimeButtons, "Start Ollama", StartLocalRuntimeAsync);
+        AddLocalButton(runtimeButtons, "Stop Ollama", StopLocalRuntimeAsync);
         localRefreshButton = AddLocalButton(runtimeButtons, "Refresh", RefreshLocalModelsAsync, mutation: false);
         localModelsPanel.Children.Add(runtimeButtons);
         localModelsPanel.Children.Add(LocalLabel("Installed models"));
-        localInstalledModels = new ComboBox { MinWidth = 250, HorizontalAlignment = HorizontalAlignment.Stretch };
+        localInstalledModels = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
         localModelsPanel.Children.Add(localInstalledModels);
         var modelButtons = new WrapPanel();
         AddLocalButton(modelButtons, "Use for all agent roles", UseLocalModelAsync);
@@ -66,21 +69,21 @@ public partial class MainWindow
         localModelsPanel.Children.Add(modelButtons);
         localModelsPanel.Children.Add(new TextBlock
         {
-            Text = "Choose any installed model above to override a suggestion. Assigning or changing managed inference is available while idle. During an audit, select an existing provider profile for each role and use Apply models to current audit; its completed work and remaining budgets are retained.",
+            Text = "Use one model for all steps, or choose one per step in Settings. During an audit, use Settings to switch between saved models without losing progress.",
             Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 10)
         });
-        localModelsPanel.Children.Add(new TextBlock { Text = "Measured model recommendations", Style = (Style)FindResource("FieldLabel") });
-        localRecommendationSummary = new TextBlock { Text = "Measure this computer and its installed models to see available choices. Recommendations never assign a model automatically.", TextWrapping = TextWrapping.Wrap, Style = (Style)FindResource("Hint") };
-        localModelsPanel.Children.Add(localRecommendationSummary);
-        localRecommendations = new ComboBox { MinWidth = 250 };
-        localModelsPanel.Children.Add(localRecommendations);
+        var suggestions = OptionalSection(localModelsPanel, "Which model fits this computer?");
+        localRecommendationSummary = new TextBlock { Text = "Compare installed models with the memory available. You choose which model to use.", TextWrapping = TextWrapping.Wrap, Style = (Style)FindResource("Hint") };
+        suggestions.Children.Add(localRecommendationSummary);
+        localRecommendations = new ComboBox();
+        suggestions.Children.Add(localRecommendations);
         var recommendations = new WrapPanel();
         var measure = AddLocalButton(recommendations, "Measure and rank installed models", RefreshLocalModelRecommendationsAsync, mutation: false);
         localReadButtons.Add(measure);
         AddLocalButton(recommendations, "Select this recommendation", SelectLocalRecommendationAsync, mutation: false);
-        localModelsPanel.Children.Add(recommendations);
+        suggestions.Children.Add(recommendations);
         localRecommendationDetails = new TextBox { IsReadOnly = true, TextWrapping = TextWrapping.Wrap, AcceptsReturn = true, MaxHeight = 260, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-        localModelsPanel.Children.Add(new Expander { Header = "Measurements, assumptions and model fit details", Content = localRecommendationDetails });
+        suggestions.Children.Add(new Expander { Header = "Technical details", Content = localRecommendationDetails });
         localModelsPanel.Children.Add(LocalLabel("Model name for download or GGUF import"));
         localModelName = new TextBox { ToolTip = "Enter the model identifier from its publisher, or choose a name for your imported GGUF model." };
         localModelsPanel.Children.Add(localModelName);
@@ -96,13 +99,14 @@ public partial class MainWindow
         localModelsProgress = new TextBlock { TextWrapping = TextWrapping.Wrap, Style = (Style)FindResource("Hint"), Margin = new Thickness(0, 8, 0, 8) };
         localModelsPanel.Children.Add(localModelsProgress);
         var advanced = new StackPanel();
-        advanced.Children.Add(LocalLabel("Managed loopback endpoint"));
+        advanced.Children.Add(localSystemDetails);
+        advanced.Children.Add(LocalLabel("Ollama address on this computer"));
         localEndpoint = new TextBox { Text = "http://127.0.0.1:11435" };
         advanced.Children.Add(localEndpoint);
         advanced.Children.Add(LocalLabel("Runtime startup timeout in seconds (1–300)"));
         localStartupTimeout = new TextBox { Text = "60" };
         advanced.Children.Add(localStartupTimeout);
-        advanced.Children.Add(new TextBlock { Text = "Default: 60 seconds, including integrity checks and runtime initialization. An audit's remaining time can shorten this limit. Provider request timeouts and financial repair budgets are unchanged.", Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap });
+        advanced.Children.Add(new TextBlock { Text = "The default is 60 seconds, including file checks. If an audit has less time left, that limit still applies.", Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap });
         var runtimeOptions = new WrapPanel();
         AddLocalButton(runtimeOptions, "Save runtime options", SaveLocalRuntimeOptionsAsync);
         advanced.Children.Add(runtimeOptions);
@@ -120,7 +124,7 @@ public partial class MainWindow
             ["url"] = runtimeDownloadUrl.Text.Trim(), ["sha256"] = runtimeChecksum.Text.Trim()
         }));
         advanced.Children.Add(customDownload);
-        localModelsPanel.Children.Add(new Expander { Header = "Runtime options and integrity", Content = advanced, Margin = new Thickness(0, 10, 0, 0) });
+        localModelsPanel.Children.Add(new Expander { Header = "Ollama settings and file checks", Content = advanced, Margin = new Thickness(0, 10, 0, 0) });
         RefreshLocalModelsAvailability();
     }
 
@@ -128,7 +132,8 @@ public partial class MainWindow
 
     private Button AddLocalButton(Panel panel, string label, Func<Task> action, bool mutation = true)
     {
-        var button = new Button { Content = label, Margin = new Thickness(0, 8, 8, 0) };
+        var button = new Button { Content = label, ContentTemplate = (DataTemplate)FindResource("WrappedOption"),
+            Margin = new Thickness(0, 8, 8, 0) };
         button.Click += async (_, _) => await ExecuteUiAsync(async () =>
         {
             if (mutation) RequireIdleOperation();
@@ -141,8 +146,9 @@ public partial class MainWindow
 
     private void RefreshLocalModelsAvailability()
     {
-        bool available = ready && !closing && !savingSettings && !runningModelProbe;
-        foreach (var button in localMutationButtons) button.IsEnabled = CanRunIdleOperation;
+        bool available = ready && !closing && !savingSettings && !runningModelProbe && !readingLocalPage;
+        LocalModelsPage.IsEnabled = !savingSettings;
+        foreach (var button in localMutationButtons) button.IsEnabled = CanRunIdleOperation && !readingLocalPage;
         foreach (var button in localReadButtons) button.IsEnabled = available && !readingLocalRecommendations && !localModelsBusy;
         if (localRefreshButton is not null) localRefreshButton.IsEnabled = available && !localModelsBusy;
         if (localCancelButton is not null) localCancelButton.IsEnabled = ready && !closing && localModelsBusy;
@@ -154,8 +160,9 @@ public partial class MainWindow
     private async Task RefreshLocalModelsAsync()
     {
         int revision = localOptionsRevision;
+        var connected = engine;
         JsonObject status = await RequestAsync("models.local.status");
-        ApplyLocalModelsStatus(status, revision);
+        if (ready && !closing && ReferenceEquals(engine, connected)) ApplyLocalModelsStatus(status, revision);
     }
 
     private async Task UseLocalModelAsync()
@@ -169,7 +176,7 @@ public partial class MainWindow
             if (result["settings"] is JsonObject saved) LoadSettingsPreservingUpdateDraft(saved);
             else throw new EngineException("settings_response", "The engine did not confirm the saved local-model roles.");
         });
-        ShowNotice("Local model assigned. Run ‘Test configured models’ to check audit interpretation before using client data.");
+        ShowNotice("Model saved. In New audit, choose Test configured models before using client data.");
     }
 
     private async Task StopLocalRuntimeAsync()
@@ -205,7 +212,7 @@ public partial class MainWindow
         localRecommendationSummary.Text = result.Text("recommended_model").Length == 0
             ? "No measured fit can currently be recommended. You can select an installed model manually."
             : "Suggested from current measurements: " + result.Text("recommended_model");
-        localRecommendationSummary.Text += "\nFit is an estimate. Model compatibility and financial-audit quality are not established by this ranking. No settings were changed.";
+        localRecommendationSummary.Text += "\nThis only estimates memory use. Test the model before using it for an audit. Your settings are unchanged.";
         localRecommendationDetails.Text = result.ToJsonString(JsonFields.Indented);
     }
 
@@ -225,12 +232,13 @@ public partial class MainWindow
         if (localModelsStatus is null || localInstalledModels is null || localModelsProgress is null) return;
         bool installed = status["runtime"] is JsonObject;
         localModelsStatus.Text = status.Flag("reachable")
-            ? $"Runtime ready · {status.Text("server_version", "version unknown")} · {status.Text("endpoint")}"
-            : installed ? "Runtime installed. Start it to load or use a local model." : "No managed runtime installed yet.";
+            ? "Ollama is ready. Choose an installed model or add one below."
+            : installed ? "Choose Start Ollama to load your models." : "Install Ollama or import the ZIP file to get started.";
+        localSystemDetails.Text = $"Ollama {status.Text("server_version", "version unknown")} · {status.Text("endpoint")}";
         string recommendedArchitecture = status.Text("recommended_runtime_architecture");
-        if (recommendedArchitecture.Length > 0) localModelsStatus.Text += $" · Native runtime choice: {recommendedArchitecture.ToUpperInvariant()}";
+        if (recommendedArchitecture.Length > 0) localSystemDetails.Text += $" · Recommended version: {recommendedArchitecture.ToUpperInvariant()}";
         if (status["runtime"] is JsonObject runtime && runtime.Text("architecture").Length > 0)
-            localModelsStatus.Text += $" · Installed runtime: {runtime.Text("architecture").ToUpperInvariant()}";
+            localSystemDetails.Text += $" · Installed version: {runtime.Text("architecture").ToUpperInvariant()}";
         string? selected = localInstalledModels.SelectedItem as string;
         string[] models = status["models"].Entries().Select(m => m.Text("name")).Where(m => m.Length > 0).ToArray();
         localInstalledModels.ItemsSource = models;

@@ -312,31 +312,31 @@ public partial class MainWindow
             }
             wsSearchIndex.Add((group, string.Join(" ", terms)));
         }
-        var links = new (string Page, string Keywords)[]
+        var links = new (string Page, string Hint, string Keywords)[]
         {
-            ("Audit", "Audit execution, templates, source discovery, verification, report destination and ALIA permissions"),
-            ("History", "Reports, audit history, corrections, evidence and accepted baselines"),
-            ("Providers", "AI providers, credentials, API keys, endpoints, model discovery, reasoning and generation parameters"),
-            ("Runtime", "Hardware, workers, performance, timeouts, role routing, token budgets, network and privacy"),
-            ("Learning", "AICL algorithms, ML, storage, learning, ALIA, training, cache and libraries"),
-            ("Updates", "Updates, signatures, maintenance and rollback"),
-#if WINDOWS
-            ("Providers", "Local models and offline runtimes"), ("Runtime", "Audit memory and retained knowledge"),
-            ("Diagnostics", "Diagnostics and troubleshooting")
-#else
-            ("Local models", "Local models and offline runtimes"), ("Audit memory", "Audit memory and retained knowledge"),
-            ("Updates", "Diagnostics and troubleshooting")
-#endif
+            ("Audit", "Choose a template, source folder and where to save reports.", "execution discovery verification ALIA permissions"),
+            ("History", "Find past reports, check evidence or correct a result.", "corrections accepted baselines"),
+            ("Providers", "Add an AI service, enter an API key or test a connection.", "providers credentials endpoints model discovery reasoning generation parameters"),
+            ("Local models", "Install a model on this computer or use it offline.", "runtime Ollama GGUF ML packs libraries"),
+            ("Runtime", "Change internet access, work limits and display options.", "hardware workers performance timeouts roles routing token budgets network privacy"),
+            ("Audit memory", "Review past examples and decide which methods to keep.", "retained knowledge backup mapping"),
+            ("Learning", "Choose what the app may learn from your activity.", "AICL algorithms ML storage ALIA training cache libraries privacy"),
+            ("Updates", "Check for updates or go back to an earlier version.", "signatures maintenance rollback"),
+            ("Diagnostics", "Save a file to help solve a problem.", "support troubleshooting")
         };
         var destinations = OptionalSection(wsSettings, "Related pages", out var shortcuts);
-        foreach (var (page, keywords) in links)
+        var linkTerms = new List<string>();
+        foreach (var (page, hint, keywords) in links)
         {
             var row = WsRow(destinations);
-            string name = page switch { "Audit" => "New audit", "History" => "Audit history", "Providers" => "AI providers", "Runtime" => "Settings", "Diagnostics" => "Help & diagnostics", _ => page };
-            WsButton(row, "Open " + name, () => NavigateBehaviorPageAsync(page));
-            WsLabel(row, keywords).MaxWidth = 465; wsSearchIndex.Add((row, keywords + " " + page));
+            string caption = PageCaption(page);
+            WsButton(row, "Open " + caption, () => NavigateBehaviorPageAsync(page));
+            WsLabel(row, hint).MaxWidth = 465;
+            string terms = $"{page} {caption} {hint} {keywords}";
+            linkTerms.Add(terms);
+            wsSearchIndex.Add((row, terms));
         }
-        wsSearchIndex.Add((shortcuts, string.Join(" ", links.Select(link => link.Page + " " + link.Keywords))));
+        wsSearchIndex.Add((shortcuts, string.Join(" ", linkTerms)));
         FilterWorkspaceSettings();
     }
     private void FilterWorkspaceSettings()

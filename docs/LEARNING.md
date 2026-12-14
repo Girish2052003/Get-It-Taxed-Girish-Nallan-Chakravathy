@@ -254,7 +254,7 @@ verification remain the same exact execution contracts.
 
 ## 9. Add optional local libraries
 
-Open **Providers / Local models**, or use the shortcut in **Learning**, to see optional library groups, their uses,
+Open **Local models** and expand **Learning tools and models**, or use the shortcut in **Learning**, to see optional library groups, their uses,
 measured hardware information and their current missing requirements. You can
 import a trusted pack, select an explicitly configured compatible download, or
 provide its HTTPS URL and expected SHA-256. **Find published ML packs** explicitly

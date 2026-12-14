@@ -120,8 +120,17 @@ public partial class MainWindow
             BindingRequire(JsonNode.DeepEquals(extraFields.Read(), extension), "Switching editor modes changed nulls, booleans, arrays or numerical fields.");
             evidence["typed_and_optional_json_modes_preserve_values"] = true;
 
+            ShowNotice("Fix this entry before saving.", error: true);
             UpdatesNavigation.IsChecked = true;
-            BindingRequire(UpdatesPage.IsVisible, "The update preference controls were not displayed.");
+            BindingRequire(UpdatesPage.IsVisible && !NoticeBar.IsVisible && !UpdateMore.IsExpanded,
+                "The update page retained an unrelated error or exposed technical details.");
+            ShowNotice("Audit status unavailable.", error: true, applicationWide: true);
+            ProvidersNavigation.IsChecked = true;
+            BindingRequire(NoticeBar.IsVisible, "Switching pages hid an application warning.");
+            DismissNotice_Click(this, new RoutedEventArgs());
+            UpdatesNavigation.IsChecked = true;
+            BindingRequire(!NoticeBar.IsVisible, "A dismissed warning reappeared on navigation.");
+            evidence["page_notices_and_application_alerts"] = true;
             AutomaticUpdateCheck.IsChecked = true; AutomaticUpdateDownload.IsChecked = true;
             string draftName = "Unsaved provider draft retained"; ProfileName.Text = draftName;
             await SaveUpdateSourceAsync();
@@ -166,7 +175,13 @@ public partial class MainWindow
             BindingRequire(MaxWorkers.Text == hardwareRecommendation!.NumberText("recommended_workers") && automaticWorkers.IsChecked is false,
                 "The measured worker recommendation did not reach the manual worker controls.");
             evidence["measured_hardware_and_worker_binding"] = true;
-            ProvidersNavigation.IsChecked = true;
+            LocalModelsNavigation.IsChecked = true;
+            using (var readDeadline = new CancellationTokenSource(TimeSpan.FromMinutes(2)))
+                while (readingLocalPage) await Task.Delay(20, readDeadline.Token);
+            BindingRequire(currentPage == "Local models" && localInstalledModels!.IsVisible &&
+                !ProvidersPage.IsVisible && !RuntimePage.IsVisible && !memoryEnabled.IsVisible &&
+                mlPackSection.IsVisible && !mlPackSection.IsExpanded && pages.Values.Count(p => p.IsVisible) == 1,
+                "Local models and optional packs do not have a dedicated page.");
             await RefreshLocalModelRecommendationsAsync();
             BindingRequire(localRecommendationDetails!.Text.Length > 0, "The local model recommendation result was not rendered.");
             evidence["measured_local_model_recommendation_read"] = true;
@@ -199,7 +214,25 @@ public partial class MainWindow
                 localOptionsDirty = false; localOptionsRevision++; ApplyLocalRuntimeOptions(originalRuntime);
             }
 
-            RuntimeNavigation.IsChecked = true;
+            AuditMemoryNavigation.IsChecked = true;
+            using (var readDeadline = new CancellationTokenSource(TimeSpan.FromMinutes(2)))
+                while (readingMemoryPage) await Task.Delay(20, readDeadline.Token);
+            BindingRequire(currentPage == "Audit memory" && memoryEnabled.IsVisible && savedMemoryChoices.HasValue &&
+                !RuntimePage.IsVisible && !localInstalledModels!.IsVisible && !historicalReports.IsVisible &&
+                !selectedMemoryActions.IsVisible && pages.Values.Count(p => p.IsVisible) == 1,
+                "Audit memory did not load on its own page or exposed unrelated controls.");
+            bool previousChoice = memoryEnabled.IsChecked is true;
+            memoryEnabled.IsChecked = !previousChoice;
+            UpdatesNavigation.IsChecked = true;
+            await NavigateBehaviorPageAsync("Audit memory");
+            using (var readDeadline = new CancellationTokenSource(TimeSpan.FromMinutes(2)))
+                while (readingMemoryPage) await Task.Delay(20, readDeadline.Token);
+            BindingRequire(memoryEnabled.IsChecked == !previousChoice && memoryEnabled.IsVisible,
+                "Returning to the memory page erased an unsaved preference.");
+            memoryEnabled.IsChecked = previousChoice;
+            memoryImports.IsExpanded = true;
+            await AwaitProbeLayoutAsync();
+            evidence["distinct_model_and_memory_pages_keep_drafts"] = true;
             memoryCompany.Text = "Example Trading"; memoryHistoryTitle.Text = "Synthetic Windows report-only example";
             historicalTemplate.Text = ""; historicalSource.Text = "";
             historicalReports.Text = string.Join(Environment.NewLine, demonstration["reports"].Entries().Select(r => r.TextValue(r.Text("path"))));
@@ -222,7 +255,7 @@ public partial class MainWindow
             await RefreshMemoryAsync();
             memoryEntries.SelectedItem = memoryEntries.ItemsSource.Cast<MemoryRow>().Single(row => row.Id == ratedMapping.Text("id"));
             RefreshMemoryAvailability();
-            BindingRequire(memoryUsefulButton?.IsEnabled is true && memoryNotUsefulButton?.IsEnabled is true,
+            BindingRequire(selectedMemoryActions.IsVisible && memoryUsefulButton?.IsEnabled is true && memoryNotUsefulButton?.IsEnabled is true,
                 "Approved memory usefulness controls are unavailable.");
             await SubmitMemoryUsefulnessAsync(true);
             await SubmitMemoryUsefulnessAsync(false);

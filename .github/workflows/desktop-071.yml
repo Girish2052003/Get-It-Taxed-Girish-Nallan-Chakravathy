@@ -1,0 +1,756 @@
+# One use. The original signed 0.7.1 update and its release checks stay separate.
+name: Verify and package 0.7.1 desktop refresh
+'on':
+  push:
+    branches:
+    - ui/desktop-071
+permissions:
+  contents: read
+  actions: read
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  AVALONIA_TELEMETRY_OPTOUT: '1'
+concurrency:
+  group: desktop-refresh-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  targets:
+    name: Select current native evidence targets
+    runs-on: ubuntu-latest
+    outputs:
+      posix: ${{ steps.select.outputs.posix }}
+      universal_posix_build: ${{ steps.select.outputs.universal_posix_build }}
+      universal_posix_install: ${{ steps.select.outputs.universal_posix_install }}
+      publication_allowed: ${{ steps.select.outputs.publication_allowed }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+    - name: Require the previously checked engine, native packaging and test code
+      run: |-
+        set -euo pipefail
+        base=710b7822d612d93165fc5944a0240840e8111be2
+        git merge-base --is-ancestor "$base" HEAD
+        git diff --exit-code "$base" HEAD -- engine scripts packaging .github/workflows/build.yml
+        gh api "repos/$GITHUB_REPOSITORY/actions/runs/49363820882/jobs?per_page=100" > "$RUNNER_TEMP/previous.json"
+        python3 - <<'PYTEST'
+        import json, os, pathlib
+        jobs = json.loads((pathlib.Path(os.environ["RUNNER_TEMP"])/"previous.json").read_text())["jobs"]
+        for prefix, minimum in [("Windows (",3),("Native desktop (linux",2),("engine",1)]:
+            group = [j for j in jobs if j["name"].startswith(prefix)]
+            assert len(group) >= minimum and all(j["conclusion"]=="success" and j["head_sha"]=="710b7822d612d93165fc5944a0240840e8111be2" for j in group)
+        PYTEST
+      env:
+        GH_TOKEN: ${{ github.token }}
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Select complete current platform gates
+      id: select
+      env:
+        BUILD_EVENT: ${{ github.event_name }}
+        BUILD_SCOPE: ${{ inputs.platform_scope || 'windows-linux' }}
+      run: python scripts/select_build_targets.py --event "$BUILD_EVENT" --scope "$BUILD_SCOPE" --github-output "$GITHUB_OUTPUT"
+  layout:
+    name: Display ${{ matrix.project }} ${{ matrix.width }}
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - host: windows-2022
+          project: Desktop
+          width: 1366
+        - host: windows-2022
+          project: Desktop
+          width: 1024
+        - host: ubuntu-24.04
+          project: CrossPlatform
+          width: 1366
+    env:
+      PROJECT: ${{ matrix.project }}
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      AVALONIA_TELEMETRY_OPTOUT: '1'
+    defaults:
+      run:
+        shell: bash
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+    - uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: 10.0.x
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Build unmodified desktop
+      run: dotnet build "desktop/GetItTaxed.$PROJECT" --configuration Release
+    - name: Set up a disposable Linux desktop
+      if: runner.os == 'Linux'
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y --no-install-recommends xvfb xauth openbox imagemagick libx11-6 libice6 libsm6 libfontconfig1 libglib2.0-0 libgl1 libicu74 libssl3 zlib1g gnome-keyring dbus-x11 fonts-dejavu-core
+    - name: Request the reported display size on the disposable Windows runner
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        if (Get-Command Set-DisplayResolution -ErrorAction SilentlyContinue) {
+          try { Set-DisplayResolution -Width ${{ matrix.width }} -Height 768 -Force -ErrorAction Stop }
+          catch { Write-Host "Using the runner's native resolution" }
+        }
+        exit 0
+    - name: Install local audit engine dependencies
+      run: python -m pip install -r engine/requirements.txt
+    - name: Attach a temporary screenshot observer in the runner checkout
+      run: |
+        python - <<'PY'
+        import os, pathlib
+        win = os.name == 'nt'
+        parent = pathlib.Path('desktop') / ('GetItTaxed.' + os.environ['PROJECT'])
+        source = parent / ('MainWindow.xaml.cs' if win else 'MainWindow.cs')
+        data = source.read_text(encoding="utf-8-sig")
+        hook = 'InitializeAdaptiveVisuals();'
+        assert data.count(hook) == 1
+        event = 'Loaded' if win else 'Opened'
+        source.write_text(data.replace(hook,hook + '\n        ' + event + ' += async (_, _) => await CaptureForReviewAsync();'), encoding="utf-8")
+        PY
+        cat > "desktop/GetItTaxed.$PROJECT/CaptureForReview.cs" <<'CS'
+        using System.IO;
+        using System.Diagnostics;
+        using System.Text.Json.Nodes;
+        #if WINDOWS
+        using System.Windows;
+        using System.Windows.Interop;
+        using System.Windows.Media;
+        using System.Windows.Media.Imaging;
+        using System.Runtime.InteropServices;
+        #endif
+        namespace GetItTaxed.Desktop;
+        public partial class MainWindow
+        {
+            private static readonly string ReviewRoot = Environment.GetEnvironmentVariable("SCREENSHOT_DIRECTORY")!;
+            private static void RecordLayout(string s) => File.AppendAllText(Path.Combine(ReviewRoot, "layout.txt"), s + Environment.NewLine);
+        #if WINDOWS
+            [StructLayout(LayoutKind.Sequential)] private struct CaptureBounds { internal int X, Y, Right, Bottom; }
+            [DllImport("user32.dll", EntryPoint="GetWindowRect")] private static extern bool CaptureGetWindowRect(IntPtr window, out CaptureBounds rect);
+            [DllImport("user32.dll")] private static extern IntPtr GetWindowDC(IntPtr window);
+            [DllImport("user32.dll")] private static extern int ReleaseDC(IntPtr window, IntPtr dc);
+            [DllImport("user32.dll")] private static extern bool PrintWindow(IntPtr window, IntPtr dc, uint options);
+            [DllImport("gdi32.dll")] private static extern IntPtr CreateCompatibleBitmap(IntPtr dc, int width, int height);
+            [DllImport("gdi32.dll")] private static extern IntPtr CreateCompatibleDC(IntPtr dc);
+            [DllImport("gdi32.dll")] private static extern IntPtr SelectObject(IntPtr dc, IntPtr item);
+            [DllImport("gdi32.dll")] private static extern bool DeleteObject(IntPtr item);
+            [DllImport("gdi32.dll")] private static extern bool DeleteDC(IntPtr dc);
+            private static void WriteCapture(string label, BitmapSource picture)
+            {
+                var encoder = new PngBitmapEncoder();
+                encoder.Frames.Add(BitmapFrame.Create(picture));
+                using var stream = File.Create(Path.Combine(ReviewRoot, label + ".png"));
+                encoder.Save(stream);
+            }
+            private void CaptureFrame(string name)
+            {
+                var hwnd = new WindowInteropHelper(this).Handle;
+                if (!CaptureGetWindowRect(hwnd, out var r)) return;
+                var w = r.Right - r.X;
+                var h = r.Bottom - r.Y;
+                RecordLayout($"Window in pixels {r.X},{r.Y} through {r.Right},{r.Bottom} / work area in DIP {SystemParameters.WorkArea}");
+                var source = GetWindowDC(hwnd);
+                var dc = CreateCompatibleDC(source);
+                var image = CreateCompatibleBitmap(source, w, h);
+                var old = SelectObject(dc, image);
+                try
+                {
+                    if (PrintWindow(hwnd, dc, 2))
+                        WriteCapture(name + "-window", Imaging.CreateBitmapSourceFromHBitmap(image, IntPtr.Zero,
+                            Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions()));
+                }
+                finally
+                {
+                    SelectObject(dc, old);
+                    DeleteObject(image);
+                    DeleteDC(dc);
+                    ReleaseDC(hwnd, source);
+                }
+            }
+        #endif
+            private async Task RecordScreenshotAsync(string name)
+            {
+                await Task.Delay(650);
+        #if WINDOWS
+                RecordLayout($"{name} {ActualWidth:0} x {ActualHeight:0} DIP, sidebar {VisualSidebar.ActualWidth:0}, type {FontSize:0.#}, prompt {wsPrompt.FontSize:0.#}");
+                var bmp = new RenderTargetBitmap((int)Math.Ceiling(VisualShell.ActualWidth), (int)Math.Ceiling(VisualShell.ActualHeight),
+                    96, 96, PixelFormats.Pbgra32);
+                bmp.Render(VisualShell);
+                WriteCapture(name, bmp);
+                CaptureFrame(name);
+        #else
+                RecordLayout($"{name} {Bounds.Width:0} x {Bounds.Height:0} DIP, scale {RenderScaling}, sidebar {(VisualSidebar.IsVisible ? VisualSidebar.Bounds.Width : 0):0}, type {FontSize:0.#}, prompt {wsPrompt.FontSize:0.#}");
+                var options = new ProcessStartInfo("import") { UseShellExecute = false };
+                foreach (var arg in new[] { "-silent", "-window", "root", Path.Combine(ReviewRoot, name + ".png") }) options.ArgumentList.Add(arg);
+                using var process = Process.Start(options)!;
+                await process.WaitForExitAsync();
+                if (process.ExitCode != 0) throw new InvalidOperationException("Failed to capture private Xvfb desktop");
+        #endif
+            }
+            private async Task CaptureForReviewAsync()
+            {
+                if (IntelligenceProbe) return;
+                if (IntelligenceProbe) return;
+                try
+                {
+                    for (int i = 0; i < 180 && !(ready && wsConfig.ContainsKey("effective")); i++) await Task.Delay(250);
+                    await RecordScreenshotAsync("00-startup");
+                    if (!ready || !wsConfig.ContainsKey("effective")) throw new InvalidOperationException("The private engine or workspace has not become ready.");
+                    if (Environment.GetEnvironmentVariable("SCREENSHOT_DETAIL") == "full")
+                    {
+                        foreach (string page in pages.Keys.ToArray())
+                        {
+                            if (page == "Workspace") continue;
+                            await NavigateBehaviorPageAsync(page);
+                            await RecordScreenshotAsync("page-" + page.Replace(' ', '-'));
+                        }
+                        await NavigateBehaviorPageAsync("Workspace");
+                        foreach (var (w,h) in new[] { (1342,700), (1068,558), (760,460) })
+                        {
+        #if WINDOWS
+                            Left = 12; Top = 12;
+        #else
+                            Position = new Avalonia.PixelPoint(10,10);
+        #endif
+                            Width = w;
+                            Height = h;
+                            await RecordScreenshotAsync($"resize-request-{w}x{h}");
+                        }
+                        Width = 1068; Height = 558;
+                        systemPreview = ObserveSystem() with { Scale = 150 };
+                        var options = WsEffective.DeepClone().AsObject();
+                        options["theme"] = "dark";
+                        options["follow_accessibility"] = true;
+                        PreviewAdaptiveVisuals(options);
+                        await RecordScreenshotAsync("text-150-dark");
+                    }
+                    if (Environment.GetEnvironmentVariable("SCREENSHOT_DETAIL") == "wide")
+                    {
+                        Width = 1550; Height = 860;
+        #if !WINDOWS
+                        Position = new Avalonia.PixelPoint(10,10);
+        #endif
+                        await RecordScreenshotAsync("wide");
+                    }
+                    if (Environment.GetEnvironmentVariable("SCREENSHOT_DETAIL") == "full")
+                    {
+                        RecordLayout("Running native form integration with a fresh engine and display probe.");
+                        var probeWindow = new MainWindow(true);
+                        probeWindow.Show();
+                        await Task.Delay(250);
+                        var state = Directory.CreateTempSubdirectory("GetItTaxed-Standalone-").FullName;
+                        await using var testClient = EngineClient.Start(state);
+                        var demo = await testClient.RequestAsync("demo.start");
+                        string id = demo.Text("run_id");
+                        do
+                        {
+                            await Task.Delay(150);
+                            demo = await testClient.RequestAsync("audit.status", new JsonObject { ["run_id"] = id });
+                        } while (RunIsBusy(demo));
+                        var result = await probeWindow.ExerciseControlBindingsAsync(testClient, demo, state);
+                        RecordLayout("ExerciseControlBindingsAsync PASS " + result["workspace"]!["responsive_layout"]!.ToJsonString());
+                        probeWindow.Close();
+                    }
+                    await StopEngineAsync();
+                    Environment.Exit(0);
+                }
+                catch (Exception ex)
+                {
+                    RecordLayout(ex.ToString());
+                    Environment.Exit(1);
+                }
+            }
+        }
+        CS
+        dotnet build "desktop/GetItTaxed.$PROJECT" --configuration Release --no-restore
+    - name: Open real windows using only fresh hosted-runner profiles
+      run: |
+        python - <<'PY'
+        import os, pathlib, sys, subprocess
+        win = os.name == 'nt'
+        project = pathlib.Path('desktop') / ('GetItTaxed.' + os.environ['PROJECT'])
+        exe = project / 'bin/Release' / ('net10.0-windows' if win else 'net10.0') / 'GetItTaxed.Desktop.dll'
+        assert exe.exists(), exe
+        tests = [('native', '1', 'full')] if win else [('1366x768', '1', 'full'), ('1366x768', '1.25', 'startup'), ('1920x1080', '1', 'wide')]
+        failures = []
+        for geometry, factor, detail in tests:
+            out = pathlib.Path('captures', geometry+'-scale-'+factor).resolve()
+            out.mkdir(parents=True)
+            env = dict(os.environ, GETITTAXED_PYTHON=sys.executable, GETITTAXED_ENGINE_DIR=str(pathlib.Path("engine").resolve()),
+                       SCREENSHOT_DIRECTORY=str(out), SCREENSHOT_DETAIL=detail)
+            cmd = [str(exe.resolve().with_suffix('.exe'))] if win else ['dotnet',str(exe.resolve())]
+            if not win:
+                env.update(AVALONIA_SCREEN_SCALE_FACTORS=factor,XDG_DATA_HOME=str(pathlib.Path(os.environ['RUNNER_TEMP'],out.name).resolve()))
+                cmd=['dbus-run-session','--','xvfb-run','-a','-s','-screen 0 '+geometry+'x24',
+                     'bash','-c','openbox >/dev/null 2>&1 & sleep 1; exec "$@"','capture',*cmd]
+            try:
+                subprocess.run(cmd,env=env,timeout=580,check=True)
+                assert (out/'00-startup.png').stat().st_size>10000, 'Blank window'
+            except (subprocess.SubprocessError, OSError, AssertionError) as error:
+                failures.append(f'{out.name} {error}')
+            finally:
+                log = out / 'layout.txt'
+                if log.exists(): print(log.read_text(encoding='utf-8'))
+        if failures: raise SystemExit('\n'.join(failures))
+        PY
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: desktop-screens-${{ matrix.width }}-${{ matrix.project }}
+        path: captures/
+        if-no-files-found: warn
+        retention-days: 3
+  windows:
+    runs-on: ${{ matrix.runner }}
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: 3.12.10
+        architecture: ${{ matrix.architecture }}
+    - uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: 10.0.x
+    - name: Verify native Microsoft runtime toolchain
+      shell: pwsh
+      run: ./packaging/check-crt.ps1 -Architecture ${{ matrix.architecture }} -EvidencePath artifacts/crt-preflight.json
+    - name: Install build dependencies
+      id: dependencies
+      shell: pwsh
+      run: |
+        python scripts/windows_runtime.py requirements --architecture '${{ matrix.architecture }}' --requirements engine/requirements.txt --output artifacts/windows-build-requirements.txt
+        if ($LASTEXITCODE -ne 0) { throw 'Windows dependency selection failed.' }
+        python -m pip install -r artifacts/windows-build-requirements.txt -r engine/requirements-dev.txt
+        if ($LASTEXITCODE -ne 0) { throw 'Windows build dependency installation failed.' }
+    - name: Ensure installer compiler
+      shell: pwsh
+      run: |
+        if (-not (Test-Path 'C:/Program Files (x86)/Inno Setup 6/ISCC.exe')) { choco install innosetup -y --no-progress }
+    - name: Compile all installer architecture choices
+      id: installer-choices
+      shell: pwsh
+      run: ./packaging/test-installer-compile.ps1
+    - name: Check corrected Windows boundaries before the full suite
+      shell: pwsh
+      run: |
+        $checks = @(
+          'engine.tests.test_archive_decoder_build',
+          'engine.tests.test_ml_change_guards',
+          'engine.tests.test_ml_request_admission',
+          'engine.tests.test_alia_source_scan',
+          'engine.tests.test_alia_runtime_operations.PermissionsAndRetention.test_source_scan_hint_is_repeatable_and_does_not_follow_links',
+          'engine.tests.test_ml_library_packs.LibraryPackTests.test_unchanged_pack_uses_stat_cache_and_mutation_is_rejected',
+          'engine.tests.test_source_archives.ArchiveEvidenceTests.test_unsafe_names_links_case_collisions_and_encryption_do_not_leak_a_prefix_population',
+          'engine.tests.test_source_snapshot.SourceSnapshotTests.test_windows_reparse_directory_is_not_traversed_and_file_is_not_read',
+          'engine.tests.test_legacy_credit_payment_recipes.ReviewedOriginalCreditPaymentTests.test_receipt_is_pinned_to_effective_original_bodies_and_probe',
+          'engine.tests.test_legacy_stock_expiry_recipes.OriginalStockExpiryTests.test_receipt_pins_effective_source_and_records_actual_function_entries',
+          'engine.tests.test_legacy_margin_cost_characterization.OriginalMarginCostCharacterization.test_receipt_pins_effective_source_probe_and_actual_entries',
+          'engine.tests.test_v06_requirements.FormalReleaseGateTests.test_exact_supplied_requirements_cannot_be_removed_renamed_or_declared_complete_without_implementation',
+          'engine.tests.test_alia_runtime.PolicyAndOwnership.test_persistent_permission_poll_closes_allowed_denied_and_failed_database_reads',
+          'engine.tests.test_alia_runtime.NativeDetachedRuntime.test_gui_close_preserves_real_learning_and_update_quiescence_stops_processes',
+          'engine.tests.test_audit_memory.MemoryAuditObservationTests',
+          'engine.tests.test_audit_memory.AuditMemoryTests.test_two_branch_service_learns_then_uses_current_threshold_and_current_amounts'
+        )
+        python -m unittest -v @checks 2>&1 | Tee-Object -FilePath artifacts/windows-boundaries.log
+        if ($LASTEXITCODE -ne 0) { throw 'Windows boundary checks failed; detailed evidence is retained.' }
+      env:
+        PYTHONPATH: engine
+    - name: Exercise local runtime with measured controller and inference architectures
+      if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+      env:
+        GETITTAXED_TEST_GITHUB_TOKEN: ${{ github.token }}
+      shell: pwsh
+      run: |
+        $options = @()
+        if ('${{ matrix.architecture }}' -eq 'x86') { $options += '--allow-wow64-controller' }
+        python scripts/verify_managed_runtime.py --data-dir artifacts/managed-runtime-check --evidence artifacts/managed-runtime-validation.json @options
+        if ($LASTEXITCODE -ne 0) { throw 'Official native runtime lifecycle acceptance failed.' }
+    - name: Preserve native model evidence before packaging
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: Native-model-evidence-win-${{ matrix.architecture }}
+        path: artifacts/managed-runtime-validation.json
+        if-no-files-found: warn
+    - name: Build, install, and test deployment
+      id: native-build
+      if: ${{ !cancelled() && steps.dependencies.outcome == 'success' && steps.installer-choices.outcome == 'success' }}
+      shell: pwsh
+      run: |
+        $options = @{}
+        if ('${{ matrix.architecture }}' -eq 'x86') { $options.AllowCompatibilityHost = $true }
+        ./packaging/build.ps1 -Architecture ${{ matrix.architecture }} @options
+    - name: Save tested deployment
+      if: ${{ !cancelled() && steps.native-build.outcome == 'success' }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: GetItTaxed-Windows-${{ matrix.architecture }}
+        path: |
+          artifacts/GetItTaxed-*-Setup.exe
+          artifacts/GetItTaxed-*-Windows-${{ matrix.architecture }}.zip
+          artifacts/bundled-demo-log.jsonl
+        retention-days: 30
+    - name: Save build evidence
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: Windows-validation-evidence-${{ matrix.architecture }}
+        path: |
+          artifacts/windows-demo/**/run-manifest.json
+          artifacts/installed-demo/**/run-manifest.json
+          artifacts/installed-demo/desktop-integration.json
+          artifacts/installed-demo/desktop-health-failed.txt
+          artifacts/install-smoke/update-recovery.log
+          artifacts/bundled-demo-log.jsonl
+          artifacts/update-validation.json
+          artifacts/alia-installed.json
+
+          artifacts/native-architecture.json
+          artifacts/installed-native-architecture.json
+          artifacts/runtime-preparation.json
+          artifacts/python-dependency-install.json
+          artifacts/dependency-selection.json
+          artifacts/managed-runtime-validation.json
+          artifacts/crt-preflight.json
+          artifacts/crt-bundle-validation.json
+          artifacts/desktop-coordination.json
+          artifacts/portable-integrity.json
+          artifacts/*-engine.json
+          artifacts/*-launcher.json
+          artifacts/*-update-recovery.log
+        if-no-files-found: ignore
+    name: Windows (${{ matrix.architecture }}; ${{ matrix.execution }})
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - architecture: x64
+          runner: windows-2022
+          execution: native
+        - architecture: arm64
+          runner: windows-11-arm
+          execution: native
+        - architecture: x86
+          runner: windows-2022
+          execution: WOW64 on x64
+    needs:
+    - targets
+  posix:
+    name: Native desktop (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.targets.outputs.posix) }}
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+        architecture: ${{ matrix.architecture }}
+    - uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: 10.0.x
+    - name: Install native Linux desktop and credential services
+      if: runner.os == 'Linux'
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y xvfb xauth libx11-6 libice6 libsm6 libfontconfig1 libglib2.0-0 libgl1 libicu74 libssl3 zlib1g gnome-keyring dbus-x11 binutils
+    - name: Install native build dependencies
+      id: dependencies
+      run: python -m pip install -r engine/requirements.txt -r engine/requirements-dev.txt
+    - name: Prepare the real Linux current-user service manager
+      if: runner.os == 'Linux'
+      id: alia-user-service
+      shell: bash
+      run: |
+        alia_uid=$(id -u)
+        alia_linger=$(loginctl show-user "$alia_uid" --property=Linger --value 2>/dev/null || true)
+        if [ "$alia_linger" != yes ]; then alia_linger=no; fi
+        echo "previous_linger=$alia_linger" >> "$GITHUB_OUTPUT"
+        sudo loginctl enable-linger "$alia_uid"
+        sudo systemctl start "user@$alia_uid.service"
+        echo "GETITTAXED_ALIA_USER_RUNTIME_DIR=/run/user/$alia_uid" >> "$GITHUB_ENV"
+        XDG_RUNTIME_DIR="/run/user/$alia_uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$alia_uid/bus" systemctl --user show-environment > /dev/null
+    - name: Verify real native credential persistence and locking
+      if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+      timeout-minutes: 3
+      run: python scripts/verify_native_credentials.py --report artifacts/native-credentials.json
+    - name: Exercise official native local inference and model lifecycle
+      if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+      env:
+        GETITTAXED_TEST_GITHUB_TOKEN: ${{ github.token }}
+      run: python scripts/verify_managed_runtime_posix.py --data-dir artifacts/managed-runtime-check --evidence artifacts/managed-runtime-validation.json
+    - name: Preserve native model evidence before packaging
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: Native-model-evidence-${{ matrix.platform }}
+        path: artifacts/managed-runtime-validation.json
+        if-no-files-found: warn
+    - name: Build, install, open native desktop and verify private-engine reports
+      id: native-build
+      if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+      shell: bash
+      run: |
+        if [ "$RUNNER_OS" = Linux ]; then
+          xvfb-run -a -s '-screen 0 1600x1000x24' python packaging/build-posix.py --platform '${{ matrix.platform }}' --output artifacts
+        else
+          python packaging/build-posix.py --platform '${{ matrix.platform }}' --output artifacts
+        fi
+    - name: Save tested native packages
+      if: ${{ !cancelled() && steps.native-build.outcome == 'success' }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: GetItTaxed-${{ matrix.platform }}
+        path: |
+          artifacts/GetItTaxed-*.zip
+          artifacts/GetItTaxed-*.deb
+          artifacts/GetItTaxed-*.tar.gz
+          artifacts/GetItTaxed-*.pkg
+          artifacts/GetItTaxed-*.dmg
+        if-no-files-found: error
+        retention-days: 30
+    - name: Preserve native acceptance evidence
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: POSIX-validation-evidence-${{ matrix.platform }}
+        path: |
+          artifacts/native-credentials.json
+          artifacts/managed-runtime-validation.json
+          artifacts/runtime-preparation.json
+          artifacts/native-architecture.json
+          artifacts/installed-native-architecture.json
+          artifacts/portable-integrity.json
+          artifacts/installer-validation.json
+          artifacts/update-validation.json
+          artifacts/alia-installed.json
+          artifacts/posix-build.json
+          artifacts/installed-demo/desktop-integration.json
+          artifacts/installed-demo/desktop-health-failed.txt
+          artifacts/installed-demo/**/run-manifest.json
+        if-no-files-found: warn
+    - name: Restore the runner's prior user-manager choice
+      if: ${{ always() && runner.os == 'Linux' && steps.alia-user-service.outputs.previous_linger == 'no' }}
+      run: sudo loginctl disable-linger "$(id -u)"
+    needs:
+    - targets
+  universal-build:
+    name: Assemble universal installer
+    if: ${{ !cancelled() }}
+    needs:
+    - windows
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: 3.12.10
+    - run: python -m pip install -r engine/requirements.txt
+    - uses: actions/download-artifact@v4
+      with:
+        name: GetItTaxed-Windows-x64
+        path: tested/x64
+    - uses: actions/download-artifact@v4
+      with:
+        name: GetItTaxed-Windows-arm64
+        path: tested/arm64
+    - uses: actions/download-artifact@v4
+      with:
+        name: GetItTaxed-Windows-x86
+        path: tested/x86
+    - name: Ensure installer compiler
+      shell: pwsh
+      run: |
+        if (-not (Test-Path 'C:/Program Files (x86)/Inno Setup 6/ISCC.exe')) { choco install innosetup -y --no-progress }
+    - name: Assemble exact native packages
+      shell: pwsh
+      run: |-
+        $version = (Get-Content engine/getittaxed/__init__.py -Raw | Select-String '"(\d+\.\d+\.\d+)"').Matches[0].Groups[1].Value
+        ./packaging/build-universal.ps1 -Version $version -X64Portable "tested/x64/GetItTaxed-$version-Windows-x64.zip" -Arm64Portable "tested/arm64/GetItTaxed-$version-Windows-arm64.zip" -X86Portable "tested/x86/GetItTaxed-$version-Windows-x86.zip" -OutputDirectory artifacts -EnableX64OnArm64
+    - uses: actions/upload-artifact@v4
+      with:
+        name: GetItTaxed-Universal
+        path: |-
+          artifacts/GetItTaxed-*-Setup.exe
+          artifacts/universal-build.json
+  universal-install:
+    name: Universal installer (${{ matrix.case }})
+    if: ${{ !cancelled() && needs['universal-build'].result == 'success' }}
+    needs:
+    - universal-build
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - case: x64-native
+          runner: windows-2022
+          python: x64
+          choice: auto
+          platform: win-x64
+        - case: arm64-native
+          runner: windows-11-arm
+          python: arm64
+          choice: auto
+          platform: win-arm64
+        - case: arm64-compatible-x64
+          runner: windows-11-arm
+          python: arm64
+          choice: x64
+          platform: win-x64
+        - case: x64-compatible-x86
+          runner: windows-2022
+          python: x64
+          choice: x86
+          platform: win-x86
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: 3.12.10
+        architecture: ${{ matrix.python }}
+    - run: python -m pip install -r engine/requirements.txt
+    - uses: actions/download-artifact@v4
+      with:
+        name: GetItTaxed-Universal
+        path: tested
+    - name: Install, select architecture, migrate and audit
+      shell: pwsh
+      run: |-
+        $setup = (Get-ChildItem tested/GetItTaxed-*-Setup.exe).FullName
+        python scripts/verify_installer_architecture.py $setup installed-universal tested/universal-${{ matrix.case }}.json --architecture ${{ matrix.choice }} --expected-platform ${{ matrix.platform }} --x86-included
+        if ($LASTEXITCODE -ne 0) { throw 'Universal installer acceptance failed.' }
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: Universal-installer-evidence-${{ matrix.case }}
+        path: |
+          tested/universal-${{ matrix.case }}.json
+          tested/universal-${{ matrix.case }}-logs/**
+          tested/universal-${{ matrix.case }}-desktop-demo/desktop-integration.json
+          tested/universal-${{ matrix.case }}-desktop-demo/desktop-health-failed.txt
+          tested/universal-${{ matrix.case }}-desktop-demo/**/run-manifest.json
+        if-no-files-found: warn
+  universal-posix-build:
+    name: Assemble universal ${{ matrix.label }} installers
+    if: ${{ !cancelled() }}
+    needs:
+    - posix
+    - targets
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.targets.outputs.universal_posix_build) }}
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - run: python -m pip install -r engine/requirements.txt
+    - uses: actions/download-artifact@v4
+      with:
+        name: GetItTaxed-${{ matrix.os }}-x64
+        path: tested/x64
+    - uses: actions/download-artifact@v4
+      with:
+        name: GetItTaxed-${{ matrix.os }}-arm64
+        path: tested/arm64
+    - uses: actions/download-artifact@v4
+      with:
+        name: POSIX-validation-evidence-${{ matrix.os }}-x64
+        path: tested/x64
+    - uses: actions/download-artifact@v4
+      with:
+        name: POSIX-validation-evidence-${{ matrix.os }}-arm64
+        path: tested/arm64
+    - name: Assemble exact tested native payloads
+      shell: bash
+      run: |
+        version=$(PYTHONPATH=engine python -c 'from getittaxed import __version__; print(__version__)')
+        python packaging/build-universal-posix.py --os '${{ matrix.os }}' --version "$version" --x64-portable "tested/x64/GetItTaxed-$version-${{ matrix.label }}-x64.zip" --arm64-portable "tested/arm64/GetItTaxed-$version-${{ matrix.label }}-arm64.zip" --output artifacts
+        cp artifacts/universal-posix-build.json 'artifacts/universal-posix-build-${{ matrix.os }}.json'
+    - uses: actions/upload-artifact@v4
+      with:
+        name: GetItTaxed-Universal-${{ matrix.os }}
+        path: |
+          artifacts/GetItTaxed-*-Universal.deb
+          artifacts/GetItTaxed-*-Universal.tar.gz
+          artifacts/GetItTaxed-*-Universal.pkg
+          artifacts/universal-posix-build-${{ matrix.os }}.json
+        if-no-files-found: error
+        retention-days: 30
+  universal-posix-install:
+    name: Universal installer (${{ matrix.case }})
+    if: ${{ !cancelled() && needs.targets.result == 'success' }}
+    needs:
+    - universal-posix-build
+    - targets
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.targets.outputs.universal_posix_install) }}
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Install native Linux desktop services
+      if: runner.os == 'Linux'
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y xvfb xauth libx11-6 libice6 libsm6 libfontconfig1 libglib2.0-0 libgl1 libicu74 libssl3 zlib1g gnome-keyring dbus-x11 binutils
+    - run: python -m pip install -r engine/requirements.txt
+    - uses: actions/download-artifact@v4
+      with:
+        name: GetItTaxed-Universal-${{ matrix.os }}
+        path: tested
+    - name: Install automatic native choice and verify actual desktop reports
+      shell: bash
+      run: |
+        version=$(PYTHONPATH=engine python -c 'from getittaxed import __version__; print(__version__)')
+        command=(python scripts/verify_universal_posix.py --platform '${{ matrix.platform }}' --installer "tested/GetItTaxed-$version-${{ matrix.label }}-Universal.${{ matrix.form }}" --build-receipt 'tested/universal-posix-build-${{ matrix.os }}.json' --report 'artifacts/universal-${{ matrix.case }}.json' --demo-output 'artifacts/universal-${{ matrix.case }}-demo')
+        if [ "$RUNNER_OS" = Linux ]; then
+          xvfb-run -a -s '-screen 0 1600x1000x24' "${command[@]}"
+        else
+          "${command[@]}"
+        fi
+    - name: Open a separate desktop copy while keeping the existing user installation
+      if: matrix.form == 'deb'
+      shell: bash
+      run: |
+        set -euo pipefail
+        original="$HOME/.local/opt/get-it-taxed"
+        fresh="$HOME/.local/opt/get-it-taxed-desktop-071"
+        test -x "$original/GetItTaxed"
+        test ! -e "$fresh"
+        before=$(sha256sum "$original/GetItTaxed")
+        xvfb-run -a /usr/bin/get-it-taxed --destination "$fresh" --smoke-test
+        test -x "$fresh/GetItTaxed"
+        test "$before" = "$(sha256sum "$original/GetItTaxed")"
+        test ! "$fresh/GetItTaxed" -ef "$original/GetItTaxed"
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: Universal-POSIX-installer-evidence-${{ matrix.case }}
+        path: |
+          artifacts/universal-${{ matrix.case }}.json
+          artifacts/universal-${{ matrix.case }}-demo/desktop-integration.json
+          artifacts/universal-${{ matrix.case }}-demo/desktop-health-failed.txt
+          artifacts/universal-${{ matrix.case }}-demo/**/run-manifest.json
+        if-no-files-found: warn

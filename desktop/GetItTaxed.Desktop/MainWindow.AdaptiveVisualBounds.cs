@@ -48,20 +48,41 @@ public partial class MainWindow
         CaptureNormalPosition();
         if (!displayReady || fittingWindow || closing || WindowState != WindowState.Normal) return;
         // Moving to a smaller display with the same scale raises no DPI event.
-        // Wait for the drag to settle and leave moves on the same display alone.
+        // Wait for the drag to settle before checking the title bar.
         monitorTimer.Stop();
         monitorTimer.Start();
     }
 
+    // Native resize borders can extend a few pixels beyond a snapped edge.
+    // Test a point inside the title bar in physical pixels, including on a
+    // neighbouring display. Never pull back an intentionally spanning window.
+    internal static bool CaptionPointVisible(double x, double y, double left, double top, double right, double bottom) =>
+        x >= left && x < right && y >= top && y < bottom;
+
     private void CheckWindowMonitor()
     {
         monitorTimer.Stop();
-        if (closing || WindowState != WindowState.Normal) return;
+        if (closing || fittingWindow || WindowState != WindowState.Normal) return;
 #if WINDOWS
         var handle = new WindowInteropHelper(this).Handle;
-        if (handle != IntPtr.Zero && MonitorFromWindow(handle, 2) != fittedMonitor) QueueWindowFit();
+        if (handle == IntPtr.Zero || !GetWindowRect(handle, out var rect)) return;
+        if (MonitorFromWindow(handle, 2) != fittedMonitor) { QueueWindowFit(); return; }
+        int inset = (int)Math.Ceiling(12 * VisualTreeHelper.GetDpi(this).DpiScaleX);
+        int x = rect.Right - inset, y = rect.Top + inset;
+        var point = new MonitorRect { Left = x, Top = y, Right = x + 1, Bottom = y + 1 };
+        var info = new MonitorWorkArea { Size = Marshal.SizeOf<MonitorWorkArea>() };
+        if (GetMonitorInfo(MonitorFromRect(ref point, 2), ref info) &&
+            !CaptionPointVisible(x, y, info.Work.Left, info.Work.Top, info.Work.Right, info.Work.Bottom))
+            QueueWindowFit();
 #else
-        if (Screens.ScreenFromTopLevel(this) is { } display && !display.WorkingArea.Equals(fittedArea))
+        if (Screens.ScreenFromTopLevel(this) is not { } display || display.Scaling <= 0) return;
+        if (!display.WorkingArea.Equals(fittedArea)) { QueueWindowFit(); return; }
+        double width = FrameSize?.Width ?? Bounds.Width;
+        var point = new PixelPoint(Position.X + (int)Math.Round((width - 12) * display.Scaling),
+            Position.Y + (int)Math.Round(12 * display.Scaling));
+        var area = (Screens.ScreenFromPoint(point) ?? display).WorkingArea;
+        if (area.Width > 0 && area.Height > 0 &&
+            !CaptionPointVisible(point.X, point.Y, area.X, area.Y, area.X + area.Width, area.Y + area.Height))
             QueueWindowFit();
 #endif
     }
@@ -102,7 +123,7 @@ public partial class MainWindow
             if (args.Property == WindowStateProperty) QueueWindowFit();
         };
 #endif
-        SizeChanged += (_, _) => CaptureNormalPosition();
+        SizeChanged += (_, _) => WindowMoved();
     }
 
 #if !WINDOWS

@@ -11,7 +11,6 @@ public sealed partial class MainWindow
     private readonly CheckBox updateAutoDownload = Check("Download and verify available updates automatically while idle");
     private readonly TextBlock updateStatus = Hint("The app checks the publisher and files before installing.");
     private bool maintenanceBusy, updateAvailable;
-    private Expander diagnosticsGroup = null!;
     private string? inspectedPackage;
     private DateTime lastUpdateCheck = DateTime.MinValue;
     private string automaticDownloadIdentity = "";
@@ -57,8 +56,9 @@ public sealed partial class MainWindow
         Field(source, "Signed update feed URL", updateUrl); Field(source, "Pinned publisher public key", publisherKey); source.Children.Add(updateAutoCheck); source.Children.Add(updateAutoDownload);
         source.Children.Add(Hint("Automatic checks run when the app is online and idle, at most once every six hours. You choose when to install."));
         Action(Row(source), "Save update source", SaveUpdateSourceAsync, () => Idle && !localJobRunning && !maintenanceBusy && !savingSettings);
-        var diagnostics = OptionalSection(page, "Help & diagnostics", out diagnosticsGroup, "Save a troubleshooting report on this computer. It excludes source contents, workbook instructions and passwords.");
-        Action(Row(diagnostics), "Export diagnostics…", ExportDiagnosticsAsync);
+        var help = Page("Diagnostics", "Help & diagnostics", "If something goes wrong, save a troubleshooting file for support.");
+        var diagnostics = Section(help, "Save a support file", "The file stays on this computer. Review it before you share it.");
+        Action(Row(diagnostics), "Save file…", ExportDiagnosticsAsync);
     }
     private void MaintenanceAction(Panel panel, string label, Func<Task> operation, Func<bool>? condition = null) => Action(panel, label, async () =>
     {
@@ -89,9 +89,7 @@ public sealed partial class MainWindow
     });
     private void RenderUpdate(JsonObject result)
     {
-        updateStatus.Text = result.Text("version") + " " + result.Text("message", "The update request completed.") +
-            "\nPlatform: " + result.Text("platform", result["release"].Text("platform", result["manifest"].Text("platform", "see verified metadata below"))) +
-            " · Signature verified: " + (result.Flag("verified") ? "yes" : "see inspection outcome") + " · Compatible: " + (result.Flag("compatible") ? "yes" : "see inspection outcome");
+        updateStatus.Text = (result.Text("version") + " " + UpdateSummary(result)).Trim();
         updateDetails.Text = result.ToJsonString(JsonFields.Indented);
     }
     private async Task MaybeCheckUpdatesAsync()

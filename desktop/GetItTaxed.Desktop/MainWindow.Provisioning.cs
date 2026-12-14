@@ -19,7 +19,7 @@ public partial class MainWindow
 
     private void InitializeMlProvisioning()
     {
-        var panel = OptionalSection(ProvidersPage, "Learning tools and models", out mlPackSection,
+        var panel = OptionalSection(LocalModelsPage, "Learning tools and models", out mlPackSection,
             "You can import files offline. Downloads need online access and a trusted checksum.");
         MlProvisioningButton(panel, "Check suitable ML packs", RefreshMlProvisioningAsync, () => ready && !closing && !mlProvisioningReading);
         panel.Children.Add(mlProvisioningSummary); LearningField(panel, "Optional library group", mlPackGroups);
@@ -28,6 +28,7 @@ public partial class MainWindow
         LearningField(panel, "Reviewed library or model download offered for this group", mlPackSources);
         mlPackSources.SelectionChanged += (_, _) => ShowMlPackSource();
         panel.Children.Add(mlPackSourceDetails);
+        mlPackConsent.ContentTemplate = (DataTemplate)FindResource("WrappedOption");
         panel.Children.Add(mlPackConsent);
         panel.Children.Add(new TextBlock { Text = "Libraries run with your account's permissions. No library, model or cloud service is installed or selected silently.", Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap });
         var primary = new WrapPanel(); panel.Children.Add(primary);
@@ -64,7 +65,8 @@ public partial class MainWindow
     private bool MlProvisioningReady => MlProvisioningIdle && !mlProvisioningBusy && !mlProvisioningRunning;
     private void MlProvisioningButton(Panel panel, string label, Func<Task> action, Func<bool> enabled)
     {
-        var button = new Button { Content = label, Margin = new Thickness(0, 5, 8, 5) };
+        var button = new Button { Content = label, ContentTemplate = (DataTemplate)FindResource("WrappedOption"),
+            Margin = new Thickness(0, 5, 8, 5) };
         button.Click += async (_, _) => { Task operation = ExecuteUiAsync(action, button); if (installationProbe) aliaProbeAction = operation; await operation; };
         mlProvisioningButtons.Add((button, enabled)); panel.Children.Add(button);
     }
@@ -81,6 +83,6 @@ public partial class MainWindow
     }
     private async Task OpenMlProvisioningAsync()
     {
-        await NavigateBehaviorPageAsync("Providers"); mlPackSection.IsExpanded = true; await RefreshMlProvisioningAsync(); mlPackGroups.BringIntoView();
+        await NavigateBehaviorPageAsync("Local models"); mlPackSection.IsExpanded = true; await RefreshMlProvisioningAsync(); mlPackGroups.BringIntoView();
     }
 }

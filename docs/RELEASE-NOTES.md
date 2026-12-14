@@ -7,6 +7,14 @@ This Windows and Linux update focuses on screen fit and making common tasks easi
 * In **Workspace**, add a file or folder and ask a question. Press Enter to send or Shift+Enter for a new line. Suggestions change when you select a past audit. Open **Data options** for columns, filters and forecast settings.
 * Use **New audit** for templates and **Audit history** for saved reports. Open **Learning** to review privacy choices.
 
+### Desktop refresh, also version 0.7.1
+
+* Press **Ctrl+K**, type a task such as “reports” or “text size” and press **Enter**. In narrow windows the menu takes the place of the page until you choose where to go. **Esc** returns to your draft.
+* Choose **Help** for the current page. Open **Local models** to set up AI on this computer or **Audit memory** to review saved methods.
+* Questions about a saved audit stay with that audit, even after an error. File controls return when you leave the audit. Open the details only when you need them.
+
+The signed updater accepts newer versions only. These extra changes require the separate desktop installer or a build from this source. The original signed 0.7.1 packages keep their original contents.
+
 If you use 0.7.0, open **Updates** to check for a signed update. For a first installation, follow the [setup guide](FIRST-START.md).
 
 User acceptance testing remains open. Check partial reports, missing evidence and unresolved items before using the results. See [release validation](RELEASE-VALIDATION.md) for what to verify.

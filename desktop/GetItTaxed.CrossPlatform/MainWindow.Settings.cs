@@ -31,13 +31,16 @@ public sealed partial class MainWindow
     private readonly CheckBox clearProfileKey = Check("Remove the saved credential"), supportsThinking = Check("Model supports a thinking budget"), supportsTemperature = Check("Model supports temperature");
     private readonly CheckBox supportsStructured = Check("Model supports structured output"), supportsVision = Check("Model supports vision");
     private readonly TextBlock credentialStatus = Hint("Credentials are kept in the operating system's protected credential store."), discoveryStatus = Hint("");
+    private readonly TextBlock connectionSummary = Hint("");
+    private readonly TextBox connectionDetails = Readout(72);
+    private readonly Expander connectionMore = new() { Header = "Connection details", HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch };
     private readonly TextBlock credentialStorage = Hint("Secure storage availability is reported by the operating system.");
     private readonly StructuredFields extraFields = new(), adapterFields = new(bindings: true), discoveryFields = new();
     private readonly ComboBox plannerRole = new(), verifierRole = new(), repairRole = new();
     private readonly CheckBox autoCatalogue = Check("Automatically refresh the selected provider catalogue", true), autoCapabilities = Check("Discover capabilities when the selected model changes", true);
     private readonly TextBox catalogueMinutes = Input("60");
     private readonly ComboBox networkMode = Choices("offline", "local", "online");
-    private readonly CheckBox allowRemote = Check("Authorize this application to send audit instructions and evidence to my configured remote AI endpoints");
+    private readonly CheckBox allowRemote = Check("Allow my chosen online AI services to receive audit instructions and evidence");
     private readonly CheckBox automaticWorkers = Check("Choose recommended workers automatically for each new audit", true);
     private readonly TextBox maxWorkers = Input("4"), taskTimeout = Input("120"), runTimeout = Input("7200"), maxCalls = Input("100"), maxRunTokens = Input("1000000");
     private readonly TextBox planningPageBytes = Input("11000");
@@ -49,6 +52,14 @@ public sealed partial class MainWindow
     private void BuildProvidersPage()
     {
         var page = Page("Providers", "AI providers", "Choose a model and test your connection. To allow remote AI, open Settings.");
+        // Change only the labels. Profiles and capability checks keep their stable IDs.
+        protocol.ItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<string>((id, _) =>
+            new TextBlock { Text = id switch
+            {
+                "openai_chat" => "OpenAI-compatible chat", "openai_responses" => "OpenAI Responses",
+                "anthropic" => "Anthropic Messages", "gemini" => "Google Gemini",
+                "ollama" => "Ollama", "json_http" => "Custom JSON service", _ => id
+            }, TextWrapping = Avalonia.Media.TextWrapping.Wrap });
         var profiles = Section(page, "Provider profiles");
         Field(profiles, "Selected profile", profileList);
         var profileButtons = Row(profiles);
@@ -72,7 +83,7 @@ public sealed partial class MainWindow
             catch (Exception exception) { loadingProfile = true; profileList.SelectedItem = currentProfile; loadingProfile = false; ShowNotice(SafeMessage(exception), true); }
             await MaybeDiscoverAutomaticallyAsync();
         };
-        Field(profiles, "Profile name", profileName); Field(profiles, "API protocol", protocol);
+        Field(profiles, "Profile name", profileName); Field(profiles, "Connection type", protocol);
         Field(profiles, "Server address (HTTP or HTTPS)", profileEndpoint);
         profileKey.PasswordChar = '●'; Field(profiles, "New API key (leave blank to keep the stored key)", profileKey);
         profiles.Children.Add(credentialStatus);
@@ -104,12 +115,18 @@ public sealed partial class MainWindow
             string previous = Choice(profileEffort); var efforts = Efforts(); profileEffort.ItemsSource = new[] { "" }.Concat(efforts).ToArray();
             profileEffort.SelectedItem = efforts.Contains(previous) ? previous : "";
         };
+        void DraftChanged()
+        {
+            if (loadingProfile) return;
+            profileRevision++;
+            ShowConnectionResult("");
+        }
         foreach (TextBox field in new[] { profileName, profileEndpoint, profileModel, profileKey, profileTokens, profileTimeout, profileEfforts, profileThinking, profileTemperature })
-            field.TextChanged += (_, _) => { if (!loadingProfile) profileRevision++; };
-        foreach (ComboBox field in new[] { protocol, profileEffort, profileTokenField }) field.SelectionChanged += (_, _) => { if (!loadingProfile) profileRevision++; };
+            field.PropertyChanged += (_, change) => { if (change.Property == TextBox.TextProperty) DraftChanged(); };
+        foreach (ComboBox field in new[] { protocol, profileEffort, profileTokenField }) field.SelectionChanged += (_, _) => DraftChanged();
         foreach (CheckBox field in new[] { clearProfileKey, supportsThinking, supportsTemperature, supportsStructured, supportsVision })
-            field.IsCheckedChanged += (_, _) => { if (!loadingProfile) profileRevision++; };
-        extraFields.Changed += () => profileRevision++; adapterFields.Changed += () => profileRevision++; discoveryFields.Changed += () => profileRevision++;
+            field.IsCheckedChanged += (_, _) => DraftChanged();
+        extraFields.Changed += DraftChanged; adapterFields.Changed += DraftChanged; discoveryFields.Changed += DraftChanged;
 
         var discovery = Section(page, "Check your connection");
         var automatic = OptionalSection(discovery, "Automatic model checks");
@@ -119,6 +136,10 @@ public sealed partial class MainWindow
         Action(discover, "Read capabilities", () => DiscoverAsync(false, false), () => ready && currentProfile is not null && !discoveryBusy);
         Action(discover, "Probe JSON support", () => DiscoverAsync(false, true), () => ready && currentProfile is not null && !discoveryBusy);
         Action(discover, "Test connection", TestConnectionAsync, () => ready && currentProfile is not null && !discoveryBusy);
+        connectionMore.Content = connectionDetails;
+        discovery.Children.Add(connectionSummary);
+        discovery.Children.Add(connectionMore);
+        ShowConnectionResult("");
         discovery.Children.Add(discoveryStatus);
         var roles = Section(page, "Agent roles", "Choose who plans, checks and fixes the work. Saving during an audit requests a model change.");
         Field(roles, "Planner", plannerRole); Field(roles, "Independent verifier", verifierRole); Field(roles, "Repair agent", repairRole);
@@ -135,7 +156,7 @@ public sealed partial class MainWindow
         string? selected = currentProfile?.Id;
         ClearProfileSecrets(); settings = (JsonObject)value.DeepClone(); profileDrafts.Clear();
         profileDrafts.AddRange(value["profiles"].Entries().OfType<JsonObject>().Select(item => new ProfileDraft((JsonObject)item.DeepClone())));
-        networkMode.SelectedItem = value.Text("network_mode", "offline"); allowRemote.IsChecked = value.Flag("allow_remote_ai");
+        networkMode.SelectedItem = value.Text("network_mode", "offline"); allowRemote.IsChecked = Choice(networkMode) == "online" && value.Flag("allow_remote_ai");
         maxWorkers.Text = value.NumberText("max_workers", "4"); automaticWorkers.IsChecked = value.Text("worker_selection", "manual") == "automatic";
         taskTimeout.Text = value.NumberText("task_timeout_seconds", "120"); runTimeout.Text = value.NumberText("run_timeout_seconds", "7200");
         LoadRunCost(value);
@@ -193,7 +214,7 @@ public sealed partial class MainWindow
             ["model"] = new JsonObject { ["$input"] = "model" }, ["system"] = new JsonObject { ["$input"] = "system" },
             ["prompt"] = new JsonObject { ["$input"] = "user" }, ["max_new_tokens"] = new JsonObject { ["$input"] = "max_output_tokens" }
         }, ["response_path"] = new JsonArray("text") });
-        catalogue.ItemsSource = Array.Empty<string>(); discoveryStatus.Text = ""; loadingProfile = false; RefreshActions();
+        catalogue.ItemsSource = Array.Empty<string>(); discoveryStatus.Text = ""; ShowConnectionResult(""); loadingProfile = false; RefreshActions();
     }
 
     private void CaptureProfile()
@@ -340,7 +361,7 @@ public sealed partial class MainWindow
         try { CaptureProfile(); } catch (InvalidOperationException) { return; }
         var draft = currentProfile;
         if (draft.Secret.Length > 0 || draft.ClearKey || draft.Data.Text("base_url").TrimEnd('/') != draft.Saved.Text("base_url").TrimEnd('/') || draft.Data.Text("protocol") != draft.Saved.Text("protocol"))
-        { discoveryStatus.Text = "Save the edited endpoint and credential, or explicitly refresh, before discovery uses that connection."; return; }
+        { discoveryStatus.Text = "Save the new address or key, or choose Refresh catalogue to check it now."; return; }
         if (draft.Data.Text("base_url").Length == 0) return;
         int minutes = settings["model_discovery"].Number("refresh_minutes", 60);
         if (autoCatalogue.IsChecked is true && (settings["model_discovery"]?["auto_refresh"]?.GetValue<bool>() ?? true) &&
@@ -371,19 +392,19 @@ public sealed partial class MainWindow
                     draft.CatalogueRead = DateTime.UtcNow;
                     if (response.Flag("complete") && !response.Flag("stale") && DateTime.TryParse(response.Text("fetched_at"), CultureInfo.InvariantCulture,
                         DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out DateTime fetched)) draft.CatalogueRead = fetched;
-                    discoveryStatus.Text = response.Flag("complete") ? $"{models.Length} models · {(response.Flag("cached") ? "cached" : "refreshed")} {response.Text("fetched_at")}" : "A complete model catalogue is unavailable. Enter the model identifier directly.";
+                    discoveryStatus.Text = response.Flag("complete") ? $"{models.Length} models · {(response.Flag("cached") ? "saved list" : "updated")} {response.Text("fetched_at")}" : "The model list is incomplete. You can enter the model name yourself.";
                 }
                 else
                 {
                     draft.CapabilityRead = identity;
                     ApplyCapabilities(response);
                     discoveryStatus.Text = response["evidence"] is JsonObject evidence
-                        ? string.Join(Environment.NewLine, evidence.Select(pair => $"{pair.Key}: {pair.Value.Text("status", "unknown")} ({pair.Value.Text("source", "not provided")})"))
-                        : "No confirmed capability metadata was returned.";
-                    if (probeCapabilities) discoveryStatus.Text += "\nThis synthetic JSON probe does not certify audit interpretation.";
+                        ? string.Join(Environment.NewLine, evidence.Select(pair => $"{JsonFields.Label(pair.Key)} · {JsonFields.Label(pair.Value.Text("status", "unknown"))} ({JsonFields.Label(pair.Value.Text("source", "not provided"))})"))
+                        : "The provider did not confirm which features this model supports.";
+                    if (probeCapabilities) discoveryStatus.Text += "\nThis test checks the reply format. Check audit accuracy separately.";
                 }
-                if (response.Flag("stale")) discoveryStatus.Text += "\nThese cached results are stale; the latest refresh failed.";
-                foreach (string field in new[] { "refresh_error", "metadata_error", "probe_error" }) if (response.Text(field).Length > 0) discoveryStatus.Text += "\n" + response.Text(field);
+                if (response.Flag("stale")) discoveryStatus.Text += "\nThe update failed. These saved results may be out of date.";
+                foreach (string field in new[] { "refresh_error", "metadata_error", "probe_error" }) if (response.Text(field).Length > 0) discoveryStatus.Text += "\n" + RedactDraftKeys(response.Text(field));
             }
             finally { loadingProfile = false; }
         }
@@ -411,18 +432,45 @@ public sealed partial class MainWindow
         if (known["max_output_tokens"] is JsonValue maximum && maximum.TryGetValue<long>(out long limit) &&
             long.TryParse(Text(profileTokens), out long current) && current > limit) profileTokens.Text = limit.ToString(CultureInfo.InvariantCulture);
     }
+    // Keep an explicit connection test separate from automatic model-list updates.
+    private void ShowConnectionResult(string summary, string details = "")
+    {
+        connectionSummary.Text = summary.Length == 0 ? "" : RedactDraftKeys(summary);
+        connectionSummary.IsVisible = summary.Length > 0;
+        connectionMore.IsExpanded = false;
+        connectionDetails.Text = details.Length == 0 ? "" : RedactDraftKeys(details);
+        connectionMore.IsVisible = details.Length > 0;
+    }
+
+    private void ShowConnectionTest(JsonObject result)
+    {
+        string model = result.Text("model", "the selected model");
+        ShowConnectionResult(result.Flag("ok")
+            ? $"Connected to {model}. The reply passed the format check. Test a sample audit before using this model for client work."
+            : "The model did not pass the connection test. Check the model and try again.",
+            string.Join(Environment.NewLine, new[] { result.Text("model"), result.Text("protocol"), result.Text("message") }
+                .Where(value => value.Length > 0)));
+    }
+
     private async Task TestConnectionAsync()
     {
         CaptureProfile(); if (currentProfile is null) throw new InvalidOperationException("Select a provider profile.");
         var draft = currentProfile; long revision = profileRevision; string identity = DiscoveryIdentity(draft);
         var value = BuildProfile(draft); discoveryBusy = true;
+        bool StillCurrent() => currentProfile == draft && revision == profileRevision && identity == DiscoveryIdentity(draft);
         try
         {
+            ShowConnectionResult("Testing the connection…");
+            RefreshActions();
             var result = await RequestAsync("models.test", new JsonObject { ["profile"] = value }, TimeSpan.FromSeconds(Math.Max(60, Number(profileTimeout, "Request timeout")) + 10));
-            if (currentProfile != draft || revision != profileRevision || identity != DiscoveryIdentity(draft)) return;
-            discoveryStatus.Text = result.ToJsonString(JsonFields.Indented);
+            if (StillCurrent()) ShowConnectionTest(result);
         }
-        finally { value.Remove("api_key"); discoveryBusy = false; }
+        catch (Exception exception) when (exception is not OutOfMemoryException and not StackOverflowException)
+        {
+            if (StillCurrent()) ShowConnectionResult("The connection test failed. Check the address, model, key and network settings.",
+                SafeMessage(exception));
+        }
+        finally { value.Remove("api_key"); discoveryBusy = false; RefreshActions(); }
     }
     private void RenderCredentialStorage(JsonObject status)
     {
@@ -451,8 +499,27 @@ public sealed partial class MainWindow
     private void BuildRuntimePage()
     {
         var page = Page("Runtime", "Settings", "Choose where the app can connect and set limits for new audits.");
+        networkMode.ItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<string>((id, _) =>
+            new TextBlock { Text = id switch
+            {
+                "offline" => "Offline", "local" => "Local network", "online" => "Online", _ => id
+            } });
         var policy = Section(page, "Connections"); Field(policy, "Network access", networkMode); policy.Children.Add(allowRemote);
-        policy.Children.Add(Hint("Offline keeps work on this computer. Local allows private networks. Online adds approved HTTPS services. Remote AI needs separate permission."));
+        var networkHelp = Hint(""); policy.Children.Add(networkHelp);
+        void ExplainNetwork()
+        {
+            string mode = Choice(networkMode);
+            allowRemote.IsVisible = allowRemote.IsEnabled = mode == "online";
+            if (!allowRemote.IsEnabled) allowRemote.IsChecked = false;
+            networkHelp.Text = mode switch
+            {
+                "online" => "Online updates are available. Tick the box above to allow the online AI services you choose.",
+                "local" => "AI services on your private network may receive audit data when you use them.",
+                _ => "Work stays on this computer. You can use local models. Online updates are off."
+            };
+        }
+        networkMode.SelectionChanged += (_, _) => ExplainNetwork();
+        ExplainNetwork();
         var execution = OptionalSection(page, "Audit limits"); execution.Children.Add(automaticWorkers);
         Field(execution, "Manual concurrent workers", maxWorkers); Field(execution, "Task deadline (seconds)", taskTimeout); Field(execution, "Whole-audit deadline (seconds)", runTimeout);
         Field(execution, "Maximum model/tool requests per audit", maxCalls); Field(execution, "Reserved token budget per audit", maxRunTokens);

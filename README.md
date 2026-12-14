@@ -6,6 +6,8 @@ Check business data, forecast trends or run an audit from an Excel template on W
 
 Choose `GetItTaxed-Setup.exe` on Windows or `GetItTaxed-Linux.deb` on a compatible Linux system. These installers choose the right build for your computer. If you already use 0.7.0, open **Updates** to check for a signed update.
 
+The [0.7.1 desktop refresh](docs/RELEASE-NOTES.md#desktop-refresh-also-version-071) adds page search with **Ctrl+K** and a full-window menu for small screens. These changes use a separate installer because the signed updater only accepts newer versions.
+
 ## Get started
 
 * **Ask a question.** Open **Workspace**, choose **Add file**, select a spreadsheet and type “Count rows”. Press Enter to send. Choose **Local rules** if you have no model or API key.
