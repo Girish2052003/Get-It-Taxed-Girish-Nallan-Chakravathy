@@ -6,7 +6,6 @@ its stricter requirement-specific heading decisions remain unchanged.
 """
 from __future__ import annotations
 
-from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
@@ -30,6 +29,14 @@ _ALIASES = {
     "customer": ("customer", "customer name", "customer id", "customer code", "client", "buyer"),
     "area": ("area", "region", "territory", "district", "zone", "location"),
     "product": ("item", "item name", "item code", "sku", "product", "product name", "product id"),
+    "manufacturer": ("manufacturer", "manufacturer id", "manufacturer code"),
+    "category": ("category", "category id", "product category"),
+    "brand": ("brand", "brand id", "brand code"),
+    "product_segment": ("product segment", "item segment"),
+    "distributor": ("distributor", "distributor id", "distributor code"),
+    "territory_manager": ("territory manager", "territory manager id"),
+    "supplier": ("vendor", "vendor id", "supplier", "supplier id", "supplier code"),
+    "account": ("account", "account id", "account number", "account code"),
     "seller": ("salesman", "sales man", "sales person", "salesperson", "sales rep", "representative",
                "sales representative", "seller", "agent"),
     "invoice": ("invoice", "invoice id", "invoice number", "invoice no", "bill no", "bill number"),
@@ -45,6 +52,8 @@ _ALIASES = {
     "movement": ("stock movement", "net movement", "inventory movement"),
     "returns": ("returns", "return amount", "return value", "sales returns"),
     "return_qty": ("return quantity", "return qty", "returned units"),
+    "return_document": ("return document", "return document id", "return id", "return invoice id",
+                        "credit note id", "credit note number"),
     "date": ("date", "sales date", "sale date", "transaction date", "invoice date",
              "posting date", "period", "month", "year", "timestamp", "datetime", "date time", "transaction timestamp"),
 }
@@ -284,43 +293,8 @@ def _mapping(base, other):
 def _eligible(table, separator):
     identifiers = {c for role, c in table.roles.items() if role not in _MEASURES}
     return [c for c in table.columns if c not in identifiers and
-            not re.search(r"(?:^| )(?:id|no|code|number|sku|year|zip|postal|phone)$", normalize(c))
+            not re.search(r"(?:^| )(?:id|identifier|key|ref|reference|no|code|number|sku|year|zip|postal|phone)$", normalize(c))
             and all(decimal_value(r.fields[c], separator) is not None for r in table.records)]
-
-
-def _join(base, lookup, mapped):
-    """Infer a many-to-one enrichment, reject fanout and ambiguous keys."""
-    keys = list(mapped)
-    extras = [c for c in lookup.columns if c not in mapped]
-    if not keys or not extras or set(mapped.values()) & {base.roles.get(role) for role in _MEASURES}:
-        raise ValueError(f"{lookup.info['path']}: cannot establish a compatible partition or keyed relationship")
-    index = {}
-    for r in lookup.records:
-        key = tuple(r.fields[c] for c in keys)
-        if any(missing(v) for v in key) or key in index:
-            raise ValueError(f"{lookup.info['path']}: duplicate or missing lookup key. Multiplication is unsafe.")
-        index[key] = r
-    used = Counter()
-    for r in base.records:
-        key = tuple(r.fields[mapped[c]] for c in keys)
-        match = index.get(key)
-        if match is None:
-            raise ValueError(f"{r.ref}: missing lookup key in {lookup.info['path']}")
-        r.fields.update({c: match.fields[c] for c in extras})
-        r.links.append(match.ref)
-        used[match.ref] += 1
-    # Independently reconstruct each match by its recorded source identity.
-    by_ref = {r.ref: r.fields for r in lookup.records}
-    for r in reversed(base.records):
-        source = by_ref.get(r.links[-1])
-        if (source is None or any(source[c] != r.fields[mapped[c]] for c in keys)
-                or any(source[c] != r.fields[c] for c in extras)):
-            raise ArithmeticError("Lookup lineage or values do not match the referenced source")
-    if len(by_ref) != len(lookup.records) or len(base.records) != sum(used.values()):
-        raise ArithmeticError("Lookup cardinality mismatch")
-    base.columns.extend(extras)
-    lookup.info.update(kind="lookup", keys=mapped, cardinality="many-to-one", matched=len(used),
-                       unmatched=len(index) - len(used), joined_lines=sum(used.values()))
 
 
 def combine(tables, params, warnings):
@@ -407,25 +381,27 @@ def combine(tables, params, warnings):
                 raise ValueError(f"Missing or invalid amount in {metric}. Correct the source or decimal_separator.")
             metrics.append(metric)
     else:
-        metric = base.roles.get("amount") or next((c for c in metrics if c != base.roles.get("target")), None)
+        possible = [c for c in metrics if c != base.roles.get("target")]
+        if "amount" not in base.roles and len(possible) > 1:
+            raise ValueError("Multiple numeric measures. Choose the exact heading of the additive metric.")
+        metric = base.roles.get("amount") or next(iter(possible), None)
         if signed and metric and metric not in metrics:
             metrics.append(metric)
         if metric not in metrics:
             raise ValueError("Incomplete or invalid amount. No blanks are treated as zero.")
         warnings.append(f"Summing {metric} by default. Confirm the measure and that it is additive.")
-    for lookup in tables:
-        if lookup.info.get("kind") == "facts":
-            continue
-        mapped = _mapping(base, lookup)
-        _join(base, lookup, mapped)
-        warnings.append(f"Matched {lookup.info['id']} on {', '.join(mapped)}. Check the relationship and its scope.")
-        base.roles = roles_for(base.columns, params.get("roles", {}))
+    from .analytics_relationships import enrich
+    enrich(base, tables, metric, params.get("roles", {}), warnings)
     for role, field_name in params.get("roles", {}).items():
         if field_name is not None and base.roles.get(role) != field_name:
             raise ValueError(f"Unknown field for role {role}")
     for sensitive in ("company", "currency", "unit", "branch"):
-        if sensitive not in base.roles and sum(normalize(c) in _ALIASES[sensitive] for c in base.columns) > 1:
+        names = [c for c in base.columns if normalize(c) in _ALIASES[sensitive]]
+        if sensitive not in base.roles and len(names) > 1:
             raise ValueError(f"Multiple possible {sensitive} fields. Select its exact role.")
+        if names and base.roles.get(sensitive) not in names:
+            raise ValueError(f"Cannot disable or replace a recognized {sensitive} scope. "
+                             "Select its exact field or disambiguate the source headings.")
     if signed or metric not in (COUNT_METRIC, base.roles.get("quantity"), base.roles.get("return_qty"),
                                 base.roles.get("movement")):
         analytics_accounting.bind(base, metric, params, normalize, decimal_value, tables)
@@ -450,7 +426,9 @@ def scope(base, metric, params, warnings):
         dates = resolve(base.columns, params["date_column"])
     if not dates:
         possible = []
-        for c in base.columns:
+        # A master can carry dates for an unrelated business event. Discover
+        # only within the original fact schema unless explicitly directed.
+        for c in base.info["mapping"].values():
             if c in base.roles.values():
                 continue
             try:

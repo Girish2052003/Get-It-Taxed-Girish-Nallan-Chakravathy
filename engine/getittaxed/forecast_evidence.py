@@ -89,14 +89,21 @@ def verify_scores(observed, folds, report, *, lead=1, predictor="prediction"):
     if not folds or len(folds) != report["windows"]:
         raise ArithmeticError("Wrong number of dated evaluation windows.")
     residuals = []
-    step = Fraction(1, 100000000)
     for n, row in enumerate(folds, len(observed) - len(folds)):
         if (n < lead or row["date"] != observed[n]["date"] or row["actual"] != observed[n]["value"] or
                 row["trained_through"] != observed[n - lead]["date"] or row["trained_through"] >= row["date"] or
                 row["baseline"] != observed[n - lead]["value"]):
             raise ArithmeticError("Chronological evaluation record failed.")
         residuals.append(Fraction(row["actual"]) - Fraction(row[predictor]))
+    verify_errors(residuals, report)
+
+
+def verify_errors(residuals, report):
+    """Cross-check a serialized evaluation against exact signed errors."""
+    step = Fraction(1, 100000000)
     count = len(residuals)
+    if not count or report["windows"] != count:
+        raise ArithmeticError("Unexpected number of errors.")
     mae = sum(map(abs, residuals)) / count
     bias = sum(residuals) / count
     mse = sum(e ** 2 for e in residuals) / count
@@ -118,11 +125,8 @@ def check_previous(previous, result):
     rows = result["observed"]
     if previous["observed"] != rows[:len(previous["observed"])]:
         raise ValueError("Changed historical observations require a fresh evaluation.")
-    actuals = {row["date"]: row["value"] for row in rows[len(previous["observed"]):]}
-    errors = [D(actuals[row["date"]]) - D(row["value"]) for row in previous["predictions"]
-              if row["date"] in actuals]
-    return {"previous_sha256": previous["receipt_sha256"], "model": previous["model"],
-            **(score(errors) if errors else {"windows": 0})}
+    from .forecast_outcomes import evaluate
+    return evaluate(previous, rows)
 
 
 def receipt(result):
@@ -145,6 +149,8 @@ def _tables(result, accounting=None):
     if result.get("multiresolution"):
         from .multiresolution import tables
         yield from tables(result)
+    from .forecast_outcomes import tables as outcome_tables
+    yield from outcome_tables(result)
     if result.get("groups"):
         yield "Group evaluation", ("Dimension", "Group", "Status", "Summary", "Group input SHA256"), (
             (g["dimension"], g["group"], g["status"], g["summary"], g["input_sha256"]) for g in result["groups"])

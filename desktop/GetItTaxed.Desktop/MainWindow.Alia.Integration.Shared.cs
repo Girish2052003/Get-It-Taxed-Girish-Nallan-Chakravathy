@@ -92,6 +92,7 @@ public partial class MainWindow
             foreach (string mode in new[] { "deterministic", "hybrid" })
             {
                 SetAliaProbeInputs(Path.Combine(fixture, "master.xlsx"), Path.Combine(fixture, "source"), Path.Combine(fixture, mode), mode);
+                if (mode == "deterministic") await PrepareAuditPreferenceProbeAsync(client);
                 LearningRequire(auditModeRecommendation.Text?.Contains("ALIA suggests: GO Full Deterministic", StringComparison.Ordinal) is true && SelectedAuditMode == mode,
                     "Mode advice did not explain current provider readiness or changed the explicit selection.");
                 string before = activeRun.Text("run_id"); await ClickAliaProbeAsync("Start audit");
@@ -102,6 +103,7 @@ public partial class MainWindow
                     && captured["settings"].Text("execution_mode") == mode && captured["settings"].Number("execution_mode_contract") == 1,
                     "A local planless UI audit did not retain and verify its selected mode: " + mode + " / " + run.Text("status"));
                 LearningRequire(captured["settings"]?["profiles"].Entries().Any() is false, "A provider was required for local deterministic or hybrid work.");
+                VerifyAuditPreferenceProbe(mode, run, captured, evidence);
                 await AssertAliaProbeHistoryAsync(run.Text("run_id"), mode);
                 LearningRequire(aliaAuditProgress.Text?.Contains("Machine learning", StringComparison.Ordinal) is true,
                     "The actual local audit did not render its real machine-learning decision event.");
@@ -138,6 +140,8 @@ public partial class MainWindow
                     ["token_limit_parameter"] = "max_tokens", ["extra_body"] = new JsonObject() });
                 configured["roles"] = new JsonObject { ["planner"] = id, ["verifier"] = id, ["repair"] = id };
                 configured["network_mode"] = "offline"; configured["allow_remote_ai"] = false;
+                await VerifyScopedRoleAdviceAsync(client, configured);
+                evidence["scoped_role_advice"] = true;
                 await client.RequestAsync("settings.save", new JsonObject { ["settings"] = configured }); LoadSettings(configured);
                 LearningRequire(auditModeRecommendation.Text?.Contains("ALIA suggests: GO Partial Agentic", StringComparison.Ordinal) is true && SelectedAuditMode == "agentic",
                     "The provider-ready mode advice silently switched or ignored the selected agentic mode.");

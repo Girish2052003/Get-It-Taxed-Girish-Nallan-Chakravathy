@@ -72,6 +72,14 @@ def _zone(values):
     return next((v.tzinfo for v in values if isinstance(v, datetime)), None)
 
 
+def _month_day(days):
+    """Recover a fixed day clipped to the month's last day, including leap years."""
+    largest = max((d.day for d in days), default=0)
+    if largest and all(d.day == min(largest, monthrange(d.year, d.month)[1]) for d in days):
+        return largest
+    return None
+
+
 def recommend(stamps):
     """Infer a cadence from timestamps alone. Never infer zero on an absent date."""
     raw = [stamp(v) for v in stamps]
@@ -82,21 +90,24 @@ def recommend(stamps):
     dates = sorted({v.date() for v in clocks})
     if len(dates) == len(clocks):
         months = [d.year * 12 + d.month for d in dates]
-        same_day = (len({d.day for d in dates}) == 1 or
-                    all(d.day == monthrange(d.year, d.month)[1] for d in dates))
+        same_day = _month_day(dates)
         if same_day and len(months) == len(set(months)):
             stride = gcd(*(b-a for a, b in zip(months, months[1:])))
             label = {1: "monthly", 3: "quarterly", 6: "half_yearly", 12: "yearly"}.get(stride)
             return ({"frequency": label} if label else
                     {"frequency": "custom", "interval_size": stride, "interval_unit": "month"}) | {
-                        "reason": "Repeated calendar day or month end with aligned month spacing."}
+                        "reason": "Repeated calendar day, clipped day or month end with aligned month spacing."}
     gaps = [b - a for a, b in zip(clocks, clocks[1:])]
     # Irregular transaction times are events, not evidence that every minute is measured.
     if len(dates) == len(clocks) and (len(set(gaps)) > 1 or gaps[0] >= timedelta(days=1)):
-        days = gcd(*((b-a).days for a, b in zip(dates, dates[1:])))
+        distances = [(b-a).days for a, b in zip(dates, dates[1:])]
+        days = gcd(*distances)
         if days in (7, 14):
             return {"frequency": "weekly" if days == 7 else "fortnightly", "reason": "Aligned weekday spacing."}
-        if days > 1 and len(gaps) >= 2 and len(set(gaps)) == 1:
+        # A common divisor alone is not evidence for a sampling interval.
+        # Require repeated occurrences and keep skipped slots visible.
+        if (days > 1 and distances.count(days) >= 2 and distances.count(days) * 2 >= len(gaps)
+                and len({d.time() for d in clocks}) == 1):
             return dict(frequency="custom", interval_size=days, interval_unit="day",
                         reason="Repeated whole-day spacing.")
         return {"frequency": "daily", "reason": "Distinct calendar dates. Missing days remain unobserved."}
@@ -225,6 +236,12 @@ class Calendar:
             if isinstance(anchor, datetime) or anchor.day != 1:
                 raise ValueError("Month-based custom anchors must be first-of-month dates.")
             self.month_ends = bool(values) and all(v.day == monthrange(v.year, v.month)[1] for v in values)
+            self.month_day = _month_day(values)
+            if (label == "custom" and self.month_day and self.month_day > 1
+                    and (requested == "auto" or params.get("label_day") == self.month_day)):
+                # Direct monthly series can be labelled on their usual due
+                # date. Keep the bucket's opening day for aggregating events.
+                self.settings["label_day"] = self.month_day
         else:
             self.days = size * _DAYS[base]
             self.business = base in ("daily", "rolling") and self.restricted
@@ -320,7 +337,12 @@ class Calendar:
         d = _day(value)
         if self.months:
             last_day = d.day > 1 and self.month_ends
-            return iso_day(add_months(d.isoformat(), self.months * steps, last_day))
+            shifted = iso_day(add_months(d.isoformat(), self.months * steps, last_day))
+            # A series may begin in a short February. A 29th/30th label
+            # must recover its day on later months. Bucket anchors stay at 1.
+            if d.day > 1 and self.month_day and not last_day:
+                shifted = shifted.replace(day=min(self.month_day, monthrange(shifted.year, shifted.month)[1]))
+            return shifted
         if self.business:
             return self._date(self._rank(d) + self.days * steps)
         return d + timedelta(days=self.days * steps)

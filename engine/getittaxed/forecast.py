@@ -13,7 +13,7 @@ from datetime import datetime
 from decimal import Decimal as D, ROUND_CEILING, ROUND_HALF_EVEN, localcontext
 
 from .forecast_calendar import MAX_PERIODS, automatic_horizon, calendar_for, frequency
-from .forecast_history import Insufficient, diagnostics as _diagnostics, labels, rolling_input, series
+from .forecast_history import Insufficient, check_period_overlap, diagnostics as _diagnostics, labels, rolling_input, series
 from .forecast_decisions import scenarios
 from .forecast_evidence import (available_forecast_bytes, check_previous, digest, display, export_workbook,
                                 number, receipt, rounded, score, verify_row_counts, verify_scores)
@@ -467,6 +467,7 @@ def _forecast(params, analysis):
         if analysis is not None:
             if analysis.get("verified") is not True or analysis.get("verification", {}).get("passed") is not True:
                 raise Insufficient("Analysis must complete before forecasting.")
+            check_period_overlap(analysis)
             temporal = analysis.get("temporal_profile", {})
             if temporal.get("incomplete_latest_window"):
                 raise Insufficient("The last observed day has no complete trailing window. Supply consecutive open dates.")

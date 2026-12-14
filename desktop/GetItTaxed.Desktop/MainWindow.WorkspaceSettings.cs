@@ -26,6 +26,7 @@ public partial class MainWindow
 
     private async Task SwitchWorkspaceNamespaceAsync()
     {
+        ClearAuditPreferences();
         if (!wsBuilt || !wsConfig.ContainsKey("effective")) return;
         ResetAdaptiveDrafts(); PreviewAdaptiveVisuals(null); wsScopeName.Text = "";
         wsInstruction.Text = ""; wsChangeReview.Text = ""; wsSelectedWorkspace = ""; wsConfig = new(); wsProfileScope = "mode"; wsSelectedCompany = "";

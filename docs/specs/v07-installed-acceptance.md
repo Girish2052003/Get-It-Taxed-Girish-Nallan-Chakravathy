@@ -1,0 +1,24 @@
+# Verifying a candidate installation
+
+The native build workflow retains the engine assessment and a separate installed assessment. The second requires a single checkout, a complete rediscovered engine test suite, successful linked assertions and receipts from the same hosted run. The two assessments must agree on every engine test result. Neither file grants publication permission. The original 145 gates, strict completion check and independent professional acceptance still apply.
+
+## What is compared
+
+* Both 1,000 and 10,000 distinct-workbook benchmarks use a new application run and output directory for the second pass. Both passes check every input and independently verify the saved workbook, population and dependent formula. A repeated run reuses eligible state. No particular speed improvement is required.
+* Physical source benchmarks exercise 100,000 and one million file paths, with repeated content. These do not measure one million different workbook calculations.
+* Each of three Windows and two Linux packages must open the installed desktop and run the private engine. Windows x86 runs on WOW64. The universal Windows installer must match across four selection cases. The Linux tar and Debian forms must each match across both CPUs.
+* Each mode in every installed app exercises the rendered controls, system appearance, scheduled themes, high contrast, new fields, motion and pressure handling using injected events. The deterministic charts must match the engine. A physical screen reader, real load, real operating system event delivery and every possible monitor configuration require separate trials.
+* The installed audit-start checks include an intentionally unavailable agent service. This checks safe recovery without a silent mode change. The optional live local model workflow checks actual inference on synthetic data separately.
+
+## Reproducing the comparison
+
+Extract each listed evidence artifact into its own directory named after that artifact under incoming. From the tested checkout, run the following command using the original commit and hosted run number.
+
+```sh
+PYTHONPATH=engine python -B scripts/verify_v07_matrix.py --directory incoming \
+  --commit "$(git rev-parse HEAD)" --run "$GITHUB_RUN_ID" --output results/installed-assessment.json
+```
+
+The required evidence folders are V06-requirements-validation, Financial-scale-validation, Source-scale-validation, Windows-validation-evidence-*, POSIX-validation-evidence-*, Universal-installer-evidence-* and Universal-POSIX-installer-evidence-*. A local copy checks consistency. Verify artifact provenance with the build service separately.
+
+The additional observations apply only to the named assertions. They do not alter the strict register or its open conditions. For details see [calendar checks](ufe-calendar-verification.md), [audit preferences](audit-preferences.md), [sales returns](sales-return-comparisons.md), [analytics](ubae-relationships-and-periods.md) and [planning recovery](guided-planning.md).

@@ -663,6 +663,14 @@ def _source(node, op, context, verify, trace, files, checked, seen):
             # every physical row attributed to the actual scope exclusion.
             _, heading = interpret_header(table, mapped, node.spec["header"], verify=verify)
         kept, excluded = [], {"metadata_" + rejected: [r["row"] for r in mapped]}
+    elif "sales_return_report" in op:
+        from .sales_return_reports import records
+        from .source_headers import interpret_header
+        mapped = _mapped_source_records(table, node.mapping)
+        detail, heading = interpret_header(table, mapped, node.spec["header"], verify=verify)
+        kept, excluded, receipt = records(detail, node, op["sales_return_report"])
+        excluded["source_header"] = [item["row"] for item in heading]
+        trace.setdefault("return_sources", []).append({"table_id": table["id"], **receipt})
     elif "observed_scheme_listing" in op:
         from .scheme_reports import records
         from .source_headers import interpret_header
@@ -896,6 +904,10 @@ def select_relation(op, context, *, verify=False, requirement_refs=()):
         population.observed, "missing", "No source records establish the active company, branch and period"
     )
     require_interval_coverage(population.periods, context.get("scope", {}))
+    if "sales_return_report" in op:
+        from .sales_return_reports import reconcile
+        population.rows, trace["return_comparison"] = reconcile(
+            population.rows, op["sales_return_report"], trace["return_sources"], verify)
     demand(
         set(op.get("constants", {})).isdisjoint(root.columns),
         "ambiguous",

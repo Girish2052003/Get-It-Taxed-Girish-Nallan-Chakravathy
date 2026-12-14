@@ -14,6 +14,8 @@ from statistics import median
 from . import analytics_accounting
 from .analytics_clock import ending_day
 from .analytics_temporal import select_calendar, profile, evidence
+from .analytics_relationships import evidence as relationship_evidence
+from .analytics_windows import group_comparisons, verify_running
 from .analytics_transforms import unpivot, currency_conversion, pivot, ranked
 from .analytics_input import (
     COUNT_METRIC, read_tables, combine, scope, resolve, normalize, decimal_value, verify_units, missing,
@@ -65,6 +67,36 @@ def _sum_field(records, key, separator):
     if None in values:
         return None
     return checked(sum(values, Decimal(0)), sum(Fraction(v) for v in reversed(values)))
+
+
+def _return_documents(records, base, separator):
+    """Require a fact-level document on every return and no ambiguous markers."""
+    roles = base.roles
+    physical = base.info["columns"]
+    measures = [roles[r] for r in ("returns", "return_qty") if r in roles and roles[r] in physical]
+    document = roles["return_document"]
+    if document not in physical or not measures:
+        return None
+    keys = [roles[k] for k in ("company", "branch", "customer") if k in roles] + [document]
+    identities = set()
+    by_scope = defaultdict(set)
+    for row in records:
+        values = [decimal_value(row.fields[c], separator) for c in measures]
+        if None in values:
+            return None
+        if not any(values):
+            if not missing(row.fields[document]):
+                return None
+            continue
+        if any(missing(row.fields[c]) for c in keys):
+            return None
+        identities.add(tuple((type(row.fields[c]), row.fields[c]) for c in keys))
+        scope = tuple((type(row.fields[c]), row.fields[c]) for c in keys[:-1])
+        literal = row.fields[document]
+        by_scope[scope].add((type(literal), literal))
+    if len(identities) != sum(map(len, by_scope.values())):
+        raise ArithmeticError("Return document counts disagree across business identities")
+    return len(identities)
 
 
 def _diagnostics(series, config):
@@ -208,6 +240,8 @@ def _facts(records, dimension, base, metric, params, places, grand, anchor, elig
     result["quantity"] = text(field_sum("quantity"))
     result["return_quantity"] = text(field_sum("return_qty"))
     result["stock_movement"] = text(field_sum("movement"))
+    if "return_document" in roles:
+        result["return_documents"] = _return_documents(records, base, separator)
     result["target"], result["achievement_pct"] = ((None, None) if calendar_filtered else
         _achievement(records, dimension, roles, metric, params, places))
     if metric == roles.get("amount") and not params.get("currency_to") and analytics_accounting.policy(params) == "reject":
@@ -239,6 +273,7 @@ def _groups(records, dimension, windows, calendar, forecasts=None, **context):
                **facts}
         if forecasts is not None and calendar:
             points, lineage = time_series(members, calendar)
+            verify_running(members, calendar, points, lineage, context["places"])
             forecasts.append({"dimension": dimension, "group": row["group"], "series": points,
                               "series_lineage": lineage, "missing_group": key is None})
         for window in windows:
@@ -349,16 +384,24 @@ def _analyze(params):
     context = dict(base=base, metric=metric, params=params, places=places, grand=grand,
                    anchor=anchor, eligible=set(eligible), calendar_filtered=bool(closed))
     overview = _facts(records, None, **context)
-    grouped = params.get("forecast_groups") is True or (params.get("action") == "forecast" and selected)
+    if "return_document" in roles and overview["return_documents"] is None:
+        warnings.append("Return documents require consistent original return amounts or quantities, "
+                        "one document ID per nonzero return line and complete scoped identities.")
+    forecast_groups = params.get("forecast_groups") is True or (params.get("action") == "forecast" and selected)
+    grouped = forecast_groups or (selected and calendar and not calendar.rolling_days)
     check_rolling_budget(records, calendar, dimensions if grouped else [], params.get("max_memory_mb", 256))
     forecasts = [] if grouped else None
     rows = [row for d in dimensions for row in _groups(records, d, windows, calendar, forecasts=forecasts, **context)]
     _reconcile(records, rows, dimensions, grand)
     cells, margins = pivot(records, dimensions, base.columns, params, grand)
     rows, ranking = ranked(rows, params)
+    if ranking and forecasts and not forecast_groups:
+        visible = {(r["dimension"], r["group"], r["missing_group"]) for r in rows}
+        forecasts = [r for r in forecasts if (r["dimension"], r["group"], r["missing_group"]) in visible]
     if ranking:
         warnings.append("Ranking filters the displayed groups only. Overall and pivot totals include the entire selected population.")
     series, lineage = time_series(records, calendar)
+    verify_running(records, calendar, series, lineage, places)
     observed = evidence(records, dimensions if grouped else [])
     temporal = profile(records, series, calendar, closed, params, lineage, forecasts)
     warnings.extend(temporal["warnings"])
@@ -367,6 +410,7 @@ def _analyze(params):
     checked(middle, median([Fraction(v) for v in reversed(values)]))
     comparisons = [comparison(records, w, places, calendar=calendar) for w in windows]
     verify_latest_window(series, lineage, comparisons, calendar)
+    group_windows = group_comparisons(records, rows, windows, comparisons, calendar, params, warnings)
     if params.get("weight_column") and overview["weighted_mean"] is None:
         warnings.append("Weights sum to zero. Weighted mean is undefined.")
     checks = ["snapshot and reader integrity", "named table row counts", "decimal totals versus exact rational sums",
@@ -379,11 +423,13 @@ def _analyze(params):
             raise ArithmeticError("Physical count and selected row count differ.")
     if calendar:
         checks.append("complete trailing windows and exact observations" if calendar.rolling_days else
-                      "series count, membership and amount versus selected population")
+                      "series count, membership, amounts and running totals versus reverse rational reconstruction")
     if params.get("weight_column"):
         checks.append("nonnegative weights, weighted sum and denominator versus exact rational products")
     if any(t.info.get("kind") == "lookup" for t in tables):
-        checks.append("one lookup match per fact, key equality and linked source values")
+        checks.append("one lookup match per fact and step, scoped key equality, row identity and linked values")
+    if group_windows:
+        checks.append("group period membership, sums, changes and contributions versus full period totals")
     if accounting:
         checks.append("declared accounting polarity and original indicators versus independent signed fractions")
     if converted:
@@ -410,7 +456,9 @@ def _analyze(params):
                              "mean": ratio(grand, len(records), places, 1), "median": text(middle),
                              "weighted_mean": overview.get("weighted_mean")},
               "rows": rows, "series": series, "group_series": forecasts or [], "series_lineage": lineage, "frequency": freq,
-              "comparisons": comparisons, "retention": _retention(records, roles, windows, places),
+              "comparisons": comparisons, "group_comparisons": group_windows,
+              "relationship_evidence": relationship_evidence(records, tables),
+              "retention": _retention(records, roles, windows, places),
               "diagnostics": _diagnostics(series, params.get("_learning", {})),
               "sources": [t.info for t in tables], "input_sha256": commitment,
               "duplicates": duplicates, "excluded": excluded, "warnings": warnings,
@@ -421,6 +469,7 @@ def _analyze(params):
                          "rounding": "half_even", "ratio_places": places, "duplicates": params.get("duplicates", "retain"),
                          "headers": "Full-column SUM coverage and recorded report structure" if structural else "Named records, native headings or first populated row",
                          "accounting_sign": analytics_accounting.policy(params),
+                         "group_periods": "Shown groups with at least one observation in either window. Shares use full selected period totals.",
                          "decimal_separator": params.get("decimal_separator", ".")}}
     if params.get("export_path"):
         from .analytics_export import save

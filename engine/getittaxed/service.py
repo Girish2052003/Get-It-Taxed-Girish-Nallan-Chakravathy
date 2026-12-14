@@ -559,7 +559,8 @@ def final_accountability(plan, template, outcome, *, provisional_task=None):
             owners[key] = task_id
             classification = classifications.get(key)
             operation = effective_tasks[task_id]["operation"]
-            if (kind == "table" and ("invoice_margin" in operation or "observed_scheme_listing" in operation)
+            if (kind == "table" and ("invoice_margin" in operation or "observed_scheme_listing" in operation
+                    or "sales_return_report" in operation)
                     and table_contains(task_id, key) and write.get("kind") == "value"
                     and classification and classification["kind"] == "blank" and not classification.get("task_id")
                     and key in originals and originals[key].get("value") is None
@@ -964,6 +965,10 @@ class Application:
                 raise ValueError("An audit is already active. Finish or cancel it first.")
             if self.local_models.is_busy:
                 raise ValueError("Wait for local model provisioning to finish before starting an audit.")
+            # Keep profile and account changes out until this snapshot owns the run.
+            return self._start_checked(params, authored_requirements, model_acceptance, review_context)
+
+    def _start_checked(self, params, authored_requirements, model_acceptance, review_context):
         # Network-share stat/resolve calls can block indefinitely. The host only
         # checks lexical paths; all filesystem I/O is inside the watchdog below.
         template, source = (Path(os.path.abspath(params[key])) for key in ("template_path", "source_path"))
@@ -980,12 +985,10 @@ class Application:
         from .workspace_settings import Profiles, RUNTIME
         profiles = Profiles(self)
         execution_mode, settings = capture_mode(params, profiles.config, default=profiles.default_mode)
+        effective, include_hidden, preference_scope = profiles.audit_execution(execution_mode, params)
+        settings = {**settings, **{k: effective[k] for k in (*RUNTIME, "roles")}}
         if execution_mode != "deterministic":
             settings = self.store.with_credential_status(copy.deepcopy(settings))
-        include_hidden = profiles.values(execution_mode, {})[2]["include_hidden_sources"]
-        if profiles.path and profiles.path.exists():
-            effective = profiles.execution(execution_mode, {})
-            settings = {**settings, **{k: effective[k] for k in (*RUNTIME, "roles")}}
         from .hardware import select_execution_workers
         settings, resource_selection = select_execution_workers(settings)
         # A plan file is a developer/import feature, never a hidden automatic fallback.
@@ -999,7 +1002,7 @@ class Application:
         directory.mkdir(parents=True)
         snapshot = directory / ("template" + template.suffix.lower())
         out = output / (datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + identity[:8])
-        intelligence_config, namespace_available = self._capture_learning()
+        intelligence_config, namespace_available = profiles.learning, profiles.available
         record = {"run_id": identity, "status": "queued", "created_at": now(), "template_path": str(template),
                   "extra_source_paths": extras, "include_hidden_sources": include_hidden,
                   "source_path": str(source), "snapshot_path": str(snapshot), "output_dir": str(out),
@@ -1013,6 +1016,8 @@ class Application:
                   "intelligence_config": intelligence_config,
                   "intelligence_namespace_available": namespace_available,
                   "snapshot_sha256": None, "imported_plan_path": str(plan_file) if plan_file else None, "elapsed_seconds": 0}
+        if preference_scope is not None:
+            record["preference_scope"] = preference_scope
         if review_context is not None:
             record["review_context"] = copy.deepcopy(review_context)
         atomic_json(directory / "run.json", record)
@@ -2202,6 +2207,12 @@ class Application:
         if method == "hardware.discover":
             from .hardware import discover_hardware
             return discover_hardware(self.data_dir)
+        if method == "audit.profile":
+            from .workspace_settings import Profiles
+            with self.lock:
+                profiles = Profiles(self)
+                names = {k: v for k, v in params.items() if k != "execution_mode"}
+                return profiles.audit_profile(params.get("execution_mode"), names)[0]
         if method == "audit.start":
             return self.start(params)
         if method == "audit.modes":

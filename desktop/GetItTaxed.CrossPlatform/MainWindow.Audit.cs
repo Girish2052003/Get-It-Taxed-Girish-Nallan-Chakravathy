@@ -62,13 +62,16 @@ public sealed partial class MainWindow
     {
         if (changingRun) throw new InvalidOperationException("An audit start or state change is already in progress.");
         changingRun = true; long generation = ++activeGeneration; activeRequestRevision++; var client = engine;
+        auditPreferences.IsEnabled = false;
         RefreshActions();
         try
         {
         var input = new JsonObject();
         if (method == "audit.start")
         {
-            string mode = SelectedAuditMode; await ValidateAuditModeAsync(mode, Text(planPath).Length > 0);
+            string mode = SelectedAuditMode;
+            var preference = await SelectedAuditPreferencesAsync(mode, Text(planPath).Length > 0);
+            if (preference is not null) input["preference_scope"] = preference;
             input["execution_mode"] = mode;
             input["template_path"] = RequireFile(templatePath, "master template");
             if (!Directory.Exists(Text(sourcePath))) throw new InvalidOperationException("Choose an existing SOURCE folder.");
@@ -81,12 +84,13 @@ public sealed partial class MainWindow
         if (generation != activeGeneration || !ReferenceEquals(engine, client)) return;
         string id = result.Text("run_id");
         if (id.Length == 0) throw new InvalidOperationException("The engine did not return an audit identifier.");
+        if (method == "audit.start") ClearAuditPreferences();
         activeRequestRevision++; activeRun = new JsonObject { ["run_id"] = id, ["status"] = "queued" };
         aliaLastStartedMode = SetQueuedAuditMode(activeRun, method, input);
         aliaAuditProgress.Text = "";
         auditActivity.Text = ""; RenderAudit(); await RefreshActiveAsync(); await RefreshHistoryAsync();
         }
-        finally { changingRun = false; RefreshActions(); }
+        finally { changingRun = false; auditPreferences.IsEnabled = true; RefreshActions(); }
     }
 
     private async Task ChangeRunAsync(string method, string id)

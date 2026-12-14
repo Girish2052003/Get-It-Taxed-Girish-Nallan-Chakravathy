@@ -12,7 +12,7 @@ jobs:
   financial:
     name: Synthetic financial sample on ${{ matrix.model }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 39
+    timeout-minutes: 55
     strategy:
       fail-fast: false
       matrix:
@@ -29,8 +29,8 @@ jobs:
         env:
           PYTHONPATH: engine
         run: python -B -m unittest -v scripts.test_financial_local_model engine.tests.test_model_acceptance
-      - name: Run stock financial sample on verified native runtime
-        timeout-minutes: 33
+      - name: Run workspace and complete financial checks on both models
+        timeout-minutes: 50
         run: >-
           python -B scripts/financial_local_model.py
           --model "${{ matrix.model }}"

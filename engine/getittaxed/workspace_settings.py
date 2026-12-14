@@ -332,6 +332,9 @@ class Profiles:
 
     def execution(self, mode, params):
         _, _, values, _ = self.values(mode, params)
+        return self._execution(mode, values)
+
+    def _execution(self, mode, values):
         config = copy.deepcopy(self.config)
         config["execution_mode"] = mode
         for key in RUNTIME:
@@ -342,6 +345,64 @@ class Profiles:
             if identity != "(inherit)":
                 config["roles"][role] = identity
         return config
+
+    def audit_profile(self, mode, names):
+        """Resolve only a specifically saved profile. No financial scope comes from these labels."""
+        mode_name(mode)
+        if not self.available:
+            raise ValueError("Restore the account before reviewing saved audit preferences.")
+        if not names or names.keys() - {"company", "workspace_id"}:
+            raise ValueError("Choose a saved company or workspace profile by its exact name.")
+        if any(not isinstance(v, str) or not v or not v.isprintable() or v != v.strip() for v in names.values()):
+            raise ValueError("Use exact, non-empty profile names without surrounding whitespace.")
+        view = self._view(mode, names, self.data)
+        if not view["saved"]:
+            raise ValueError("No saved profile at this exact scope and mode. Check the names or save it in Workspace.")
+        values = view["effective"]
+        settings = self._execution(mode, values)
+        keys = [k for k in (*RUNTIME, "include_hidden_sources") if k in values]
+        origins = {k: view["origins"][k] for k in keys}
+        limits = {k: values[k] for k in keys}
+        routes = {}
+        if mode != "deterministic":
+            for role in ROLES:
+                key = role + "_profile"
+                routes[role] = settings["roles"].get(role)
+                origins[key] = "application" if values[key] == "(inherit)" else view["origins"][key]
+        # The review binds provider configuration without returning endpoints,
+        # credentials, learning data, profile labels, or the account identity.
+        review = dict(version=1, execution_mode=mode, scope=view["scope"], revision=self.data["revision"],
+                      values=limits, origins=origins, roles=routes, network_mode=settings["network_mode"],
+                      allow_remote_ai=settings["allow_remote_ai"])
+        bound = {**review, "namespace": _namespace(self.learning), "identity": self._context_key(mode, names),
+                 "providers": [p for p in settings["profiles"] if p["id"] in routes.values()]}
+        review["review_sha256"] = digest(["audit.preferences.v1", bound])
+        return review, settings
+
+    def audit_execution(self, mode, request):
+        """A missing selection never means 'use the last opened company'."""
+        for key in request:
+            if key != "preference_scope" and key.strip().casefold().replace("_", "").replace("-", "") in {
+                "company", "workspace", "workspaceid", "scope", "preferencescope", "profilescope", "auditprofile",
+            }:
+                raise ValueError("Use only preference_scope to apply a reviewed audit profile.")
+        if "preference_scope" not in request:
+            values = self.values(mode, {})[2]
+            return self._execution(mode, values), values["include_hidden_sources"], None
+        choice = request["preference_scope"]
+        if "execution_mode" not in request or not isinstance(choice, dict) or set(request) - {
+            "template_path", "source_path", "extra_source_paths", "output_dir", "plan_path",
+            "execution_mode", "preference_scope",
+        }:
+            raise ValueError("Use an explicit execution mode and a reviewed profile for this new audit.")
+        names = {key: value for key, value in choice.items() if key != "review_sha256"}
+        review, settings = self.audit_profile(mode, names)
+        if choice.get("review_sha256") != review["review_sha256"]:
+            raise ValueError("The audit profile has changed or needs review. Review the saved profile again.")
+        # Only receipt metadata enters the run. Role assignments and actual
+        # resource limits are already captured in initial_execution_settings.
+        receipt = {key: review[key] for key in ("version", "execution_mode", "scope", "revision", "origins", "review_sha256")}
+        return settings, review["values"]["include_hidden_sources"], receipt
 
     def history(self, mode, params, addition=None):
         path = self.history_path(mode, params)

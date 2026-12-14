@@ -17,6 +17,7 @@ import time
 from .analytics_clock import observation
 from .forecast_calendar import MAX_PERIODS, automatic_horizon, calendar_for, frequency
 from .forecast_evidence import available_forecast_bytes, export_workbook, number, receipt
+from .forecast_reconciliation import mixed_totals, segment_rows
 
 
 def requested(params):
@@ -448,6 +449,7 @@ def _hierarchy(results, calendars):
                 selected[row["date"]] = {"date": row["date"], "value": format(amount, "f"),
                     "direct": row["direct"], "from_frequency": source, "parts": len(parts),
                     "first": row["first"], "last": row["last"]}
+        mixed_totals(key, selected, available, spans)
         points = [selected.get(p["date"]) or {"date": p["date"], "value": p["value"],
                   "direct": p["value"], "from_frequency": key, "parts": 1,
                   "first": p["date"], "last": p["date"]} for p in result["predictions"]]
@@ -510,7 +512,8 @@ def run(params, analysis, execute):
               "primary": results[0]["frequency"] if results else None, "results": results, "skipped": skipped,
               "reconciliation": links, "nested": nested,
               "method": "Pairwise sums compare direct estimates. Nested totals sum previously reconciled points "
-              "using the finest available complete calendar coverage. Uncovered periods keep their direct estimates. "
+              "from a complete single calendar first, then a contiguous mix of whole finer periods. "
+              "Uncovered periods keep their direct estimates. "
               "Intervals and backtests apply to each direct model. No independence of forecast errors is assumed."}
     if not results:
         status = "rejected" if any(r["status"] == "rejected" for r in skipped) else "insufficient_evidence"
@@ -579,6 +582,9 @@ def tables(result):
             (r["frequency"], b["dimension"], b["status"], p.get("date", ""), p.get("value", ""),
              p.get("difference_from_direct", "")) for r in rows for b in r["bottom_up"] for p in (b["predictions"] or [{}]))
     if report["reconciliation"]:
+        if any("segments" in row for series in report["nested"] for row in series["predictions"]):
+            yield "Mixed calendar coverage", ("Parent", "Period", "Order", "Source", "First", "Last",
+                                              "Periods", "Subtotal"), segment_rows(report)
         yield "Nested point forecasts", ("Frequency", "Period", "Estimate", "Direct", "Source", "Periods", "First", "Last"), (
             (x["frequency"], p["date"], p["value"], p["direct"], p["from_frequency"],
              str(p["parts"]), p["first"], p["last"]) for x in report["nested"] for p in x["predictions"])

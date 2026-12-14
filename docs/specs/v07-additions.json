@@ -898,12 +898,20 @@
         "desktop/GetItTaxed.Desktop/MainWindow.WorkspaceSettings.cs",
         "desktop/GetItTaxed.Desktop/MainWindow.WorkspaceProfileTools.cs",
         "desktop/GetItTaxed.Desktop/MainWindow.WorkspaceIntegration.cs",
-        "engine/getittaxed/workspace.py"
+        "engine/getittaxed/workspace.py",
+        "engine/getittaxed/service.py",
+        "desktop/GetItTaxed.Desktop/MainWindow.WorkspaceAuditPreferences.cs"
       ],
       "test_refs": [
         "test_workspace_maximum.MaximumProfiles.test_dependent_adaptation_locks_retain_manual_choices",
         "test_workspace_maximum.MaximumProfiles.test_four_layers_isolation_inheritance_duplication_and_undo",
-        "test_workspace_maximum.MaximumProfiles.test_history_permission_suggestions_rejection_recovery_and_namespace"
+        "test_workspace_maximum.MaximumProfiles.test_history_permission_suggestions_rejection_recovery_and_namespace",
+        "test_audit_preferences.AuditPreferenceTests.test_exact_saved_layers_without_implicit_or_cross_company_selection",
+        "test_audit_preferences.AuditPreferenceTests.test_malformed_missing_injected_or_ambiguous_scope_never_launches",
+        "test_audit_preferences.AuditPreferenceTests.test_review_binds_name_namespace_mode_and_revision_before_credentials",
+        "test_audit_preferences.AuditPreferenceTests.test_saved_role_routes_and_budgets_are_bound_without_granting_new_authority",
+        "test_audit_preferences.AuditPreferenceTests.test_scoped_assisted_routes_reach_loopback_without_sending_profile_labels",
+        "test_audit_preferences.AuditPreferenceTests.test_hidden_source_selection_verified_per_branch_and_retained_after_restart"
       ]
     },
     {
@@ -1927,7 +1935,9 @@
         "desktop/GetItTaxed.Desktop/MainWindow.AdaptiveComponents.Chart.cs",
         "desktop/GetItTaxed.Desktop/MainWindow.AdaptiveComponents.Integration.cs",
         "desktop/GetItTaxed.Desktop/MainWindow.WorkspaceResults.cs",
-        "engine/getittaxed/workspace.py"
+        "engine/getittaxed/workspace.py",
+        "engine/getittaxed/service.py",
+        "desktop/GetItTaxed.Desktop/MainWindow.WorkspaceAuditPreferences.cs"
       ],
       "test_refs": [
         "test_multiresolution.MultipleForecasts.test_all_modes_real_workspace_and_saved_reports",
@@ -1935,7 +1945,13 @@
         "test_workspace_maximum.MaximumProfiles.test_four_layers_isolation_inheritance_duplication_and_undo",
         "test_workspace_maximum.MaximumProfiles.test_legacy_migration_and_permission_safe_exports",
         "test_workspace_maximum.MaximumProfiles.test_search_levels_and_local_multi_change_instruction_require_exact_preview",
-        "test_workspace_periods.CapturedPreferences.test_running_forecast_keeps_calendar_and_application_rejects_privilege_edits"
+        "test_workspace_periods.CapturedPreferences.test_running_forecast_keeps_calendar_and_application_rejects_privilege_edits",
+        "test_audit_preferences.AuditPreferenceTests.test_exact_saved_layers_without_implicit_or_cross_company_selection",
+        "test_audit_preferences.AuditPreferenceTests.test_malformed_missing_injected_or_ambiguous_scope_never_launches",
+        "test_audit_preferences.AuditPreferenceTests.test_review_binds_name_namespace_mode_and_revision_before_credentials",
+        "test_audit_preferences.AuditPreferenceTests.test_saved_role_routes_and_budgets_are_bound_without_granting_new_authority",
+        "test_audit_preferences.AuditPreferenceTests.test_scoped_assisted_routes_reach_loopback_without_sending_profile_labels",
+        "test_audit_preferences.AuditPreferenceTests.test_hidden_source_selection_verified_per_branch_and_retained_after_restart"
       ]
     },
     {
@@ -2440,10 +2456,17 @@
         "desktop/GetItTaxed.Desktop/MainWindow.AdaptiveComponents.cs",
         "desktop/GetItTaxed.Desktop/MainWindow.AdaptiveComponents.Chart.cs",
         "desktop/GetItTaxed.Desktop/MainWindow.AdaptiveComponents.Integration.cs",
-        "desktop/GetItTaxed.Desktop/MainWindow.WorkspaceResults.cs"
+        "desktop/GetItTaxed.Desktop/MainWindow.WorkspaceResults.cs",
+        "scripts/verify_v07_matrix.py",
+        "desktop/GetItTaxed.Desktop/MainWindow.AdaptiveVisualTests.cs"
       ],
       "test_refs": [
-        "test_workspace_maximum.MaximumProfiles.test_dependent_adaptation_locks_retain_manual_choices"
+        "test_workspace_maximum.MaximumProfiles.test_dependent_adaptation_locks_retain_manual_choices",
+        "test_installed_matrix.InstalledMatrix.test_external_observation_does_not_replace_an_absent_failed_or_partial_test",
+        "test_installed_matrix.InstalledMatrix.test_synthetic_visual_evidence_requires_executed_checks_and_explicit_backdrop_result",
+        "test_installed_matrix.InstalledMatrix.test_repeated_timing_cannot_substitute_a_duplicate_run_or_altered_source",
+        "test_installed_matrix.InstalledMatrix.test_native_scope_requires_a_linked_success_and_cannot_override_a_failure",
+        "test_installed_matrix.InstalledMatrix.test_master_and_addition_statements_still_match_the_original_ordered_specification"
       ]
     },
     {
@@ -2513,8 +2536,8 @@
     {
       "id": "FREQ-01",
       "requirement": "Minute-wise, hourly, daily, weekly, fortnightly, monthly, quarterly, half-yearly, annual, financial-year, rolling and arbitrary custom forecasting intervals.",
-      "coverage": "partial",
-      "outstanding": "Intervals require representable calendar boundaries and sufficient complete comparable history.",
+      "coverage": "direct",
+      "outstanding": null,
       "implementation_refs": [
         "engine/getittaxed/forecast.py",
         "engine/getittaxed/forecast_calendar.py",
@@ -2522,15 +2545,31 @@
         "engine/getittaxed/multiresolution.py",
         "engine/getittaxed/analytics_temporal.py",
         "engine/getittaxed/workspace_periods.py",
-        "desktop/GetItTaxed.Desktop/MainWindow.WorkspaceCalendar.cs"
+        "desktop/GetItTaxed.Desktop/MainWindow.WorkspaceCalendar.cs",
+        "engine/getittaxed/forecast_evidence.py",
+        "engine/getittaxed/forecast_outcomes.py",
+        "engine/getittaxed/forecast_reconciliation.py"
       ],
       "test_refs": [
         "test_forecast_calendar.CalendarTests.test_business_calendar_rank_is_inverse_across_closures_and_a_century",
         "test_forecast_calendar.CalendarTests.test_calendar_boundaries_exact_predictions_and_replayed_scores",
         "test_forecast_calendar.CalendarTests.test_custom_boundaries_need_exclusive_end_and_matching_offsets",
         "test_forecast_calendar.CalendarTests.test_resolved_fiscal_year_custom_cadence_and_leap_month_ends",
-        "test_multiresolution.MultipleForecasts.test_minutes_hours_custom_and_no_fabricated_finer_history"
-      ]
+        "test_multiresolution.MultipleForecasts.test_minutes_hours_custom_and_no_fabricated_finer_history",
+        "test_forecast_cadence_proof.CadenceProof.test_external_holdouts_and_exact_calibration_at_every_frequency",
+        "test_forecast_cadence_proof.CadenceProof.test_nonstandard_week_closures_and_cycle_overrides",
+        "test_forecast_cadence_proof.CadenceProof.test_auto_clamped_month_days_and_missing_custom_slots",
+        "test_forecast_cadence_proof.CadenceProof.test_auto_discovery_on_regular_grids_without_calendar_hints",
+        "test_forecast_cadence_proof.CadenceProof.test_whole_period_precision_and_overlap_refusals",
+        "test_forecast_cadence_proof.CadenceProof.test_prior_calendar_and_intervals_are_checked_even_when_pending",
+        "test_forecast_cadence_proof.CadenceProof.test_published_intervals_can_exceed_input_magnitude",
+        "test_forecast_cadence_proof.CadenceProof.test_later_observations_are_read_back_and_prior_windows_remain_frozen",
+        "test_forecast_calendar_cover.CalendarCover.test_leap_and_common_years_from_nonoverlapping_days_and_weeks",
+        "test_forecast_calendar_cover.CalendarCover.test_uncovered_day_and_overlapping_rolling_windows_stay_direct",
+        "test_forecast_calendar_cover.CalendarCover.test_short_month_readback_and_request_order_independence"
+      ],
+      "evidence_scope": "Holdouts for all twelve requested frequencies including two custom grids.",
+      "evidence_limits": "Requires representable calendar boundaries, comparable source intervals and adequate computation resources."
     },
     {
       "id": "FREQ-02",
@@ -2544,7 +2583,9 @@
         "engine/getittaxed/multiresolution.py",
         "engine/getittaxed/analytics_temporal.py",
         "engine/getittaxed/workspace_periods.py",
-        "desktop/GetItTaxed.Desktop/MainWindow.WorkspaceCalendar.cs"
+        "desktop/GetItTaxed.Desktop/MainWindow.WorkspaceCalendar.cs",
+        "engine/getittaxed/forecast_evidence.py",
+        "engine/getittaxed/forecast_outcomes.py"
       ],
       "test_refs": [
         "test_forecast_calendar.ForecastCalendarProtocolTests.test_operational_examples_in_every_execution_mode",
@@ -2552,7 +2593,15 @@
         "test_workspace_periods.PeriodQuestions.test_examples",
         "test_workspace_periods.PeriodQuestions.test_explicit_cadence_rolling_window_and_number_of_periods",
         "test_workspace_periods.PeriodQuestions.test_impossible_exact_duration_never_rounded",
-        "test_workspace_periods.PeriodQuestions.test_multi_and_scope"
+        "test_workspace_periods.PeriodQuestions.test_multi_and_scope",
+        "test_forecast_cadence_proof.CadenceProof.test_external_holdouts_and_exact_calibration_at_every_frequency",
+        "test_forecast_cadence_proof.CadenceProof.test_nonstandard_week_closures_and_cycle_overrides",
+        "test_forecast_cadence_proof.CadenceProof.test_auto_clamped_month_days_and_missing_custom_slots",
+        "test_forecast_cadence_proof.CadenceProof.test_auto_discovery_on_regular_grids_without_calendar_hints",
+        "test_forecast_cadence_proof.CadenceProof.test_whole_period_precision_and_overlap_refusals",
+        "test_forecast_cadence_proof.CadenceProof.test_prior_calendar_and_intervals_are_checked_even_when_pending",
+        "test_forecast_cadence_proof.CadenceProof.test_published_intervals_can_exceed_input_magnitude",
+        "test_forecast_cadence_proof.CadenceProof.test_later_observations_are_read_back_and_prior_windows_remain_frozen"
       ]
     },
     {
@@ -2567,7 +2616,9 @@
         "engine/getittaxed/multiresolution.py",
         "engine/getittaxed/analytics_temporal.py",
         "engine/getittaxed/workspace_periods.py",
-        "desktop/GetItTaxed.Desktop/MainWindow.WorkspaceCalendar.cs"
+        "desktop/GetItTaxed.Desktop/MainWindow.WorkspaceCalendar.cs",
+        "engine/getittaxed/forecast_evidence.py",
+        "engine/getittaxed/forecast_outcomes.py"
       ],
       "test_refs": [
         "test_analytics_temporal.TemporalAnalyticsTests.test_auto_daily_weekly_monthly_full_histories_and_annual_seasonality",
@@ -2575,7 +2626,15 @@
         "test_analytics_temporal.TemporalAnalyticsTests.test_irregular_weekly_collection_gaps_remain_visible_after_monthly_aggregation",
         "test_analytics_temporal.TemporalAnalyticsTests.test_no_invented_clock_midnight_or_finer_periods",
         "test_analytics_temporal.TemporalAnalyticsTests.test_repeated_holiday_candidate_does_not_remove_any_actual_dates",
-        "test_analytics_temporal.TemporalAnalyticsTests.test_subday_preserves_local_offsets_original_precision_and_group_ties"
+        "test_analytics_temporal.TemporalAnalyticsTests.test_subday_preserves_local_offsets_original_precision_and_group_ties",
+        "test_forecast_cadence_proof.CadenceProof.test_external_holdouts_and_exact_calibration_at_every_frequency",
+        "test_forecast_cadence_proof.CadenceProof.test_nonstandard_week_closures_and_cycle_overrides",
+        "test_forecast_cadence_proof.CadenceProof.test_auto_clamped_month_days_and_missing_custom_slots",
+        "test_forecast_cadence_proof.CadenceProof.test_auto_discovery_on_regular_grids_without_calendar_hints",
+        "test_forecast_cadence_proof.CadenceProof.test_whole_period_precision_and_overlap_refusals",
+        "test_forecast_cadence_proof.CadenceProof.test_prior_calendar_and_intervals_are_checked_even_when_pending",
+        "test_forecast_cadence_proof.CadenceProof.test_published_intervals_can_exceed_input_magnitude",
+        "test_forecast_cadence_proof.CadenceProof.test_later_observations_are_read_back_and_prior_windows_remain_frozen"
       ]
     },
     {
@@ -2590,19 +2649,23 @@
         "engine/getittaxed/multiresolution.py",
         "engine/getittaxed/analytics_temporal.py",
         "engine/getittaxed/workspace_periods.py",
-        "desktop/GetItTaxed.Desktop/MainWindow.WorkspaceCalendar.cs"
+        "desktop/GetItTaxed.Desktop/MainWindow.WorkspaceCalendar.cs",
+        "engine/getittaxed/forecast_reconciliation.py"
       ],
       "test_refs": [
         "test_forecast_calendar.ForecastCalendarProtocolTests.test_primary_auto_horizon_and_simultaneous_intervals",
         "test_multiresolution.MultipleForecasts.test_all_modes_real_workspace_and_saved_reports",
-        "test_multiresolution.MultipleForecasts.test_leap_year_and_independent_tests_at_four_frequencies"
+        "test_multiresolution.MultipleForecasts.test_leap_year_and_independent_tests_at_four_frequencies",
+        "test_forecast_calendar_cover.CalendarCover.test_leap_and_common_years_from_nonoverlapping_days_and_weeks",
+        "test_forecast_calendar_cover.CalendarCover.test_uncovered_day_and_overlapping_rolling_windows_stay_direct",
+        "test_forecast_calendar_cover.CalendarCover.test_short_month_readback_and_request_order_independence"
       ]
     },
     {
       "id": "FREQ-05",
       "requirement": "Reconciliation between daily, weekly, monthly and annual forecasts where mathematically applicable.",
-      "coverage": "partial",
-      "outstanding": "Reconciliation is limited to complete nested additive periods with compatible coverage.",
+      "coverage": "direct",
+      "outstanding": null,
       "implementation_refs": [
         "engine/getittaxed/forecast.py",
         "engine/getittaxed/forecast_calendar.py",
@@ -2610,21 +2673,27 @@
         "engine/getittaxed/multiresolution.py",
         "engine/getittaxed/analytics_temporal.py",
         "engine/getittaxed/workspace_periods.py",
-        "desktop/GetItTaxed.Desktop/MainWindow.WorkspaceCalendar.cs"
+        "desktop/GetItTaxed.Desktop/MainWindow.WorkspaceCalendar.cs",
+        "engine/getittaxed/forecast_reconciliation.py"
       ],
       "test_refs": [
         "test_multiresolution.MultipleForecasts.test_closed_days_and_forecast_holiday",
         "test_multiresolution.MultipleForecasts.test_incomplete_weeks_and_months_retain_direct_totals_outside_child_range",
         "test_multiresolution.MultipleForecasts.test_leap_year_and_independent_tests_at_four_frequencies",
         "test_multiresolution.MultipleForecasts.test_monthly_source_cannot_feed_finer_projections_or_straddling_years",
-        "test_multiresolution.MultipleForecasts.test_partial_trailing_period_shifts_forecasts_groups_and_calibration_one_lead"
-      ]
+        "test_multiresolution.MultipleForecasts.test_partial_trailing_period_shifts_forecasts_groups_and_calibration_one_lead",
+        "test_forecast_calendar_cover.CalendarCover.test_leap_and_common_years_from_nonoverlapping_days_and_weeks",
+        "test_forecast_calendar_cover.CalendarCover.test_uncovered_day_and_overlapping_rolling_windows_stay_direct",
+        "test_forecast_calendar_cover.CalendarCover.test_short_month_readback_and_request_order_independence"
+      ],
+      "evidence_scope": "Exact checks of compatible additive partitions including mixed days and weeks at month and year boundaries.",
+      "evidence_limits": "Incomplete parents retain direct estimates. The check covers point reconciliation, with no joint probability distribution inferred."
     },
     {
       "id": "FREQ-06",
       "requirement": "Custom business calendars, holidays, working days and seasonal cycles.",
-      "coverage": "partial",
-      "outstanding": "Verify arbitrary international closures, seasonal shifts and calendar overrides on independent data.",
+      "coverage": "direct",
+      "outstanding": null,
       "implementation_refs": [
         "engine/getittaxed/forecast.py",
         "engine/getittaxed/forecast_calendar.py",
@@ -2632,14 +2701,26 @@
         "engine/getittaxed/multiresolution.py",
         "engine/getittaxed/analytics_temporal.py",
         "engine/getittaxed/workspace_periods.py",
-        "desktop/GetItTaxed.Desktop/MainWindow.WorkspaceCalendar.cs"
+        "desktop/GetItTaxed.Desktop/MainWindow.WorkspaceCalendar.cs",
+        "engine/getittaxed/forecast_evidence.py",
+        "engine/getittaxed/forecast_outcomes.py"
       ],
       "test_refs": [
         "test_analytics_temporal.TemporalAnalyticsTests.test_auto_daily_weekly_monthly_full_histories_and_annual_seasonality",
         "test_analytics_temporal.TemporalAnalyticsTests.test_closed_dates_explicit_only_sparse_ranges_reopen_workbook",
         "test_forecast_calendar.CalendarTests.test_business_calendar_rank_is_inverse_across_closures_and_a_century",
-        "test_multiresolution.MultipleForecasts.test_closed_days_and_forecast_holiday"
-      ]
+        "test_multiresolution.MultipleForecasts.test_closed_days_and_forecast_holiday",
+        "test_forecast_cadence_proof.CadenceProof.test_external_holdouts_and_exact_calibration_at_every_frequency",
+        "test_forecast_cadence_proof.CadenceProof.test_nonstandard_week_closures_and_cycle_overrides",
+        "test_forecast_cadence_proof.CadenceProof.test_auto_clamped_month_days_and_missing_custom_slots",
+        "test_forecast_cadence_proof.CadenceProof.test_auto_discovery_on_regular_grids_without_calendar_hints",
+        "test_forecast_cadence_proof.CadenceProof.test_whole_period_precision_and_overlap_refusals",
+        "test_forecast_cadence_proof.CadenceProof.test_prior_calendar_and_intervals_are_checked_even_when_pending",
+        "test_forecast_cadence_proof.CadenceProof.test_published_intervals_can_exceed_input_magnitude",
+        "test_forecast_cadence_proof.CadenceProof.test_later_observations_are_read_back_and_prior_windows_remain_frozen"
+      ],
+      "evidence_scope": "Custom workweeks, seeded closures and explicit seasonal cycles validated by independent day enumeration.",
+      "evidence_limits": "Closures use confirmed calendar inputs. These tests do not infer regional laws or future calendar changes."
     },
     {
       "id": "FREQ-07",
@@ -2692,7 +2773,9 @@
         "engine/getittaxed/multiresolution.py",
         "engine/getittaxed/analytics_temporal.py",
         "engine/getittaxed/workspace_periods.py",
-        "desktop/GetItTaxed.Desktop/MainWindow.WorkspaceCalendar.cs"
+        "desktop/GetItTaxed.Desktop/MainWindow.WorkspaceCalendar.cs",
+        "engine/getittaxed/forecast_evidence.py",
+        "engine/getittaxed/forecast_outcomes.py"
       ],
       "test_refs": [
         "test_forecast_calendar.CalendarTests.test_calendar_boundaries_exact_predictions_and_replayed_scores",
@@ -2700,7 +2783,15 @@
         "test_multiresolution.MultipleForecasts.test_holdout_mutation_cannot_enter_calibration_or_selection",
         "test_multiresolution.MultipleForecasts.test_leap_year_and_independent_tests_at_four_frequencies",
         "test_multiresolution.MultipleForecasts.test_partial_trailing_period_shifts_forecasts_groups_and_calibration_one_lead",
-        "test_multiresolution.MultipleForecasts.test_previous_receipts_are_scored_per_resolution_and_bind_all_points"
+        "test_multiresolution.MultipleForecasts.test_previous_receipts_are_scored_per_resolution_and_bind_all_points",
+        "test_forecast_cadence_proof.CadenceProof.test_external_holdouts_and_exact_calibration_at_every_frequency",
+        "test_forecast_cadence_proof.CadenceProof.test_nonstandard_week_closures_and_cycle_overrides",
+        "test_forecast_cadence_proof.CadenceProof.test_auto_clamped_month_days_and_missing_custom_slots",
+        "test_forecast_cadence_proof.CadenceProof.test_auto_discovery_on_regular_grids_without_calendar_hints",
+        "test_forecast_cadence_proof.CadenceProof.test_whole_period_precision_and_overlap_refusals",
+        "test_forecast_cadence_proof.CadenceProof.test_prior_calendar_and_intervals_are_checked_even_when_pending",
+        "test_forecast_cadence_proof.CadenceProof.test_published_intervals_can_exceed_input_magnitude",
+        "test_forecast_cadence_proof.CadenceProof.test_later_observations_are_read_back_and_prior_windows_remain_frozen"
       ]
     },
     {
@@ -2715,12 +2806,26 @@
         "engine/getittaxed/multiresolution.py",
         "engine/getittaxed/analytics_temporal.py",
         "engine/getittaxed/workspace_periods.py",
-        "desktop/GetItTaxed.Desktop/MainWindow.WorkspaceCalendar.cs"
+        "desktop/GetItTaxed.Desktop/MainWindow.WorkspaceCalendar.cs",
+        "engine/getittaxed/forecast_evidence.py",
+        "engine/getittaxed/forecast_outcomes.py",
+        "engine/getittaxed/forecast_reconciliation.py"
       ],
       "test_refs": [
         "test_analytics_temporal.TemporalAnalyticsTests.test_no_invented_clock_midnight_or_finer_periods",
         "test_multiresolution.MultipleForecasts.test_incomplete_weeks_and_months_retain_direct_totals_outside_child_range",
-        "test_multiresolution.MultipleForecasts.test_monthly_source_cannot_feed_finer_projections_or_straddling_years"
+        "test_multiresolution.MultipleForecasts.test_monthly_source_cannot_feed_finer_projections_or_straddling_years",
+        "test_forecast_cadence_proof.CadenceProof.test_external_holdouts_and_exact_calibration_at_every_frequency",
+        "test_forecast_cadence_proof.CadenceProof.test_nonstandard_week_closures_and_cycle_overrides",
+        "test_forecast_cadence_proof.CadenceProof.test_auto_clamped_month_days_and_missing_custom_slots",
+        "test_forecast_cadence_proof.CadenceProof.test_auto_discovery_on_regular_grids_without_calendar_hints",
+        "test_forecast_cadence_proof.CadenceProof.test_whole_period_precision_and_overlap_refusals",
+        "test_forecast_cadence_proof.CadenceProof.test_prior_calendar_and_intervals_are_checked_even_when_pending",
+        "test_forecast_cadence_proof.CadenceProof.test_published_intervals_can_exceed_input_magnitude",
+        "test_forecast_cadence_proof.CadenceProof.test_later_observations_are_read_back_and_prior_windows_remain_frozen",
+        "test_forecast_calendar_cover.CalendarCover.test_leap_and_common_years_from_nonoverlapping_days_and_weeks",
+        "test_forecast_calendar_cover.CalendarCover.test_uncovered_day_and_overlapping_rolling_windows_stay_direct",
+        "test_forecast_calendar_cover.CalendarCover.test_short_month_readback_and_request_order_independence"
       ]
     },
     {
@@ -2957,7 +3062,9 @@
         "engine/getittaxed/analytics_temporal.py",
         "engine/getittaxed/workspace_periods.py",
         "desktop/GetItTaxed.Desktop/MainWindow.WorkspaceCalendar.cs",
-        "engine/getittaxed/workspace_runtime.py"
+        "engine/getittaxed/workspace_runtime.py",
+        "engine/getittaxed/service.py",
+        "desktop/GetItTaxed.Desktop/MainWindow.WorkspaceAuditPreferences.cs"
       ],
       "test_refs": [
         "test_multiresolution.MultipleForecasts.test_all_modes_real_workspace_and_saved_reports",
@@ -2972,7 +3079,13 @@
         "test_workspace_runtime.RuntimeTests.test_exact_restore_and_restart_preserve_models_privacy_and_overrides",
         "test_workspace_runtime.RuntimeTests.test_interruption_before_commit_and_after_replacement",
         "test_workspace_runtime.RuntimeTests.test_missing_and_legacy_file_preserve_automatic_and_manual_semantics",
-        "test_workspace_runtime.RuntimeTests.test_stale_preview_outdated_recovery_and_malformed_requests"
+        "test_workspace_runtime.RuntimeTests.test_stale_preview_outdated_recovery_and_malformed_requests",
+        "test_audit_preferences.AuditPreferenceTests.test_exact_saved_layers_without_implicit_or_cross_company_selection",
+        "test_audit_preferences.AuditPreferenceTests.test_malformed_missing_injected_or_ambiguous_scope_never_launches",
+        "test_audit_preferences.AuditPreferenceTests.test_review_binds_name_namespace_mode_and_revision_before_credentials",
+        "test_audit_preferences.AuditPreferenceTests.test_saved_role_routes_and_budgets_are_bound_without_granting_new_authority",
+        "test_audit_preferences.AuditPreferenceTests.test_scoped_assisted_routes_reach_loopback_without_sending_profile_labels",
+        "test_audit_preferences.AuditPreferenceTests.test_hidden_source_selection_verified_per_branch_and_retained_after_restart"
       ]
     },
     {
@@ -3041,7 +3154,9 @@
         "engine/getittaxed/analytics_temporal.py",
         "engine/getittaxed/workspace_periods.py",
         "desktop/GetItTaxed.Desktop/MainWindow.WorkspaceCalendar.cs",
-        "engine/getittaxed/workspace_runtime.py"
+        "engine/getittaxed/workspace_runtime.py",
+        "engine/getittaxed/service.py",
+        "desktop/GetItTaxed.Desktop/MainWindow.WorkspaceAuditPreferences.cs"
       ],
       "test_refs": [
         "test_multiresolution.MultipleForecasts.test_all_modes_real_workspace_and_saved_reports",
@@ -3056,7 +3171,13 @@
         "test_workspace_runtime.RuntimeTests.test_exact_restore_and_restart_preserve_models_privacy_and_overrides",
         "test_workspace_runtime.RuntimeTests.test_interruption_before_commit_and_after_replacement",
         "test_workspace_runtime.RuntimeTests.test_missing_and_legacy_file_preserve_automatic_and_manual_semantics",
-        "test_workspace_runtime.RuntimeTests.test_stale_preview_outdated_recovery_and_malformed_requests"
+        "test_workspace_runtime.RuntimeTests.test_stale_preview_outdated_recovery_and_malformed_requests",
+        "test_audit_preferences.AuditPreferenceTests.test_exact_saved_layers_without_implicit_or_cross_company_selection",
+        "test_audit_preferences.AuditPreferenceTests.test_malformed_missing_injected_or_ambiguous_scope_never_launches",
+        "test_audit_preferences.AuditPreferenceTests.test_review_binds_name_namespace_mode_and_revision_before_credentials",
+        "test_audit_preferences.AuditPreferenceTests.test_saved_role_routes_and_budgets_are_bound_without_granting_new_authority",
+        "test_audit_preferences.AuditPreferenceTests.test_scoped_assisted_routes_reach_loopback_without_sending_profile_labels",
+        "test_audit_preferences.AuditPreferenceTests.test_hidden_source_selection_verified_per_branch_and_retained_after_restart"
       ]
     },
     {
@@ -3125,7 +3246,8 @@
         "engine/getittaxed/analytics_temporal.py",
         "engine/getittaxed/workspace_periods.py",
         "desktop/GetItTaxed.Desktop/MainWindow.WorkspaceCalendar.cs",
-        "engine/getittaxed/workspace_runtime.py"
+        "engine/getittaxed/workspace_runtime.py",
+        "scripts/verify_v07_matrix.py"
       ],
       "test_refs": [
         "test_multiresolution.MultipleForecasts.test_all_modes_real_workspace_and_saved_reports",
@@ -3140,7 +3262,12 @@
         "test_workspace_runtime.RuntimeTests.test_exact_restore_and_restart_preserve_models_privacy_and_overrides",
         "test_workspace_runtime.RuntimeTests.test_interruption_before_commit_and_after_replacement",
         "test_workspace_runtime.RuntimeTests.test_missing_and_legacy_file_preserve_automatic_and_manual_semantics",
-        "test_workspace_runtime.RuntimeTests.test_stale_preview_outdated_recovery_and_malformed_requests"
+        "test_workspace_runtime.RuntimeTests.test_stale_preview_outdated_recovery_and_malformed_requests",
+        "test_installed_matrix.InstalledMatrix.test_external_observation_does_not_replace_an_absent_failed_or_partial_test",
+        "test_installed_matrix.InstalledMatrix.test_synthetic_visual_evidence_requires_executed_checks_and_explicit_backdrop_result",
+        "test_installed_matrix.InstalledMatrix.test_repeated_timing_cannot_substitute_a_duplicate_run_or_altered_source",
+        "test_installed_matrix.InstalledMatrix.test_native_scope_requires_a_linked_success_and_cannot_override_a_failure",
+        "test_installed_matrix.InstalledMatrix.test_master_and_addition_statements_still_match_the_original_ordered_specification"
       ]
     }
   ],

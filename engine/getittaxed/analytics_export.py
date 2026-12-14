@@ -85,6 +85,8 @@ def _tabs(result):
             ("Pivot cells", result["pivot_cells"]), ("Pivot rows", margins.get("rows")),
             ("Pivot columns", margins.get("columns")), ("Conversions", result["currency_conversions"]),
             ("Comparisons", result["comparisons"]),
+            ("Group comparisons", result.get("group_comparisons")),
+            ("Lookup evidence", result.get("relationship_evidence")),
             ("Time series", [{**p, **s} for p, s in zip(result["series"], result["series_lineage"], strict=True)]),
             ("Accounting signs", result.get("accounting_evidence")),
             ("Original observations", result.get("time_evidence")),
@@ -99,6 +101,22 @@ def _tabs(result):
             fields = list(dict.fromkeys(k for row in data for k in row if not k.endswith("evidence")))
             yield name, fields, ([row.get(k) for k in fields] for row in data)
     yield "Evidence", ["dimension", "group", "type", "source_row"], _lines(result)
+    if result.get("group_comparisons"):
+        fields = ["dimension", "group", "missing_group", "period", "side", "source_row"]
+        yield "Group evidence", fields, (
+            (w["dimension"], w["group"], w["missing_group"], w["period"], side, ref)
+            for w in result["group_comparisons"] for side in ("current", "previous")
+            for ref in w[side + "_evidence"])
+    groups = result.get("group_series")
+    if groups and groups[0]["series"] and groups[0]["series_lineage"][0]["cumulative"] is not None:
+        keys = ["dimension", "group", "missing_group"]
+        details = [k for k in groups[0]["series_lineage"][0] if k not in ("date", "evidence")]
+        yield "Group time series", [*keys, "date", "value", *details], (
+            (*[g[k] for k in keys], p["date"], p["value"], *[s[k] for k in details])
+            for g in groups for p, s in zip(g["series"], g["series_lineage"], strict=True))
+        yield "Group time evidence", [*keys, "date", "source_row"], (
+            (*[g[k] for k in keys], item["date"], ref) for g in groups
+            for item in g["series_lineage"] for ref in item["evidence"])
 
 
 def _write(path, result):

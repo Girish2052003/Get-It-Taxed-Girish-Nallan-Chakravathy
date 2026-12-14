@@ -401,8 +401,9 @@ def discover(template):
     intents, requirements, used_labels = {}, [], set(consumed)
     unlocated = defaultdict(list)
     from ..invoice_reports import discover as invoice_reports
+    from ..sales_return_reports import discover as sales_return_reports
     from ..scheme_reports import discover as scheme_reports
-    for requirement, intent, review in (*invoice_reports(entries), *scheme_reports(entries)):
+    for requirement, intent, review in (*invoice_reports(entries), *scheme_reports(entries), *sales_return_reports(entries)):
         requirements.append(requirement)
         intents[requirement["sheet"],requirement["target"]] = intent
         used_labels.update((item["sheet"], item["cell"]) for item in requirement["refs"])

@@ -262,31 +262,45 @@
       "requirement": "The application shall respond to a material one-character change in an instruction, comparator, formula, identifier or numeric threshold by changing the affected outcome when the evidence warrants it.",
       "implementation_refs": [
         "engine/getittaxed/deterministic/language.py",
-        "engine/getittaxed/numeric_literals.py"
+        "engine/getittaxed/numeric_literals.py",
+        "engine/getittaxed/deterministic/compiler.py",
+        "engine/getittaxed/execution.py",
+        "engine/getittaxed/expressions.py"
       ],
       "test_refs": [
         "test_deterministic_legacy_characterization.LegacyCharacterization.test_strict_and_inclusive_threshold_boundary",
         "test_decimal_citation_punctuation.DecimalCitationPunctuation.test_scaled_and_worded_bounds_authorize_only_the_complete_exact_number",
         "test_relation_stages.RelationStageTests.test_exact_boolean_rate_comparison_precedes_display_rounding",
-        "test_universal_acceptance.UniversalAcceptanceTests.test_saved_mutations_and_metamorphic_invariants"
+        "test_universal_acceptance.UniversalAcceptanceTests.test_saved_mutations_and_metamorphic_invariants",
+        "test_exact_policy_contract.AuthoredCalculations.test_one_character_mutations_select_different_verified_populations_and_formulas",
+        "test_exact_policy_contract.AuthoredCalculations.test_six_comparators_and_alternative_inequality_at_decimal_neighbors",
+        "test_exact_policy_contract.AuthoredCalculations.test_signed_inventory_value_and_absolute_tolerance_include_exact_boundary"
       ],
       "coverage": "partial",
-      "outstanding": "Cover one-character changes in each supported grammar."
+      "outstanding": "Cover one-character changes in each supported grammar.",
+      "evidence_scope": "Single-character changes to a comparator, threshold, text identifier and dependent formula each changed the saved numeric answers as independently predicted.",
+      "evidence_limits": "Single-character changes are covered for the named examples. Other supported instruction grammars have not each been challenged with one-character changes."
     },
     {
       "id": "GIT-007",
       "section": 1,
       "requirement": "The application shall not treat a cosmetic change with unchanged meaning as a reason to alter verified financial results.",
       "implementation_refs": [
-        "engine/getittaxed/deterministic/template_semantics.py"
+        "engine/getittaxed/deterministic/template_semantics.py",
+        "engine/getittaxed/workbooks.py",
+        "engine/getittaxed/publication.py"
       ],
       "test_refs": [
         "test_evidence_release.ReleaseEvidenceTests.test_ordinary_styles_do_not_create_unsupported_instruction_issues",
         "test_inventory_layout_merge.InventoryLayoutMerge.test_explicit_and_implicit_contiguous_positions_are_the_same_layout",
-        "test_universal_acceptance.UniversalAcceptanceTests.test_saved_mutations_and_metamorphic_invariants"
+        "test_universal_acceptance.UniversalAcceptanceTests.test_saved_mutations_and_metamorphic_invariants",
+        "test_revised_workbook_contract.RevisedWorkbook.test_cosmetic_edits_rebind_without_changing_verified_financial_results",
+        "test_exact_policy_contract.AuthoredCalculations.test_signed_inventory_value_and_absolute_tolerance_include_exact_boundary"
       ],
-      "coverage": "partial",
-      "outstanding": "Verify equivalent cosmetic variants give identical saved results."
+      "coverage": "direct",
+      "outstanding": null,
+      "evidence_scope": "Font, fill, border, alignment, column and row sizing edits changed input commitments while preserving the original calculation and two dependent saved values. Compact and spaced IF arguments agreed.",
+      "evidence_limits": "This applies to presentational changes with unchanged semantics. Unit-bearing number formats and content edits require a fresh interpretation."
     },
     {
       "id": "GIT-008",
@@ -538,16 +552,30 @@
         "engine/getittaxed/workbooks.py",
         "engine/getittaxed/planning_context.py",
         "engine/getittaxed/deterministic/template_semantics.py",
-        "engine/getittaxed/deterministic/planner.py"
+        "engine/getittaxed/deterministic/planner.py",
+        "engine/getittaxed/guided_planning.py",
+        "engine/getittaxed/planning.py"
       ],
       "test_refs": [
         "test_compiler_v2.Compiler.test_lossless_blank_attributes_and_unbounded_sheet_directory",
         "test_planning_page_settings.PlanningPageSettings.test_smaller_pages_deliver_every_exact_cell_note_formula_and_geometry_record",
         "test_full_acceptance.FullAcceptance.test_sheet_visibility_is_part_of_acceptance",
-        "test_scope_revision_evidence.ScopeRevisionEvidence.test_insert_reorder_rename_and_remove_obligations_including_hidden_sheets"
+        "test_scope_revision_evidence.ScopeRevisionEvidence.test_insert_reorder_rename_and_remove_obligations_including_hidden_sheets",
+        "test_revised_workbook_contract.RevisedWorkbook.test_insert_two_dependent_roles_then_permute_all_visibility_states",
+        "test_guided_planning.GuidedPlanning.test_retrieval_loop_repaired_and_saved_by_actual_agentic_service",
+        "test_guided_planning.GuidedPlanning.test_rejected_both_passes_stay_paused_and_cannot_restart_attempts",
+        "test_guided_planning.GuidedPlanning.test_completed_decisions_are_rechecked_before_reuse",
+        "test_guided_planning.GuidedPlanning.test_refused_semantic_review_cannot_complete_inventory",
+        "test_guided_planning.GuidedPlanning.test_wrong_scope_uncertainty_and_incomplete_selection_cannot_turn_into_tasks",
+        "test_guided_planning.GuidedPlanning.test_sample_retrieval_loop_and_aliases_reach_independent_saved_oracle",
+        "test_guided_planning.GuidedPlanning.test_unavailable_review_preserves_proposal_and_fingerprint",
+        "test_guided_planning.GuidedPlanning.test_unsupported_layout_or_unseen_evidence_uses_full_language",
+        "test_guided_planning.GuidedPlanning.test_changed_heading_or_role_cannot_be_authorized_by_model_approval"
       ],
-      "coverage": "partial",
-      "outstanding": "Test three sheet visibility states in a single manifest."
+      "coverage": "direct",
+      "outstanding": null,
+      "evidence_scope": "One requirement manifest contained obligations from visible, hidden and very-hidden sheets, with all dependencies and saved values checked in every sheet order.",
+      "evidence_limits": "Covers stored worksheet cells and supported formulas. External add-in execution is outside the check."
     },
     {
       "id": "GIT-025",
@@ -556,13 +584,24 @@
       "implementation_refs": [
         "engine/getittaxed/workbooks.py",
         "engine/getittaxed/workbook_instructions.py",
-        "engine/getittaxed/workbook_features.py"
+        "engine/getittaxed/workbook_features.py",
+        "engine/getittaxed/guided_planning.py",
+        "engine/getittaxed/planning.py"
       ],
       "test_refs": [
         "test_evidence.EvidenceTests.test_workbook_inventory_patching_structural_integrity_and_formula_cache",
         "test_evidence_release.ReleaseEvidenceTests.test_non_cell_instructions_extracted_with_uninterpreted_parts_preserved",
         "test_excel_references.WorkbookReferenceTests.test_scoped_named_ranges_constants_and_table_columns_execute",
-        "test_workbook_computation_features.WorkbookComputationFeatureTests.test_template_pivot_and_addin_inventory_preserves_original_parts"
+        "test_workbook_computation_features.WorkbookComputationFeatureTests.test_template_pivot_and_addin_inventory_preserves_original_parts",
+        "test_guided_planning.GuidedPlanning.test_retrieval_loop_repaired_and_saved_by_actual_agentic_service",
+        "test_guided_planning.GuidedPlanning.test_rejected_both_passes_stay_paused_and_cannot_restart_attempts",
+        "test_guided_planning.GuidedPlanning.test_completed_decisions_are_rechecked_before_reuse",
+        "test_guided_planning.GuidedPlanning.test_refused_semantic_review_cannot_complete_inventory",
+        "test_guided_planning.GuidedPlanning.test_wrong_scope_uncertainty_and_incomplete_selection_cannot_turn_into_tasks",
+        "test_guided_planning.GuidedPlanning.test_sample_retrieval_loop_and_aliases_reach_independent_saved_oracle",
+        "test_guided_planning.GuidedPlanning.test_unavailable_review_preserves_proposal_and_fingerprint",
+        "test_guided_planning.GuidedPlanning.test_unsupported_layout_or_unseen_evidence_uses_full_language",
+        "test_guided_planning.GuidedPlanning.test_changed_heading_or_role_cannot_be_authorized_by_model_approval"
       ],
       "coverage": "direct"
     },
@@ -628,10 +667,13 @@
       "test_refs": [
         "test_planning_page_settings.PlanningPageSettings.test_mutated_wording_and_new_sheet_reach_the_model_without_stale_pages",
         "test_compiler_v2.Compiler.test_lossless_blank_attributes_and_unbounded_sheet_directory",
-        "test_scope_revision_evidence.ScopeRevisionEvidence.test_insert_reorder_rename_and_remove_obligations_including_hidden_sheets"
+        "test_scope_revision_evidence.ScopeRevisionEvidence.test_insert_reorder_rename_and_remove_obligations_including_hidden_sheets",
+        "test_revised_workbook_contract.RevisedWorkbook.test_insert_two_dependent_roles_then_permute_all_visibility_states"
       ],
-      "coverage": "partial",
-      "outstanding": "A newly inserted hidden worksheet produced an independently checked count. Test unfamiliar worksheet roles and dependencies."
+      "coverage": "direct",
+      "outstanding": null,
+      "evidence_scope": "Adding two unfamiliar sheets established an intermediate cross-sheet calculation and a dependent summary using a defined name. All three current obligations appeared in the manifest.",
+      "evidence_limits": "The inserted roles use supported formulas and one workbook-scoped name. Unknown business wording still requires review."
     },
     {
       "id": "GIT-030",
@@ -642,15 +684,19 @@
         "engine/getittaxed/service.py",
         "engine/getittaxed/deterministic/template_semantics.py",
         "engine/getittaxed/deterministic/planner.py",
-        "engine/getittaxed/workbooks.py"
+        "engine/getittaxed/workbooks.py",
+        "engine/getittaxed/deterministic/revisions.py"
       ],
       "test_refs": [
         "test_application.EndToEndTests.test_template_change_invalidates_plan",
         "test_planning_contract_resume.PlanningContractResume.test_contract_or_input_change_preserves_pending_and_accepted_checkpoints",
-        "test_scope_revision_evidence.ScopeRevisionEvidence.test_insert_reorder_rename_and_remove_obligations_including_hidden_sheets"
+        "test_scope_revision_evidence.ScopeRevisionEvidence.test_insert_reorder_rename_and_remove_obligations_including_hidden_sheets",
+        "test_revised_workbook_contract.RevisedWorkbook.test_deleting_a_dependent_sheet_does_not_change_retained_evidence_on_resume"
       ],
-      "coverage": "partial",
-      "outstanding": "One obligation was removed while retained workbooks remained byte-identical. Verify removal within resumed, dependent jobs."
+      "coverage": "direct",
+      "outstanding": null,
+      "evidence_scope": "Two actual application runs reduced three obligations to two after deleting a dependent sheet. The original workbook, snapshot and plan remained byte-identical across the new run. Resuming the original rechecked its original dependency and amount.",
+      "evidence_limits": "The deleted sheet was a leaf. Dangling references in retained sheets remain subject to normal dependency checks."
     },
     {
       "id": "GIT-031",
@@ -665,10 +711,13 @@
       "test_refs": [
         "test_deterministic_planner.DeterministicPlannerTests.test_explicit_expression_resolves_quoted_sheet_constant_and_output_dependency",
         "test_compiler_v2.Compiler.test_renamed_moved_scope_alias_period_changed_schema_and_threshold",
-        "test_scope_revision_evidence.ScopeRevisionEvidence.test_insert_reorder_rename_and_remove_obligations_including_hidden_sheets"
+        "test_scope_revision_evidence.ScopeRevisionEvidence.test_insert_reorder_rename_and_remove_obligations_including_hidden_sheets",
+        "test_revised_workbook_contract.RevisedWorkbook.test_renamed_numbered_sheets_and_name_rebind_to_new_references"
       ],
-      "coverage": "partial",
-      "outstanding": "Moving settings and outputs preserved calculations. Test a complete rename of dependent formulas and named ranges."
+      "coverage": "direct",
+      "outstanding": null,
+      "evidence_scope": "A renamed and relocated workbook with three renamed schedules and a renamed workbook-scoped defined range rebound the two dependent formulas. The exact current references and cached amounts were reopened.",
+      "evidence_limits": "The author updated the corresponding references in the new master. No automatic repair of stale or broken Excel references is assumed."
     },
     {
       "id": "GIT-032",
@@ -678,15 +727,19 @@
         "engine/getittaxed/deterministic/planner.py",
         "engine/getittaxed/scheduler.py",
         "engine/getittaxed/deterministic/template_semantics.py",
-        "engine/getittaxed/workbooks.py"
+        "engine/getittaxed/workbooks.py",
+        "engine/getittaxed/execution.py"
       ],
       "test_refs": [
         "test_service_release.ServiceReleaseTests.test_normal_model_path_uses_cross_sheet_requirements_and_namespaced_checkpoints",
         "test_deterministic_planner.DeterministicPlannerTests.test_current_formula_dependencies_and_static_constants",
-        "test_scope_revision_evidence.ScopeRevisionEvidence.test_insert_reorder_rename_and_remove_obligations_including_hidden_sheets"
+        "test_scope_revision_evidence.ScopeRevisionEvidence.test_insert_reorder_rename_and_remove_obligations_including_hidden_sheets",
+        "test_revised_workbook_contract.RevisedWorkbook.test_insert_two_dependent_roles_then_permute_all_visibility_states"
       ],
-      "coverage": "partial",
-      "outstanding": "The moved output and split controls behaved correctly. Verify permutations of multi-step dependent schedules."
+      "coverage": "direct",
+      "outstanding": null,
+      "evidence_scope": "All six orders of three interdependent sheets produced the same dependency edges, names, visibility states, formula text and exact saved amounts.",
+      "evidence_limits": "The finite permutation check exercises an explicit three-step chain including one workbook-scoped defined name."
     },
     {
       "id": "GIT-033",
@@ -845,12 +898,23 @@
       "requirement": "The application shall map domain synonyms and user-defined terminology to logical concepts using grounded evidence rather than a fixed dictionary alone.",
       "implementation_refs": [
         "engine/getittaxed/audit_memory_patterns.py",
-        "engine/getittaxed/deterministic/source_binding.py"
+        "engine/getittaxed/deterministic/source_binding.py",
+        "engine/getittaxed/guided_planning.py",
+        "engine/getittaxed/planning.py"
       ],
       "test_refs": [
         "test_audit_memory.AuditMemoryTests.test_company_mappings_are_useful_literals_but_never_global_or_numeric",
         "test_deterministic_planner.DeterministicPlannerTests.test_approved_procedural_method_requires_fresh_current_operands",
-        "test_deterministic_planner.DeterministicPlannerTests.test_pending_memory_cannot_authorize_field_substitution"
+        "test_deterministic_planner.DeterministicPlannerTests.test_pending_memory_cannot_authorize_field_substitution",
+        "test_guided_planning.GuidedPlanning.test_retrieval_loop_repaired_and_saved_by_actual_agentic_service",
+        "test_guided_planning.GuidedPlanning.test_rejected_both_passes_stay_paused_and_cannot_restart_attempts",
+        "test_guided_planning.GuidedPlanning.test_completed_decisions_are_rechecked_before_reuse",
+        "test_guided_planning.GuidedPlanning.test_refused_semantic_review_cannot_complete_inventory",
+        "test_guided_planning.GuidedPlanning.test_wrong_scope_uncertainty_and_incomplete_selection_cannot_turn_into_tasks",
+        "test_guided_planning.GuidedPlanning.test_sample_retrieval_loop_and_aliases_reach_independent_saved_oracle",
+        "test_guided_planning.GuidedPlanning.test_unavailable_review_preserves_proposal_and_fingerprint",
+        "test_guided_planning.GuidedPlanning.test_unsupported_layout_or_unseen_evidence_uses_full_language",
+        "test_guided_planning.GuidedPlanning.test_changed_heading_or_role_cannot_be_authorized_by_model_approval"
       ],
       "coverage": "partial",
       "outstanding": "Validate previously unseen synonyms across company boundaries."
@@ -884,10 +948,14 @@
         "test_deterministic_legacy_characterization.LegacyCharacterization.test_strict_and_inclusive_threshold_boundary",
         "test_deterministic_predicates.DeterministicPredicateTests.test_numeric_fields_compare_exact_decimals_and_preserve_legitimate_duplicates",
         "test_evidence.EvidenceTests.test_scoped_threshold_duplicates_lineage",
-        "test_universal_audit.DynamicAudit.test_verbs_and_comparator_mutations_cannot_turn_a_threshold_into_the_answer"
+        "test_universal_audit.DynamicAudit.test_verbs_and_comparator_mutations_cannot_turn_a_threshold_into_the_answer",
+        "test_exact_policy_contract.AuthoredCalculations.test_six_comparators_and_alternative_inequality_at_decimal_neighbors",
+        "test_exact_policy_contract.AuthoredCalculations.test_one_character_mutations_select_different_verified_populations_and_formulas"
       ],
-      "coverage": "partial",
-      "outstanding": "Exhaust each comparator on equal and adjacent values."
+      "coverage": "direct",
+      "outstanding": null,
+      "evidence_scope": "All six numeric comparisons and both inequality spellings selected the correct rows at negative, zero and positive thresholds, with duplicate equals and decimal neighbors 0.00000000000001 away. Distinct row weights made each saved population independently identifiable.",
+      "evidence_limits": "The comparison uses exact decimal semantics. Approximate matching and locale-specific implicit coercion are outside this check."
     },
     {
       "id": "GIT-045",
@@ -1005,7 +1073,11 @@
         "engine/getittaxed/percentages.py",
         "engine/getittaxed/execution.py",
         "engine/getittaxed/relations.py",
-        "engine/getittaxed/relation_stages.py"
+        "engine/getittaxed/relation_stages.py",
+        "engine/getittaxed/sales_return_reports.py",
+        "engine/getittaxed/deterministic/compiler.py",
+        "engine/getittaxed/workers.py",
+        "engine/getittaxed/service.py"
       ],
       "test_refs": [
         "test_number_formats.NumberFormatTests.test_fraction_publication_reopens_exact_value_and_style_and_records_unit",
@@ -1013,7 +1085,18 @@
         "test_percentages.PercentageTests.test_operand_units_normalize_points_without_changing_fractions",
         "test_reduction_units.ReductionUnits.test_scoped_replay_refuses_cross_currency_total_but_preserves_requested_filter",
         "test_reduction_units.ReductionUnits.test_currency_context_after_projection_grouping_and_duplicates",
-        "test_reduction_units.ReductionUnits.test_fraction_needs_real_scaling_when_a_literal_percent_would_be_printed"
+        "test_reduction_units.ReductionUnits.test_fraction_needs_real_scaling_when_a_literal_percent_would_be_printed",
+        "test_sales_return_reports.SalesReturnReports.test_customer_zero_dash_and_threshold_reconciled",
+        "test_sales_return_reports.SalesReturnReports.test_duplicate_customer_changed_percentage_and_missing_denominator_fail_closed",
+        "test_sales_return_reports.SalesReturnReports.test_explicit_basis_changes_membership_and_single_stock_is_never_summed",
+        "test_sales_return_reports.SalesReturnReports.test_stock_period_and_caption_are_bound",
+        "test_sales_return_reports.SalesReturnReports.test_conflicting_stock_names_and_unknown_return_sign",
+        "test_sales_return_reports.SalesReturnReports.test_published_partial_keeps_instruction_spacer_and_literal_zero",
+        "test_sales_return_reports.SalesReturnReports.test_bad_layout_does_not_consume_original_text",
+        "test_sales_return_reports.SalesReturnReports.test_partial_retry_retains_machine_verified_reason_and_exact_text",
+        "test_sales_return_reports.SalesReturnReports.test_rounded_output_does_not_change_membership_or_relabel_mixed_bases",
+        "test_sales_return_reports.SalesReturnReports.test_incomplete_or_conflicting_current_evidence_never_assumes_the_prior_snapshot",
+        "test_sales_return_reports.SalesReturnReports.test_other_offices_cannot_supply_a_missing_sales_denominator"
       ],
       "coverage": "partial",
       "outstanding": "Explicit currency columns guard reductions and selected percentage formats are checked. Prove conversions, mixed measurement units and currency propagation for all other financial paths."
@@ -1353,15 +1436,19 @@
       "section": 4,
       "requirement": "The application shall treat user-selected read-only sources as valid inputs without attempting to write to them.",
       "implementation_refs": [
-        "engine/getittaxed/sources.py"
+        "engine/getittaxed/sources.py",
+        "engine/getittaxed/execution.py"
       ],
       "test_refs": [
         "test_source_snapshot.SourceSnapshotTests.test_previously_edited_real_file_is_a_stable_input",
         "test_source_store.SourceRowStore.test_new_and_changed_sources_preserve_prior_run_bytes_and_values",
-        "test_source_snapshots.SnapshotReaders.test_sqlite_read_only_snapshot_quoted_name_nulls_and_record_identity"
+        "test_source_snapshots.SnapshotReaders.test_sqlite_read_only_snapshot_quoted_name_nulls_and_record_identity",
+        "test_revised_workbook_contract.RevisedWorkbook.test_read_only_source_directory_and_file_unchanged_after_repeated_execution"
       ],
-      "coverage": "partial",
-      "outstanding": "Run under read-only permissions and compare source hashes."
+      "coverage": "direct",
+      "outstanding": null,
+      "evidence_scope": "Repeated captures and calculations preserved the nested read-only source tree, permissions, timestamps and file hashes. An isolated interpreter observed source reads and no write-mode opens or filesystem mutations during indexing.",
+      "evidence_limits": "The test uses file mode flags on a local filesystem. Windows applies the file attribute only. External ACLs and removable-media reconnect behavior are separate."
     },
     {
       "id": "GIT-075",
@@ -2369,12 +2456,33 @@
       "requirement": "The application shall apply company, branch, date and additional user-defined scope predicates jointly to every relevant calculation.",
       "implementation_refs": [
         "engine/getittaxed/source_scope.py",
-        "engine/getittaxed/execution.py"
+        "engine/getittaxed/execution.py",
+        "engine/getittaxed/analytics.py",
+        "engine/getittaxed/analytics_input.py",
+        "engine/getittaxed/analytics_relationships.py",
+        "engine/getittaxed/analytics_windows.py",
+        "engine/getittaxed/analytics_export.py"
       ],
       "test_refs": [
         "test_evidence.EvidenceTests.test_scoped_threshold_duplicates_lineage",
         "test_identity_consensus.IdentityConsensusTests.test_foreign_issuer_branch_and_future_rows_cannot_vote_in_consensus",
-        "test_deterministic_planner.DeterministicPlannerTests.test_chained_joins_bind_each_population_and_scope_date_separately"
+        "test_deterministic_planner.DeterministicPlannerTests.test_chained_joins_bind_each_population_and_scope_date_separately",
+        "test_analytics_discovery.DiscoveryTests.test_three_step_dimension_discovery_does_not_depend_on_file_order",
+        "test_analytics_discovery.DiscoveryTests.test_composite_scope_and_filtered_join_survive_real_workspace_and_excel",
+        "test_analytics_discovery.DiscoveryTests.test_master_tuples_preserve_leading_zeros_case_and_boundaries",
+        "test_analytics_discovery.DiscoveryTests.test_disconnected_cycles_and_ambiguous_masters_cannot_publish",
+        "test_analytics_discovery.DiscoveryTests.test_unscoped_master_cannot_bridge_distinct_business_identities",
+        "test_analytics_discovery.DiscoveryTests.test_disabling_discovered_scope_does_not_authorize_mixed_totals",
+        "test_analytics_discovery.DiscoveryTests.test_numeric_identifiers_are_dimensions_and_ambiguous_measures_require_selection",
+        "test_analytics_discovery.DiscoveryTests.test_inferred_master_date_is_not_a_fact_date",
+        "test_analytics_discovery.DiscoveryTests.test_return_documents_distinguish_scoped_duplicates_from_return_lines",
+        "test_analytics_discovery.DiscoveryTests.test_mutated_master_evidence_fails_before_publication",
+        "test_analytics_discovery.DiscoveryTests.test_mutated_fact_amount_after_lookup_fails_before_publication",
+        "test_analytics_discovery.DiscoveryTests.test_over_budget_comparisons_are_unavailable_never_truncated",
+        "test_analytics_discovery.DiscoveryTests.test_period_shares_use_full_year_totals_after_ranking_and_survive_export",
+        "test_analytics_discovery.DiscoveryTests.test_every_elapsed_and_rolling_window_matches_independent_daily_ledger",
+        "test_analytics_discovery.DiscoveryTests.test_missing_group_days_cannot_inherit_aggregate_rolling_coverage",
+        "test_analytics_discovery.DiscoveryTests.test_verified_group_comparison_rejects_replaced_row_reference"
       ],
       "coverage": "direct"
     },
@@ -2621,12 +2729,28 @@
       "section": 8,
       "requirement": "The application shall distinguish current-stock snapshot date, transaction date, posting date, invoice date, due date and expiry date according to the requirement.",
       "implementation_refs": [
-        "engine/getittaxed/deterministic/source_binding.py"
+        "engine/getittaxed/deterministic/source_binding.py",
+        "engine/getittaxed/sales_return_reports.py",
+        "engine/getittaxed/deterministic/compiler.py",
+        "engine/getittaxed/execution.py",
+        "engine/getittaxed/workers.py",
+        "engine/getittaxed/service.py"
       ],
       "test_refs": [
         "test_deterministic_planner.DeterministicPlannerTests.test_chained_joins_bind_each_population_and_scope_date_separately",
         "test_deterministic_planner.DeterministicPlannerTests.test_exact_snapshot_scope_cannot_reduce_missing_closing_data_to_zero",
-        "test_deterministic_planner.DeterministicPlannerTests.test_snapshot_metadata_is_bound_to_exact_sample_end"
+        "test_deterministic_planner.DeterministicPlannerTests.test_snapshot_metadata_is_bound_to_exact_sample_end",
+        "test_sales_return_reports.SalesReturnReports.test_customer_zero_dash_and_threshold_reconciled",
+        "test_sales_return_reports.SalesReturnReports.test_duplicate_customer_changed_percentage_and_missing_denominator_fail_closed",
+        "test_sales_return_reports.SalesReturnReports.test_explicit_basis_changes_membership_and_single_stock_is_never_summed",
+        "test_sales_return_reports.SalesReturnReports.test_stock_period_and_caption_are_bound",
+        "test_sales_return_reports.SalesReturnReports.test_conflicting_stock_names_and_unknown_return_sign",
+        "test_sales_return_reports.SalesReturnReports.test_published_partial_keeps_instruction_spacer_and_literal_zero",
+        "test_sales_return_reports.SalesReturnReports.test_bad_layout_does_not_consume_original_text",
+        "test_sales_return_reports.SalesReturnReports.test_partial_retry_retains_machine_verified_reason_and_exact_text",
+        "test_sales_return_reports.SalesReturnReports.test_rounded_output_does_not_change_membership_or_relabel_mixed_bases",
+        "test_sales_return_reports.SalesReturnReports.test_incomplete_or_conflicting_current_evidence_never_assumes_the_prior_snapshot",
+        "test_sales_return_reports.SalesReturnReports.test_other_offices_cannot_supply_a_missing_sales_denominator"
       ],
       "coverage": "partial",
       "outstanding": "Exercise multiple distinct date roles in one population."
@@ -2636,11 +2760,27 @@
       "section": 8,
       "requirement": "The application shall choose between a later stock snapshot and the sample-period end only when the current instruction and source evidence establish the correct basis.",
       "implementation_refs": [
-        "engine/getittaxed/deterministic/source_binding.py"
+        "engine/getittaxed/deterministic/source_binding.py",
+        "engine/getittaxed/sales_return_reports.py",
+        "engine/getittaxed/deterministic/compiler.py",
+        "engine/getittaxed/execution.py",
+        "engine/getittaxed/workers.py",
+        "engine/getittaxed/service.py"
       ],
       "test_refs": [
         "test_deterministic_planner.DeterministicPlannerTests.test_exact_snapshot_scope_cannot_reduce_missing_closing_data_to_zero",
-        "test_deterministic_planner.DeterministicPlannerTests.test_snapshot_metadata_is_bound_to_exact_sample_end"
+        "test_deterministic_planner.DeterministicPlannerTests.test_snapshot_metadata_is_bound_to_exact_sample_end",
+        "test_sales_return_reports.SalesReturnReports.test_customer_zero_dash_and_threshold_reconciled",
+        "test_sales_return_reports.SalesReturnReports.test_duplicate_customer_changed_percentage_and_missing_denominator_fail_closed",
+        "test_sales_return_reports.SalesReturnReports.test_explicit_basis_changes_membership_and_single_stock_is_never_summed",
+        "test_sales_return_reports.SalesReturnReports.test_stock_period_and_caption_are_bound",
+        "test_sales_return_reports.SalesReturnReports.test_conflicting_stock_names_and_unknown_return_sign",
+        "test_sales_return_reports.SalesReturnReports.test_published_partial_keeps_instruction_spacer_and_literal_zero",
+        "test_sales_return_reports.SalesReturnReports.test_bad_layout_does_not_consume_original_text",
+        "test_sales_return_reports.SalesReturnReports.test_partial_retry_retains_machine_verified_reason_and_exact_text",
+        "test_sales_return_reports.SalesReturnReports.test_rounded_output_does_not_change_membership_or_relabel_mixed_bases",
+        "test_sales_return_reports.SalesReturnReports.test_incomplete_or_conflicting_current_evidence_never_assumes_the_prior_snapshot",
+        "test_sales_return_reports.SalesReturnReports.test_other_offices_cannot_supply_a_missing_sales_denominator"
       ],
       "coverage": "partial",
       "outstanding": "Verify a later allowed stock snapshot against sample-end policy."
@@ -2785,13 +2925,33 @@
       "requirement": "The application shall map logical product, customer, supplier, account and transaction fields to current physical columns using type and semantic evidence.",
       "implementation_refs": [
         "engine/getittaxed/deterministic/source_binding.py",
-        "engine/getittaxed/analytics_input.py"
+        "engine/getittaxed/analytics_input.py",
+        "engine/getittaxed/analytics.py",
+        "engine/getittaxed/analytics_relationships.py",
+        "engine/getittaxed/analytics_windows.py",
+        "engine/getittaxed/analytics_export.py"
       ],
       "test_refs": [
         "test_deterministic_planner.DeterministicPlannerTests.test_partition_discovery_is_independent_of_filename_and_column_order",
         "test_deterministic_planner.DeterministicPlannerTests.test_typed_join_uses_exact_current_dataset_keys",
         "test_deterministic_planner.DeterministicPlannerTests.test_source_preamble_scope_is_bound_to_retained_original_cells",
-        "test_analytics.AnalyticsTests.test_template_free_unseen_schema_automatic_date_discovery_json"
+        "test_analytics.AnalyticsTests.test_template_free_unseen_schema_automatic_date_discovery_json",
+        "test_analytics_discovery.DiscoveryTests.test_three_step_dimension_discovery_does_not_depend_on_file_order",
+        "test_analytics_discovery.DiscoveryTests.test_composite_scope_and_filtered_join_survive_real_workspace_and_excel",
+        "test_analytics_discovery.DiscoveryTests.test_master_tuples_preserve_leading_zeros_case_and_boundaries",
+        "test_analytics_discovery.DiscoveryTests.test_disconnected_cycles_and_ambiguous_masters_cannot_publish",
+        "test_analytics_discovery.DiscoveryTests.test_unscoped_master_cannot_bridge_distinct_business_identities",
+        "test_analytics_discovery.DiscoveryTests.test_disabling_discovered_scope_does_not_authorize_mixed_totals",
+        "test_analytics_discovery.DiscoveryTests.test_numeric_identifiers_are_dimensions_and_ambiguous_measures_require_selection",
+        "test_analytics_discovery.DiscoveryTests.test_inferred_master_date_is_not_a_fact_date",
+        "test_analytics_discovery.DiscoveryTests.test_return_documents_distinguish_scoped_duplicates_from_return_lines",
+        "test_analytics_discovery.DiscoveryTests.test_mutated_master_evidence_fails_before_publication",
+        "test_analytics_discovery.DiscoveryTests.test_mutated_fact_amount_after_lookup_fails_before_publication",
+        "test_analytics_discovery.DiscoveryTests.test_over_budget_comparisons_are_unavailable_never_truncated",
+        "test_analytics_discovery.DiscoveryTests.test_period_shares_use_full_year_totals_after_ranking_and_survive_export",
+        "test_analytics_discovery.DiscoveryTests.test_every_elapsed_and_rolling_window_matches_independent_daily_ledger",
+        "test_analytics_discovery.DiscoveryTests.test_missing_group_days_cannot_inherit_aggregate_rolling_coverage",
+        "test_analytics_discovery.DiscoveryTests.test_verified_group_comparison_rejects_replaced_row_reference"
       ],
       "coverage": "partial",
       "outstanding": "Validate unfamiliar domain-specific candidate mappings."
@@ -2802,12 +2962,33 @@
       "requirement": "The application shall resolve candidate field mappings with independent validation of their values and scope before material calculations.",
       "implementation_refs": [
         "engine/getittaxed/deterministic/source_binding.py",
-        "engine/getittaxed/relation_schema.py"
+        "engine/getittaxed/relation_schema.py",
+        "engine/getittaxed/analytics.py",
+        "engine/getittaxed/analytics_input.py",
+        "engine/getittaxed/analytics_relationships.py",
+        "engine/getittaxed/analytics_windows.py",
+        "engine/getittaxed/analytics_export.py"
       ],
       "test_refs": [
         "test_relation_stages.RelationStageTests.test_projection_cannot_override_a_source_field_with_a_constant",
         "test_relations.RelationCases.test_verifier_rejects_wrong_count_index_and_altered_column_maps",
-        "test_deterministic_planner.DeterministicPlannerTests.test_typed_join_uses_exact_current_dataset_keys"
+        "test_deterministic_planner.DeterministicPlannerTests.test_typed_join_uses_exact_current_dataset_keys",
+        "test_analytics_discovery.DiscoveryTests.test_three_step_dimension_discovery_does_not_depend_on_file_order",
+        "test_analytics_discovery.DiscoveryTests.test_composite_scope_and_filtered_join_survive_real_workspace_and_excel",
+        "test_analytics_discovery.DiscoveryTests.test_master_tuples_preserve_leading_zeros_case_and_boundaries",
+        "test_analytics_discovery.DiscoveryTests.test_disconnected_cycles_and_ambiguous_masters_cannot_publish",
+        "test_analytics_discovery.DiscoveryTests.test_unscoped_master_cannot_bridge_distinct_business_identities",
+        "test_analytics_discovery.DiscoveryTests.test_disabling_discovered_scope_does_not_authorize_mixed_totals",
+        "test_analytics_discovery.DiscoveryTests.test_numeric_identifiers_are_dimensions_and_ambiguous_measures_require_selection",
+        "test_analytics_discovery.DiscoveryTests.test_inferred_master_date_is_not_a_fact_date",
+        "test_analytics_discovery.DiscoveryTests.test_return_documents_distinguish_scoped_duplicates_from_return_lines",
+        "test_analytics_discovery.DiscoveryTests.test_mutated_master_evidence_fails_before_publication",
+        "test_analytics_discovery.DiscoveryTests.test_mutated_fact_amount_after_lookup_fails_before_publication",
+        "test_analytics_discovery.DiscoveryTests.test_over_budget_comparisons_are_unavailable_never_truncated",
+        "test_analytics_discovery.DiscoveryTests.test_period_shares_use_full_year_totals_after_ranking_and_survive_export",
+        "test_analytics_discovery.DiscoveryTests.test_every_elapsed_and_rolling_window_matches_independent_daily_ledger",
+        "test_analytics_discovery.DiscoveryTests.test_missing_group_days_cannot_inherit_aggregate_rolling_coverage",
+        "test_analytics_discovery.DiscoveryTests.test_verified_group_comparison_rejects_replaced_row_reference"
       ],
       "coverage": "direct"
     },
@@ -2817,11 +2998,32 @@
       "requirement": "The application shall support composite keys where a single identifier is not unique, preserving every component's type.",
       "implementation_refs": [
         "engine/getittaxed/relation_schema.py",
-        "engine/getittaxed/relations.py"
+        "engine/getittaxed/relations.py",
+        "engine/getittaxed/analytics.py",
+        "engine/getittaxed/analytics_input.py",
+        "engine/getittaxed/analytics_relationships.py",
+        "engine/getittaxed/analytics_windows.py",
+        "engine/getittaxed/analytics_export.py"
       ],
       "test_refs": [
         "test_deterministic_portable_operations.PortableOperationTests.test_composite_join_and_source_specific_filter_preserve_full_row_identity",
-        "test_legacy_stock_expiry_recipes.CurrentStockExpiryTests.test_batch_minimum_and_variation_keep_full_company_item_pack_lot_identity"
+        "test_legacy_stock_expiry_recipes.CurrentStockExpiryTests.test_batch_minimum_and_variation_keep_full_company_item_pack_lot_identity",
+        "test_analytics_discovery.DiscoveryTests.test_three_step_dimension_discovery_does_not_depend_on_file_order",
+        "test_analytics_discovery.DiscoveryTests.test_composite_scope_and_filtered_join_survive_real_workspace_and_excel",
+        "test_analytics_discovery.DiscoveryTests.test_master_tuples_preserve_leading_zeros_case_and_boundaries",
+        "test_analytics_discovery.DiscoveryTests.test_disconnected_cycles_and_ambiguous_masters_cannot_publish",
+        "test_analytics_discovery.DiscoveryTests.test_unscoped_master_cannot_bridge_distinct_business_identities",
+        "test_analytics_discovery.DiscoveryTests.test_disabling_discovered_scope_does_not_authorize_mixed_totals",
+        "test_analytics_discovery.DiscoveryTests.test_numeric_identifiers_are_dimensions_and_ambiguous_measures_require_selection",
+        "test_analytics_discovery.DiscoveryTests.test_inferred_master_date_is_not_a_fact_date",
+        "test_analytics_discovery.DiscoveryTests.test_return_documents_distinguish_scoped_duplicates_from_return_lines",
+        "test_analytics_discovery.DiscoveryTests.test_mutated_master_evidence_fails_before_publication",
+        "test_analytics_discovery.DiscoveryTests.test_mutated_fact_amount_after_lookup_fails_before_publication",
+        "test_analytics_discovery.DiscoveryTests.test_over_budget_comparisons_are_unavailable_never_truncated",
+        "test_analytics_discovery.DiscoveryTests.test_period_shares_use_full_year_totals_after_ranking_and_survive_export",
+        "test_analytics_discovery.DiscoveryTests.test_every_elapsed_and_rolling_window_matches_independent_daily_ledger",
+        "test_analytics_discovery.DiscoveryTests.test_missing_group_days_cannot_inherit_aggregate_rolling_coverage",
+        "test_analytics_discovery.DiscoveryTests.test_verified_group_comparison_rejects_replaced_row_reference"
       ],
       "coverage": "direct"
     },
@@ -2830,12 +3032,33 @@
       "section": 9,
       "requirement": "The application shall retain significant case, leading zeros and punctuation in identifiers unless a justified normalization rule specifies otherwise.",
       "implementation_refs": [
-        "engine/getittaxed/relations.py"
+        "engine/getittaxed/relations.py",
+        "engine/getittaxed/analytics.py",
+        "engine/getittaxed/analytics_input.py",
+        "engine/getittaxed/analytics_relationships.py",
+        "engine/getittaxed/analytics_windows.py",
+        "engine/getittaxed/analytics_export.py"
       ],
       "test_refs": [
         "test_deterministic_predicates.DeterministicPredicateTests.test_exact_identity_comparison_does_not_normalize_leading_zeros",
         "test_identity_consensus.IdentityConsensusTests.test_leading_zero_and_pack_are_identity_not_fuzzy_hints",
-        "test_deterministic_portable_operations.PortableOperationTests.test_normalized_single_consensus_requires_explicit_current_authority"
+        "test_deterministic_portable_operations.PortableOperationTests.test_normalized_single_consensus_requires_explicit_current_authority",
+        "test_analytics_discovery.DiscoveryTests.test_three_step_dimension_discovery_does_not_depend_on_file_order",
+        "test_analytics_discovery.DiscoveryTests.test_composite_scope_and_filtered_join_survive_real_workspace_and_excel",
+        "test_analytics_discovery.DiscoveryTests.test_master_tuples_preserve_leading_zeros_case_and_boundaries",
+        "test_analytics_discovery.DiscoveryTests.test_disconnected_cycles_and_ambiguous_masters_cannot_publish",
+        "test_analytics_discovery.DiscoveryTests.test_unscoped_master_cannot_bridge_distinct_business_identities",
+        "test_analytics_discovery.DiscoveryTests.test_disabling_discovered_scope_does_not_authorize_mixed_totals",
+        "test_analytics_discovery.DiscoveryTests.test_numeric_identifiers_are_dimensions_and_ambiguous_measures_require_selection",
+        "test_analytics_discovery.DiscoveryTests.test_inferred_master_date_is_not_a_fact_date",
+        "test_analytics_discovery.DiscoveryTests.test_return_documents_distinguish_scoped_duplicates_from_return_lines",
+        "test_analytics_discovery.DiscoveryTests.test_mutated_master_evidence_fails_before_publication",
+        "test_analytics_discovery.DiscoveryTests.test_mutated_fact_amount_after_lookup_fails_before_publication",
+        "test_analytics_discovery.DiscoveryTests.test_over_budget_comparisons_are_unavailable_never_truncated",
+        "test_analytics_discovery.DiscoveryTests.test_period_shares_use_full_year_totals_after_ranking_and_survive_export",
+        "test_analytics_discovery.DiscoveryTests.test_every_elapsed_and_rolling_window_matches_independent_daily_ledger",
+        "test_analytics_discovery.DiscoveryTests.test_missing_group_days_cannot_inherit_aggregate_rolling_coverage",
+        "test_analytics_discovery.DiscoveryTests.test_verified_group_comparison_rejects_replaced_row_reference"
       ],
       "coverage": "direct"
     },
@@ -2860,12 +3083,33 @@
       "section": 9,
       "requirement": "The application shall detect conflicting master-data mappings and prevent their silent use in joins.",
       "implementation_refs": [
-        "engine/getittaxed/relation_stages.py"
+        "engine/getittaxed/relation_stages.py",
+        "engine/getittaxed/analytics.py",
+        "engine/getittaxed/analytics_input.py",
+        "engine/getittaxed/analytics_relationships.py",
+        "engine/getittaxed/analytics_windows.py",
+        "engine/getittaxed/analytics_export.py"
       ],
       "test_refs": [
         "test_relation_stages.RelationStageTests.test_checked_single_value_rejects_conflicting_snapshots",
         "test_identity_consensus.IdentityConsensusTests.test_disagreement_withholds_only_disputed_manufacturer_and_keeps_good_identity",
-        "test_legacy_margin_cost_recipes.CurrentMarginCostRecipes.test_explicit_transaction_bridge_checks_complete_identity_controls_and_unique_ownership"
+        "test_legacy_margin_cost_recipes.CurrentMarginCostRecipes.test_explicit_transaction_bridge_checks_complete_identity_controls_and_unique_ownership",
+        "test_analytics_discovery.DiscoveryTests.test_three_step_dimension_discovery_does_not_depend_on_file_order",
+        "test_analytics_discovery.DiscoveryTests.test_composite_scope_and_filtered_join_survive_real_workspace_and_excel",
+        "test_analytics_discovery.DiscoveryTests.test_master_tuples_preserve_leading_zeros_case_and_boundaries",
+        "test_analytics_discovery.DiscoveryTests.test_disconnected_cycles_and_ambiguous_masters_cannot_publish",
+        "test_analytics_discovery.DiscoveryTests.test_unscoped_master_cannot_bridge_distinct_business_identities",
+        "test_analytics_discovery.DiscoveryTests.test_disabling_discovered_scope_does_not_authorize_mixed_totals",
+        "test_analytics_discovery.DiscoveryTests.test_numeric_identifiers_are_dimensions_and_ambiguous_measures_require_selection",
+        "test_analytics_discovery.DiscoveryTests.test_inferred_master_date_is_not_a_fact_date",
+        "test_analytics_discovery.DiscoveryTests.test_return_documents_distinguish_scoped_duplicates_from_return_lines",
+        "test_analytics_discovery.DiscoveryTests.test_mutated_master_evidence_fails_before_publication",
+        "test_analytics_discovery.DiscoveryTests.test_mutated_fact_amount_after_lookup_fails_before_publication",
+        "test_analytics_discovery.DiscoveryTests.test_over_budget_comparisons_are_unavailable_never_truncated",
+        "test_analytics_discovery.DiscoveryTests.test_period_shares_use_full_year_totals_after_ranking_and_survive_export",
+        "test_analytics_discovery.DiscoveryTests.test_every_elapsed_and_rolling_window_matches_independent_daily_ledger",
+        "test_analytics_discovery.DiscoveryTests.test_missing_group_days_cannot_inherit_aggregate_rolling_coverage",
+        "test_analytics_discovery.DiscoveryTests.test_verified_group_comparison_rejects_replaced_row_reference"
       ],
       "coverage": "direct"
     },
@@ -2939,14 +3183,33 @@
       "requirement": "The application shall support one-to-one, one-to-many, many-to-one and many-to-many relations with declared cardinality checks.",
       "implementation_refs": [
         "engine/getittaxed/relation_schema.py",
-        "engine/getittaxed/relations.py"
+        "engine/getittaxed/relations.py",
+        "engine/getittaxed/execution.py",
+        "engine/getittaxed/sales_return_reports.py",
+        "engine/getittaxed/deterministic/compiler.py",
+        "engine/getittaxed/workers.py",
+        "engine/getittaxed/service.py"
       ],
       "test_refs": [
         "test_relations.RelationCases.test_join_pairs_multiplicity_identity_and_unmatched_rows",
-        "test_relation_stages.RelationStageTests.test_group_output_budget_and_join_cardinality_remain_enforced"
+        "test_relation_stages.RelationStageTests.test_group_output_budget_and_join_cardinality_remain_enforced",
+        "test_join_identity_contract.CompositeIdentity.test_all_declared_cardinalities_both_sides_and_exact_pair_population",
+        "test_sales_return_reports.SalesReturnReports.test_customer_zero_dash_and_threshold_reconciled",
+        "test_sales_return_reports.SalesReturnReports.test_duplicate_customer_changed_percentage_and_missing_denominator_fail_closed",
+        "test_sales_return_reports.SalesReturnReports.test_explicit_basis_changes_membership_and_single_stock_is_never_summed",
+        "test_sales_return_reports.SalesReturnReports.test_stock_period_and_caption_are_bound",
+        "test_sales_return_reports.SalesReturnReports.test_conflicting_stock_names_and_unknown_return_sign",
+        "test_sales_return_reports.SalesReturnReports.test_published_partial_keeps_instruction_spacer_and_literal_zero",
+        "test_sales_return_reports.SalesReturnReports.test_bad_layout_does_not_consume_original_text",
+        "test_sales_return_reports.SalesReturnReports.test_partial_retry_retains_machine_verified_reason_and_exact_text",
+        "test_sales_return_reports.SalesReturnReports.test_rounded_output_does_not_change_membership_or_relabel_mixed_bases",
+        "test_sales_return_reports.SalesReturnReports.test_incomplete_or_conflicting_current_evidence_never_assumes_the_prior_snapshot",
+        "test_sales_return_reports.SalesReturnReports.test_other_offices_cannot_supply_a_missing_sales_denominator"
       ],
-      "coverage": "partial",
-      "outstanding": "Exercise every cardinality separately."
+      "coverage": "direct",
+      "outstanding": null,
+      "evidence_scope": "All 16 combinations of four declared cardinalities and duplicate positions were checked. Valid joins reproduced exact pair identities and unmatched rows. Contradictions produced no writes. Removing a pair invalidated verification.",
+      "evidence_limits": "Covers explicitly declared joins on two text keys, subject to resource limits."
     },
     {
       "id": "GIT-172",
@@ -2954,12 +3217,32 @@
       "requirement": "The application shall detect join multiplication that unexpectedly inflates counts or amounts and block verification until resolved.",
       "implementation_refs": [
         "engine/getittaxed/relations.py",
-        "engine/getittaxed/analytics_input.py"
+        "engine/getittaxed/analytics_input.py",
+        "engine/getittaxed/analytics.py",
+        "engine/getittaxed/analytics_relationships.py",
+        "engine/getittaxed/analytics_windows.py",
+        "engine/getittaxed/analytics_export.py"
       ],
       "test_refs": [
         "test_relation_stages.RelationStageTests.test_group_output_budget_and_join_cardinality_remain_enforced",
         "test_relations.RelationCases.test_join_pairs_multiplicity_identity_and_unmatched_rows",
-        "test_analytics.AnalyticsTests.test_prevent_lookup_multiplication_or_disappearing_rows"
+        "test_analytics.AnalyticsTests.test_prevent_lookup_multiplication_or_disappearing_rows",
+        "test_analytics_discovery.DiscoveryTests.test_three_step_dimension_discovery_does_not_depend_on_file_order",
+        "test_analytics_discovery.DiscoveryTests.test_composite_scope_and_filtered_join_survive_real_workspace_and_excel",
+        "test_analytics_discovery.DiscoveryTests.test_master_tuples_preserve_leading_zeros_case_and_boundaries",
+        "test_analytics_discovery.DiscoveryTests.test_disconnected_cycles_and_ambiguous_masters_cannot_publish",
+        "test_analytics_discovery.DiscoveryTests.test_unscoped_master_cannot_bridge_distinct_business_identities",
+        "test_analytics_discovery.DiscoveryTests.test_disabling_discovered_scope_does_not_authorize_mixed_totals",
+        "test_analytics_discovery.DiscoveryTests.test_numeric_identifiers_are_dimensions_and_ambiguous_measures_require_selection",
+        "test_analytics_discovery.DiscoveryTests.test_inferred_master_date_is_not_a_fact_date",
+        "test_analytics_discovery.DiscoveryTests.test_return_documents_distinguish_scoped_duplicates_from_return_lines",
+        "test_analytics_discovery.DiscoveryTests.test_mutated_master_evidence_fails_before_publication",
+        "test_analytics_discovery.DiscoveryTests.test_mutated_fact_amount_after_lookup_fails_before_publication",
+        "test_analytics_discovery.DiscoveryTests.test_over_budget_comparisons_are_unavailable_never_truncated",
+        "test_analytics_discovery.DiscoveryTests.test_period_shares_use_full_year_totals_after_ranking_and_survive_export",
+        "test_analytics_discovery.DiscoveryTests.test_every_elapsed_and_rolling_window_matches_independent_daily_ledger",
+        "test_analytics_discovery.DiscoveryTests.test_missing_group_days_cannot_inherit_aggregate_rolling_coverage",
+        "test_analytics_discovery.DiscoveryTests.test_verified_group_comparison_rejects_replaced_row_reference"
       ],
       "coverage": "direct"
     },
@@ -2997,11 +3280,32 @@
       "requirement": "The application shall join on typed composite keys rather than ambiguous string concatenation.",
       "implementation_refs": [
         "engine/getittaxed/relation_schema.py",
-        "engine/getittaxed/relations.py"
+        "engine/getittaxed/relations.py",
+        "engine/getittaxed/analytics.py",
+        "engine/getittaxed/analytics_input.py",
+        "engine/getittaxed/analytics_relationships.py",
+        "engine/getittaxed/analytics_windows.py",
+        "engine/getittaxed/analytics_export.py"
       ],
       "test_refs": [
         "test_deterministic_portable_operations.PortableOperationTests.test_composite_join_and_source_specific_filter_preserve_full_row_identity",
-        "test_identity_consensus.IdentityConsensusTests.test_leading_zero_and_pack_are_identity_not_fuzzy_hints"
+        "test_identity_consensus.IdentityConsensusTests.test_leading_zero_and_pack_are_identity_not_fuzzy_hints",
+        "test_analytics_discovery.DiscoveryTests.test_three_step_dimension_discovery_does_not_depend_on_file_order",
+        "test_analytics_discovery.DiscoveryTests.test_composite_scope_and_filtered_join_survive_real_workspace_and_excel",
+        "test_analytics_discovery.DiscoveryTests.test_master_tuples_preserve_leading_zeros_case_and_boundaries",
+        "test_analytics_discovery.DiscoveryTests.test_disconnected_cycles_and_ambiguous_masters_cannot_publish",
+        "test_analytics_discovery.DiscoveryTests.test_unscoped_master_cannot_bridge_distinct_business_identities",
+        "test_analytics_discovery.DiscoveryTests.test_disabling_discovered_scope_does_not_authorize_mixed_totals",
+        "test_analytics_discovery.DiscoveryTests.test_numeric_identifiers_are_dimensions_and_ambiguous_measures_require_selection",
+        "test_analytics_discovery.DiscoveryTests.test_inferred_master_date_is_not_a_fact_date",
+        "test_analytics_discovery.DiscoveryTests.test_return_documents_distinguish_scoped_duplicates_from_return_lines",
+        "test_analytics_discovery.DiscoveryTests.test_mutated_master_evidence_fails_before_publication",
+        "test_analytics_discovery.DiscoveryTests.test_mutated_fact_amount_after_lookup_fails_before_publication",
+        "test_analytics_discovery.DiscoveryTests.test_over_budget_comparisons_are_unavailable_never_truncated",
+        "test_analytics_discovery.DiscoveryTests.test_period_shares_use_full_year_totals_after_ranking_and_survive_export",
+        "test_analytics_discovery.DiscoveryTests.test_every_elapsed_and_rolling_window_matches_independent_daily_ledger",
+        "test_analytics_discovery.DiscoveryTests.test_missing_group_days_cannot_inherit_aggregate_rolling_coverage",
+        "test_analytics_discovery.DiscoveryTests.test_verified_group_comparison_rejects_replaced_row_reference"
       ],
       "coverage": "direct"
     },
@@ -3040,14 +3344,35 @@
       "implementation_refs": [
         "engine/getittaxed/relations.py",
         "engine/getittaxed/relation_schema.py",
-        "engine/getittaxed/deterministic/language.py"
+        "engine/getittaxed/deterministic/language.py",
+        "engine/getittaxed/analytics.py",
+        "engine/getittaxed/analytics_input.py",
+        "engine/getittaxed/analytics_relationships.py",
+        "engine/getittaxed/analytics_windows.py",
+        "engine/getittaxed/analytics_export.py"
       ],
       "test_refs": [
         "test_relations.RelationCases.test_join_pairs_multiplicity_identity_and_unmatched_rows",
         "test_relations.RelationCases.test_join_scope_proof_and_independent_reconstruction",
         "test_relations.RelationCases.test_verifier_rejects_wrong_count_index_and_altered_column_maps",
         "test_universal_audit.DynamicAudit.test_effective_dated_join_binds_event_day_and_preserves_unmatched_evidence",
-        "test_universal_audit.DynamicAudit.test_right_outer_join_preserves_right_input_order_and_unmatched_provenance"
+        "test_universal_audit.DynamicAudit.test_right_outer_join_preserves_right_input_order_and_unmatched_provenance",
+        "test_analytics_discovery.DiscoveryTests.test_three_step_dimension_discovery_does_not_depend_on_file_order",
+        "test_analytics_discovery.DiscoveryTests.test_composite_scope_and_filtered_join_survive_real_workspace_and_excel",
+        "test_analytics_discovery.DiscoveryTests.test_master_tuples_preserve_leading_zeros_case_and_boundaries",
+        "test_analytics_discovery.DiscoveryTests.test_disconnected_cycles_and_ambiguous_masters_cannot_publish",
+        "test_analytics_discovery.DiscoveryTests.test_unscoped_master_cannot_bridge_distinct_business_identities",
+        "test_analytics_discovery.DiscoveryTests.test_disabling_discovered_scope_does_not_authorize_mixed_totals",
+        "test_analytics_discovery.DiscoveryTests.test_numeric_identifiers_are_dimensions_and_ambiguous_measures_require_selection",
+        "test_analytics_discovery.DiscoveryTests.test_inferred_master_date_is_not_a_fact_date",
+        "test_analytics_discovery.DiscoveryTests.test_return_documents_distinguish_scoped_duplicates_from_return_lines",
+        "test_analytics_discovery.DiscoveryTests.test_mutated_master_evidence_fails_before_publication",
+        "test_analytics_discovery.DiscoveryTests.test_mutated_fact_amount_after_lookup_fails_before_publication",
+        "test_analytics_discovery.DiscoveryTests.test_over_budget_comparisons_are_unavailable_never_truncated",
+        "test_analytics_discovery.DiscoveryTests.test_period_shares_use_full_year_totals_after_ranking_and_survive_export",
+        "test_analytics_discovery.DiscoveryTests.test_every_elapsed_and_rolling_window_matches_independent_daily_ledger",
+        "test_analytics_discovery.DiscoveryTests.test_missing_group_days_cannot_inherit_aggregate_rolling_coverage",
+        "test_analytics_discovery.DiscoveryTests.test_verified_group_comparison_rejects_replaced_row_reference"
       ],
       "coverage": "direct"
     },
@@ -3057,12 +3382,32 @@
       "requirement": "The application shall allow approved joins to span different source formats, files and sheets without changing financial semantics.",
       "implementation_refs": [
         "engine/getittaxed/relations.py",
-        "engine/getittaxed/analytics_input.py"
+        "engine/getittaxed/analytics_input.py",
+        "engine/getittaxed/analytics.py",
+        "engine/getittaxed/analytics_relationships.py",
+        "engine/getittaxed/analytics_windows.py",
+        "engine/getittaxed/analytics_export.py"
       ],
       "test_refs": [
         "test_deterministic_planner.DeterministicPlannerTests.test_chained_joins_bind_each_population_and_scope_date_separately",
         "test_deterministic_portable_operations.PortableOperationTests.test_composite_join_and_source_specific_filter_preserve_full_row_identity",
-        "test_analytics.AnalyticsTests.test_excel_and_csv_cross_format_master_relationship"
+        "test_analytics.AnalyticsTests.test_excel_and_csv_cross_format_master_relationship",
+        "test_analytics_discovery.DiscoveryTests.test_three_step_dimension_discovery_does_not_depend_on_file_order",
+        "test_analytics_discovery.DiscoveryTests.test_composite_scope_and_filtered_join_survive_real_workspace_and_excel",
+        "test_analytics_discovery.DiscoveryTests.test_master_tuples_preserve_leading_zeros_case_and_boundaries",
+        "test_analytics_discovery.DiscoveryTests.test_disconnected_cycles_and_ambiguous_masters_cannot_publish",
+        "test_analytics_discovery.DiscoveryTests.test_unscoped_master_cannot_bridge_distinct_business_identities",
+        "test_analytics_discovery.DiscoveryTests.test_disabling_discovered_scope_does_not_authorize_mixed_totals",
+        "test_analytics_discovery.DiscoveryTests.test_numeric_identifiers_are_dimensions_and_ambiguous_measures_require_selection",
+        "test_analytics_discovery.DiscoveryTests.test_inferred_master_date_is_not_a_fact_date",
+        "test_analytics_discovery.DiscoveryTests.test_return_documents_distinguish_scoped_duplicates_from_return_lines",
+        "test_analytics_discovery.DiscoveryTests.test_mutated_master_evidence_fails_before_publication",
+        "test_analytics_discovery.DiscoveryTests.test_mutated_fact_amount_after_lookup_fails_before_publication",
+        "test_analytics_discovery.DiscoveryTests.test_over_budget_comparisons_are_unavailable_never_truncated",
+        "test_analytics_discovery.DiscoveryTests.test_period_shares_use_full_year_totals_after_ranking_and_survive_export",
+        "test_analytics_discovery.DiscoveryTests.test_every_elapsed_and_rolling_window_matches_independent_daily_ledger",
+        "test_analytics_discovery.DiscoveryTests.test_missing_group_days_cannot_inherit_aggregate_rolling_coverage",
+        "test_analytics_discovery.DiscoveryTests.test_verified_group_comparison_rejects_replaced_row_reference"
       ],
       "coverage": "direct"
     },
@@ -3073,14 +3418,35 @@
       "implementation_refs": [
         "engine/getittaxed/relations.py",
         "engine/getittaxed/relation_schema.py",
-        "engine/getittaxed/deterministic/language.py"
+        "engine/getittaxed/deterministic/language.py",
+        "engine/getittaxed/analytics.py",
+        "engine/getittaxed/analytics_input.py",
+        "engine/getittaxed/analytics_relationships.py",
+        "engine/getittaxed/analytics_windows.py",
+        "engine/getittaxed/analytics_export.py"
       ],
       "test_refs": [
         "test_relations.RelationCases.test_join_scope_proof_and_independent_reconstruction",
         "test_relations.RelationCases.test_verifier_rejects_wrong_count_index_and_altered_column_maps",
         "test_relation_stages.RelationStageTests.test_group_output_budget_and_join_cardinality_remain_enforced",
         "test_universal_audit.DynamicAudit.test_effective_dated_join_binds_event_day_and_preserves_unmatched_evidence",
-        "test_universal_audit.DynamicAudit.test_right_outer_join_preserves_right_input_order_and_unmatched_provenance"
+        "test_universal_audit.DynamicAudit.test_right_outer_join_preserves_right_input_order_and_unmatched_provenance",
+        "test_analytics_discovery.DiscoveryTests.test_three_step_dimension_discovery_does_not_depend_on_file_order",
+        "test_analytics_discovery.DiscoveryTests.test_composite_scope_and_filtered_join_survive_real_workspace_and_excel",
+        "test_analytics_discovery.DiscoveryTests.test_master_tuples_preserve_leading_zeros_case_and_boundaries",
+        "test_analytics_discovery.DiscoveryTests.test_disconnected_cycles_and_ambiguous_masters_cannot_publish",
+        "test_analytics_discovery.DiscoveryTests.test_unscoped_master_cannot_bridge_distinct_business_identities",
+        "test_analytics_discovery.DiscoveryTests.test_disabling_discovered_scope_does_not_authorize_mixed_totals",
+        "test_analytics_discovery.DiscoveryTests.test_numeric_identifiers_are_dimensions_and_ambiguous_measures_require_selection",
+        "test_analytics_discovery.DiscoveryTests.test_inferred_master_date_is_not_a_fact_date",
+        "test_analytics_discovery.DiscoveryTests.test_return_documents_distinguish_scoped_duplicates_from_return_lines",
+        "test_analytics_discovery.DiscoveryTests.test_mutated_master_evidence_fails_before_publication",
+        "test_analytics_discovery.DiscoveryTests.test_mutated_fact_amount_after_lookup_fails_before_publication",
+        "test_analytics_discovery.DiscoveryTests.test_over_budget_comparisons_are_unavailable_never_truncated",
+        "test_analytics_discovery.DiscoveryTests.test_period_shares_use_full_year_totals_after_ranking_and_survive_export",
+        "test_analytics_discovery.DiscoveryTests.test_every_elapsed_and_rolling_window_matches_independent_daily_ledger",
+        "test_analytics_discovery.DiscoveryTests.test_missing_group_days_cannot_inherit_aggregate_rolling_coverage",
+        "test_analytics_discovery.DiscoveryTests.test_verified_group_comparison_rejects_replaced_row_reference"
       ],
       "coverage": "direct"
     },
@@ -3201,13 +3567,33 @@
       "requirement": "The application shall group records by arbitrary current-template keys and compute measures over the full scoped group.",
       "implementation_refs": [
         "engine/getittaxed/relation_stages.py",
-        "engine/getittaxed/analytics.py"
+        "engine/getittaxed/analytics.py",
+        "engine/getittaxed/analytics_input.py",
+        "engine/getittaxed/analytics_relationships.py",
+        "engine/getittaxed/analytics_windows.py",
+        "engine/getittaxed/analytics_export.py"
       ],
       "test_refs": [
         "test_deterministic_planner.DeterministicPlannerTests.test_grouped_multiple_measures_and_having",
         "test_deterministic_planner.DeterministicPlannerTests.test_grouped_nullable_and_distinct_counts_use_observed_source_blanks",
         "test_relation_stages.RelationStageTests.test_grouping_does_not_hide_omitted_compatible_source_partitions",
-        "test_analytics.AnalyticsTests.test_two_years_partitions_targets_and_customer_frequency"
+        "test_analytics.AnalyticsTests.test_two_years_partitions_targets_and_customer_frequency",
+        "test_analytics_discovery.DiscoveryTests.test_three_step_dimension_discovery_does_not_depend_on_file_order",
+        "test_analytics_discovery.DiscoveryTests.test_composite_scope_and_filtered_join_survive_real_workspace_and_excel",
+        "test_analytics_discovery.DiscoveryTests.test_master_tuples_preserve_leading_zeros_case_and_boundaries",
+        "test_analytics_discovery.DiscoveryTests.test_disconnected_cycles_and_ambiguous_masters_cannot_publish",
+        "test_analytics_discovery.DiscoveryTests.test_unscoped_master_cannot_bridge_distinct_business_identities",
+        "test_analytics_discovery.DiscoveryTests.test_disabling_discovered_scope_does_not_authorize_mixed_totals",
+        "test_analytics_discovery.DiscoveryTests.test_numeric_identifiers_are_dimensions_and_ambiguous_measures_require_selection",
+        "test_analytics_discovery.DiscoveryTests.test_inferred_master_date_is_not_a_fact_date",
+        "test_analytics_discovery.DiscoveryTests.test_return_documents_distinguish_scoped_duplicates_from_return_lines",
+        "test_analytics_discovery.DiscoveryTests.test_mutated_master_evidence_fails_before_publication",
+        "test_analytics_discovery.DiscoveryTests.test_mutated_fact_amount_after_lookup_fails_before_publication",
+        "test_analytics_discovery.DiscoveryTests.test_over_budget_comparisons_are_unavailable_never_truncated",
+        "test_analytics_discovery.DiscoveryTests.test_period_shares_use_full_year_totals_after_ranking_and_survive_export",
+        "test_analytics_discovery.DiscoveryTests.test_every_elapsed_and_rolling_window_matches_independent_daily_ledger",
+        "test_analytics_discovery.DiscoveryTests.test_missing_group_days_cannot_inherit_aggregate_rolling_coverage",
+        "test_analytics_discovery.DiscoveryTests.test_verified_group_comparison_rejects_replaced_row_reference"
       ],
       "coverage": "direct"
     },
@@ -3232,12 +3618,33 @@
       "requirement": "The application shall allow chained unions, joins, projections, filters and groups to satisfy previously unseen business expressions.",
       "implementation_refs": [
         "engine/getittaxed/relation_stages.py",
-        "engine/getittaxed/relations.py"
+        "engine/getittaxed/relations.py",
+        "engine/getittaxed/analytics.py",
+        "engine/getittaxed/analytics_input.py",
+        "engine/getittaxed/analytics_relationships.py",
+        "engine/getittaxed/analytics_windows.py",
+        "engine/getittaxed/analytics_export.py"
       ],
       "test_refs": [
         "test_relation_stages.RelationStageTests.test_group_before_join_preserves_amounts_and_filters_computed_ratio",
         "test_deterministic_planner.DeterministicPlannerTests.test_chained_joins_bind_each_population_and_scope_date_separately",
-        "test_relations.RelationCases.test_renamed_union_scope_keyed_dedup_having_and_empty_groups"
+        "test_relations.RelationCases.test_renamed_union_scope_keyed_dedup_having_and_empty_groups",
+        "test_analytics_discovery.DiscoveryTests.test_three_step_dimension_discovery_does_not_depend_on_file_order",
+        "test_analytics_discovery.DiscoveryTests.test_composite_scope_and_filtered_join_survive_real_workspace_and_excel",
+        "test_analytics_discovery.DiscoveryTests.test_master_tuples_preserve_leading_zeros_case_and_boundaries",
+        "test_analytics_discovery.DiscoveryTests.test_disconnected_cycles_and_ambiguous_masters_cannot_publish",
+        "test_analytics_discovery.DiscoveryTests.test_unscoped_master_cannot_bridge_distinct_business_identities",
+        "test_analytics_discovery.DiscoveryTests.test_disabling_discovered_scope_does_not_authorize_mixed_totals",
+        "test_analytics_discovery.DiscoveryTests.test_numeric_identifiers_are_dimensions_and_ambiguous_measures_require_selection",
+        "test_analytics_discovery.DiscoveryTests.test_inferred_master_date_is_not_a_fact_date",
+        "test_analytics_discovery.DiscoveryTests.test_return_documents_distinguish_scoped_duplicates_from_return_lines",
+        "test_analytics_discovery.DiscoveryTests.test_mutated_master_evidence_fails_before_publication",
+        "test_analytics_discovery.DiscoveryTests.test_mutated_fact_amount_after_lookup_fails_before_publication",
+        "test_analytics_discovery.DiscoveryTests.test_over_budget_comparisons_are_unavailable_never_truncated",
+        "test_analytics_discovery.DiscoveryTests.test_period_shares_use_full_year_totals_after_ranking_and_survive_export",
+        "test_analytics_discovery.DiscoveryTests.test_every_elapsed_and_rolling_window_matches_independent_daily_ledger",
+        "test_analytics_discovery.DiscoveryTests.test_missing_group_days_cannot_inherit_aggregate_rolling_coverage",
+        "test_analytics_discovery.DiscoveryTests.test_verified_group_comparison_rejects_replaced_row_reference"
       ],
       "coverage": "direct"
     },
@@ -3246,14 +3653,42 @@
       "section": 10,
       "requirement": "The application shall support distinct-value operations across multiple fields with a declared identity definition.",
       "implementation_refs": [
-        "engine/getittaxed/relation_stages.py"
+        "engine/getittaxed/relation_stages.py",
+        "engine/getittaxed/relation_schema.py",
+        "engine/getittaxed/relations.py",
+        "engine/getittaxed/execution.py",
+        "engine/getittaxed/analytics.py",
+        "engine/getittaxed/analytics_input.py",
+        "engine/getittaxed/analytics_relationships.py",
+        "engine/getittaxed/analytics_windows.py",
+        "engine/getittaxed/analytics_export.py"
       ],
       "test_refs": [
         "test_deterministic_planner.DeterministicPlannerTests.test_grouped_nullable_and_distinct_counts_use_observed_source_blanks",
-        "test_deterministic_portable_operations.PortableOperationTests.test_explicit_deduplication_precedes_partitioned_control_totals"
+        "test_deterministic_portable_operations.PortableOperationTests.test_explicit_deduplication_precedes_partitioned_control_totals",
+        "test_join_identity_contract.CompositeIdentity.test_standalone_composite_distinct_preserves_zeros_and_requires_the_entire_key",
+        "test_join_identity_contract.CompositeIdentity.test_intersection_and_difference_saved_with_distinct_keys_and_missing_key_refusal",
+        "test_analytics_discovery.DiscoveryTests.test_three_step_dimension_discovery_does_not_depend_on_file_order",
+        "test_analytics_discovery.DiscoveryTests.test_composite_scope_and_filtered_join_survive_real_workspace_and_excel",
+        "test_analytics_discovery.DiscoveryTests.test_master_tuples_preserve_leading_zeros_case_and_boundaries",
+        "test_analytics_discovery.DiscoveryTests.test_disconnected_cycles_and_ambiguous_masters_cannot_publish",
+        "test_analytics_discovery.DiscoveryTests.test_unscoped_master_cannot_bridge_distinct_business_identities",
+        "test_analytics_discovery.DiscoveryTests.test_disabling_discovered_scope_does_not_authorize_mixed_totals",
+        "test_analytics_discovery.DiscoveryTests.test_numeric_identifiers_are_dimensions_and_ambiguous_measures_require_selection",
+        "test_analytics_discovery.DiscoveryTests.test_inferred_master_date_is_not_a_fact_date",
+        "test_analytics_discovery.DiscoveryTests.test_return_documents_distinguish_scoped_duplicates_from_return_lines",
+        "test_analytics_discovery.DiscoveryTests.test_mutated_master_evidence_fails_before_publication",
+        "test_analytics_discovery.DiscoveryTests.test_mutated_fact_amount_after_lookup_fails_before_publication",
+        "test_analytics_discovery.DiscoveryTests.test_over_budget_comparisons_are_unavailable_never_truncated",
+        "test_analytics_discovery.DiscoveryTests.test_period_shares_use_full_year_totals_after_ranking_and_survive_export",
+        "test_analytics_discovery.DiscoveryTests.test_every_elapsed_and_rolling_window_matches_independent_daily_ledger",
+        "test_analytics_discovery.DiscoveryTests.test_missing_group_days_cannot_inherit_aggregate_rolling_coverage",
+        "test_analytics_discovery.DiscoveryTests.test_verified_group_comparison_rejects_replaced_row_reference"
       ],
-      "coverage": "partial",
-      "outstanding": "Verify multi-field distinct identity and null handling."
+      "coverage": "direct",
+      "outstanding": null,
+      "evidence_scope": "An explicit two-field identity removed repeated keys despite a different third attribute, retained distinct leading-zero codes and withheld the entire result for a missing key field.",
+      "evidence_limits": "Distinctness follows the declared identity. Missing or empty identity components cannot be inferred."
     },
     {
       "id": "GIT-193",
@@ -3321,13 +3756,18 @@
       "section": 10,
       "requirement": "The application shall support set difference and intersection between verified populations with declared record identity.",
       "implementation_refs": [
-        "engine/getittaxed/relations.py"
+        "engine/getittaxed/relations.py",
+        "engine/getittaxed/relation_schema.py",
+        "engine/getittaxed/execution.py"
       ],
       "test_refs": [
-        "test_relations.RelationCases.test_join_pairs_multiplicity_identity_and_unmatched_rows"
+        "test_relations.RelationCases.test_join_pairs_multiplicity_identity_and_unmatched_rows",
+        "test_join_identity_contract.CompositeIdentity.test_intersection_and_difference_saved_with_distinct_keys_and_missing_key_refusal"
       ],
-      "coverage": "partial",
-      "outstanding": "Test complete set semantics for duplicate keys and nulls."
+      "coverage": "direct",
+      "outstanding": null,
+      "evidence_scope": "Semi and anti joins with explicit composite deduplication reproduced independent Python set intersection and difference in saved workbooks. Empty and null keys on either side blocked outputs.",
+      "evidence_limits": "Set operations require a declared identity and explicit duplicate policy. Ordinary joins preserve multiplicity."
     },
     {
       "id": "GIT-198",
@@ -3336,15 +3776,41 @@
       "implementation_refs": [
         "engine/getittaxed/relation_stages.py",
         "engine/getittaxed/analytics_periods.py",
-        "engine/getittaxed/analytics.py"
+        "engine/getittaxed/analytics.py",
+        "engine/getittaxed/analytics_input.py",
+        "engine/getittaxed/analytics_relationships.py",
+        "engine/getittaxed/analytics_windows.py",
+        "engine/getittaxed/analytics_export.py"
       ],
       "test_refs": [
         "test_deterministic_planner.DeterministicPlannerTests.test_grouped_multiple_measures_and_having",
         "test_analytics.AnalyticsTests.test_two_years_partitions_targets_and_customer_frequency",
-        "test_analytics.AnalyticsTests.test_forecast_groups_keep_exact_dates_without_gap_fabrication"
+        "test_analytics.AnalyticsTests.test_forecast_groups_keep_exact_dates_without_gap_fabrication",
+        "test_analytics_discovery.DiscoveryTests.test_three_step_dimension_discovery_does_not_depend_on_file_order",
+        "test_analytics_discovery.DiscoveryTests.test_composite_scope_and_filtered_join_survive_real_workspace_and_excel",
+        "test_analytics_discovery.DiscoveryTests.test_master_tuples_preserve_leading_zeros_case_and_boundaries",
+        "test_analytics_discovery.DiscoveryTests.test_disconnected_cycles_and_ambiguous_masters_cannot_publish",
+        "test_analytics_discovery.DiscoveryTests.test_unscoped_master_cannot_bridge_distinct_business_identities",
+        "test_analytics_discovery.DiscoveryTests.test_disabling_discovered_scope_does_not_authorize_mixed_totals",
+        "test_analytics_discovery.DiscoveryTests.test_numeric_identifiers_are_dimensions_and_ambiguous_measures_require_selection",
+        "test_analytics_discovery.DiscoveryTests.test_inferred_master_date_is_not_a_fact_date",
+        "test_analytics_discovery.DiscoveryTests.test_return_documents_distinguish_scoped_duplicates_from_return_lines",
+        "test_analytics_discovery.DiscoveryTests.test_mutated_master_evidence_fails_before_publication",
+        "test_analytics_discovery.DiscoveryTests.test_mutated_fact_amount_after_lookup_fails_before_publication",
+        "test_analytics_discovery.DiscoveryTests.test_over_budget_comparisons_are_unavailable_never_truncated",
+        "test_analytics_discovery.DiscoveryTests.test_period_shares_use_full_year_totals_after_ranking_and_survive_export",
+        "test_analytics_discovery.DiscoveryTests.test_every_elapsed_and_rolling_window_matches_independent_daily_ledger",
+        "test_analytics_discovery.DiscoveryTests.test_missing_group_days_cannot_inherit_aggregate_rolling_coverage",
+        "test_analytics_discovery.DiscoveryTests.test_verified_group_comparison_rejects_replaced_row_reference",
+        "test_analytics_running.RunningTotalsTests.test_running_prefixes_tied_rows_cutoffs_and_group_gaps",
+        "test_analytics_running.RunningTotalsTests.test_observed_zero_closures_ranking_and_missing_amounts",
+        "test_analytics_running.RunningTotalsTests.test_prefix_replay_blocks_modified_intermediate_totals_and_equal_value_swaps",
+        "test_analytics_running.RunningTotalsTests.test_cross_century_sparse_coarse_history_and_overlapping_windows"
       ],
-      "coverage": "partial",
-      "outstanding": "Period comparisons covered. Require independent unbounded running-total window tests."
+      "coverage": "direct",
+      "outstanding": null,
+      "evidence_scope": "Chronological and grouped prefix sums, periods, ties, holes, closures, ranks, overlapping windows, cutoffs and exported observations. A second calculation checks every prefix.",
+      "evidence_limits": "Tests use finite comparable observations with explicit order. Missing intervals are distinguished from measured zero."
     },
     {
       "id": "GIT-199",
@@ -3401,13 +3867,29 @@
       "implementation_refs": [
         "engine/getittaxed/expressions.py",
         "engine/getittaxed/relation_stages.py",
-        "engine/getittaxed/analytics.py"
+        "engine/getittaxed/analytics.py",
+        "engine/getittaxed/sales_return_reports.py",
+        "engine/getittaxed/deterministic/compiler.py",
+        "engine/getittaxed/execution.py",
+        "engine/getittaxed/workers.py",
+        "engine/getittaxed/service.py"
       ],
       "test_refs": [
         "test_legacy_margin_cost_recipes.CurrentMarginCostRecipes.test_group_rounding_is_applied_once_unless_row_expression_explicitly_rounds",
         "test_relation_stages.RelationStageTests.test_exact_reductions_and_repeating_averages_require_explicit_rounding",
         "test_evidence_release.ReleaseEvidenceTests.test_precision_is_checked_before_a_report_is_certified",
-        "test_analytics.AnalyticsTests.test_locale_numeric_strings_large_values_and_half_even"
+        "test_analytics.AnalyticsTests.test_locale_numeric_strings_large_values_and_half_even",
+        "test_sales_return_reports.SalesReturnReports.test_customer_zero_dash_and_threshold_reconciled",
+        "test_sales_return_reports.SalesReturnReports.test_duplicate_customer_changed_percentage_and_missing_denominator_fail_closed",
+        "test_sales_return_reports.SalesReturnReports.test_explicit_basis_changes_membership_and_single_stock_is_never_summed",
+        "test_sales_return_reports.SalesReturnReports.test_stock_period_and_caption_are_bound",
+        "test_sales_return_reports.SalesReturnReports.test_conflicting_stock_names_and_unknown_return_sign",
+        "test_sales_return_reports.SalesReturnReports.test_published_partial_keeps_instruction_spacer_and_literal_zero",
+        "test_sales_return_reports.SalesReturnReports.test_bad_layout_does_not_consume_original_text",
+        "test_sales_return_reports.SalesReturnReports.test_partial_retry_retains_machine_verified_reason_and_exact_text",
+        "test_sales_return_reports.SalesReturnReports.test_rounded_output_does_not_change_membership_or_relabel_mixed_bases",
+        "test_sales_return_reports.SalesReturnReports.test_incomplete_or_conflicting_current_evidence_never_assumes_the_prior_snapshot",
+        "test_sales_return_reports.SalesReturnReports.test_other_offices_cannot_supply_a_missing_sales_denominator"
       ],
       "coverage": "direct"
     },
@@ -3433,16 +3915,20 @@
       "implementation_refs": [
         "engine/getittaxed/expressions.py",
         "engine/getittaxed/formula_extended.py",
-        "engine/getittaxed/execution.py"
+        "engine/getittaxed/execution.py",
+        "engine/getittaxed/deterministic/language.py"
       ],
       "test_refs": [
         "test_excel_extended.ExtendedFormulaTests.test_statistics_and_elementwise_product",
         "test_relation_stages.RelationStageTests.test_empty_group_preserves_observed_scope_and_does_not_invent_zero",
         "test_deterministic_planner.DeterministicPlannerTests.test_scalar_field_counts_preserve_blanks_duplicates_and_text_identity",
-        "test_universal_audit.DynamicAudit.test_scalar_and_grouped_median_use_exact_unrounded_middle_pair"
+        "test_universal_audit.DynamicAudit.test_scalar_and_grouped_median_use_exact_unrounded_middle_pair",
+        "test_exact_policy_contract.AuthoredCalculations.test_all_numeric_reductions_distinguish_zero_total_and_empty_population"
       ],
       "coverage": "partial",
-      "outstanding": "Confirm empty population behavior for each aggregate."
+      "outstanding": "Confirm empty population behavior for each aggregate.",
+      "evidence_scope": "Checked eight aggregate forms on four matching rows and again on zero matches. Empty row, populated-field and distinct counts returned zero. Empty sum, extrema, mean and median explicitly withheld the result. A real zero sum and a nonzero median survived workbook readback.",
+      "evidence_limits": "All eight supported scalar reductions were checked. Other requested statistical measures are an open-ended requirement beyond this finite catalog."
     },
     {
       "id": "GIT-205",
@@ -3465,12 +3951,28 @@
       "requirement": "The application shall compute ratios and percentages with correct denominator, unit and display scale.",
       "implementation_refs": [
         "engine/getittaxed/percentages.py",
-        "engine/getittaxed/number_formats.py"
+        "engine/getittaxed/number_formats.py",
+        "engine/getittaxed/sales_return_reports.py",
+        "engine/getittaxed/deterministic/compiler.py",
+        "engine/getittaxed/execution.py",
+        "engine/getittaxed/workers.py",
+        "engine/getittaxed/service.py"
       ],
       "test_refs": [
         "test_percentages.PercentageTests.test_operand_units_normalize_points_without_changing_fractions",
         "test_number_formats.NumberFormatTests.test_fraction_publication_reopens_exact_value_and_style_and_records_unit",
-        "test_number_formats.NumberFormatTests.test_points_or_untyped_values_cannot_silently_display_as_three_thousand_percent"
+        "test_number_formats.NumberFormatTests.test_points_or_untyped_values_cannot_silently_display_as_three_thousand_percent",
+        "test_sales_return_reports.SalesReturnReports.test_customer_zero_dash_and_threshold_reconciled",
+        "test_sales_return_reports.SalesReturnReports.test_duplicate_customer_changed_percentage_and_missing_denominator_fail_closed",
+        "test_sales_return_reports.SalesReturnReports.test_explicit_basis_changes_membership_and_single_stock_is_never_summed",
+        "test_sales_return_reports.SalesReturnReports.test_stock_period_and_caption_are_bound",
+        "test_sales_return_reports.SalesReturnReports.test_conflicting_stock_names_and_unknown_return_sign",
+        "test_sales_return_reports.SalesReturnReports.test_published_partial_keeps_instruction_spacer_and_literal_zero",
+        "test_sales_return_reports.SalesReturnReports.test_bad_layout_does_not_consume_original_text",
+        "test_sales_return_reports.SalesReturnReports.test_partial_retry_retains_machine_verified_reason_and_exact_text",
+        "test_sales_return_reports.SalesReturnReports.test_rounded_output_does_not_change_membership_or_relabel_mixed_bases",
+        "test_sales_return_reports.SalesReturnReports.test_incomplete_or_conflicting_current_evidence_never_assumes_the_prior_snapshot",
+        "test_sales_return_reports.SalesReturnReports.test_other_offices_cannot_supply_a_missing_sales_denominator"
       ],
       "coverage": "direct"
     },
@@ -3481,13 +3983,29 @@
       "implementation_refs": [
         "engine/getittaxed/percentages.py",
         "engine/getittaxed/relation_stages.py",
-        "engine/getittaxed/analytics.py"
+        "engine/getittaxed/analytics.py",
+        "engine/getittaxed/sales_return_reports.py",
+        "engine/getittaxed/deterministic/compiler.py",
+        "engine/getittaxed/execution.py",
+        "engine/getittaxed/workers.py",
+        "engine/getittaxed/service.py"
       ],
       "test_refs": [
         "test_percentages.PercentageTests.test_point_primitive_has_independent_exact_arithmetic_and_no_zero_fallback",
         "test_relation_stages.RelationStageTests.test_missing_and_zero_denominator_do_not_become_zero",
         "test_deterministic_partial_projection.DeterministicPartialProjectionTests.test_final_zero_denominator_is_explicit_unknown_without_losing_known_sales",
-        "test_analytics.AnalyticsTests.test_missing_and_zero_are_distinct"
+        "test_analytics.AnalyticsTests.test_missing_and_zero_are_distinct",
+        "test_sales_return_reports.SalesReturnReports.test_customer_zero_dash_and_threshold_reconciled",
+        "test_sales_return_reports.SalesReturnReports.test_duplicate_customer_changed_percentage_and_missing_denominator_fail_closed",
+        "test_sales_return_reports.SalesReturnReports.test_explicit_basis_changes_membership_and_single_stock_is_never_summed",
+        "test_sales_return_reports.SalesReturnReports.test_stock_period_and_caption_are_bound",
+        "test_sales_return_reports.SalesReturnReports.test_conflicting_stock_names_and_unknown_return_sign",
+        "test_sales_return_reports.SalesReturnReports.test_published_partial_keeps_instruction_spacer_and_literal_zero",
+        "test_sales_return_reports.SalesReturnReports.test_bad_layout_does_not_consume_original_text",
+        "test_sales_return_reports.SalesReturnReports.test_partial_retry_retains_machine_verified_reason_and_exact_text",
+        "test_sales_return_reports.SalesReturnReports.test_rounded_output_does_not_change_membership_or_relabel_mixed_bases",
+        "test_sales_return_reports.SalesReturnReports.test_incomplete_or_conflicting_current_evidence_never_assumes_the_prior_snapshot",
+        "test_sales_return_reports.SalesReturnReports.test_other_offices_cannot_supply_a_missing_sales_denominator"
       ],
       "coverage": "direct"
     },
@@ -3544,42 +4062,60 @@
       "section": 11,
       "requirement": "The application shall apply taxes, discounts and surcharge rates as dynamic input rules rather than fixed industry or jurisdiction constants.",
       "implementation_refs": [
-        "engine/getittaxed/expressions.py"
+        "engine/getittaxed/expressions.py",
+        "engine/getittaxed/deterministic/compiler.py",
+        "engine/getittaxed/execution.py"
       ],
       "test_refs": [
         "test_legacy_credit_payment_recipes.CurrentCreditPaymentRecipes.test_explicit_current_rates_and_cutoff_preserve_liability_but_not_future_payment",
-        "test_deterministic_planner.DeterministicPlannerTests.test_derived_percentage_comparison_uses_current_threshold_and_exact_ratio"
+        "test_deterministic_planner.DeterministicPlannerTests.test_derived_percentage_comparison_uses_current_threshold_and_exact_ratio",
+        "test_exact_policy_contract.AuthoredCalculations.test_rate_changes_and_discount_order_distinguish_inclusive_and_exclusive_prices",
+        "test_exact_policy_contract.AuthoredCalculations.test_surcharge_rate_applies_only_to_the_requested_discounted_basis"
       ],
-      "coverage": "partial",
-      "outstanding": "Verify tax, discount and surcharge ordering."
+      "coverage": "direct",
+      "outstanding": null,
+      "evidence_scope": "Changing a tax rate, two different surcharge rates, the surcharge basis and the ordering of discount and fee changed the saved amounts as independently expected. Negative credits retained their sign.",
+      "evidence_limits": "These are user-defined arithmetic rules on synthetic records. No legal or jurisdictional treatment is implied."
     },
     {
       "id": "GIT-212",
       "section": 11,
       "requirement": "The application shall calculate gross, net and tax-exclusive or tax-inclusive values according to the explicitly defined basis.",
       "implementation_refs": [
-        "engine/getittaxed/expressions.py"
+        "engine/getittaxed/expressions.py",
+        "engine/getittaxed/deterministic/compiler.py",
+        "engine/getittaxed/execution.py"
       ],
       "test_refs": [
         "test_legacy_credit_payment_recipes.CurrentCreditPaymentRecipes.test_explicit_current_rates_and_cutoff_preserve_liability_but_not_future_payment",
-        "test_legacy_margin_cost_recipes.CurrentMarginCostRecipes.test_paid_plus_free_weighted_cost_and_signed_returns_use_gross_denominator"
+        "test_legacy_margin_cost_recipes.CurrentMarginCostRecipes.test_paid_plus_free_weighted_cost_and_signed_returns_use_gross_denominator",
+        "test_exact_policy_contract.AuthoredCalculations.test_rate_changes_and_discount_order_distinguish_inclusive_and_exclusive_prices"
       ],
-      "coverage": "partial",
-      "outstanding": "Test explicit inclusive and exclusive tax bases."
+      "coverage": "direct",
+      "outstanding": null,
+      "evidence_scope": "Exclusive prices with discounts, surcharge and tax and independently supplied inclusive totals produced the same net, gross and tax values. Credits preserved their sign.",
+      "evidence_limits": "The examples use terminating decimal conversions. Nonterminating arithmetic requires an explicit rounding policy."
     },
     {
       "id": "GIT-213",
       "section": 11,
       "requirement": "The application shall compute differences, variances, reconciliation residuals and tolerance comparisons with correct sign.",
       "implementation_refs": [
-        "engine/getittaxed/expressions.py"
+        "engine/getittaxed/expressions.py",
+        "engine/getittaxed/deterministic/compiler.py",
+        "engine/getittaxed/execution.py"
       ],
       "test_refs": [
         "test_legacy_stock_expiry_recipes.CurrentStockExpiryTests.test_physical_variance_requires_same_day_and_exact_rack_identity",
-        "test_legacy_credit_payment_recipes.CurrentCreditPaymentRecipes.test_current_component_reconciliation_failure_cannot_pass_selection"
+        "test_legacy_credit_payment_recipes.CurrentCreditPaymentRecipes.test_current_component_reconciliation_failure_cannot_pass_selection",
+        "test_exact_policy_contract.AuthoredCalculations.test_signed_inventory_value_and_absolute_tolerance_include_exact_boundary",
+        "test_exact_policy_contract.AuthoredCalculations.test_compact_expression_literals_do_not_authorize_grouped_or_invented_values",
+        "test_exact_policy_contract.AuthoredCalculations.test_signed_decimal_arguments_keep_prose_grouping_and_ignore_quoted_fields"
       ],
-      "coverage": "partial",
-      "outstanding": "Validate explicit tolerances and signed residuals."
+      "coverage": "direct",
+      "outstanding": null,
+      "evidence_scope": "Saved signed count differences, value residuals and absolute tolerance flags distinguished both signs, exact equality, zero and adjacent values. The checks reject uncited constants even in unused IF branches.",
+      "evidence_limits": "Tolerance, direction and threshold are explicitly supplied. They do not establish which tolerance an organization should use."
     },
     {
       "id": "GIT-214",
@@ -3957,15 +4493,20 @@
       "requirement": "The application shall prevent formula evaluation from executing macros, external commands, unapproved network requests or arbitrary code.",
       "implementation_refs": [
         "engine/getittaxed/expressions.py",
-        "engine/getittaxed/workbook_features.py"
+        "engine/getittaxed/workbook_features.py",
+        "engine/getittaxed/workbook_references.py",
+        "engine/getittaxed/execution.py"
       ],
       "test_refs": [
         "test_workbook_computation_features.WorkbookComputationFeatureTests.test_unused_macro_and_normal_hyperlink_do_not_block_static_source",
         "test_excel_references.WorkbookReferenceTests.test_recursive_names_and_external_references_are_not_fabricated",
-        "test_excel_extended.ExtendedFormulaTests.test_invalid_shapes_types_and_resource_exhaustion_are_not_hidden"
+        "test_excel_extended.ExtendedFormulaTests.test_invalid_shapes_types_and_resource_exhaustion_are_not_hidden",
+        "test_revised_workbook_contract.RevisedWorkbook.test_unsupported_workbook_calls_cannot_trigger_external_actions"
       ],
-      "coverage": "partial",
-      "outstanding": "Test macro, command and remote invocation denial independently."
+      "coverage": "direct",
+      "outstanding": null,
+      "evidence_scope": "The workbook path and both evaluators refused unsupported macro, command, web-service and unknown-function calls. No DNS, network connection or process invocation reached the instrumented adapters and no result was written.",
+      "evidence_limits": "Covers the closed formula grammar of the audit engine. A separate spreadsheet application opening a preserved file operates under its own policy."
     },
     {
       "id": "GIT-239",
@@ -4156,13 +4697,18 @@
       "requirement": "The application shall compare physical counts with book stock and report discrepancies in both requested quantity and value units.",
       "implementation_refs": [
         "engine/getittaxed/deterministic/compiler.py",
-        "engine/getittaxed/relations.py"
+        "engine/getittaxed/relations.py",
+        "engine/getittaxed/execution.py",
+        "engine/getittaxed/expressions.py"
       ],
       "test_refs": [
-        "test_legacy_stock_expiry_recipes.CurrentStockExpiryTests.test_physical_variance_requires_same_day_and_exact_rack_identity"
+        "test_legacy_stock_expiry_recipes.CurrentStockExpiryTests.test_physical_variance_requires_same_day_and_exact_rack_identity",
+        "test_exact_policy_contract.AuthoredCalculations.test_signed_inventory_value_and_absolute_tolerance_include_exact_boundary"
       ],
-      "coverage": "partial",
-      "outstanding": "Verify both quantity and monetary discrepancy."
+      "coverage": "direct",
+      "outstanding": null,
+      "evidence_scope": "Physical counts and book stock matched by code and rack on a leap-day snapshot. Saved quantity and value differences distinguish shortage, equality, surplus, leading-zero identifiers and a one-cent tolerance difference.",
+      "evidence_limits": "Matched quantities and costs belong to the same snapshot and currency. No physical inventory certification or exchange-rate inference is implied."
     },
     {
       "id": "GIT-251",
@@ -4199,15 +4745,20 @@
       "implementation_refs": [
         "engine/getittaxed/relation_stages.py",
         "engine/getittaxed/execution.py",
-        "engine/getittaxed/analytics.py"
+        "engine/getittaxed/analytics.py",
+        "engine/getittaxed/deterministic/compiler.py",
+        "engine/getittaxed/relations.py"
       ],
       "test_refs": [
         "test_financial_execution_benchmark.FinancialExecutionBenchmark.test_real_application_publishes_all_aggregates_and_the_verified_dependency",
         "test_legacy_margin_cost_recipes.CurrentMarginCostRecipes.test_paid_plus_free_weighted_cost_and_signed_returns_use_gross_denominator",
-        "test_analytics.AnalyticsTests.test_two_years_partitions_targets_and_customer_frequency"
+        "test_analytics.AnalyticsTests.test_two_years_partitions_targets_and_customer_frequency",
+        "test_exact_policy_contract.AuthoredCalculations.test_seeded_four_population_summaries_bind_signed_oracles_and_input_bytes"
       ],
-      "coverage": "partial",
-      "outstanding": "Include expense, purchase and revenue examples."
+      "coverage": "direct",
+      "outstanding": null,
+      "evidence_scope": "Two separate populations of 292 signed ledger records produced independently reconciled sales, purchase, expense and revenue totals. Each category included 73 contributing rows, with all repeated records counted.",
+      "evidence_limits": "The current instruction chooses a category and signed amount basis. Completeness refers to each supplied population."
     },
     {
       "id": "GIT-254",
@@ -4315,12 +4866,23 @@
       "requirement": "The application shall demonstrate the same generic operations on a non-pharmacy, non-inventory and non-audit reporting fixture without using historical business-rule shortcuts.",
       "implementation_refs": [
         "engine/getittaxed/deterministic/compiler.py",
-        "engine/getittaxed/execution.py"
+        "engine/getittaxed/execution.py",
+        "engine/getittaxed/guided_planning.py",
+        "engine/getittaxed/planning.py"
       ],
       "test_refs": [
         "test_three_mode_application.ThreeModeApplicationTests.test_equivalent_saved_reports_and_actual_deterministic_isolation",
         "test_universal_acceptance.UniversalAcceptanceTests.test_saved_mutations_and_metamorphic_invariants",
-        "test_universal_audit.DynamicAudit.test_seeded_group_count_threshold_flips_only_newly_ineligible_groups"
+        "test_universal_audit.DynamicAudit.test_seeded_group_count_threshold_flips_only_newly_ineligible_groups",
+        "test_guided_planning.GuidedPlanning.test_retrieval_loop_repaired_and_saved_by_actual_agentic_service",
+        "test_guided_planning.GuidedPlanning.test_rejected_both_passes_stay_paused_and_cannot_restart_attempts",
+        "test_guided_planning.GuidedPlanning.test_completed_decisions_are_rechecked_before_reuse",
+        "test_guided_planning.GuidedPlanning.test_refused_semantic_review_cannot_complete_inventory",
+        "test_guided_planning.GuidedPlanning.test_wrong_scope_uncertainty_and_incomplete_selection_cannot_turn_into_tasks",
+        "test_guided_planning.GuidedPlanning.test_sample_retrieval_loop_and_aliases_reach_independent_saved_oracle",
+        "test_guided_planning.GuidedPlanning.test_unavailable_review_preserves_proposal_and_fingerprint",
+        "test_guided_planning.GuidedPlanning.test_unsupported_layout_or_unseen_evidence_uses_full_language",
+        "test_guided_planning.GuidedPlanning.test_changed_heading_or_role_cannot_be_authorized_by_model_approval"
       ],
       "coverage": "direct"
     },
@@ -4630,10 +5192,16 @@
       "implementation_refs": [
         "desktop/GetItTaxed.Desktop/MainWindow.xaml",
         "desktop/GetItTaxed.CrossPlatform/MainWindow.cs",
-        "engine/getittaxed/modes/controller.py"
+        "engine/getittaxed/modes/controller.py",
+        "scripts/verify_v07_matrix.py"
       ],
       "test_refs": [
-        "test_execution_modes.ExecutionModeBoundaryTests.test_legacy_defaults_and_explicit_modes"
+        "test_execution_modes.ExecutionModeBoundaryTests.test_legacy_defaults_and_explicit_modes",
+        "test_installed_matrix.InstalledMatrix.test_external_observation_does_not_replace_an_absent_failed_or_partial_test",
+        "test_installed_matrix.InstalledMatrix.test_synthetic_visual_evidence_requires_executed_checks_and_explicit_backdrop_result",
+        "test_installed_matrix.InstalledMatrix.test_repeated_timing_cannot_substitute_a_duplicate_run_or_altered_source",
+        "test_installed_matrix.InstalledMatrix.test_native_scope_requires_a_linked_success_and_cannot_override_a_failure",
+        "test_installed_matrix.InstalledMatrix.test_master_and_addition_statements_still_match_the_original_ordered_specification"
       ],
       "coverage": "external",
       "outstanding": "Verify all main-screen controls on both installed interfaces."
@@ -4761,12 +5329,22 @@
       "requirement": "In full agentic mode, the application shall autonomously plan, retrieve evidence, investigate ambiguities, select tools and propose repairs within configured budgets.",
       "implementation_refs": [
         "engine/getittaxed/planning.py",
-        "engine/getittaxed/providers.py"
+        "engine/getittaxed/providers.py",
+        "engine/getittaxed/guided_planning.py"
       ],
       "test_refs": [
         "test_compiler_v2.Compiler.test_source_paging_and_actual_retrieval",
         "test_repairs.RepairTests.test_corrected_lookup_through_actual_spawn_and_loopback_provider",
-        "test_model_budget_pause.ModelBudgetPause.test_refused_run_limits_preserve_unsent_attempt_and_spent_budget_on_resume"
+        "test_model_budget_pause.ModelBudgetPause.test_refused_run_limits_preserve_unsent_attempt_and_spent_budget_on_resume",
+        "test_guided_planning.GuidedPlanning.test_retrieval_loop_repaired_and_saved_by_actual_agentic_service",
+        "test_guided_planning.GuidedPlanning.test_rejected_both_passes_stay_paused_and_cannot_restart_attempts",
+        "test_guided_planning.GuidedPlanning.test_completed_decisions_are_rechecked_before_reuse",
+        "test_guided_planning.GuidedPlanning.test_refused_semantic_review_cannot_complete_inventory",
+        "test_guided_planning.GuidedPlanning.test_wrong_scope_uncertainty_and_incomplete_selection_cannot_turn_into_tasks",
+        "test_guided_planning.GuidedPlanning.test_sample_retrieval_loop_and_aliases_reach_independent_saved_oracle",
+        "test_guided_planning.GuidedPlanning.test_unavailable_review_preserves_proposal_and_fingerprint",
+        "test_guided_planning.GuidedPlanning.test_unsupported_layout_or_unseen_evidence_uses_full_language",
+        "test_guided_planning.GuidedPlanning.test_changed_heading_or_role_cannot_be_authorized_by_model_approval"
       ],
       "coverage": "partial",
       "outstanding": "Real-model autonomy and investigation require live evidence."
@@ -4819,11 +5397,21 @@
       "requirement": "The application shall use distinct planning, investigation, verification and repair roles where agentic execution benefits from separation.",
       "implementation_refs": [
         "engine/getittaxed/planning.py",
-        "engine/getittaxed/repair_context.py"
+        "engine/getittaxed/repair_context.py",
+        "engine/getittaxed/guided_planning.py"
       ],
       "test_refs": [
         "test_repairs.RepairTests.test_configured_initial_success_skips_models_and_each_repair_phase_is_distinct",
-        "test_repairs.RepairTests.test_quota_and_missing_review_role_block_before_model_call"
+        "test_repairs.RepairTests.test_quota_and_missing_review_role_block_before_model_call",
+        "test_guided_planning.GuidedPlanning.test_retrieval_loop_repaired_and_saved_by_actual_agentic_service",
+        "test_guided_planning.GuidedPlanning.test_rejected_both_passes_stay_paused_and_cannot_restart_attempts",
+        "test_guided_planning.GuidedPlanning.test_completed_decisions_are_rechecked_before_reuse",
+        "test_guided_planning.GuidedPlanning.test_refused_semantic_review_cannot_complete_inventory",
+        "test_guided_planning.GuidedPlanning.test_wrong_scope_uncertainty_and_incomplete_selection_cannot_turn_into_tasks",
+        "test_guided_planning.GuidedPlanning.test_sample_retrieval_loop_and_aliases_reach_independent_saved_oracle",
+        "test_guided_planning.GuidedPlanning.test_unavailable_review_preserves_proposal_and_fingerprint",
+        "test_guided_planning.GuidedPlanning.test_unsupported_layout_or_unseen_evidence_uses_full_language",
+        "test_guided_planning.GuidedPlanning.test_changed_heading_or_role_cannot_be_authorized_by_model_approval"
       ],
       "coverage": "partial",
       "outstanding": "Investigation-specific routing needs separate evidence."
@@ -4833,11 +5421,22 @@
       "section": 15,
       "requirement": "The application shall keep model-written narratives grounded in verified computed facts and prohibit agent-written claims without evidence.",
       "implementation_refs": [
-        "engine/getittaxed/execution.py"
+        "engine/getittaxed/execution.py",
+        "engine/getittaxed/guided_planning.py",
+        "engine/getittaxed/planning.py"
       ],
       "test_refs": [
         "test_evidence.EvidenceTests.test_dependency_selectors_observations_and_unresolved",
-        "test_evidence_release.ReleaseEvidenceTests.test_invented_literal_and_numeric_text_never_become_verified"
+        "test_evidence_release.ReleaseEvidenceTests.test_invented_literal_and_numeric_text_never_become_verified",
+        "test_guided_planning.GuidedPlanning.test_retrieval_loop_repaired_and_saved_by_actual_agentic_service",
+        "test_guided_planning.GuidedPlanning.test_rejected_both_passes_stay_paused_and_cannot_restart_attempts",
+        "test_guided_planning.GuidedPlanning.test_completed_decisions_are_rechecked_before_reuse",
+        "test_guided_planning.GuidedPlanning.test_refused_semantic_review_cannot_complete_inventory",
+        "test_guided_planning.GuidedPlanning.test_wrong_scope_uncertainty_and_incomplete_selection_cannot_turn_into_tasks",
+        "test_guided_planning.GuidedPlanning.test_sample_retrieval_loop_and_aliases_reach_independent_saved_oracle",
+        "test_guided_planning.GuidedPlanning.test_unavailable_review_preserves_proposal_and_fingerprint",
+        "test_guided_planning.GuidedPlanning.test_unsupported_layout_or_unseen_evidence_uses_full_language",
+        "test_guided_planning.GuidedPlanning.test_changed_heading_or_role_cannot_be_authorized_by_model_approval"
       ],
       "coverage": "partial",
       "outstanding": "Test unsupported narratives beyond bound numerical substitutions."
@@ -5041,12 +5640,23 @@
       "requirement": "The application shall allow at most three repair attempts after initial execution for each failing logical task, including failures during publication.",
       "implementation_refs": [
         "engine/getittaxed/ledger.py",
-        "engine/getittaxed/scheduler.py"
+        "engine/getittaxed/scheduler.py",
+        "engine/getittaxed/guided_planning.py",
+        "engine/getittaxed/planning.py"
       ],
       "test_refs": [
         "test_core.SchedulerTests.test_initial_three_repairs_exhaustion_and_immutable_resume",
         "test_publication_integrity.PublicationIntegrity.test_corrupt_writer_cannot_publish_777_or_reset_budget_with_new_content",
-        "test_execution_budget_pause.ExecutionBudgetPause.test_three_real_rejected_repairs_still_exhaust_the_logical_task"
+        "test_execution_budget_pause.ExecutionBudgetPause.test_three_real_rejected_repairs_still_exhaust_the_logical_task",
+        "test_guided_planning.GuidedPlanning.test_retrieval_loop_repaired_and_saved_by_actual_agentic_service",
+        "test_guided_planning.GuidedPlanning.test_rejected_both_passes_stay_paused_and_cannot_restart_attempts",
+        "test_guided_planning.GuidedPlanning.test_completed_decisions_are_rechecked_before_reuse",
+        "test_guided_planning.GuidedPlanning.test_refused_semantic_review_cannot_complete_inventory",
+        "test_guided_planning.GuidedPlanning.test_wrong_scope_uncertainty_and_incomplete_selection_cannot_turn_into_tasks",
+        "test_guided_planning.GuidedPlanning.test_sample_retrieval_loop_and_aliases_reach_independent_saved_oracle",
+        "test_guided_planning.GuidedPlanning.test_unavailable_review_preserves_proposal_and_fingerprint",
+        "test_guided_planning.GuidedPlanning.test_unsupported_layout_or_unseen_evidence_uses_full_language",
+        "test_guided_planning.GuidedPlanning.test_changed_heading_or_role_cannot_be_authorized_by_model_approval"
       ],
       "coverage": "direct"
     },
@@ -5283,10 +5893,13 @@
       "test_refs": [
         "test_evidence.EvidenceTests.test_workbook_inventory_patching_structural_integrity_and_formula_cache",
         "test_number_formats.NumberFormatTests.test_fraction_publication_reopens_exact_value_and_style_and_records_unit",
-        "test_number_formats.NumberFormatTests.test_conditional_format_overrides_are_not_mistaken_for_the_base_style"
+        "test_number_formats.NumberFormatTests.test_conditional_format_overrides_are_not_mistaken_for_the_base_style",
+        "test_workbook_preservation.WorkbookPreservation.test_native_styles_and_conditional_format_survive_and_edits_are_detected"
       ],
-      "coverage": "partial",
-      "outstanding": "Exercise each style family and conditional formatting preservation."
+      "coverage": "direct",
+      "outstanding": null,
+      "evidence_scope": "Saved output preserved the original font, fill, border, alignment, number formats and conditional formatting. Both a style table edit and a changed conditional rule failed verification.",
+      "evidence_limits": "The check compares stored OOXML and reopened properties. Rendering on a specific spreadsheet application is separate."
     },
     {
       "id": "GIT-325",
@@ -5298,10 +5911,13 @@
       ],
       "test_refs": [
         "test_publication_integrity.PublicationIntegrity.test_nonanchor_merged_target_rejected_before_receipt_acceptance",
-        "test_saved_report_integrity.SavedReportTests.test_structural_insertions_and_deletions_are_both_detected"
+        "test_saved_report_integrity.SavedReportTests.test_structural_insertions_and_deletions_are_both_detected",
+        "test_workbook_preservation.WorkbookPreservation.test_output_growth_preserves_dimensions_merges_print_geometry_and_page_breaks"
       ],
-      "coverage": "partial",
-      "outstanding": "Verify layout, print and page-break settings after expansion."
+      "coverage": "direct",
+      "outstanding": null,
+      "evidence_scope": "Forty output rows extended the stored range while retaining the merged title, row heights, column widths, print range, repeat rows, margins, header, orientation and both page-break directions. Independent layout changes were rejected.",
+      "evidence_limits": "The extra rows occupy available space. This does not authorize shifting or overwriting occupied template content."
     },
     {
       "id": "GIT-326",
@@ -5309,15 +5925,19 @@
       "requirement": "The application shall preserve charts, images, comments, validation rules, named ranges, relationships and supported workbook package parts not targeted by the report.",
       "implementation_refs": [
         "engine/getittaxed/workbooks.py",
-        "engine/getittaxed/publication.py"
+        "engine/getittaxed/publication.py",
+        "engine/getittaxed/workbook_notes.py"
       ],
       "test_refs": [
         "test_saved_report_integrity.SavedReportTests.test_existing_link_original_authors_comments_and_shapes_are_preserved",
         "test_workbook_computation_features.WorkbookComputationFeatureTests.test_template_pivot_and_addin_inventory_preserves_original_parts",
-        "test_evidence_release.ReleaseEvidenceTests.test_literal_dropdown_checks_original_and_written_final_values"
+        "test_evidence_release.ReleaseEvidenceTests.test_literal_dropdown_checks_original_and_written_final_values",
+        "test_workbook_preservation.WorkbookPreservation.test_chart_image_notes_validations_names_and_relationships_are_preserved"
       ],
-      "coverage": "partial",
-      "outstanding": "Include charts and images in independent readback."
+      "coverage": "direct",
+      "outstanding": null,
+      "evidence_scope": "The original chart, PNG, drawing relationships and defined name survived byte comparisons. The check reopened validation, hyperlinks and original comments alongside a new evidence note and rejected five distinct package mutations.",
+      "evidence_limits": "Checks supported OOXML parts and association integrity. Native visual rendering and external link retrieval are separate."
     },
     {
       "id": "GIT-327",
@@ -5549,12 +6169,23 @@
       "requirement": "The application shall record the exact original wording and location that authorized each requested output.",
       "implementation_refs": [
         "engine/getittaxed/template_references.py",
-        "engine/getittaxed/requirements.py"
+        "engine/getittaxed/requirements.py",
+        "engine/getittaxed/guided_planning.py",
+        "engine/getittaxed/planning.py"
       ],
       "test_refs": [
         "test_template_references.TemplateReferenceTests.test_exact_value_formula_comment_and_unanchored_references_remain_distinct",
         "test_template_references.TemplateReferenceTests.test_stale_unknown_and_mixed_references_fail_without_finding_a_replacement",
-        "test_generated_inventory_contract.GeneratedInventoryContractTests.test_generation_uses_handles_in_every_citation_position"
+        "test_generated_inventory_contract.GeneratedInventoryContractTests.test_generation_uses_handles_in_every_citation_position",
+        "test_guided_planning.GuidedPlanning.test_retrieval_loop_repaired_and_saved_by_actual_agentic_service",
+        "test_guided_planning.GuidedPlanning.test_rejected_both_passes_stay_paused_and_cannot_restart_attempts",
+        "test_guided_planning.GuidedPlanning.test_completed_decisions_are_rechecked_before_reuse",
+        "test_guided_planning.GuidedPlanning.test_refused_semantic_review_cannot_complete_inventory",
+        "test_guided_planning.GuidedPlanning.test_wrong_scope_uncertainty_and_incomplete_selection_cannot_turn_into_tasks",
+        "test_guided_planning.GuidedPlanning.test_sample_retrieval_loop_and_aliases_reach_independent_saved_oracle",
+        "test_guided_planning.GuidedPlanning.test_unavailable_review_preserves_proposal_and_fingerprint",
+        "test_guided_planning.GuidedPlanning.test_unsupported_layout_or_unseen_evidence_uses_full_language",
+        "test_guided_planning.GuidedPlanning.test_changed_heading_or_role_cannot_be_authorized_by_model_approval"
       ],
       "coverage": "direct"
     },
@@ -6733,11 +7364,17 @@
       "implementation_refs": [
         "desktop/GetItTaxed.Desktop/MainWindow.xaml",
         "desktop/GetItTaxed.CrossPlatform/MainWindow.cs",
-        "engine/getittaxed/config.py"
+        "engine/getittaxed/config.py",
+        "scripts/verify_v07_matrix.py"
       ],
       "test_refs": [
         "test_application.ProviderTests.test_all_protocols_and_parameter_mapping",
-        "test_declarative_provider.DeclarativeProviderTests.test_validate_only_does_not_change_saved_settings_or_credentials"
+        "test_declarative_provider.DeclarativeProviderTests.test_validate_only_does_not_change_saved_settings_or_credentials",
+        "test_installed_matrix.InstalledMatrix.test_external_observation_does_not_replace_an_absent_failed_or_partial_test",
+        "test_installed_matrix.InstalledMatrix.test_synthetic_visual_evidence_requires_executed_checks_and_explicit_backdrop_result",
+        "test_installed_matrix.InstalledMatrix.test_repeated_timing_cannot_substitute_a_duplicate_run_or_altered_source",
+        "test_installed_matrix.InstalledMatrix.test_native_scope_requires_a_linked_success_and_cannot_override_a_failure",
+        "test_installed_matrix.InstalledMatrix.test_master_and_addition_statements_still_match_the_original_ordered_specification"
       ],
       "coverage": "external",
       "outstanding": "Verify endpoint selection in installed desktops."
@@ -6939,12 +7576,23 @@
       "section": 22,
       "requirement": "The application shall not silently substitute another model, provider or cloud service when the requested endpoint fails.",
       "implementation_refs": [
-        "engine/getittaxed/providers.py"
+        "engine/getittaxed/providers.py",
+        "engine/getittaxed/guided_planning.py",
+        "engine/getittaxed/planning.py"
       ],
       "test_refs": [
         "test_application.ProviderTests.test_no_silent_fallback_no_budget_override_and_invalid_json",
         "test_provider_release.ProviderReleaseTests.test_unavailable_transport_distinct_from_invalid_model_proposal",
-        "test_three_mode_application.ThreeModeApplicationTests.test_hybrid_provider_failure_keeps_verified_local_financial_work"
+        "test_three_mode_application.ThreeModeApplicationTests.test_hybrid_provider_failure_keeps_verified_local_financial_work",
+        "test_guided_planning.GuidedPlanning.test_retrieval_loop_repaired_and_saved_by_actual_agentic_service",
+        "test_guided_planning.GuidedPlanning.test_rejected_both_passes_stay_paused_and_cannot_restart_attempts",
+        "test_guided_planning.GuidedPlanning.test_completed_decisions_are_rechecked_before_reuse",
+        "test_guided_planning.GuidedPlanning.test_refused_semantic_review_cannot_complete_inventory",
+        "test_guided_planning.GuidedPlanning.test_wrong_scope_uncertainty_and_incomplete_selection_cannot_turn_into_tasks",
+        "test_guided_planning.GuidedPlanning.test_sample_retrieval_loop_and_aliases_reach_independent_saved_oracle",
+        "test_guided_planning.GuidedPlanning.test_unavailable_review_preserves_proposal_and_fingerprint",
+        "test_guided_planning.GuidedPlanning.test_unsupported_layout_or_unseen_evidence_uses_full_language",
+        "test_guided_planning.GuidedPlanning.test_changed_heading_or_role_cannot_be_authorized_by_model_approval"
       ],
       "coverage": "direct"
     },
@@ -6969,14 +7617,25 @@
       "requirement": "The application shall bound request context and retrieve evidence in partitions when a template exceeds a model's context capacity.",
       "implementation_refs": [
         "engine/getittaxed/planning_context.py",
-        "engine/getittaxed/planning_selection.py"
+        "engine/getittaxed/planning_selection.py",
+        "engine/getittaxed/guided_planning.py",
+        "engine/getittaxed/planning.py"
       ],
       "test_refs": [
         "test_inventory_capacity.InventoryCapacity.test_allowed_large_pages_are_split_before_native_prompt_ceiling_without_losing_originals",
         "test_context_selection.ContextSelectionTests.test_selects_smaller_pages_by_counting_every_initial_request_and_preserves_input",
         "test_template_references.TemplateReferenceTests.test_fragmented_record_requires_every_original_fragment",
         "test_planning_compaction.CompactPlanning.test_lossless_inverse_across_page_sizes_with_repeated_formats",
-        "test_planning_compaction.CompactPlanning.test_only_complete_delivered_originals_can_authorize_handles"
+        "test_planning_compaction.CompactPlanning.test_only_complete_delivered_originals_can_authorize_handles",
+        "test_guided_planning.GuidedPlanning.test_retrieval_loop_repaired_and_saved_by_actual_agentic_service",
+        "test_guided_planning.GuidedPlanning.test_rejected_both_passes_stay_paused_and_cannot_restart_attempts",
+        "test_guided_planning.GuidedPlanning.test_completed_decisions_are_rechecked_before_reuse",
+        "test_guided_planning.GuidedPlanning.test_refused_semantic_review_cannot_complete_inventory",
+        "test_guided_planning.GuidedPlanning.test_wrong_scope_uncertainty_and_incomplete_selection_cannot_turn_into_tasks",
+        "test_guided_planning.GuidedPlanning.test_sample_retrieval_loop_and_aliases_reach_independent_saved_oracle",
+        "test_guided_planning.GuidedPlanning.test_unavailable_review_preserves_proposal_and_fingerprint",
+        "test_guided_planning.GuidedPlanning.test_unsupported_layout_or_unseen_evidence_uses_full_language",
+        "test_guided_planning.GuidedPlanning.test_changed_heading_or_role_cannot_be_authorized_by_model_approval"
       ],
       "coverage": "direct"
     },
@@ -7223,11 +7882,19 @@
       "requirement": "The application shall benchmark complete cold and warm runs with 1,000 and 10,000 genuinely distinct workbooks and independent financial reconciliation.",
       "implementation_refs": [
         "scripts/benchmark_financial_execution.py",
-        "scripts/benchmark_unique_workbooks.py"
+        "scripts/benchmark_unique_workbooks.py",
+        "scripts/verify_v07_matrix.py"
       ],
       "test_refs": [
         "test_financial_execution_benchmark.FinancialExecutionBenchmark.test_real_application_publishes_all_aggregates_and_the_verified_dependency",
-        "test_unique_workbook_benchmark.UniqueWorkbookBenchmark.test_real_cold_and_warm_extraction_reconcile_all_unique_records"
+        "test_unique_workbook_benchmark.UniqueWorkbookBenchmark.test_real_cold_and_warm_extraction_reconcile_all_unique_records",
+        "test_repeated_financial_execution.RepeatedFinancialExecution.test_separate_run_and_row_reconciliation_on_the_same_population",
+        "test_repeated_financial_execution.RepeatedFinancialExecution.test_reject_changed_warm_corpus_even_with_identical_totals",
+        "test_installed_matrix.InstalledMatrix.test_external_observation_does_not_replace_an_absent_failed_or_partial_test",
+        "test_installed_matrix.InstalledMatrix.test_synthetic_visual_evidence_requires_executed_checks_and_explicit_backdrop_result",
+        "test_installed_matrix.InstalledMatrix.test_repeated_timing_cannot_substitute_a_duplicate_run_or_altered_source",
+        "test_installed_matrix.InstalledMatrix.test_native_scope_requires_a_linked_success_and_cannot_override_a_failure",
+        "test_installed_matrix.InstalledMatrix.test_master_and_addition_statements_still_match_the_original_ordered_specification"
       ],
       "coverage": "external",
       "outstanding": "Execute exact financial workloads at both scales, cold and warm."
@@ -7237,11 +7904,17 @@
       "section": 23,
       "requirement": "The application shall benchmark 100,000 and 1,000,000 physical-source inventories, distinguishing repeated-content caching from unique-file extraction.",
       "implementation_refs": [
-        "scripts/benchmark_sources.py"
+        "scripts/benchmark_sources.py",
+        "scripts/verify_v07_matrix.py"
       ],
       "test_refs": [
         "test_unique_workbook_benchmark.UniqueWorkbookBenchmark.test_existing_repeated_content_benchmark_keeps_shard_members_separate",
-        "test_v06_requirements.FormalReleaseGateTests.test_scale_gates_require_current_bytes_nonempty_counts_and_saved_financial_values"
+        "test_v06_requirements.FormalReleaseGateTests.test_scale_gates_require_current_bytes_nonempty_counts_and_saved_financial_values",
+        "test_installed_matrix.InstalledMatrix.test_external_observation_does_not_replace_an_absent_failed_or_partial_test",
+        "test_installed_matrix.InstalledMatrix.test_synthetic_visual_evidence_requires_executed_checks_and_explicit_backdrop_result",
+        "test_installed_matrix.InstalledMatrix.test_repeated_timing_cannot_substitute_a_duplicate_run_or_altered_source",
+        "test_installed_matrix.InstalledMatrix.test_native_scope_requires_a_linked_success_and_cannot_override_a_failure",
+        "test_installed_matrix.InstalledMatrix.test_master_and_addition_statements_still_match_the_original_ordered_specification"
       ],
       "coverage": "external",
       "outstanding": "Execute both physical source counts with the candidate."
@@ -7664,11 +8337,17 @@
       "section": 25,
       "requirement": "The application shall provide Windows x86, x64 and ARM64 payloads plus Linux x64 and ARM64 packages within the current release target commitment.",
       "implementation_refs": [
-        "scripts/select_build_targets.py"
+        "scripts/select_build_targets.py",
+        "scripts/verify_v07_matrix.py"
       ],
       "test_refs": [
         "test_build_target_selection.BuildTargetSelectionTests.test_push_and_pull_request_retain_every_declared_native_and_install_case",
-        "test_combined_update_feed.CombinedUpdateFeedTests.test_current_release_authenticates_all_windows_linux_targets_without_apple"
+        "test_combined_update_feed.CombinedUpdateFeedTests.test_current_release_authenticates_all_windows_linux_targets_without_apple",
+        "test_installed_matrix.InstalledMatrix.test_external_observation_does_not_replace_an_absent_failed_or_partial_test",
+        "test_installed_matrix.InstalledMatrix.test_synthetic_visual_evidence_requires_executed_checks_and_explicit_backdrop_result",
+        "test_installed_matrix.InstalledMatrix.test_repeated_timing_cannot_substitute_a_duplicate_run_or_altered_source",
+        "test_installed_matrix.InstalledMatrix.test_native_scope_requires_a_linked_success_and_cannot_override_a_failure",
+        "test_installed_matrix.InstalledMatrix.test_master_and_addition_statements_still_match_the_original_ordered_specification"
       ],
       "coverage": "external",
       "outstanding": "Validate the five actual payloads."
@@ -7679,11 +8358,17 @@
       "requirement": "The application shall provide universal Windows and Linux installation entry points that select the correct verified payload using actual host and userland compatibility.",
       "implementation_refs": [
         "scripts/verify_installer_architecture.py",
-        "scripts/verify_universal_posix.py"
+        "scripts/verify_universal_posix.py",
+        "scripts/verify_v07_matrix.py"
       ],
       "test_refs": [
         "test_installer_architecture.InstallerPayloadIntegrityTests.test_x86_installer_selection_distinguishes_native_windows_and_wow64",
-        "test_universal_posix.UniversalPosixTests.test_actual_linux_userland_selection_preserves_launcher_arguments"
+        "test_universal_posix.UniversalPosixTests.test_actual_linux_userland_selection_preserves_launcher_arguments",
+        "test_installed_matrix.InstalledMatrix.test_external_observation_does_not_replace_an_absent_failed_or_partial_test",
+        "test_installed_matrix.InstalledMatrix.test_synthetic_visual_evidence_requires_executed_checks_and_explicit_backdrop_result",
+        "test_installed_matrix.InstalledMatrix.test_repeated_timing_cannot_substitute_a_duplicate_run_or_altered_source",
+        "test_installed_matrix.InstalledMatrix.test_native_scope_requires_a_linked_success_and_cannot_override_a_failure",
+        "test_installed_matrix.InstalledMatrix.test_master_and_addition_statements_still_match_the_original_ordered_specification"
       ],
       "coverage": "external",
       "outstanding": "Verify real universal installer selection on each target."
@@ -7709,11 +8394,17 @@
       "requirement": "The application shall run Linux packages with bundled private runtimes and documented OS prerequisites rather than requiring user-managed Python environments.",
       "implementation_refs": [
         "scripts/posix_runtime.py",
-        "engine/getittaxed/platform_support.py"
+        "engine/getittaxed/platform_support.py",
+        "scripts/verify_v07_matrix.py"
       ],
       "test_refs": [
         "test_platform_support.PlatformPrerequisiteTests.test_actual_library_probe_completes_with_explicit_results_for_every_requirement",
-        "test_universal_posix.UniversalPosixTests.test_real_deb_and_tar_assembly_preserve_both_structural_fixture_populations"
+        "test_universal_posix.UniversalPosixTests.test_real_deb_and_tar_assembly_preserve_both_structural_fixture_populations",
+        "test_installed_matrix.InstalledMatrix.test_external_observation_does_not_replace_an_absent_failed_or_partial_test",
+        "test_installed_matrix.InstalledMatrix.test_synthetic_visual_evidence_requires_executed_checks_and_explicit_backdrop_result",
+        "test_installed_matrix.InstalledMatrix.test_repeated_timing_cannot_substitute_a_duplicate_run_or_altered_source",
+        "test_installed_matrix.InstalledMatrix.test_native_scope_requires_a_linked_success_and_cannot_override_a_failure",
+        "test_installed_matrix.InstalledMatrix.test_master_and_addition_statements_still_match_the_original_ordered_specification"
       ],
       "coverage": "external",
       "outstanding": "Execute installed private runtimes and verify prerequisites."
@@ -7723,11 +8414,17 @@
       "section": 25,
       "requirement": "The application shall verify each declared target through actual installed application execution, not just build success or binary inspection.",
       "implementation_refs": [
-        "scripts/verify_native_distribution.py"
+        "scripts/verify_native_distribution.py",
+        "scripts/verify_v07_matrix.py"
       ],
       "test_refs": [
         "test_native_distribution.NativeDistributionBoundaryTests.test_running_executable_digest_rejects_a_byte_identical_file_copy",
-        "test_universal_posix.UniversalPosixTests.test_build_probe_rejects_file_only_observation_and_wrong_running_digest"
+        "test_universal_posix.UniversalPosixTests.test_build_probe_rejects_file_only_observation_and_wrong_running_digest",
+        "test_installed_matrix.InstalledMatrix.test_external_observation_does_not_replace_an_absent_failed_or_partial_test",
+        "test_installed_matrix.InstalledMatrix.test_synthetic_visual_evidence_requires_executed_checks_and_explicit_backdrop_result",
+        "test_installed_matrix.InstalledMatrix.test_repeated_timing_cannot_substitute_a_duplicate_run_or_altered_source",
+        "test_installed_matrix.InstalledMatrix.test_native_scope_requires_a_linked_success_and_cannot_override_a_failure",
+        "test_installed_matrix.InstalledMatrix.test_master_and_addition_statements_still_match_the_original_ordered_specification"
       ],
       "coverage": "external",
       "outstanding": "Obtain installed application evidence on all five targets."
@@ -7956,11 +8653,17 @@
       "requirement": "The application shall provide explicit controls for selecting the report template, source scope, output directory and execution mode.",
       "implementation_refs": [
         "desktop/GetItTaxed.Desktop/MainWindow.xaml",
-        "desktop/GetItTaxed.CrossPlatform/MainWindow.cs"
+        "desktop/GetItTaxed.CrossPlatform/MainWindow.cs",
+        "scripts/verify_v07_matrix.py"
       ],
       "test_refs": [
         "test_execution_modes.ExecutionModeBoundaryTests.test_capture_does_not_change_global_provider_settings",
-        "test_three_mode_application.ThreeModeApplicationTests.test_equivalent_saved_reports_and_actual_deterministic_isolation"
+        "test_three_mode_application.ThreeModeApplicationTests.test_equivalent_saved_reports_and_actual_deterministic_isolation",
+        "test_installed_matrix.InstalledMatrix.test_external_observation_does_not_replace_an_absent_failed_or_partial_test",
+        "test_installed_matrix.InstalledMatrix.test_synthetic_visual_evidence_requires_executed_checks_and_explicit_backdrop_result",
+        "test_installed_matrix.InstalledMatrix.test_repeated_timing_cannot_substitute_a_duplicate_run_or_altered_source",
+        "test_installed_matrix.InstalledMatrix.test_native_scope_requires_a_linked_success_and_cannot_override_a_failure",
+        "test_installed_matrix.InstalledMatrix.test_master_and_addition_statements_still_match_the_original_ordered_specification"
       ],
       "coverage": "external",
       "outstanding": "Verify pickers and mode selection in installed app."
@@ -8355,17 +9058,21 @@
         "engine/getittaxed/deterministic/compiler.py",
         "engine/getittaxed/execution.py",
         "engine/getittaxed/analytics.py",
-        "engine/getittaxed/forecast.py"
+        "engine/getittaxed/forecast.py",
+        "engine/getittaxed/sources.py"
       ],
       "test_refs": [
         "test_unique_workbook_benchmark.UniqueWorkbookBenchmark.test_workbooks_are_valid_reproducible_and_semantically_distinct",
         "test_universal_acceptance.UniversalAcceptanceTests.test_seed_replay_preserves_exact_input_bytes",
         "test_universal_audit.DynamicAudit.test_seeded_group_count_threshold_flips_only_newly_ineligible_groups",
         "test_analytics.AnalyticsTests.test_independent_integer_oracle_randomized_and_permuted_partitions",
-        "test_forecast.ForecastTests.test_seeded_randomized_oracle_permutation_and_tamper"
+        "test_forecast.ForecastTests.test_seeded_randomized_oracle_permutation_and_tamper",
+        "test_exact_policy_contract.AuthoredCalculations.test_seeded_four_population_summaries_bind_signed_oracles_and_input_bytes"
       ],
-      "coverage": "partial",
-      "outstanding": "Bind random seeds, generated inputs and oracles."
+      "coverage": "direct",
+      "outstanding": null,
+      "evidence_scope": "Two fixed seeds, original source SHA-256 commitments and independently computed signed totals are retained in the test. The captured source hashes, saved workbook cells and contributing row counts all matched.",
+      "evidence_limits": "These are reproducible authored populations. Independent human evaluation and a fresh random challenge remain separate."
     },
     {
       "id": "GIT-528",

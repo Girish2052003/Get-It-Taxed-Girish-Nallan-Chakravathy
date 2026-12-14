@@ -275,7 +275,15 @@ public partial class MainWindow
                     new() { ["mode"] = mode, ["preview"] = true, ["all_modes"] = true });
                 LearningRequire(checkReset["preview"].Text("token").Length == 64 && checkReset.Number("revision", -2) == before,
                     "Factory review changed saved settings or lacked a change token.");
-                checks[mode] = new JsonObject { ["categories"] = wsSearchCatalog.Count, ["registered"] = registered.Length,
+                // Drive the displayed controls for each profile. The returned receipt identifies
+                // simulated OS signals separately from the native desktop and process checks.
+                LearningRequire(WorkspaceMode == mode, "The selected workspace mode changed during preview.");
+                var visualChecks = await ExerciseAdaptiveVisualsAsync();
+                var after = await RequestAsync("workspace.settings", new() { ["mode"] = mode });
+                LearningRequire(WorkspaceMode == mode && after.Number("revision", -2) == before
+                    && JsonNode.DeepEquals(after["effective"], factory["effective"]),
+                    "A display event changed the active profile or saved settings.");
+                checks[mode] = new JsonObject { ["visual_interactions"] = visualChecks, ["categories"] = wsSearchCatalog.Count, ["registered"] = registered.Length,
                     ["editor_coverage"] = true, ["preview_preserved_draft"] = true, ["local_preferences"] = changes!.Count,
                     ["maximum"] = true, ["reset_preview"] = true };
             }

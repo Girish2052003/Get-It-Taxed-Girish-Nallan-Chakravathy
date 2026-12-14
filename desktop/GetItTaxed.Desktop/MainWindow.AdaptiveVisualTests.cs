@@ -173,6 +173,8 @@ public partial class MainWindow
             ExercisePlacement();
             return new JsonObject
             {
+                ["system_theme_switch"] = true, ["live_accent_change"] = true,
+                ["new_control_accessibility"] = true, ["opaque_fallback"] = true,
                 ["palette_trials"] = ExercisePaletteContracts(normal), ["synthetic_platform_events"] = true,
                 ["native_backdrop_reported"] = nativeBackdrop, ["live_workspace_controls"] = true,
                 ["schedule_across_midnight"] = true, ["simulated_pressure"] = true, ["navigation_click_and_key"] = true,

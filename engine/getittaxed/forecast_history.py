@@ -18,13 +18,26 @@ def labels(data):
     for row in data:
         if not isinstance(row, dict) or not row.get("date") or row.get("value") in ("", None):
             raise Insufficient("Every observation needs a date and a known value.")
-        entries.append(stamp(row["date"]))
+        raw = row["date"]
+        if isinstance(raw, str) and len(raw) in (4, 7):
+            # A year/month is a whole period. Preserve that distinction for
+            # precision checks below instead of treating it as a dated event.
+            from .analytics_clock import observation
+            entries.append(observation(raw, allow_year=True)[0])
+        else:
+            entries.append(stamp(raw))
     if len({type(d) for d in entries}) != 1:
         raise ValueError("Use consistent date or timestamp precision in an observed series.")
     return entries
 
 
 def series(data, stamps, calendar, horizon):
+    from .analytics_temporal import validate_precision
+
+    for row, d in zip(data, stamps, strict=True):
+        raw = row["date"]
+        if isinstance(raw, str) and len(raw) in (4, 7):
+            validate_precision(d, "year" if len(raw) == 4 else "month", calendar)
     result = sorted(({"date": d.isoformat(), "value": format(number(row["value"]), "f")}
                      for d, row in zip(stamps, data)), key=lambda row: row["date"])
     first = min(stamps)
@@ -32,8 +45,10 @@ def series(data, stamps, calendar, horizon):
         raise Insufficient("Subday forecasts require observed timestamps. Calendar dates cannot supply them.")
     if calendar.frequency == "financial_year" and (first.month != calendar.settings["fiscal_month"] or first.day != 1):
         raise ValueError("Financial years must be labelled by their declared start.")
-    if calendar.frequency == "custom" and calendar.bucket(first) != first:
-        raise ValueError("Use the opening boundary of each custom period as its label.")
+    if calendar.frequency == "custom":
+        opening = first.replace(day=1) if calendar.settings.get("label_day") else first
+        if calendar.bucket(first) != opening:
+            raise ValueError("Use the opening boundary of each custom period as its label.")
     for index, row in enumerate(result):
         if index and row["date"] == result[index - 1]["date"]:
             raise Insufficient("Duplicate observation date. Aggregate only after confirming the intended period.")
@@ -44,6 +59,23 @@ def series(data, stamps, calendar, horizon):
                                ". Supply consecutive periods. No implicit zeros or future interpolation.")
     calendar.shift(first, len(result) - 1 + horizon)
     return result
+
+
+def check_period_overlap(analysis):
+    """Block ambiguous totals blended with finer activity in the same source period."""
+    events = analysis.get("time_evidence", [])
+    years, months, detail_months = set(), set(), set()
+    for event in events:
+        day = event["instant"]
+        if event["precision"] == "year":
+            years.add(day[:4])
+        elif event["precision"] == "month":
+            months.add(day[:7])
+        else:
+            detail_months.add(day[:7])
+    if months & detail_months or any(key[:4] in years for key in months | detail_months):
+        raise Insufficient("Whole-period amounts overlap finer observations. "
+                           "Separate them or supply a reconciled series at one grain.")
 
 
 def rolling_input(params):

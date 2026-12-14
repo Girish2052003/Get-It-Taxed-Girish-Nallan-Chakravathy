@@ -484,6 +484,10 @@ class TemplatePlanner:
             read = result["read"]
             self.documents.read(read.get("document"), read.get("page"))
             notes = result.get("notes", "")
+            if (schema == INVENTORY_SCHEMA and self._form(payload) is not None
+                    and (read["document"], read["page"]) in delivered):
+                raise PlanError("Repeated retrieval after delivery of the complete workbook. "
+                                "Inspect each original output and scope before deciding.")
             if read == current and notes == cursor.get("notes", ""):
                 raise PlanError("Repeated retrieval of the same planning page without a decision.")
             if wire_size(notes) > self.documents.limit // 2:
@@ -502,7 +506,24 @@ class TemplatePlanner:
         if schema != INVENTORY_SCHEMA and getattr(self, "deterministic_query", None) is not None:
             from .modes.tools import DETERMINISTIC_TOOL_SCHEMA, DETERMINISTIC_TOOL_LANGUAGE
             contract = [contract, DETERMINISTIC_TOOL_SCHEMA, DETERMINISTIC_TOOL_LANGUAGE]
+        form = self._form(data)
+        if form is not None:
+            # Even a repair-only spelling changes the retained meaning of
+            # this checkpoint. Never reset an attempt on a contract change.
+            contract = [contract, form.contract(), REVIEW_SCHEMA, SECURITY]
         return fingerprint([self.input_identity, system, data, contract])
+
+    def _form(self, data):
+        return getattr(self, "_decision_forms", {}).get(data.get("phase"))
+
+    def _expand_decisions(self, form, answer, data, schema):
+        from .providers import _validate_shape
+        _validate_shape(answer, form.schema)
+        result = form.expand(answer)
+        _validate_shape(result, schema)
+        if schema == INVENTORY_SCHEMA:
+            result = self.documents.resolve_inventory_references(result, data["workbook"], ())
+        return result
 
     def _checked_request(self, identity, system, data, schema, checker=None, *, max_attempts=4,
                          proposal_role="planner", review_role="verifier"):
@@ -511,6 +532,18 @@ class TemplatePlanner:
         if state["fingerprint"] != digest:
             raise PlanningContractIncompatible(identity, state["fingerprint"], digest)
         if state.get("accepted"):
+            form = self._form(data)
+            if form is not None and "decisions" in state:
+                # The editable workbook is not consulted on resume. Reproduce
+                # the retained expansion from the same immutable originals.
+                try:
+                    expanded = self._expand_decisions(form, state["decisions"], data, schema)
+                except (ProviderError, ValueError, TypeError, KeyError) as error:
+                    raise PlanningPaused("Retained guided decisions no longer pass the original checks.") from error
+                if expanded != state.get("value"):
+                    raise PlanningPaused("Retained guided decisions do not reproduce the accepted proposal.")
+                if checker:
+                    checker(copy.deepcopy(expanded))
             return copy.deepcopy(state["value"])
         while state["attempts"] < max_attempts or state.get("in_flight"):
             _cancelled(self.cancel)
@@ -529,8 +562,19 @@ class TemplatePlanner:
             try:
                 payload = {"input": data, "previous_failure": state.get("failure"), "attempt": state["attempts"]}
                 proposal = state.get("proposal")
+                form = self._form(data)
+                # Keep the original measured inventory dispatch and the last
+                # general-language attempt. A supported closed form can help
+                # after a failed declaration without buying another attempt.
+                if state["attempts"] == max_attempts or (schema == INVENTORY_SCHEMA and state["attempts"] == 1):
+                    form = None
                 if proposal is None:
-                    proposal = self._ask(proposal_role, system, payload, schema, state)
+                    if form is None:
+                        proposal = self._ask(proposal_role, system, payload, schema, state)
+                    else:
+                        decisions = form.request(self.gateway, proposal_role, SECURITY, payload)
+                        proposal = self._expand_decisions(form, decisions, data, schema)
+                        state["decisions"] = decisions
                     _cancelled(self.cancel)
                     if checker:
                         if data.get("phase") == "plan":
@@ -540,8 +584,15 @@ class TemplatePlanner:
                     state["proposal"] = proposal
                     atomic_json(self.state_path, self.state)
                 if review_role is not None:
-                    review = self._ask(review_role, "Independently verify the original evidence against this proposal. Reject missing or changed requirements, scope, constants or dependencies. Use local document pages to verify any citation and population mapping. Return accepted and issues.",
-                                       {"requirements_and_evidence": data, "proposal": proposal, "contract": system}, REVIEW_SCHEMA, state)
+                    if form is not None:
+                        if proposal != self._expand_decisions(form, state.get("decisions"), data, schema):
+                            raise PlanError("Retained model decisions do not reproduce the proposed interpretation.")
+                        review = form.request(self.gateway, review_role, SECURITY,
+                                              {"requirements_and_evidence": data},
+                                              proposal=proposal, review_schema=REVIEW_SCHEMA)
+                    else:
+                        review = self._ask(review_role, "Independently verify the original evidence against this proposal. Reject missing or changed requirements, scope, constants or dependencies. Use local document pages to verify any citation and population mapping. Return accepted and issues.",
+                                           {"requirements_and_evidence": data, "proposal": proposal, "contract": system}, REVIEW_SCHEMA, state)
                     _cancelled(self.cancel)
                     if not review["accepted"] or review["issues"]:
                         raise PlanError("Independent review rejected the proposal: " + json.dumps(review["issues"], ensure_ascii=False))
@@ -589,7 +640,7 @@ class TemplatePlanner:
                     state["failure_details"] = {"kind": "inventory_validation", "attempt": state["attempts"], "issues": exc.issues}
                 else:
                     state.pop("failure_details", None)
-                for k in ("proposal", "planner_retrieval", "verifier_retrieval", "attempt_start_calls"):
+                for k in ("proposal", "decisions", "planner_retrieval", "verifier_retrieval", "attempt_start_calls"):
                     state.pop(k, None)
                 atomic_json(self.state_path, self.state)
         raise PlanError(f"{identity} remains unresolved after {max_attempts} attempts: {state.get('failure', 'unknown failure')}")
@@ -602,6 +653,8 @@ class TemplatePlanner:
         return calls if type(calls) is int and calls >= 0 else None
 
     def _prepare(self, template, inventory):
+        self._decision_forms = {}
+        self._decision_layout = None
         self.documents = PlanningDocuments(template, inventory, planning_page_bytes(getattr(self.gateway, "settings", {})))
         self.evidence = evidence_index(template)
         self.input_identity = [template["sha256"], inventory.get("sha256") or fingerprint(inventory)]
@@ -651,11 +704,22 @@ class TemplatePlanner:
         declarations, issues, scopes, outcomes, failures = [], [], [], [], []
         self.reviewed_inventory = {"requirements": declarations, "issues": issues, "scopes": scopes}
         batches = list(inventory_inputs(self.documents))
+        self._decision_forms = {}
+        self._decision_layout = None
+        if (allow_partial and for_execution and len(batches) == 1
+                and getattr(self.gateway, "settings", {}).get("execution_mode_contract") == 1
+                and self.gateway.settings.get("execution_mode") == "agentic"):
+            from .guided_planning import complete_layout
+            self._decision_layout = complete_layout(template, batches[0]["workbook"])
+            if self._decision_layout is not None:
+                self._decision_forms["inventory"] = self._decision_layout.inventory()
         self._check_inventory_capacity(request for i, data in enumerate(batches, 1)
                                        for request in _inventory_passes(i, data))
         for i, data in enumerate(batches, 1):
             def check(proposal):
                 validate_inventory_proposal(template, proposal, self.evidence, allow_partial=allow_partial)
+                if self._decision_layout is not None:
+                    self._decision_layout.check_coverage(proposal, normalize_scope(proposal["scope"], self.evidence))
 
             accepted = 0
             pages = [{"document": page["document"], "page": page["page"]} for page in data["workbook"]]
@@ -795,6 +859,12 @@ class TemplatePlanner:
                 data["historical_learning"] = learning
             if adaptive:
                 data["adaptive_intelligence"] = adaptive
+            self._decision_forms.pop("plan", None)
+            if (self._decision_layout is not None and not issues and len(assigned) == len(targets)
+                    and all(self.state.get(k, {}).get("decisions")
+                            for k in ("inventory:page:1", "inventory:blind:page:1"))):
+                from .guided_planning import source_form
+                self._decision_forms["plan"] = source_form(self._decision_layout, assigned, inventory, data)
             try:
                 if scope_uncertain:
                     raise PlanError("Conflicting scope declarations prevent a scoped financial result.")

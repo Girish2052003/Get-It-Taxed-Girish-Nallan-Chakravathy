@@ -295,7 +295,8 @@ def validate_relation_spec(op):
         _check_node(op["relation"])
         require("observed_scheme_listing" in op or not any("conditional_fields" in s for s in relation_specs(op["relation"])),
                 "Only a grounded promotion issue listing can declare conditional item fields")
-        require("invoice_margin" in op or "observed_scheme_listing" in op or not any("window_start" in s.get("scope_evidence", {}).get("date", {})
+        require("invoice_margin" in op or "observed_scheme_listing" in op or "sales_return_report" in op
+                or not any("window_start" in s.get("scope_evidence", {}).get("date", {})
                                                   for s in relation_specs(op["relation"])),
                 "A source calendar anchor needs an independently bound reporting period")
         require(not any(node.get("partial_measure_contract") for node in relation_specs(op["relation"]))

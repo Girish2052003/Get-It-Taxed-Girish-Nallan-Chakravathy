@@ -77,7 +77,8 @@ public partial class MainWindow
     private bool ModeHasProviders()
     {
         var profiles = settings["profiles"].Entries().Select(profile => profile.Text("id")).ToHashSet(StringComparer.Ordinal);
-        return new[] { "planner", "verifier", "repair" }.All(role => settings["roles"].Text(role).Length > 0 && profiles.Contains(settings["roles"].Text(role)));
+        var routes = AuditAdviceRoles;
+        return new[] { "planner", "verifier", "repair" }.All(role => routes.Text(role).Length > 0 && profiles.Contains(routes.Text(role)));
     }
     private async Task ValidateAuditModeAsync(string mode, bool reviewedPlan)
     {
@@ -114,7 +115,7 @@ public partial class MainWindow
         bool configured = ModeHasProviders();
         var profiles = settings["profiles"].Entries().ToDictionary(profile => profile.Text("id"), StringComparer.Ordinal);
         bool endpointsUsable = configured && new[] { "planner", "verifier", "repair" }.All(role =>
-            Uri.TryCreate(profiles[settings["roles"].Text(role)].Text("base_url"), UriKind.Absolute, out var address)
+            Uri.TryCreate(profiles[AuditAdviceRoles.Text(role)].Text("base_url"), UriKind.Absolute, out var address)
             && (address.IsLoopback || settings.Text("network_mode") == "online" && settings.Flag("allow_remote_ai")));
         string suggested = endpointsUsable ? "hybrid" : "deterministic";
         string reason = endpointsUsable ? "Your saved model roles and network policy allow optional AI assistance. Local-first execution can escalate requirements while preserving completed local work."

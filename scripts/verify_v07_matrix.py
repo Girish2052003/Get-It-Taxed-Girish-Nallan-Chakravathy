@@ -1,0 +1,281 @@
+"""Reconcile installed application, installer and scale observations from a single build.
+
+A local replay validates consistency. The trusted origin is the hosted workflow's
+own artifact download, never an arbitrary file sent by a user. This does not sign
+updates, replace a professional review or authorize a release.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import re
+from collections import Counter
+from pathlib import Path
+
+from source_identity import capture
+from verify_v06_requirements import (CANDIDATE, DESKTOP_CHECKS, PLATFORMS, demand, finite_measurement,
+                                     positive_integer, verify_scale_receipts)
+from verify_v07_requirements import PARTIAL, PASS, WAIT, reconcile, load, REGISTER
+
+WINDOWS = {"x64-native": ("x64", "auto", "native"), "arm64-native": ("arm64", "auto", "native"),
+           "x64-compatible-x86": ("x86", "x86", "wow64_compatibility"),
+           "arm64-compatible-x64": ("x64", "x64", "emulated_compatibility")}
+MODES = ("deterministic", "hybrid", "agentic")
+OBSERVATIONS = {
+    "GIT-281": "All three choices and actual audit-start clicks in both installed front ends.",
+    "GIT-421": "Typed provider, model and endpoint editing with a settings round trip on each installed target.",
+    "GIT-454": "Two full saved-report runs on each of 1,000 and 10,000 distinct workbooks with identical input bytes.",
+    "GIT-455": "Two complete physical inventories with 100,000 and 1,000,000 paths and known repeated content.",
+    "GIT-482": "Three Windows and two Linux packages with executed desktop and private engine.",
+    "GIT-483": "Four Windows selection cases and four Linux selection cases, including host and payload identity.",
+    "GIT-485": "Bundled private Linux application and interpreter on both Linux hosts. See documented OS prerequisites.",
+    "GIT-486": "Each target opened the installed window and completed two synthetic branch reports. Windows x86 used WOW64.",
+    "GIT-502": "Input, output and mode controls drove actual audit jobs on every installed target.",
+    "UIRUN-12": "Freshly created input and card received a name, focus geometry, type scale and styling on every mode and target.",
+}
+
+NATIVE_OBSERVATIONS = {
+    "AIUX-003": "In each installed mode, system appearance followed injected light and dark settings. The live prompt changed foreground and size. Native OS event delivery remains untested.",
+    "AIUX-005": "The same window changed themes during each mode's preview. The prompt, source, metric, current result and saved profile survived without restarting.",
+    "AIUX-006": "A custom overnight schedule selected light at 20:00 and dark at 06:00 in all three modes. The test advanced an injected clock.",
+    "AIUX-009": "For 512 seeded palette combinations per mode, the resolver checked derived text, status, border, accent, focus and button contrast against the selected surfaces. These are computed color checks.",
+    "AIUX-011": "A configured tint produced a translucent card brush on both desktops in all three modes. This establishes tint support only.",
+    "AIUX-017": "A newly generated card used the selected corner radius of 17 and border width of 3. Changing the material to tint changed its brush opacity.",
+    "AIUX-022": "Each mode applied a 16-unit base size and scaled real fields to 24 and 32 under simulated 150% and 200% settings. The resolved design also retained the bold choice.",
+    "AIUX-023": "The generated card used 12 units of padding. Compact and spacious density changed resolved spacing from 7 to 14 for the tested spacing preference.",
+    "AIUX-027": "A configured navigation transition started its timer and changed content opacity. Reduced and disabled settings resolved to different motion levels in the same window.",
+    "AIUX-028": "Each mode resolved reduced motion to 15 and disabled motion to zero. A simulated accessibility preference stopped the running transition and restored full opacity.",
+    "AIUX-034": "The deterministic workspace bound analysis and forecast chart points to engine coordinates and exact values. Selecting an analytical point exposed evidence and a drill-through operation.",
+    "AIUX-035": "The deterministic follow-up reused the selected item group and measure. Its verified filtered total equalled the original point. This covers the tested follow-up operation.",
+    "AIUX-042": "Disabling generated components removed the chart, dashboard and suggestions while retaining the exact analysis response. Restoring generation recovered the chart and draft follow-up in the deterministic workspace.",
+    "AIUX-048": "The desktop resolved a named workspace override and an inherited company deadline for one audit. Linked engine tests separately established global, mode, company and workspace font-size inheritance.",
+    "AIUX-056": "The deterministic analysis and forecast plots zoomed to two points, panned and filtered to one. The analytical point also drove a drill-through with the selected dimension and group.",
+    "AIUX-064": "Every installed mode built editor and reader bindings for each registered workspace schema key except dashboard layout, which uses its own panel controls. The probe checked 50 categories.",
+    "AIUX-067": "Each mode previewed a supported sentence changing theme, accent, motion, text size and density together. Linked engine tests exercised natural-language search and rejected unsupported edits. The grammar is bounded.",
+    "AIUX-074": "The deterministic desktop saved a horizon of eight and restored the individual control to zero for automatic selection. It also reset individual chart options while retaining the engine result.",
+    "AIUX-083": "The high-contrast palette activated in each installed mode. The 512 seeded palette trials included high-contrast checks at 7 to 1 and standard text checks at 4.5 to 1. This covers computed contrast.",
+    "AIUX-086": "The installed controls applied a minimum prompt height of 48 and a focus border width of 5 on a newly generated field. This covers the tested interaction targets.",
+    "AIUX-092": "A saved deterministic horizon left hybrid defaults unchanged. Each mode loaded its own editor schema. Linked tests exercised scope inheritance and distinct saved model assignments in assisted modes.",
+    "AIUX-098": "The five installed Windows and Linux package targets exercised real desktop controls, appearance, settings, generated fields and accessibility properties in three modes. Windows x86 used WOW64. OS signals were simulated and the matrix covers only its runner images.",
+    "AIUX-100": "Installed WPF and Avalonia windows drove the private engine through actual audit-start clicks in three modes. Deterministic and hybrid runs verified. Agentic retained its mode through a controlled provider failure and resume.",
+    "UIRUN-15": "In every installed mode, simulated high contrast, 200% scaling and reduced motion changed the ordinary workspace and stopped its transition. A generated field inherited the enlarged type and configured focus width. Native assistive software was outside this check."
+}
+
+
+def fields(record, **wanted):
+    for k, v in wanted.items():
+        demand(type(record.get(k)) is type(v) and record[k] == v, f"Missing or inconsistent {k}")
+
+
+def flags(record, *keys):
+    for key in keys:
+        demand(record.get(key) is True, "Missing " + key)
+
+
+def digest(value):
+    demand(isinstance(value, str) and re.fullmatch("[0-9a-f]{64}", value), "Missing SHA-256")
+    return value
+
+
+def check_repeat(cold, size):
+    warm = cold["warm_run"]
+    fields(cold, phase="cold")
+    fields(warm, phase="warm")
+    for item in (cold, warm):
+        fields(item, application_status="verified", verified_tasks=3, dependent_formula_tasks=1,
+               model_requests=0, published_reports=1, passed=True)
+        for key in ("application_seconds", "independent_verification_seconds"):
+            demand(finite_measurement(item[key], positive=True), "Missing execution timing")
+        fields(item["independent_source_accounting"], distinct_source_hashes=size, raw_detail_records=2*size,
+               indexed_detail_records=2*size, retained_inferred_heading_rows=size)
+        for key in ("physical_corpus_sha256", "report_sha256", "source_inventory_sha256", "accountability_sha256"):
+            digest(item[key])
+        demand(re.fullmatch(r"application/runs/[a-f0-9]{32}/run\.json", item["raw_run_record"].replace("\\", "/")),
+               "Invalid run identifier")
+    demand(cold["raw_run_record"] != warm["raw_run_record"], "Duplicate measurement of one run")
+    for key in ("financial_values", "physical_corpus_sha256", "populations"):
+        demand(cold[key] == warm[key], "Cold and repeat disagree on " + key)
+    return {phase["phase"]: phase["application_seconds"] for phase in (cold, warm)}
+
+
+def visuals(data):
+    fields(data, palette_trials=512, text_scale_pct=200)
+    flags(data, "system_theme_switch", "live_accent_change", "new_control_accessibility", "opaque_fallback",
+          "live_workspace_controls", "schedule_across_midnight", "simulated_pressure", "high_contrast",
+          "motion_suppression", "navigation_click_and_key", "preserved_results_and_drafts", "synthetic_platform_events")
+    demand(type(data.get("native_backdrop_reported")) is bool, "Missing native material observation")
+
+
+def installed(platform, desktop, arch, portable, build):
+    system, cpu = platform.split("-")
+    wow = platform == "win-x86"
+    host = "x64" if wow else cpu
+    fields(portable, platform=platform, version=CANDIDATE, exact_archive_population_verified=True)
+    demand(positive_integer(portable.get("application_files")), "Empty portable package")
+    fields(desktop, desktop_version=CANDIDATE, private_engine_handshake=True)
+    demand("headless_controls" not in desktop and "bindings" not in desktop, "Headless substitution")
+    fields(desktop["engine_hello"], name="Get It Taxed", version=CANDIDATE, protocol=1)
+    fields(desktop["desktop_architecture"], payload_platform=platform, native_arch=host,
+           process_arch=cpu, emulated=wow if system=="win" else None)
+    if system == "win":
+        fields(arch, passed=True, platform=platform, native_execution=not wow,
+               execution_mode="wow64_compatibility" if wow else "native")
+        controls = desktop["windows_form_bindings"]
+        flags(controls, "displayed_native_wpf_window", "real_private_engine", "typed_adapter_and_metadata_round_trip",
+              "warning_label_and_message_separated", "unexpected_operation_errors_remain_generic")
+    else:
+        fields(arch, payload_platform=platform, native_arch=host, process_arch=cpu)
+        from verify_native_distribution import verify_linux_abi_evidence
+        fields(build, platform=platform, version=CANDIDATE, private_engine_native_execution=None,
+               native_desktop_and_installer_gate=True, release_acceptance_complete=True)
+        verify_linux_abi_evidence(build, platform, require_current_observation=True)
+        digest(build["private_runtime_sha256"])
+        fields(desktop, native_window_opened=True, desktop_framework="Avalonia")
+        controls = desktop["ui_bindings"]
+        flags(controls, "typed_custom_provider_mapping", "uses_real_engine")
+    flags(controls, "provider_settings_file_round_trip", "synthetic_only", "concurrent_settings_write_rejected")
+    audit = desktop["audit"]
+    fields(audit, status="verified", execution_mode="deterministic", issues=[])
+    fields(audit["summary"], branches=2, verified_cells=20, required_cells=20, unresolved_cells=0)
+    demand(len(set(audit["reports"])) == len(audit["reports"]) == 2, "Two distinct branch reports required")
+    alia = controls["alia"]
+    flags(alia, *DESKTOP_CHECKS, "actual_button_clicks", "queued_mode_matches_sample_and_audit")
+    fields(alia["audit_preference_scope"], explicit_review=True, stale_name_blocked=True, company_deadline=147.5,
+           workspace_workers=1, hidden_sources=False, unscoped_next_run=True)
+    modes = alia["mode_runs"]
+    demand([m["mode"] for m in modes] == list(MODES) and len({m["run_id"] for m in modes}) == 3, "Missing audit mode")
+    for item in modes[:2]:
+        fields(item, status="verified", provider_profiles=0)
+    fields(modes[2], status="waiting")
+    demand(positive_integer(modes[2]["controlled_503_requests"]), "The offline provider failure was not exercised")
+    workspace = controls["workspace"]
+    flags(workspace, "actual_button_clicks", "mode_profile_isolation", "deterministic_no_provider", "synthetic_only")
+    fields(workspace, analytical_total="2676", forecast_periods=1200)
+    for check, count in (("adaptive_analysis", 3), ("adaptive_forecast", 1200)):
+        result = workspace[check]
+        fields(result, result_count=count)
+        flags(result, "visible_chart", "accessible_point", "point_evidence", "zoom_pan_filter", "style_round_trip",
+              "layout_controls", "unchanged_engine_response")
+    fields(workspace["adaptive_analysis"], dynamic_disabled=True, saved_style_restored=True,
+           filtered_followup_total="900", exact_value="900")
+    factory = workspace["factory"]
+    demand(set(factory) == set(MODES), "Incomplete settings matrix")
+    for record in factory.values():
+        fields(record, categories=50, maximum=True, editor_coverage=True, preview_preserved_draft=True, reset_preview=True)
+        demand(positive_integer(record.get("registered")), "Missing editable settings")
+        visuals(record["visual_interactions"])
+    return {"package_sha256": digest(portable["archive_sha256"]), "windows_x86_wow64": wow,
+            "audit_modes": {m["mode"]: m["status"] for m in modes},
+            "native_backdrop": {m: factory[m]["visual_interactions"]["native_backdrop_reported"] for m in MODES},
+            "settings": {m: factory[m]["registered"] for m in MODES}}
+
+
+def check_installers(read):
+    groups = {}
+    observed = {}
+    for case,(cpu,choice,execution) in WINDOWS.items():
+        data = read("Universal-installer-evidence-" + case, f"universal-{case}.json")
+        host = case.split("-")[0]
+        fields(data, platform="win-"+cpu, native_os_architecture=host, execution_mode=execution,
+               requested_architecture=choice, version=CANDIDATE, passed=True, native_execution=host==cpu,
+               independent_xlsx_oracle=True, x86_included=True, desktop_private_engine_handshake=True)
+        fields(data["desktop_architecture"], native_arch=host, process_arch=cpu, payload_platform="win-"+cpu,
+               emulated=host!=cpu)
+        if host != cpu:
+            flags(data, "architecture_migration_tested")
+        observed[case] = digest(data["setup_sha256"])
+        groups.setdefault("windows", set()).add(observed[case])
+    for cpu in ("x64", "arm64"):
+        platform = "linux-" + cpu
+        for form in ("tar","deb"):
+            case = platform + "-" + form
+            data = read("Universal-POSIX-installer-evidence-" + case, f"universal-{case}.json")
+            fields(data, platform=platform, installer_form=form, passed=True, automatic_native_selection=True,
+                   user_chose_cpu_architecture=False, private_engine_handshake=True, version=CANDIDATE,
+                   actual_native_window_opened=True, independent_xlsx_oracle=True, prior_audit_fixture_preserved=True,
+                   ordinary_user_owns_application=True, separate_writable_user_data_preserved=True)
+            fields(data["desktop_native_architecture"], native_arch=cpu, process_arch=cpu, payload_platform=platform)
+            demand(set(data["input_portable_commitments"]) == {"linux-x64", "linux-arm64"}, "Missing Linux seed")
+            observed[case] = digest(data["installer_sha256"])
+            groups.setdefault(form, set()).add(observed[case])
+    demand(all(len(g)==1 for g in groups.values()), "Different installer bytes across hosts")
+    return observed
+
+
+def admit(report):
+    """Preserve the engine report. Add external conclusions only to individually linked, observed rows."""
+    rows = {}
+    for key in ("requirements", "amendments"):
+        result = []
+        for record in report[key]:
+            status = record["status"]
+            observation = None
+            if key == "amendments" and status in (PARTIAL, WAIT):
+                observation = NATIVE_OBSERVATIONS.get(record["id"])
+            if status == WAIT and record["id"] in OBSERVATIONS:
+                observation = OBSERVATIONS[record["id"]]
+            if observation and set(record["actual"].values()) == {"passed"}:
+                status = PASS
+                rows[record["id"]] = observation
+            result.append(status)
+        yield key, dict(Counter(result)), dict(rows)
+
+
+def review(directory, sha, run):
+    current = capture()
+    demand(current["git_head"]==sha and re.fullmatch("[0-9a-f]{40}", sha), "Unexpected candidate")
+    demand(run.isdecimal() and int(run)>0, "Invalid hosted run identifier")
+    commitments = {}
+    def read(folder, name):
+        path = directory / folder / name
+        demand(path.resolve().is_relative_to(directory.resolve()) and not path.is_symlink() and path.is_file(),
+               "Missing or redirected artifact " + name)
+        payload = path.read_bytes()
+        commitments[f"{folder}/{name}"] = hashlib.sha256(payload).hexdigest()
+        return json.loads(payload)
+    suite = read("V06-requirements-validation", "engine-tests.json")
+    report = reconcile(load(REGISTER), suite)
+    demand(report==read("V06-requirements-validation", "master-assessment.json"), "Engine assessment mismatch")
+    old = read("V06-requirements-validation", "v06-requirements-engine.json")
+    fields(old, passed=True, publication_allowed=False)
+    demand(old["source"]==current and len(old["requirements"])==145, "Stale prior receipt")
+    financial = {n: read("Financial-scale-validation", f"financial-execution-{n}.json") for n in (1000,10000)}
+    sources = {n: read("Source-scale-validation", f"source-scale-{n}.json") for n in (100000,1000000)}
+    verify_scale_receipts(financial, sources, source_commit=sha, current=current)
+    timings = {str(n):check_repeat(r,n) for n,r in financial.items()}
+    native = {}
+    for p in sorted(PLATFORMS):
+        windows = p.startswith("win-")
+        folder = ("Windows-validation-evidence-" + p[4:]) if windows else ("POSIX-validation-evidence-"+p)
+        native[p] = installed(p, read(folder,"installed-demo/desktop-integration.json"),
+                              read(folder,"installed-native-architecture.json"), read(folder,"portable-integrity.json"),
+                              {} if windows else read(folder,"posix-build.json"))
+    installers = check_installers(read)
+    demand(capture()==current, "Source changed during verification")
+    (_, master, _), (_, additions, observations) = admit(report)
+    return {"schema":1,"commit":sha,"source_sha256":current["bundle_sha256"],"run":int(run),
+            "version": CANDIDATE, "input_sha256":commitments, "native":native, "installers":installers,
+            "cold_and_repeat_seconds":timings, "additional_scoped_passes":observations,
+            "master_summary":master,"amendment_summary":additions, "publication_allowed":False,
+            "limits":["Only accepted with original same-run hosted artifacts and verified workflow provenance.",
+                      "OS input events and pressure in the three-mode visual tests are simulated.",
+                      "The installed full agentic negative path uses an unavailable service. Live financial acceptance is separate.",
+                      "This comparison cannot clear external approvals or sign a release."]}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--directory", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--commit", required=True)
+    parser.add_argument("--run", required=True)
+    args = parser.parse_args()
+    result = review(args.directory, args.commit, args.run)
+    args.output.parent.mkdir(exist_ok=True, parents=True)
+    args.output.write_text(json.dumps(result, indent=2, sort_keys=True)+"\n", encoding="utf-8")
+    print(json.dumps({key:result[key] for key in ("master_summary","amendment_summary","publication_allowed")}))
+
+
+if __name__ == "__main__":
+    main()

@@ -156,8 +156,10 @@ public partial class MainWindow
         string mode = SelectedAuditMode;
         return StartRunAsync("audit.start", async () =>
         {
-            await ValidateAuditModeAsync(mode, !string.IsNullOrWhiteSpace(plan));
-            return await Task.Run(() => BuildAuditParameters(template, source, output, plan, mode, roots));
+            var preference = await SelectedAuditPreferencesAsync(mode, !string.IsNullOrWhiteSpace(plan));
+            var request = await Task.Run(() => BuildAuditParameters(template, source, output, plan, mode, roots));
+            if (preference is not null) request["preference_scope"] = preference;
+            return request;
         });
     }
 
@@ -193,6 +195,7 @@ public partial class MainWindow
     {
         RequireIdleOperation();
         startingRun = true;
+        auditPreferences.IsEnabled = false;
         activeRequestRevision++;
         RefreshAvailability();
         try
@@ -205,6 +208,7 @@ public partial class MainWindow
                 throw new EngineException("audit_response", "The engine did not provide a run ID. Refresh run history.");
             }
             activeRunId = runId;
+            if (method == "audit.start") ClearAuditPreferences();
             activeRun = new JsonObject
             {
                 ["run_id"] = runId,
@@ -228,6 +232,7 @@ public partial class MainWindow
         finally
         {
             startingRun = false;
+            auditPreferences.IsEnabled = true;
             RefreshAvailability();
         }
     }

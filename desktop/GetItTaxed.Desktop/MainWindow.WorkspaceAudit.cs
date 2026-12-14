@@ -19,6 +19,7 @@ public partial class MainWindow
     private readonly TextBox templateFolder = new();
     private void BuildAuditDiscovery(Panel host, TextBox master)
     {
+        BuildAuditPreferences(host);
         var panel = new StackPanel();
         host.Children.Add(new Expander { Header = "Find a master or add more source folders", Content = panel, Margin = new Thickness(0, 8, 0, 8) });
         WsField(panel, "Folder to inspect for a master", templateFolder);

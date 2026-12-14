@@ -798,6 +798,10 @@ def compile_requirement(requirement, template, inventory, scope, *, intent=None,
             from ..invoice_reports import compile_report
             operation = compile_report(requirement, inventory, scope)
             dependencies, bindings = [], []
+        elif intent["kind"] == "sales_return_report":
+            from ..sales_return_reports import compile_report
+            operation = compile_report(requirement, intent, inventory, scope)
+            dependencies, bindings = [], []
         elif intent["kind"] == "expression":
             operation, dependencies = _expression_task(requirement, intent, template)
             bindings = []

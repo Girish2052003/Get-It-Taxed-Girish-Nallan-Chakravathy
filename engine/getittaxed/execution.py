@@ -403,6 +403,12 @@ def _input_key(sheet, cell):
     return str(sheet).casefold() + "!" + str(cell).upper()
 
 
+def _observed_listing(operation):
+    report = operation.get("sales_return_report")
+    return ("invoice_margin" in operation or "observed_scheme_listing" in operation
+            or isinstance(report, dict) and report.get("grain") == "customer")
+
+
 def build_cell_input_policy(plan, template):
     """Keep explicit preserved inputs, verified empty cells and output bands.
 
@@ -434,7 +440,7 @@ def build_cell_input_policy(plan, template):
                           **({"column_offsets": offsets} if offsets != list(range(len(offsets))) else {})})
     dependent = {name for t in plan["tasks"] for name in t.get("depends_on", [])}
     presentation = [t["id"] for t in plan["tasks"] if t["id"] not in dependent
-                    and ("invoice_margin" in t["operation"] or "observed_scheme_listing" in t["operation"])]
+                    and _observed_listing(t["operation"])]
     return {"version": 1, "template_sha256": template["sha256"], "static_cells": sorted(set(static)),
             **({"presentation_tables": presentation} if presentation else {}),
             "verified_blank_cells": sorted(set(verified_blanks)),
@@ -529,6 +535,51 @@ def _authorized_text_consensus(measure, cited):
     return positive
 
 
+def _citation_numbers(text):
+    """Distinguish compact function arguments from grouped amounts in prose.
+
+    Only complete, explicitly declared calculations use expression syntax.
+    In particular, IF([X],1,000) names the arguments 1 and 0, not 1000.
+    Inspect the original citation, never a proposed operation or a substring
+    of prose. The expression parser retains signs and skips field names.
+    """
+    from .numeric_literals import numeric_occurrences
+
+    def prose(value):
+        return [v for _, _, v in numeric_occurrences(value)]
+
+    adjacent = r"[0-9],[+-]?\.?[0-9]"
+    if "(" not in text or not re.search(adjacent, text):
+        return prose(text)
+    from .deterministic.language import RuleError, _definition, split_outside
+    from .deterministic.template_semantics import DESTINATION
+
+    try:
+        clauses = split_outside(text)
+    except RuleError:
+        return prose(text)
+    values, masked, cursor = [], list(text), 0
+    for clause in clauses:
+        start = text.index(clause, cursor)
+        cursor = start + len(clause)
+        assignment = _definition(clause)
+        scalar = re.fullmatch(r"(?:value|expression)\s*:\s*(.+)", clause, re.I)
+        rhs = assignment[3] if assignment else scalar[1] if scalar else ""
+        if "(" in rhs and re.search(adjacent, rhs):
+            try:
+                literals = expressions.inspect_expression(DESTINATION.sub("", rhs), generated=True)
+            except expressions.ExpressionError:
+                pass
+            else:
+                if literals["functions"]:
+                    values.extend(number(v) for v in literals["numbers"])
+                    # Preserve surrounding punctuation. Treating every split
+                    # clause as a whole cell could change (9) from a grouped
+                    # positive term into a negative accounting amount.
+                    masked[start:cursor] = "#" * len(clause)
+    return values + prose("".join(masked))
+
+
 def validate_task_grounding(task, context=None, *, template_cells=None, cell_policy=None):
     """Reject generated amounts/thresholds lacking actual template provenance.
 
@@ -541,6 +592,9 @@ def validate_task_grounding(task, context=None, *, template_cells=None, cell_pol
     policy = load_cell_input_policy(context, cell_policy)
     if kind == "unresolved":
         return
+    from .sales_return_reports import check_grounding as check_returns, cites_report
+    if "sales_return_report" in op or kind == "table" and cites_report(task):
+        check_returns(task, _template_cells(context, template_cells), context)
     if "observed_scheme_listing" in op or kind == "table" and any(
         re.match(r"\s*sales? (?:quantity|qty\.?)\s+(?:having )?(?:more than|above|at least|>=|>)",
                  ref.get("text", ""), re.I) for ref in task.get("requirement_refs", [])
@@ -684,7 +738,7 @@ def validate_task_grounding(task, context=None, *, template_cells=None, cell_pol
             actual = ref["text"]
         need(actual is not None and str(actual) == ref.get("text"), "ungrounded_requirement", "A numeric requirement citation differs from the actual template")
         cited_text.append(str(actual))
-        cited_numbers = [value for _, _, value in numeric_occurrences(str(actual))]
+        cited_numbers = _citation_numbers(str(actual))
         if cited_numbers and not annotation and _numeric_template_reference(source):
             need(static_input_allowed(ref.get("sheet"), str(ref.get("cell", "")).upper(), policy),
                  "dependency_blocked", "A required, unresolved, or potentially written cell cannot supply a fixed numeric literal; bind its verified task result instead")
@@ -1502,7 +1556,7 @@ def _observed_decimal_text(task, context, writes, evidence):
             row, col = coordinates(write["cell"])
             start, _ = coordinates(task["target"])
             heading = cells.get(address(start - 1, col), {}).get("value")
-            if (unit != "percent_points" or "invoice_margin" not in task["operation"] or row < start
+            if (unit != "percent_points" or not _observed_listing(task["operation"]) or row < start
                     or not isinstance(heading, str) or "%" not in heading):
                 continue
         fields = formats.fields(write["cell"])
@@ -1524,10 +1578,10 @@ def _observed_decimal_text(task, context, writes, evidence):
 
 
 def _withhold_unrepresentable_amounts(task, rows, matrix, writes, evidence):
-    """Keep independently proved scheme fields when Excel cannot store a numeric value."""
+    """Keep independently proved report fields when Excel cannot store a numeric value."""
     from .workbooks import precision_issues
     op = task["operation"]
-    if not op.get("observed_scheme_listing") or op.get("partial_output_contract") != 1:
+    if (not op.get("observed_scheme_listing") and "sales_return_report" not in op) or op.get("partial_output_contract") != 1:
         return
     issues = precision_issues(writes)
     if not issues:
@@ -2005,8 +2059,9 @@ def execute_task(task, context):
                     evidence["population_exclusions"] = exclusions
             groups = []
             value, writes = query_output(task, op, rows, aggregate, expressions.evaluate, group_evidence=groups, scope=scope)
-            if "invoice_margin" in op or "observed_scheme_listing" in op:
-                _observed_decimal_text(task, context, writes, evidence)
+            if _observed_listing(op) or "sales_return_report" in op:
+                if _observed_listing(op):
+                    _observed_decimal_text(task, context, writes, evidence)
                 _withhold_unrepresentable_amounts(task, rows, value, writes, evidence)
             if op.get("group_by"):
                 evidence.update(groups=groups, output_records=sum(g["included"] for g in groups))
@@ -2138,8 +2193,9 @@ def verify_task(task, result, context):
                     evidence["population_exclusions"] = exclusions
             groups = []
             expected, writes = rebuild_query_writes(task, op, rows, group_evidence=groups, scope=scope)
-            if "invoice_margin" in op or "observed_scheme_listing" in op:
-                _observed_decimal_text(task, context, writes, evidence)
+            if _observed_listing(op) or "sales_return_report" in op:
+                if _observed_listing(op):
+                    _observed_decimal_text(task, context, writes, evidence)
                 _withhold_unrepresentable_amounts(task, rows, expected, writes, evidence)
             unknown = partial_output_cells(task, op, expected)
             check("partial_output_completeness", partial == bool(unknown))
