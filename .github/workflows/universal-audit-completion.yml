@@ -40,6 +40,7 @@ jobs:
           engine.tests.test_source_coverage_v3
           engine.tests.test_source_snapshots
           engine.tests.test_streaming_xml_records
+          engine.tests.test_html_hierarchical_sources
           engine.tests.test_source_snapshot
           engine.tests.test_source_header_compatibility
           engine.tests.test_source_text_compatibility

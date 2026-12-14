@@ -30,7 +30,7 @@ from .source_grid import grid_tables as _grid_tables, retained_header_candidate
 from .source_store import ShardWriter, content_digest, iter_rows, publish_content
 from .source_archives import ARCHIVE_CONTRACT, ArchiveBudget, archive_format, members as archive_members, retain_member, verify_membership
 
-INDEX_VERSION = "v23"
+INDEX_VERSION = "v24"
 FORMATS = {
     *source_snapshots.FORMATS,
     ".xls",
@@ -1254,6 +1254,19 @@ def verify_inventory_integrity(inventory, *, require_current_reader=False):
                     if has_tables:
                         raise SourceCompatibilityError(inventory.get("index_version"), source["path"],
                                                        {"feature": "word_table_population"})
+                if fmt in {".html", ".htm"} and source.get("status") in {"processing_failure", "unsupported"}:
+                    # An older flat-header reader could refuse an otherwise
+                    # valid explicit spanning header. Check the first current
+                    # table descriptor; late failures still need full indexing.
+                    try:
+                        with closing(source_snapshots.read(snapshot, fmt)) as current:
+                            _, _, metadata, _ = next(current)
+                        expanded_html = metadata.get("html_header_contract") == 1
+                    except (ValueError, StopIteration, OSError, ET.XMLSyntaxError):
+                        expanded_html = False
+                    if expanded_html:
+                        raise SourceCompatibilityError(inventory.get("index_version"), source["path"],
+                                                       {"feature": "html_header_geometry"})
                 if fmt in {".xml", ".xmlrecords"} and source.get("status") in {"processing_failure", "unsupported"}:
                     # Older record readers refused large or nested XML.
                     # Re-extract instead of relying on an old refusal.

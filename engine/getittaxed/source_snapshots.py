@@ -161,42 +161,8 @@ def _document(path):
 
 
 def _html(path):
-    # No browser, script runtime, resource loading, CSS interpretation or remote requests.
-    data = _document(path)
-    data.decode("utf-8-sig", errors="strict")
-    if b"\0" in data:
-        raise ValueError("Invalid NUL in HTML source")
-    parser = etree.HTMLParser(no_network=True, recover=False, encoding="utf-8")
-    page = etree.fromstring(data, parser)
-    tables = [] if page is None else page.xpath("//table")
-    if not tables:
-        raise UnsupportedSnapshot("No explicit HTML tables")
-    for number, table in enumerate(tables, 1):
-        if table.xpath(".//table|.//tfoot|.//script|.//style|.//template|.//input|.//noscript|.//select|.//textarea"):
-            raise UnsupportedSnapshot("Supply flat HTML tables without dynamic cells, nested tables or footers")
-        rows = table.xpath("./tr|./thead/tr|./tbody/tr")
-        if not rows or len(rows) != len(table.xpath(".//tr")):
-            raise UnsupportedSnapshot("Unsupported HTML row layout")
-
-        def fields(row, tag):
-            cells = row.xpath("./th|./td")
-            if not cells or any(c.tag != tag or c.get("rowspan", "1") != "1" or c.get("colspan", "1") != "1"
-                                or c.xpath(".//br|.//img|.//object|.//iframe") for c in cells):
-                raise UnsupportedSnapshot("Expected one TH row and rectangular text-only TD rows")
-            return ["".join(cell.itertext()).strip() for cell in cells]
-
-        names = fields(rows[0], "th")
-        metadata = _schema(names, "html", table_number=number, position="one-based table row", header_row=1,
-                           encoding="utf-8", interpretation="DOM text, including CSS-hidden rows")
-
-        def records():
-            for index, row in enumerate(rows[1:], 2):
-                values = fields(row, "td")
-                if len(values) != len(names):
-                    raise ValueError(f"HTML table {number} row {index} is not rectangular")
-                yield _record(index, names, values, html_table=number, line=row.sourceline)
-
-        yield f"Table {number}", names, metadata, records()
+    from .source_html_tables import tables
+    yield from tables(path)
 
 
 def _xml(path):
