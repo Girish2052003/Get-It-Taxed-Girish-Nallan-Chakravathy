@@ -210,17 +210,22 @@ def literal(text, field, scope):
 
 
 def filter_cell_reference(text):
-    """Recognize only explicit workbook-local cell and defined-name operands."""
+    """Recognize explicit workbook-local numeric or calendar-day operands."""
+    text = text.strip()
+    date_operand = bool(re.search(r"\s+as\s+date$", text, re.I))
+    if date_operand:
+        text = re.sub(r"\s+as\s+date$", "", text, flags=re.I)
+    mode = {"value_type": "date"} if date_operand else {}
     cell = re.fullmatch(r"(?:cell|value in cell|value at)\s+((?:'(?:[^']|'')+'|[A-Za-z_][\w .-]*)!)?(\$?[A-Za-z]{1,3}\$?[1-9][0-9]{0,6})", text.strip(), re.I)
     if cell:
         sheet = cell[1][:-1] if cell[1] else None
         if sheet and sheet.startswith("'"):
             sheet = sheet[1:-1].replace("''", "'")
-        return {"sheet": sheet, "cell": cell[2].replace("$", "").upper()}
+        return {"sheet": sheet, "cell": cell[2].replace("$", "").upper(), **mode}
     parameter = re.fullmatch(r"(?:named cell|defined name|named range)\s+([^\W\d][\w.]{0,254})",
                              text.strip(), re.I)
     if parameter:
-        return {"name": parameter[1]}
+        return {"name": parameter[1], **mode}
     return None
 
 
@@ -276,10 +281,18 @@ def condition(text, scope):
                     leaf["value_cell"] = reference
                 else:
                     value, kind = literal(text, field, scope)
-                    if kind not in {"decimal", "percentage", "percent_points"}:
-                        raise RuleError("unsupported", "A workbook numeric range requires a numeric or percentage endpoint.", clause=raw)
+                    if kind not in {"decimal", "percentage", "percent_points", "date"}:
+                        raise RuleError("unsupported", "A workbook range requires numeric, percentage or calendar-day endpoints.", clause=raw)
                     leaf.update(value=value, value_type=kind)
                 result.append(leaf)
+            calendar_range = any(leaf.get("value_type") == "date" or leaf.get("value_cell", {}).get("value_type") == "date"
+                                 for leaf in result)
+            if calendar_range:
+                for leaf in result:
+                    if "value_cell" in leaf:
+                        leaf["value_cell"]["value_type"] = "date"
+                    elif leaf["value_type"] != "date":
+                        raise RuleError("contradictory", "Calendar-day and numeric range endpoints cannot be combined.", clause=raw)
             return result
         low, low_type = literal(between[2], field, scope)
         high, high_type = literal(between[3], field, scope)
@@ -326,6 +339,8 @@ def condition(text, scope):
             field = raw_field
         reference = filter_cell_reference(match[3])
         if reference is not None:
+            if re.search(r"\b(?:before|after)\b", match[2], re.I):
+                reference["value_type"] = "date"
             return [{"field": field, "op": COMPARISONS[normalized(match[2])], "value_cell": reference}]
         operand = re.fullmatch(r"\[([^\[\]\r\n]+)\](?:\s+as\s+(exact|text|decimal|date))?", match[3].strip(), re.I)
         if operand:

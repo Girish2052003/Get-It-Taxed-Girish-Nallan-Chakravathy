@@ -593,6 +593,7 @@ def validate_task_grounding(task, context=None, *, template_cells=None, cell_pol
     if kind == "unresolved":
         return
     from .bound_parameters import cites_reference, verify_bound_parameters
+    verified_bound_days = set()
     if kind in {"aggregate", "table", "lookup"} and cites_reference(task):
         current = context or {}
         snapshot = current.get("template_snapshot")
@@ -600,7 +601,7 @@ def validate_task_grounding(task, context=None, *, template_cells=None, cell_pol
             snapshot = inspect_template(current["template_path"])
         if snapshot is not None or task.get("deterministic", {}).get("filter_parameters"):
             try:
-                verify_bound_parameters(task, snapshot, current.get("inventory"), current.get("scope"), policy)
+                verified_bound_days.update(verify_bound_parameters(task, snapshot, current.get("inventory"), current.get("scope"), policy) or ())
             except ValueError as exc:
                 raise EvidenceError("ungrounded_requirement", str(exc)) from exc
     from .source_grouping import cites_source_summary, verify_source_summaries
@@ -824,7 +825,7 @@ def validate_task_grounding(task, context=None, *, template_cells=None, cell_pol
              "A percentage threshold differs from all cited template percentage values")
     if fixed_dates:
         periods = [parse_period(text) for text in cited_text]
-        cited_days = {p[k] for p in periods if p["status"] == "resolved" for k in ("start","end")}
+        cited_days = {p[k] for p in periods if p["status"] == "resolved" for k in ("start","end")} | verified_bound_days
         for bound in fixed_dates:
             need(bound in cited_days or any(re.search(r"(?<![0-9])" + re.escape(bound) + r"(?![0-9])", text) for text in cited_text),
                  "ungrounded_requirement", "Fixed calendar date differs from all cited template dates")

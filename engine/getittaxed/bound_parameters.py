@@ -189,3 +189,5 @@ def verify_bound_parameters(task, template, inventory, scope, policy):
                 accepted.append(candidate)
         if len(accepted) != 1:
             raise PlanError("The referenced source-local threshold is absent, changed or applied to a different source stage.")
+
+    return {item["value"] for item in intent.get("filter_parameters", []) if item.get("value_type") == "date"}

@@ -14,7 +14,7 @@ from .language import RuleError, aggregate, expression, field_key, heading_defin
 from .source_binding import SourceBinder
 
 
-COMPILER_CONTRACT = 14
+COMPILER_CONTRACT = 15
 
 
 def unresolved(requirement, category, reason, *, clause=None, candidates=None):
@@ -254,35 +254,55 @@ def _bound_filter_cells(intent, requirement, template):
         ranges = {}
         for clause in _selection_leaves(selection):
             if "value_cell" in clause:
-                ref = _filter_reference(template, clause.pop("value_cell"), requirement["sheet"])
+                from openpyxl.styles.numbers import is_datetime, is_timedelta_format
+                requested = clause.pop("value_cell")
+                mode = requested.get("value_type", "decimal")
+                ref = _filter_reference(template, requested, requirement["sheet"])
                 sheet, address = ref["sheet"], ref["cell"]
                 cell = cells.get((sheet, address), {})
-                if cell.get("formula") or cell.get("data_type") != "n" or cell.get("value") is None:
-                    raise RuleError("dependency_blocked", "A filter bound needs a current numeric input cell; formulas and output dependencies require their verified results.", clause=sheet + "!" + address)
-                from ..numeric_literals import parse_number_literal
-                value = parse_number_literal(str(cell["value"]))
-                if value is None:
-                    raise RuleError("ambiguous", "The referenced threshold is not a finite exact numeric input.")
                 current_sheet = next(item for item in template["sheets"] if item["name"] == sheet)
                 formats = SnapshotNumberFormats(current_sheet, template.get("metadata", {}).get("number_formats", {}))
                 format_fields = formats.fields(address)
-                if format_fields.get("number_format_status") != "resolved":
-                    raise RuleError("unsupported", "The referenced threshold's current number format is unresolved.")
-                semantics = analyze_number_format(format_fields.get("number_format"), value)
-                if semantics.get("status") != "resolved":
-                    raise RuleError("unsupported", "The referenced threshold's current numeric display semantics are unresolved.")
-                if semantics.get("percentage_scaling") and intent.get("units", {}).get(clause["field"]) != "fraction":
-                    raise RuleError("ambiguous", "A percentage-formatted threshold cell requires a current fraction unit declaration for its compared field.")
+                if mode == "date":
+                    from ..template_calendar_input import date_input
+                    try:
+                        value = date_input(cell, format_fields, current_sheet, address, template)
+                    except (ValueError, OverflowError) as exc:
+                        raise RuleError("dependency_blocked", str(exc), clause=sheet + "!" + address) from exc
+                else:
+                    if cell.get("formula") or cell.get("data_type") != "n" or cell.get("value") is None:
+                        raise RuleError("dependency_blocked", "A filter bound needs a current numeric input cell; formulas and output dependencies require their verified results.", clause=sheet + "!" + address)
+                    from ..numeric_literals import parse_number_literal
+                    value = parse_number_literal(str(cell["value"]))
+                    if value is None:
+                        raise RuleError("ambiguous", "The referenced threshold is not a finite exact numeric input.")
+                    if format_fields.get("number_format_status") != "resolved":
+                        raise RuleError("unsupported", "The referenced threshold's current number format is unresolved.")
+                    semantics = analyze_number_format(format_fields.get("number_format"), value)
+                    if semantics.get("status") != "resolved":
+                        raise RuleError("unsupported", "The referenced threshold's current numeric display semantics are unresolved.")
+                    code = semantics.get("section_code")
+                    if code and (is_datetime(code) or is_timedelta_format(code)):
+                        raise RuleError("ambiguous", "A date/time-formatted cell is not an ordinary numeric threshold; declare the intended calendar comparison.")
+                    if semantics.get("percentage_scaling") and intent.get("units", {}).get(clause["field"]) != "fraction":
+                        raise RuleError("ambiguous", "A percentage-formatted threshold cell requires a current fraction unit declaration for its compared field.")
                 original = {"sheet": sheet, "cell": address, "text": str(cell["value"])}
                 if original not in refs:
                     refs.append(original)
                 intent.setdefault("filter_parameters", []).append({**ref, "field": clause["field"],
-                                                                    "op": clause["op"], "value": value})
-                clause.update(value=value, value_type="decimal")
+                                                                    "op": clause["op"], "value": value,
+                                                                    **({"value_type": "date"} if mode == "date" else {})})
+                clause.update(value=value, value_type=mode)
             if pair := clause.pop("range_pair", None):
                 unit = intent.get("units", {}).get(clause["field"])
                 kind = clause["value_type"]
-                if kind == "percentage":
+                if kind == "date":
+                    from ..calendar_math import resolve_date_bound
+                    try:
+                        magnitude = resolve_date_bound(clause["value"], {})
+                    except ValueError as exc:
+                        raise RuleError("unsupported", "Mixed workbook date ranges need a fixed calendar-day endpoint.", clause=pair) from exc
+                elif kind == "percentage":
                     if unit not in {"fraction", "percent_points"}:
                         raise RuleError("ambiguous", "A mixed percentage range needs an explicit fraction or percentage-point field unit.")
                     magnitude = percentage_literal(clause["value"])
@@ -297,7 +317,8 @@ def _bound_filter_cells(intent, requirement, template):
                     magnitude = Decimal(clause["value"])
                 ranges.setdefault(pair, {})[clause["op"]] = magnitude
         for pair, endpoints in ranges.items():
-            if set(endpoints) != {"ge", "le"} or endpoints["ge"] > endpoints["le"]:
+            if (set(endpoints) != {"ge", "le"} or type(endpoints["ge"]) != type(endpoints["le"])
+                    or endpoints["ge"] > endpoints["le"]):
                 raise RuleError("contradictory", "The current workbook range has reversed or missing bounds.", clause=pair)
     return {**requirement, "refs": refs}
 
