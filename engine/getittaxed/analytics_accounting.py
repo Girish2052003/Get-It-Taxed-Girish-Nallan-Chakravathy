@@ -120,6 +120,13 @@ def bind(table, metric, params, normalize, decimal_value, tables):
                              "signed_value": format(record.amount, "f")}
 
 
+def numeric_spelling(row, metric):
+    """Read the selected token after the original marker convention has been validated."""
+    if row.accounting["indicator_field"]:
+        return row.fields[metric]
+    return _parts(row.fields[metric], None, ref=row.ref, column=None, short_codes=False)[0]
+
+
 def reconcile(records, params, metric, base, normalize):
     """Reconstruct polarity from the original marker and magnitude as a fraction.
 

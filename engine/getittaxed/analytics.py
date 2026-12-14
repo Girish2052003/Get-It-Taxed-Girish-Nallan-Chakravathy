@@ -336,7 +336,11 @@ def _analyze(params):
     warnings = []
     tables, commitment = read_tables(params.get("source"), params.get("roles", {}), params.get("unpivot"))
     unpivot(tables, params)
-    base, metric, metrics, duplicates = combine(tables, params, warnings)
+    check_radix = params.get("decimal_separator") == "check"
+    if check_radix:
+        params = dict(params)
+        del params["decimal_separator"]
+    base, metric, metrics, duplicates = combine(tables, params, warnings, check_radix=check_radix)
     structural = [row for table in tables for row in table.info.pop("structural_evidence", [])]
     roles = base.roles
     named_date = roles.get("date")

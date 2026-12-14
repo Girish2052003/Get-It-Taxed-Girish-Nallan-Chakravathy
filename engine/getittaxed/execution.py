@@ -1543,20 +1543,30 @@ def _known_order_keys(matrix, operation):
                  "Output ordering has an unresolved key; the complete table order cannot be proved")
 
 
-def _observed_decimal_text(task, context, writes, evidence):
-    """Preserve long observed decimals only in standalone, General-format listings."""
-    from .number_formats import SnapshotNumberFormats, check_write_format
+def _observed_decimals(task, context, rows, matrix, writes, evidence, *, verify):
+    from .number_formats import SnapshotNumberFormats
+    from .observed_precision import project_observed
     from .workbooks import precision_issues
     issues = precision_issues(writes)
-    if not issues or task["id"] not in (load_cell_input_policy(context) or {}).get("presentation_tables", []):
+    if not issues:
+        return
+    policy = load_cell_input_policy(context) or {}
+    if task["id"] not in policy.get("presentation_tables", []):
         return
     template = inspect_template(context["template_path"])
-    if any(c.get("formula") for s in template["sheets"] for c in s["cells"]):
-        return
+    need(template["sha256"] == policy.get("template_sha256"), "input_integrity", "Changed observed report template")
     page = next(s for s in template["sheets"] if s["name"] == task["sheet"])
     if page.get("data_validations"):
         return
-    formats = SnapshotNumberFormats(page, template.get("metadata", {}).get("number_formats", {}))
+    formats = SnapshotNumberFormats(page, template["metadata"]["number_formats"])
+    if not any(c.get("formula") for s in template["sheets"] for c in s["cells"]):
+        _observed_decimal_text(task, writes, evidence, issues, page, formats)
+    project_observed(task, context, rows, matrix, writes, evidence, formats, verify=verify)
+
+
+def _observed_decimal_text(task, writes, evidence, issues, page, formats):
+    """Preserve long observed decimals only in standalone, General-format listings."""
+    from .number_formats import check_write_format
     cells = {c["address"]: c for c in page["cells"]}
     by_address = {w["cell"]: w for w in writes}
     notices = []
@@ -2074,7 +2084,7 @@ def execute_task(task, context):
             value, writes = query_output(task, op, rows, aggregate, expressions.evaluate, group_evidence=groups, scope=scope)
             if _observed_listing(op) or "sales_return_report" in op:
                 if _observed_listing(op):
-                    _observed_decimal_text(task, context, writes, evidence)
+                    _observed_decimals(task, context, rows, value, writes, evidence, verify=False)
                 _withhold_unrepresentable_amounts(task, rows, value, writes, evidence)
             if op.get("group_by"):
                 evidence.update(groups=groups, output_records=sum(g["included"] for g in groups))
@@ -2208,7 +2218,7 @@ def verify_task(task, result, context):
             expected, writes = rebuild_query_writes(task, op, rows, group_evidence=groups, scope=scope)
             if _observed_listing(op) or "sales_return_report" in op:
                 if _observed_listing(op):
-                    _observed_decimal_text(task, context, writes, evidence)
+                    _observed_decimals(task, context, rows, expected, writes, evidence, verify=True)
                 _withhold_unrepresentable_amounts(task, rows, expected, writes, evidence)
             unknown = partial_output_cells(task, op, expected)
             check("partial_output_completeness", partial == bool(unknown))

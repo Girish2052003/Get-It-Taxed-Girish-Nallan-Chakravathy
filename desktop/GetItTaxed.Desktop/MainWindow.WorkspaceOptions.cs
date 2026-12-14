@@ -18,7 +18,7 @@ public partial class MainWindow
         ItemsSource = new[] { "Require a sign convention", "Debit is positive", "Credit is positive" },
         SelectedIndex = 0
     };
-    private readonly ComboBox wsDecimal = new() { ItemsSource = new[] { ".", "," }, SelectedIndex = 0 };
+    private readonly ComboBox wsDecimal = new() { ItemsSource = new[] { "Check source", ",", "." }, SelectedIndex = 0 };
     private readonly ComboBox wsDuplicates = new() { ItemsSource = new[] { "retain", "exact", "reject" }, SelectedIndex = 0 };
     private readonly ComboBox wsDateFormat = new() { ItemsSource = EventDateLabels, SelectedIndex = 0 };
     private readonly TextBox wsExchangeRates = new() { AcceptsReturn = true, MinHeight = 75, MaxHeight = 240 };
@@ -163,7 +163,7 @@ public partial class MainWindow
             request["date_format"] = EventDateFormats[wsDateFormat.SelectedIndex];
         if (wsAccountingSign.SelectedIndex > 0)
             request["accounting_sign"] = wsAccountingSign.SelectedIndex == 1 ? "debit_positive" : "credit_positive";
-        if (wsDecimal.SelectedIndex == 1) request["decimal_separator"] = ",";
+        request["decimal_separator"] = wsDecimal.SelectedIndex switch { 1 => ",", 2 => ".", _ => "check" };
         if (Read("places").Length > 0)
             request["places"] = Read("places") == "0" ? 0 : WsPositive(wsOptions["places"], "Decimal places");
         if (WsText(wsExchangeRates).Length > 0)

@@ -297,7 +297,34 @@ def _eligible(table, separator):
             and all(decimal_value(r.fields[c], separator) is not None for r in table.records)]
 
 
-def combine(tables, params, warnings):
+class _TextRadix:
+    """Track competing interpretations separately for each physical text export."""
+
+    def __init__(self, candidates):
+        self.possible = {t.info["id"] for t in candidates if t.info["format"] in ("csv", "tsv")}
+        self.ambiguous = set()
+
+    def observe(self, ref, raw):
+        source = ref.partition(":")[0]
+        if source not in self.possible or not isinstance(raw, str) or not ("." in raw or "," in raw):
+            return
+        other = decimal_value(raw, ",")
+        if other is None:
+            self.possible.remove(source)
+        elif other != decimal_value(raw, "."):
+            self.ambiguous.add(source)
+
+    def verify(self, metric, check_radix, warnings):
+        conflicts = sorted(self.possible & self.ambiguous)
+        if conflicts:
+            message = (f"Ambiguous decimal or thousands separator in {metric} ({', '.join(conflicts)}). "
+                       "Set decimal_separator to '.' or ',' for the selected text exports.")
+            if check_radix:
+                raise ValueError(message)
+            warnings.append(message + " Applied the API default decimal point.")
+
+
+def combine(tables, params, warnings, *, check_radix=False):
     signed = analytics_accounting.policy(params) != "reject"
     if signed and (params.get("metric") == COUNT_METRIC or params.get("unpivot")):
         raise ValueError("Choose one original monetary field for the accounting_sign convention.")
@@ -370,6 +397,7 @@ def combine(tables, params, warnings):
         kept.append(record)
     if duplicates:
         warnings.append(f"{len(duplicates)} exact duplicate rows. Applied policy {policy}. Review for overlapping exports.")
+    before_duplicates = base.records
     base.records = kept
     metrics = _eligible(base, separator)
     if requested:
@@ -390,6 +418,11 @@ def combine(tables, params, warnings):
         if metric not in metrics:
             raise ValueError("Incomplete or invalid amount. No blanks are treated as zero.")
         warnings.append(f"Summing {metric} by default. Confirm the measure and that it is additive.")
+    radix = _TextRadix(candidates) if metric != COUNT_METRIC and "decimal_separator" not in params else None
+    if radix and radix.possible and not signed:
+        for record in before_duplicates:
+            radix.observe(record.ref, record.fields[metric])
+    del before_duplicates
     from .analytics_relationships import enrich
     enrich(base, tables, metric, params.get("roles", {}), warnings)
     for role, field_name in params.get("roles", {}).items():
@@ -405,6 +438,11 @@ def combine(tables, params, warnings):
     if signed or metric not in (COUNT_METRIC, base.roles.get("quantity"), base.roles.get("return_qty"),
                                 base.roles.get("movement")):
         analytics_accounting.bind(base, metric, params, normalize, decimal_value, tables)
+    if radix:
+        if signed and radix.possible:
+            for record in base.records:
+                radix.observe(record.ref, analytics_accounting.numeric_spelling(record, metric))
+        radix.verify(metric, check_radix, warnings)
     if signed:
         if params.get("weight_column") and resolve(base.columns, params["weight_column"]) == metric:
             raise ValueError("An accounting amount cannot also serve as its own weight.")

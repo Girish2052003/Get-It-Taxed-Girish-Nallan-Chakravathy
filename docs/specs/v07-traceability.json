@@ -2192,7 +2192,8 @@
         "engine/getittaxed/source_snapshots.py",
         "engine/getittaxed/execution.py",
         "engine/getittaxed/service.py",
-        "engine/getittaxed/invoice_reports.py"
+        "engine/getittaxed/invoice_reports.py",
+        "engine/getittaxed/observed_precision.py"
       ],
       "test_refs": [
         "test_source_coverage_v3.SourceCoverageTests.test_excel_xml_sparse_coordinates_and_decimal_strings",
@@ -2205,7 +2206,12 @@
         "test_universal_audit_reports.InvoiceSchedules.test_century_span_uses_explicit_years_and_refuses_ambiguous_details",
         "test_universal_audit_reports.InvoiceSchedules.test_long_literal_is_text_only_in_verified_presentation_layout",
         "test_universal_audit_reports.InvoiceSchedules.test_cross_export_invoice_conflict_blocks_even_a_second_record_below_cutoff",
-        "test_universal_audit_reports.InvoiceSchedules.test_contradictory_profit_or_ambiguous_line_cannot_be_published"
+        "test_universal_audit_reports.InvoiceSchedules.test_contradictory_profit_or_ambiguous_line_cannot_be_published",
+        "test_observed_precision.ObservedPrecision.test_exact_integer_checks_agree_on_encoding_and_reject_hidden_digits",
+        "test_observed_precision.ObservedPrecision.test_percentage_points_preserve_units_and_original_order_boundary",
+        "test_observed_precision.ObservedPrecision.test_full_numeric_readback_with_original_accounting_style_and_independent_trace",
+        "test_observed_precision.ObservedPrecision.test_unproven_origin_and_unsupported_styles_remain_withheld",
+        "test_observed_precision.ObservedPrecision.test_standalone_general_text_output_still_uses_original_literal"
       ],
       "coverage": "direct"
     },
@@ -2217,16 +2223,23 @@
         "engine/getittaxed/expressions.py",
         "engine/getittaxed/formula_extended.py",
         "engine/getittaxed/analytics_input.py",
-        "engine/getittaxed/analytics.py"
+        "engine/getittaxed/analytics.py",
+        "engine/getittaxed/analytics_accounting.py",
+        "desktop/GetItTaxed.Desktop/MainWindow.WorkspaceOptions.cs"
       ],
       "test_refs": [
         "test_deterministic_portable_operations.PortableOperationTests.test_declared_text_and_decimal_source_parsing_use_existing_expression_contract",
         "test_excel_extended.ExtendedFormulaTests.test_text_cleaning_search_and_explicit_decimal_format",
         "test_analytics.AnalyticsTests.test_locale_numeric_strings_large_values_and_half_even",
-        "test_analytics.AnalyticsTests.test_conflicting_headings_and_decimal_basis"
+        "test_analytics.AnalyticsTests.test_conflicting_headings_and_decimal_basis",
+        "test_analytics_radix.TextRadix.test_same_spelling_requires_a_decision_in_each_direction",
+        "test_analytics_radix.TextRadix.test_one_export_cannot_set_another_exports_radix",
+        "test_analytics_radix.TextRadix.test_mixed_and_malformed_grouping_fail_and_native_numbers_keep_radix",
+        "test_analytics_radix.TextRadix.test_unambiguous_amounts_and_identifiers_do_not_prompt",
+        "test_analytics_radix.TextRadix.test_accounting_polarity_cannot_choose_a_separator",
+        "test_analytics_radix.TextRadix.test_two_group_sizes_and_two_radices"
       ],
-      "coverage": "partial",
-      "outstanding": "Verify source-level ambiguous separators across locales."
+      "coverage": "direct"
     },
     {
       "id": "GIT-110",
@@ -4472,14 +4485,27 @@
       "implementation_refs": [
         "engine/getittaxed/expressions.py",
         "engine/getittaxed/deterministic/compiler.py",
-        "engine/getittaxed/execution.py"
+        "engine/getittaxed/execution.py",
+        "engine/getittaxed/comparison_reports.py",
+        "engine/getittaxed/relations.py",
+        "engine/getittaxed/observed_precision.py"
       ],
       "test_refs": [
         "test_legacy_stock_expiry_recipes.CurrentStockExpiryTests.test_physical_variance_requires_same_day_and_exact_rack_identity",
         "test_legacy_credit_payment_recipes.CurrentCreditPaymentRecipes.test_current_component_reconciliation_failure_cannot_pass_selection",
         "test_exact_policy_contract.AuthoredCalculations.test_signed_inventory_value_and_absolute_tolerance_include_exact_boundary",
         "test_exact_policy_contract.AuthoredCalculations.test_compact_expression_literals_do_not_authorize_grouped_or_invented_values",
-        "test_exact_policy_contract.AuthoredCalculations.test_signed_decimal_arguments_keep_prose_grouping_and_ignore_quoted_fields"
+        "test_exact_policy_contract.AuthoredCalculations.test_signed_decimal_arguments_keep_prose_grouping_and_ignore_quoted_fields",
+        "test_explicit_price_variation.ExplicitPriceVariation.test_signed_benchmarks_negative_and_zero_quantities_and_strict_membership",
+        "test_explicit_price_variation.ExplicitPriceVariation.test_unstated_convention_remains_partial",
+        "test_explicit_price_variation.ExplicitPriceVariation.test_no_partial_or_invented_caption_authority",
+        "test_explicit_price_variation.ExplicitPriceVariation.test_reconstructs_current_projection_and_rejects_competing_authority",
+        "test_explicit_price_variation.ExplicitPriceVariation.test_separate_tables_may_choose_different_benchmarks",
+        "test_explicit_price_variation.ExplicitPriceVariation.test_unavailable_operand_on_any_line_blocks_membership",
+        "test_explicit_price_variation.ExplicitPriceVariation.test_numeric_identity_changes_only_variation_and_is_independently_rechecked",
+        "test_explicit_price_variation.ExplicitPriceVariation.test_distinct_hidden_digits_text_and_general_never_round_to_the_display",
+        "test_explicit_price_variation.ExplicitPriceVariation.test_binary_identity_cannot_erase_a_selected_strict_difference",
+        "test_explicit_price_variation.ExplicitPriceVariation.test_saved_numeric_cells_and_preserved_review"
       ],
       "coverage": "direct",
       "outstanding": null,

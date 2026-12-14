@@ -78,14 +78,47 @@ _PENDING = {
 }
 _NUMERIC = {"quantity", "rate", "sale", "purchase", "retail", "profit"} | order_reports.NUMERIC
 _KEYS = ("company", "item", "pack", "batch")
+_RATE = {"selling rate": "sale", "purchase rate": "purchase", "retail price": "retail",
+         "retail rate": "retail"}
+_OPERAND = "(" + "|".join(map(re.escape, _RATE)) + ")"
+_VARIATION_HEADING = set().union(*_VARIATIONS["bill"].values(), *_VARIATIONS["batch"].values())
+_SIGNED_BILL = re.compile(
+    _CAPTIONS["bill"].pattern + r" variation per unit\s*=\s*" + _OPERAND + " minus " + _OPERAND
+    + r"\. variation in value\s*=\s*quantity times variation per unit\.?"
+)
+
+
+def _difference(text):
+    """A complete pair of signed declarations must name one observed benchmark."""
+    clause = _SIGNED_BILL.fullmatch(normalized(text))
+    if clause:
+        left, right = map(_RATE.__getitem__, clause.groups())
+        if (left == "sale") != (right == "sale"):
+            return left, right
 
 
 def _kind(text):
+    if _difference(text):
+        return "bill"
     return next((kind for kind, grammar in _CAPTIONS.items() if grammar.fullmatch(normalized(text))), None)
 
 
 def cites_report(task):
-    return order_reports.cites_report(task) or any(_kind(ref["text"]) for ref in task.get("requirement_refs", []))
+    # A malformed or negated variation suffix must not bypass the comparison
+    # guard by dropping its operation marker and becoming a generic table.
+    return order_reports.cites_report(task) or any(
+        _kind(ref["text"]) or _CAPTIONS["bill"].match(normalized(ref["text"]))
+        for ref in task.get("requirement_refs", []))
+
+
+def _bill_captions(cells, sheet):
+    """Only independent current tables can have a separate signed convention."""
+    entries = []
+    for (name, loc), cell in cells.items():
+        value = cell.get("formula") or cell.get("value")
+        if name == sheet and cell.get("address") == loc and value is not None:
+            entries.append(({"sheet": name, "cell": loc, "text": str(value)}, cell))
+    return {req["refs"][0]["cell"] for req, intent, _ in discover(entries) if intent["comparison"] == "bill"}
 
 
 def discover(entries):
@@ -107,7 +140,9 @@ def discover(entries):
             labels = sorted(rows[header])
             keys = {key: role for role, choices in {**_FIELDS[kind], **_VARIATIONS[kind]}.items() for key in choices}
             roles = [keys.get(_key(ref["text"])) for _, ref, _ in labels]
+            difference = _difference(caption["text"])
             if (None in roles or len(set(roles)) != len(roles) or not set(_FIELDS[kind]) <= set(roles)
+                    or (difference and not set(_VARIATIONS[kind]) <= set(roles))
                     or any(record.get("formula") for _, _, record in labels)):
                 continue
             origin = labels[0][0]
@@ -124,7 +159,7 @@ def discover(entries):
             if kind == "customer_margin":
                 review = ("Observed customer totals with positive sales below cost only. "
                           "Returns, unreported customers and separate claims are not established.")
-            if set(roles) & set(_VARIATIONS[kind]):
+            if not difference and set(roles) & set(_VARIATIONS[kind]):
                 review += " " + _PENDING[kind]
             yield requirement, {"kind": "observed_comparison", "comparison": kind, "roles": roles}, {
                 "category": "ambiguous", "sheet": sheet, "cell": caption["cell"], "reason": review,
@@ -177,16 +212,20 @@ def _valuation_exclusions(req, intent, tables, selected, candidates):
     return exclusions
 
 
-def compile_report(req, intent, inventory, scope):
+def _projection(req, intent):
     kind = intent["comparison"]
-    if kind == "order":
-        from .execution import number
-        low, high = map(number, intent["bounds"])
-        demand(0 < low < high < 100, "ambiguous", "A partial order range requires two percentages strictly between zero and one hundred")
+    difference = _difference(req["refs"][0]["text"]) if kind == "bill" else None
+    formulas = {}
+    if difference:
+        left, right = difference
+        unit = f"[variation_{left}]-[variation_{right}]"
+        formulas = {"unit_gap": unit, "value_gap": f"[quantity]*({unit})"}
     columns = []
     for role, label in zip(intent["roles"], req["output_columns"]):
         title = label["heading"]
-        if role in _VARIATIONS[kind]:
+        if role in formulas:
+            columns.append({"heading": title, "expression": formulas[role], "value_type": "decimal"})
+        elif role in _VARIATIONS[kind]:
             columns.append({"heading": title, "unresolved": {
                 "category": "ambiguous", "reason": _PENDING[kind], "requested_expression": title,
                 "required_fields": ["rate"] if kind == "batch" else ["sale", "purchase", "retail"],
@@ -194,6 +233,16 @@ def compile_report(req, intent, inventory, scope):
         else:
             columns.append({"heading": title, "field": role, "value_type": "decimal" if role in _NUMERIC else "text",
                             **({"unit": "percent_points"} if role == "points" else {})})
+    return columns, difference
+
+
+def compile_report(req, intent, inventory, scope):
+    kind = intent["comparison"]
+    if kind == "order":
+        from .execution import number
+        low, high = map(number, intent["bounds"])
+        demand(0 < low < high < 100, "ambiguous", "A partial order range requires two percentages strictly between zero and one hundred")
+    columns, difference = _projection(req, intent)
     inputs, offices = [], set()
     for table in inventory["tables"]:
         meta = table["metadata"]
@@ -221,6 +270,9 @@ def compile_report(req, intent, inventory, scope):
             demand(len(matches) == 1, "ambiguous" if matches else "missing",
                    f"Exactly one observed {role} field is required in each comparison export")
             fields[role] = matches[0]
+        if difference:
+            # Keep original observed rates separate from the calculation operands.
+            fields.update({"variation_" + field: fields[field] for field in difference})
         inputs.append({"type": "source", "table_id": table["id"], "fields": fields, "scope_fields": {},
                        "scope_evidence": evidence, "header": _layout(table, req["output_columns"][0]["refs"][0])})
     demand(inputs, "missing", "No current export establishes the requested population")
@@ -262,6 +314,27 @@ def check_grounding(task, cells, context):
     start = coordinate_to_tuple(req["refs"][0]["cell"])[0]
     stop = coordinate_to_tuple(req["target"])[0]
     cited = {ref["cell"] for ref, _ in found}
+    if intent["comparison"] == "bill":
+        columns, difference = _projection(req, intent)
+        demand(columns == op.get("columns"), "ungrounded_requirement",
+               "Changed bill variation, benchmark, sign or observed field")
+        if difference:
+            # A second instruction outside the declaration cannot override it.
+            independent = None
+            for (sheet, loc), cell in cells.items():
+                if sheet != task["sheet"]:
+                    continue
+                for note in cell.get("instruction_texts", []):
+                    demand(not re.search(r"\b(?:variance|variation)\b", normalized(note)),
+                           "ungrounded_requirement", "A note may conflict with the bill variation instruction")
+                text = cell.get("value")
+                if loc not in cited and isinstance(text, str) and re.search(r"\b(?:variance|variation)\b", normalized(text)):
+                    if _key(text) in _VARIATION_HEADING:
+                        continue
+                    if independent is None:
+                        independent = _bill_captions(cells, sheet)
+                    demand(loc in independent, "ungrounded_requirement",
+                           "Conflicting or separate bill variation instruction")
     for (sheet, loc), cell in cells.items():
         if (sheet == task["sheet"] and loc not in cited and cell.get("address") == loc
                 and (cell.get("formula") or cell.get("value") is not None)
@@ -361,3 +434,59 @@ def reconcile(rows, kind, sources, verify):
     return selected, {**info, "observed_count": len(rows), "selected_count": len(selected), "excluded": excluded,
                       "selected_nonpositive_quantities": nonpositive,
                       "coverage": "Observed rates only. No unreported variation convention is supplied."}
+
+
+def variation_operands(rows, inputs, files, verify):
+    """Prove fixed-scale OOXML identities after applying the original rate tests.
+
+    The output rate fields and all decisions about row identity and membership
+    keep the original operands. Only the two variation aliases can change.
+    """
+    from pathlib import Path
+    from . import execution as ev
+    from .number_formats import SnapshotNumberFormats
+    from .observed_precision import fixed_equivalence
+    from .workbooks import inspect_template
+
+    source, = [item for item in inputs if item["metadata_applies"]]
+    fields = source["fields"]
+    rates = sorted(field for field in ("sale", "retail", "purchase") if "variation_" + field in fields)
+    demand("sale" in rates and len(rates) == 2 and all(fields["variation_" + k] == fields[k] for k in rates),
+           "input_integrity", "Variation operands do not match the observed rate columns")
+    proofs = []
+    receipt = {"source_id": source["id"], "rate_fields": rates, "binary64_equivalences": proofs,
+               "rule": "Use observed rates unless a unique fixed-scale equivalent preserves the signed inequality."}
+    file = files[source["path"]]
+    fmt = file.get("detected_format", Path(file["path"]).suffix.lower())
+    if not rows or fmt not in {".xlsx", ".xlsm", ".xltx", ".xltm"}:
+        return receipt
+    book = inspect_template(file["snapshot_path"])
+    demand(book["sha256"] == source["sha256"] == file["sha256"], "input_integrity", "Changed bill snapshot")
+    sheets = [s for s in book["sheets"] if s["name"] == source["sheet"]]
+    demand(len(sheets) == 1, "input_integrity", "Missing or ambiguous bill worksheet")
+    formats = SnapshotNumberFormats(sheets[0], book["metadata"]["number_formats"])
+    columns = {key: get_column_letter(source["column_positions"][fields[key]]) for key in rates}
+    benchmark = next(k for k in rates if k != "sale")
+    for row in rows:
+        proposed, changes = {}, []
+        for field in rates:
+            addr = columns[field] + str(row["row"])
+            actual = formats.cells.get(addr, {})
+            value = ev.number(ev.require_value(row, field))
+            raw = actual.get("value")
+            demand(not actual.get("formula") and raw is not None and ev.number(raw) == value
+                   and ev.number(ev.require_value(row, "variation_" + field)) == value,
+                   "input_integrity", "The captured variation operand differs from its physical bill rate")
+            proposed[field] = value
+            style = formats.fields(addr)
+            if actual["data_type"] != "n" or formats.overrides or style["number_format_status"] != "resolved":
+                continue
+            proof = fixed_equivalence(raw, style["number_format"], verify=verify)
+            if proof:
+                proposed[field] = ev.number(proof["fixed_decimal"])
+                changes.append({"field": field, "cell": addr, **proof})
+        if changes and proposed["sale"] < proposed[benchmark]:
+            for change in changes:
+                row["values"]["variation_" + change["field"]] = change["fixed_decimal"]
+            proofs.extend(changes)
+    return receipt

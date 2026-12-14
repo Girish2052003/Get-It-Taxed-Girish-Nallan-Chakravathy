@@ -15,9 +15,37 @@ compares each reported sale rate with both observed benchmarks. Both inequalitie
 are strict. Quantity does not enter this test. Reported zero quantities are
 preserved, and nonpositive quantities are separately identified in the evidence.
 The comparison proves the observed rates only. It cannot certify purchase
-invoices or establish a positive sale volume. Neither benchmark establishes
-the requested sign or variation convention. The separate per-unit and total
-variation cells remain unresolved.
+invoices or establish a positive sale volume. The separate per-unit and total
+variation cells remain unresolved unless the template states a convention.
+
+To specify a signed difference, include both output headings and append both
+sentences to the same bill caption. For example, a complete caption can read
+
+> List items by bill with selling rate below both retail price and purchase rate.
+> Variation per unit = selling rate minus purchase rate.
+> Variation in value = quantity times variation per unit.
+
+The subtraction must pair “selling rate” with “purchase rate”, “retail price”
+or “retail rate” in either order. The second sentence must use the multiplication
+shown above. The grammar ignores letter case and repeated whitespace. It accepts
+an optional period after the original caption and at the end of the definition.
+The intermediate period is required. No absolute value, currency conversion or
+rounding convention is implied. Quantities retain their sign, including zero.
+An incomplete clause, an extra directive, a competing variation instruction or
+a formula in place of a caption or heading cannot authorize the calculation.
+Separate fully declared tables on the same worksheet can use different rules.
+
+Selection, repeat checks and observed rate fields retain the captured values.
+Only after selection can a variation operand use the unique decimal at the
+physical source cell's fixed precision. This requires an authenticated numeric
+OOXML cell without a formula or format overrides, independent proof that both
+spellings encode the same binary64 number, and preservation of the strict
+inequality. The evidence records each changed operand with its address, raw XML
+value, fixed decimal, format and common encoding. Other digits remain exact.
+Execution and verification rebuild the operation from the original caption,
+physical headings, scope and source columns, then evaluate the projections
+independently. The observed-bill coverage notice still applies even when all
+requested amounts are available.
 
 ## Batches
 
@@ -51,7 +79,7 @@ detail party codes are explicit unknown cells.
 
 ## Verification
 
-Run `PYTHONPATH=engine python -m unittest engine.tests.test_price_reports -v`.
+Run `PYTHONPATH=engine python -m unittest engine.tests.test_price_reports engine.tests.test_explicit_price_variation -v`.
 The synthetic tests cover moved labels, renamed sources, scope isolation,
 strict and inclusive boundaries, exact numeric comparisons, unrelated
 template text, unsupported variations, ambiguous dates, contradictory

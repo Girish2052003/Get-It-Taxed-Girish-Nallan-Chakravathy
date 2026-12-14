@@ -926,7 +926,7 @@ def select_relation(op, context, *, verify=False, requirement_refs=()):
         population.rows, trace["return_comparison"] = reconcile(
             population.rows, op["sales_return_report"], trace["return_sources"], verify)
     if "observed_comparison" in op:
-        from .comparison_reports import reconcile
+        from .comparison_reports import reconcile, variation_operands
         if op["observed_comparison"] == "order":
             from .order_reports import reconcile as reconcile_orders
             demand(len(trace["comparison_sources"]) == 1, "ambiguous", "Order comparisons require one current office")
@@ -938,6 +938,8 @@ def select_relation(op, context, *, verify=False, requirement_refs=()):
         else:
             population.rows, trace["price_comparison"] = reconcile(
                 population.rows, op["observed_comparison"], trace["comparison_sources"], verify)
+            if op["observed_comparison"] == "bill" and any("expression" in col for col in op["columns"]):
+                trace["price_comparison"]["variation"] = variation_operands(population.rows, trace["inputs"], files, verify)
     demand(
         set(op.get("constants", {})).isdisjoint(root.columns),
         "ambiguous",
