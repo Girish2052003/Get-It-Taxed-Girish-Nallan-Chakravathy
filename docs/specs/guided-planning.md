@@ -39,8 +39,12 @@ Each must also select scope, citations, policy and comparison afresh.
 
 For two or three eligible source columns, the third source-mapping attempt
 can compare every one-to-one projection after an individual column error.
-The physical header and scope fields remain separate model decisions. The
-final source-mapping attempt retains the full language. For both comparisons,
+The physical header and scope fields remain separate model decisions. If the
+second attempt confuses scope or the role of the first row, the third attempt
+pairs each original field with its physical source column number. It asks for
+the row role and every mapping again. A refusal, wrong role or incorrect
+scope still blocks the proposal. The final source attempt retains the full
+language. For both comparisons,
 the original evidence accompanies every choice. The primary proposal, blind
 pass and verifier retain separate roles. Reviewers receive the actual
 expanded proposal without the menu. Retained choices must reproduce the
@@ -109,3 +113,15 @@ A fresh, source-bound real-model evaluation is required to claim live success.
 The synthetic financial diagnostic records rejected stages and canonical
 field identifiers where available. It omits free-text failures, raw model
 replies and copied worksheet labels from those rejection records.
+
+## Reviewing a repaired proposal
+
+When checking output roles, the model can see whether the destination is
+a blank, a blank below headings, or a cell containing a formula. On the last
+comparison it can read the possible actions next to each destination if
+the request fits the existing size limit. No action is preselected.
+
+Malformed task identifiers, dependencies, operations, citations and field
+bindings go through the normal rejection and repair process. A failed
+attempt stays charged after restart. A changed guided response contract
+pauses a retained request for review. It does not replenish its budget.

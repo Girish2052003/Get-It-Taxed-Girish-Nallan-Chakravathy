@@ -14,10 +14,13 @@ from .calendar_math import PERIOD_OPTIONS, parse_period, period_options
 from .config import atomic_json, planning_page_bytes
 from .contracts import (
     PlanError,
+    address,
     fingerprint,
     graph_issues,
+    named,
     query_is_tabular,
     query_output_offsets,
+    require,
     validate_plan,
 )
 from .planning_context import (
@@ -162,7 +165,36 @@ def expand_classifications(cells, sheet_names, *, max_cells=2000000):
 
 
 def canonicalize_tasks(proposal):
-    mappings = {task["id"]: task["sheet"] + "!" + task["target"] for task in proposal["tasks"]}
+    """Check all provider bindings before changing any task identity.
+
+    The generic sheet response permits open objects. Full plan validation
+    still follows expansion of aliases, ranges and original citations.
+    """
+    mappings = {}
+    for index, task in enumerate(proposal["tasks"]):
+        path = f"tasks[{index}]"
+        require(isinstance(task, dict) and named(task.get("id")) and task["id"] not in mappings,
+                f"{path}.id must be a unique nonempty task name.")
+        require(named(task.get("sheet")) and address(task.get("target")),
+                f"{path} requires a sheet name and a valid target coordinate.")
+        deps = task.get("depends_on")
+        require(isinstance(deps, list) and all(named(dep) for dep in deps),
+                f"{path}.depends_on must be a list of task IDs.")
+        operation = task.get("operation")
+        require(isinstance(operation, dict), f"{path}.operation must be an object.")
+        variables = operation.get("variables", {})
+        require(isinstance(variables, dict) and all(
+            named(key) and named(value.get("task") if isinstance(value, dict) else value)
+            for key, value in variables.items()),
+            f"{path}.operation.variables must map names to task IDs or cell selectors with a task ID.")
+        for field in ("columns", "measures", "filters"):
+            entries = operation.get(field, [])
+            require(isinstance(entries, list) and all(isinstance(item, dict) for item in entries),
+                    f"{path}.operation.{field} must be a list of objects.")
+        mappings[task["id"]] = task["sheet"] + "!" + task["target"]
+    for index, cell in enumerate(proposal["cells"]):
+        require(isinstance(cell, dict) and (cell.get("task_id") is None or named(cell["task_id"])),
+                f"cells[{index}].task_id must identify a task when supplied.")
     for task in proposal["tasks"]:
         task["id"] = mappings[task["id"]]
         task["depends_on"] = [mappings.get(value, value) for value in task["depends_on"]]
@@ -816,8 +848,10 @@ class TemplatePlanner:
                 raise PlanError("A task must own an independently inventoried target assigned to this page.")
             refs = task.get("requirement_refs", [])
             ids = task.pop("requirement_ids", [])
-            if not isinstance(ids, list):
-                raise PlanError("Invalid bound requirement identifiers.")
+            if not isinstance(refs, list):
+                raise PlanError("requirement_refs must be a list of original citations.")
+            if not isinstance(ids, list) or not all(named(ident) for ident in ids):
+                raise PlanError("requirement_ids must be a list of requirement identifiers.")
             allowed = {r["id"]:r for r in assigned if (r["sheet"], r["target"]) == (task["sheet"], task["target"])}
             for ident in ids:
                 if ident not in allowed:
@@ -829,8 +863,8 @@ class TemplatePlanner:
             owner = owners.get(cell.get("task_id"))
             if cell["kind"] in {"output", "observation", "formula", "unresolved"} and (not owner or owner["sheet"] != cell["sheet"]):
                 raise PlanError("A proposed financial output classification must cite its assigned owner.")
-        check_mappings(proposal["cells"], proposal["tasks"], assigned)
         structural_plan_check({**plan, **proposal}, template, inventory, require_coverage=False)
+        check_mappings(proposal["cells"], proposal["tasks"], assigned)
         return proposal
 
     def build(self, template, inventory):
