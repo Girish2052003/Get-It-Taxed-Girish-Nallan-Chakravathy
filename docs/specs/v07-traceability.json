@@ -8379,7 +8379,8 @@
         "engine/getittaxed/providers.py",
         "engine/getittaxed/planning_schemas.py",
         "engine/getittaxed/provider_contract.py",
-        "engine/getittaxed/config.py"
+        "engine/getittaxed/config.py",
+        "engine/getittaxed/planning.py"
       ],
       "test_refs": [
         "test_provider_incomplete_response.IncompleteProviderInventoryTests.test_explicit_noncomplete_envelopes_cannot_accept_a_partial_inventory",
@@ -8391,10 +8392,17 @@
         "test_provider_contract.ConstrainedRequests.test_repeated_alternatives_and_large_schemas_are_never_silently_truncated",
         "test_provider_contract.ConstrainedRequests.test_cache_counts_are_a_subset_of_input_and_cannot_consume_arbitrary_strings",
         "test_provider_contract.ConstrainedRequests.test_run_cost_denial_precedes_http_and_controls_retries",
-        "test_provider_contract.ConstrainedRequests.test_chat_does_not_send_an_extra_prompt_to_the_provider_specific_count_extension"
+        "test_provider_contract.ConstrainedRequests.test_chat_does_not_send_an_extra_prompt_to_the_provider_specific_count_extension",
+        "test_provider_response_boundaries.ResponseBoundaries.test_fragmented_utf8_and_multiple_text_blocks_keep_only_answer",
+        "test_provider_response_boundaries.ResponseBoundaries.test_truncation_transport_failure_trailing_event_and_extra_json_never_pass",
+        "test_provider_response_boundaries.ResponseBoundaries.test_valid_json_does_not_hide_malformed_or_unknown_parts",
+        "test_provider_response_boundaries.ResponseBoundaries.test_refusal_tool_and_unfinished_output_cannot_approve_valid_prefix",
+        "test_provider_response_boundaries.ResponseBoundaries.test_invalid_reasoning_marker_and_multiple_candidates_are_rejected",
+        "test_malformed_plan_recovery.MalformedPlanRecovery.test_valid_repair_is_reviewed_once_and_stops",
+        "test_malformed_plan_recovery.MalformedPlanRecovery.test_exhaustion_preserves_reviewed_peer_and_cannot_restart_attempts",
+        "test_provider_output_capacity.ProviderOutputCapacity.test_planner_keeps_attempt_and_spent_budget_then_resumes_with_explicitly_changed_profile"
       ],
-      "coverage": "partial",
-      "outstanding": "Explicit response and streaming truncation need separate coverage."
+      "coverage": "direct"
     },
     {
       "id": "GIT-439",

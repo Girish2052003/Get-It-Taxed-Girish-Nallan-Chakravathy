@@ -198,6 +198,84 @@ def _finite_float(value):
     return number
 
 
+def _native_answer(protocol, response, metadata):
+    """Validate all parts before parsing any text as an audit proposal."""
+    def reject():
+        raise ProviderError("The model response did not contain a complete text answer.")
+
+    def unfinished():
+        metadata["completion_state"] = "incomplete"
+        raise ModelResponseIncomplete(metadata)
+
+    def objects(parts, *, single=False):
+        if (not isinstance(parts, list) or not parts or (single and len(parts) != 1)
+                or not all(isinstance(item, dict) for item in parts)):
+            reject()
+        return parts
+
+    def check_message(message):
+        if not isinstance(message, dict):
+            reject()
+        if (message.get("refusal") or message.get("tool_calls") or message.get("function_call")
+                or message.get("status", "completed") != "completed"):
+            unfinished()
+
+    if not isinstance(response, dict):
+        reject()
+    if response.get("error"):
+        unfinished()
+    if protocol in ("openai_chat", "ollama"):
+        envelope = objects(response.get("choices"), single=True)[0] if protocol == "openai_chat" else response
+        message = envelope.get("message")
+        check_message(message)
+        if not isinstance(message.get("content"), str):
+            reject()
+        return message["content"]
+
+    text = []
+    if protocol == "openai_responses":
+        for item in objects(response.get("output")):
+            check_message(item)
+            kind = item.get("type", "message")
+            if kind == "reasoning" and not item.get("content"):
+                continue
+            if kind != "message":
+                unfinished()
+            for block in objects(item.get("content")):
+                if block.get("type") == "refusal":
+                    unfinished()
+                if block.get("type") != "output_text":
+                    reject()
+                text.append(block.get("text"))
+    elif protocol == "anthropic":
+        for block in objects(response.get("content")):
+            kind = block.get("type")
+            if kind in ("tool_use", "server_tool_use", "refusal"):
+                unfinished()
+            if kind == "thinking" and isinstance(block.get("thinking"), str):
+                continue
+            if kind == "redacted_thinking" and isinstance(block.get("data"), str):
+                continue
+            if kind != "text":
+                reject()
+            text.append(block.get("text"))
+    elif protocol == "gemini":
+        content = objects(response.get("candidates"), single=True)[0].get("content")
+        if not isinstance(content, dict):
+            reject()
+        for block in objects(content.get("parts")):
+            if any(k in block for k in ("functionCall", "functionResponse", "executableCode", "codeExecutionResult")):
+                unfinished()
+            if (not isinstance(block.get("text"), str) or type(block.get("thought", False)) is not bool
+                    or "inlineData" in block or "fileData" in block):
+                reject()
+            if not block.get("thought"):
+                text.append(block["text"])
+    if not text or not all(isinstance(value, str) for value in text):
+        reject()
+    return "".join(text)
+
+
 def parse_json(text: str):
     text = text.strip()
     if text.startswith("```") and text.endswith("```"):
@@ -205,7 +283,7 @@ def parse_json(text: str):
     try:
         return json.loads(text, object_pairs_hook=_unique_pairs, parse_float=_finite_float,
                           parse_constant=lambda value: (_ for _ in ()).throw(ValueError(value)))
-    except (ValueError, json.JSONDecodeError) as exc:
+    except (ValueError, RecursionError) as exc:
         raise ProviderError("The model returned invalid JSON; no proposed values were accepted.") from exc
 
 
@@ -350,6 +428,8 @@ class ProviderGateway:
                 with client.stream(method, url, json=body, headers=headers) as response:
                     if response.status_code >= 300:
                         raise ProviderUnavailable(f"Model endpoint returned HTTP {response.status_code}. Check credentials, model and supported settings.")
+                    if response.headers.get("content-type", "").partition(";")[0].strip().lower() == "text/event-stream":
+                        raise ProviderUnavailable("The model endpoint returned events instead of one complete JSON response.")
                     parts, total = [], 0
                     for part in response.iter_bytes():
                         total += len(part)
@@ -360,7 +440,7 @@ class ProviderGateway:
                                       parse_constant=_finite_float)
         except ProviderError:
             raise
-        except (httpx.HTTPError, ValueError, OSError) as exc:
+        except (httpx.HTTPError, ValueError, OSError, RecursionError) as exc:
             # Provider bodies can contain the whole submitted prompt or API key.
             raise ProviderUnavailable("The model request failed or returned unreadable data. No result was accepted.") from exc
 
@@ -509,38 +589,29 @@ class ProviderGateway:
         response = self._http("POST", url, profile, body)
         metadata = _response_metadata(protocol, response, role, limit)
         record_response = getattr(self.budget, "record_response", None)
-        if callable(record_response):
-            record_response(metadata)
-        if metadata["capacity_limited"]:
-            # A syntactically valid prefix can still omit required content. An
-            # explicit capacity stop must be handled before JSON acceptance.
-            raise ModelOutputCapacityExceeded(metadata)
-        if metadata["completion_state"] == "incomplete":
-            # Filtering, refusal, asynchronous/in-progress state, tool calls,
-            # or an unrecognized explicit stop cannot certify a valid prefix.
-            # Missing markers remain compatible with existing custom endpoints.
-            raise ModelResponseIncomplete(metadata)
         try:
+            # Stop metadata takes priority over a syntactically valid prefix.
+            if metadata["capacity_limited"]:
+                raise ModelOutputCapacityExceeded(metadata)
+            if metadata["completion_state"] == "incomplete":
+                raise ModelResponseIncomplete(metadata)
             if protocol == "json_http":
-                text = extract_response(response, request["response_path"])
-            elif protocol == "openai_chat":
-                text = response["choices"][0]["message"]["content"]
-            elif protocol == "openai_responses":
-                text = "".join(part["text"] for output in response.get("output", []) for part in output.get("content", []) if part.get("type") == "output_text")
-            elif protocol == "anthropic":
-                text = "".join(part["text"] for part in response["content"] if part.get("type") == "text")
-            elif protocol == "gemini":
-                text = "".join(part.get("text", "") for part in response["candidates"][0]["content"]["parts"] if not part.get("thought"))
+                try:
+                    text = extract_response(response, request["response_path"])
+                except (KeyError, IndexError, TypeError) as exc:
+                    raise ProviderError("The model response did not contain a complete answer.") from exc
             else:
-                text = response["message"]["content"]
-            if isinstance(text, str):
-                result = parse_json(text)
-            elif protocol == "json_http" and isinstance(text, (dict, list)):
-                result = text
-            else:
-                raise ProviderError("The model answer is not JSON text or a JSON value.")
-        except (KeyError, IndexError, TypeError) as exc:
-            raise ProviderError("The model response did not contain a complete answer.") from exc
+                text = _native_answer(protocol, response, metadata)
+        finally:
+            # Keep one redacted receipt, including any conflicting block status.
+            if callable(record_response):
+                record_response(metadata)
+        if isinstance(text, str):
+            result = parse_json(text)
+        elif protocol == "json_http" and isinstance(text, (dict, list)):
+            result = text
+        else:
+            raise ProviderError("The model answer is not JSON text or a JSON value.")
         _validate_shape(result, schema)
         return result
 

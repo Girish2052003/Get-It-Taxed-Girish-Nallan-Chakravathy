@@ -329,6 +329,14 @@ of an old semantic approval under a new request contract.
 
 An OpenAI-compatible Chat profile may select `token_limit_parameter: "max_completion_tokens"` or `"max_tokens"`. The gateway sends exactly that field with the profile's `max_output_tokens` limit. It rejects attempts to override either token limit through arbitrary request fields. Other protocols use their own defined output-limit field. No provider or model fallback is implicit.
 
+### Complete responses and interrupted transfers
+
+Audit requests ask for a single JSON answer. HTTP byte chunks can split a UTF-8 character. The engine reads the bounded body to completion before accepting any proposal. A broken transport, an event stream, an extra JSON envelope or an incomplete envelope leaves the charged request without an accepted result. The application does not implement incremental SSE execution.
+
+The native response adapters validate the complete list of answer blocks. A valid JSON prefix cannot conceal an unfinished message, refusal, tool action, malformed part or conflicting additional candidate. Recognized reasoning blocks are separate from the proposed text. Text parts are assembled before JSON and schema checks. A clean stop followed by malformed proposal data uses the ordinary bounded repair policy. An explicit interruption pauses the attempt with the original budget. Custom JSON mappings continue to use their declared response path.
+
+The tests in `test_provider_response_boundaries.py` exercise complete and interrupted byte streams, malformed suffixes and contradictory native content with controlled endpoints. These tests make no claim about model accuracy on live financial work.
+
 ## Model catalogue and capabilities
 
 `models.catalog {profile?:object,profile_id?:string,refresh?:bool}` resolves a supplied draft or saved profile and returns `{models:[{id,name,capabilities,evidence}],complete,cached,stale?,fetched_at?,expires_epoch?,refresh_error?}`. It follows supported pagination within a request budget; missing IDs or incomplete pages cannot become a complete refresh. Failed refresh can return an explicitly stale earlier complete cache. Cache identity includes endpoint/protocol/model, credential account and declarative mappings without exposing credential values.
