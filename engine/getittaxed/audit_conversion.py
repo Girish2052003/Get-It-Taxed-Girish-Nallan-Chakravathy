@@ -174,8 +174,10 @@ def expression_guard(row, expression):
     """Do not combine converted and raw dimensions in untyped arithmetic."""
     from .expressions import inspect_expression
     from .execution import need
+    if not row.get("conversion_basis"):
+        return
     used = inspect_expression(expression)["variables"]
-    need(not used.intersection(row.get("conversion_basis", {})), "ambiguous",
+    need(not used.intersection(row["conversion_basis"]), "ambiguous",
          "Arithmetic on already converted fields requires a separate compatible-dimension expression contract")
 
 
