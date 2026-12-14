@@ -12,6 +12,9 @@ public partial class MainWindow
 {
     private void ExerciseTheme()
     {
+#if WINDOWS
+        LearningRequire(WsColor(BrandAccent).IsFrozen, "A new theme color must be ready before layout.");
+#endif
         var action = new Button { Content = "Check", Background = WsColor(BrandAccent) };
         PreviewAdaptiveVisuals(new() { ["theme"] = "light", ["material"] = "auto", ["gradients"] = true });
         ApplyVisualTree(action);
@@ -19,6 +22,11 @@ public partial class MainWindow
             VisualShell.Background is RadialGradientBrush && action.Background is LinearGradientBrush &&
             Contrast(SidebarSelectedText, SidebarSelected) >= 4.5,
             "The default light theme lost its accent, depth or readable navigation.");
+#if WINDOWS
+        LearningRequire(action.Background.IsFrozen && Background.IsFrozen && VisualShell.Background.IsFrozen &&
+            Resources["Ink"] is SolidColorBrush { IsFrozen: true } && Resources["ButtonForegroundPointerOver"] is SolidColorBrush { IsFrozen: true },
+            "Windows theme brushes were still mutable when a control received them.");
+#endif
         PreviewAdaptiveVisuals(new() { ["theme"] = "dark", ["gradients"] = false, ["material"] = "solid" });
         ApplyVisualTree(action);
         LearningRequire(Palette.Dark && Background is SolidColorBrush paint && paint.Color.A == 255 &&

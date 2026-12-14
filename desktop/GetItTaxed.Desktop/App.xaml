@@ -147,12 +147,12 @@
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="Margin" Value="0,2" />
+            <Setter Property="Margin" Value="0,2,0,0" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="RadioButton">
                         <Border x:Name="Selection" Background="{TemplateBinding Background}"
-                                CornerRadius="{DynamicResource InterfaceCorners}" Padding="10,9" BorderThickness="1"
+                                CornerRadius="{DynamicResource InterfaceCorners}" Padding="10,7" BorderThickness="1"
                                 BorderBrush="Transparent">
                             <ContentPresenter RecognizesAccessKey="True" TextElement.Foreground="{TemplateBinding Foreground}" />
                         </Border>

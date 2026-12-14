@@ -55,6 +55,9 @@ public partial class MainWindow
 #endif
         fill.GradientStops.Add(new GradientStop(BrushFor(Palette.Accent).Color, 0));
         fill.GradientStops.Add(new GradientStop(BrushFor(end).Color, 1));
+#if WINDOWS
+        fill.Freeze();
+#endif
         return fill;
     }
 
@@ -73,6 +76,9 @@ public partial class MainWindow
 #endif
         glow.GradientStops.Add(new GradientStop(BrushFor(center).Color, 0));
         glow.GradientStops.Add(new GradientStop(BrushFor(edge).Color, 1));
+#if WINDOWS
+        glow.Freeze();
+#endif
         return glow;
     }
 

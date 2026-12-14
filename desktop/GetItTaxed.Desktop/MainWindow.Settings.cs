@@ -200,7 +200,7 @@ public partial class MainWindow
         {
             "online" => settings.Flag("allow_remote_ai") ? "Online · remote AI allowed" : "Online · remote AI off",
             "local" => "Local network · private addresses",
-            _ => "Offline · this computer only",
+            _ => "Offline · local only",
         };
     }
 

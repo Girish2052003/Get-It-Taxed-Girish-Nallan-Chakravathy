@@ -11,7 +11,7 @@ permissions:
   contents: read
 jobs:
   prepare-upgrade:
-    if: github.repository == 'Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy' && github.event.before == '04371c729bf3a35de7527f65a598f54822c61948'
+    if: github.repository == 'Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy' && github.event.before == 'a05299bbb0984f2d5aafd4109445b0f6087fed93'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -182,6 +182,10 @@ jobs:
             private async Task CaptureForReviewAsync()
             {
                 if (IntelligenceProbe) return;
+                AppDomain.CurrentDomain.UnhandledException += (_, e) => RecordLayout("Unhandled " + e.ExceptionObject);
+        #if WINDOWS
+                Dispatcher.UnhandledException += (_, e) => RecordLayout("Dispatcher " + e.Exception);
+        #endif
                 try
                 {
                     for (int i = 0; i < 180 && !(ready && wsConfig.ContainsKey("effective")); i++) await Task.Delay(250);

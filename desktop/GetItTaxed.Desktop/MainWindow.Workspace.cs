@@ -56,12 +56,19 @@ public partial class MainWindow
     private JsonObject WsEffective => wsConfig["effective"] as JsonObject ?? new();
     private static string WsText(TextBox box) => (box.Text ?? "").Trim();
     private static string WsValue(JsonNode? value) => value?.ToString() ?? "—";
-    private static SolidColorBrush WsColor(string hex) =>
+    private static SolidColorBrush WsColor(string hex)
+    {
 #if WINDOWS
-        new((Color)ColorConverter.ConvertFromString(hex));
+        // WPF can seal a deferred resource the first time a TextBlock draws it.
+        // Complete that work now, before any control inherits this brush. Theme
+        // changes replace whole brushes, so their contents never need to change.
+        var color = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
+        color.Freeze();
+        return color;
 #else
-        new(Color.Parse(hex));
+        return new(Color.Parse(hex));
 #endif
+    }
     private static void WsVisible(Element node, bool visible)
     {
 #if WINDOWS
