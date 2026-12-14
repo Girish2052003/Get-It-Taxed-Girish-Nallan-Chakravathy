@@ -272,3 +272,70 @@ class SalesReturnReports(unittest.TestCase):
                 self.assertFalse(self.execute(task, "unresolved").get("writes"))
             else:
                 self.assertEqual("50", self.execute(task)["value"][0][3])
+
+    def format_ratio(self, styles, dependent=False):
+        wb = load_workbook(self.template)
+        for loc, code in styles.items():
+            wb.active[loc].number_format = code
+        wb.save(self.template)
+        wb.close()
+        task = self.plan()
+        if dependent:
+            other = {"id": "downstream", "sheet": task["sheet"], "target": "Z151",
+                     "depends_on": [task["id"]], "operation": {"type": "formula"}}
+            plan = {**self.planned, "tasks": [task, other]}
+            self.context["cell_input_policy"] = execution.build_cell_input_policy(
+                plan, workbooks.inspect_template(self.template))
+        return task
+
+    def test_fraction_written_only_for_scaling_formats_and_rechecked(self):
+        self.item()
+        task = self.format_ratio({"G8": "0.00%"})
+        result = self.execute(task)
+        ratio, = (w for w in result["writes"] if w["cell"] == "G8")
+        self.assertEqual((ratio["value"], ratio["unit"]), ("0.3333", "fraction"))
+        self.assertEqual(result["value"][0][4], ratio["value"])
+        self.assertEqual(result["evidence"]["return_percentage_storage"][0]["percentage_points"], "33.33")
+        for field, altered in (("unit", "percent_points"), ("value", "33.33")):
+            fake = copy.deepcopy(result)
+            next(w for w in fake["writes"] if w["cell"] == "G8")[field] = altered
+            self.assertFalse(execution.verify_task(task, fake, self.context)["passed"])
+        del result["evidence"]["return_percentage_storage"]
+        self.assertFalse(execution.verify_task(task, result, self.context)["passed"])
+
+    def test_return_percent_never_inferred_from_literal_conditional_or_consumed_cells(self):
+        self.item()
+        for code, downstream in (('0.00"%"', False), ('0.00\\%', False), ('0.00%%', False),
+                                 ('[>1]0.00%;0.00', False), ('0.00%', True)):
+            with self.subTest(code=code, downstream=downstream):
+                task = self.format_ratio({"G8": code}, downstream)
+                result = self.execute(task)
+                ratio, = (w for w in result["writes"] if w["cell"] == "G8")
+                self.assertEqual((ratio["value"], ratio["unit"]), ("33.33", "percent_points"))
+                self.assertNotIn("return_percentage_storage", result["evidence"])
+
+    def test_multiple_percentage_cells_use_their_own_current_styles(self):
+        self.customer()
+        task = self.format_ratio({"G7": "0.0%", "G8": "General", "J8": "0%"})
+        result = self.execute(task, "partial")
+        writes = {w["cell"]: (w["value"],w.get("unit")) for w in result["writes"]}
+        self.assertEqual(writes["G7"], ("0.1375", "fraction"))
+        self.assertEqual(writes["G8"], ("16.67", "percent_points"))
+        self.assertEqual(writes["J8"], ("0.02", "fraction"))
+        self.assertEqual(len(result["evidence"]["return_percentage_storage"]), 2)
+
+    def test_saved_return_ratio_matches_rounded_points_and_keeps_membership(self):
+        self.item(sales=[["01", 100000, "One", 5, 0]], returns=[["01", -25001, "One", -3, 0]])
+        self.format_ratio({"G8": "0.00%"})
+        subprocess.run([sys.executable, "-B", "-m", "getittaxed", "run", "--mode", "deterministic",
+                        "--data-dir", str(self.root / "state"), "--source", str(self.src),
+                        "--template", str(self.template), "--output", str(self.root / "out")],
+                       capture_output=True, timeout=85)
+        run = json.loads(next((self.root / "state").glob("runs/*/run.json")).read_text())
+        self.assertEqual(6, run["summary"]["verified_cells"], run.get("issues", [])[:2])
+        saved = load_workbook(run["reports"][0], data_only=True)
+        self.assertEqual("01", saved.active["D8"].value)
+        self.assertEqual(0.25, saved.active["G8"].value)
+        self.assertEqual("0.00%", saved.active["G8"].number_format)
+        self.assertEqual(25001, saved.active["F8"].value)
+        saved.close()

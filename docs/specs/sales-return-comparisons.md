@@ -62,3 +62,19 @@ Synthetic workbooks exercise the saved workbook, original captions and spacer
 protection, long exact display values, mixed groups, missing values, zeros,
 cross-office isolation, threshold changes, calendar conflicts and receipt
 tampering. The coverage is finite and depends on these export conventions.
+
+## Percentage display in saved return schedules
+
+When the destination number format multiplies by 100, a verified return of
+33.33 percentage points is saved as 0.3333. The displayed value is then
+33.33%. The exact membership test and the requested rounding of the ratio
+happen first. A plain number or an escaped percent symbol keeps the value in
+percentage points. The report evidence records each converted address,
+original points, stored fraction and actual format. An independent check
+rebuilds each spelling and verifies the exact ratio before saving.
+
+This conversion applies only to terminal return listings with a committed
+template, a blank destination, a known unconditional percentage format and
+no data validation on that worksheet. No dependent task can consume a newly
+converted value. A conditional override, missing format evidence or ambiguous
+unit still goes through the original publication checks.

@@ -1248,7 +1248,11 @@
         "test_price_reports.ObservedPrices.test_unapproved_switches_of_measure_variance_or_placement_fail_grounding",
         "test_price_reports.ObservedPrices.test_published_partial_keeps_ambiguity_spacer_and_original_text",
         "test_price_reports.ObservedPrices.test_order_checks_both_edges_retains_missing_evidence_and_blocks_code_guess",
-        "test_price_reports.ObservedPrices.test_order_never_uses_ambiguous_dates_unreconciled_facts_or_modified_range"
+        "test_price_reports.ObservedPrices.test_order_never_uses_ambiguous_dates_unreconciled_facts_or_modified_range",
+        "test_sales_return_reports.SalesReturnReports.test_fraction_written_only_for_scaling_formats_and_rechecked",
+        "test_sales_return_reports.SalesReturnReports.test_return_percent_never_inferred_from_literal_conditional_or_consumed_cells",
+        "test_sales_return_reports.SalesReturnReports.test_multiple_percentage_cells_use_their_own_current_styles",
+        "test_sales_return_reports.SalesReturnReports.test_saved_return_ratio_matches_rounded_points_and_keeps_membership"
       ],
       "coverage": "partial",
       "outstanding": "Explicit currency columns guard reductions and selected percentage formats are checked. Prove conversions, mixed measurement units and currency propagation for all other financial paths."
@@ -4341,7 +4345,11 @@
         "test_price_reports.ObservedPrices.test_unapproved_switches_of_measure_variance_or_placement_fail_grounding",
         "test_price_reports.ObservedPrices.test_published_partial_keeps_ambiguity_spacer_and_original_text",
         "test_price_reports.ObservedPrices.test_order_checks_both_edges_retains_missing_evidence_and_blocks_code_guess",
-        "test_price_reports.ObservedPrices.test_order_never_uses_ambiguous_dates_unreconciled_facts_or_modified_range"
+        "test_price_reports.ObservedPrices.test_order_never_uses_ambiguous_dates_unreconciled_facts_or_modified_range",
+        "test_sales_return_reports.SalesReturnReports.test_fraction_written_only_for_scaling_formats_and_rechecked",
+        "test_sales_return_reports.SalesReturnReports.test_return_percent_never_inferred_from_literal_conditional_or_consumed_cells",
+        "test_sales_return_reports.SalesReturnReports.test_multiple_percentage_cells_use_their_own_current_styles",
+        "test_sales_return_reports.SalesReturnReports.test_saved_return_ratio_matches_rounded_points_and_keeps_membership"
       ],
       "coverage": "direct"
     },

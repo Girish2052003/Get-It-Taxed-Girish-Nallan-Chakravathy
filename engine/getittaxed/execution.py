@@ -440,7 +440,7 @@ def build_cell_input_policy(plan, template):
                           **({"column_offsets": offsets} if offsets != list(range(len(offsets))) else {})})
     dependent = {name for t in plan["tasks"] for name in t.get("depends_on", [])}
     presentation = [t["id"] for t in plan["tasks"] if t["id"] not in dependent
-                    and _observed_listing(t["operation"])]
+                    and (_observed_listing(t["operation"]) or "sales_return_report" in t["operation"])]
     return {"version": 1, "template_sha256": template["sha256"], "static_cells": sorted(set(static)),
             **({"presentation_tables": presentation} if presentation else {}),
             "verified_blank_cells": sorted(set(verified_blanks)),
@@ -1543,6 +1543,65 @@ def _known_order_keys(matrix, operation):
                  "Output ordering has an unresolved key; the complete table order cannot be proved")
 
 
+def _return_percentages(task, context, matrix, writes, evidence, *, verify):
+    """Preserve the rounded result in the unit required by a terminal return schedule."""
+    from .number_formats import SnapshotNumberFormats, analyze_number_format, check_write_format
+
+    op = task["operation"]
+    if not op.get("sales_return_report") or not any(w.get("unit") == "percent_points" for w in writes):
+        return
+    policy = load_cell_input_policy(context) or {}
+    if task["id"] not in policy.get("presentation_tables", []):
+        return
+    template = inspect_template(context["template_path"])
+    need(template["sha256"] == policy.get("template_sha256"), "input_integrity", "Changed return report template")
+    page = next(s for s in template["sheets"] if s["name"] == task["sheet"])
+    if page.get("data_validations"):
+        return
+    formats = SnapshotNumberFormats(page, template["metadata"]["number_formats"])
+    top, left = coordinates(task["target"])
+    offsets = query_output_offsets(op)
+    proofs = []
+    for w in writes:
+        if w["kind"] != "value" or w.get("value_type") != "decimal" or w.get("unit") != "percent_points":
+            continue
+        loc = w["cell"]
+        if formats.cells.get(loc, {}).get("kind", "blank") != "blank":
+            continue
+        fields = formats.fields(loc)
+        if fields.get("number_format_status") != "resolved":
+            continue
+        pattern = fields["number_format"]
+        display = analyze_number_format(pattern, w["value"])
+        if display["status"] != "resolved" or display["conditional"] or not display["percentage_scaling"]:
+            continue
+        row, col = coordinates(loc)
+        i, j = row - top, offsets.index(col - left)
+        raw = w["value"]
+        need(matrix[i][j] == raw and op["columns"][j].get("unit") == "percent_points",
+             "input_integrity", "The projection does not establish percentage points")
+        points = number(raw)
+        if verify:
+            # Independent string placement, preserving the original declared scale.
+            whole, _, digits = decimal_string(points.copy_abs()).partition(".")
+            whole = whole.zfill(3)
+            fraction = ("-" if points < 0 else "") + str(int(whole[:-2])) + "." + whole[-2:] + digits
+        else:
+            sign, digits, exponent = points.as_tuple()
+            fraction = decimal_string(Decimal((sign, digits, exponent - 2)))
+        need(Fraction(number(fraction)) * 100 == Fraction(points),
+             "input_integrity", "Fraction storage would alter the independently calculated return percentage")
+        converted = {**w, "unit": "fraction", "value": fraction}
+        issue, observed = check_write_format(converted, fields, overrides=formats.overrides)
+        if issue or not observed or not observed.get("format_analysis", {}).get("percentage_scaling"):
+            continue
+        w.update(converted)
+        matrix[i][j] = fraction
+        proofs.append({"cell": loc, "percentage_points": raw, "fraction": fraction, "number_format": pattern})
+    if proofs:
+        evidence["return_percentage_storage"] = proofs
+
+
 def _observed_decimals(task, context, rows, matrix, writes, evidence, *, verify):
     from .number_formats import SnapshotNumberFormats
     from .observed_precision import project_observed
@@ -2085,6 +2144,7 @@ def execute_task(task, context):
             if _observed_listing(op) or "sales_return_report" in op:
                 if _observed_listing(op):
                     _observed_decimals(task, context, rows, value, writes, evidence, verify=False)
+                _return_percentages(task, context, value, writes, evidence, verify=False)
                 _withhold_unrepresentable_amounts(task, rows, value, writes, evidence)
             if op.get("group_by"):
                 evidence.update(groups=groups, output_records=sum(g["included"] for g in groups))
@@ -2219,6 +2279,7 @@ def verify_task(task, result, context):
             if _observed_listing(op) or "sales_return_report" in op:
                 if _observed_listing(op):
                     _observed_decimals(task, context, rows, expected, writes, evidence, verify=True)
+                _return_percentages(task, context, expected, writes, evidence, verify=True)
                 _withhold_unrepresentable_amounts(task, rows, expected, writes, evidence)
             unknown = partial_output_cells(task, op, expected)
             check("partial_output_completeness", partial == bool(unknown))
