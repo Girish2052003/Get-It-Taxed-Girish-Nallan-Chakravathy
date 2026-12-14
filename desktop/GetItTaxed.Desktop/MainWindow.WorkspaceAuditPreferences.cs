@@ -30,7 +30,7 @@ public partial class MainWindow
         auditPreferences.Children.Add(useAuditPreferences);
         var details = new StackPanel();
         auditPreferences.Children.Add(details);
-        WsLabel(details, "Use names saved under Workspace settings. Leave either name blank if unused. The master and source evidence still determine financial scope and branches. The profile can change which hidden files are indexed.");
+        WsLabel(details, "Enter the names you saved in Workspace settings. Leave unused names blank. The template and records decide what to audit. Saved settings can change whether hidden files are included.");
         var fields = WsRow(details);
         WsField(fields, "Company profile name", auditPreferenceCompany, 230);
         WsField(fields, "Workspace profile name", auditPreferenceWorkspace, 230);
@@ -54,12 +54,18 @@ public partial class MainWindow
         useAuditPreferences.Checked += (_, _) => Changed();
         useAuditPreferences.Unchecked += (_, _) => Changed();
         foreach (var choice in auditModeButtons.Values) choice.Checked += (_, _) => InvalidateAuditPreferences();
+        auditPreferenceCompany.TextChanged += (_, _) => InvalidateAuditPreferences();
+        auditPreferenceWorkspace.TextChanged += (_, _) => InvalidateAuditPreferences();
 #else
         useAuditPreferences.IsCheckedChanged += (_, _) => Changed();
         foreach (var choice in auditModeButtons.Values) choice.IsCheckedChanged += (_, _) => InvalidateAuditPreferences();
+        // A delayed TextChanged can invalidate a review of the newly entered name.
+        foreach (var input in new[] { auditPreferenceCompany, auditPreferenceWorkspace })
+            input.PropertyChanged += (_, change) =>
+            {
+                if (change.Property == TextBox.TextProperty) InvalidateAuditPreferences();
+            };
 #endif
-        auditPreferenceCompany.TextChanged += (_, _) => InvalidateAuditPreferences();
-        auditPreferenceWorkspace.TextChanged += (_, _) => InvalidateAuditPreferences();
         Changed();
     }
 

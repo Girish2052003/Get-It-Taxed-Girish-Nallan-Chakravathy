@@ -5,8 +5,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: desktop-layout-${{ github.ref }}
-  cancel-in-progress: true
+  group: desktop-layout-${{ github.sha }}
+  cancel-in-progress: false
 jobs:
   layout:
     name: Display ${{ matrix.project }}
