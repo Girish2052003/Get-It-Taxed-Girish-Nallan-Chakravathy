@@ -64,7 +64,7 @@ public sealed partial class MainWindow
         intelligenceCompanyChoices.SelectionChanged += (_, _) => SelectIntelligenceCompany();
         LearningField(status, "Company", intelligenceCompany);
         intelligenceCompany.TextChanged += (_, _) => IntelligenceCompanyChanged();
-        status.Children.Add(intelligenceStatus);
+        status.Children.Add(new Expander { Header = "Learning details", Content = intelligenceStatus });
         var statusButtons = Row(status);
         intelligenceRefreshButton = LearningAction(statusButtons, "Refresh learning", () => RefreshIntelligenceAsync(), mutation: false);
         LearningAction(statusButtons, "Check learning", CheckIntelligenceAsync);

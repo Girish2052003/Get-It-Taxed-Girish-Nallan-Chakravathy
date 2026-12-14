@@ -235,7 +235,7 @@ public partial class MainWindow
                 label.FontSize = size;
                 label.TextWrapping = TextWrapping.Wrap;
                 label.FontFamily = visualFont!;
-                label.Foreground = BrushFor(onAccent ? Palette.OnAccent : Palette.Text);
+                label.Foreground = BrushFor(onAccent ? Palette.OnAccent : label == wsPlaceholder || label == wsPromptHint ? Palette.Muted : Palette.Text);
                 if (basis.Size <= 15) label.FontWeight = Weight(style);
             }
             else if (element is Border border) StyleSurface(border, style);
@@ -349,7 +349,11 @@ public partial class MainWindow
     {
         if (visualDesign is not { } style) return;
         bool colored = control.Background is SolidColorBrush fill && fill.Color == BrushFor(Palette.Accent).Color;
-        control.BorderBrush = BrushFor(active ? colored ? Palette.OnAccent : Palette.Focus : Palette.Border);
+        bool subtle = control == wsPrompt || control == GuideToggle || control == VisualToggle ||
+            control == wsSend || control == wsAttach || control == wsPickFolder || control == wsRemove ||
+            (control is Button button && button.Parent == wsShortcuts);
+        control.BorderBrush = !active && subtle && !Palette.HighContrast ? Brushes.Transparent :
+            BrushFor(active ? colored ? Palette.OnAccent : Palette.Focus : Palette.Border);
         control.BorderThickness = new Thickness(active ? style.FocusWidth : Math.Max(1, style.Line));
     }
 

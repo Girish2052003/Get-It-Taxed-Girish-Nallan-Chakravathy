@@ -177,10 +177,21 @@ public partial class MainWindow
                 double scale = percent / 100.0;
                 var area = FitWorkArea(0, 0, 1190, 820, 0, 0, 1366 / scale, 728 / scale, true);
                 Width = area.Width; Height = area.Height;
+                // A window manager can acknowledge a resize after the UI queue goes idle.
+                // Wait for the new native frame before measuring the controls it contains.
+                for (int attempt = 0; attempt < 100; attempt++)
+                {
+                    await AwaitProbeLayoutAsync();
+                    if (Math.Abs(ShellWidth - area.Width) <= 1 && Math.Abs(ShellHeight - area.Height) <= 1
+                        && VisualShell.ColumnDefinitions[0].ActualWidth <= SidebarLimit(area.Width) + 1) break;
+                    await Task.Delay(20);
+                }
                 await AwaitProbeLayoutAsync();
+                LearningRequire(Math.Abs(ShellWidth - area.Width) <= 1 && Math.Abs(ShellHeight - area.Height) <= 1,
+                    $"The desktop did not resize to {area.Width} by {area.Height}. Got {ShellWidth} by {ShellHeight}.");
                 CheckPage("Workspace");
                 double sidebar = VisualShell.ColumnDefinitions[0].ActualWidth;
-                LearningRequire(sidebar <= SidebarLimit(area.Width) + 1, "The saved sidebar took over the workspace.");
+                LearningRequire(sidebar <= SidebarLimit(area.Width) + 1, $"The saved sidebar took {sidebar} of {ShellWidth}.");
                 CheckAction(wsPrompt, "Question box");
                 CheckAction(wsSend, "Send");
                 CheckAction(wsAttach, "Add file");

@@ -36,14 +36,13 @@ public partial class MainWindow
     private void InitializeModelDiscovery()
     {
         var panel = new StackPanel();
-        panel.Children.Add(new TextBlock { Text = "Model catalogue and capabilities", Style = (Style)FindResource("CardTitle") });
         panel.Children.Add(new TextBlock
         {
-            Text = "Refresh the models currently offered by your selected endpoint. Capabilities come from its metadata or an explicit synthetic probe. Unknown controls stay unknown; model names do not establish support. Save your connection policy before refreshing remote models.",
+            Text = "Save your network settings first. Then refresh the list to see which models are available and what they can do.",
             Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 5, 0, 8)
         });
-        autoCatalogue = new CheckBox { Content = "Automatically refresh the selected provider catalogue", IsChecked = true };
-        autoCapabilities = new CheckBox { Content = "Discover confirmed capabilities when the selected model changes", IsChecked = true };
+        autoCatalogue = new CheckBox { Content = "Keep the model list up to date", IsChecked = true };
+        autoCapabilities = new CheckBox { Content = "Check what a model supports when I select it", IsChecked = true };
         autoCapabilities.Checked += (_, _) => QueueModelDiscovery();
         catalogueMinutes = new TextBox { Text = "60", Width = 90, HorizontalAlignment = HorizontalAlignment.Left };
         panel.Children.Add(autoCatalogue); panel.Children.Add(autoCapabilities);
@@ -55,7 +54,7 @@ public partial class MainWindow
         panel.Children.Add(buttons);
         discoveryStatus = new TextBlock { TextWrapping = TextWrapping.Wrap, Style = (Style)FindResource("Hint"), Margin = new Thickness(0, 10, 0, 0) };
         panel.Children.Add(discoveryStatus);
-        ProvidersPage.Children.Add(new Border { Style = (Style)FindResource("Card"), Child = panel });
+        ProvidersPage.Children.Add(new Expander { Header = "Find and check models", Content = panel, Margin = new Thickness(0, 4, 0, 8) });
         var mapping = new StackPanel();
         mapping.Children.Add(new TextBlock { Text = "Optional field mappings for providers with a different metadata format. Add a text field for metadata_path, and an object named capability_fields containing lists of field names. Use your provider's documented names; credentials belong in the secure API key field.", Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap });
         metadataFields = new ProviderFieldsEditor();
@@ -84,8 +83,7 @@ public partial class MainWindow
             if (args.NewValue is true) QueueModelDiscovery(catalogue: true);
         };
         var hardware = new StackPanel();
-        hardware.Children.Add(new TextBlock { Text = "Automatic setup and hardware", Style = (Style)FindResource("CardTitle") });
-        automaticWorkers = new CheckBox { Content = "Automatically choose recommended workers for each new audit", IsChecked = true };
+        automaticWorkers = new CheckBox { Content = "Choose how many tasks can run at once for each audit", IsChecked = true };
         automaticWorkers.Checked += (_, _) => RefreshSettingsAvailability();
         automaticWorkers.Unchecked += (_, _) => RefreshSettingsAvailability();
         hardware.Children.Add(automaticWorkers);
@@ -97,7 +95,7 @@ public partial class MainWindow
         AddDiscoveryButton(hardwareButtons, "Measure hardware", RefreshHardwareRecommendationAsync);
         recommendedWorkersButton = AddDiscoveryButton(hardwareButtons, "Apply recommended workers", () => { ApplyRecommendedWorkers(); return Task.CompletedTask; });
         hardware.Children.Add(hardwareButtons);
-        RuntimePage.Children.Add(new Border { Style = (Style)FindResource("Card"), Child = hardware });
+        RuntimePage.Children.Add(new Expander { Header = "Check this computer", Content = hardware, Margin = new Thickness(0, 4, 0, 8) });
         RuntimePage.IsVisibleChanged += async (_, args) =>
         {
             if (args.NewValue is true && ready && !closing)

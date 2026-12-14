@@ -36,6 +36,8 @@ public partial class MainWindow
     private readonly Expander wsPreferences = new(), wsHistory = new(), wsTools = new();
     private readonly WrapPanel wsQuestionExamples = new(), wsShortcuts = new();
     private TextBlock wsPromptHint = null!, wsSourceName = null!;
+    private readonly TextBlock wsPlaceholder = new() { Margin = new Thickness(14, 11, 14, 0),
+        IsHitTestVisible = false, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Top };
     private Button wsAttach = null!, wsPickFolder = null!, wsRemove = null!, wsPast = null!, wsOpenTools = null!;
     private Button wsCountExample = null!, wsForecastExample = null!, wsIssuesExample = null!, wsEvidenceExample = null!;
     private readonly TextBlock wsStatus = new(), wsModeHint = new();
@@ -195,7 +197,10 @@ public partial class MainWindow
         wsPrompt.AcceptsReturn = true; wsPrompt.TextWrapping = TextWrapping.Wrap;
         wsPrompt.MinHeight = 64; wsPrompt.MaxHeight = 150;
         AutomationProperties.SetName(wsPrompt, "Ask a question. Enter to send, Shift and Enter for a new line.");
-        composer.Children.Add(wsPrompt);
+        var input = new Grid();
+        input.Children.Add(wsPrompt);
+        input.Children.Add(wsPlaceholder);
+        composer.Children.Add(input);
 
         var actions = new Grid();
         actions.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -245,6 +250,8 @@ public partial class MainWindow
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
 #endif
         wsPrompt.TextChanged += (_, _) => RefreshComposerContext();
+        wsPrompt.GotFocus += (_, _) => WsVisible(wsPlaceholder, false);
+        wsPrompt.LostFocus += (_, _) => WsVisible(wsPlaceholder, string.IsNullOrEmpty(wsPrompt.Text));
         wsSource.TextChanged += (_, _) =>
         {
             wsAccountingSign.SelectedIndex = 0;
@@ -428,6 +435,8 @@ public partial class MainWindow
         WsVisible(wsRemove, audit || hasSource);
         WsVisible(wsAttach, !audit); WsVisible(wsPickFolder, !audit);
         WsVisible(wsQuestionExamples, !writing && wsLast.Count == 0);
+        wsPlaceholder.Text = audit ? "Ask about this audit" : hasSource ? "Ask a question about this data" : "Ask a question";
+        WsVisible(wsPlaceholder, string.IsNullOrEmpty(wsPrompt.Text) && !wsPrompt.IsKeyboardFocusWithin);
         WsVisible(wsCountExample, !audit); WsVisible(wsForecastExample, !audit);
         WsVisible(wsIssuesExample, audit); WsVisible(wsEvidenceExample, audit);
         WsVisible(wsAnalyze, hasSource); WsVisible(wsPredict, hasSource);

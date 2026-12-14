@@ -224,9 +224,14 @@ public sealed partial class MainWindow
         finally { changingRun = false; RefreshActions(); }
     }
     private string SelectedReport() => (reportList.SelectedItem as ReportItem)?.Path ?? throw new InvalidOperationException("Select a generated report first.");
-    private async Task RefreshHistoryAsync()
+    // Navigation and an immediate report action can request the same list.
+    // Both must wait for the rows before reading the current selection.
+    private Task? historyRefresh;
+    private Task RefreshHistoryAsync() =>
+        historyRefresh is { IsCompleted: false } pending ? pending : historyRefresh = ReadHistoryRowsAsync();
+
+    private async Task ReadHistoryRowsAsync()
     {
-        if (refreshingHistory) return;
         refreshingHistory = true;
         try
         {

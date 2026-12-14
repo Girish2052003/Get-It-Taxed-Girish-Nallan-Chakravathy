@@ -17,7 +17,7 @@ public sealed partial class MainWindow
 
     private void BuildCorrectionPanel(Panel page)
     {
-        var panel = Section(page, "Review a report correction", "Explain what went wrong while reviewing your report. Optionally select your edited copy to compare changed cells. A fresh audit must check the method against the source before it becomes learning; typing a replacement amount never makes it true.");
+        var panel = OptionalSection(page, "Review a report correction", "Describe the problem. You can add an edited report to show what changed. A new audit must check the correction before the app can learn from it.");
         Field(panel, "What needs attention?", reviewCorrectionCategory);
         Field(panel, "Why do you think the result is wrong?", correctionReason);
         FileField(panel, "Your edited report (optional)", correctionEditedPath, false, "*.xlsx", "*.xlsm", "*.xltx");

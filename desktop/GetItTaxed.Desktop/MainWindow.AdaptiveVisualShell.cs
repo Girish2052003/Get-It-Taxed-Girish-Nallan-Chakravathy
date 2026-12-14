@@ -221,7 +221,7 @@ public partial class MainWindow
         VisualToggle.Content = VisualCulture.TwoLetterISOLanguageName is "en" or "iv"
             ? (sidebarHidden ? "☰  Menu" : "☰  Hide menu") : label;
         AdaptiveName(VisualToggle, label + ", Control F6");
-        VisualSplitter.Background = WsColor(Palette.Border);
+        VisualSplitter.Background = WsColor(Palette.HighContrast ? Palette.Border : Mix(Palette.Surface, Palette.Border, .22));
         // Keep a finite layout width for wrapping. Scroll sideways only as a last resort
         // when a large accessibility font or very small window cannot fit a form.
         bool narrow = width - renderedSidebar < Math.Max(465, style.Size * 25);
