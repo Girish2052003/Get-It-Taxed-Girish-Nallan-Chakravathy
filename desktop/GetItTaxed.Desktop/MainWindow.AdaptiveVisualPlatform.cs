@@ -20,25 +20,31 @@ public partial class MainWindow
 {
     private long loadSample;
     private double cpuTime;
-    private bool resourcePressure;
+    private bool haveCpuSample;
+    private readonly AdaptiveResourcePolicy resourcePolicy = new();
     private bool HardwareBusy()
     {
         long now = Environment.TickCount64;
-        if (now - loadSample < 3000 && loadSample != 0) return resourcePressure;
+        if (now - loadSample < 3000 && loadSample != 0) return resourcePolicy.Constrained;
         var memory = GC.GetGCMemoryInfo();
-        resourcePressure = memory.HighMemoryLoadThresholdBytes > 0 &&
-            memory.MemoryLoadBytes > .9 * memory.HighMemoryLoadThresholdBytes;
+        double? memoryRatio = memory.HighMemoryLoadThresholdBytes > 0 && memory.MemoryLoadBytes > 0
+            ? (double)memory.MemoryLoadBytes / memory.HighMemoryLoadThresholdBytes : null;
+        double? cpuRatio = null;
         try
         {
             using var process = Process.GetCurrentProcess();
             double cpu = process.TotalProcessorTime.TotalMilliseconds;
-            if (loadSample > 0 && cpu - cpuTime >= (now - loadSample) * .85 * Environment.ProcessorCount)
-                resourcePressure = true;
+            if (haveCpuSample && now > loadSample && cpu >= cpuTime)
+                cpuRatio = (cpu - cpuTime) / ((double)(now - loadSample) * Math.Max(1, Environment.ProcessorCount));
             cpuTime = cpu;
+            haveCpuSample = true;
         }
-        catch (Exception e) when (e is System.ComponentModel.Win32Exception or PlatformNotSupportedException) { }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or PlatformNotSupportedException or InvalidOperationException)
+        {
+            haveCpuSample = false;
+        }
         loadSample = now;
-        return resourcePressure;
+        return resourcePolicy.Observe(memoryRatio, cpuRatio);
     }
 
 #if WINDOWS

@@ -14,8 +14,10 @@ namespace GetItTaxed.CrossPlatform.Tests;
 internal static class Program
 {
     [STAThread]
-    public static int Main(string[] args) => AppBuilder.Configure<ContractApp>().UseSkia().WithInterFont()
-        .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).StartWithClassicDesktopLifetime(args);
+    public static int Main(string[] args) => args.Contains("--resource-policy-only", StringComparer.Ordinal)
+        ? ResourcePolicyChecks.Run()
+        : AppBuilder.Configure<ContractApp>().UseSkia().WithInterFont()
+            .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).StartWithClassicDesktopLifetime(args);
 }
 
 public sealed class ContractApp : Application
