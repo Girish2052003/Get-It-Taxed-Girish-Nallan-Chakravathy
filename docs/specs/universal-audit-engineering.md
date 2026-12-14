@@ -93,3 +93,7 @@ Numeric range endpoints may combine an explicit literal and a current named or a
 ### Additional renamed Office formats
 
 Reader v22 recognizes renamed BIFF8, BIFF12, OpenDocument spreadsheets and ordinary Word main-document packages from bounded validated structure, in addition to the prior OOXML readers. A CFB probe requires a real BIFF8 workbook (up to 32 MiB for detection; explicitly named .xls inputs retain their ordinary reader). BIFF12 requires validated package and workbook sheet declarations; ODS requires its media type and actual spreadsheet body; Word requires its document content type and body. Malformed files remain errors and full extraction still checks every source row. Archive suffix routing remains separate. Current reader-version expectations were updated without changing historical retained bytes or financial checks.
+
+## Fourth engineering round
+
+Full engine run 49382632390 at 798c14d: 2,503 tests, 2,479 passed, 23 skipped, one failed. Both 236-test platform-focused suites passed. The new exact-parameter verifier had refused a valid compound filter operand because the compiler represents it as a generated calculated column. Reconstruct that calculated column from the current wording, verify its exact expression and guard against overwrites; keep the existing compound-filter expected results and add a changed-arithmetic attack. Include the affected original portable-operations suite in the focused gate.

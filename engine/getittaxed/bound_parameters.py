@@ -91,7 +91,7 @@ def _source_candidate(node, population, inventory):
 
 
 def verify_bound_parameters(task, template, inventory, scope, policy):
-    from .deterministic.compiler import _bound_filter_cells, _selection_leaves
+    from .deterministic.compiler import _bound_filter_cells, _selection_leaves, _schema_fields, _plain_operand
     from .deterministic.template_semantics import discover
     from .execution import static_input_allowed
     from .deterministic.language import field_key, expression
@@ -121,6 +121,34 @@ def verify_bound_parameters(task, template, inventory, scope, policy):
             raise PlanError("A referenced threshold is a required output, not an authorized static input.")
     op = task["operation"]
     nodes = list(relation_specs(op.get("relation")))
+    # Compound filter fields are lowered by the compiler to named projection
+    # columns. Reconstruct the name from the actual current expression and
+    # require the matching calculation, not merely a matching generated name.
+    schema = _schema_fields(inventory or {"tables": []}, intent, None)
+    if inventory is None:
+        # Final publication has the frozen plan but not the source catalogue.
+        schema = set(schema) | {name for node in nodes if node.get("type") == "source"
+                                for name in node.get("fields", {})}
+    definitions = set(intent.get("definitions", {}))
+    for leaf in _selection_leaves(intent):
+        field = leaf["field"]
+        if field in definitions or field_key(field) in {field_key(name) for name in schema} or _plain_operand(field, schema):
+            continue
+        computed = expression(field, schema | definitions)
+        label = "selection_" + fingerprint(computed)[:12]
+        # A matching projection elsewhere in the plan is insufficient if
+        # another stage overwrites its output or discards original operands.
+        producers = [column for node in nodes if node.get("type") == "project"
+                     for column in node.get("columns", [])
+                     if column.get("heading") == label and "expression" in column]
+        if (len(producers) != 1 or producers[0].get("expression") != computed
+                or producers[0].get("value_type") != "decimal"
+                or any(label in node.get("fields", {}) for node in nodes if node.get("type") == "source")
+                or any(column.get("field") != label for node in nodes if node.get("type") == "project"
+                       for column in node.get("columns", [])
+                       if column.get("heading") == label and "expression" not in column)):
+            raise PlanError("A referenced compound threshold differs from its original calculated operand.")
+        leaf["field"] = label
 
     def verify_slot(before, after, actual, filters="filters", tree="where", actual_filters=None, actual_tree=None):
         if not _has_reference([before.get(filters), before.get(tree)]):

@@ -46,6 +46,7 @@ jobs:
           engine.tests.test_source_contract_resume
           engine.tests.test_source_structure_documents
           engine.tests.test_exact_policy_contract
+          engine.tests.test_deterministic_portable_operations
           engine.tests.test_relation_stages
           engine.tests.test_source_group_reconciliation
           engine.tests.test_word_sources
