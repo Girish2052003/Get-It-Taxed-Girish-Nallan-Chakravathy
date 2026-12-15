@@ -29,7 +29,10 @@ NATIVE = {
     "customize": "workspace.windows_personalization.installed_font_and_restore workspace.windows_personalization.appearance_only_autosave workspace.windows_personalization.search_grouping",
 }
 ENGINE = {"app_guide": 6, "audit_activity": 2, "audit_history": 6, "guided_results": 4,
-          "three_mode_application": 3, "planning_capacity_recovery": 17, "provider_output_capacity": 7}
+          "three_mode_application": 3, "planning_capacity_recovery": 17, "provider_output_capacity": 7,
+          "observed_precision": 5, "explicit_price_variation": 10, "sales_return_reports": 15,
+          "universal_audit_publication": 1, "universal_audit_scheme": 1, "universal_audit_reports": 5,
+          "evidence_release": 13}
 
 
 def require(condition, reason):
@@ -39,7 +42,7 @@ def require(condition, reason):
 
 def review(directory, matrix, commit, run):
     require(re.fullmatch(r"[a-f0-9]{40}", commit) and run.isdecimal() and int(run) > 0, "Invalid source")
-    require((matrix["commit"], matrix["run"], matrix["version"]) == (commit, run, "0.8.1"), "Stale installation checks")
+    require((matrix["commit"], matrix["run"], matrix["version"]) == (commit, int(run), "0.8.1"), "Stale installation checks")
     require(set(matrix["native"]) == {"win-x64", "win-x86", "win-arm64"} and len(matrix["installers"]) == 4,
             "Incomplete Windows coverage")
 
@@ -74,7 +77,7 @@ def review(directory, matrix, commit, run):
                     value = value[field]
                 require(value is True, f"Failed {target} {group} {flag}")
         require(form["workspace"]["windows_personalization"]["themes_selected"] >= 5, "Missing theme selection")
-    return {"version": "0.8.1", "commit": commit, "run": run, "status": "passed",
+    return {"version": "0.8.1", "commit": commit, "run": int(run), "status": "passed",
             "installed": sorted(matrix["native"]), "checks_on_every_target": NATIVE, "engine_tests": tests,
             "limits": ["Synthetic workbooks and controlled model replies. No live client acceptance.",
                        "The installed AI-led negative path checks pausing. The engine suite tests completion with a substitute provider.",

@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths:
       - 'desktop/**'
+      - 'engine/getittaxed/**'
       - 'branding/**'
       - 'packaging/installer.iss'
       - '.github/workflows/appearance.yml'

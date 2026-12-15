@@ -108,7 +108,7 @@ def project_observed(task, context, rows, matrix, writes, evidence, target, *, v
             or any(key in op for key in ("order_by", "ranking", "group_by", "rounding", "measures"))
             or not nodes or any(node.get("type") != "source" for node in nodes)):
         return
-    issues = [i for i in precision_issues(writes) if "15 significant" in i["reason"]]
+    issues = [i for i in precision_issues(writes) if i["precision_code"] == "significant_digits"]
     if not issues:
         return
     inputs = {i["id"]: i for i in evidence["inputs"]}

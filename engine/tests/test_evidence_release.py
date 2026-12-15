@@ -168,7 +168,11 @@ class ReleaseEvidenceTests(unittest.TestCase):
             {"sheet": "Audit", "cell": "E2", "kind": "formula", "value_type": "decimal", "value": "=C2*2", "cached_value": "12345678901234567.89"},
             {"sheet": "Audit", "cell": "D2", "kind": "value", "value_type": "decimal", "value": "0.01"},
         ]
-        self.assertEqual(["B2", "E2"], [issue["cell"] for issue in workbooks.precision_issues(writes)])
+        flagged = workbooks.precision_issues(writes)
+        self.assertEqual(["B2", "E2"], [issue["cell"] for issue in flagged])
+        self.assertEqual(["significant_digits"] * 2, [issue["precision_code"] for issue in flagged])
+        other = workbooks.precision_issues([{**writes[0], "value": v} for v in ("1E500", "bad")])
+        self.assertEqual(["numeric_range", "invalid_decimal"], [issue["precision_code"] for issue in other])
 
     def test_repair_gateway_honors_current_offline_or_revoked_consent(self):
         table_id = self.index()

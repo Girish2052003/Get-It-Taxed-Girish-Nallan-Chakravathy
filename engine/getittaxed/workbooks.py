@@ -711,14 +711,18 @@ def precision_issues(writes):
         try:
             dec = Decimal(str(value))
             if not dec.is_finite() or (dec and not -307 <= dec.adjusted() <= 307):
+                code = "numeric_range"
                 reason = "The exact number is outside the supported Excel numeric range."
             elif len("".join(map(str, dec.as_tuple().digits)).rstrip("0")) > 15:
-                reason = "Excel cannot preserve this number exactly with its 15-digit limit. Check the source. If rounding is allowed, specify the places and method in the template."
+                code = "significant_digits"
+                reason = "This number has more than 15 significant digits. Excel cannot keep it exact. Check the source. If rounding is allowed, specify the places and method in the template."
             else:
                 continue
         except (ValueError, ArithmeticError):
+            code = "invalid_decimal"
             reason = "The output is not an exact supported decimal value."
-        result.append({"sheet": write["sheet"], "cell": write["cell"], "category": "excel_precision", "reason": reason, "exact": str(value)})
+        result.append({"sheet": write["sheet"], "cell": write["cell"], "category": "excel_precision",
+                       "precision_code": code, "reason": reason, "exact": str(value)})
     return result
 
 

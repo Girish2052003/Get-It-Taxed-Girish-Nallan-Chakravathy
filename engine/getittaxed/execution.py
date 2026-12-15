@@ -1709,7 +1709,7 @@ def _observed_decimal_text(task, writes, evidence, issues, page, formats):
         if (write["kind"] != "value" or original.get("value") is not None
                 or fields.get("number_format") not in {"General", "@"}
                 or check_write_format(write, fields, overrides=formats.overrides)[0]
-                or "15 significant" not in issue["reason"]):
+                or issue["precision_code"] != "significant_digits"):
             continue
         write["value_type"] = "text"
         if unit:
