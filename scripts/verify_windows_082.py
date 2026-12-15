@@ -29,7 +29,7 @@ NATIVE = {
     "customize": "workspace.windows_personalization.installed_font_and_restore workspace.windows_personalization.appearance_only_autosave workspace.windows_personalization.search_grouping",
 }
 ENGINE = {"app_guide": 6, "audit_activity": 2, "audit_history": 6, "guided_results": 4, "model_catalog": 13,
-          "three_mode_application": 4, "extracted_copies": 4, "source_archives": 10, "planning_capacity_recovery": 21, "inventory_feedback": 4, "provider_output_capacity": 7,
+          "three_mode_application": 7, "extracted_copies": 4, "source_archives": 10, "planning_capacity_recovery": 21, "inventory_feedback": 4, "provider_output_capacity": 7,
           "observed_precision": 5, "explicit_price_variation": 11, "sales_return_reports": 16,
           "universal_audit_publication": 1, "universal_audit_scheme": 1, "universal_audit_reports": 5,
           "evidence_release": 13}

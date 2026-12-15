@@ -7,6 +7,7 @@ grammar stays with the ordinary paged planning protocol.
 """
 from __future__ import annotations
 
+import copy
 import re
 from dataclasses import dataclass
 from itertools import permutations
@@ -195,6 +196,7 @@ class Form:
     expand: Callable[[dict], dict]
     labelled: dict | None = None
     assignments: tuple = ()
+    repair_only: bool = False
 
     def options(self, data):
         if not self.assignments:
@@ -241,6 +243,8 @@ class Form:
         contract = [4, RECORDS, self.prompt, REVIEW_PROMPT, self.schema, self.evidence, LABELLED_PROMPT,
                     self.labelled, COMPARISON_PROMPT, self.options(data), fingerprint(self.delivery(data))]
         choices = self._action_choices()
+        if self.repair_only:
+            contract.append("first-repair-only")
         if choices:
             contract.extend([ACTION_PROMPT, choices])
         if data["phase"] == "inventory":
@@ -685,6 +689,72 @@ def complete_layout(template, pages):
         elif item.metric in MEASURES.values() and item.operand not in headings:
             return None
     return Layout(pages, refs, settings, rule, outputs, table)
+
+
+def aggregate_repair_form(compile_current, inventory, data):
+    """Offer one bounded repair for a rejected open-form plan.
+
+    The model must identify the measure and the physical source column for
+    each task. Only matching decisions can reproduce the compiled candidate.
+    No source values, worksheet edits or review decisions are supplied here.
+    """
+    requirements = data["requirements"]
+    measures = ("sum", "count", "average", "min", "max")
+    if (not compile_current or inventory.get("errors") or len(inventory.get("tables", [])) != 1
+            or not 1 <= len(requirements) <= 12 or "document" in data["scope"]
+            or any("document" in r or r.get("metric") not in measures for r in requirements)
+            or len({(r["sheet"], r["target"]) for r in requirements}) != len(requirements)):
+        return None
+    table, = inventory["tables"]
+    families = data["sources"]["family_index"].get("entries", [])
+    if len(families) != 1 or families[0].get("table_id") != table["id"]:
+        return None
+    fields = table["columns"]
+    rows = "all selected rows"
+    if (not fields or len(fields) > 48 or len(set(fields)) != len(fields)
+            or any(f in (rows, UNCERTAIN) or not f or len(f) > 128 for f in fields)):
+        return None
+    tasks, cells, choices, expected = [], [], {}, {}
+    for i, req in enumerate(requirements, 1):
+        try:
+            found = compile_current({"action": "compile", "requirement_id": req["id"]})
+        except (ValueError, KeyError, TypeError):
+            return None
+        if found.get("status") != "candidate":
+            return None
+        task = copy.deepcopy(found["task"])
+        op = task["operation"]
+        relation = op.get("relation", {})
+        if (task["kind"] != "aggregate" or task["depends_on"] or op.get("aggregate") != req["metric"]
+                or relation.get("type") != "source" or relation.get("table_id") != table["id"]):
+            return None
+        source = rows if req["metric"] == "count" and "field" not in op else relation.get("fields", {}).get(op.get("field"))
+        if source != rows and source not in fields:
+            return None
+        choices[f"measure_{i}"] = _choices(measures)
+        choices[f"column_{i}"] = _choices([*fields, rows])
+        expected.update({f"measure_{i}": req["metric"], f"column_{i}": source})
+        # This is an agent-selected proposal, with the usual review and
+        # independent execution checks. It has no deterministic approval.
+        task.pop("deterministic", None)
+        tasks.append(task)
+        cells.append({"sheet": task["sheet"], "cell": task["target"], "kind": "output",
+                      "task_id": task["id"], "reason": "Assigned to the selected calculation."})
+
+    def expand(answer):
+        conflicts = [key for key, value in expected.items() if answer.get(key) != value]
+        if conflicts:
+            raise DecisionConflict("The proposed calculation and selected source do not agree.", conflicts)
+        return copy.deepcopy({"tasks": tasks, "cells": cells, "issues": []})
+
+    prompt = ("Check each numbered candidate against the cited workbook instruction and the exact source columns. "
+              "Select its measure and physical column. For a count of rows choose all selected rows. "
+              "Choose uncertain for any unsupported calculation, population, filter, scope or target.")
+    context = {"candidate_calculations": {str(i): task for i, task in enumerate(tasks, 1)}}
+    schema = _closed(choices)
+    if wire_size([data, schema, context, tasks, cells]) > REQUEST_BYTES - 8192:
+        return None
+    return Form(prompt, schema, context, expand, repair_only=True)
 
 
 def source_form(layout, assigned, inventory, data):

@@ -691,7 +691,8 @@ class TemplatePlanner:
                 # repair can compare complete assignments after field mistakes.
                 # All other final attempts use the full planning language.
                 comparison = form.comparison(SECURITY, decision_payload, state.get("rejections")) if form else None
-                if ((state["attempts"] == max_attempts and comparison is None)
+                if ((form is not None and form.repair_only and state["attempts"] != 2)
+                        or (state["attempts"] == max_attempts and comparison is None)
                         or (schema == INVENTORY_SCHEMA and state["attempts"] == 1)):
                     form = None
                 if proposal is None:
@@ -1062,6 +1063,13 @@ class TemplatePlanner:
                             for k in ("inventory:page:1", "inventory:blind:page:1"))):
                 from .guided_planning import source_form
                 self._decision_forms["plan"] = source_form(self._decision_layout, assigned, inventory, data)
+            if self._form(data) is None and not scope_uncertain:
+                # Existing pages retain their exact contract and attempt counts.
+                prior = self.state.get(f"plan:page:{i}")
+                if not prior or prior["fingerprint"] != self._request_fingerprint(PLAN_LANGUAGE, data, SHEET_SCHEMA):
+                    from .guided_planning import aggregate_repair_form
+                    self._decision_forms["plan"] = aggregate_repair_form(
+                        getattr(self, "deterministic_query", None), inventory, data)
             try:
                 if scope_uncertain:
                     raise PlanError("Conflicting scope declarations prevent a scoped financial result.")

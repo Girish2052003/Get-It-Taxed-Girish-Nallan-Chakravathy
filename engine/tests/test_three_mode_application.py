@@ -40,7 +40,7 @@ def isolated_deterministic_worker(data_dir, run_id, cancel, events):
 
 
 @contextmanager
-def fixture_provider(*, unavailable=False, request_tool=False, interrupt_first_review=False):
+def fixture_provider(*, unavailable=False, request_tool=False, interrupt_first_review=False, repair=None):
     state = {"requests": [], "tool_requested": False}
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -62,8 +62,21 @@ def fixture_provider(*, unavailable=False, request_tool=False, interrupt_first_r
                 self.send_response(503)
                 self.end_headers()
                 return
-            if "proposal" in data:
+            if "candidate_calculations" in data.get("decision_context", {}) and "proposal" not in data:
+                answer = {}
+                for number, task in data["decision_context"]["candidate_calculations"].items():
+                    count = task["target"] == "B6"
+                    answer["measure_" + number] = "count" if count else "sum"
+                    answer["column_" + number] = ("all selected rows" if count else
+                                                  "Status" if repair == "wrong" else "Amount")
+            elif "proposal" in data:
                 answer = {"accepted": True, "issues": []}
+                if repair == "reject" and "candidate_calculations" in data.get("decision_context", {}):
+                    answer["accepted"] = False
+            elif repair and "input" not in data:
+                # A later task repair has no independent support in this rejection test.
+                answer = {"operation": {"type": "unresolved", "category": "ambiguous",
+                                        "reason": "The mapping still needs review."}}
             elif data["input"]["phase"] == "inventory":
                 refs = {(page["name"], record["cell"]["address"]): {"ref_id": record["ref_id"]}
                         for page in data["input"]["workbook"] for record in page["entries"] if "cell" in record}
@@ -77,7 +90,11 @@ def fixture_provider(*, unavailable=False, request_tool=False, interrupt_first_r
                         "description": "Sum Amount for Status approved.", "refs": [refs["Summary", "A3"]]})
             else:
                 requirements = data["input"]["requirements"]
-                if request_tool and not state["tool_requested"]:
+                if repair:
+                    # The model names the right output but sends a string for the operation.
+                    answer = {"tasks": [{"sheet": "Summary", "target": "B5", "id": "m",
+                                         "depends_on": [], "operation": "sum"}], "cells": [], "issues": []}
+                elif request_tool and not state["tool_requested"]:
                     state["tool_requested"] = True
                     answer = {"deterministic": {"action": "compile", "requirement_id": requirements[0]["id"]},
                               "notes": "Request a current-source declarative candidate for independent review."}
@@ -225,6 +242,38 @@ class ThreeModeApplicationTests(unittest.TestCase):
                 receipt = app.dispatch("audit.status", {"run_id": record["run_id"], "compact": True})
                 self.assertEqual(len(requests), receipt["usage"]["requests"])
                 self.assertEqual(len(requests) - 1, receipt["usage"]["responses"])
+
+    def test_invalid_operation_can_be_repaired_by_checking_the_compiled_source_choices(self):
+        with fixture_provider(repair="select") as (port, observed):
+            app, record = self.run_mode("agentic", port)
+        self.assertEqual("verified", record["status"], str(record.get("issues"))[:400])
+        self.assertEqual([11.25, 3, None], self.values(record))
+        guided = [item for item in observed["requests"] if "candidate_calculations" in item.get("decision_context", {})]
+        self.assertEqual(len(guided), 2)
+        self.assertEqual(guided[0]["attempt"], 2)
+        self.assertIn("operation must be an object", guided[0]["previous_failure"])
+        self.assertIn("proposal", guided[1])
+        state = json.loads((app._run_path(record["run_id"]) / "planning-checkpoints.json").read_bytes())["plan:page:1"]
+        self.assertTrue(state["accepted"])
+        self.assertEqual(state["attempts"], 2)
+        self.assertCountEqual(state["decisions"].values(), ["sum", "count", "Amount", "all selected rows"])
+
+    def check_rejected_choice(self, repair):
+        with fixture_provider(repair=repair) as (port, observed):
+            app, record = self.run_mode("agentic", port)
+        self.assertNotEqual("verified", record["status"])
+        self.assertEqual(record.get("summary", {}).get("verified_cells", 0), 0)
+        guided = [r for r in observed["requests"] if "candidate_calculations" in r.get("decision_context", {})]
+        self.assertEqual(len(guided), 1 if repair == "wrong" else 2)
+        state = json.loads((app._run_path(record["run_id"]) / "planning-checkpoints.json").read_bytes())["plan:page:1"]
+        self.assertFalse(state.get("accepted"))
+        self.assertEqual(state["attempts"], 4)
+
+    def test_wrong_column_cannot_approve_compiled_calculation(self):
+        self.check_rejected_choice("wrong")
+
+    def test_reviewer_can_reject_compiled_calculation(self):
+        self.check_rejected_choice("reject")
 
     def test_hybrid_escalates_only_unclear_requirement(self):
         self.book.active["A3"] = "Write sum of Amount for the approved cohort in B7"
