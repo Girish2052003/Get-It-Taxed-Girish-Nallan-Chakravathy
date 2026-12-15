@@ -79,7 +79,11 @@ public partial class MainWindow
         wsLookInfo = OptionalSection(appearance, "Saved colors and sizes");
         wsSaveButton = WsButton(WsRow(body), "Save changes", SaveWorkspaceAsync, true);
         BuildProfileScope(OptionalSection(body, "Choose a profile"));
+#if WINDOWS
+        BuildProfileTools(OptionalSection(body, "Customize your profile"), appearanceActions, expert);
+#else
         BuildProfileTools(OptionalSection(body, "Customize your profile"), appearanceActions);
+#endif
         BuildTransactionReview(body);
         var actions = WsRow(OptionalSection(body, "Back up, import or reset"));
         WsButton(actions, "Reset profile", () => ResetWorkspaceAsync(new(), "Remove this profile’s overrides for the active scope?"));

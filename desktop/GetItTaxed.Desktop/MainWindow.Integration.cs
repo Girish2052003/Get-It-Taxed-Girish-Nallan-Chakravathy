@@ -42,6 +42,11 @@ public partial class MainWindow
                 !BuildSettings(runtimeOnly: true)["profiles"].Entries().Any(), "Discovery and internet settings must work before model selection.");
             evidence["provider_setup_before_model_selection"] = true;
             string id = currentProfile!.Id;
+            await EnableListsAsync();
+            BindingRequire(settings.Text("network_mode") == "online" && !settings.Flag("allow_remote_ai") &&
+                currentProfile?.Id == id && ProfileModel.Text.Length == 0, "Internet setup changed sharing permission or lost the model draft.");
+            await SaveIndependentSettingsAsync(original.DeepClone().AsObject());
+            CurrentNetworkMode = "offline";
             using (var catalogue = new TcpListener(IPAddress.Loopback, 0))
             {
                 catalogue.Start();

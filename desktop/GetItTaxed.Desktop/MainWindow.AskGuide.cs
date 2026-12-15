@@ -86,6 +86,7 @@ public partial class MainWindow
     private readonly StackPanel guideMessages = new();
     private readonly ScrollViewer guideScroll = new() { MaxHeight = 172, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
     private readonly WrapPanel guideActions = new();
+    private readonly ComboBox guidePicker = new();
     private Walkthrough? guideTopic;
     private int guideStep;
     private int guideSession;
@@ -93,6 +94,14 @@ public partial class MainWindow
 
     private void BuildChat(Panel panel)
     {
+        foreach (var topic in Topics.Where(t => t.Title is "Start an audit" or "Fix model discovery" or "Reset or back up" or "Update the app"))
+            WsButton(HelpTopics, topic.Title, () =>
+            {
+                if (!guideOpen) GuideToggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                ShowTopic(topic, 0);
+                ContentScroller.ScrollToHome();
+                return Task.CompletedTask;
+            });
         WsLabel(panel, "Get It Taxed guide", 18);
         guideTip.TextWrapping = TextWrapping.Wrap;
         panel.Children.Add(guideTip);
@@ -109,7 +118,10 @@ public partial class MainWindow
         submit.Click += (_, _) => AskOffline();
         guideQuestion.KeyDown += (_, e) => { if (e.Key == Key.Enter) { e.Handled = true; AskOffline(); } };
         var row = WsRow(panel);
-        var picker = new ComboBox { ItemsSource = Topics.Select(t => t.Title).ToArray(), Width = 194, Margin = new Thickness(0, 4, 8, 4) };
+        var picker = guidePicker;
+        picker.ItemsSource = Topics.Select(t => t.Title).ToArray();
+        picker.Width = 210;
+        picker.Margin = new Thickness(0, 4, 8, 4);
         AdaptiveName(picker, "Choose a help topic");
         row.Children.Add(picker);
         picker.SelectedIndex = 0;
@@ -144,6 +156,7 @@ public partial class MainWindow
     private void ShowTopic(Walkthrough topic, int step)
     {
         guideTopic = topic;
+        guidePicker.SelectedIndex = Array.IndexOf(Topics, topic);
         guideStep = Math.Clamp(step, 0, topic.Steps.Length - 1);
         guideDestination = topic.Page;
         AddMessage($"{topic.Title}   ·   {guideStep + 1}/{topic.Steps.Length}", topic.Steps[guideStep]);
@@ -185,10 +198,13 @@ public partial class MainWindow
         { ShowTopic(current, guideStep + 1); return; }
         if (normalized is "back" or "previous" or "repeat" or "again")
         { ShowTopic(current, normalized is "back" or "previous" ? guideStep - 1 : guideStep); return; }
-        var words = Regex.Split(normalized, @"\W+").Where(w => w.Length > 1).Distinct().ToArray();
+        var words = Regex.Split(normalized.Replace("updates", "update").Replace("modes", "mode").Replace("customise", "customize"), @"\W+").Where(w => w.Length > 1).Distinct().ToArray();
         var match = Topics.Select(t => (topic: t, score: words.Count(w => t.Keywords.Split(' ').Contains(w)) +
             (normalized.Contains(t.Title.ToLowerInvariant()) ? 5 : 0)))
             .OrderByDescending(x => x.score).ThenByDescending(x => x.topic == current).First();
+        if (normalized.Contains("api key") || normalized.Contains("open ai")) { ShowTopic(Topics[3], 0); return; }
+        if (normalized.Contains("reset") || normalized.Contains("factory")) { ShowTopic(Topics[13], 0); return; }
+        if (normalized.Contains("update") || normalized.Contains("rollback")) { ShowTopic(Topics[8], 0); return; }
         if (match.score == 0)
             AddMessage("Guide", "I’m unsure which task you mean. Pick a topic below, or try “connect AI”, “reset” or “updates”.");
         else ShowTopic(match.topic, 0);

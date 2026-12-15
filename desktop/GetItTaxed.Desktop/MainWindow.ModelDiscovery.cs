@@ -296,6 +296,12 @@ public partial class MainWindow
         // Only previously discovered fields are reset; unrelated manual declarations stay available.
         if (draft.Original["capability_evidence"] is JsonObject previous)
         {
+            if (previous["reasoning_efforts"].Text("source") == "provider_documentation" && !detected.ContainsKey("reasoning_efforts") &&
+                result["evidence"] is JsonObject evidence)
+            {
+                detected["reasoning_efforts"] = new JsonArray(ParseEfforts(draft.Efforts).Select(x => (JsonNode?)JsonValue.Create(x)).ToArray());
+                evidence["reasoning_efforts"] = previous["reasoning_efforts"]!.DeepClone();
+            }
             foreach (var field in previous.Where(pair => pair.Value.Text("status") != "unknown" && !detected.ContainsKey(pair.Key)).Select(pair => pair.Key).ToArray())
                 ClearDerivedCapability(capabilities, field);
         }
@@ -315,6 +321,7 @@ public partial class MainWindow
         if (detected["max_output_tokens"] is JsonValue maximum && maximum.TryGetValue<long>(out long limit)
             && long.TryParse(ProfileTokens.Text, out long current) && current > limit)
             ProfileTokens.Text = limit.ToString(CultureInfo.InvariantCulture);
+        ApplyDocumentedEffort(draft);
         CaptureProfile();
         RefreshCapabilityInputs();
     }

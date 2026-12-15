@@ -22,10 +22,10 @@ public partial class MainWindow
     private Button wsRuntimeUndo = null!;
     private Button wsPreview = null!, wsRevertPreview = null!, wsInstructionReview = null!;
 
-    private void BuildProfileTools(StackPanel body, WrapPanel appearanceActions)
+    private void BuildProfileTools(StackPanel body, WrapPanel appearanceActions, StackPanel? details = null)
     {
-        body.Children.Add(wsFactoryNote);
-        var row = WsRow(body);
+        (details ?? body).Children.Add(wsFactoryNote);
+        var row = WsRow(details ?? body);
         wsView.ItemsSource = new[] { "Simple", "Advanced", "Expert" };
         wsView.SelectedIndex = 0;
         wsView.SelectionChanged += (_, _) => FilterWorkspaceSettings();

@@ -66,10 +66,10 @@ public partial class MainWindow
         if (memoryInitialized) return;
         memoryInitialized = true;
         var content = new StackPanel();
-        content.Children.Add(new TextBlock { Text = "What to remember", Style = (Style)FindResource("CardTitle") });
+        content.Children.Add(new TextBlock { Text = "Reuse a checked method", Style = (Style)FindResource("CardTitle") });
         content.Children.Add(new TextBlock
         {
-            Text = "Decide which methods the app can reuse. Each audit still checks the current figures.",
+            Text = "Save the way you checked a report. Every audit checks the new figures again.",
             Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 5, 0, 12)
         });
         memoryEnabled.ContentTemplate = memoryAutoLearn.ContentTemplate = (DataTemplate)FindResource("WrappedOption");
@@ -337,6 +337,8 @@ public partial class MainWindow
         var rows = result["entries"].Entries().Select(entry => new MemoryRow(entry.Text("id"), entry.Text("title"), entry.Text("layer"),
             entry.Text("trust"), entry.Text("state"), entry.Text("scope"), entry.Text("company"))).ToList();
         memoryEntries.ItemsSource = rows;
+        WsVisible(memoryEntries, rows.Count > 0);
+        WsVisible((WrapPanel)memoryLayer.Parent, rows.Count > 0 || memoryLayer.SelectedIndex > 0 || memoryOffset > 0);
         memoryNextOffset = result["next_offset"] is JsonValue value && value.TryGetValue<int>(out int next) ? next : null;
         memoryEntries.SelectedItem = rows.FirstOrDefault(row => row.Id == selected);
         if (memoryEntries.SelectedItem is MemoryRow current) await ReadMemoryDetailsAsync(current);

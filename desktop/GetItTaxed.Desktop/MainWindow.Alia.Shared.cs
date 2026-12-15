@@ -92,7 +92,7 @@ public partial class MainWindow
                 string route = profile["effective"].Text(role + "_profile", "(inherit)");
                 if (route == "(inherit)") route = settings["roles"].Text(role);
                 if (route.Length == 0 || !profiles.Contains(route))
-                    throw new UserInputException("This mode needs saved AI models. Open AI providers and choose models to plan, check and correct the work. You can also choose a local or hybrid audit.");
+                    throw new UserInputException("This mode needs saved AI models. Open Connect AI to save a model for every step, or choose Local rules.");
             }
         }
     }
@@ -105,7 +105,7 @@ public partial class MainWindow
             "hybrid" => ModeHasProviders() ? "This audit may use the AI providers you saved."
                 : "You can start now. Items that need AI will wait for your review.",
             _ => ModeHasProviders() ? "The models you chose will plan, check and correct the work."
-                : "Choose your models in AI providers first, or use a plan you already reviewed."
+                : "Choose Connect AI or set up AI on this PC. You can also use a plan you already reviewed."
         };
         UpdateAuditModeAdvice();
         RefreshAliaAvailability();

@@ -37,6 +37,16 @@ public partial class MainWindow
             });
         AddDiscoveryButton(CompanyChoices, "Other service", () => { StartConnection(null); return Task.CompletedTask; });
         AddDiscoveryButton(CompanyChoices, "Use this PC", () => NavigateBehaviorPageAsync("Local models"));
+        foreach (var (label, seconds) in new[] { ("30 minutes", 1800), ("2 hours", 7200), ("8 hours", 28800) })
+        {
+            var limit = AddDiscoveryButton(TimePresets, label, () => { RunTimeout.Text = seconds.ToString(); return Task.CompletedTask; });
+            limit.SetBinding(IsEnabledProperty, new System.Windows.Data.Binding("IsEnabled") { Source = RunTimeout });
+        }
+        foreach (var (label, count) in new[] { ("Light · 100k", 100000), ("Standard · 1M", 1000000), ("Extended · 2M", 2000000) })
+        {
+            var limit = AddDiscoveryButton(UsagePresets, label, () => { MaxRunTokens.Text = count.ToString(); return Task.CompletedTask; });
+            limit.SetBinding(IsEnabledProperty, new System.Windows.Data.Binding("IsEnabled") { Source = MaxRunTokens });
+        }
         foreach (var choice in new[] { ("Short", "2048"), ("Balanced", "8192"), ("Long", "16384") })
             AddDiscoveryButton(LengthChoices, choice.Item1, () => { ProfileTokens.Text = choice.Item2; return Task.CompletedTask; });
         foreach (string value in new[] { "", "1024", "2048", "4096" })
@@ -49,8 +59,8 @@ public partial class MainWindow
                 if (currentProfile == draft && ProfileModel.Text == id) ApplyModelHints(id);
             });
         };
-        ProfileEndpoint.TextChanged += (_, _) => ConnectionEdited();
-        ProfileProtocol.SelectionChanged += (_, _) => ConnectionEdited();
+        ProfileEndpoint.TextChanged += (_, _) => AddressEdited();
+        ProfileProtocol.SelectionChanged += (_, _) => AddressEdited();
         ProfileKey.PasswordChanged += (_, _) => ConnectionEdited();
         ClearProfileKey.Click += (_, _) => ConnectionEdited();
         RouteAll.Click += (_, _) =>
@@ -92,6 +102,15 @@ public partial class MainWindow
         if (service is null) ProfileEndpoint.Focus(); else ProfileKey.Focus();
     }
 
+    private void AddressEdited()
+    {
+        if (loadingProfile || currentProfile == null) return;
+        ProfileKey.Clear();
+        currentProfile.Key?.Dispose();
+        currentProfile.Key = null;
+        ConnectionEdited();
+    }
+
     private void ConnectionEdited()
     {
         if (loadingProfile || currentProfile is not { } draft) return;
@@ -109,7 +128,7 @@ public partial class MainWindow
     private void RefreshGuidance()
     {
         SyncRouteChoice();
-        WsVisible(SavedServices, currentProfile != null);
+        WsVisible(SavedServices, profileDrafts.Count > 1 || currentProfile?.Original.ContainsKey("base_url") == true);
         WsVisible(ApplyRetainedModelsButton, AuditModelRouting.IsPaused(activeRun));
         WsVisible(SaveEmptyProfilesButton, currentProfile == null && settings["profiles"].Entries().Any());
         if (currentProfile == null) return;
@@ -127,9 +146,13 @@ public partial class MainWindow
     }
 
     private async void AllowLists_Click(object sender, RoutedEventArgs args) =>
-        await ExecuteUiAsync(() => WithSettingsWriteAsync(async () =>
+        await ExecuteUiAsync(EnableListsAsync, AllowLists);
+
+    private Task EnableListsAsync()
+    {
+        RequireIdleOperation();
+        return WithSettingsWriteAsync(async () =>
         {
-            RequireIdleOperation();
             var copy = (await RequestAsync("settings.get"))["settings"]!.DeepClone().AsObject();
             copy["network_mode"] = "online";
             copy["allow_remote_ai"] = false;
@@ -138,7 +161,8 @@ public partial class MainWindow
             AllowRemoteAi.IsChecked = false;
             RefreshGuidance();
             ShowNotice("Internet enabled. You can find models now. Sharing audit data is still off.");
-        }), AllowLists);
+        });
+    }
 
     private async Task SaveIndependentSettingsAsync(JsonObject copy)
     {
@@ -175,6 +199,7 @@ public partial class MainWindow
         }
         ModelStatus.Text = $"{draft.Models.Length} choices. Test your selection before using it for an audit.";
         if (SuggestTextModel(draft.Models) is not { } id) return;
+        ModelStatus.Text = $"{draft.Models.Length} choices. The suggestion favors text models with smaller or faster options. Test before use.";
         AddDiscoveryButton(SuggestionBar, "Suggested · " + id, () => { ProfileModel.Text = id; ApplyModelHints(id); return Task.CompletedTask; });
         if (!automatic && string.IsNullOrWhiteSpace(ProfileModel.Text)) ProfileModel.Text = id;
         if (!automatic) ApplyModelHints(ProfileModel.Text);
@@ -186,11 +211,18 @@ public partial class MainWindow
         CaptureProfile();
         if (draft.Listings?.OfType<JsonObject>().FirstOrDefault(m => m.Text("id") == id) is not { } listing) return;
         if (listing["capabilities"] is JsonObject facts && facts.Count > 0) ApplyDiscoveredCapabilities(draft, listing);
+        ApplyDocumentedEffort(draft);
+    }
+
+    private void ApplyDocumentedEffort(ProfileDraft draft)
+    {
+        string id = draft.Model;
         // Only a documented model on the official service gets this fallback.
         if (draft.Protocol == "openai_responses" && draft.Endpoint.TrimEnd('/') == Services[0].Address &&
             id == "gpt-5.4-mini" && SupportedEfforts.Text.Length == 0)
         {
             SupportedEfforts.Text = "none, low, medium, high, xhigh";
+            RebuildEffortChoices(draft.Effort);
             draft.Original["capability_identity"] = CapabilityIdentity(draft);
             var evidence = draft.Original["capability_evidence"] as JsonObject;
             if (evidence == null) draft.Original["capability_evidence"] = evidence = new();

@@ -478,7 +478,7 @@ public partial class MainWindow
         WsVisible(wsAnalyze, hasSource); WsVisible(wsPredict, hasSource);
         wsPromptHint.Text = audit ? "Ask about open issues or the evidence behind a result."
             : writing ? "Press Enter to send. Shift + Enter starts a new line."
-            : !hasSource ? "Add a file or folder, or review a past audit."
+            : !hasSource ? "Ask about a file, compare figures or forecast a trend."
             : wsLast.Count > 0 ? "Ask another question about the same data or choose a new file."
             : "Ask about totals, compare two periods or make a forecast.";
         ArrangeComposerWelcome();

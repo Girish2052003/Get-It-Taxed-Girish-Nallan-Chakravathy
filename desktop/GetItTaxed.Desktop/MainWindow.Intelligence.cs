@@ -82,22 +82,22 @@ public partial class MainWindow
             Text = "Choose what the app can learn from your work. Each audit still checks your current files.",
             Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 5, 0, 20)
         });
-        var status = LearningSection("Learning history", "Choose a company, type its name or use general learning.");
+        var status = LearningSection("Whose preferences?", "Choose a saved company or keep these suggestions separate from company records.");
         status.Children.Add(intelligenceGeneralScope);
         intelligenceGeneralScope.Checked += (_, _) => IntelligenceCompanyChanged();
         intelligenceGeneralScope.Unchecked += (_, _) => IntelligenceCompanyChanged();
         LearningField(status, "Companies with learning history", intelligenceCompanyChoices);
         intelligenceCompanyChoices.SelectionChanged += (_, _) => SelectIntelligenceCompany();
-        LearningField(status, "Company", intelligenceCompany);
+        LearningField(OptionalSection(status, "Add a different company"), "Company", intelligenceCompany);
         intelligenceCompany.TextChanged += (_, _) => IntelligenceCompanyChanged();
         status.Children.Add(new Expander { Header = "Learning details", Content = intelligenceStatus });
         var statusButtons = new WrapPanel();
         intelligenceRefreshButton = LearningAction(statusButtons, "Refresh learning", () => RefreshIntelligenceAsync(), mutation: false);
         LearningAction(statusButtons, "Check learning", CheckIntelligenceAsync);
-        status.Children.Add(statusButtons);
+        OptionalSection(status, "Refresh or check learning", "Check learning runs a sample and leaves company records unchanged.").Children.Add(statusButtons);
         status.Children.Add(new TextBlock
         {
-            Text = "Check learning uses sample data and leaves company data unchanged.",
+            Text = "Open Learning settings below to change what the app may remember.",
             Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap
         });
         status.Children.Add(intelligenceActionStatus);

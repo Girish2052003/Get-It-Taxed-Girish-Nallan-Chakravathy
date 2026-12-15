@@ -45,7 +45,7 @@ public partial class MainWindow
     private void RequireIdleOperation()
     {
         if (!CanRunIdleOperation)
-            throw new UserInputException("Wait for the current audit or background operation to finish. You can change the current audit's model roles in AI providers and apply them without resetting its progress or budgets.");
+            throw new UserInputException("Wait for the current audit or background operation to finish. You can change the current audit's model roles in Connect AI and apply them without resetting its progress or budgets.");
     }
 
     private static JsonObject RunParams(string runId) => new() { ["run_id"] = runId };
@@ -61,7 +61,7 @@ public partial class MainWindow
         StartModelSampleButton.IsEnabled = CanRunIdleOperation && modelSampleReady;
         ModelSampleHint.Text = modelSampleReady
             ? "Use the saved model roles and request budget to interpret synthetic data. The saved branch reports are checked against known results."
-            : "Add profiles in AI providers and save the planner, verifier and repair selections in Runtime settings.";
+            : "Connect AI or set up AI on this PC to try both AI modes.";
         RefreshHistoryButton.IsEnabled = enabled && !loadingHistory;
         RefreshAuditButton.IsEnabled = enabled && activeRunId is not null;
         OpenActiveOutputButton.IsEnabled = activeRun.Text("output_dir").Length > 0;

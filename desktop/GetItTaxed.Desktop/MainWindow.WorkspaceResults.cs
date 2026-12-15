@@ -402,7 +402,7 @@ public partial class MainWindow
             ApplyWorkspaceAppearance(); title.BringIntoView();
         });
         panel.Children.Add(selected);
-        if (!runs["runs"].Entries().Any()) WsLabel(panel, "No audits yet. Choose New audit to start one.");
+        if (!runs["runs"].Entries().Any()) WsLabel(panel, "No audits yet. Choose Template audit to start one.");
         ApplyWorkspaceAppearance();
         heading.BringIntoView();
     }

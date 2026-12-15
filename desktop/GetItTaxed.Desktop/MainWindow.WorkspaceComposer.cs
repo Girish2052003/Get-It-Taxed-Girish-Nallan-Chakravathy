@@ -39,7 +39,7 @@ public partial class MainWindow
         wsWelcomeMark.Margin = new Thickness(0, 0, 0, 14);
         wsWelcomeMark.IsHitTestVisible = false;
         wsWelcome.Children.Add(wsWelcomeMark);
-        wsHeadline = WsLabel(wsWelcome, "What would you like to check?", 30);
+        wsHeadline = WsLabel(wsWelcome, "What would you like to explore?", 30);
         wsHeadline.TextAlignment = TextAlignment.Center;
         wsHeadline.Margin = new Thickness(0);
         wsPromptHint = WsLabel(home, "");
