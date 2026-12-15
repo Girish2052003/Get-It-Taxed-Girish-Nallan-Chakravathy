@@ -1,0 +1,22 @@
+name: Prepare the 0.7.2 source baseline for desktop regression checks
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/stage-tested-072.yml']
+permissions:
+  contents: read
+jobs:
+  source:
+    if: github.event.before == '135231cbcecb2c902fca719721813e0d0c6f34d1'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 135231cbcecb2c902fca719721813e0d0c6f34d1
+          persist-credentials: false
+      - run: git archive -o desktop-baseline.tar HEAD
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-baseline
+          path: desktop-baseline.tar
+          retention-days: 1
