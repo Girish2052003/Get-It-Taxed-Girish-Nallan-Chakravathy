@@ -10,6 +10,12 @@ The Combined installer includes the new desktop layout, forecasts for several fi
 
 [Install and try a sample](docs/FIRST-START.md) · [What's new](docs/RELEASE-NOTES.md) · [Checksums](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.7.1/COMBINED-071-SHA256SUMS.txt) · [Test results](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.7.1/COMBINED-071-RECEIPT.json) · [All releases](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases)
 
+## Preview the 0.7.2 design
+
+[Explore the themes and controls](docs/APPEARANCE.md) · [See the installer](docs/screenshots/installer-072.png) · [Read the test results](docs/RELEASE-VALIDATION.md)
+
+![Get It Taxed 0.7.2 preview showing Workspace on Windows](docs/screenshots/workspace-072.png)
+
 ## Get started
 
 * **Ask a question.** Open **Workspace**, choose **Add file**, select a spreadsheet and type “Count rows”. Press Enter to send. Choose **Local rules** if you have no model or API key.

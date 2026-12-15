@@ -1,3 +1,47 @@
+# Get It Taxed 0.7.2 checks
+
+[Source code](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/tree/c08145d7304dd38026077a0b9a45355a4e5a1ff5) · [Screen tests](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/actions/runs/49417035458) · [Installer and engine tests](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/actions/runs/49417035568) · [Windows installer preview](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/actions/runs/49430132931) · [Screenshots](APPEARANCE.md)
+
+The app opened on all five target systems. The eight installer checks passed. The final check of **all product requirements** is still open. The standard build stopped before automatic publication. Keep reviewing results against your original records.
+
+## Desktop checks
+
+* Windows and Linux showed the new [Workspace](screenshots/workspace-072.png). The [compact Windows screen](screenshots/compact-072.png) shows the menu, Help, Refresh and window controls at 760 × 460.
+* Each installed build exercised the three audit modes. The tests checked four theme choices, 15 sliders, typed values, automatic sizing, preview and both ways to refresh.
+* The tests used selected screen sizes and simulated input. They cannot show how every monitor, screen reader or graphics driver will behave. The app can use solid panels if blur is unavailable.
+* The [setup preview](screenshots/installer-072.png) came from the same setup file used in the Windows installation tests. It shows the first page before setup makes changes.
+
+## Installation and engine results
+
+The Windows setup checks covered x64 and ARM64, plus x86 on x64 and x64 on ARM64. Linux checks covered Debian packages and compressed archives on x64 and ARM64. The 32-bit Windows app ran under WOW64. A native 32-bit operating system was outside these checks. The optional sentence encoder remains unavailable for the 32-bit app.
+
+Each run below found 2,595 engine tests. Skipped tests are counted separately.
+
+| Test system | Passed | Skipped | Failed |
+|---|---:|---:|---:|
+| Main engine run | 2,572 | 23 | 0 |
+| Windows x64 | 2,506 | 89 | 0 |
+| Windows ARM64 | 2,506 | 89 | 0 |
+| Windows x86 on x64 | 2,501 | 94 | 0 |
+| Linux x64 | 2,566 | 29 | 0 |
+| Linux ARM64 | 2,566 | 29 | 0 |
+
+All 24 generated challenges passed. Separate tests checked saved reports for 1,000 and 10,000 unique workbooks. The largest file index test used one million small files with 16 distinct contents. It recorded all two million rows with zero extraction errors. These tests used synthetic data.
+
+## What remains open
+
+The installed assessment includes the platform evidence. The engine assessment alone credits fewer requirements. Partial coverage means some scenarios still need work or verification. Outside evidence may include a separately reviewed audit or a live provider check.
+
+| Requirements | Passed within scope | Partly covered | Need outside evidence |
+|---|---:|---:|---:|
+| Original 540 | 352 | 156 | 32 |
+| Additional 135 | 30 | 91 | 14 |
+| Total | 382 | 247 | 46 |
+
+Before relying on figures, review unresolved items and compare them with the original records and an independently accepted report for the same period.
+
+---
+
 # 0.7.1 release validation
 
 This update changes how the Windows and Linux desktop displays pages, text and navigation. The checks below describe what to verify. Use the build receipt and test results for the exact release to determine what passed.
