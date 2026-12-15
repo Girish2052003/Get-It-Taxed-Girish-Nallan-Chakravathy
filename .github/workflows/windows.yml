@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   prepare-upgrade:
-    if: github.repository == 'Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy' && github.event_name == 'push' && github.event.before == 'f9f7ea586c4b79e3dacd18515bdd98d871e32852'
+    if: github.repository == 'Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy' && github.event_name == 'push' && github.event.before == 'b2a713c9038124c28cbfda693e952d6ec8748a4e'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -633,7 +633,7 @@ jobs:
   stage:
     name: Prepare Windows 0.8.0 draft for offline signing
     needs: [strict, installed-evidence, prepare-upgrade]
-    if: github.repository == 'Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.before == 'f9f7ea586c4b79e3dacd18515bdd98d871e32852'
+    if: github.repository == 'Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.before == 'b2a713c9038124c28cbfda693e952d6ec8748a4e'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:

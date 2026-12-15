@@ -202,9 +202,9 @@ public partial class MainWindow
         var match = Topics.Select(t => (topic: t, score: words.Count(w => t.Keywords.Split(' ').Contains(w)) +
             (normalized.Contains(t.Title.ToLowerInvariant()) ? 5 : 0)))
             .OrderByDescending(x => x.score).ThenByDescending(x => x.topic == current).First();
-        if (normalized.Contains("api key") || normalized.Contains("open ai")) { ShowTopic(Topics[3], 0); return; }
-        if (normalized.Contains("reset") || normalized.Contains("factory")) { ShowTopic(Topics[13], 0); return; }
-        if (normalized.Contains("update") || normalized.Contains("rollback")) { ShowTopic(Topics[8], 0); return; }
+        if (normalized.Contains("api key") || normalized.Contains("open ai")) { ShowTopic(Topics.Single(t => t.Title == "Connect AI"), 0); return; }
+        if (normalized.Contains("reset") || normalized.Contains("factory")) { ShowTopic(Topics.Single(t => t.Title == "Reset or back up"), 0); return; }
+        if (normalized.Contains("update") || normalized.Contains("rollback")) { ShowTopic(Topics.Single(t => t.Title == "Update the app"), 0); return; }
         if (match.score == 0)
             AddMessage("Guide", "I’m unsure which task you mean. Pick a topic below, or try “connect AI”, “reset” or “updates”.");
         else ShowTopic(match.topic, 0);
