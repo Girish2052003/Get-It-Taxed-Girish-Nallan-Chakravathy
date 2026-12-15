@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "production_version": "0.8.2",
+  "acceptance_version": "0.8.3",
+  "acceptance_only": true,
+  "workflow_run_id": 49611237887,
+  "source_commit": "db16f66444cc82f72fba987883a7e88da48876b0"
+}
