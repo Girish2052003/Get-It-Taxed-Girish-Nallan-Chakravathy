@@ -140,12 +140,25 @@
                                                FontWeight="SemiBold" Margin="12,3,0,0" />
                                     <TextBlock x:Name="ActiveRunTitle" Text="Current run" Style="{StaticResource CardTitle}" />
                                 </DockPanel>
-                                <StackPanel x:Name="ActiveRunAliaHost" />
+                                <TextBlock x:Name="RunNext" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,6,0,6" />
                                 <TextBlock x:Name="ActiveRunMessage" Style="{StaticResource Hint}" />
                                 <ProgressBar x:Name="ActiveRunProgress" Height="6" Foreground="{DynamicResource Accent}"
                                              Background="{DynamicResource Line}" Margin="0,12,0,5" />
                                 <TextBlock x:Name="ActiveRunCount" Style="{StaticResource Hint}" />
+                                <TextBlock x:Name="RunTiming" Style="{StaticResource Hint}" Margin="0,4,0,0" />
+                                <TextBlock x:Name="RunUsage" Style="{StaticResource Hint}" Margin="0,4,0,0" />
+                                <Expander Header="Live activity and request details" Margin="0,10,0,0" HorizontalContentAlignment="Stretch">
+                                    <StackPanel Margin="4,8,4,4">
+                                        <TextBox x:Name="RunActivity" AutomationProperties.Name="Recent audit activity" IsReadOnly="True"
+                                                 AcceptsReturn="True" TextWrapping="Wrap" MinHeight="86" MaxHeight="180"
+                                                 VerticalScrollBarVisibility="Auto" />
+                                        <CheckBox x:Name="FollowActivity" Content="Follow the latest step" IsChecked="True" Margin="0,5,0,6" />
+                                        <TextBlock x:Name="RequestDetails" Style="{StaticResource Hint}" />
+                                        <StackPanel x:Name="ActiveRunAliaHost" />
+                                    </StackPanel>
+                                </Expander>
                                 <WrapPanel Margin="0,14,0,0">
+                                    <Button x:Name="ActiveResult" Content="Open Excel results" Style="{StaticResource PrimaryButton}" Click="OpenExcelResults_Click" Visibility="Collapsed" Margin="0,0,8,6" />
                                     <Button x:Name="CancelAuditButton" Content="Cancel audit" Click="CancelAudit_Click" Margin="0,0,8,6" />
                                     <Button x:Name="ResumeAuditButton" Content="Resume audit" Click="ResumeAudit_Click" Margin="0,0,8,6" />
                                     <Button x:Name="RetainedModelsButton" Content="Choose models for this audit" Click="RetainedModels_Click" Margin="0,0,8,6" />
@@ -173,18 +186,28 @@
                         </Expander>
                     </StackPanel>
 
-                    <StackPanel x:Name="HistoryPage" Visibility="Collapsed">
-                        <DockPanel>
-                            <Button x:Name="RefreshHistoryButton" DockPanel.Dock="Right" Content="Refresh _history" VerticalAlignment="Center"
+                    <StackPanel x:Name="HistoryPage" Visibility="Collapsed" IsVisibleChanged="HistoryPage_VisibilityChanged">
+                        <WrapPanel Margin="0,0,0,10">
+                            <Button x:Name="RefreshHistoryButton" Content="Refresh _history" Margin="0,0,12,4"
                                     IsEnabled="False" Click="RefreshHistory_Click" />
-                        </DockPanel>
-                        <TextBlock Text="Choose an audit to open its reports or review items that need attention."
-                                   Style="{StaticResource Hint}" Margin="0,5,0,20" />
+                            <TextBlock x:Name="HistoryCount" Style="{StaticResource Hint}" VerticalAlignment="Center" />
+                        </WrapPanel>
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
                                 <TextBlock x:Name="HistoryEmpty" Text="Your completed and paused audits will appear here." Style="{StaticResource Hint}" />
                                 <Button Visibility="{Binding ElementName=HistoryEmpty,Path=Visibility}" Content="Start a template audit" Tag="Audit" Click="OpenGuidedPage" Style="{StaticResource PrimaryButton}" HorizontalAlignment="Left" Margin="0,12,0,0" />
+                                <StackPanel Visibility="{Binding ElementName=HistoryGrid,Path=Visibility}">
+                                    <TextBlock Text="Find an audit by template, date, mode or status" Style="{StaticResource Hint}" />
+                                    <DockPanel Margin="0,5,0,10">
+                                        <Button x:Name="ResetHistoryFilter" DockPanel.Dock="Right" Content="Show all" Margin="8,0,0,0"
+                                                Click="ResetHistoryFilter_Click" />
+                                        <TextBox x:Name="HistoryFilter" AutomationProperties.Name="Find an audit" TextChanged="HistoryFilter_Changed" />
+                                    </DockPanel>
+                                    <TextBlock x:Name="HistoryNoMatches" Visibility="Collapsed" Text="No audits match this search." Style="{StaticResource Hint}" />
+                                </StackPanel>
                                 <DataGrid x:Name="HistoryGrid" SelectionChanged="HistorySelection_Changed" MaxHeight="270"
+                                          AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" CanUserDeleteRows="False"
+                                          SelectionMode="Single" SelectionUnit="FullRow" CanUserSortColumns="False"
                                           AutomationProperties.Name="Audit runs" Visibility="Collapsed">
                                     <DataGrid.Columns>
                                         <DataGridTemplateColumn x:Name="HistorySummaryColumn" Header="Saved audits" Width="*" Visibility="Collapsed" SortMemberPath="CreatedAt">
@@ -202,13 +225,30 @@
                                         <DataGridTextColumn Header="Unresolved" Binding="{Binding Unresolved}" Width="Auto" />
                                     </DataGrid.Columns>
                                 </DataGrid>
+                                <WrapPanel Margin="0,10,0,0" Visibility="{Binding ElementName=HistoryGrid,Path=Visibility}">
+                                    <Button x:Name="HistoryViewButton" Content="View details" Click="HistoryView_Click" Margin="0,0,8,6" />
+                                    <Button x:Name="HistoryDeleteButton" Content="Remove selected audit…" Click="PreviewHistoryRemoval_Click" Margin="0,0,8,6" />
+                                    <Button x:Name="HistoryClearButton" Content="Clear all audit history…" Click="PreviewHistoryRemoval_Click"
+                                            ToolTip="Show all audits before clearing history." Margin="0,0,8,6" />
+                                </WrapPanel>
+                                <StackPanel x:Name="HistoryRemovalPanel" Visibility="Collapsed" Margin="0,10,0,0">
+                                    <TextBlock x:Name="HistoryRemovalTitle" Style="{StaticResource CardTitle}" TextWrapping="Wrap" />
+                                    <TextBlock Text="This permanently removes local checkpoints, evidence copies and comparison history. You won’t be able to resume or recheck these audits. Original files, reports, exports, audit memory and settings stay in place."
+                                               Style="{StaticResource Hint}" TextWrapping="Wrap" />
+                                    <WrapPanel Margin="0,8,0,0">
+                                        <Button x:Name="HistoryKeepButton" Content="Keep audits" Click="CancelHistoryRemoval_Click" Margin="0,0,8,6" />
+                                        <Button x:Name="HistoryConfirmButton" Click="ConfirmHistoryRemoval_Click" Margin="0,0,8,6" />
+                                    </WrapPanel>
+                                </StackPanel>
                             </StackPanel>
                         </Border>
                         <Border x:Name="RunDetailsCard" Style="{StaticResource Card}" Visibility="Collapsed">
                             <StackPanel>
-                                <TextBlock x:Name="HistoryDetailsTitle" Style="{StaticResource CardTitle}" />
+                                <Button Content="Back to audit list" Click="HistoryBack_Click" HorizontalAlignment="Left" Margin="0,0,0,8" />
+                                <TextBlock x:Name="HistoryDetailsTitle" Style="{StaticResource CardTitle}" TextWrapping="Wrap" />
                                 <TextBlock x:Name="HistoryDetailsSummary" Style="{StaticResource Hint}" />
                                 <WrapPanel Margin="0,13,0,0">
+                                    <Button x:Name="HistoryResult" Content="Open Excel results" Style="{StaticResource PrimaryButton}" Click="OpenExcelResults_Click" Visibility="Collapsed" Margin="0,0,8,6" />
                                     <Button x:Name="HistoryCancelButton" Content="Cancel audit" Click="HistoryCancel_Click" Margin="0,0,8,6" />
                                     <Button x:Name="HistoryResumeButton" Content="Resume audit" Click="HistoryResume_Click" Margin="0,0,8,6" />
                                     <Button x:Name="HistoryModelsButton" Content="Choose models for this audit" Click="HistoryModels_Click" Margin="0,0,8,6" />
@@ -227,7 +267,8 @@
                                 <StackPanel x:Name="ResultExportHost" />
                                 <TextBlock Text="Unresolved items and other findings" Style="{StaticResource FieldLabel}" />
                                 <TextBlock x:Name="IssuesEmpty" Text="No findings are recorded for this run." Style="{StaticResource Hint}" />
-                                <DataGrid x:Name="IssuesGrid" MaxHeight="235" AutomationProperties.Name="Run findings">
+                                <DataGrid x:Name="IssuesGrid" MaxHeight="235" AutomationProperties.Name="Run findings"
+                                          AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" CanUserDeleteRows="False">
                                     <DataGrid.Columns>
                                         <DataGridTextColumn Header="Category" Binding="{Binding Category}" Width="*" MinWidth="100" />
                                         <DataGridTextColumn Header="Location" Binding="{Binding Location}" Width="*" MinWidth="85" />
@@ -258,7 +299,7 @@
                     </StackPanel>
 
                     <StackPanel x:Name="ProvidersPage" Visibility="Collapsed">
-                        <TextBlock Text="Connect a model once to use AI help or AI-led audits. Local rules work without an account." Style="{StaticResource Hint}" Margin="0,4,0,16" />
+                        <TextBlock Text="Complete connections save automatically while idle. Changes to network permissions need your explicit approval." Style="{StaticResource Hint}" Margin="0,4,0,12" />
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
                                 <TextBlock Text="1    Choose your service" Style="{StaticResource CardTitle}" />
@@ -276,8 +317,13 @@
                                     <TextBlock x:Name="ServiceAddress" Style="{StaticResource Hint}" Margin="0,8,0,0"/>
                                     <Button x:Name="AllowLists" Click="AllowLists_Click" Content="Enable internet for model lists and updates" HorizontalAlignment="Left" Margin="0,8,0,0"/>
                                     <TextBlock Text="API key" Style="{StaticResource FieldLabel}" />
+                                    <TextBlock x:Name="KeyStatus" Style="{StaticResource Hint}" AutomationProperties.LiveSetting="Polite" Margin="0,0,0,6" />
+                                    <WrapPanel x:Name="SavedKeyActions">
+                                        <Button x:Name="ShowProviderKey" Click="ShowProviderKey_Click" Content="Show for 15 seconds" Margin="0,0,8,6" />
+                                        <Button x:Name="ReplaceProviderKey" Click="ReplaceProviderKey_Click" Content="Replace key" Margin="0,0,8,6" />
+                                        <CheckBox x:Name="ClearProfileKey" Click="ClearProfileKey_Click" Content="Remove saved key" Margin="0,0,0,6" />
+                                    </WrapPanel>
                                     <PasswordBox x:Name="ProfileKey" AutomationProperties.Name="Provider API key" />
-                                    <TextBlock x:Name="KeyStatus" Style="{StaticResource Hint}" Margin="0,4,0,0" />
 
                                     <TextBlock Text="2    Choose a model" Style="{StaticResource FieldLabel}" />
                                     <DockPanel>
@@ -289,7 +335,7 @@
 
                                     <TextBlock x:Name="ModelStatus" Style="{StaticResource Hint}" Margin="0,6,0,0" />
                                     <WrapPanel x:Name="SuggestionBar" />
-                                    <Expander Header="Thinking and reply length" Margin="0,12,0,0">
+                                    <Expander Header="Reasoning and reply length" Margin="0,12,0,0">
                                         <StackPanel>
                                             <TextBlock Text="Keep the suggested limits to start. Longer replies and deeper thinking can cost more." Style="{StaticResource Hint}" />
                                             <TextBlock Text="Reasoning effort" Style="{StaticResource FieldLabel}" />
@@ -303,7 +349,9 @@
 
                                                 <WrapPanel x:Name="ThinkingPresets" />
                                             </StackPanel>
-                                            <WrapPanel x:Name="LengthChoices" Margin="0,10,0,0" />
+                                            <TextBlock Text="Maximum output tokens per reply" Style="{StaticResource FieldLabel}" />
+                                            <TextBox x:Name="ProfileTokens" AutomationProperties.Name="Maximum output tokens" />
+                                            <WrapPanel x:Name="LengthChoices" />
                                             <TextBlock x:Name="ReplyAdvice" Style="{StaticResource Hint}" />
                                         </StackPanel>
                                     </Expander>
@@ -329,22 +377,8 @@
                                     <TextBlock Text="Endpoint URL" Style="{StaticResource FieldLabel}" />
                                     <TextBox x:Name="ProfileEndpoint" AutomationProperties.Name="Provider endpoint URL" />
                                     <TextBlock x:Name="EndpointHint" Style="{StaticResource Hint}" Margin="0,4,0,0" />
-                                    <CheckBox x:Name="ClearProfileKey" ContentTemplate="{StaticResource WrappedOption}" Content="Remove saved key when settings are saved" />
-                                    <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="14" />
-                                            <ColumnDefinition Width="*" />
-                                        </Grid.ColumnDefinitions>
-                                        <StackPanel>
-                                            <TextBlock Text="Max output tokens" Style="{StaticResource FieldLabel}" />
-                                            <TextBox x:Name="ProfileTokens" AutomationProperties.Name="Maximum output tokens" />
-                                        </StackPanel>
-                                        <StackPanel Grid.Column="2">
-                                            <TextBlock Text="Request timeout (seconds)" Style="{StaticResource FieldLabel}" />
-                                            <TextBox x:Name="ProfileTimeout" AutomationProperties.Name="Provider request timeout in seconds" />
-                                        </StackPanel>
-                                    </Grid>
+                                    <TextBlock Text="Request timeout (seconds)" Style="{StaticResource FieldLabel}" />
+                                    <TextBox x:Name="ProfileTimeout" AutomationProperties.Name="Provider request timeout in seconds" />
                                     <TextBlock Text="Supported reasoning effort values (comma-separated)" Style="{StaticResource FieldLabel}" />
                                             <TextBox x:Name="SupportedEfforts" TextChanged="SupportedEfforts_Changed"
                                                      AutomationProperties.Name="Supported reasoning effort values" />
@@ -371,8 +405,8 @@
                                     <CheckBox x:Name="RouteAll" Content="Use this model to plan, check and correct the work" ContentTemplate="{StaticResource WrappedOption}" />
                                     <CheckBox IsChecked="{Binding ElementName=AllowRemoteAi,Path=IsChecked,Mode=TwoWay}" x:Name="CloudChoice"
                                               Content="Allow selected online services to receive audit data when I use AI" ContentTemplate="{StaticResource WrappedOption}" />
-                                    <TextBlock Text="Save first, then test with a sample. Your provider may charge for a test." Style="{StaticResource Hint}" Margin="0,5,0,0" />
-                                    <WrapPanel Margin="0,18,0,0">
+                                    <TextBlock Text="A test sends a short sample to this model. Your provider may charge for it." Style="{StaticResource Hint}" Margin="0,5,0,0" />
+                                    <WrapPanel Margin="0,10,0,0">
                                         <Button x:Name="TestModelButton" Content="_Test connection" Click="TestModel_Click" Margin="0,0,8,6" />
                                         <Button x:Name="SaveProfilesButton" Content="_Save settings" Style="{StaticResource PrimaryButton}"
                                                 Click="SaveSettings_Click" Margin="0,0,8,6" />
@@ -380,12 +414,23 @@
                                                 Click="ApplyRetainedModels_Click" Margin="0,0,8,6" />
                                     <Button Content="Choose audit mode →" Click="OpenGuidedPage" Tag="Audit" Margin="0,0,8,6" />
                                     </WrapPanel>
-
+                                    <Border x:Name="ConnectionTestPanel" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,6,0,0">
+                                        <StackPanel>
+                                            <TextBlock x:Name="ConnectionTestTitle" Style="{StaticResource CardTitle}" Margin="0" AutomationProperties.LiveSetting="Assertive" />
+                                            <TextBlock x:Name="ConnectionTestDetail" Style="{StaticResource Hint}" Margin="0,4,0,0" />
+                                            <WrapPanel x:Name="FailedTestActions" Visibility="Collapsed">
+                                                <Button x:Name="RetryProviderTest" Content="Test again" Click="TestModel_Click" Margin="0,8,8,0" />
+                                                <Button Content="Review connection" Click="ReviewProvider_Click" Margin="0,8,8,0" />
+                                            </WrapPanel>
+                                        </StackPanel>
+                                    </Border>
                                 </StackPanel>
-                                <TextBlock x:Name="ProfilesEmpty" Text="Choose Other service for a private server or another company." Style="{StaticResource Hint}"
+                                <TextBlock x:Name="ProfilesEmpty" Text="No connections yet. Pick a service above or choose Other service for your own server." Style="{StaticResource Hint}"
                                            Margin="0,12,0,0" />
                                 <Button x:Name="SaveEmptyProfilesButton" Content="Save settings" Style="{StaticResource PrimaryButton}"
                                         Click="SaveSettings_Click" HorizontalAlignment="Left" Margin="0,14,0,0" />
+                                <TextBlock x:Name="ProviderSaveStatus" Style="{StaticResource FieldLabel}" AutomationProperties.LiveSetting="Polite" />
+                                <TextBlock x:Name="ProviderLastSaved" Style="{StaticResource Hint}" />
                             </StackPanel>
                         </Border>
                     </StackPanel>
@@ -482,7 +527,7 @@
                                         <TextBox x:Name="PlanningPageBytes" AutomationProperties.Name="Evidence page size in bytes" />
                                     </StackPanel>
                                 </Grid>
-                                <TextBlock Text="Use 2,048 to 22,000 bytes. Smaller amounts may need more requests. Automatic sizing uses your provider and counts towards your limits. It uses your saved size if it cannot check. Changes apply to new audits."
+                                <TextBlock Text="Use 2,048 to 65,536 bytes. Smaller amounts may need more requests. Automatic sizing uses your provider and counts towards your limits. It uses your saved size if it cannot check. Changes apply to new audits."
                                            Style="{StaticResource Hint}" Margin="0,10,0,0" />
                                 </StackPanel></Expander>
                                 <Expander Header="Set a spending limit" Margin="0,8,0,0"><StackPanel x:Name="RunCostHost" Margin="0,14,0,0" /></Expander>

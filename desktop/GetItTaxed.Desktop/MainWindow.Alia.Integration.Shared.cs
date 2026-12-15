@@ -93,7 +93,7 @@ public partial class MainWindow
             {
                 SetAliaProbeInputs(Path.Combine(fixture, "master.xlsx"), Path.Combine(fixture, "source"), Path.Combine(fixture, mode), mode);
                 if (mode == "deterministic") await PrepareAuditPreferenceProbeAsync(client);
-                LearningRequire(auditModeRecommendation.Text?.Contains("ALIA suggests: GO Full Deterministic", StringComparison.Ordinal) is true && SelectedAuditMode == mode,
+                LearningRequire(auditModeRecommendation.Text?.Contains("ALIA suggests: " + AuditModes.Single(entry => entry.Id == "deterministic").Label, StringComparison.Ordinal) is true && SelectedAuditMode == mode,
                     "Mode advice did not explain current provider readiness or changed the explicit selection.");
                 string before = activeRun.Text("run_id"); await ClickAliaProbeAsync("Start audit");
                 LearningRequire(activeRun.Text("run_id") != before && aliaLastStartedMode == mode, "The audit start click did not send the selected mode. " + AliaProbeNotice);
@@ -143,7 +143,7 @@ public partial class MainWindow
                 await VerifyScopedRoleAdviceAsync(client, configured);
                 evidence["scoped_role_advice"] = true;
                 await client.RequestAsync("settings.save", new JsonObject { ["settings"] = configured }); LoadSettings(configured);
-                LearningRequire(auditModeRecommendation.Text?.Contains("ALIA suggests: GO Partial Agentic", StringComparison.Ordinal) is true && SelectedAuditMode == "agentic",
+                LearningRequire(auditModeRecommendation.Text?.Contains("ALIA suggests: " + AuditModes.Single(entry => entry.Id == "hybrid").Label, StringComparison.Ordinal) is true && SelectedAuditMode == "agentic",
                     "The provider-ready mode advice silently switched or ignored the selected agentic mode.");
                 await ClickAliaProbeAsync("Start audit");
                 LearningRequire(activeRun.Text("run_id") != previousRun && aliaLastStartedMode == "agentic", "The agentic start click did not reach the engine after provider setup.");

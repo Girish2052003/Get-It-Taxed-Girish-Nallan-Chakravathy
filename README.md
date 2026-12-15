@@ -2,13 +2,13 @@
 
 Use an Excel template to run an audit, or ask a question about a file. You can do both without an AI account.
 
-**[Get It Taxed 0.8.0 for Windows](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/tag/v0.8.0)**
+**[Get It Taxed 0.8.1 for Windows](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/tag/v0.8.1)**
 
-[Windows setup](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.8.0/GetItTaxed-0.8.0-Setup.exe) · [Checksums](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.8.0/SHA256SUMS.txt) · [Last Linux release](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/tag/v0.7.2)
+[Windows setup](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.8.1/GetItTaxed-0.8.1-Setup.exe) · [Checksums](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.8.1/SHA256SUMS.txt) · [Last Linux release](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/tag/v0.7.2)
 
-**Already using Windows 0.7.2?** Finish your audit and choose **Updates → Check online**. For a first installation, leave automatic selection on. Linux stays on 0.7.2.
+**Already using Windows 0.8.0?** Finish your audit and choose **Updates → Check online**. For a first installation, leave automatic selection on. Linux stays on 0.7.2.
 
-[Set up the app](docs/FIRST-START.md) · [What's new](docs/RELEASE-080.md) · [Build receipt](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.8.0/BUILD-RECEIPT.txt) · [Test scope](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.8.0/installed-assessment.json)
+[Set up the app](docs/FIRST-START.md) · [What's new](docs/RELEASE-081.md) · [Build receipt](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.8.1/BUILD-RECEIPT.txt) · [Test scope](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.8.1/installed-assessment.json)
 
 **Review reports before using them.** User acceptance and live financial validation remain open. Check missing or partial results against the source files.
 
@@ -27,7 +27,7 @@ Use an Excel template to run an audit, or ask a question about a file. You can d
 * **Ask a question.** Open **Workspace**, choose **Add file**, select a spreadsheet and type “Count rows”. Press Enter to send. Choose **Local rules** if you have no model or API key.
 * **Try the app without your own files.** Open **Template audit** and run the [offline example](docs/FIRST-START.md#run-the-included-example).
 * **Run an audit.** In **Template audit**, choose a mode, your Excel template, the folder with your source files and a separate output folder. Choose **Start audit**.
-* **Check the results.** Select the run in **Audit history** and open its reports. **PARTIAL** means some items still need review. Check the evidence before relying on any figures.
+* **Check the results.** Choose **Open Excel results** or **Open partial results**. Read the **Audit status** tab in the filled template. For multiple branches, the first workbook links to each branch. See [where to find your results](docs/FIRST-START.md#where-is-my-filled-workbook). **PARTIAL** means some items still need review. Check the evidence before relying on any figures.
 * **Manage privacy.** Open **Learning** to review and save your choices. You can decide separately whether the app may learn from checked results or remember activity.
 
 The window and default text size adapt to the available space. If the sidebar disappears, choose **Menu** or press **Ctrl+F6** to bring it back. See the [workspace guide](docs/WORKSPACE.md) for shortcuts, filters and forecast options.
@@ -53,7 +53,7 @@ Open **Connect AI** and choose a company before entering its key. **Find models*
 | Windows | `win-x86`, `win-x64`, `win-arm64` | Universal `.exe` and dedicated architecture installers | `%LOCALAPPDATA%\Programs\Get It Taxed` by default |
 | Linux (deferred at 0.7.2) | `linux-x64`, `linux-arm64` | Universal `.deb` and `.tar.gz`, plus architecture packages | `~/.local/opt/get-it-taxed` |
 
-Only the three Windows builds receive 0.8.0. Linux continues to receive its last signed 0.7.2 entry. Windows x86 execution on the hosted x64 runner is explicitly WOW64 compatibility evidence; it does not prove execution on a native 32-bit Windows operating system. Native ARM64 requires Windows 11 22H2 or newer with .NET Framework 4.8.1. Optional x64-on-ARM64 installation remains an explicit compatibility choice with its own checks.
+Only the three Windows builds receive 0.8.1. Linux continues to receive its last signed 0.7.2 entry. Windows x86 execution on the hosted x64 runner is explicitly WOW64 compatibility evidence; it does not prove execution on a native 32-bit Windows operating system. Native ARM64 requires Windows 11 22H2 or newer with .NET Framework 4.8.1. Optional x64-on-ARM64 installation remains an explicit compatibility choice with its own checks.
 
 Linux selection checks the process userland as well as the kernel, libc family and measured GLIBC requirement. Native CI uses Ubuntu 24.04 on x64 and ARM64. Other distributions need compatible desktop/system libraries. Unknown, contradictory or incompatible observations stop selection with an explanation. Recognition of x86, ARM32 or RISC-V does not imply a downloadable desktop package. Linux ARM32 has a separately identified build-preparation path; native installation, credentials, inference and updates still need their own execution evidence.
 

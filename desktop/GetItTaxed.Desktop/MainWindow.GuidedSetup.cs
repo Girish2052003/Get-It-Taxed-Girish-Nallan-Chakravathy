@@ -8,6 +8,7 @@ public partial class MainWindow
 {
     // Each shortcut starts an independent connection. A profile name never routes a secret.
     private sealed record ServicePreset(string Name, string Protocol, string Address);
+    private readonly List<(Button Button, int Limit)> replyPresets = [];
     private static readonly ServicePreset[] Services =
     [
         new("OpenAI", "openai_responses", "https://api.openai.com/v1"),
@@ -22,6 +23,7 @@ public partial class MainWindow
     {
         if (sender is Button { Tag: string page })
             await ExecuteUiAsync(async () => {
+                if (currentPage == "Providers") await FlushProviderEditsAsync();
                 await NavigateBehaviorPageAsync(page);
                 if (page == "Workspace") OpenWorkspacePreferences();
             });
@@ -47,11 +49,18 @@ public partial class MainWindow
             var limit = AddDiscoveryButton(UsagePresets, label, () => { MaxRunTokens.Text = count.ToString(); return Task.CompletedTask; });
             limit.SetBinding(IsEnabledProperty, new System.Windows.Data.Binding("IsEnabled") { Source = MaxRunTokens });
         }
-        foreach (var choice in new[] { ("Short", "2048"), ("Balanced", "8192"), ("Long", "16384") })
-            AddDiscoveryButton(LengthChoices, choice.Item1, () => { ProfileTokens.Text = choice.Item2; return Task.CompletedTask; });
-        foreach (string value in new[] { "", "1024", "2048", "4096" })
+        foreach (int tokens in new[] { 2048, 4096, 8192, 16384, 32768, 65536, 128000, 131072, 262144 })
+        {
+            var button = AddDiscoveryButton(LengthChoices, tokens.ToString("N0"), () =>
+            {
+                ProfileTokens.Text = tokens.ToString();
+                return Task.CompletedTask;
+            });
+            replyPresets.Add((button, tokens));
+        }
+        foreach (string value in new[] { "", "1024", "2048", "4096", "8192", "16384", "32768" })
             AddDiscoveryButton(ThinkingPresets, value == "" ? "Automatic" : value, () => { ProfileThinking.Text = value; return Task.CompletedTask; });
-        ProfileTokens.TextChanged += (_, _) => ReplyAdvice.Text = "Up to " + ProfileTokens.Text + " tokens per reply. Set an exact limit under Advanced settings.";
+        ProfileTokens.TextChanged += (_, _) => UpdateReplyAdvice();
         ProfileModel.SelectionChanged += (_, _) => {
             if (loadingProfile || ProfileModel.SelectedItem is not string id) return;
             var draft = currentProfile;
@@ -62,13 +71,16 @@ public partial class MainWindow
         ProfileEndpoint.TextChanged += (_, _) => AddressEdited();
         ProfileProtocol.SelectionChanged += (_, _) => AddressEdited();
         ProfileKey.PasswordChanged += (_, _) => ConnectionEdited();
-        ClearProfileKey.Click += (_, _) => ConnectionEdited();
         RouteAll.Click += (_, _) =>
         {
             if (currentProfile is not { } draft) return;
+            bool useForAll = RouteAll.IsChecked == true;
             foreach (var box in new[] { PlannerRole, VerifierRole, RepairRole })
-                box.SelectedValue = RouteAll.IsChecked == true ? draft.Id : settings["roles"].Text(
-                    box == PlannerRole ? "planner" : box == RepairRole ? "repair" : "verifier");
+            {
+                string previous = settings["roles"].Text(box == PlannerRole ? "planner" : box == RepairRole ? "repair" : "verifier");
+                box.SelectedValue = useForAll ? draft.Id : previous == draft.Id ? "" : previous;
+            }
+            QueueProviderSave(rolesOnly: true);
         };
         foreach (var box in new[] { PlannerRole, VerifierRole, RepairRole })
             box.SelectionChanged += (_, _) => SyncRouteChoice();
@@ -97,14 +109,20 @@ public partial class MainWindow
         if (draft is not null) profileDrafts[profileDrafts.IndexOf(draft)] = fresh;
         else profileDrafts.Add(fresh);
         RebuildProfileChoices(fresh.Id);
-        if (profileDrafts.Count == 1) PlannerRole.SelectedValue = VerifierRole.SelectedValue = RepairRole.SelectedValue = fresh.Id;
+        if (profileDrafts.Count == 1)
+        {
+            PlannerRole.SelectedValue = VerifierRole.SelectedValue = RepairRole.SelectedValue = fresh.Id;
+            QueueProviderSave(rolesOnly: true);
+        }
         AdvancedConnection.IsExpanded = service is null;
+        QueueProviderSave();
         if (service is null) ProfileEndpoint.Focus(); else ProfileKey.Focus();
     }
 
     private void AddressEdited()
     {
         if (loadingProfile || currentProfile == null) return;
+        currentProfile.ReviewAddress = true;
         ProfileKey.Clear();
         currentProfile.Key?.Dispose();
         currentProfile.Key = null;
@@ -128,7 +146,7 @@ public partial class MainWindow
     private void RefreshGuidance()
     {
         SyncRouteChoice();
-        WsVisible(SavedServices, profileDrafts.Count > 1 || currentProfile?.Original.ContainsKey("base_url") == true);
+        WsVisible(SavedServices, profileDrafts.Count > 0);
         WsVisible(ApplyRetainedModelsButton, AuditModelRouting.IsPaused(activeRun));
         WsVisible(SaveEmptyProfilesButton, currentProfile == null && settings["profiles"].Entries().Any());
         if (currentProfile == null) return;
@@ -138,11 +156,18 @@ public partial class MainWindow
         WsVisible(AllowLists, web && settings.Text("network_mode") != "online");
         AllowLists.IsEnabled = !TrackedAuditActive && !runningModelProbe;
         WsVisible(CloudChoice, web && CurrentNetworkMode == "online");
-        using var secret = ProfileKey.SecurePassword;
-        KeyStatus.Text = secret.Length > 0 ? "Key entered. Choose Find models to check access." :
-            ClearProfileKey.IsChecked == true ? "The saved key will be removed when you save." :
-            currentProfile.Original.Flag("has_api_key") ? "Key saved. Enter a new one only to replace it." :
-            web ? "Paste the key from your provider. Keep it private." : "Leave this empty if your server needs no key.";
+        UpdateProviderKeyState(currentProfile, web);
+        UpdateReplyAdvice();
+    }
+
+    private void UpdateReplyAdvice()
+    {
+        string maximum = currentProfile?.Original["capabilities"].NumberText("max_output_tokens") ?? "";
+        bool known = long.TryParse(maximum, out long limit) && limit > 0;
+        foreach (var preset in replyPresets) preset.Button.IsEnabled = !known || preset.Limit <= limit;
+        ReplyAdvice.Text = !known
+            ? "Enter any positive whole number your model supports. Check your provider’s reply limit."
+            : $"The model reports a maximum of {limit:N0} output tokens per reply.";
     }
 
     private async void AllowLists_Click(object sender, RoutedEventArgs args) =>

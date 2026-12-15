@@ -15,6 +15,14 @@ PAGE_BYTES = DEFAULT_PLANNING_PAGE_BYTES
 REQUEST_BYTES = 65536
 
 
+def request_bytes(page_bytes):
+    """Keep retained layouts identical. Larger opt-in pages allow a bounded
+    envelope for two inline pages, a retrieved page and their contract.
+    Provider context checks and all run reservations still apply.
+    """
+    return REQUEST_BYTES if page_bytes <= 22000 else min(4 * REQUEST_BYTES, REQUEST_BYTES + 3 * page_bytes)
+
+
 def wire_size(value):
     return len(json.dumps(value, ensure_ascii=False, default=str).encode("utf-8"))
 
@@ -191,6 +199,36 @@ def expand_sheet_entry(entry):
             else:
                 record[root] = value
         yield record
+
+
+def entry_count(page):
+    """A compact style table is an ordered collection of original records."""
+    return sum(len(e["rows"]) if "fields" in e and "rows" in e else 1 for e in page["entries"])
+
+
+def inventory_window(page, start, stop):
+    """Render a contiguous, zero-based range of original records without re-paging.
+
+    Full page numbers remain valid for retrieval. Keep field names and all
+    shared attributes with each subtable, and never cut a record or UTF-8 text.
+    """
+    count = entry_count(page)
+    if type(start) is not int or type(stop) is not int or not 0 <= start < stop <= count:
+        raise PlanError("Invalid inventory page section.")
+    if start == 0 and stop == count:
+        return page
+    entries, offset = [], 0
+    for entry in page["entries"]:
+        rows = entry["rows"] if "fields" in entry and "rows" in entry else None
+        end = offset + (len(rows) if rows is not None else 1)
+        if start < end and stop > offset:
+            if rows is not None:
+                entry = {**entry, "rows": rows[max(0, start - offset):stop - offset]}
+            entries.append(entry)
+        offset = end
+        if offset >= stop:
+            break
+    return {**page, "entries": entries, "record_window": [start, stop]}
 
 
 def compact_sheet_records(records, limit):
@@ -375,23 +413,27 @@ class PlanningDocuments:
 
     def resolve_inventory_references(self, proposal, inline_pages, delivered):
         """Use exact template pages, never model notes or copied source text."""
-        pages = set()
+        entries = []
         for page in inline_pages:
             name, number = page.get("document"), page.get("page")
             if name not in self.template_documents:
                 raise PlanError("An inventory page must belong to the current template.")
             original = self.read(name, number)
+            if "record_window" in page:
+                window = page["record_window"]
+                if not isinstance(window, list) or len(window) != 2:
+                    raise PlanError("Invalid inventory page section.")
+                original = inventory_window(original, *window)
             if any(page.get(key) != original[key] for key in original):
                 raise PlanError("Delivered inventory page differs from the original template document.")
-            pages.add((name, number))
+            entries.extend(original["entries"])
         for name, number in delivered:
             if name in self.template_documents or (
                 isinstance(name, str) and name.startswith("record:")
                 and self.references.is_template_record(name.removeprefix("record:"))
             ):
-                pages.add((name, number))
-        records = (entry for name, number in pages for raw in self.read(name, number)["entries"]
-                   for entry in expand_sheet_entry(raw))
+                entries.extend(self.read(name, number)["entries"])
+        records = (entry for raw in entries for entry in expand_sheet_entry(raw))
         return self.references.resolve_inventory(proposal, self.references.available(records))
 
     def sources(self):

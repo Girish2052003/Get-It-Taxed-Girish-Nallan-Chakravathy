@@ -10,8 +10,9 @@ from pathlib import Path
 from getittaxed.config import ConfigurationError, DEFAULTS, SettingsStore
 from getittaxed.contracts import fingerprint
 from getittaxed.planning import PlanningPaused, TemplatePlanner
+from getittaxed.planning_context import REQUEST_BYTES, request_bytes, wire_size
 from getittaxed.providers import ProviderUnavailable
-from getittaxed.repair_context import RepairDocuments
+from getittaxed.repair_context import RepairDocuments, paged_request
 from getittaxed.runtime_configuration import make_revision, require_same_limits, validate_history
 
 
@@ -96,10 +97,46 @@ class PlanningPageSettings(unittest.TestCase):
         saved = store.save({**DEFAULTS, "planning_page_bytes": 4096})
         self.assertEqual(saved["planning_page_bytes"], 4096)
         self.assertEqual(SettingsStore(self.root / "settings").get()["planning_page_bytes"], 4096)
-        for invalid in (False, 0, 2047, 22001, "4096", 4096.0):
+        for invalid in (False, 0, 2047, 65537, "4096", 4096.0):
             with self.subTest(value=invalid), self.assertRaises(ConfigurationError):
                 store.save({**DEFAULTS, "planning_page_bytes": invalid})
         self.assertEqual(store.get()["planning_page_bytes"], 4096)
+
+    def test_explicit_larger_pages_retain_the_legacy_envelope_and_full_originals(self):
+        store = SettingsStore(self.root / "settings")
+        selected = store.save({**DEFAULTS, "planning_page_bytes": 65536})
+        self.assertEqual(selected["planning_page_bytes"], 65536)
+        self.assertEqual(request_bytes(22000), REQUEST_BYTES)
+        self.assertEqual(request_bytes(65536), 262144)
+        changed = copy.deepcopy(self.template)
+        changed["sheets"][0]["cells"] = [
+            {"address": f"A{i}", "value": "Line 海 " * 400 + str(i)} for i in range(1, 44)]
+        changed["sha256"] = fingerprint(changed["sheets"])
+        _, before, originals = self.collect({"planning_page_bytes": 22000}, self.root / "before", changed)
+        _, after, expanded = self.collect(selected, self.root / "after", changed)
+        self.assertEqual(originals, expanded)
+        self.assertGreater(len(before), len(after))
+        self.assertGreater(max(map(wire_size, after)), REQUEST_BYTES)
+        self.assertTrue(all(wire_size(page["entries"]) <= 65536 for group in after for page in group))
+
+    def test_explicit_large_repair_evidence_is_delivered_under_the_same_ceiling(self):
+        task = {"sheet": "Schedule", "target": "B7", "depends_on": [], "operation": {},
+                "requirement_refs": [{"text": "海" * 21000}]}
+        context = {"scope": {}, "inventory": {}, "settings": {"planning_page_bytes": 65536}}
+        docs = RepairDocuments(task, context)
+        calls = []
+
+        class Gateway:
+            def request_json(self, role, system, user, schema, **options):
+                calls.append(user)
+                return {"ok": True}
+
+        paged_request(Gateway(), "repair", "Review", docs.input, {"properties": {}},
+                      docs, {}, lambda: None, "test")
+        self.assertEqual(len(calls), 1)
+        evidence = calls[0]["retrieved_documents"][0]["entries"]
+        self.assertEqual(evidence[-1]["value"], task["requirement_refs"][0]["text"])
+        self.assertGreater(wire_size(evidence), REQUEST_BYTES // 2)
 
     def test_smaller_pages_deliver_every_exact_cell_note_formula_and_geometry_record(self):
         _, old_batches, old_records = self.collect({}, self.root / "default")

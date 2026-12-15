@@ -21,7 +21,23 @@ public partial class MainWindow
     private readonly Dictionary<string, Element> wsEditors = new();
     private readonly List<(Element Row, string Search)> wsSearchIndex = new();
     private Button wsSaveButton = null!;
-    private bool wsProfileDirty, savingWorkspace;
+    private bool savingWorkspace;
+#if WINDOWS
+    private Button advancedProfileSave = null!;
+    private bool profileEdited;
+    private bool wsProfileDirty
+    {
+        get => profileEdited;
+        set
+        {
+            profileEdited = value;
+            if (wsSaveButton != null) WsVisible(wsSaveButton, value);
+            if (advancedProfileSave != null) WsVisible(advancedProfileSave, value);
+        }
+    }
+#else
+    private bool wsProfileDirty;
+#endif
     private bool wsDirty => wsProfileDirty || HasSharedDrafts();
     private JsonObject WsConfigured => wsConfig["editing"] as JsonObject ?? wsConfig["configured"] as JsonObject ?? WsEffective;
 
@@ -46,7 +62,9 @@ public partial class MainWindow
     }
 
 #if WINDOWS
-    private Expander advancedPreferences = null!;
+    private Expander advancedPreferences = null!, fineAppearance = null!;
+    private string fineAppearanceTerms = "";
+    private readonly Dictionary<Expander, FrameworkElement[]> settingGroupRows = new();
 #endif
     private void BuildWorkspaceSettings()
     {
@@ -57,20 +75,33 @@ public partial class MainWindow
         wsPreferences.Content = body; card.Children.Add(wsPreferences);
 #if WINDOWS
         var expert = OptionalSection(RuntimePage, "Advanced settings · All preferences", out advancedPreferences);
-        WsLabel(expert, "Fine-tune the current workspace profile. Search for a setting or open a group below.");
         WsField(expert, "Find a setting", wsSearch);
-        WsButton(WsRow(expert), "Review profile changes", async () =>
+        var profileActions = WsRow(expert);
+        advancedProfileSave = WsButton(profileActions, "Save profile changes", async () =>
+        {
+            await SaveWorkspaceAsync();
+            if (!wsProfileDirty && currentPage == "Runtime") ShowNotice(wsStatus.Text);
+        }, true);
+        WsButton(profileActions, "Themes, fonts and pace", async () =>
         {
             await NavigateBehaviorPageAsync("Workspace");
             OpenWorkspacePreferences();
-            await SaveWorkspaceAsync();
-        }, true);
-        WsLabel(body, "Make the workspace yours. More controls are in Settings under All preferences.");
+            var words = SearchWords(WsText(wsSearch));
+            if (words.Length > 0 && words.All(term => fineAppearanceTerms.Contains(term, StringComparison.OrdinalIgnoreCase)))
+            {
+                fineAppearance.IsExpanded = true;
+                fineAppearance.BringIntoView();
+            }
+        });
 #else
         WsField(body, "Search settings", wsSearch);
-#endif
         wsSearch.TextChanged += (_, _) => FilterWorkspaceSettings();
+#endif
         var appearance = OptionalSection(body, "Appearance", out wsAppearance);
+#if WINDOWS
+        BuildQuickAppearance(appearance);
+        appearance = OptionalSection(appearance, "Fine-tune colors, size and effects", out fineAppearance);
+#endif
         appearance.Children.Add(wsThemeStrip);
         appearance.Children.Add(wsAccentStrip);
         appearance.Children.Add(wsLookFields);
@@ -80,11 +111,15 @@ public partial class MainWindow
         wsSaveButton = WsButton(WsRow(body), "Save changes", SaveWorkspaceAsync, true);
         BuildProfileScope(OptionalSection(body, "Choose a profile"));
 #if WINDOWS
+        wsProfileDirty = false;
         BuildProfileTools(OptionalSection(body, "Customize your profile"), appearanceActions, expert);
 #else
         BuildProfileTools(OptionalSection(body, "Customize your profile"), appearanceActions);
 #endif
         BuildTransactionReview(body);
+#if WINDOWS
+        WsVisible(wsChangeSummary, false);
+#endif
         var actions = WsRow(OptionalSection(body, "Back up, import or reset"));
         WsButton(actions, "Reset profile", () => ResetWorkspaceAsync(new(), "Remove this profile’s overrides for the active scope?"));
         WsButton(actions, "Reset all profiles", () => ResetWorkspaceAsync(new() { ["all_modes"] = true },
@@ -236,6 +271,9 @@ public partial class MainWindow
             var before = WsEffective;
             if (!preserveSession) ClearWorkspaceResults();
             visualPreview = null; wsReviewApply = null; wsChangeReview.Text = ""; wsChangeSummary.IsExpanded = false;
+#if WINDOWS
+            WsVisible(wsChangeSummary, false);
+#endif
             wsConfig = response; wsModeIndex = index; wsMode.SelectedIndex = index;
             wsScopeNote.Text = "Active settings scope   " + wsProfileScope + "   " + wsSelectedCompany + "   " + wsSelectedWorkspace;
             wsModeHint.Text = AuditModes[index].Description;
@@ -282,6 +320,9 @@ public partial class MainWindow
     {
         wsSettings.Children.Clear(); wsReaders.Clear(); wsEditors.Clear(); wsSearchIndex.Clear();
         ClearAppearanceEditors();
+#if WINDOWS
+        settingGroupRows.Clear();
+#endif
         var lookTerms = new List<string>();
         BuildSettingsIndex();
         RenderSharedTuning();
@@ -362,17 +403,31 @@ public partial class MainWindow
                 var limits = item["min"] is null && item["max"] is null ? "" : $"   ·   Range {item["min"] ?? "…"} – {item["max"] ?? "…"}";
                 var help = new StackPanel { MaxWidth = 390 };
                 WsLabel(help, description);
+#if WINDOWS
+                var info = OptionalSection(help, "Values and reset");
+#else
                 var info = OptionalSection(help, "Default and saved values");
+#endif
                 WsLabel(info, $"Default {WsValue(wsConfig["defaults"]?[key])}   ·   In use {WsValue(WsEffective[key])}{limits}");
                 DescribeSetting(info, item, key);
                 row.Children.Add(help);
                 wsEditorLevels[wrap] = key is "light_hour" or "dark_hour" ? "simple" : item.Text("level", "advanced");
+#if WINDOWS
+                WsButton(WsRow(info), "Reset " + label.ToLowerInvariant(), () => ResetWorkspaceAsync(new() { ["key"] = key }, $"Reset {label}?"));
+#else
                 WsButton(row, "Reset", () => ResetWorkspaceAsync(new() { ["key"] = key }, $"Reset {label}?"));
+#endif
                 terms.Add(keywords); wsSearchIndex.Add((wrap, keywords)); items.Children.Add(wrap);
             }
             wsSearchIndex.Add((group, string.Join(" ", terms)));
+#if WINDOWS
+            settingGroupRows[group] = items.Children.OfType<FrameworkElement>().Where(child => child != heading).ToArray();
+#endif
         }
-#if !WINDOWS
+#if WINDOWS
+        fineAppearanceTerms = string.Join(" ", lookTerms);
+        RefreshQuickAppearance();
+#else
         wsSearchIndex.Add((wsAppearance, string.Join(" ", lookTerms)));
 #endif
         var links = new (string Page, string Hint, string Keywords)[]
@@ -411,6 +466,11 @@ public partial class MainWindow
             WsVisible(row, visible);
             if (row is Expander group) group.IsExpanded = visible && (words.Length > 0 || group == wsAppearance);
         }
+#if WINDOWS
+        // Do not display empty headings containing only a category reset action.
+        foreach (var (group, rows) in settingGroupRows)
+            if (!rows.Any(row => row.Visibility == Visibility.Visible)) WsVisible(group, false);
+#endif
     }
 
     private void ApplyWorkspaceAppearance() => ApplyAdaptiveVisuals();

@@ -67,6 +67,10 @@ class Ledger:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._connection() as db:
             db.executescript("""
+                BEGIN IMMEDIATE;
+                CREATE TABLE IF NOT EXISTS audit_history_removals(
+                    run TEXT PRIMARY KEY, batch TEXT NOT NULL, sha256 TEXT NOT NULL,
+                    committed INTEGER NOT NULL DEFAULT 0 CHECK(committed IN (0,1)));
                 CREATE TABLE IF NOT EXISTS audit_branches(
                     run TEXT, branch TEXT, fingerprint TEXT NOT NULL, status TEXT NOT NULL,
                     PRIMARY KEY(run, branch));
@@ -84,8 +88,11 @@ class Ledger:
                 CREATE INDEX IF NOT EXISTS audit_events_run ON audit_events(run,branch,seq);
                 CREATE TRIGGER IF NOT EXISTS immutable_audit_event
                     BEFORE UPDATE ON audit_events BEGIN SELECT RAISE(ABORT,'audit event history is immutable'); END;
-                CREATE TRIGGER IF NOT EXISTS permanent_audit_event
-                    BEFORE DELETE ON audit_events BEGIN SELECT RAISE(ABORT,'audit event history is immutable'); END;
+                DROP TRIGGER IF EXISTS permanent_audit_event;
+                CREATE TRIGGER permanent_audit_event
+                    BEFORE DELETE ON audit_events WHEN NOT EXISTS (
+                        SELECT 1 FROM audit_history_removals WHERE run=OLD.run AND committed=1)
+                    BEGIN SELECT RAISE(ABORT,'audit event history is immutable'); END;
                 CREATE TABLE IF NOT EXISTS audit_receipts(
                     run TEXT, branch TEXT, logical TEXT, attempt INTEGER,
                     receipt TEXT NOT NULL, PRIMARY KEY(run,branch,logical,attempt));
@@ -103,12 +110,18 @@ class Ledger:
                     BEGIN SELECT RAISE(ABORT,'receipt attempt is not running'); END;
                 CREATE TRIGGER IF NOT EXISTS immutable_receipt_chunk
                     BEFORE UPDATE ON audit_receipt_chunks BEGIN SELECT RAISE(ABORT,'receipt chunk is immutable'); END;
-                CREATE TRIGGER IF NOT EXISTS permanent_receipt_chunk
-                    BEFORE DELETE ON audit_receipt_chunks BEGIN SELECT RAISE(ABORT,'receipt chunk is immutable'); END;
+                DROP TRIGGER IF EXISTS permanent_receipt_chunk;
+                CREATE TRIGGER permanent_receipt_chunk
+                    BEFORE DELETE ON audit_receipt_chunks WHEN NOT EXISTS (
+                        SELECT 1 FROM audit_history_removals WHERE run=OLD.run AND committed=1)
+                    BEGIN SELECT RAISE(ABORT,'receipt chunk is immutable'); END;
                 CREATE TRIGGER IF NOT EXISTS immutable_partial_receipt_history
                     BEFORE UPDATE ON audit_partial_receipts BEGIN SELECT RAISE(ABORT,'partial receipt history is immutable'); END;
-                CREATE TRIGGER IF NOT EXISTS permanent_partial_receipt_history
-                    BEFORE DELETE ON audit_partial_receipts BEGIN SELECT RAISE(ABORT,'partial receipt history is immutable'); END;
+                DROP TRIGGER IF EXISTS permanent_partial_receipt_history;
+                CREATE TRIGGER permanent_partial_receipt_history
+                    BEFORE DELETE ON audit_partial_receipts WHEN NOT EXISTS (
+                        SELECT 1 FROM audit_history_removals WHERE run=OLD.run AND committed=1)
+                    BEGIN SELECT RAISE(ABORT,'partial receipt history is immutable'); END;
                 CREATE TABLE IF NOT EXISTS audit_revocation_permits(
                     run TEXT, branch TEXT, logical TEXT, attempt INTEGER,
                     PRIMARY KEY(run,branch,logical,attempt));
@@ -119,8 +132,11 @@ class Ledger:
                     run TEXT, branch TEXT, attempt INTEGER, receipt TEXT NOT NULL, PRIMARY KEY(run,branch,attempt));
                 CREATE TRIGGER IF NOT EXISTS immutable_publication_history
                     BEFORE UPDATE ON audit_publication_receipts BEGIN SELECT RAISE(ABORT,'publication history is immutable'); END;
-                CREATE TRIGGER IF NOT EXISTS permanent_publication_history
-                    BEFORE DELETE ON audit_publication_receipts BEGIN SELECT RAISE(ABORT,'publication history is immutable'); END;
+                DROP TRIGGER IF EXISTS permanent_publication_history;
+                CREATE TRIGGER permanent_publication_history
+                    BEFORE DELETE ON audit_publication_receipts WHEN NOT EXISTS (
+                        SELECT 1 FROM audit_history_removals WHERE run=OLD.run AND committed=1)
+                    BEGIN SELECT RAISE(ABORT,'publication history is immutable'); END;
                 INSERT OR IGNORE INTO audit_receipts
                     SELECT run,branch,logical,attempts,receipt FROM audit_tasks WHERE state='verified';
                 DROP TRIGGER IF EXISTS immutable_verified_receipt;
@@ -132,9 +148,30 @@ class Ledger:
                     BEGIN SELECT RAISE(ABORT,'verified receipt is immutable'); END;
                 CREATE TRIGGER IF NOT EXISTS immutable_receipt_history
                     BEFORE UPDATE ON audit_receipts BEGIN SELECT RAISE(ABORT,'receipt history is immutable'); END;
-                CREATE TRIGGER IF NOT EXISTS permanent_receipt_history
-                    BEFORE DELETE ON audit_receipts BEGIN SELECT RAISE(ABORT,'receipt history is immutable'); END;
+                DROP TRIGGER IF EXISTS permanent_receipt_history;
+                CREATE TRIGGER permanent_receipt_history
+                    BEFORE DELETE ON audit_receipts WHEN NOT EXISTS (
+                        SELECT 1 FROM audit_history_removals WHERE run=OLD.run AND committed=1)
+                    BEGIN SELECT RAISE(ABORT,'receipt history is immutable'); END;
+                COMMIT;
             """)
+
+    def commit_history_removal(self, batch):
+        """One irreversible boundary for a batch of already staged checkpoints.
+
+        No writer can see a delete permit for a retained audit. Existing databases
+        acquire the same run-scoped guards in the atomic schema upgrade above.
+        """
+        with self._transaction() as db:
+            if not db.execute("UPDATE audit_history_removals SET committed=1 WHERE batch=? AND committed=0",
+                              (batch,)).rowcount:
+                raise LedgerError("This audit history removal was not prepared.")
+            for table in ("audit_receipt_chunks", "audit_receipts", "audit_partial_receipts",
+                          "audit_publication_receipts", "audit_publication", "audit_last_failure_evidence",
+                          "audit_revocation_permits", "audit_tasks", "audit_events", "audit_branches"):
+                db.execute("DELETE FROM " + table +
+                           " WHERE run IN (SELECT run FROM audit_history_removals WHERE batch=? AND committed=1)",
+                           (batch,))
 
     @contextmanager
     def _connection(self):

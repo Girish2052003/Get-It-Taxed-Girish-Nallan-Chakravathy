@@ -44,7 +44,7 @@ def _limits(settings):
         elif key in ("task_timeout_seconds", "run_timeout_seconds"):
             valid = type(value) in (float, int) and 1 <= value <= 604800
         elif key == "planning_page_bytes":
-            valid = type(value) is int and 2048 <= value <= 22000
+            valid = type(value) is int and 2048 <= value <= 65536
         else:
             valid = type(value) is int and value > 0
         if not valid:

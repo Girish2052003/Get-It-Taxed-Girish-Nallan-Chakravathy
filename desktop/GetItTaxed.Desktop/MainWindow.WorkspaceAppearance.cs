@@ -65,7 +65,9 @@ public partial class MainWindow
             default: return false;
         }
         keywords += " appearance";
+#if !WINDOWS
         wsSearchIndex.Add((displayed, keywords));
+#endif
         var details = new StackPanel();
         wsLookInfo.Children.Add(details);
         WsLabel(details, $"{label} · {item.Text("description")}");
@@ -73,7 +75,9 @@ public partial class MainWindow
         DescribeSetting(details, item, key);
         WsButton(WsRow(details), "Reset " + label.ToLowerInvariant(),
             () => ResetWorkspaceAsync(new() { ["key"] = key }, $"Reset {label}?"));
+#if !WINDOWS
         wsSearchIndex.Add((details, keywords));
+#endif
         return true;
     }
 
@@ -114,7 +118,11 @@ public partial class MainWindow
             hint.Text = key switch
             {
                 "system" => "Light and dark follow your computer.",
+#if WINDOWS
+                "scheduled" => "Search All preferences for light hour and dark hour to set the schedule.",
+#else
                 "scheduled" => "Set both start times under Appearance and themes below.",
+#endif
                 _ => "Choose Preview appearance to try this look before saving."
             };
         }
@@ -207,6 +215,9 @@ public partial class MainWindow
             LargeChange = Math.Max(1, (high - first) / 10), IsSnapToTickEnabled = true,
             VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 9, 0)
         };
+#if WINDOWS
+        SetSliderPace(slider);
+#endif
         wsLookSliders.Add(key, slider);
         var block = new StackPanel { Width = 274, Margin = new Thickness(0, 4, 16, 5) };
         WsLabel(block, caption);

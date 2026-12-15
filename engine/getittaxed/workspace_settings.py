@@ -416,7 +416,7 @@ class Profiles:
         choice = request["preference_scope"]
         if "execution_mode" not in request or not isinstance(choice, dict) or set(request) - {
             "template_path", "source_path", "extra_source_paths", "output_dir", "plan_path",
-            "execution_mode", "preference_scope",
+            "execution_mode", "preference_scope", "guided_output",
         }:
             raise ValueError("Use an explicit execution mode and a reviewed profile for this new audit.")
         names = {key: value for key, value in choice.items() if key != "review_sha256"}

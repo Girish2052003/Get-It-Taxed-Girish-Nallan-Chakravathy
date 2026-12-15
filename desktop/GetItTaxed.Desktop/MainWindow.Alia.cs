@@ -15,7 +15,7 @@ public partial class MainWindow
     private readonly ComboBox aliaCapability = new() { ItemsSource = AliaCapabilities, SelectedIndex = 0 },
         aliaSearchMethod = new() { ItemsSource = new[] { "successive_halving", "hyperband", "bayesian" }, SelectedIndex = 0 };
     private readonly Expander aliaOnboarding = new() { Header = "Learning and privacy", Margin = new Thickness(0, 6, 0, 15) };
-    private readonly TextBlock aliaInlineStatus = AliaHint("");
+    private readonly TextBlock aliaInlineStatus = AliaHint(""), aliaActionHelp = AliaHint("");
     private readonly TextBlock auditModeRecommendation = AliaHint("");
     private readonly ListBox aliaSourceFolders = new() { MinHeight = 65, MaxHeight = 180 }, aliaOperationJobs = new() { MinHeight = 65, MaxHeight = 180 };
     private readonly TextBox aliaSourceRun = new(), aliaOperationsDetails = LearningTextBox(160, true);
@@ -26,7 +26,7 @@ public partial class MainWindow
     private static TextBlock AliaHint(string text) => new() { Text = text, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 4) };
     private Button AliaAction(Panel parent, string label, Func<Task> handler, Func<bool>? available = null)
     {
-        var button = new Button { Content = label, Margin = new Thickness(0, 4, 8, 4) };
+        var button = new Button { Content = label, ContentTemplate = (DataTemplate)FindResource("WrappedOption"), Margin = new Thickness(0, 4, 8, 4) };
         button.Click += async (_, _) => { Task operation = ExecuteUiAsync(handler, button); if (installationProbe) aliaProbeAction = operation; await operation; };
         aliaButtons.Add(label, (button, handler, available ?? (() => ready && !closing && !aliaBusy)));
         parent.Children.Add(button); return button;
@@ -77,6 +77,7 @@ public partial class MainWindow
             box.Checked += (_, _) => AliaDraftChanged(); box.Unchecked += (_, _) => AliaDraftChanged();
         }
         OptionalSection(choices, "Download permissions and source details").Children.Add(aliaCatalogue); choices.Children.Add(AliaHint("Only the options you select will be saved. You can change them here at any time."));
+        choices.Children.Add(aliaActionHelp);
         var operations = new WrapPanel(); choices.Children.Add(operations);
         AliaAction(operations, "Accept and save choices", SaveAliaChoicesAsync, () => AliaIdle && aliaLoaded && !aliaBusy);
         AliaAction(operations, "Reload saved ALIA choices", async () => ApplyAliaRuntime(await RequestAsync("intelligence.alia.runtime.status"), true));
@@ -132,7 +133,23 @@ public partial class MainWindow
         foreach (var button in auditModeButtons.Values) button.IsEnabled = ready && !closing && !AuditOwnsWorkspace;
         foreach (var choice in aliaChoices.Values) choice.IsEnabled = ready && !closing && aliaLoaded && !aliaBusy;
         foreach (var control in new Control[] { aliaCompany, aliaBranch, aliaQuery, aliaCapability, aliaSearchMethod, aliaSourceRun, aliaSourceConsent }) control.IsEnabled = ready && !closing && !aliaBusy;
-        foreach (var (button, _, enabled) in aliaButtons.Values) button.IsEnabled = enabled();
+        string wait = LearningBusyReason();
+        if (!aliaLoaded && wait.Length == 0) wait = "Load the saved choices to review these permissions.";
+        aliaActionHelp.Text = wait;
+        WsVisible(aliaActionHelp, wait.Length > 0);
+        foreach (var (name, action) in aliaButtons)
+        {
+            string reason = wait.Length > 0 ? wait : name switch
+            {
+                "Start approved runtime" => "Save permission to continue learning after the app closes first.",
+                "Use current audit source" => "Select an audit before reviewing its source folder.",
+                "Revoke selected source permission" => "Select an authorized folder first.",
+                "Authorize reviewed source preparation" => "Review a folder, then explicitly allow its preparation.",
+                "Cancel selected preparation job" => "Select a preparation job first.",
+                _ => "Waiting for the local learning service."
+            };
+            ExplainLearningControl(action.Button, action.Enabled(), reason);
+        }
     }
     private string AliaProbeNotice => NoticeText.Text ?? "";
     private void SetAliaProbeRun(System.Text.Json.Nodes.JsonObject run) { activeRun = run; activeRunId = run.Text("run_id"); RenderActiveRun(); }
@@ -157,6 +174,17 @@ public partial class MainWindow
         var item = HistoryGrid.ItemsSource.Cast<HistoryRow>().Single(row => row.RunId == id); HistoryGrid.SelectedItem = item;
         await LoadHistoryDetailsAsync(id);
         string label = AuditModes.Single(entry => entry.Id == mode).Label;
+        string originalTemplate = TemplatePath.Text;
+        await RefreshCurrentCardAsync();
+        LearningRequire(TemplatePath.Text == originalTemplate && activeRun.Text("run_id") == id &&
+            RunNext.Text.Length > 0 && RunTiming.Text.Contains("Elapsed") && RunActivity.Text.Length > 0,
+            "The live card lost the selected audit, draft or timing details on refresh.");
+        if (mode is "deterministic" or "hybrid")
+        {
+            LearningRequire(activeRun.Flag("guided_output") && ActiveResult.Visibility == Visibility.Visible &&
+                HistoryResult.Visibility == Visibility.Visible && System.IO.File.Exists(activeRun.Text("result_workbook")),
+                "The Windows audit did not deliver an accessible Excel result.");
+        }
         LearningRequire(item.ModeLabel.Contains(label, StringComparison.Ordinal) && HistoryDetailsSummary.Text.Contains(label, StringComparison.Ordinal)
             && ActiveRunStatus.Text.Contains(label, StringComparison.Ordinal), "History or current status omitted the retained mode.");
     }

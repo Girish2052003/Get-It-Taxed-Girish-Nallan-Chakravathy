@@ -8,9 +8,15 @@ public partial class MainWindow
 {
     private static readonly (string Id, string Label, string Description)[] AuditModes =
     [
+#if WINDOWS
+        ("deterministic", "Local rules", "Use local rules only. Review unclear items yourself."),
+        ("hybrid", "With AI help", "Start with local rules. Ask AI for help when needed."),
+        ("agentic", "AI-led", "Let AI plan the work. The app checks the results.")
+#else
         ("deterministic", "GO Full Deterministic", "Use local rules only. Review unclear items yourself."),
         ("hybrid", "GO Partial Agentic AI Assisted", "Start with local rules. Ask AI for help when needed."),
         ("agentic", "GO Full Agentic AI Assisted", "Let AI plan the work. The app checks the results.")
+#endif
     ];
     private static readonly (string Id, string Label)[] AliaPrivacyChoices =
     [
@@ -171,6 +177,10 @@ public partial class MainWindow
     }
     private void ApplyAliaRuntime(JsonObject status, bool reloadChoices = false)
     {
+#if WINDOWS
+        if (!aliaDirty && !JsonNode.DeepEquals(aliaRuntime["current_privacy_choices"], status["current_privacy_choices"]))
+            reloadChoices = true;
+#endif
         aliaRuntime = (JsonObject)status.DeepClone(); aliaLoaded = true;
         var policy = status["policy"];
         bool onboarding = status.Flag("onboarding_required");
@@ -233,6 +243,9 @@ public partial class MainWindow
             aliaChoiceStatus.Text = "Your explicit choices were saved. " + (latest["current_privacy_choices"].Flag("enabled") ? "Local intelligence is enabled." : "Local intelligence is paused.");
             behaviorLoaded = false; behaviorRevision++; behaviorPending.Clear(); behaviorScope = "";
             await PollBehaviorAsync();
+#if WINDOWS
+            await RefreshIntelligenceAsync(suggestions: false);
+#endif
         }
         finally { aliaBusy = false; RefreshAliaAvailability(); }
     }
@@ -246,6 +259,9 @@ public partial class MainWindow
         ApplyAliaRuntime(status, reloadChoices: !aliaDirty);
         aliaChoices["enabled"].IsChecked = false;
         aliaQuickStatus.Text += " · audit calculations continue";
+#if WINDOWS
+        await RefreshIntelligenceAsync(suggestions: false);
+#endif
     }
     private async Task ReadAliaInlineAsync()
     {

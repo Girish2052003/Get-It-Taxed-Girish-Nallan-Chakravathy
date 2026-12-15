@@ -172,7 +172,11 @@ public partial class MainWindow
             JsonObject firstRun = await ExerciseMaximumProfilesAsync(Click);
             var runtimeReset = await ExerciseSharedRuntimeAsync(cleanSettings);
             var historyReview = await ExerciseHistoryReviewAsync(demo, Click);
-            return new JsonObject { ["audit_question_retry"] = auditRetry, ["app_refresh_button_and_ctrl_r"] = true,
+            return new JsonObject {
+#if WINDOWS
+                ["windows_personalization"] = await ExerciseWindowsPersonalizationAsync(Click, folder),
+#endif
+                ["audit_question_retry"] = auditRetry, ["app_refresh_button_and_ctrl_r"] = true,
                 ["responsive_layout"] = responsive, ["event_date"] = eventDates, ["history_review"] = historyReview, ["accounting_signs"] = bookkeeping, ["runtime_reset"] = runtimeReset, ["adaptive_visuals"] = avde, ["calendars"] = calendars, ["factory"] = firstRun,
                 ["adaptive_analysis"] = adaptiveAnalysis, ["adaptive_forecast"] = adaptiveForecast, ["synthetic_only"] = true, ["actual_button_clicks"] = true, ["discover_templates"] = true, ["capabilities"] = true, ["forecast_periods"] = 1200,
                 ["physical_row_count"] = 48, ["raw_sum"] = "96", ["raw_body"] = "4–51", ["count_forecast_periods"] = 3,

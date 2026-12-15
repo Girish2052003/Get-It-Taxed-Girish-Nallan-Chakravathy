@@ -24,12 +24,14 @@ from .contracts import (
     validate_plan,
 )
 from .planning_context import (
-    REQUEST_BYTES,
     PlanningDocuments,
     pack,
+    request_bytes,
     wire_size,
 )
-from .providers import ModelResponseIncomplete, ProviderBudgetExhausted, ProviderError, ProviderUnavailable
+from .planning_capacity import InventoryCapacityPause, InventorySections, profile_signature, same_capacity_profile
+from .providers import (ModelOutputCapacityExceeded, ModelResponseIncomplete, ProviderBudgetExhausted,
+                        ProviderError, ProviderUnavailable)
 from .requirements import (
     check_mappings,
     evidence_index,
@@ -99,7 +101,7 @@ def inventory_inputs(documents):
 
     The evidence-page preference is not the whole request. At the permitted
     largest setting, two pages plus the inventory contract/schema can exceed
-    REQUEST_BYTES. Split only at original document-page boundaries; do not
+    the envelope limit. Split only at original document-page boundaries; do not
     truncate context or silently replace the user's captured page size.
     """
     index = documents.directory("workbook-index")
@@ -112,7 +114,7 @@ def inventory_inputs(documents):
     def fits(batch):
         body = {"input": {**envelope(batch), "inventory_origin": "blind_verifier"},
                 "previous_failure": None, "attempt": 1}
-        return prompt_size + wire_size(body) + schema_size <= REQUEST_BYTES
+        return prompt_size + wire_size(body) + schema_size <= request_bytes(documents.limit)
 
     for batch in documents.workbook_pages():
         current = []
@@ -473,7 +475,11 @@ class TemplatePlanner:
             if pending:
                 prompt += " Read every required page before your final decision. Carry relevant source identities and unresolved questions forward in retrieval notes; the notes never replace original citations."
             schema_bytes = wire_size(wire_schema) + 70
-            if len(prompt.encode("utf-8")) + wire_size(body) + schema_bytes > REQUEST_BYTES:
+            if len(prompt.encode("utf-8")) + wire_size(body) + schema_bytes > request_bytes(self.documents.limit):
+                if payload.get("phase") == "inventory":
+                    raise PlanningPaused(
+                        "This inventory request and its evidence exceed the application's request size. "
+                        "Start a new audit with smaller evidence pages. No incomplete review was accepted.")
                 raise PlanError("This planning request exceeds the explicit per-request context limit.")
             result = self.gateway.request_json(role, prompt, body, wire_schema)
             if current:
@@ -547,6 +553,8 @@ class TemplatePlanner:
         return fingerprint([self.input_identity, system, data, contract])
 
     def _form(self, data):
+        if "section_instructions" in data:
+            return None
         return getattr(self, "_decision_forms", {}).get(data.get("phase"))
 
     def _expand_decisions(self, form, answer, data, schema):
@@ -559,14 +567,42 @@ class TemplatePlanner:
             result = self.documents.resolve_inventory_references(result, unpack_workbook(data["workbook"]), ())
         return result
 
+    def _recover_capacity(self, sections, proposal_role):
+        state = sections.state
+        details = state["waiting_details"]
+        role = details.get("role", proposal_role)
+        settings = getattr(self.gateway, "settings", {})
+        if same_capacity_profile(settings, role, state):
+            reason = sections.split()
+            if reason:
+                details = {**details, "checkpoint": sections.identity, "attempts": state["attempts"],
+                           "inventory_sections": len(sections.parts) or 1, "requires_model_change": True}
+                pause = InventoryCapacityPause(details, reason)
+                state.update(waiting_reason=str(pause), waiting_details=details,
+                             capacity_profile=profile_signature(settings, role))
+                atomic_json(self.state_path, self.state)
+                raise pause
+            self.emit({"message": "The model reached its limit. Dividing the remaining inventory into "
+                                  "smaller sections and checking the remaining request budget."})
+        for key in ("waiting_category", "waiting_details", "waiting_reason", "capacity_profile", "capacity_stage"):
+            state.pop(key, None)
+        atomic_json(self.state_path, self.state)
+        if sections.parts:
+            self._check_inventory_capacity(self._inventory_requests)
+
     def _checked_request(self, identity, system, data, schema, checker=None, *, max_attempts=4,
-                         proposal_role="planner", review_role="verifier"):
+                         proposal_role="planner", review_role="verifier", section_checker=None):
         digest = self._request_fingerprint(system, data, schema)
         state = self.state.setdefault(identity, {"attempts": 0, "fingerprint": digest})
         if state["fingerprint"] != digest:
             raise PlanningContractIncompatible(identity, state["fingerprint"], digest)
         guided = self._form(data)
         delivery = guided.delivery(data) if guided else data
+        inventory_pass = section_checker is not None and schema == INVENTORY_SCHEMA
+        if inventory_pass:
+            sections = InventorySections(identity, state, data)
+            if state.get("section_scope_conflicts"):
+                raise ScopeDeclarationsAmbiguous(state["section_scope_conflicts"])
         if state.get("accepted"):
             form = guided
             if "interpretation" in state and (form is None or "decisions" not in state):
@@ -591,6 +627,11 @@ class TemplatePlanner:
             return copy.deepcopy(state["value"])
         while state["attempts"] < max_attempts or state.get("in_flight"):
             _cancelled(self.cancel)
+            if inventory_pass and state.get("waiting_category") == ModelOutputCapacityExceeded.category:
+                self._recover_capacity(sections, proposal_role)
+                sections = InventorySections(identity, state, data)
+            split = inventory_pass and bool(sections.parts)
+            active = sections.current if split else data
             if not state.get("in_flight"):
                 state["attempts"] += 1
                 state["in_flight"] = True
@@ -602,12 +643,21 @@ class TemplatePlanner:
                 if started_calls is not None:
                     state["attempt_start_calls"] = started_calls
             atomic_json(self.state_path, self.state)
-            self.emit({"message": f"Interpreting {identity} (attempt {state['attempts']} of {max_attempts})", "completed": 0, "total": 0})
+            label = f"Interpreting {identity}"
+            if inventory_pass:
+                action = ("Reading workbook requirements" if review_role else
+                          "Checking workbook requirements independently")
+                label = f"{action}, page {identity.rsplit(':', 1)[-1]} of {len(self._inventory_requests) // 2}"
+                if split:
+                    label += f", section {len(sections.parts) - sections.remaining() + 1} of {len(sections.parts)}"
+            self.emit({"message": f"{label} (attempt {state['attempts']} of {max_attempts})", "completed": 0, "total": 0})
             checkpoint_stage = "proposal"
             try:
-                payload = {"input": data, "previous_failure": state.get("failure"), "attempt": state["attempts"]}
+                payload = {"input": active, "previous_failure": state.get("failure"), "attempt": state["attempts"]}
                 proposal = state.get("proposal")
-                form = guided
+                # Guided choices require the whole workbook. Never use a
+                # partial assignment as the complete coverage decision.
+                form = None if split else guided
                 decision_payload = {**payload, "input": delivery}
                 # Keep the measured first inventory dispatch. A last inventory
                 # repair can compare complete assignments after field mistakes.
@@ -633,7 +683,7 @@ class TemplatePlanner:
                         checkpoint_stage = "validation"
                         if data.get("phase") == "plan":
                             state["last_candidate"] = proposal
-                        checker(copy.deepcopy(proposal))
+                        (section_checker if split else checker)(copy.deepcopy(proposal))
                     state.pop("last_candidate", None)
                     state["proposal"] = proposal
                     atomic_json(self.state_path, self.state)
@@ -649,14 +699,22 @@ class TemplatePlanner:
                                               proposal=proposal, review_schema=REVIEW_SCHEMA)
                     else:
                         review = self._ask(review_role, "Independently verify the original evidence against this proposal. Reject missing or changed requirements, scope, constants or dependencies. Use local document pages to verify any citation and population mapping. Return accepted and issues.",
-                                           {"requirements_and_evidence": data, "proposal": proposal, "contract": system}, REVIEW_SCHEMA, state)
+                                           {"requirements_and_evidence": active, "proposal": proposal, "contract": system}, REVIEW_SCHEMA, state)
                     _cancelled(self.cancel)
                     if not review["accepted"] or review["issues"]:
                         raise PlanError("Independent review rejected the proposal: " + json.dumps(review["issues"], ensure_ascii=False))
+                if split:
+                    proposal = sections.finish(proposal, self.evidence, checker)
+                    for key in ("planner_retrieval", "verifier_retrieval", "failure", "failure_details"):
+                        state.pop(key, None)
                 state.pop("proposal", None)
                 state.pop("waiting_reason", None)
                 state.pop("waiting_details", None)
                 state.pop("waiting_category", None)
+                if split and proposal is None:
+                    atomic_json(self.state_path, self.state)
+                    sections = InventorySections(identity, state, data)
+                    continue
                 state.update(accepted=True, value=proposal, in_flight=False)
                 atomic_json(self.state_path, self.state)
                 return copy.deepcopy(proposal)
@@ -676,11 +734,23 @@ class TemplatePlanner:
                 state["waiting_details"] = exc.details
                 atomic_json(self.state_path, self.state)
                 raise
+            except ScopeDeclarationsAmbiguous as exc:
+                # All sections were individually reviewed. A conflicting
+                # legal scope cannot be resolved by repeating the last review.
+                state["section_scope_conflicts"] = exc.details["scope_conflicts"]
+                atomic_json(self.state_path, self.state)
+                raise
             except (ProviderUnavailable, ConfigurationError) as exc:
                 state["waiting_reason"] = str(exc)
                 if isinstance(exc, ModelResponseIncomplete):
                     state["waiting_category"] = exc.category
                     state["waiting_details"] = exc.details
+                    if inventory_pass and isinstance(exc, ModelOutputCapacityExceeded):
+                        state["capacity_stage"] = checkpoint_stage
+                        state["capacity_profile"] = profile_signature(
+                            getattr(self.gateway, "settings", {}), exc.details.get("role", proposal_role))
+                        atomic_json(self.state_path, self.state)
+                        continue
                 else:
                     state.pop("waiting_category", None)
                     state.pop("waiting_details", None)
@@ -744,7 +814,8 @@ class TemplatePlanner:
                 continue
             # A retained valid proposal only needs its pending review. Reading
             # more pages or correcting a new rejection can cost additional calls.
-            minimum += int(state.get("proposal") is None) + int(reviewer is not None)
+            remaining = InventorySections(identity, state, data).remaining()
+            minimum += remaining * (1 + int(reviewer is not None)) - int(state.get("proposal") is not None)
         limit = min(limits)
         details = {"minimum_inventory_requests": minimum, "remaining_model_requests": max(0, limit - used),
                    "configured_max_model_requests": limit, "used_model_requests": used,
@@ -777,11 +848,15 @@ class TemplatePlanner:
             self._decision_layout = complete_layout(template, batches[0]["workbook"])
             if self._decision_layout is not None:
                 self._decision_forms["inventory"] = self._decision_layout.inventory()
-        self._check_inventory_capacity(request for i, data in enumerate(batches, 1)
-                                       for request in _inventory_passes(i, data))
+        self._inventory_requests = [request for i, data in enumerate(batches, 1)
+                                    for request in _inventory_passes(i, data)]
+        self._check_inventory_capacity(self._inventory_requests)
         for i, data in enumerate(batches, 1):
-            def check(proposal):
+            def section_check(proposal):
                 validate_inventory_proposal(template, proposal, self.evidence, allow_partial=allow_partial)
+
+            def check(proposal):
+                section_check(proposal)
                 if self._decision_layout is not None:
                     self._decision_layout.check_coverage(proposal, normalize_scope(proposal["scope"], self.evidence))
 
@@ -790,7 +865,8 @@ class TemplatePlanner:
             for identity, language, payload, role, reviewer in _inventory_passes(i, data):
                 try:
                     result = self._checked_request(identity, language, payload, INVENTORY_SCHEMA, check,
-                                                   proposal_role=role, review_role=reviewer)
+                                                   proposal_role=role, review_role=reviewer,
+                                                   section_checker=section_check)
                     scope = normalize_scope(result["scope"], self.evidence)
                 except PlanError as exc:
                     checkpoint = self.state.get(identity, {})

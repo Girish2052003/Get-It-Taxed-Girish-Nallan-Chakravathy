@@ -117,8 +117,8 @@ def _validate_permissions(settings):
 def planning_page_bytes(settings):
     """A captured evidence-page resource limit, not a model token estimate."""
     value = settings.get("planning_page_bytes", DEFAULT_PLANNING_PAGE_BYTES)
-    if type(value) is not int or not 2048 <= value <= 22000:
-        raise ConfigurationError("Evidence page size must be a whole number between 2048 and 22000 bytes.")
+    if type(value) is not int or not 2048 <= value <= 65536:
+        raise ConfigurationError("Evidence page size must be a whole number between 2048 and 65536 bytes.")
     return value
 
 

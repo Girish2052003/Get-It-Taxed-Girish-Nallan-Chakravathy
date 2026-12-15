@@ -15,7 +15,7 @@ public partial class MainWindow
 
     private sealed class ProfileDraft
     {
-        internal required JsonObject Original { get; init; }
+        internal required JsonObject Original { get; set; }
         internal string Id => Original.Text("id");
         internal string Name { get; set; } = "";
         internal string Protocol { get; set; } = "ollama";
@@ -41,7 +41,10 @@ public partial class MainWindow
         internal string[] Models { get; set; } = [];
         internal DateTime CatalogueReadAtUtc { get; set; } = DateTime.MinValue;
         internal string CatalogueConnection { get; set; } = "";
-        internal string ProbeStatus { get; set; } = "";
+        internal ConnectionResult? TestResult { get; set; }
+        internal bool Edited { get; set; }
+        internal bool ReviewAddress { get; set; }
+        internal bool ReplacingKey { get; set; }
 
         internal static ProfileDraft FromSettings(JsonObject original)
         {
@@ -124,12 +127,16 @@ public partial class MainWindow
         InitializeJsonAdapter();
         InitializeModelDiscovery();
         InitializeGuidedSetup();
+        InitializeProviderSaving();
         LoadProfile(null);
         RefreshRoleChoices("", "", "");
     }
 
     private void LoadSettings(JsonObject value)
     {
+        providerSaveTimer.Stop();
+        providerRoleEdits = false;
+        loadingProfile = true;
         string? selectedProfile = currentProfile?.Id;
         DisposeCredentialDrafts();
         settings = (JsonObject)value.DeepClone();
@@ -154,6 +161,7 @@ public partial class MainWindow
         AutomaticUpdateCheck.IsChecked = updateSettings.Flag("auto_check");
         AutomaticUpdateDownload.IsChecked = updateSettings.Flag("auto_download");
         RebuildProfileChoices(selectedProfile, settings["roles"]);
+        ProviderSaveStatus.Text = profileDrafts.Count > 0 ? "Connections loaded from this PC." : "";
         RefreshSettingsAvailability();
         QueueModelDiscovery();
         AuditModeChanged();
@@ -175,6 +183,7 @@ public partial class MainWindow
         ProfileEditor.IsEnabled = enabled;
         DiscoverModelsButton.IsEnabled = enabled && currentProfile is not null && !runningModelProbe;
         TestModelButton.IsEnabled = enabled && currentProfile is not null && !runningModelProbe;
+        RetryProviderTest.IsEnabled = TestModelButton.IsEnabled;
         SaveProfilesButton.IsEnabled = enabled && !runningModelProbe;
         ApplyRetainedModelsButton.IsEnabled = enabled && !runningModelProbe && !TrackedAuditActive && AuditModelRouting.IsPaused(activeRun);
         SaveEmptyProfilesButton.IsEnabled = enabled && !runningModelProbe;
@@ -312,7 +321,9 @@ public partial class MainWindow
             PlannerRole.SelectedValue = profile.Id;
             VerifierRole.SelectedValue = profile.Id;
             RepairRole.SelectedValue = profile.Id;
+            QueueProviderSave(rolesOnly: true);
         }
+        QueueProviderSave();
         AdvancedConnection.IsExpanded = true;
         ProfileName.Focus();
         ProfileName.SelectAll();
@@ -324,9 +335,22 @@ public partial class MainWindow
         {
             return;
         }
+        using var entry = ProfileKey.SecurePassword;
+        if (profile.Original.ContainsKey("base_url") || entry.Length > 0)
+        {
+            if (MessageBox.Show(this, "Remove this connection and its key from this PC? Any audit roles using it will become unassigned.",
+                "Remove connection", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        }
+        RemoveConnection(profile);
+    }
+
+    private void RemoveConnection(ProfileDraft profile)
+    {
         profile.Key?.Dispose();
         profileDrafts.Remove(profile);
         RebuildProfileChoices(null);
+        QueueProviderSave(rolesOnly: true);
+        CompanyChoices.BringIntoView();
     }
 
     private void CaptureProfile()
@@ -366,16 +390,20 @@ public partial class MainWindow
 
     private void LoadProfile(ProfileDraft? draft)
     {
+        loadingProfile = true;
         SuggestionBar.Children.Clear();
         AdvancedConnection.IsExpanded = false;
         currentProfile = draft;
         ProfileEditor.Visibility = draft is null ? Visibility.Collapsed : Visibility.Visible;
         ProfilesEmpty.Visibility = draft is null ? Visibility.Visible : Visibility.Collapsed;
         SaveEmptyProfilesButton.Visibility = ProfilesEmpty.Visibility;
-        loadingProfile = true;
         try
         {
             ProfileKey.Clear();
+            ClearProfileKey.IsChecked = draft?.ClearKey == true;
+            ModelStatus.Text = "";
+            if (discoveryStatus is not null) discoveryStatus.Text = "";
+            DisplayConnectionResult(draft?.TestResult);
             if (draft is not null)
             {
                 ProfileName.Text = draft.Name;
@@ -397,15 +425,10 @@ public partial class MainWindow
                 SupportsTemperature.IsChecked = draft.HasTemperature;
                 SupportsStructuredOutput.IsChecked = draft.StructuredOutput;
                 SupportsVision.IsChecked = draft.Vision;
-                ClearProfileKey.IsChecked = draft.ClearKey;
-                KeyStatus.Text = draft.Original.Flag("has_api_key")
-                    ? "A key is saved. Enter a replacement only when changing it."
-                    : "No key is saved. Leave this blank for an endpoint that does not require credentials.";
                 if (draft.Key is not null)
                 {
                     ProfileKey.Password = Reveal(draft.Key);
                 }
-                ModelStatus.Text = draft.ProbeStatus;
                 RefreshCapabilityInputs();
             }
         }
@@ -496,7 +519,7 @@ public partial class MainWindow
         return WithSettingsWriteAsync(() => SaveSettingsCoreAsync(id));
     }
 
-    private async Task WithSettingsWriteAsync(Func<Task> operation)
+    private async Task WithSettingsWriteAsync(Func<Task> operation, bool queueDiscovery = true)
     {
         if (!await settingsWriteGate.WaitAsync(0)) throw new UserInputException("A settings save is already in progress. Wait for it to finish before saving again.");
         savingSettings = true;
@@ -514,7 +537,7 @@ public partial class MainWindow
             ProvidersPage.IsEnabled = true;
             settingsWriteGate.Release();
             RefreshAvailability();
-            QueueModelDiscovery(catalogue: currentPage == "Providers");
+            if (queueDiscovery) QueueModelDiscovery(catalogue: currentPage == "Providers");
         }
     }
 
@@ -551,7 +574,10 @@ public partial class MainWindow
             {
                 throw new EngineException("settings_response", "Settings were sent, but the audit engine did not provide the saved settings.");
             }
+            var tested = currentProfile?.TestResult;
             LoadSettingsPreservingUpdateDraft(saved);
+            if (currentProfile is not null) DisplayConnectionResult(currentProfile.TestResult = tested);
+            ProviderSaveConfirmed();
             if (switchingRun is not null)
             {
                 await RefreshRunAsync(switchingRun);
@@ -633,7 +659,7 @@ public partial class MainWindow
         RequireHttpEndpoint(endpoint, description + " endpoint");
         if (profile.Original.Flag("has_api_key") && profile.Key is null && !profile.ClearKey &&
             (endpoint.TrimEnd('/') != profile.Original.Text("base_url").TrimEnd('/') || profile.Protocol != profile.Original.Text("protocol")))
-            throw new UserInputException("The service address changed. Enter a key for this service or remove the saved key under Advanced settings.");
+            throw new UserInputException("The service address changed. Replace or remove the saved key before using this address.");
         if (includeModelSettings && model.Length == 0)
         {
             throw new UserInputException($"Choose Find models for {description}, then select a model. You can also enter its name.");
@@ -677,6 +703,9 @@ public partial class MainWindow
         }
         value["model"] = model;
         value["max_output_tokens"] = ReadInteger(profile.Tokens, $"{description} output token limit");
+        if (long.TryParse(value["capabilities"].NumberText("max_output_tokens"), out long maximum)
+            && maximum > 0 && value["max_output_tokens"]!.GetValue<long>() > maximum)
+            throw new UserInputException($"This model reports a maximum of {maximum} output tokens. Choose a smaller reply limit.");
         if (profile.Protocol == "openai_chat") value["token_limit_parameter"] = profile.TokenField;
         else value.Remove("token_limit_parameter");
         value.Remove("reasoning_effort");
@@ -805,56 +834,68 @@ public partial class MainWindow
     private async void TestModel_Click(object sender, RoutedEventArgs args) =>
         await ExecuteUiAsync(() => ProbeModelAsync(discover: false), TestModelButton);
 
+    private sealed record ConnectionResult(string Heading, string Detail, bool Failed = false);
+
+    private void DisplayConnectionResult(ConnectionResult? result, bool bringIntoView = false)
+    {
+        ConnectionTestTitle.Text = result?.Heading ?? "Connection not tested";
+        ConnectionTestDetail.Text = result?.Detail ?? "Choose Test connection to check the selected model and its JSON response.";
+        WsVisible(FailedTestActions, result?.Failed == true);
+        ConnectionTestPanel.SetResourceReference(Border.BorderBrushProperty, result?.Failed == true ? "Danger" : result is null ? "Line" : "Accent");
+        if (bringIntoView && ProvidersPage.IsVisible) ConnectionTestPanel.BringIntoView();
+    }
+
+    private void ReviewProvider_Click(object sender, RoutedEventArgs args)
+    {
+        AdvancedConnection.IsExpanded = true;
+        ServiceAddress.BringIntoView();
+    }
+
     private async Task ProbeModelAsync(bool discover)
     {
-        if (runningModelProbe || currentProfile is not { } profile)
+        if (discover)
         {
+            await DiscoverSelectedAsync(catalogue: true, probe: false);
             return;
         }
-        CaptureProfile();
-        JsonObject request = BuildProfile(profile, includeModelSettings: !discover);
+        if (runningModelProbe || currentProfile is not { } profile) return;
+        JsonObject? request = null;
         long expectedRevision = discoveryRevision;
-        var timeout = TimeSpan.FromSeconds(request["timeout_seconds"]!.GetValue<double>() + 15);
-        runningModelProbe = true;
-        ModelStatus.Text = discover ? "Requesting model list…" : "Testing the model connection…";
-        RefreshSettingsAvailability();
+        void Report(ConnectionResult result)
+        {
+            if (closing || currentProfile != profile || expectedRevision != discoveryRevision) return;
+            profile.TestResult = result;
+            DisplayConnectionResult(result, bringIntoView: true);
+        }
         try
         {
-            JsonObject response = await RequestAsync(discover ? "models.catalog" : "models.test",
-                new JsonObject { ["profile"] = request, ["refresh"] = discover }, timeout);
-            if (currentProfile != profile || expectedRevision != discoveryRevision) return;
-            if (discover)
+            CaptureProfile();
+            expectedRevision = discoveryRevision;
+            request = BuildProfile(profile, includeModelSettings: true);
+            var timeout = TimeSpan.FromSeconds(request["timeout_seconds"]!.GetValue<double>() + 15);
+            if (profile.ReviewAddress)
             {
-                profile.Models = response["models"].Entries()
-                    .Select(model => model.Text("id", model.TextValue()))
-                    .Where(id => id.Length > 0).Distinct(StringComparer.Ordinal).ToArray();
-                string existingModel = ProfileModel.Text;
-                ProfileModel.ItemsSource = profile.Models;
-                ProfileModel.Text = existingModel;
-                profile.ProbeStatus = profile.Models.Length == 0
-                    ? "The endpoint returned no model IDs."
-                    : $"Found {profile.Models.Length} model{(profile.Models.Length == 1 ? "" : "s")}. Choose an ID or enter one directly.";
-                if (response.Text("refresh_error").Length > 0) profile.ProbeStatus += " " + response.Text("refresh_error");
+                profile.ReviewAddress = false;
+                QueueProviderSave();
             }
-            else
-            {
-                string model = response.Text("model", request.Text("model"));
-                string message = response.Text("message", "The model connection test completed.");
-                profile.ProbeStatus = RedactKeys($"{model} · {message}");
-            }
-            ModelStatus.Text = profile.ProbeStatus;
+            runningModelProbe = true;
+            Report(new("Testing connection…", RedactKeys($"Waiting for a sample JSON reply from {request.Text("model")}.")));
+            RefreshAvailability();
+            JsonObject response = await RequestAsync("models.test", new JsonObject { ["profile"] = request }, timeout);
+            if (!response.Flag("ok")) throw new UserInputException("The selected model did not confirm a valid sample response.");
+            Report(new($"Connection passed · {DateTime.Now:T}",
+                RedactKeys($"{request.Text("model")} returned the expected JSON. This sample checks connectivity only.")));
         }
-        catch (EngineException exception)
+        catch (Exception exception) when (IsUiException(exception))
         {
-            if (currentProfile != profile || expectedRevision != discoveryRevision) return;
-            profile.ProbeStatus = UserMessage(exception);
-            ModelStatus.Text = profile.ProbeStatus;
-            throw;
+            Report(new($"Connection test failed · {DateTime.Now:T}",
+                UserMessage(exception) + " Check the service address, key, model and network permissions, then try again.", Failed: true));
         }
         finally
         {
-            request.Remove("api_key");
+            request?.Remove("api_key");
             runningModelProbe = false;
+            RefreshAvailability();
             ResumePendingModelDiscovery();
         }
     }

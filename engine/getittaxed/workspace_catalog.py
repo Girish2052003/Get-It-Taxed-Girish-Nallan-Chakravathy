@@ -8,7 +8,7 @@ from .config import DEFAULTS
 from .modes import MODES, mode_name
 from .forecast_models import MODELS
 
-FACTORY_VERSION = "0.8.0-maximum.1"
+FACTORY_VERSION = "0.8.1-maximum.1"
 RUNTIME = (
     "worker_selection",
     "max_workers",
@@ -455,7 +455,7 @@ def schema(mode, config):
         ("max_workers", 1, 2147483647, "Manual parallel worker count.", "workers"),
         ("task_timeout_seconds", 1, 604800, "Deadline for a single task.", "seconds"),
         ("run_timeout_seconds", 1, 604800, "Deadline for the full execution.", "seconds"),
-        ("planning_page_bytes", 2048, 22000, "Budget for evidence on a planning page.", "bytes"),
+        ("planning_page_bytes", 2048, 65536, "Budget for evidence on a planning page.", "bytes"),
         ("max_tokens_per_run", 1, 2147483647, "Total model token allowance for a new run.", "tokens"),
         ("max_tool_calls", 1, 2147483647, "Maximum model tool calls.", "calls"),
     ):

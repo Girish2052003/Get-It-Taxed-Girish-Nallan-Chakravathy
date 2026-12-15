@@ -494,6 +494,9 @@ public partial class MainWindow
         RefreshComposerContext();
         WsVisible(wsCancel, wsRunning);
 #if WINDOWS
+        // The Settings page hosts additional profile editors. Guard both
+        // surfaces while a profile write is reloading the saved layer.
+        advancedPreferences.IsEnabled = ready && !closing && !savingWorkspace;
         bool available = CanRunIdleOperation;
 #else
         bool available = AliaIdle;

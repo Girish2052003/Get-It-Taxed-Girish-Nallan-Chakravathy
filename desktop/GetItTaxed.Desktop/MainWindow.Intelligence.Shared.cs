@@ -101,8 +101,15 @@ public partial class MainWindow
         intelligenceAlgorithms.ItemsSource = Array.Empty<IntelligenceEntry>();
         intelligenceModels.ItemsSource = Array.Empty<IntelligenceEntry>();
         intelligenceEvents.ItemsSource = Array.Empty<IntelligenceEntry>();
-        intelligenceStatus.Text = "Learning scope changed. Refresh to read it in the saved workspace.";
-        intelligenceDetails.Text = "Refresh to see learning for this company in the saved workspace.";
+        intelligenceStatus.Text = "The workspace changed. Choose Refresh learning to load its records now.";
+#if WINDOWS
+        learningOverview = "";
+        learningScopeSummary.Text = intelligenceStatus.Text;
+        intelligenceActionStatus.Text = "";
+        intelligenceApproveImportedPreferences.IsChecked = false;
+        intelligenceFeedback.Clear();
+#endif
+        intelligenceDetails.Text = intelligenceStatus.Text;
         RefreshIntelligenceAvailability();
     }
 
@@ -137,16 +144,33 @@ public partial class MainWindow
                 await beforeIntelligenceApplyProbeSnapshot();
             if (closing || !ReferenceEquals(connected, engine) || company != IntelligenceCompany || revision != intelligenceRevision) return;
             JsonObject status = await statusRead;
+#if WINDOWS
+            if (intelligenceTenantKey.Length > 0 && intelligenceTenantKey != status["scope"].Text("key"))
+                IntelligenceCompanyChanged();
+#endif
             intelligenceTenantKey = status["scope"].Text("key");
             RenderIntelligenceStatus(status);
+            var config = status["config"] as JsonObject
+                ?? throw new InvalidOperationException("The engine did not return learning preferences.");
+#if WINDOWS
+            RenderLearningOverview(status);
+            if (ShouldLoadLearningEditor(config, reloadPreferences))
+#else
             if (!intelligenceLoaded || reloadPreferences)
-                LoadIntelligencePreferences(status["config"] as JsonObject
-                    ?? throw new InvalidOperationException("The engine did not return learning preferences."));
+#endif
+                LoadIntelligencePreferences(config);
             RenderIntelligenceRows(await algorithmsRead, await modelsRead, await eventsRead, company);
             intelligenceLastRead = DateTime.UtcNow;
             if (suggestions && !intelligenceBusy && (DateTime.UtcNow - intelligenceLastSuggestion).TotalMinutes >= 1)
                 await ReadIntelligenceSuggestionsAsync(status);
         }
+#if WINDOWS
+        catch (Exception ex) when (IsUiException(ex))
+        {
+            learningScopeSummary.Text = "Could not refresh learning. " + UserMessage(ex) + " Choose Refresh learning to try again.";
+            throw;
+        }
+#endif
         finally
         {
             intelligenceRefreshing = false;
@@ -164,7 +188,7 @@ public partial class MainWindow
         if (!status.Flag("enabled"))
         {
             ClearIntelligenceSuggestions();
-            intelligenceSuggestionStatus.Text = "Learning is off. The existing actions below remain available.";
+            intelligenceSuggestionStatus.Text = "Learning is off. Turn it on in Learning settings and save to get suggestions.";
         }
         var counts = status["counts"];
         var all = status["namespace_counts"];
@@ -188,6 +212,11 @@ public partial class MainWindow
 
     private void LoadIntelligencePreferences(JsonObject config)
     {
+#if WINDOWS
+        learningApplying = true;
+        learningResourceAdaptation.IsChecked = config.Flag("resource_adaptation");
+        learningStrategies.IsChecked = config.Flag("strategy_learning");
+#endif
         intelligenceSavedConfig = (JsonObject)config.DeepClone();
         intelligenceEnabled.IsChecked = config.Flag("enabled");
         intelligenceAutoLearn.IsChecked = config.Flag("auto_learn");
@@ -205,6 +234,9 @@ public partial class MainWindow
             intelligenceBudgets[field.Key].Text = config.NumberText(field.Key);
         intelligenceAdvanced.Text = config.ToJsonString(JsonFields.Indented);
         intelligenceLoaded = true;
+#if WINDOWS
+        FinishLoadingLearningEditor();
+#endif
     }
 
     private JsonObject ReadIntelligencePreferences(bool advanced)
@@ -214,12 +246,14 @@ public partial class MainWindow
         {
             try
             {
-                return JsonNode.Parse(intelligenceAdvanced.Text ?? "") as JsonObject
+                return JsonNode.Parse(intelligenceAdvanced.Text ?? "", documentOptions: new JsonDocumentOptions { AllowDuplicateProperties = false }) as JsonObject
                     ?? throw new UserInputException("Advanced learning settings must be a JSON object.");
             }
-            catch (JsonException)
+            catch (JsonException ex)
             {
-                throw new UserInputException("Advanced learning settings contain invalid JSON. Correct it before saving.");
+                if (ex.LineNumber is null)
+                    throw new UserInputException("Check the JSON for duplicate field names. Each setting needs a single value.");
+                throw new UserInputException($"Check the JSON at line {(ex.LineNumber ?? 0) + 1}, byte {(ex.BytePositionInLine ?? 0) + 1}. Use double quotes and a single value for each setting.");
             }
         }
         var next = (JsonObject)intelligenceSavedConfig.DeepClone();
@@ -227,6 +261,10 @@ public partial class MainWindow
         next["auto_learn"] = intelligenceAutoLearn.IsChecked is true;
         next["auto_promote"] = intelligenceAutoPromote.IsChecked is true;
         next["neural_acceleration"] = intelligenceAcceleration.IsChecked is true;
+#if WINDOWS
+        next["resource_adaptation"] = learningResourceAdaptation.IsChecked is true;
+        next["strategy_learning"] = learningStrategies.IsChecked is true;
+#endif
         next["organization_id"] = (intelligenceOrganization.Text ?? "").Trim();
         next["user_id"] = (intelligenceUser.Text ?? "").Trim();
         next["selection_mode"] = (intelligenceMode.SelectedItem as IntelligenceChoice)?.Id
@@ -247,18 +285,27 @@ public partial class MainWindow
         return value;
     }
 
-    private async Task SaveIntelligencePreferencesAsync(bool advanced)
+    private async Task SaveIntelligencePreferencesAsync(bool advanced, JsonObject? changes = null)
     {
         var previous = intelligenceSavedConfig;
-        var response = await RequestAsync("intelligence.configure", new JsonObject { ["config"] = ReadIntelligencePreferences(advanced) });
+        var response = await RequestAsync("intelligence.configure", new JsonObject { ["config"] = changes ?? ReadIntelligencePreferences(advanced) });
         LoadIntelligencePreferences(response["config"] as JsonObject
             ?? throw new InvalidOperationException("The engine did not return its saved learning preferences."));
         if (previous.Text("organization_id") != intelligenceSavedConfig.Text("organization_id")
             || previous.Text("user_id") != intelligenceSavedConfig.Text("user_id"))
+        {
+#if WINDOWS
+            IntelligenceCompanyChanged();
+            memoryEntries.ItemsSource = null;
+            memoryDetails.Clear();
+            memoryOffset = 0;
+            memoryNextOffset = null;
+#endif
             await SwitchWorkspaceNamespaceAsync();
+        }
         intelligenceRevision++;
         ClearIntelligenceSuggestions();
-        await RefreshBehaviorConfigurationAsync(reloadControls: true);
+        await RefreshBehaviorConfigurationAsync(reloadControls: !behaviorDirty);
         await RefreshIntelligenceAsync();
         ShowNotice("Learning preferences saved. Existing audit requirements, evidence and checks still apply.");
     }
@@ -281,12 +328,16 @@ public partial class MainWindow
         intelligenceEventRows = events["events"].Entries().OfType<JsonObject>().Select(item => new IntelligenceEntry(
             (JsonObject)item.DeepClone(), company, intelligenceTenantKey,
             $"{item.Text("created_at")} · {JsonFields.Label(item.Text("kind"))} · {JsonFields.Label(item.Text("capability"))} · {item.Text("summary")}")).ToArray();
+        // Restoring selections after a poll must not replace a more recent
+        // action result with a different row's technical detail.
+        string? details = intelligenceDetails.Text;
         intelligenceAlgorithms.ItemsSource = intelligenceAlgorithmRows;
         intelligenceModels.ItemsSource = intelligenceModelRows;
         intelligenceEvents.ItemsSource = intelligenceEventRows;
         intelligenceAlgorithms.SelectedItem = intelligenceAlgorithmRows.FirstOrDefault(row => row.Id == selectedAlgorithm);
         intelligenceModels.SelectedItem = intelligenceModelRows.FirstOrDefault(row => row.Id == selectedModel);
         intelligenceEvents.SelectedItem = intelligenceEventRows.FirstOrDefault(row => row.Id == selectedEvent);
+        intelligenceDetails.Text = details;
         var capabilities = new[] { new IntelligenceChoice("", "Choose automatically from available learning jobs") }
             .Concat(intelligenceAlgorithmRows.SelectMany(row => row.Value["capabilities"].Entries()).Select(item => item.TextValue())
                 .Where(value => value.Length > 0).Distinct().OrderBy(value => value).Select(value => new IntelligenceChoice(value, JsonFields.Label(value)))).ToArray();
@@ -429,11 +480,12 @@ public partial class MainWindow
         string company = IntelligenceCompany;
         var connected = engine;
         currentStatus ??= await RequestAsync("intelligence.status", IntelligenceParameters());
+        if (closing || !ReferenceEquals(connected, engine) || revision != intelligenceRevision || company != IntelligenceCompany) return;
         if (!currentStatus.Flag("enabled"))
         {
             intelligenceRecommendation = new JsonObject();
             ShowIntelligenceSuggestions(Array.Empty<string>());
-            intelligenceSuggestionStatus.Text = "Learning is off. The existing actions below remain available.";
+            intelligenceSuggestionStatus.Text = "Learning is off. Turn it on in Learning settings and save to get suggestions.";
             intelligenceLastSuggestion = DateTime.UtcNow;
             return;
         }
@@ -454,6 +506,13 @@ public partial class MainWindow
         intelligenceRecommendation = (JsonObject)result.DeepClone();
         intelligenceRecommendationCompany = company;
         intelligenceRecommendationTenant = currentStatus["scope"].Text("key");
+        if (result.Text("decision_id").Length == 0 || intelligenceRecommendationTenant != intelligenceTenantKey)
+        {
+            ClearIntelligenceSuggestions();
+            intelligenceSuggestionStatus.Text = "No suggestion was recorded. Try Suggest next action again or review the saved choices and models below.";
+            intelligenceLastSuggestion = DateTime.UtcNow;
+            return;
+        }
         var ranking = result["ranking"].Entries().Select(value => value.TextValue()).Where(IntelligenceSafeActions.ContainsKey).Distinct().ToArray();
         ShowIntelligenceSuggestions(ranking);
         intelligenceSuggestionStatus.Text = ranking.Length == 0 ? "No algorithm supplied a suggestion. Use the existing actions below."

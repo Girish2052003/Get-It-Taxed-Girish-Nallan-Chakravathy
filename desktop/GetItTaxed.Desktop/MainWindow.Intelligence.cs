@@ -58,6 +58,7 @@ public partial class MainWindow
 
     private void LearningField(Panel parent, string label, Control control, bool preference = false)
     {
+        AdaptiveName(control, label);
         parent.Children.Add(new TextBlock { Text = label, Style = (Style)FindResource("FieldLabel"), Margin = new Thickness(0, 7, 0, 4) });
         parent.Children.Add(control);
         if (preference) intelligencePreferenceControls.Add(control);
@@ -66,8 +67,13 @@ public partial class MainWindow
     private Button LearningAction(Panel parent, string label, Func<Task> action, bool mutation = true, Func<bool>? selection = null)
     {
         Func<Task> handler = mutation ? () => RunIntelligenceMutationAsync(action) : action;
-        var button = new Button { Content = label, Margin = new Thickness(0, 5, 8, 5) };
-        button.Click += async (_, _) => await ExecuteUiAsync(handler);
+        var button = new Button { Content = label, ContentTemplate = (DataTemplate)FindResource("WrappedOption"), Margin = new Thickness(0, 5, 8, 5) };
+        button.Click += async (_, _) =>
+        {
+            var task = ExecuteUiAsync(handler, button);
+            if (installationProbe) learningProbeClick = task;
+            await task;
+        };
         parent.Children.Add(button);
         intelligenceActions.Add(label, (button, handler, mutation, selection));
         return button;
@@ -77,16 +83,15 @@ public partial class MainWindow
     {
         if (intelligenceInitialized) return;
         intelligenceInitialized = true;
-        LearningPage.Children.Add(new TextBlock
-        {
-            Text = "Choose what the app can learn from your work. Each audit still checks your current files.",
-            Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 5, 0, 20)
-        });
-        var status = LearningSection("Whose preferences?", "Choose a saved company or keep these suggestions separate from company records.");
+        BuildLearningEditor();
+        var status = LearningSection("Learning history", "Choose a company to review its records. Choose the general workspace for preferences that apply outside a company.");
+        status.Children.Add(learningScopeSummary);
+        intelligenceGeneralScope.ContentTemplate = (DataTemplate)FindResource("WrappedOption");
         status.Children.Add(intelligenceGeneralScope);
         intelligenceGeneralScope.Checked += (_, _) => IntelligenceCompanyChanged();
         intelligenceGeneralScope.Unchecked += (_, _) => IntelligenceCompanyChanged();
-        LearningField(status, "Companies with learning history", intelligenceCompanyChoices);
+        LearningField(learningCompanies, "Companies with learning history", intelligenceCompanyChoices);
+        status.Children.Add(learningCompanies);
         intelligenceCompanyChoices.SelectionChanged += (_, _) => SelectIntelligenceCompany();
         LearningField(OptionalSection(status, "Add a different company"), "Company", intelligenceCompany);
         intelligenceCompany.TextChanged += (_, _) => IntelligenceCompanyChanged();
@@ -94,16 +99,13 @@ public partial class MainWindow
         var statusButtons = new WrapPanel();
         intelligenceRefreshButton = LearningAction(statusButtons, "Refresh learning", () => RefreshIntelligenceAsync(), mutation: false);
         LearningAction(statusButtons, "Check learning", CheckIntelligenceAsync);
-        OptionalSection(status, "Refresh or check learning", "Check learning runs a sample and leaves company records unchanged.").Children.Add(statusButtons);
-        status.Children.Add(new TextBlock
-        {
-            Text = "Open Learning settings below to change what the app may remember.",
-            Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap
-        });
+        status.Children.Add(statusButtons);
+        status.Children.Add(AliaHint("Check learning runs a sample without changing company records."));
         status.Children.Add(intelligenceActionStatus);
 
-        var suggestions = OptionalSection(LearningPage, "Suggested next steps", "Choose a suggestion to start. When automatic learning is on, the app remembers your choice.");
+        var suggestions = OptionalSection(LearningPage, "Suggested next steps", "Choosing an action records a local preference when automatic learning is on.");
         suggestions.Children.Add(intelligenceSuggestionStatus);
+        suggestions.Children.Add(learningSuggestionHelp);
         suggestions.Children.Add(intelligenceSuggestionPanel);
         foreach (var (id, label) in IntelligenceSafeActions)
         {
@@ -113,43 +115,15 @@ public partial class MainWindow
             button.Visibility = Visibility.Collapsed;
             intelligenceSuggestionButtons.Add(action, button);
         }
-        LearningAction(suggestions, "Suggest next action", () => ReadIntelligenceSuggestionsAsync(), mutation: false);
-
-        var preferences = OptionalSection(LearningPage, "Learning settings", "Save changes for future audits. Reload to discard unsaved changes.");
-        foreach (var control in new[] { intelligenceEnabled, intelligenceAutoLearn, intelligenceAutoPromote, intelligenceAcceleration })
-        { preferences.Children.Add(control); intelligencePreferenceControls.Add(control); }
-        LearningField(preferences, "Organization workspace", intelligenceOrganization, true);
-        LearningField(preferences, "Learning profile", intelligenceUser, true);
-        preferences.Children.Add(new TextBlock { Text = "These names keep learning separate on this computer.", Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap });
-        intelligenceMode.ItemsSource = new[]
+        LearningAction(suggestions, "Suggest next action", async () =>
         {
-            new IntelligenceChoice("adaptive", "Let measured results guide the choice"),
-            new IntelligenceChoice("single", "Choose one suitable algorithm"),
-            new IntelligenceChoice("ensemble", "Combine suitable algorithms"),
-            new IntelligenceChoice("sequence", "Use suitable algorithms in sequence")
-        };
-        intelligenceMode.SelectedIndex = 0;
-        LearningField(preferences, "How algorithms are chosen", intelligenceMode, true);
-        var limits = new StackPanel();
-        LearningField(limits, "Time per learning request (milliseconds)", intelligenceRuntime, true);
-        LearningField(limits, "Maximum items per request", intelligenceItems, true);
-        LearningField(limits, "Maximum training examples", intelligenceTrainingSamples, true);
-        LearningField(limits, "Minimum examples before training", intelligenceMinimumSamples, true);
-        var budgets = new StackPanel();
-        foreach (var field in IntelligenceBudgetFields)
-        {
-            var input = new TextBox(); intelligenceBudgets[field.Key] = input;
-            LearningField(budgets, field.Label, input, true);
-        }
-        budgets.Children.Add(new TextBlock { Text = "Keep the defaults unless you need to adjust resource use.", Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap });
-        limits.Children.Add(new Expander { Header = "Background learning, resources and source coverage", Content = budgets });
-        preferences.Children.Add(new Expander { Header = "Learning resource limits", Content = limits, Margin = new Thickness(0, 10, 0, 5) });
-        var preferenceButtons = new WrapPanel();
-        LearningAction(preferenceButtons, "Save learning preferences", () => SaveIntelligencePreferencesAsync(false));
-        LearningAction(preferenceButtons, "Reload saved learning preferences", () => RefreshIntelligenceAsync(true), mutation: false);
-        preferences.Children.Add(preferenceButtons);
+            intelligenceLastSuggestion = DateTime.MinValue;
+            await RefreshIntelligenceAsync();
+        }, mutation: false);
 
         var algorithms = OptionalSection(LearningPage, "Available algorithms", "See which tools are ready and which need more examples.");
+        algorithms.Children.Add(learningAlgorithmHelp);
+        AdaptiveName(intelligenceAlgorithms, "Available algorithms");
         algorithms.Children.Add(intelligenceAlgorithms);
         intelligenceAlgorithms.SelectionChanged += (_, _) => ShowIntelligenceDetails(SelectedIntelligenceAlgorithm);
         LearningField(algorithms, "Learning job", intelligenceCapability);
@@ -157,6 +131,8 @@ public partial class MainWindow
         LearningAction(algorithms, "Learn from verified examples", TrainIntelligenceAsync, selection: () => HasIntelligenceCompany);
 
         var events = OptionalSection(LearningPage, "Past choices and feedback", out learningEventsGroup, "Rate a choice to help the app make better suggestions. Ratings do not approve audit results.");
+        events.Children.Add(learningEventHelp);
+        AdaptiveName(intelligenceEvents, "Past choices");
         events.Children.Add(intelligenceEvents);
         intelligenceEvents.SelectionChanged += (_, _) => ShowIntelligenceDetails(SelectedIntelligenceEvent);
         LearningField(events, "Why was this choice useful or unhelpful? (optional)", intelligenceFeedback);
@@ -166,6 +142,8 @@ public partial class MainWindow
         events.Children.Add(feedbackButtons);
 
         var models = OptionalSection(LearningPage, "Saved models", out learningModelsGroup, "Only models that pass checks can be used. You can restore an earlier version.");
+        models.Children.Add(learningModelHelp);
+        AdaptiveName(intelligenceModels, "Saved learning models");
         models.Children.Add(intelligenceModels);
         intelligenceModels.SelectionChanged += (_, _) => ShowIntelligenceDetails(SelectedIntelligenceModel);
         var modelButtons = new WrapPanel();
@@ -175,6 +153,8 @@ public partial class MainWindow
         models.Children.Add(modelButtons);
 
         var backup = OptionalSection(LearningPage, "Private backups", "Backups include private learning data for this company. Save workbooks and reports separately.");
+        backup.Children.Add(learningBackupHelp);
+        intelligenceApproveImportedPreferences.ContentTemplate = (DataTemplate)FindResource("WrappedOption");
         backup.Children.Add(intelligenceApproveImportedPreferences);
         backup.Children.Add(new TextBlock { Text = "Leave this off unless you reviewed the chosen file. Approving imported preferences never approves financial results or activates imported models.", Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap });
         var backupButtons = new WrapPanel();
@@ -196,10 +176,13 @@ public partial class MainWindow
         libraries.Children.Add(libraryButtons);
         libraries.Children.Add(intelligenceLibraryStatus);
 
-        var advanced = OptionalSection(LearningPage, "Advanced settings", "Saving here replaces all learning settings with the JSON below.");
-        advanced.Children.Add(intelligenceAdvanced); intelligencePreferenceControls.Add(intelligenceAdvanced);
-        LearningAction(advanced, "Save advanced learning settings", () => SaveIntelligencePreferencesAsync(true));
-        var details = OptionalSection(LearningPage, "Technical details", "Select an algorithm, model or past choice to see its local records.");
+        var details = OptionalSection(LearningPage, "Technical details", out learningDetailsGroup, "The overview shows the latest local counts. Select an algorithm, model or past choice to inspect its record here.");
+        LearningAction(details, "Show current overview", () =>
+        {
+            intelligenceDetails.Text = learningOverview;
+            return Task.CompletedTask;
+        }, mutation: false, selection: () => learningOverview.Length > 0);
+        AdaptiveName(intelligenceDetails, "Learning record");
         details.Children.Add(intelligenceDetails);
         RefreshIntelligenceAvailability();
     }
@@ -207,11 +190,9 @@ public partial class MainWindow
     private void RefreshIntelligenceAvailability()
     {
         if (!intelligenceInitialized) return;
-        bool readable = ready && !closing && !intelligenceBusy && !intelligenceRefreshing;
-        bool mutable = CanRunIdleOperation && intelligenceLoaded && !intelligenceBusy;
-        foreach (var action in intelligenceActions.Values)
-            action.Button.IsEnabled = (action.Mutation ? mutable : readable) && (action.Selection?.Invoke() ?? true);
-        foreach (var control in intelligencePreferenceControls) control.IsEnabled = mutable;
+        bool readable = ready && !closing && !intelligenceBusy;
+        bool mutable = CanRunIdleOperation && intelligenceLoaded && !behaviorSaving;
+        RefreshLearningEditor(readable, mutable);
         intelligenceGeneralScope.IsEnabled = intelligenceCompanyChoices.IsEnabled = ready && !closing && !intelligenceBusy;
         intelligenceCompany.IsEnabled = ready && !closing && !intelligenceBusy && intelligenceGeneralScope.IsChecked is not true;
         intelligenceApproveImportedPreferences.IsEnabled = mutable;
@@ -222,7 +203,7 @@ public partial class MainWindow
     private void RefreshIntelligenceApplicationAvailability() => RefreshAvailability();
     private void RequireIntelligenceIdle()
     {
-        if (!CanRunIdleOperation || intelligenceBusy || !intelligenceLoaded)
+        if (!CanRunIdleOperation || intelligenceBusy || !intelligenceLoaded || behaviorSaving)
             throw new UserInputException("Finish or cancel the current audit or background change before changing learning. Read-only learning status remains available.");
     }
     private Task OpenIntelligencePageAsync() { LearningNavigation.IsChecked = true; return Task.CompletedTask; }
@@ -244,7 +225,7 @@ public partial class MainWindow
     }
     private Task<bool> ConfirmForgetIntelligenceAsync(string company) => Task.FromResult(MessageBox.Show(this,
         "Forget saved models, choices and feedback for " + (company.Length == 0 ? "your general learning" : company) + " in this workspace? Original audit workbooks and reports remain available.",
-        "Forget company learning", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes);
+        "Forget company learning", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes);
     private Task<string?> ChooseIntelligenceLibraryPackAsync()
     {
         var dialog = new OpenFileDialog { Title = "Choose a trusted local ML library pack", Filter = "ML library packs|*.zip;*.gitml|All files|*.*" };

@@ -139,11 +139,11 @@ class ThreeModeApplicationTests(unittest.TestCase):
         if isolated:
             with patch.object(service, "_run_process", isolated_deterministic_worker):
                 started = app.start({"template_path": str(self.template), "source_path": str(self.source),
-                                     "output_dir": str(self.root / (mode + "-reports")), "execution_mode": mode})
+                                     "output_dir": str(self.root / (mode + "-reports")), "execution_mode": mode, "guided_output": True})
                 record = self.wait(app, started["run_id"])
         else:
             started = app.start({"template_path": str(self.template), "source_path": str(self.source),
-                                 "output_dir": str(self.root / (mode + "-reports")), "execution_mode": mode})
+                                 "output_dir": str(self.root / (mode + "-reports")), "execution_mode": mode, "guided_output": True})
             record = self.wait(app, started["run_id"])
         self.assertEqual(mode, record["execution_mode"])
         return app, record
@@ -161,7 +161,13 @@ class ThreeModeApplicationTests(unittest.TestCase):
         self.assertTrue(record["reports"], record)
         book = load_workbook(record["reports"][0], data_only=True)
         try:
-            return [book["Summary"][cell].value for cell in ("B5", "B6", "B7")]
+            values = [book["Summary"][cell].value for cell in ("B5", "B6", "B7")]
+            self.assertEqual([record["result_workbook"]], record["filled_templates"])
+            delivered = load_workbook(record["result_workbook"], data_only=True)
+            self.assertEqual(values, [delivered["Summary"][cell].value for cell in ("B5", "B6", "B7")])
+            self.assertTrue(delivered["Audit status"]["B1"].value.lower().startswith(record["status"]))
+            delivered.close()
+            return values
         finally:
             book.close()
 

@@ -29,6 +29,7 @@ public partial class MainWindow
         try
         {
             LoadSettings(original);
+            evidence["provider_workflow"] = await ExerciseProviderWorkflowAsync();
             autoCatalogue!.IsChecked = false; autoCapabilities!.IsChecked = false;
             ProvidersNavigation.IsChecked = true;
             BindingRequire(ProvidersPage.IsVisible, "The actual provider navigation did not open its native controls.");
@@ -200,6 +201,7 @@ public partial class MainWindow
             BindingRequire(ResumeAuditButton.IsEnabled && ResumeAuditButton.Content?.ToString() == "Recheck audit",
                 "A completed unowned audit did not expose current-verifier rechecking.");
             evidence["completed_audit_recheck_binding"] = true;
+            evidence["history_controls"] = await ExerciseHistoryControlsAsync(demonstration);
             evidence["terminal_invocation_control_snapshot_guards"] = true;
 
             RuntimeNavigation.IsChecked = true;
@@ -328,6 +330,7 @@ public partial class MainWindow
             await VerifyRejectedCompletedRecheckAsync(demonstration, dataDirectory);
             evidence["rejected_completed_recheck_refreshes_current_reports"] = true;
             evidence["learning"] = await ExerciseIntelligenceBindingsAsync(client, demonstration);
+            evidence["learning_controls"] = await ExerciseLearningControlsAsync(client, demonstration);
             evidence["adaptive_workspace"] = await ExerciseAdaptiveWorkspaceBindingsAsync(client, demonstration);
             evidence["workspace"] = await ExerciseWorkspaceAsync(client, demonstration, dataDirectory, original);
             evidence["alia"] = await ExerciseAliaBindingsAsync(client, demonstration, dataDirectory);

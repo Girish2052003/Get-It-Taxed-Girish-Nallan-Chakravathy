@@ -9,7 +9,7 @@
     <RootNamespace>GetItTaxed.Desktop</RootNamespace>
     <AssemblyTitle>Get It Taxed</AssemblyTitle>
     <Product>Get It Taxed</Product>
-    <Version>0.8.0</Version>
+    <Version>0.8.1</Version>
     <ApplicationIcon>../../branding/GetItTaxed.ico</ApplicationIcon>
     <Description>Native cross-platform audit workspace for Get It Taxed</Description>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>

@@ -19,7 +19,7 @@ from .orchestrator import Orchestrator, request_features
 from .registry import AlgorithmRegistry
 from .runtime import LocalExecutor
 from .library_packs import LibraryPacks
-from .store import LearningStore, FEATURE_VERSION, clean, digest, now, normalized
+from .store import LearningStore, FEATURE_VERSION, clean, digest, now, normalized, validate_config
 
 
 class IntelligenceService:
@@ -529,6 +529,13 @@ class IntelligenceService:
         if method == "intelligence.compact":
             with self.background.maintenance(), self.lock:
                 return self.store.compact(self.store.scope(company)["key"])
+        if method == "intelligence.validate":
+            # Use the same schema and current values as a partial save. A
+            # preview never wakes workers, changes permissions or echoes input.
+            if set(params) != {"config"}:
+                raise ValueError("Provide the learning settings to check.")
+            validate_config(params["config"], self.config())
+            return {"valid": True}
         if method == "intelligence.configure":
             return self.configure(params["config"])
         if method == "intelligence.algorithms":

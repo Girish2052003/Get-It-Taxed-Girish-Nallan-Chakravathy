@@ -134,6 +134,9 @@ def _withheld_notice_process(record, result):
         with _atomic_output_text(output / "Audit Summary.html") as handle:
             handle.write(page)
             recheck()
+        if record.get("retire_results") and output.name == "Details":
+            from .guided_results import retire
+            retire(output, recheck)
         result.send({"ok": True})
     except Exception as exc:
         result.send({"ok": False, "reason": str(exc)})
@@ -879,6 +882,9 @@ class Application:
             self.intelligence_error = str(exc)
         from .audit_memory import MemoryStore
         self.memory = MemoryStore(self.data_dir, intelligence=self.intelligence)
+        if recover:
+            from .audit_history import recover_history
+            recover_history(self)
         for path in (self.data_dir / "runs").glob("*/run.json") if recover else ():
             record = json.loads(path.read_text(encoding="utf-8"))
             if record.get("status") in {"queued", "indexing", "planning", "running"} or (record.get("invocation_started_at") and record.get("status") != "verified"):
@@ -1028,6 +1034,8 @@ class Application:
                   "intelligence_config": intelligence_config,
                   "intelligence_namespace_available": namespace_available,
                   "snapshot_sha256": None, "imported_plan_path": str(plan_file) if plan_file else None, "elapsed_seconds": 0}
+        if params.get("guided_output") is True and not model_acceptance:
+            record["guided_output"] = True
         if preference_scope is not None:
             record["preference_scope"] = preference_scope
         if review_context is not None:
@@ -1156,6 +1164,7 @@ class Application:
                 reason = "deadline"
                 return
             self._update(run_id, status="queued", invocation_started_at=now(), invocation_budget_seconds=remaining,
+                         progress={"message": "Preparing the audit and checking saved progress."},
                          execution_completed_monotonic=None)
             self.local_models.ensure_for_settings(record["settings"], cancel=cancel,
                                                    deadline_seconds=max(0, remaining - (time.monotonic() - started)))
@@ -1301,7 +1310,8 @@ class Application:
                 "current_acceptance": "withheld",
                 "reason": "This file belongs to an earlier publication. It is not a current accepted output unless the current checks readmit it."}
         record = self._update(run_id, status="queued", reports=[], historical_reports=list(historical.values()),
-                            summary={}, completed_branches=[],
+                            summary={}, completed_branches=[], result_dir=None, result_workbook=None, filled_templates=[],
+                            retire_results=bool(record.get("result_dir")),
                             progress={"message": "Rechecking retained evidence. Earlier report files remain historical until current verification completes."})
         return self._refresh_withheld_report_notice(run_id) if refresh else record
 
@@ -1311,7 +1321,7 @@ class Application:
             return record
         payload = {key: record[key] for key in ("run_id", "status", "output_dir", "historical_reports",
                    "source_path", "template_path", "snapshot_path", "progress")}
-        payload.update({key: record[key] for key in ("snapshot_source_path", "source_capture") if key in record})
+        payload.update({key: record[key] for key in ("snapshot_source_path", "source_capture", "retire_results") if key in record})
         payload["run_dir"] = str(self._run_path(run_id))
         context = mp.get_context("spawn")
         received, sent = context.Pipe(duplex=False)
@@ -1583,8 +1593,10 @@ class Application:
                 atomic_json(commitment_path, commitment)
             if output.resolve() != output:
                 raise PlanError("The audit output destination was redirected before creation.")
-            output.mkdir(parents=True, exist_ok=True)
-            output_identity = _output_identity(output)
+            choose_output = record.get("guided_output") and not record.get("guided_root")
+            if not choose_output:
+                output.mkdir(parents=True, exist_ok=True)
+                output_identity = _output_identity(output)
             if record["output_dir"] != str(output):
                 # Retain the directory actually admitted for publication. An
                 # initial path alias (including Windows short names) is not a
@@ -1721,9 +1733,23 @@ class Application:
             discovery_issues = []
             scopes = discover_scopes(plan, inventory, discovery_issues,
                                     context={"template_path": record["snapshot_path"], "cell_input_policy": policy_receipt})
+            if choose_output:
+                from .guided_results import folder_name
+                root = output.parent / folder_name(record, scopes, safe_name)
+                if root.resolve() != root or any(root.is_relative_to(path) or within_protected_path(root, path) for path in protected):
+                    raise PlanError("Choose a new results folder outside the selected input folders.")
+                root.mkdir(parents=True, exist_ok=False)
+                output = root / "Details"
+                output.mkdir()
+                output_identity = _output_identity(output)
+                record = self._update(run_id, output_dir=str(output), guided_root=str(root))
+            elif record.get("guided_root") and (output != Path(record["guided_root"]) / "Details" or
+                    any(within_protected_path(output.parent, path) for path in protected)):
+                raise PlanError("The original results folder has changed. Check its location before resuming.")
+            projections = {}
             from . import audit_scopes
             invocation = audit_scopes.publish(directory, scopes, plan)
-            self._update(run_id, status="running")
+            self._update(run_id, status="running", branch_count=len(scopes))
             budget = max(1, settings["max_workers"])
             branch_workers = min(budget, max(1, len(scopes)))
             task_workers = max(1, budget // branch_workers)
@@ -1744,12 +1770,24 @@ class Application:
             # Immutable during concurrent branch work; sibling outcomes cannot
             # change another report's filename/status depending on finish order.
             global_issues = copy.deepcopy(run_issues)
+            # A branch finishing must not make the bar jump to 100% while
+            # siblings are still running. Count work separately from acceptance.
+            work_done = [0] * len(scopes)
+            def branch_progress(index, scope, data):
+                with self.state_lock:
+                    if data.get("total") == len(plan["tasks"]) and type(data.get("completed")) is int:
+                        work_done[index] = min(len(plan["tasks"]), max(0, data["completed"]))
+                    self._progress(run_id, {**data, "phase": "running", "branch": scope.get("branch"),
+                        "company": scope.get("company"), "tasks_done": sum(work_done),
+                        "tasks_total": len(plan["tasks"]) * len(scopes)})
             def branch_run(index, scope):
                 from .learning_context import retained_guidance
                 learning = retained_guidance(self.memory, directory, template, inventory, scope, phase="repair")
                 self.memory.record_working(run_id, scope, template["sha256"], inventory["sha256"], phase="running")
                 branch_key = json.dumps([scope.get("company"), scope.get("branch")], ensure_ascii=False)
                 name = f"{index+1:03d}-" + safe_name(scope.get("company")) + "-" + safe_name(scope.get("branch") or "All")
+                if record.get("guided_output"):
+                    name = f"{index+1:03d}-" + safe_name(scope.get("branch") or "All")[:36].rstrip(". ")
                 context = {"inventory": inventory, "scope": scope, "template_path": record["snapshot_path"], "run_dir": str(directory),
                            "data_dir": str(self.data_dir), "settings": {**settings, "max_workers": task_workers}, "network_policy": privacy,
                            "execution_identity_settings": {**execution_identity, "max_workers": task_workers},
@@ -1769,7 +1807,7 @@ class Application:
                     outcome = run_tasks(self.ledger, run_id, plan, context, execute_task=execute_task, verify_task=verify_task,
                                         branch_key=branch_key, cancel=cancel,
                                         scope_requests=lambda: audit_scopes.read(directory, invocation, index),
-                                        emit=lambda data: self._progress(run_id, {**data, "branch": scope.get("branch"), "company": scope.get("company")}))
+                                        emit=lambda data: branch_progress(index, scope, data))
                     entries, writes, issues, summary = final_accountability(plan, template, outcome)
                     if outcome["status"] == "waiting":
                         # Verified sibling receipts remain in the durable
@@ -1816,6 +1854,9 @@ class Application:
                            **({"publication": {"status": "blocked_incomplete_inventory", "candidate_receipt_status": "provisional",
                                                 "reason": publication_hold["reason"]}} if publication_hold else {})})
                 self._write_evidence_index(output / evidence_file, name + "-accountability.json", plan, outcome, entries, inventory)
+                if record.get("guided_output"):
+                    from .guided_results import delivery_rows
+                    projections[index] = delivery_rows(entries, writes)
                 return {"report": str(report_path), "scope": scope, "summary": summary, "issues": issues, "index": index,
                         "accountability": {"name": name + "-accountability.json",
                                            "sha256": sha256_file(output / (name + "-accountability.json"))},
@@ -1866,11 +1907,28 @@ class Application:
             atomic_json(output / "run-manifest.json", manifest)
             atomic_json(output / "source-inventory.json", inventory)
             atomic_json(output / "audit-plan.json", plan)
+            delivery = {}
+            if record.get("guided_output") and status in {"verified", "partial"}:
+                from .guided_results import deliver
+                self._update(run_id, status="reporting")
+                self._progress(run_id, {"phase": "reporting", "message": "Preparing the filled workbooks and review list."})
+                try:
+                    delivery = deliver(output, manifest, projections, recheck_output)
+                except Exception as exc:
+                    status = manifest["status"] = "partial"
+                    all_issues.append({"category": "delivery_unavailable", "reason":
+                        "Could not prepare the Excel overview. The individual reports are in Details. " + str(exc)})
+                manifest.update(delivery)
+                recheck_output()
+                atomic_json(output / "run-manifest.json", manifest)
             self._write_summary(output, manifest)
             message = ("Verified audit complete." if status == "verified" else
                        "Audit paused because a model request could not complete. Completed receipts and the current repair are retained." if status == "waiting" else
                        "Run completed with explicit unresolved items.")
-            self._update(run_id, status=status, reports=sorted(reports), historical_reports=historical, summary=summary, issues=all_issues,
+            if all_issues and all_issues[-1].get("category") == "delivery_unavailable":
+                message = all_issues[-1]["reason"]
+            self._update(run_id, status=status, reports=sorted(reports), historical_reports=historical, summary=summary,
+                         issues=all_issues, **delivery,
                          progress={"message": message,
                                    "completed": summary["verified_cells"] if status == "waiting" else len(plan["tasks"]),
                                    "total": summary["required_cells"] if status == "waiting" else len(plan["tasks"])})
@@ -2163,7 +2221,7 @@ class Application:
         if method.startswith("intelligence."):
             if self.intelligence is None:
                 raise ValueError("Learning is unavailable; the audit core is still available. " + str(self.intelligence_error))
-            reads = {"intelligence.status", "intelligence.algorithms", "intelligence.events", "intelligence.models", "intelligence.runtime.status", "intelligence.recommendations", "intelligence.label_candidates",
+            reads = {"intelligence.validate", "intelligence.status", "intelligence.algorithms", "intelligence.events", "intelligence.models", "intelligence.runtime.status", "intelligence.recommendations", "intelligence.label_candidates",
                      "intelligence.behavior.record", "intelligence.behavior.record_batch", "intelligence.behavior.activity", "intelligence.behavior.forget",
                      "intelligence.behavior", "intelligence.behavior.recommendations", "intelligence.behavior.preferences", "intelligence.background.status", "intelligence.background.cancel"}
             reads.update("intelligence.alia." + name for name in {"status", "knowledge", "experiments", "recommendations",
@@ -2294,8 +2352,17 @@ class Application:
                 record = {**record, "status": "interrupted", "checkpoint_error": checkpoint_error,
                           "progress": {"message": checkpoint_error},
                           "issues": [*record.get("issues", []), {"category": "processing_failure", "reason": checkpoint_error}]}
+            if method == "audit.status" and (params.get("compact") is True or params.get("activity") is True):
+                from .audit_activity import snapshot
+                view = snapshot(record, self._run_path(params["run_id"]), invocation_active)
+                if params.get("compact") is True:
+                    return view
+                record.update(view)
             return {**{key: value for key, value in record.items() if key != "settings"},
                     "invocation_active": invocation_active}
+        if method in {"history.delete", "history.clear"}:
+            from .audit_history import dispatch
+            return dispatch(self, method, params)
         if method == "history.list":
             with self.state_lock:
                 runs = [_read_run_record(path) for path in (self.data_dir / "runs").glob("*/run.json")]

@@ -1,14 +1,22 @@
 # Get It Taxed for Windows
 
-## Install or update 0.8.0
+## Install or update 0.8.1
 
-[Windows setup](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.8.0/GetItTaxed-0.8.0-Setup.exe) · [Checksums](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.8.0/SHA256SUMS.txt) · [Last Linux release](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/tag/v0.7.2)
+[Windows setup](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.8.1/GetItTaxed-0.8.1-Setup.exe) · [Checksums](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.8.1/SHA256SUMS.txt) · [Last Linux release](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/tag/v0.7.2)
 
-1. Open the Windows setup file and leave automatic selection on. For an existing Windows 0.7.2 installation use **Updates → Check online → Download update**.
+1. Open the Windows setup file and leave automatic selection on. For an existing Windows 0.8.0 installation use **Updates → Check online → Download update**.
 2. Working offline? Import the signed .gitu file for your installed Windows version and processor. Inspect the package before installing. Stop if a check fails.
 3. Open **Template audit**. Choose **Local rules** and **Run offline sample**. Open **Audit history** to see the result. No API key is needed.
 4. For a report, choose your template workbook, the folder with records and a separate folder for reports. For a quick question instead, open **Workspace** and add a file.
 5. On any page choose **Ask guide**, then a topic and **Show steps**. Choose **Next step** when ready. Type a short question and choose **Ask** to look up instructions offline. **Ask my model** requires a saved model and asks permission each time. Leave private details out.
+
+## Where is my filled workbook?
+
+1. Choose **Start audit**. The progress bar shows how far the current work has gone. An estimate appears once the app can measure progress. Open **Live activity and request details** for recent steps and AI request counts. The numbers a provider reports can include reasoning in its output total.
+2. Choose **Open Excel results** when ready. **Open partial results** means that some checks still need your attention. Read **Audit status** in the workbook. A blank unresolved cell is not a zero.
+3. If there are multiple branches, open **Start here** in the overview and select a workbook. Each branch has its own copy of your template. The Results tabs list values and review items across branches without mixing their totals.
+4. The folder name includes the start date, mode and company when known. **Results** contains Excel files. The app keeps evidence and technical files in **Details**. Move these folders together. Earlier copies are marked as previous results when you recheck an audit.
+5. In **Audit history**, find an audit and choose **View details**. Removing one audit or clearing history permanently removes its saved progress and private copies. The original records and exported files stay on disk.
 
 ## Connect AI
 
@@ -19,6 +27,10 @@
 5. Choose **Use this model to plan, check and correct the work**. Only allow online audit sharing if you have permission to send those records. Save settings, then test the connection. A test may use paid credits.
 6. In **Template audit**, choose **With AI help** to start with local rules, or **AI-led** for help planning the work. Choose **Test configured models** before real work. Check all results against the records.
 
+Look for **Connection passed** or **Connection test failed** after the sample runs. Complete model changes save while idle. Network changes still need your approval. A row of dots with **Saved on this PC** means the key is stored. Use **Replace key** or remove it from this computer. Only reveal a key in private. Removing it here does not cancel it with the provider.
+
+If the model ran out of room, first check whether the app split the work into smaller sections. For a paused audit choose **Choose models for this audit**, check the reply length and select a compatible model. Apply it to the paused run. Its spent budget and earlier checks stay in place. A larger reply can cost more. The overall limit still applies.
+
 ## Use AI on this PC
 
 1. Open **AI on this PC**. Install Ollama or import a trusted Ollama ZIP. Choose **Start Ollama**.
@@ -27,7 +39,7 @@
 
 ## Make the app yours
 
-Open **Workspace → Customize workspace** for the theme, text size, profile or backup. Choose **Save changes** and review them. Back up your profile before resetting it. Open **Settings → Advanced settings · All preferences** to search the full list and choose the level of detail. Use **Review profile changes** to check your edits.
+Open **Workspace → Customize workspace** for the theme, font, pace, text size, profile or backup. Quick themes and fonts can save automatically on a personal profile when no other edits are waiting. Choose **Save changes** and review them. Back up your profile before resetting it. Open **Settings → Advanced settings · All preferences** to search the full list and choose the level of detail. Use **Review profile changes** to check your edits.
 
 ## Earlier installers and detailed reference
 
@@ -35,7 +47,7 @@ The Linux and 0.7.x instructions below describe previous releases. Linux develop
 
 ## Earlier 0.7.1 Combined package
 
-The [Combined installation steps](#installing-the-combined-071-release) below apply only to that earlier version. For the current release, follow [Install or update 0.8.0](#install-or-update-080).
+The [Combined installation steps](#installing-the-combined-071-release) below apply only to that earlier version. For the current release, follow [Install or update 0.8.1](#install-or-update-081).
 
 <details>
 <summary>See the new layout on Windows and Linux</summary>
@@ -74,7 +86,7 @@ Open **Learning** to review what the app may remember. Select the options you wa
 
 Choose the installation section for your operating system. Each package includes the application runtimes and private audit engine. Model weights are a separate choice. Microsoft Excel is not required for the implemented calculations, but unsupported Excel/VBA features do not become supported merely because a workbook opens.
 
-[Install or update 0.8.0](#install-or-update-080) for current downloads.
+[Install or update 0.8.1](#install-or-update-081) for current downloads.
 
 <details>
 <summary>Earlier 0.7.1 Combined downloads and checks</summary>
@@ -102,11 +114,11 @@ Use one download for your computer. You can [check the download](https://github.
 
 ### Windows installers
 
-Open `GetItTaxed-0.8.0-Setup.exe` or its identical download alias `GetItTaxed-Setup.exe`. Keep **Automatically select the native application (recommended)** for native x64 or ARM64 Windows. The installer creates your shortcut and includes the matching private Python, .NET desktop runtime, and native dependencies. The default installation folder is `%LOCALAPPDATA%\Programs\Get It Taxed`.
+Open `GetItTaxed-0.8.1-Setup.exe` or its identical download alias `GetItTaxed-Setup.exe`. Keep **Automatically select the native application (recommended)** for native x64 or ARM64 Windows. The installer creates your shortcut and includes the matching private Python, .NET desktop runtime, and native dependencies. The default installation folder is `%LOCALAPPDATA%\Programs\Get It Taxed`.
 
 The other choices are explicit compatibility modes. On compatible Windows 11 ARM64 devices, **Windows x64 compatibility application** uses Windows emulation. Native ARM64 requires Windows 11 22H2 or newer and .NET Framework 4.8.1. On x64 Windows, **Windows x86 application** runs a 32-bit process under WOW64. The x86 acceptance case measures WOW64 on x64 Windows. Native 32-bit Windows remains unverified.
 
-Dedicated installers are `GetItTaxed-0.8.0-Windows-x64-Setup.exe`, `GetItTaxed-0.8.0-Windows-arm64-Setup.exe`, and `GetItTaxed-0.8.0-Windows-x86-Setup.exe`. On x64 Windows, keep the native x64 application if you need to open retained DuckDB indexes from a prior audit. The x86 engine reads new SQLite indexes. An installer switching an existing default-data installation to x86 refuses the change if it finds legacy DuckDB indexes or cannot complete the check, preserving the existing application and private data.
+Dedicated installers are `GetItTaxed-0.8.1-Windows-x64-Setup.exe`, `GetItTaxed-0.8.1-Windows-arm64-Setup.exe`, and `GetItTaxed-0.8.1-Windows-x86-Setup.exe`. On x64 Windows, keep the native x64 application if you need to open retained DuckDB indexes from a prior audit. The x86 engine reads new SQLite indexes. An installer switching an existing default-data installation to x86 refuses the change if it finds legacy DuckDB indexes or cannot complete the check, preserving the existing application and private data.
 
 Choose a dedicated program folder, separate from audit data. Reinstalling into a recorded Get It Taxed installation replaces its application binaries, including old native dependencies; settings, credentials, history and learning remain in their separate data directory. An architecture change uses the installer explicitly. Ordinary in-app updates and rollback keep the installed architecture.
 

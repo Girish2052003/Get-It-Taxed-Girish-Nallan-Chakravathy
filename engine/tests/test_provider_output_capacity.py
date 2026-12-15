@@ -13,6 +13,7 @@ import httpx
 from getittaxed.config import DEFAULTS
 from getittaxed.contracts import PlanError, fingerprint
 from getittaxed.planning import TemplatePlanner
+from getittaxed.prompt_encoding import prompt_json
 from getittaxed.providers import ProviderError, ProviderGateway, ProviderUnavailable
 from getittaxed.shared_budget import SharedBudget
 
@@ -109,6 +110,22 @@ class ProviderOutputCapacity(unittest.TestCase):
                 gateway, _, _ = self.gateway(response(protocol, '{"ok":true}', reason), name=f"valid-{protocol}-{reason}")
                 self.assertEqual(gateway.request_json("planner", "Return JSON.", "Synthetic source", SCHEMA,
                                                      profile=profile), {"ok": True})
+
+    def test_priced_request_reserves_framing_without_inflating_the_model_output_limit(self):
+        profile = {**self.profile, "protocol": "openai_responses", "max_output_tokens": 16384}
+        settings = {**self.settings, "profiles": [profile],
+                    "max_run_cost_usd": "1", "max_usd_per_million_tokens": "1"}
+        wire = response("openai_responses", '{"ok":', "max_output_tokens")
+        gateway, calls, budget = self.gateway(wire, settings=settings)
+        with self.assertRaises(ProviderUnavailable) as caught:
+            gateway.request_json("planner", "Return JSON.", "Synthetic source", SCHEMA)
+        self.assertEqual(calls[0]["max_output_tokens"], 16384)
+        self.assertEqual(caught.exception.details["max_output_tokens"], 16384)
+        self.assertEqual(budget.snapshot()["reserved_tokens"],
+                         len(prompt_json(calls[0]).encode("utf-8")) + 16384 + 512)
+        with closing(sqlite3.connect(budget.path)) as db:
+            receipt = json.loads(db.execute("SELECT metadata FROM model_response_events").fetchone()[0])
+        self.assertEqual(receipt["max_output_tokens"], 16384)
 
     def test_response_diagnostics_drop_arbitrary_strings_nested_content_and_invalid_usage(self):
         wire = response("openai_chat", '{"ok":true}', "private-secret-marker")

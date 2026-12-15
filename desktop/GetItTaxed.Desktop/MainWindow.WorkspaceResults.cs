@@ -319,6 +319,15 @@ public partial class MainWindow
             }
             page = 0; Draw();
         }
+#if WINDOWS
+        if (select is not null && labelKey == "template_path")
+            block.Tag = new HistoryPicker(ids =>
+            {
+                source = source.Where(row => !ids.Contains(row.Text("run_id"))).ToArray();
+                expander.Header = $"{title}   ·   {source.Length:N0}";
+                UpdateRows();
+            });
+#endif
         find.TextChanged += (_, _) => UpdateRows();
         order.SelectionChanged += (_, _) => UpdateRows();
         metricBox.SelectionChanged += (_, _) => UpdateRows();

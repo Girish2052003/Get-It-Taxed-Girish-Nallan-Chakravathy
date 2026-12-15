@@ -33,7 +33,15 @@ public partial class MainWindow
         wsPreview = WsButton(appearanceActions, "Preview appearance", () =>
         {
             var draft = WsEffective.DeepClone().AsObject();
+#if WINDOWS
+            // Match the profile's appearance group. An incomplete audit limit
+            // or forecast input must not block a visual preview.
+            foreach (var item in wsConfig["schema"].Entries())
+                if (item.Number("category_id") is >= 2 and <= 10 && wsReaders.TryGetValue(item.Text("key"), out var read))
+                    draft[item.Text("key")] = read();
+#else
             foreach (var (name, read) in wsReaders) draft[name] = read();
+#endif
             PreviewAdaptiveVisuals(draft);
             wsStatus.Text = "Appearance preview only. Save the changes or end the preview.";
             return Task.CompletedTask;
@@ -61,7 +69,11 @@ public partial class MainWindow
             new() { ["preset"] = "recommended" }, "Apply the available recommendations?"));
         WsButton(layer, "Undo previous save", () => ReviewWorkspaceAsync("workspace.save",
             new() { ["preset"] = "undo" }, "Restore the previous profile snapshot?"));
+#if WINDOWS
+        var resets = WsRow(OptionalSection(body, "Reset shared limits, adaptation or app settings"));
+#else
         var resets = WsRow(body);
+#endif
         WsButton(appearanceActions, "Reset appearance", () => ResetWorkspaceAsync(new() { ["group"] = "appearance" }, "Restore appearance defaults?"));
         WsButton(resets, "Reset adaptation", () => ResetWorkspaceAsync(new() { ["group"] = "intelligence" }, "Restore adaptive settings?"));
         WsButton(resets, "Reset app settings", () => ResetWorkspaceAsync(new() { ["group"] = "maximum_application" },
@@ -80,7 +92,11 @@ public partial class MainWindow
             await RequestAsync("workspace.ui.forget", request);
             wsStatus.Text = "Learned view choices cleared for this workspace. Saved preferences are unchanged.";
         });
+#if WINDOWS
+        WsButton(layer, "Maximum Experience", () => ReviewWorkspaceAsync("workspace.save",
+#else
         WsButton(resets, "Maximum Experience", () => ReviewWorkspaceAsync("workspace.save",
+#endif
             new() { ["preset"] = "maximum" }, "Apply Maximum Experience within the current permissions?"));
     }
 
@@ -312,11 +328,17 @@ public partial class MainWindow
             string overview = string.Join(Environment.NewLine, changes.Take(12));
             if (changes.Length > 12) overview += Environment.NewLine + $"Plus {changes.Length - 12} more settings. See full review in Settings.";
             wsChangeReview.Text = string.Join(Environment.NewLine, changes) + Environment.NewLine + WsDetails(review["consequences"]);
+#if WINDOWS
+            WsVisible(wsChangeSummary, changes.Length > 12);
+#endif
             wsChangeSummary.IsExpanded = true;
             request["confirmation"] = review.Text("token");
             if (changes.Length > 12)
             {
                 wsReviewApply = (method, request.DeepClone().AsObject());
+#if WINDOWS
+                if (currentPage != "Workspace") await NavigateBehaviorPageAsync("Workspace");
+#endif
                 wsPreferences.IsExpanded = true; wsChangeSummary.BringIntoView();
                 wsStatus.Text = "Review all changes before applying. Nothing has been saved.";
                 return;
@@ -344,6 +366,9 @@ public partial class MainWindow
         WsButton(buttons, "Dismiss review", () =>
         {
             wsReviewApply = null; wsChangeSummary.IsExpanded = false; wsChangeReview.Text = "";
+#if WINDOWS
+            WsVisible(wsChangeSummary, false);
+#endif
             return Task.CompletedTask;
         });
         wsChangeSummary.Content = summary; host.Children.Add(wsChangeSummary);

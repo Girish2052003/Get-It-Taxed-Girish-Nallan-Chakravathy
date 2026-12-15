@@ -3,8 +3,6 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
-using System.Windows.Media;
 using System.Windows.Threading;
 
 namespace GetItTaxed.Desktop;
@@ -61,13 +59,22 @@ public partial class MainWindow
         metadataFields.Changed += DiscoveryInputChanged;
         mapping.Children.Add(metadataFields);
         AdvancedProfilePanel.Children.Add(new Expander { Header = "Custom model metadata mapping", Content = mapping, Margin = new Thickness(0, 10, 0, 0) });
-        ProfileEditor.AddHandler(TextBox.TextChangedEvent, new TextChangedEventHandler((_, _) => DiscoveryInputChanged()));
-        ProfileEditor.AddHandler(Selector.SelectionChangedEvent, new SelectionChangedEventHandler((_, _) => DiscoveryInputChanged()));
-        ProfileEditor.AddHandler(ToggleButton.CheckedEvent, new RoutedEventHandler((_, _) => DiscoveryInputChanged()));
-        ProfileEditor.AddHandler(ToggleButton.UncheckedEvent, new RoutedEventHandler((_, _) => DiscoveryInputChanged()));
+        // Ignore dropdowns opening, expanders, and role or consent updates.
+        // Only edits to the actual request invalidate its test and metadata.
+        foreach (var field in new[] { ProfileName, ProfileEndpoint, ProfileTokens, ProfileTimeout, SupportedEfforts, ProfileThinking, ProfileTemperature })
+            field.TextChanged += (_, _) => DiscoveryInputChanged();
+        foreach (var field in new[] { ProfileProtocol, ProfileTokenField, ProfileEffort })
+            field.SelectionChanged += (_, _) => DiscoveryInputChanged();
+        foreach (var field in new[] { SupportsThinking, SupportsTemperature, SupportsStructuredOutput, SupportsVision })
+        {
+            field.Checked += (_, _) => DiscoveryInputChanged();
+            field.Unchecked += (_, _) => DiscoveryInputChanged();
+        }
+        var modelText = System.ComponentModel.DependencyPropertyDescriptor.FromProperty(ComboBox.TextProperty, typeof(ComboBox));
+        EventHandler changed = (_, _) => DiscoveryInputChanged();
+        modelText.AddValueChanged(ProfileModel, changed);
+        Closed += (_, _) => modelText.RemoveValueChanged(ProfileModel, changed);
         ProfileKey.PasswordChanged += (_, _) => DiscoveryAccountChanged();
-        ClearProfileKey.Checked += (_, _) => DiscoveryAccountChanged();
-        ClearProfileKey.Unchecked += (_, _) => DiscoveryAccountChanged();
         catalogueTimer.Tick += async (_, _) =>
         {
             if (!ready || closing || savingSettings || currentPage != "Providers" || discoveringMetadata || runningModelProbe || !AutomaticCatalogueEnabled || currentProfile is not { } draft) return;
@@ -113,7 +120,16 @@ public partial class MainWindow
     private Button AddDiscoveryButton(Panel panel, string text, Func<Task> action)
     {
         var button = new Button { Content = text, Margin = new Thickness(0, 8, 8, 0) };
-        button.Click += async (_, _) => await ExecuteUiAsync(action, button);
+        // Generated controls have no individual availability refresh. Passing
+        // one to ExecuteUiAsync disabled that shortcut for the whole session.
+        bool busy = false;
+        button.Click += async (_, _) =>
+        {
+            if (busy) return;
+            busy = true;
+            try { await ExecuteUiAsync(action); }
+            finally { busy = false; }
+        };
         panel.Children.Add(button);
         return button;
     }
@@ -156,6 +172,12 @@ public partial class MainWindow
     {
         if (loadingProfile) return;
         discoveryRevision++;
+        if (currentProfile is { } draft)
+        {
+            draft.TestResult = null;
+            DisplayConnectionResult(null);
+            QueueProviderSave();
+        }
         QueueModelDiscovery();
     }
 
@@ -191,6 +213,11 @@ public partial class MainWindow
         }
         if (string.IsNullOrWhiteSpace(draft.Endpoint) || !catalogue && string.IsNullOrWhiteSpace(draft.Model)) return;
         JsonObject profile = BuildProfile(draft, includeModelSettings: !catalogue);
+        if (!automatic && draft.ReviewAddress)
+        {
+            draft.ReviewAddress = false;
+            QueueProviderSave();
+        }
         string expectedModel = draft.Model, expectedEndpoint = draft.Endpoint, expectedProtocol = draft.Protocol;
         long expectedRevision = discoveryRevision;
         if (catalogue) pendingCatalogueDiscovery = false;

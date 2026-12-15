@@ -572,6 +572,7 @@ class ProviderGateway:
         # Account for the schema, framing and advanced body options even
         # when the response schema is transmitted only to the decoder.
         prompt = prompt_json(body) if native_openai(protocol, profile["base_url"]) else system + user
+        framing = 0
         if self.settings.get("max_run_cost_usd"):
             # This cap is meaningful for text-token billing only. Never bill
             # multiple completions or hidden remote histories against one.
@@ -582,8 +583,8 @@ class ProviderGateway:
             if protocol == "json_http":
                 raise ProviderError("A custom HTTP template cannot certify a single token-priced response.")
             prompt = prompt_json(body)
-            limit += 512  # reserve protocol framing in addition to the complete serialized request
-        self.budget.reserve(prompt, limit)
+            framing = 512  # Charge protocol overhead separately from the reported generation limit.
+        self.budget.reserve(prompt, limit + framing)
         if self.on_request:
             self.on_request(self.budget.snapshot())
         response = self._http("POST", url, profile, body)

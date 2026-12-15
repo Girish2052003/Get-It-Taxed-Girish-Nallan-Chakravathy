@@ -11,6 +11,7 @@ public partial class MainWindow
     private readonly CheckBox memoryEnabled = new() { Content = "Use approved methods when planning or fixing an audit" };
     private readonly CheckBox memoryAutoLearn = new() { Content = "Learn methods from verified audits automatically" };
     private readonly TextBlock memoryStatus = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock memoryActionHelp = AliaHint(""), memorySelectionHelp = AliaHint("");
     private readonly ListBox memoryEntries = new() { MinHeight = 120, MaxHeight = 240 };
     private readonly TextBox memoryDetails = new()
     {
@@ -28,7 +29,9 @@ public partial class MainWindow
     private readonly ComboBox memoryMappingKind = new() { MinWidth = 160 };
     private readonly TextBox memoryLogical = new();
     private readonly TextBox memoryPhysical = new();
-    private readonly List<Button> memoryButtons = [];
+    // The audit ownership probe checks every idle-only memory action.
+    private readonly List<Button> memoryButtons = [], memoryReadButtons = [];
+    private Button refreshMemoryButton = null!;
     private bool memoryBusy, readingMemoryPage;
     private (bool Enabled, bool AutoLearn)? savedMemoryChoices;
     private (bool Enabled, bool AutoLearn) MemoryChoices => (memoryEnabled.IsChecked is true, memoryAutoLearn.IsChecked is true);
@@ -73,11 +76,16 @@ public partial class MainWindow
             Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 5, 0, 12)
         });
         memoryEnabled.ContentTemplate = memoryAutoLearn.ContentTemplate = (DataTemplate)FindResource("WrappedOption");
+        foreach (var choice in new[] { memoryEnabled, memoryAutoLearn })
+        {
+            choice.Checked += (_, _) => RefreshMemoryAvailability();
+            choice.Unchecked += (_, _) => RefreshMemoryAvailability();
+        }
         content.Children.Add(memoryEnabled);
         content.Children.Add(memoryAutoLearn);
         content.Children.Add(new TextBlock
         {
-            Text = "Changes apply to new audits only.",
+            Text = "Changes apply to new audits. Approved hints can reach a remote planner only if you authorize remote AI. Historical files stay local.",
             Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 3)
         });
         var settings = new WrapPanel { Margin = new Thickness(0, 6, 0, 10) };
@@ -88,9 +96,11 @@ public partial class MainWindow
                 ["enabled"] = memoryEnabled.IsChecked is true, ["auto_learn"] = memoryAutoLearn.IsChecked is true
             });
             await RefreshMemoryAsync();
+            ShowNotice("Audit memory preferences saved for future audits.");
         });
-        AddMemoryButton(settings, "Refresh memory", RefreshMemoryAsync);
+        refreshMemoryButton = AddMemoryButton(settings, "Refresh memory", RefreshMemoryAsync, readOnly: true);
         content.Children.Add(settings);
+        content.Children.Add(memoryActionHelp);
         content.Children.Add(memoryStatus);
 
         content.Children.Add(new TextBlock { Text = "Company for new examples and field labels", Style = (Style)FindResource("FieldLabel"), Margin = new Thickness(0, 12, 0, 4) });
@@ -134,12 +144,13 @@ public partial class MainWindow
         AdaptiveName(memoryLayer, "Type of saved entry");
         memoryLayer.SelectedIndex = 0;
         filters.Children.Add(memoryLayer);
-        AddMemoryButton(filters, "Apply filter", async () => { memoryOffset = 0; await RefreshMemoryAsync(); });
-        memoryPreviousButton = AddMemoryButton(filters, "Previous", async () => { memoryOffset = Math.Max(0, memoryOffset - 50); await RefreshMemoryAsync(); });
-        memoryNextButton = AddMemoryButton(filters, "Next", async () => { memoryOffset = memoryNextOffset ?? memoryOffset; await RefreshMemoryAsync(); });
+        AddMemoryButton(filters, "Apply filter", async () => { memoryOffset = 0; await RefreshMemoryAsync(); }, readOnly: true);
+        memoryPreviousButton = AddMemoryButton(filters, "Previous", async () => { memoryOffset = Math.Max(0, memoryOffset - 50); await RefreshMemoryAsync(); }, readOnly: true);
+        memoryNextButton = AddMemoryButton(filters, "Next", async () => { memoryOffset = memoryNextOffset ?? memoryOffset; await RefreshMemoryAsync(); }, readOnly: true);
         content.Children.Add(filters);
         AdaptiveName(memoryEntries, "Saved entries");
         content.Children.Add(memoryEntries);
+        content.Children.Add(memorySelectionHelp);
         content.Children.Add(selectedMemoryActions);
         memoryEntries.SelectionChanged += async (_, _) =>
         {
@@ -158,12 +169,15 @@ public partial class MainWindow
         memoryGlobalButton = AddMemoryButton(controls, "Copy without company details for all companies", async () =>
         {
             var row = SelectedMemory();
+            if (!ConfirmMemoryChange("Share this method across companies?",
+                "Approve a copy for every company in this profile? The copy leaves out company names, notes and amounts.")) return;
             await RequestAsync("memory.approve", new JsonObject { ["id"] = row.Id, ["scope"] = "global" }, timeout: TimeSpan.FromMinutes(30));
             ShowNotice("The copy leaves out company names, notes and amounts. The app will check it against each new audit.");
             await RefreshMemoryAsync();
         });
         memoryInvalidateButton = AddMemoryButton(controls, "Stop using this entry and related methods", async () =>
         {
+            if (!ConfirmMemoryChange("Retire this entry?", "This also retires related methods and learned models. You cannot reapprove the same entry.")) return;
             await RequestAsync("memory.invalidate", new JsonObject
             {
                 ["id"] = SelectedMemory().Id,
@@ -174,9 +188,8 @@ public partial class MainWindow
         memoryDeleteButton = AddMemoryButton(controls, "Delete selected memory", async () =>
         {
             var row = SelectedMemory();
-            if (MessageBox.Show(this,
-                "Delete this memory, its derived methods and historical snapshots that no other memory uses? Original audit run files and your original workbooks remain available.",
-                "Delete audit memory", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+            if (!ConfirmMemoryChange("Delete audit memory",
+                "Delete this memory, its derived methods and historical snapshots that no other memory uses? Original audit run files and your original workbooks remain available.")) return;
             await RequestAsync("memory.delete", new JsonObject { ["id"] = row.Id }, timeout: TimeSpan.FromMinutes(30));
             memoryDetails.Clear();
             await RefreshMemoryAsync();
@@ -209,6 +222,7 @@ public partial class MainWindow
         memoryCorrectButton = AddMemoryButton(correctionButtons, "Approve correction and retire old method", async () =>
         {
             if (string.IsNullOrWhiteSpace(memoryCorrection.Text)) throw new UserInputException("Explain the correction first.");
+            if (!ConfirmMemoryChange("Approve this correction?", "This retires the old method and its derivatives. The correction keeps the same company scope.")) return;
             await RequestAsync("memory.correct", new JsonObject
             {
                 ["id"] = SelectedMemory().Id, ["category"] = memoryCorrectionKind.SelectedValue?.ToString(), ["note"] = memoryCorrection.Text.Trim()
@@ -248,20 +262,31 @@ public partial class MainWindow
         RefreshMemoryAvailability();
     }
 
-    private Button AddMemoryButton(Panel panel, string label, Func<Task> action)
+    private bool ConfirmMemoryChange(string title, string message) =>
+        MessageBox.Show(this, SelectedMemory().Title + "\n\n" + message, title, MessageBoxButton.YesNo,
+            MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
+
+    private Button AddMemoryButton(Panel panel, string label, Func<Task> action, bool readOnly = false)
     {
         var button = new Button { Content = label, ContentTemplate = (DataTemplate)FindResource("WrappedOption"),
             Margin = new Thickness(0, 3, 7, 3) };
         button.Click += async (_, _) => await ExecuteUiAsync(async () =>
         {
-            RequireIdleOperation();
-            memoryBusy = true;
+            if (readingMemoryPage || memoryBusy || closing || !ready) return;
+            if (!readOnly) RequireIdleOperation();
+            if (readOnly) readingMemoryPage = true;
+            else memoryBusy = true;
             RefreshAvailability();
             try { await action(); }
-            finally { memoryBusy = false; RefreshAvailability(); }
+            finally
+            {
+                if (readOnly) readingMemoryPage = false;
+                else memoryBusy = false;
+                RefreshAvailability();
+            }
         });
         panel.Children.Add(button);
-        memoryButtons.Add(button);
+        (readOnly ? memoryReadButtons : memoryButtons).Add(button);
         return button;
     }
 
@@ -285,24 +310,50 @@ public partial class MainWindow
     private void RefreshMemoryAvailability()
     {
         if (!memoryInitialized) return;
-        bool available = CanRunIdleOperation && !readingMemoryPage;
+        bool readable = ready && !closing && !readingMemoryPage && !memoryBusy;
+        bool available = CanRunIdleOperation && !readingMemoryPage && savedMemoryChoices.HasValue;
+        string wait = readingMemoryPage ? "Reading local memory…" : LearningBusyReason();
+        if (wait.Length == 0 && !savedMemoryChoices.HasValue) wait = "Choose Refresh memory to load this profile.";
+        bool draft = savedMemoryChoices.HasValue && MemoryChoices != savedMemoryChoices.Value;
+        memoryActionHelp.Text = wait.Length > 0 ? wait : draft ? "Unsaved memory choices. Refresh keeps your edits."
+            : memoryEnabled.IsChecked != true ? "Automatic collection is paused while memory is off." : "";
+        WsVisible(memoryActionHelp, memoryActionHelp.Text.Length > 0);
         selectedMemoryActions.Visibility = memoryEntries.SelectedItem is MemoryRow ? Visibility.Visible : Visibility.Collapsed;
-        foreach (var button in memoryButtons) button.IsEnabled = available;
+        foreach (var button in memoryButtons) ExplainLearningControl(button, available, wait);
+        foreach (var button in memoryReadButtons) ExplainLearningControl(button, readable, wait);
         var row = memoryEntries.SelectedItem as MemoryRow;
-        if (memoryPreviousButton is not null) memoryPreviousButton.IsEnabled = available && memoryOffset > 0;
-        if (memoryNextButton is not null) memoryNextButton.IsEnabled = available && memoryNextOffset is not null;
-        if (memoryApproveButton is not null) memoryApproveButton.IsEnabled = available && row is { State: "active" } && row.Layer != "working";
-        if (memoryGlobalButton is not null) memoryGlobalButton.IsEnabled = available && row is { State: "active", Scope: "company" }
-            && row.Layer is "procedural" or "semantic" or "corrective";
-        if (memoryInvalidateButton is not null) memoryInvalidateButton.IsEnabled = available && row is { State: "active" };
-        if (memoryDeleteButton is not null) memoryDeleteButton.IsEnabled = available && row is not null;
-        if (memoryCorrectButton is not null) memoryCorrectButton.IsEnabled = available && row is not null && row.Layer != "working";
-        bool canRate = available && row is { State: "active", Trust: "user_approved" or "engine_verified", Layer: "procedural" or "semantic" or "corrective" };
-        if (memoryUsefulButton is not null) memoryUsefulButton.IsEnabled = canRate;
-        if (memoryNotUsefulButton is not null) memoryNotUsefulButton.IsEnabled = canRate;
-        bool canEdit = available && savedMemoryChoices.HasValue;
-        memoryEnabled.IsEnabled = memoryAutoLearn.IsEnabled = canEdit;
-        if (saveMemoryChoices is not null) saveMemoryChoices.IsEnabled = canEdit;
+        memoryEntries.IsEnabled = memoryLayer.IsEnabled = readable;
+        if (memoryPreviousButton is not null) ExplainLearningControl(memoryPreviousButton, readable && memoryOffset > 0, readable ? "This is the first page." : wait);
+        if (memoryNextButton is not null) ExplainLearningControl(memoryNextButton, readable && memoryNextOffset is not null, readable ? "There are no more entries." : wait);
+        bool method = row is { Layer: "procedural" or "semantic" or "corrective" };
+        bool active = row is { State: "active" };
+        bool canRate = active && method && row is { Trust: "user_approved" or "engine_verified" };
+        memorySelectionHelp.Text = row switch
+        {
+            null when !savedMemoryChoices.HasValue => "",
+            null when memoryEntries.Items.Count > 0 => "Select an entry to review its details and available actions.",
+            null when memoryLayer.SelectedIndex > 0 || memoryOffset > 0 => "No entries on this page. Choose All entries and apply the filter.",
+            null => "No saved entries yet. You can import past reports or approve a company mapping below.",
+            { State: "invalidated" } => "This entry has been retired. You can inspect its history or submit a correction.",
+            { Layer: "working" } => "This is a checkpoint for a single audit. It cannot be approved or rated as a method.",
+            { Layer: "episodic", Trust: "pending" } => "Approving this example also approves the associated company methods.",
+            { Trust: "pending" } => "Review this entry before approving it. Ratings are available for approved methods.",
+            _ => MemoryLabel(row.Trust) + (row.Scope == "global" ? " · All companies in this profile" : " · " + row.Company)
+        };
+        void SetAction(Button? button, bool allowed, string requirement)
+        {
+            if (button is not null) ExplainLearningControl(button, available && allowed, available ? requirement : wait);
+        }
+        SetAction(memoryApproveButton, active && row is { Trust: "pending" } && row.Layer != "working", "Choose an active example that needs review.");
+        SetAction(memoryGlobalButton, active && method && row?.Scope == "company", "Choose a company method, label or correction.");
+        SetAction(memoryInvalidateButton, active, "Only active entries can be retired.");
+        SetAction(memoryDeleteButton, row is not null, "Select an entry first.");
+        SetAction(memoryCorrectButton, row is not null && row.Layer != "working", "A checkpoint cannot be corrected as a saved method.");
+        SetAction(memoryUsefulButton, canRate, "Choose an approved, active method, label or correction.");
+        SetAction(memoryNotUsefulButton, canRate, "Choose an approved, active method, label or correction.");
+        ExplainLearningControl(memoryEnabled, readable && savedMemoryChoices.HasValue, wait);
+        ExplainLearningControl(memoryAutoLearn, readable && savedMemoryChoices.HasValue, wait);
+        if (saveMemoryChoices is not null) ExplainLearningControl(saveMemoryChoices, available, wait);
     }
 
     private async Task RefreshMemoryAsync()
@@ -326,8 +377,8 @@ public partial class MainWindow
             memoryAutoLearn.IsChecked = status.Flag("auto_learn");
         }
         savedMemoryChoices = (status.Flag("enabled"), status.Flag("auto_learn"));
-        memoryStatus.Text = $"Saved methods: {status.NumberText("entries")} · To review: {status.NumberText("pending")}. "
-            + (status.Flag("enabled") ? "Approved methods are available." : "Memory is off. You can still review saved entries.");
+        memoryStatus.Text = $"{status.NumberText("entries")} saved entries · {status.NumberText("pending")} to review · "
+            + (status.Flag("enabled") ? "Memory is on." : "Memory is off. You can still review saved entries.");
         memoryStatus.ToolTip = $"{status.NumberText("artifact_bytes")} bytes of saved evidence";
         var request = new JsonObject { ["offset"] = memoryOffset, ["limit"] = 50 };
         if (memoryLayer.SelectedIndex > 0) request["layer"] = memoryLayer.SelectedValue?.ToString();
@@ -347,6 +398,7 @@ public partial class MainWindow
 
     private async Task ReadMemoryDetailsAsync(MemoryRow row)
     {
+        var connected = engine;
         var result = await RequestAsync("memory.get", new JsonObject { ["id"] = row.Id });
         // Keep the inspection panel readable for large historical source folders.
         // Complete evidence remains in the retained snapshots and exported package.
@@ -356,7 +408,8 @@ public partial class MainWindow
             provenance["artifacts"] = new JsonArray(artifacts.Take(20).Select(item => item?.DeepClone()).ToArray());
             provenance["display_note"] = "Showing the first 20 artifact references. Export memory to inspect the complete retained manifest.";
         }
-        if ((memoryEntries.SelectedItem as MemoryRow)?.Id == row.Id) memoryDetails.Text = result.ToJsonString(JsonFields.Indented);
+        if (!closing && ReferenceEquals(engine, connected) && ReferenceEquals(memoryEntries.SelectedItem, row))
+            memoryDetails.Text = result.ToJsonString(JsonFields.Indented);
     }
 
     private async Task ImportHistoricalMemoryAsync()

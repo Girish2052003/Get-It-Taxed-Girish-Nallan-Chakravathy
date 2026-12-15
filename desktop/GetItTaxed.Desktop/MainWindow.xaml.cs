@@ -177,7 +177,8 @@ public partial class MainWindow : Window
         bool checkingAudit = TrackedAuditActive;
         try
         {
-            if (activeRunId is not null && RunIsBusy(activeRun)) await RefreshRunAsync(activeRunId);
+            if (activeRunId is not null && RunIsBusy(activeRun))
+                await RefreshRunAsync(activeRunId, refreshHistoryDetails: currentPage == "History", compact: true);
             else if (historyRun is not null && RunIsBusy(historyRun)) await LoadHistoryDetailsAsync(historyRun.Text("run_id"));
             checkingAudit = false;
             if (currentPage == "Learning") await PollIntelligenceAsync();
@@ -341,11 +342,12 @@ public partial class MainWindow : Window
             return;
         }
         args.Cancel = true;
-        if (closing)
+        if (closing || flushingProviderEdits)
         {
             return;
         }
         QueueBehavior("duration", behaviorPage, duration: Environment.TickCount64 - behaviorEnteredAt);
+        await FlushProviderEditsAsync();
         closing = true;
         await CloseBehaviorAsync();
         try

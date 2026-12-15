@@ -324,6 +324,7 @@ public partial class MainWindow
             LearningRequire(guideTopic?.Title == "Reset or back up" && guideStep == 1, "The guide lost the active task.");
             guideQuestion.Text = "How do I discover models?"; AskOffline();
             LearningRequire(guideDestination == "Providers", "The guide could not find model setup.");
+            CheckGuideConversation();
 #endif
             wsTools.IsExpanded = true;
             await AwaitProbeLayoutAsync();

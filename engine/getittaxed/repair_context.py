@@ -7,10 +7,10 @@ from .config import planning_page_bytes
 from .contracts import PlanError, fingerprint
 from .planning_context import (
     PAGE_BYTES,
-    REQUEST_BYTES,
     PlanningDocuments,
     fragments,
     pack,
+    request_bytes,
     wire_size,
 )
 from .providers import _validate_shape
@@ -135,6 +135,7 @@ READ_PROPS = {
 
 
 def paged_request(gateway, role, system, prompt, schema, documents, cursor, save, name, *, intelligence=None, deterministic=None):
+    byte_limit = request_bytes(getattr(documents, "limit", PAGE_BYTES))
     contract = {
         "type": "object",
         "properties": {**schema["properties"], **READ_PROPS},
@@ -161,7 +162,7 @@ def paged_request(gateway, role, system, prompt, schema, documents, cursor, save
         for request in reads or ():
             page = documents.read(request["document"], request["page"])
             pages.append(page)
-            if wire_size(pages) > REQUEST_BYTES // 2:
+            if wire_size(pages) > byte_limit // 2:
                 raise PlanError("Too many repair pages in one request. Select fewer pages.")
         if pages:
             body.update(retrieved_documents=pages, working_notes=cursor.get("notes", ""))
@@ -181,7 +182,7 @@ def paged_request(gateway, role, system, prompt, schema, documents, cursor, save
                 body["requested_intelligence"] = cursor["intelligence_result"]
                 body["working_notes"] = cursor.get("notes", "")
         total = len(instruction.encode("utf-8")) + wire_size(body) + wire_size(contract) + 70
-        if total > REQUEST_BYTES:
+        if total > byte_limit:
             raise PlanError("Repair request exceeds the explicit UTF-8 prompt budget.")
         response = gateway.request_json(role, instruction, body, contract, name=name)
         for page in pages:

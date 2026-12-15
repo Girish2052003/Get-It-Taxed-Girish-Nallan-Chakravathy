@@ -44,6 +44,21 @@ class LearningLifecycle(unittest.TestCase):
         self.service.configure({"auto_learn": False, "max_algorithms": 1,
                                 "max_runtime_ms": 3000, "min_training_samples": 8})
 
+    def test_validate_learning_drafts_without_persisting_or_waking_training(self):
+        original = self.service.config()
+        with patch.object(self.service.background, "wake") as wake:
+            for draft in ({"enabled": False}, {**original, "selection_mode": "sequence", "max_runtime_ms": 1800}):
+                self.assertEqual(self.service.dispatch("intelligence.validate", {"config": draft}), {"valid": True})
+            for draft in ([], {"unknown": True}, {"auto_learn": "false"}, {"max_runtime_ms": 0},
+                          {"min_training_samples": original["max_training_samples"] + 1},
+                          {"algorithm_parameters": {"test": {"access_token": "fixture"}}}):
+                with self.subTest(draft=draft), self.assertRaises(ValueError):
+                    self.service.dispatch("intelligence.validate", {"config": draft})
+            with self.assertRaises(ValueError):
+                self.service.dispatch("intelligence.validate", {"config": {}, "apply": True})
+            wake.assert_not_called()
+        self.assertEqual(self.service.config(), original)
+
     def teach(self, company="client", algorithm="online_sgd", count=32):
         for i, row in enumerate(synthetic_samples(count)):
             self.service.record_feedback("memory_ranking", row["x"], row["y"], company=company,

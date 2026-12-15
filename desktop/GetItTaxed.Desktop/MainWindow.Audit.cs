@@ -37,7 +37,7 @@ public partial class MainWindow
         status is "cancelled" or "interrupted" or "failed" or "partial" or "waiting" or "verified";
 
     private bool TrackedAuditActive => RunIsBusy(activeRun) || RunIsBusy(historyRun);
-    private bool AuditOwnsWorkspace => startingRun || changingRuns.Count > 0 || TrackedAuditActive
+    private bool AuditOwnsWorkspace => deletingHistory || startingRun || changingRuns.Count > 0 || TrackedAuditActive
         || activeRun.Flag("configuration_update_pending") || historyRun.Flag("configuration_update_pending");
     private bool CanRunIdleOperation => ready && !workspaceBusy && !closing && !AuditOwnsWorkspace && !savingSettings && !memoryBusy && !intelligenceBusy
         && !localModelsBusy && !maintenanceBusy && !runningModelProbe && !mlProvisioningBusy && !mlProvisioningRunning && !correctionBusy && !aliaBusy;
@@ -64,8 +64,10 @@ public partial class MainWindow
             : "Connect AI or set up AI on this PC to try both AI modes.";
         RefreshHistoryButton.IsEnabled = enabled && !loadingHistory;
         RefreshAuditButton.IsEnabled = enabled && activeRunId is not null;
-        OpenActiveOutputButton.IsEnabled = activeRun.Text("output_dir").Length > 0;
-        HistoryOpenOutputButton.IsEnabled = historyRun.Text("output_dir").Length > 0;
+        OpenActiveOutputButton.IsEnabled = activeRun.Text("output_dir").Length > 0 &&
+            (!activeRun.Flag("guided_output") || activeRun.Text("guided_root").Length > 0);
+        HistoryOpenOutputButton.IsEnabled = historyRun.Text("output_dir").Length > 0 &&
+            (!historyRun.Flag("guided_output") || historyRun.Text("guided_root").Length > 0);
 
         bool activeMutable = enabled && activeRunId is not null && !changingRuns.Contains(activeRunId);
         string activeStatus = activeRun.Text("status");
@@ -83,6 +85,9 @@ public partial class MainWindow
         HistoryResumeButton.Content = historyStatus == "verified" ? "Recheck audit" : "Resume audit";
         HistoryResumeButton.ToolTip = ResumeAuditButton.ToolTip;
         HistoryModelsButton.IsEnabled = historyMutable && CanRunIdleOperation && AuditModelRouting.IsPaused(historyRun);
+        RefreshHistoryActions();
+        SetResultAction(ActiveResult, activeRun);
+        SetResultAction(HistoryResult, historyRun);
     }
 
     private async void BrowseTemplate_Click(object sender, RoutedEventArgs args) =>
@@ -185,6 +190,7 @@ public partial class MainWindow
             ["template_path"] = template,
             ["source_path"] = Path.GetFullPath(source),
             ["output_dir"] = Path.GetFullPath(output),
+            ["guided_output"] = true,
         };
         if (!string.IsNullOrWhiteSpace(planPath))
         {
@@ -196,6 +202,7 @@ public partial class MainWindow
 
     private async Task StartRunAsync(string method, Func<Task<JsonObject>>? getParameters = null)
     {
+        if (method == "audit.start") await FlushProviderEditsAsync();
         RequireIdleOperation();
         startingRun = true;
         auditPreferences.IsEnabled = false;
@@ -224,6 +231,7 @@ public partial class MainWindow
             aliaLastStartedMode = SetQueuedAuditMode(activeRun, method, parameters);
             aliaAuditProgress.Text = "";
             RenderActiveRun();
+            ActiveRunCard.BringIntoView();
             ShowNotice(method switch
             {
                 "models.acceptance.start" => "Configured-model sample started.",
@@ -275,7 +283,7 @@ public partial class MainWindow
     }
 
     private async void RefreshAudit_Click(object sender, RoutedEventArgs args) =>
-        await ExecuteUiAsync(() => RefreshRunAsync(activeRunId), RefreshAuditButton);
+        await RefreshCurrentCardAsync();
 
     private async void RefreshHistory_Click(object sender, RoutedEventArgs args) =>
         await ExecuteUiAsync(() => RefreshHistoryAsync(), RefreshHistoryButton);
@@ -301,6 +309,9 @@ public partial class MainWindow
                 activeRunId = runId;
                 activeRequestRevision++;
                 activeRun ??= RunParams(runId);
+                activeRun.Remove("result_workbook");
+                activeRun.Remove("result_dir");
+                activeRun.Remove("summary");
                 activeRun["status"] = "queued";
                 activeRun["invocation_active"] = true;
                 activeRun.Remove("progress");
@@ -332,7 +343,7 @@ public partial class MainWindow
         }
     }
 
-    private async Task RefreshRunAsync(string? runId, bool refreshHistoryDetails = true)
+    private async Task RefreshRunAsync(string? runId, bool refreshHistoryDetails = true, bool compact = false)
     {
         if (string.IsNullOrEmpty(runId))
         {
@@ -341,13 +352,23 @@ public partial class MainWindow
         long revision = activeEventRevision;
         long request = ++activeRequestRevision;
         var client = engine;
-        JsonObject snapshot = await RequestAsync("audit.status", RunParams(runId));
+        var query = RunParams(runId);
+        query["compact"] = compact;
+        query["activity"] = true;
+        JsonObject snapshot = await RequestAsync("audit.status", query);
         snapshot["run_id"] ??= runId;
         if (!ReferenceEquals(client, engine) || request != activeRequestRevision) return;
+        if (activeRunId == runId && revision != activeEventRevision && snapshot["usage"] is JsonNode usage && activeRun != null)
+        {
+            activeRun["usage"] = usage.DeepClone();
+            activeRun["elapsed"] = snapshot.Number("elapsed");
+        }
         if (activeRunId == runId && revision == activeEventRevision)
         {
+            bool ownershipChanged = RunIsBusy(activeRun) != RunIsBusy(snapshot);
             activeRun = snapshot;
             RenderActiveRun();
+            if (ownershipChanged) RefreshAvailability();
         }
         if (refreshHistoryDetails && SelectedHistoryId == runId)
         {
@@ -446,17 +467,22 @@ public partial class MainWindow
         {
             message = "Both saved branch reports match the independently expected synthetic results.";
         }
-        ActiveRunMessage.Text = message + PlanningSelectionMessage(activeRun);
-        int total = progress.Number("total");
-        int completed = Math.Clamp(progress.Number("completed"), 0, Math.Max(total, 0));
+        ActiveRunMessage.Text = status == "waiting" && message.Contains("capacity", StringComparison.OrdinalIgnoreCase)
+            ? "The AI ran out of room for its reply. Your progress is saved. Choose a larger reply limit or another model before resuming."
+            : message;
+        int total = progress.Number("tasks_total", progress.Number("total"));
+        int completed = Math.Clamp(progress.Number("tasks_done", progress.Number("completed")), 0, Math.Max(total, 0));
         ActiveRunProgress.IsIndeterminate = IsActiveStatus(status) && total <= 0;
         ActiveRunProgress.Maximum = Math.Max(total, 1);
         ActiveRunProgress.Value = total > 0 ? completed : status is "verified" or "partial" ? 1 : 0;
         string scope = string.Join(" · ", new[] { progress.Text("company"), progress.Text("branch") }
             .Where(value => value.Length > 0));
-        string counts = total > 0 ? $"{completed:N0} of {total:N0}" : FormatCounts(summary);
+        string counts = !IsActiveStatus(status) ? FormatCounts(summary) :
+            total > 0 ? $"{completed:N0} of {total:N0}  ·  {100.0 * completed / total:0}% of this step" : "";
+        if (!IsActiveStatus(status)) scope = "";
         ActiveRunCount.Text = string.Join("  ·  ", new[] { scope, counts }.Where(value => value.Length > 0));
-        RefreshAvailability();
+        RenderRunActivity(status, message, completed, total);
+        RefreshAuditAvailability();
     }
 
     private string? SelectedHistoryId => (HistoryGrid.SelectedItem as HistoryRow)?.RunId;
@@ -580,7 +606,7 @@ public partial class MainWindow
             FormatCounts(record["summary"]),
             record["progress"].Text("message", record.Text("message")),
             PlanningSelectionMessage(record).Trim(),
-            record.Text("run_id"),
+            record.Text("result_workbook").Length > 0 ? "Open the workbook and check the Audit status tab." : "",
         }.Where(line => !string.IsNullOrWhiteSpace(line)));
 
         var reports = record["reports"].Entries().Select(item => item.TextValue(item.Text("path")))
@@ -634,6 +660,7 @@ public partial class MainWindow
             verified.Length > 0 ? $"{verified} verified" : "",
             unresolved.Length > 0 ? $"{unresolved} unresolved" : "",
             required.Length > 0 ? $"{required} required" : "",
+            summary.Number("no_matching_cells") > 0 ? $"{summary.Number("no_matching_cells"):N0} with no matches" : "",
         }.Where(value => value.Length > 0));
     }
 
@@ -664,7 +691,7 @@ public partial class MainWindow
 
     private Task OpenOutputAsync(JsonObject? run) => ExecuteUiAsync(() =>
     {
-        OpenLocalItem(run.Text("output_dir"), directory: true);
+        OpenLocalItem(run.Text("result_dir", run.Text("output_dir")), directory: true);
         return Task.CompletedTask;
     });
 }
