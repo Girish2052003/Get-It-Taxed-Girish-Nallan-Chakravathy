@@ -167,6 +167,8 @@
                                     <Button x:Name="CancelAuditButton" Content="Cancel audit" Click="CancelAudit_Click" Margin="0,0,8,6" />
                                     <Button x:Name="ResumeAuditButton" Content="Resume audit" Click="ResumeAudit_Click" Margin="0,0,8,6" />
                                     <Button x:Name="RetainedModelsButton" Content="Choose models for this audit" Click="RetainedModels_Click" Margin="0,0,8,6" />
+                                    <Button x:Name="LocalCopyButton" Content="Run a separate local audit" Click="LocalCopy_Click"
+                                            Visibility="Collapsed" Margin="0,0,8,6" ToolTip="Check the original files again without AI. Your paused audit stays in history." />
                                     <Button x:Name="RefreshAuditButton" Content="Refresh status" Click="RefreshAudit_Click" Margin="0,0,8,6" />
                                     <Button x:Name="OpenActiveOutputButton" Content="Open output folder" Click="OpenActiveOutput_Click" Margin="0,0,8,6" />
                                 </WrapPanel>
@@ -382,7 +384,9 @@
                                     <TextBlock Text="Endpoint URL" Style="{StaticResource FieldLabel}" />
                                     <TextBox x:Name="ProfileEndpoint" AutomationProperties.Name="Provider endpoint URL" />
                                     <TextBlock x:Name="EndpointHint" Style="{StaticResource Hint}" Margin="0,4,0,0" />
-                                    <TextBlock Text="Request timeout (seconds)" Style="{StaticResource FieldLabel}" />
+                                    <TextBlock Text="How long to wait for a reply" Style="{StaticResource FieldLabel}" />
+                                    <WrapPanel x:Name="TimeoutChoices" />
+                                    <TextBlock Text="Try 5 minutes for longer calculations, or enter seconds below. This does not change the overall audit time limit." Style="{StaticResource Hint}" />
                                     <TextBox x:Name="ProfileTimeout" AutomationProperties.Name="Provider request timeout in seconds" />
                                     <TextBlock Text="Supported reasoning effort values (comma-separated)" Style="{StaticResource FieldLabel}" />
                                             <TextBox x:Name="SupportedEfforts" TextChanged="SupportedEfforts_Changed"
@@ -507,6 +511,7 @@
                                 <WrapPanel x:Name="TimePresets" />
                                 <TextBlock Text="AI usage per audit" Style="{StaticResource FieldLabel}" />
                                 <WrapPanel x:Name="UsagePresets" />
+                                <TextBlock Style="{StaticResource Hint}" Text="A larger run allowance can cost more. The app reserves space for each question and the full reply. Your model and spending limits still apply." />
                                 <TextBlock Text="A token is a small piece of text. A higher limit lets AI read and write more. Your provider may charge more." Margin="0,6,0,8" Style="{StaticResource Hint}" />
                                 <Expander Header="Exact limits and processing speed"><StackPanel>
                                 <TextBlock Text="How much material should AI read at once?" Style="{StaticResource FieldLabel}" />

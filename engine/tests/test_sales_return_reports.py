@@ -127,6 +127,18 @@ class SalesReturnReports(unittest.TestCase):
             key="b")
         return self.plan()
 
+    def test_new_copy_choices_retain_heading_positions_and_explicit_scope(self):
+        from getittaxed.workspace_clarify import choices
+        self.assertEqual("unresolved", self.item(basis=None)["kind"])
+        choices_found = choices(workbooks.inspect_template(self.template))["choices"]
+        self.assertEqual(len(choices_found), 4)
+        selected = next(i for i in choices_found if i["label"] == "Quantity with stock at sales export date")
+        task = self.item(basis=None, title=selected["instruction"])
+        self.assertEqual("C7", task["target"])
+        result = self.execute(task)
+        self.assertEqual([["Another", "001", "10", "4", "40", "0"]], result["value"])
+        self.assertFalse(choices(workbooks.inspect_template(self.template))["choices"])
+
     def test_explicit_basis_changes_membership_and_single_stock_is_never_summed(self):
         for basis, expected in (("amount", ["One", "01", "150", "50", "33.33", "7"]),
                                 ("quantity", ["Another", "001", "10", "4", "40.00", "0"])):

@@ -101,6 +101,36 @@ public partial class MainWindow
         WsLabel(panel, "Choose the master above. Only replace an existing text instruction when you know its intended meaning. The original workbook stays intact.");
         var sheet = new TextBox(); var cell = new TextBox();
         var instruction = new TextBox { AcceptsReturn = true, MinHeight = 75, MaxHeight = 180, TextWrapping = TextWrapping.Wrap };
+        var choices = new StackPanel();
+        string? selectedDigest = null;
+        master.TextChanged += (_, _) => { choices.Children.Clear(); selectedDigest = null; };
+        WsButton(WsRow(panel), "Find calculation choices", async () =>
+        {
+            if (!CorrectionIdle || WsText(master).Length == 0)
+                throw new UserInputException("Choose your template and wait for any active audit to finish.");
+            string path = WsText(master);
+            choices.Children.Clear();
+            var result = await RequestAsync("workspace.clarify", new JsonObject { ["template_path"] = path, ["action"] = "choices" });
+            if (closing || path != WsText(master)) return;
+            WsLabel(choices, result["choices"].Entries().Any()
+                ? "Choose only the calculation you intend. Review the wording below and save a new copy. Repeat for another choice."
+                : "No simple price difference or sales return choices were found. You can still change a text instruction below.");
+            foreach (var group in result["choices"].Entries().GroupBy(item => (item.Text("sheet"), item.Text("cell"))))
+            {
+                WsLabel(choices, $"{group.Key.Item1} · {group.Key.Item2}   {group.First().Text("text")}");
+                var buttons = WsRow(choices);
+                foreach (var option in group)
+                    WsButton(buttons, option.Text("label"), () =>
+                    {
+                        sheet.Text = option.Text("sheet");
+                        cell.Text = option.Text("cell");
+                        instruction.Text = option.Text("instruction");
+                        selectedDigest = result.Text("template_sha256");
+                        return Task.CompletedTask;
+                    });
+            }
+        });
+        panel.Children.Add(choices);
         var location = WsRow(panel);
         WsField(location, "Worksheet name", sheet, 220);
         WsField(location, "Cell address", cell, 148);
@@ -120,6 +150,7 @@ public partial class MainWindow
                 throw new UserInputException("Choose the master and enter the worksheet, cell and complete replacement instruction.");
             var request = new JsonObject { ["template_path"] = WsText(master), ["sheet"] = sheet.Text,
                 ["cell"] = WsText(cell).ToUpperInvariant(), ["instruction"] = instruction.Text };
+            if (selectedDigest is not null) request["expected_template_sha256"] = selectedDigest;
             var review = await RequestAsync("workspace.clarify", request);
             if (closing || !ReferenceEquals(client, engine) || generation != revision) return;
             if (review.Text("review_sha256").Length == 0 || review.Text("original").Length == 0 || review.Text("proposed").Length == 0)

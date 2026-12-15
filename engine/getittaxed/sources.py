@@ -83,6 +83,8 @@ def inventory_fingerprint(files, errors, index_version=None):
         identity = [entry["path"], entry.get("sha256"), entry["status"]]
         if "detected_format" in entry:
             identity.append(entry["detected_format"])
+        if entry.get("extracted_copy"):
+            identity.append({"extracted_copy": True})
         digest.update(encoded(identity).encode())
     digest.update(b"],")
     digest.update(encoded(errors).encode())
@@ -1043,6 +1045,9 @@ def _index_sources(root, cache_dir, storage, emit=None, *, include_hidden=True, 
                 entry.update(status="unsupported" if isinstance(exc, (UnsupportedBinaryWorkbook, UnsupportedXlsbWorkbook, source_snapshots.UnsupportedSnapshot)) else "processing_failure",
                              error=str(exc))
             report_entry(entry)
+    if archive_budget is not None:
+        from .source_archives import reconcile_mirrors
+        reconcile_mirrors(files, tables, errors, emit)
     fingerprint = inventory_fingerprint(files, errors, INDEX_VERSION)
     return {
         "root": str(folder),
@@ -1220,7 +1225,7 @@ def verify_inventory_integrity(inventory, *, require_current_reader=False):
         verify(table.get("data_path"), table.get("index_sha256"), f"Source index {table['path']}")
     if table_ids != {ident for source in files for ident in source.get("table_ids", [])}:
         raise ValueError("Evidence inventory has missing table identities")
-    verify_membership(inventory)
+    verify_membership(inventory, require_current_reader=require_current_reader)
     if require_current_reader and inventory.get("index_version") != INDEX_VERSION:
         from .source_artifacts import earlier_population_change
         changed = earlier_population_change(files)

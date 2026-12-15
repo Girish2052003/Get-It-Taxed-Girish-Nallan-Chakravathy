@@ -76,6 +76,8 @@ public partial class MainWindow
         ResumeAuditButton.Content = activeStatus == "verified" ? "Recheck audit" : "Resume audit";
         ResumeAuditButton.ToolTip = "Recheck saved results with the current verifier. Earlier reports remain historical until the checks finish; original attempts and spent budgets are retained.";
         RetainedModelsButton.IsEnabled = activeMutable && CanRunIdleOperation && AuditModelRouting.IsPaused(activeRun);
+        LocalCopyButton.Visibility = CanOfferLocalCopy(activeRun) ? Visibility.Visible : Visibility.Collapsed;
+        LocalCopyButton.IsEnabled = activeMutable && CanRunIdleOperation && CanOfferLocalCopy(activeRun);
 
         string historyId = historyRun.Text("run_id");
         bool historyMutable = enabled && historyId.Length > 0 && !changingRuns.Contains(historyId);
@@ -209,9 +211,49 @@ public partial class MainWindow
         return parameters;
     }
 
-    private async Task StartRunAsync(string method, Func<Task<JsonObject>>? getParameters = null)
+    private static bool CanOfferLocalCopy(JsonObject? run) =>
+        run.Text("status") == "waiting" && run.Text("execution_mode") is "agentic" or "hybrid" &&
+        !run.Flag("invocation_active") && !run.Flag("model_acceptance") && !run.Flag("demonstration")
+        && run.Flag("guided_output");
+
+    private static JsonObject LocalCopyRequest(JsonObject run)
     {
-        if (method == "audit.start") await FlushProviderEditsAsync();
+        string destination = run.Text("guided_root");
+        if (destination.Length == 0) destination = run.Text("output_dir");
+        string? output = Path.GetDirectoryName(destination);
+        if (!CanOfferLocalCopy(run) || string.IsNullOrWhiteSpace(output) ||
+            string.IsNullOrWhiteSpace(run.Text("template_path")) || string.IsNullOrWhiteSpace(run.Text("source_path")))
+            throw new UserInputException("Choose the template and folders again to start a new local audit.");
+        var request = new JsonObject
+        {
+            ["execution_mode"] = "deterministic", ["guided_output"] = true,
+            ["template_path"] = run.Text("template_path"), ["source_path"] = run.Text("source_path"),
+            ["output_dir"] = output, ["extra_source_paths"] = run["extra_source_paths"]?.DeepClone() ?? new JsonArray()
+        };
+        if (run.Flag("first_row_headings")) request["first_row_headings"] = true;
+        return request;
+    }
+
+    private async void LocalCopy_Click(object sender, RoutedEventArgs args) =>
+        await ExecuteUiAsync(async () =>
+        {
+            RequireIdleOperation();
+            string? id = activeRunId;
+            if (id is null) return;
+            var snapshot = await RequestAsync("audit.status", RunParams(id));
+            if (id != activeRunId || snapshot.Text("run_id") != id) return;
+            var request = LocalCopyRequest(snapshot);
+            if (MessageBox.Show(this, $"Read {PathName(request.Text("template_path"))} and its source folders again? " +
+                "This starts a new audit with Local rules and today's files. The app will use your current local settings, without AI or an imported plan. " +
+                "The paused audit and its costs stay in Audit history.\n\nSave results in " + request.Text("output_dir"),
+                "Run a separate local audit", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No)
+                != MessageBoxResult.Yes) return;
+            await StartRunAsync("audit.start", () => Task.FromResult(request), localCopy: true);
+        }, LocalCopyButton);
+
+    private async Task StartRunAsync(string method, Func<Task<JsonObject>>? getParameters = null, bool localCopy = false)
+    {
+        if (method == "audit.start" && !localCopy) await FlushProviderEditsAsync();
         RequireIdleOperation();
         startingRun = true;
         auditPreferences.IsEnabled = false;
@@ -227,7 +269,7 @@ public partial class MainWindow
                 throw new EngineException("audit_response", "The engine did not provide a run ID. Refresh run history.");
             }
             activeRunId = runId;
-            if (method == "audit.start")
+            if (method == "audit.start" && !localCopy)
             {
                 FirstRowHeadings.IsChecked = false;
                 ClearAuditPreferences();

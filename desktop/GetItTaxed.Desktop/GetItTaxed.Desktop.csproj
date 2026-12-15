@@ -11,7 +11,7 @@
     <RootNamespace>GetItTaxed.Desktop</RootNamespace>
     <AssemblyTitle>Get It Taxed</AssemblyTitle>
     <Product>Get It Taxed</Product>
-    <Version>0.8.1</Version>
+    <Version>0.8.2</Version>
     <ApplicationIcon>../../branding/GetItTaxed.ico</ApplicationIcon>
     <Description>Desktop audit workspace for Get It Taxed</Description>
   </PropertyGroup>

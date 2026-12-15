@@ -40,7 +40,7 @@ def isolated_deterministic_worker(data_dir, run_id, cancel, events):
 
 
 @contextmanager
-def fixture_provider(*, unavailable=False, request_tool=False):
+def fixture_provider(*, unavailable=False, request_tool=False, interrupt_first_review=False):
     state = {"requests": [], "tool_requested": False}
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -49,6 +49,15 @@ def fixture_provider(*, unavailable=False, request_tool=False):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             data = json.loads(body["messages"][-1]["content"])
             state["requests"].append(data)
+            if interrupt_first_review and "proposal" in data and not state.get("interrupted"):
+                state["interrupted"] = True
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", "200")
+                self.end_headers()
+                self.wfile.write(b'{"choices":[')
+                self.close_connection = True
+                return
             if unavailable:
                 self.send_response(503)
                 self.end_headers()
@@ -201,6 +210,21 @@ class ThreeModeApplicationTests(unittest.TestCase):
                     self.assertEqual(attempts, sum(event["kind"] == "attempt.started" for event in app.ledger.events(record["run_id"])))
                 app.shutdown()
         self.assertEqual(outputs["deterministic"], outputs["agentic"])
+
+    def test_real_http_disconnect_during_review_finishes_in_both_ai_modes(self):
+        self.book.active["A3"] = "Write sum of Amount for the approved cohort in B7"
+        for mode in ("agentic", "hybrid"):
+            with self.subTest(mode=mode), fixture_provider(interrupt_first_review=True) as (port, observed):
+                app, record = self.run_mode(mode, port)
+                self.assertTrue(observed["interrupted"])
+                requests = observed["requests"]
+                first = next(i for i, body in enumerate(requests) if "proposal" in body)
+                self.assertEqual(requests[first], requests[first + 1])
+                self.assertEqual("verified", record["status"], str(record["issues"])[:500])
+                self.assertEqual([11.25, 3, 9], self.values(record))
+                receipt = app.dispatch("audit.status", {"run_id": record["run_id"], "compact": True})
+                self.assertEqual(len(requests), receipt["usage"]["requests"])
+                self.assertEqual(len(requests) - 1, receipt["usage"]["responses"])
 
     def test_hybrid_escalates_only_unclear_requirement(self):
         self.book.active["A3"] = "Write sum of Amount for the approved cohort in B7"

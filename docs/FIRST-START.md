@@ -1,10 +1,10 @@
 # Get It Taxed for Windows
 
-## Install or update 0.8.1
+## Install or update 0.8.2
 
-[Windows setup](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.8.1/GetItTaxed-0.8.1-Setup.exe) · [Checksums](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.8.1/SHA256SUMS.txt) · [Last Linux release](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/tag/v0.7.2)
+[Windows setup](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.8.2/GetItTaxed-0.8.2-Setup.exe) · [Checksums](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.8.2/SHA256SUMS.txt) · [Last Linux release](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/tag/v0.7.2)
 
-1. Open the Windows setup file and leave automatic selection on. For an existing Windows 0.8.0 installation use **Updates → Check online → Download update**.
+1. Open the Windows setup file and leave automatic selection on. For an existing Windows 0.8.1 installation use **Updates → Check online → Download update**.
 2. Working offline? Import the signed .gitu file for your installed Windows version and processor. Inspect the package before installing. Stop if a check fails.
 3. Open **Template audit**. Choose **Local rules** and **Run offline sample**. Open **Audit history** to see the result. No API key is needed.
 4. For a report, choose your template workbook, the folder with records and a separate folder for reports. For a quick question instead, open **Workspace** and add a file.
@@ -17,6 +17,16 @@
 3. If there are multiple branches, open **Start here** in the overview and select a workbook. Each branch has its own copy of your template. The Results tabs list values and review items across branches without mixing their totals.
 4. The folder name includes the start date, mode and company when known. **Results** contains Excel files. The app keeps evidence and technical files in **Details**. Move these folders together. Earlier copies are marked as previous results when you recheck an audit.
 5. In **Audit history**, find an audit and choose **View details**. Removing one audit or clearing history permanently removes its saved progress and private copies. The original records and exported files stay on disk.
+
+## When a report looks empty
+
+Open the branch workbook. On **Audit status**, select the first verified cell beside the tab name. The list also shows tabs with no output. A template can include instructions or headings that have no matching calculation yet.
+
+If you see an archive error, choose the complete extracted folder by itself and **Start audit** again. Resume keeps the old list of files. The app checks nested RAR files and can recognize identical files under an archive's matching folder. Keep older copies outside the folder you choose.
+
+For a price difference or an item sales return comparison, choose **Clarify a template instruction in a new copy → Find calculation choices**. Only pick a formula when you know which price to compare, which way to subtract or which measure and stock date to use. Check the proposed wording and save a new copy.
+
+If the AI stops replying, **Connect AI** has two, five and ten minute wait choices in the advanced connection settings. The app retries some interruptions automatically. Each request can cost money. A longer wait does not increase your overall limit. If you need a result while the service is down, choose **Run a separate local audit** on the paused card. This reads the current files again and keeps the original audit in history.
 
 ## Connect AI
 
@@ -47,7 +57,7 @@ The Linux and 0.7.x instructions below describe previous releases. Linux develop
 
 ## Earlier 0.7.1 Combined package
 
-The [Combined installation steps](#installing-the-combined-071-release) below apply only to that earlier version. For the current release, follow [Install or update 0.8.1](#install-or-update-081).
+The [Combined installation steps](#installing-the-combined-071-release) below apply only to that earlier version. For the current release, follow [Install or update 0.8.2](#install-or-update-082).
 
 <details>
 <summary>See the new layout on Windows and Linux</summary>
@@ -86,7 +96,7 @@ Open **Learning** to review what the app may remember. Select the options you wa
 
 Choose the installation section for your operating system. Each package includes the application runtimes and private audit engine. Model weights are a separate choice. Microsoft Excel is not required for the implemented calculations, but unsupported Excel/VBA features do not become supported merely because a workbook opens.
 
-[Install or update 0.8.1](#install-or-update-081) for current downloads.
+[Install or update 0.8.2](#install-or-update-082) for current downloads.
 
 <details>
 <summary>Earlier 0.7.1 Combined downloads and checks</summary>
@@ -114,11 +124,11 @@ Use one download for your computer. You can [check the download](https://github.
 
 ### Windows installers
 
-Open `GetItTaxed-0.8.1-Setup.exe` or its identical download alias `GetItTaxed-Setup.exe`. Keep **Automatically select the native application (recommended)** for native x64 or ARM64 Windows. The installer creates your shortcut and includes the matching private Python, .NET desktop runtime, and native dependencies. The default installation folder is `%LOCALAPPDATA%\Programs\Get It Taxed`.
+Open `GetItTaxed-0.8.2-Setup.exe` or its identical download alias `GetItTaxed-Setup.exe`. Keep **Automatically select the native application (recommended)** for native x64 or ARM64 Windows. The installer creates your shortcut and includes the matching private Python, .NET desktop runtime, and native dependencies. The default installation folder is `%LOCALAPPDATA%\Programs\Get It Taxed`.
 
 The other choices are explicit compatibility modes. On compatible Windows 11 ARM64 devices, **Windows x64 compatibility application** uses Windows emulation. Native ARM64 requires Windows 11 22H2 or newer and .NET Framework 4.8.1. On x64 Windows, **Windows x86 application** runs a 32-bit process under WOW64. The x86 acceptance case measures WOW64 on x64 Windows. Native 32-bit Windows remains unverified.
 
-Dedicated installers are `GetItTaxed-0.8.1-Windows-x64-Setup.exe`, `GetItTaxed-0.8.1-Windows-arm64-Setup.exe`, and `GetItTaxed-0.8.1-Windows-x86-Setup.exe`. On x64 Windows, keep the native x64 application if you need to open retained DuckDB indexes from a prior audit. The x86 engine reads new SQLite indexes. An installer switching an existing default-data installation to x86 refuses the change if it finds legacy DuckDB indexes or cannot complete the check, preserving the existing application and private data.
+Dedicated installers are `GetItTaxed-0.8.2-Windows-x64-Setup.exe`, `GetItTaxed-0.8.2-Windows-arm64-Setup.exe`, and `GetItTaxed-0.8.2-Windows-x86-Setup.exe`. On x64 Windows, keep the native x64 application if you need to open retained DuckDB indexes from a prior audit. The x86 engine reads new SQLite indexes. An installer switching an existing default-data installation to x86 refuses the change if it finds legacy DuckDB indexes or cannot complete the check, preserving the existing application and private data.
 
 Choose a dedicated program folder, separate from audit data. Reinstalling into a recorded Get It Taxed installation replaces its application binaries, including old native dependencies; settings, credentials, history and learning remain in their separate data directory. An architecture change uses the installer explicitly. Ordinary in-app updates and rollback keep the installed architecture.
 

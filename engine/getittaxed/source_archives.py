@@ -18,6 +18,7 @@ import tempfile
 import threading
 import time
 import zipfile
+import zlib
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -153,7 +154,7 @@ def packaged_rar_decoder():
 def _rar_stream(path, name, budget):
     # stdout only, configuration and @file expansion disabled; no extract command.
     command = [str(packaged_rar_decoder()), "p", "-inul", "-cfg-", "-@-", "-p-", "-limm256m",
-               "-limt300", "--", str(path), name]
+               "-limt300", "--", str(path), name.replace("/", os.sep)]
     process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     remaining = max(.01, budget.limits["seconds"] - (time.monotonic() - budget.started))
@@ -176,6 +177,20 @@ def _rar_stream(path, name, budget):
             process.kill()
         process.stdout.close()
         process.wait()
+
+
+class _RarMember:
+    """Bind the selected decoder output to the header we actually enumerated."""
+
+    def __init__(self, stream, crc):
+        self.stream, self.expected, self.crc = stream, crc, 0
+
+    def read(self, size=-1):
+        data = self.stream.read(size)
+        self.crc = zlib.crc32(data, self.crc)
+        if not data and self.expected is not None and self.crc != self.expected:
+            raise ArchiveEvidenceError("RAR data does not match the selected member. Check the archive or select its extracted folder alone.")
+        return data
 
 
 class _HeaderReader:
@@ -261,7 +276,7 @@ def members(path, fmt, budget, depth=0):
                         yield name, 0, None
                     else:
                         with _rar_stream(path, name, budget) as stream:
-                            yield name, item.file_size, stream
+                            yield name, item.file_size, _RarMember(stream, item.CRC)
     else:
         # Bound extension records before tarfile reads their complete payload.
         class BoundedTarInfo(tarfile.TarInfo):
@@ -342,7 +357,55 @@ def retain_member(stream, size, budget, cache=None):
             temporary.unlink(missing_ok=True)
 
 
-def verify_membership(inventory):
+def _mirror_paths(parent):
+    """Only an archive's own sibling folder is eligible, never equal bytes elsewhere."""
+    path = parent["path"]
+    stem = path[:-len(archive_format(path))]
+    folder = stem.rpartition("/")[2]
+    members = [m for m in parent["archive_members"] if not m["directory"]]
+    if not folder or not members or parent.get("archive_parent") or any(archive_format(m["name"]) for m in members):
+        return {}
+    prefix = stem + "/"
+    if all(m["name"].startswith(folder + "/") for m in members):
+        prefix = stem[:-len(folder)]
+    return {m["name"]: prefix + m["name"] for m in members}
+
+
+def reconcile_mirrors(files, tables, errors, emit=None):
+    """Collapse *representations* only after full decode and physical indexing.
+
+    The archive remains committed and is decoded again on verification. A
+    part-extracted or edited copy makes the population ambiguous, not additive.
+    """
+    entries = {item["path"]: item for item in files}
+    remove = set()
+    for parent in files:
+        if parent["status"] != "archive":
+            continue
+        paths = _mirror_paths(parent)
+        if not any(path in entries for path in paths.values()):
+            continue
+        children = {name: parent["path"] + "!/" + name for name in paths}
+        if not all(path in entries and not entries[path].get("archive_parent")
+                   and entries[path]["sha256"] == entries[children[name]]["sha256"]
+                   and entries[path]["status"] == entries[children[name]]["status"]
+                   and entries[path]["status"] in {"indexed", "text_only", "non_source"}
+                   for name, path in paths.items()):
+            message = "The archive and its extracted folder differ. Choose just one complete copy and start a new audit."
+            parent.update(status="processing_failure", error=message, archive_members=[])
+            errors.append({"path": parent["path"], "category": parent["status"], "message": message})
+        else:
+            parent["extracted_copy"] = True
+            message = f"Checked {len(paths)} identical files in the archive and folder. Counting each file once."
+        remove.update(children.values())
+        if emit:
+            emit({"message": message, "path": parent["path"], "status": parent["status"]})
+    if remove:
+        for collection in (files, tables, errors):
+            collection[:] = [item for item in collection if item["path"] not in remove]
+
+
+def verify_membership(inventory, *, require_current_reader=False):
     """Reconstruct archive member bytes and membership, independently of indexes."""
     entries = {item["path"]: item for item in inventory["files"]}
     archives = [item for item in entries.values() if item.get("archive_contract") == ARCHIVE_CONTRACT]
@@ -358,18 +421,29 @@ def verify_membership(inventory):
             if expected:
                 raise ArchiveEvidenceError("An incomplete archive retained unproved member identities")
             continue
+        mirror = _mirror_paths(parent)
+        if parent.get("extracted_copy"):
+            if not mirror:
+                raise ArchiveEvidenceError("Archive has no eligible extracted copy")
+        elif require_current_reader and any(path in entries for path in mirror.values()):
+            raise ArchiveEvidenceError("Archive and folder may be counted twice. Start a new audit to compare them.")
         actual = []
         for name, size, stream in members(parent["snapshot_path"], archive_format(parent["path"]), budget, parent.get("archive_depth", 0)):
             identity = {"name": name, "bytes": size, "directory": stream is None}
             if stream is not None:
                 sha, _ = retain_member(stream, size, budget)
                 identity["sha256"] = sha
-                logical = parent["path"] + "!/" + name
-                child = entries.get(logical)
-                if (not child or child.get("sha256") != sha or child.get("archive_parent") != parent["path"]
-                        or child.get("archive_parent_sha256") != parent["sha256"]):
-                    raise ArchiveEvidenceError("Archive member bytes or ancestry differ from the retained population")
-                declared_children.add(logical)
+                if parent.get("extracted_copy"):
+                    child = entries.get(mirror.get(name))
+                    if not child or child.get("archive_parent") or child.get("sha256") != sha:
+                        raise ArchiveEvidenceError("Archive member differs from the declared extracted copy")
+                else:
+                    logical = parent["path"] + "!/" + name
+                    child = entries.get(logical)
+                    if (not child or child.get("sha256") != sha or child.get("archive_parent") != parent["path"]
+                            or child.get("archive_parent_sha256") != parent["sha256"]):
+                        raise ArchiveEvidenceError("Archive member bytes or ancestry differ from the retained population")
+                    declared_children.add(logical)
             actual.append(identity)
         if actual != expected:
             raise ArchiveEvidenceError("Archive lost, added or changed a declared member")

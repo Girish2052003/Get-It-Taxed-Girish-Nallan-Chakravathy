@@ -44,7 +44,8 @@ public partial class MainWindow
             var limit = AddDiscoveryButton(TimePresets, label, () => SaveLimitChoiceAsync("run_timeout_seconds", seconds, label));
             limit.SetBinding(IsEnabledProperty, new System.Windows.Data.Binding("IsEnabled") { Source = RunTimeout });
         }
-        foreach (var (label, count) in new[] { ("Light · 100k", 100000), ("Standard · 1M", 1000000), ("Extended · 2M", 2000000) })
+        foreach (var (label, count) in new[] { ("Light · 100k", 100000), ("Standard · 1M", 1000000), ("Extended · 2M", 2000000),
+                                              ("Large audit · 10M", 10000000), ("Very large · 50M", 50000000) })
         {
             var limit = AddDiscoveryButton(UsagePresets, label, () => SaveLimitChoiceAsync("max_tokens_per_run", count, label));
             limit.SetBinding(IsEnabledProperty, new System.Windows.Data.Binding("IsEnabled") { Source = MaxRunTokens });
@@ -54,6 +55,8 @@ public partial class MainWindow
             var limit = AddDiscoveryButton(PagePresets, label, () => SaveLimitChoiceAsync("planning_page_bytes", bytes, label));
             limit.SetBinding(IsEnabledProperty, new System.Windows.Data.Binding("IsEnabled") { Source = PlanningPageBytes });
         }
+        foreach (var (label, seconds) in new[] { ("2 minutes", 120), ("5 minutes", 300), ("10 minutes", 600) })
+            AddDiscoveryButton(TimeoutChoices, label, () => { ProfileTimeout.Text = seconds.ToString(); return Task.CompletedTask; });
         foreach (int tokens in new[] { 2048, 4096, 8192, 16384, 32768, 65536, 128000, 131072, 262144 })
         {
             var button = AddDiscoveryButton(LengthChoices, tokens.ToString("N0"), () =>

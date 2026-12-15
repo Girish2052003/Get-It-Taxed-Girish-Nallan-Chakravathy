@@ -102,8 +102,20 @@ def _item_rule(labels, roles, title, controls):
     return {**rule, "bases": sorted(bases - {None}), "dates": [] if unknown_day else sorted(dates - {None})}
 
 
+def _caption(text):
+    """An approved control can share the original caption cell on a dense template."""
+    caption, marker, detail = normalized(text).partition(" compare by ")
+    title = _CAPTION.fullmatch(caption)
+    if marker:
+        controls = _CONTROLS.fullmatch("compare by " + detail)
+        if not title or not controls or title[1].startswith(("customer", "client")):
+            return None, None
+        return title, controls
+    return title, None
+
+
 def cites_report(task):
-    return any(_CAPTION.fullmatch(normalized(ref["text"])) for ref in task.get("requirement_refs", []))
+    return any(_caption(ref["text"])[0] for ref in task.get("requirement_refs", []))
 
 
 def discover(entries):
@@ -118,15 +130,17 @@ def discover(entries):
             if len(rows[first]) != 1:
                 continue
             _, caption, cell = rows[first][0]
-            title = _CAPTION.fullmatch(normalized(caption["text"]))
+            title, controls = _caption(caption["text"])
             if not title or cell.get("formula"):
                 continue
             customer = title[1].startswith(("customer", "client"))
             if customer and (title[2] or title[3] not in {None, "amount", "value"}):
                 continue
             header = populated[i + 1]
-            refs, controls = [caption], None
+            refs = [caption]
             if not customer and len(rows[header]) == 1 and i + 2 < len(populated):
+                if controls:
+                    continue  # never override another instruction
                 _, ref, detail = rows[header][0]
                 controls = _CONTROLS.fullmatch(normalized(ref["text"]))
                 if not controls or detail.get("formula"):

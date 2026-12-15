@@ -24,6 +24,16 @@ class ProviderUnavailable(ProviderError):
     """No usable proposal arrived; checkpoint and wait instead of semantic repair."""
 
 
+class TransportInterrupted(ProviderUnavailable):
+    """Only these redacted transport failures are eligible for planning recovery."""
+
+    category = "model_interrupted"
+
+    def __init__(self, kind, message):
+        self.details = {"interruption": kind}
+        super().__init__(message)
+
+
 class ProviderBudgetExhausted(ProviderUnavailable):
     """A resource reservation was denied before this request was sent."""
 
@@ -427,7 +437,14 @@ class ProviderGateway:
                               follow_redirects=False, trust_env=False, transport=self.transport) as client:
                 with client.stream(method, url, json=body, headers=headers) as response:
                     if response.status_code >= 300:
-                        raise ProviderUnavailable(f"Model endpoint returned HTTP {response.status_code}. Check credentials, model and supported settings.")
+                        code = response.status_code
+                        if code in {408, 500, 502, 503, 504} and "retry-after" not in response.headers:
+                            raise TransportInterrupted("server", f"The AI service was interrupted (HTTP {code}). Try again later or choose another model.")
+                        advice = ("Check the saved key and its model permissions in Connect AI." if code in {401, 403}
+                                  else "Wait for the service to become available and check your account limits before you resume."
+                                  if code == 429 or "retry-after" in response.headers
+                                  else "Check the model and supported settings in Connect AI.")
+                        raise ProviderUnavailable(f"Model endpoint returned HTTP {code}. {advice}")
                     if response.headers.get("content-type", "").partition(";")[0].strip().lower() == "text/event-stream":
                         raise ProviderUnavailable("The model endpoint returned events instead of one complete JSON response.")
                     parts, total = [], 0
@@ -436,13 +453,25 @@ class ProviderGateway:
                         if total > 32 * 1024 * 1024:
                             raise ProviderUnavailable("Model response exceeded the configured safety limit.")
                         parts.append(part)
-                    return json.loads(b"".join(parts), object_pairs_hook=_unique_pairs, parse_float=_finite_float,
-                                      parse_constant=_finite_float)
+                    if not total:
+                        raise TransportInterrupted("empty", "The AI service sent an empty reply. Check its availability before resuming.")
+                    try:
+                        return json.loads(b"".join(parts), object_pairs_hook=_unique_pairs, parse_float=_finite_float,
+                                          parse_constant=_finite_float)
+                    except (json.JSONDecodeError, UnicodeDecodeError):
+                        raise TransportInterrupted("unreadable", "The AI service sent an unreadable reply. Test the connection and response format before resuming.") from None
         except ProviderError:
             raise
-        except (httpx.HTTPError, ValueError, OSError, RecursionError) as exc:
-            # Provider bodies can contain the whole submitted prompt or API key.
-            raise ProviderUnavailable("The model request failed or returned unreadable data. No result was accepted.") from exc
+        except httpx.TimeoutException:
+            raise TransportInterrupted("timeout", f"The AI did not reply in time (limit {float(profile.get('timeout_seconds', 120)):g} seconds). "
+                                       "Increase the request timeout in Connect AI or choose a faster model.") from None
+        except (httpx.ReadError, httpx.WriteError, httpx.RemoteProtocolError):
+            raise TransportInterrupted("disconnected", "The AI connection closed before the reply arrived. Check your connection before resuming.") from None
+        except (httpx.HTTPError, OSError):
+            raise ProviderUnavailable("Could not reach the AI service. Check the connection and address in Connect AI.") from None
+        except (ValueError, RecursionError):
+            # Never include the response, URL, credentials or low-level exception.
+            raise ProviderUnavailable("The AI reply failed the data checks. No result was accepted. Test the selected model in Connect AI.") from None
 
     def _reasoning(self, profile, body):
         effort = profile.get("reasoning_effort")

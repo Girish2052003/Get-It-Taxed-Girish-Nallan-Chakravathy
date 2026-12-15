@@ -49,9 +49,9 @@ def _label(status):
             "cancelled": "Cancelled"}.get(status, "Check details")
 
 
-def _sheet(manifest, branch, rows):
+def _sheet(manifest, branch, rows, tabs):
     root = ET.Element(tag("worksheet"), nsmap={None: NS})
-    view = ET.SubElement(ET.SubElement(root, tag("sheetViews")), tag("sheetView"), workbookViewId="0")
+    view = ET.SubElement(ET.SubElement(root, tag("sheetViews")), tag("sheetView"), workbookViewId="0", tabSelected="1")
     ET.SubElement(view, tag("pane"), ySplit="1", topLeftCell="A2", activePane="bottomLeft", state="frozen")
     cols = ET.SubElement(root, tag("cols"))
     for n, width in enumerate((33, 45, 28, 80), 1):
@@ -74,9 +74,42 @@ def _sheet(manifest, branch, rows):
     line("Required cells", counts["required_cells"], "Verified", counts["verified_cells"])
     line("Needs review", counts["unresolved_cells"], "No matching records", counts["no_matching_cells"])
     line("Source files", manifest["summary"]["source_files"], "Run", manifest["run_id"])
-    line("Where to look", "Open the original tabs for the figures.", "Cell notes", "Select an annotated cell for its evidence.")
+    line("Where to look", "Choose a cell in the list below.", "Cell notes", "Select an annotated cell for its evidence.")
     if manifest.get("first_row_headings"):
         line("Your source choice", "Row 1 has column names", "Local checks", "Only for plain sheets with a matching first row. Template instructions take priority.")
+    def jump(row, sheet, cell):
+        if len(links) < 65000 and tabs.get(sheet) == "visible":
+            ET.SubElement(links, tag("hyperlink"), ref="B" + str(row),
+                          location="'" + sheet.replace("'", "''") + "'!" + cell)
+
+    # Keep the location of actual writes ahead of potentially thousands
+    # of issue rows. No-output tabs are explicit, even on a partial run.
+    by_sheet = {name: [None, 0, 0, 0] for name in tabs}
+    for sheet, address, state, _, _ in rows:
+        counts = by_sheet[sheet]
+        if state == "verified":
+            counts[0] = counts[0] or address
+            counts[1] += 1
+        elif state == "unresolved":
+            counts[2] += 1
+        elif state == "no_matching_records":
+            counts[3] += 1
+    line("Template tab", "First verified cell", "Verified cells", "Review before use")
+    for sheet, (first, count, pending, empty) in sorted(by_sheet.items(), key=lambda pair: -pair[1][1]):
+        if len(data) >= 1048573:
+            break
+        note = []
+        if tabs[sheet] != "visible":
+            note.append("Hidden in the original")
+        if pending:
+            note.append(f"{pending} need review")
+        if empty:
+            note.append(f"{empty} with no matches")
+        if not (count or pending or empty):
+            note.append("No output identified. Check the original instructions.")
+        number = line(sheet, first or "None", count, "  ·  ".join(note))
+        if first:
+            jump(number, sheet, first)
     line("Sheet", "Cell", "Result", "What to check")
     for sheet, address, state, _, reason in rows:
         if state == "verified":
@@ -85,9 +118,7 @@ def _sheet(manifest, branch, rows):
             line("More items", "See Details / Unresolved issues.csv")
             break
         r = line(sheet, address, _label(state), reason)
-        if len(links) < 65000:
-            ET.SubElement(links, tag("hyperlink"), ref="B" + str(r),
-                          location="'" + sheet.replace("'", "''") + "'!" + address)
+        jump(r, sheet, address)
     for issue in manifest["issues"][:manifest["branch_issue_start"]] + branch["issues"]:
         if len(data) >= 1048575:
             break
@@ -110,6 +141,7 @@ def _template(path, branch, manifest, rows):
         with ZipFile(stream) as src, ZipFile(path, "x", ZIP_DEFLATED) as dest:
             book = xml(src, "xl/workbook.xml")
             sheets = book.find(tag("sheets"))
+            tabs = {node.get("name"): node.get("state", "visible") for node in sheets}
             names = {node.get("name").casefold() for node in sheets}
             name = "Audit status"
             i = 1
@@ -119,6 +151,9 @@ def _template(path, branch, manifest, rows):
             sid = str(max(int(node.get("sheetId")) for node in sheets) + 1)
             rid = "rIdGetItTaxed" + uuid4().hex
             part = f"worksheets/{rid}.xml"
+            first_view = book.find(f"{tag('bookViews')}/{tag('workbookView')}")
+            if first_view is not None:
+                first_view.set("activeTab", str(len(sheets)))
             ET.SubElement(sheets, tag("sheet"), {"name": name, "sheetId": sid, RID: rid})
             rels = xml(src, "xl/_rels/workbook.xml.rels")
             ET.SubElement(rels, f"{{{PACKAGE_REL}}}Relationship", Id=rid, Type=REL + "/worksheet", Target=part)
@@ -133,6 +168,15 @@ def _template(path, branch, manifest, rows):
             evidence = branch["accountability"]["name"].removesuffix("-accountability.json") + "-evidence.html"
             for item in src.infolist():
                 key = item.filename
+                if first_view is not None and key.startswith("xl/worksheets/") and key.endswith(".xml"):
+                    # Do not open a grouped sheet selection. Change only view
+                    # state in this delivery copy, never the checked report.
+                    if b"tabSelected" in src.read(key):
+                        worksheet = xml(src, key)
+                        for view in worksheet.iter(tag("sheetView")):
+                            if view.get("workbookViewId", "0") == "0":
+                                view.attrib.pop("tabSelected", None)
+                        patched[key] = worksheet
                 if key.startswith("xl/worksheets/_rels/") and key.endswith(".rels"):
                     relationships = xml(src, key)
                     for link in relationships:
@@ -144,10 +188,24 @@ def _template(path, branch, manifest, rows):
                     dest.writestr(key, ET.tostring(patched[key], encoding="utf-8", xml_declaration=True))
                 else:
                     dest.writestr(key, src.read(key))
-            dest.writestr("xl/" + part, _sheet(manifest, branch, rows))
+            dest.writestr("xl/" + part, _sheet(manifest, branch, rows, tabs))
     with ZipFile(path) as check:
         if check.testzip() is not None:
             raise PlanError("The delivered workbook could not be read back.")
+        # Verify the packaged result, independently of the in-memory counters.
+        with ZipFile(source) as checked:
+            for item in checked.namelist():
+                if not item.startswith("xl/worksheets/") or not item.endswith(".xml"):
+                    continue
+                if item not in patched:
+                    same = checked.read(item) == check.read(item)
+                else:
+                    original = xml(checked, item).find(tag("sheetData"))
+                    copied = xml(check, item).find(tag("sheetData"))
+                    same = (original is not None and copied is not None and
+                            ET.tostring(original) == ET.tostring(copied))
+                if not same:
+                    raise PlanError("The delivered worksheet differs from its verified report.")
 
 
 def _overview(path, manifest, files, projections):
@@ -227,7 +285,8 @@ def deliver(details, manifest, projections, recheck):
             suffix = Path(branch["report"]).suffix
             suffix = ".xlsx" if suffix == ".xltx" else suffix
             label = "Verified" if branch["status"] == "verified" else "Partial"
-            filename = f"{index+1:03d} - Filled template - {label}{suffix}"
+            description = "Filled template" if branch["summary"].get("verified_cells") else "No verified values"
+            filename = f"{index+1:03d} - {description} - {label}{suffix}"
             _template(stage / filename, branch, manifest, projections[index])
             files[index] = filename
         if len(manifest["branches"]) != 1 or not files:

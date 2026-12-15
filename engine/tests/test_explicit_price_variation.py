@@ -92,6 +92,28 @@ class ExplicitPriceVariation(unittest.TestCase):
             self.assertTrue(check["passed"], check.get("reason"))
         return plan, task, result
 
+    def test_choose_calculation_in_a_new_copy_and_verify_new_values(self):
+        self.master(BASE)
+        original = self.template.read_bytes()
+        app = service.Application(self.root / "settings")
+        self.addCleanup(app.shutdown)
+        options = app.dispatch("workspace.clarify", {"action": "choices", "template_path": str(self.template)})
+        self.assertEqual(4, len(options["choices"]))
+        choice = next(x for x in options["choices"] if x["label"] == "Purchase rate minus selling rate")
+        self.assertEqual(("Settlement", "B8"), (choice["sheet"], choice["cell"]))
+        args = {**choice, "template_path": str(self.template), "expected_template_sha256": options["template_sha256"]}
+        with self.assertRaisesRegex(ValueError, "changed"):
+            app.dispatch("workspace.clarify", {**args, "expected_template_sha256": "0"*64})
+        review = app.dispatch("workspace.clarify", args)
+        new = self.root / "chosen.xlsx"
+        app.dispatch("workspace.clarify", {**args, "review_sha256": review["review_sha256"],
+                                             "confirmed": True, "export_path": str(new)})
+        self.assertEqual(original, self.template.read_bytes())
+        self.template = new
+        _, _, result = self.execute()
+        self.assertEqual(["0.025", "0", "-3.375"], [r[0] for r in result["value"]])
+        self.assertFalse(app.dispatch("workspace.clarify", {"action": "choices", "template_path": str(new)})["choices"])
+
     def test_signed_benchmarks_negative_and_zero_quantities_and_strict_membership(self):
         for clause, unit, value in (
             ("selling rate minus purchase rate", ["-0.01", "-7", "-1.125"], ["-0.025", "0", "3.375"]),

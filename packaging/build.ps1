@@ -113,6 +113,8 @@ if ($env:DOTNET_ROOT) {
 }
 python $architectureVerifier verify --architecture $Architecture --root (Join-Path $out 'package') --evidence (Join-Path $out 'native-architecture.json') @architectureOptions | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'The packaged launcher, desktop, engine or dependencies did not pass native architecture verification.' }
+& (Join-Path $engine 'python.exe') -B (Join-Path $root 'engine/tests/test_extracted_copies.py')
+if ($LASTEXITCODE -ne 0) { throw 'Nested RAR extraction and saved Excel amount/count validation failed.' }
 & (Join-Path $engine 'python.exe') -B -m getittaxed self-test
 if ($LASTEXITCODE -ne 0) { throw 'Bundled engine self-test failed' }
 $smoke = Start-Process -FilePath $launcher -ArgumentList '--smoke-test' -PassThru

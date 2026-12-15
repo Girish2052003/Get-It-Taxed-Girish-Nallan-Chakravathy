@@ -31,7 +31,7 @@ from .planning_context import (
 )
 from .planning_capacity import InventoryCapacityPause, InventorySections, profile_signature, same_capacity_profile
 from .providers import (ModelOutputCapacityExceeded, ModelResponseIncomplete, ProviderBudgetExhausted,
-                        ProviderError, ProviderUnavailable)
+                        ProviderError, ProviderUnavailable, TransportInterrupted)
 from .requirements import (
     check_mappings,
     evidence_index,
@@ -625,7 +625,7 @@ class TemplatePlanner:
                 if checker:
                     checker(copy.deepcopy(expanded))
             return copy.deepcopy(state["value"])
-        while state["attempts"] < max_attempts or state.get("in_flight"):
+        while state["attempts"] + state.get("interrupt_retries", 0) < max_attempts or state.get("in_flight"):
             _cancelled(self.cancel)
             if inventory_pass and state.get("waiting_category") == ModelOutputCapacityExceeded.category:
                 self._recover_capacity(sections, proposal_role)
@@ -650,7 +650,8 @@ class TemplatePlanner:
                 label = f"{action}, page {identity.rsplit(':', 1)[-1]} of {len(self._inventory_requests) // 2}"
                 if split:
                     label += f", section {len(sections.parts) - sections.remaining() + 1} of {len(sections.parts)}"
-            self.emit({"message": f"{label} (attempt {state['attempts']} of {max_attempts})", "completed": 0, "total": 0})
+            attempt = state["attempts"] + state.get("interrupt_retries", 0)
+            self.emit({"message": f"{label} (attempt {attempt} of {max_attempts})", "completed": 0, "total": 0})
             checkpoint_stage = "proposal"
             try:
                 payload = {"input": active, "previous_failure": state.get("failure"), "attempt": state["attempts"]}
@@ -740,6 +741,32 @@ class TemplatePlanner:
                 state["section_scope_conflicts"] = exc.details["scope_conflicts"]
                 atomic_json(self.state_path, self.state)
                 raise
+            except TransportInterrupted as exc:
+                # Do not let a network failure erase the checked proposal or
+                # rewind the retrieval cursor. Every redispatch goes through
+                # the regular request, cost and token reservations.
+                retries = state.get("interrupt_retries", 0)
+                kind = exc.details["interruption"]
+                state.update(waiting_category=exc.category, waiting_reason=str(exc),
+                             waiting_details={**exc.details, "stage": checkpoint_stage})
+                if state["attempts"] + retries >= max_attempts or (kind == "unreadable" and retries):
+                    atomic_json(self.state_path, self.state)
+                    raise PlanningPaused(f"{exc} Automatic retries stopped. Requests already sent may be billed.") from None
+                smaller = (inventory_pass and checkpoint_stage == "proposal" and
+                           kind in {"timeout", "disconnected"} and sections.split() is None)
+                state["interrupt_retries"] = retries + 1
+                atomic_json(self.state_path, self.state)
+                if inventory_pass:
+                    sections = InventorySections(identity, state, data)
+                    self._check_inventory_capacity(self._inventory_requests)
+                action = ("Reading the remaining page in smaller sections" if smaller else
+                          "Retrying only the independent check" if checkpoint_stage == "review" else
+                          "Retrying the interrupted step")
+                self.emit({"message": f"{exc} {action}. Automatic retry {retries + 1} of {max_attempts - 1}. "
+                                      "The original usage limits still apply."})
+                if self.cancel is not None and self.cancel.wait(2 ** retries):
+                    _cancelled(self.cancel)
+                continue
             except (ProviderUnavailable, ConfigurationError) as exc:
                 state["waiting_reason"] = str(exc)
                 if isinstance(exc, ModelResponseIncomplete):
@@ -810,7 +837,7 @@ class TemplatePlanner:
             digest = self._request_fingerprint(language, data, INVENTORY_SCHEMA)
             if state and state.get("fingerprint") != digest:
                 raise PlanningContractIncompatible(identity, state.get("fingerprint"), digest)
-            if state.get("accepted") or state.get("attempts", 0) >= 4 and not state.get("in_flight"):
+            if state.get("accepted") or state.get("attempts", 0) + state.get("interrupt_retries", 0) >= 4 and not state.get("in_flight"):
                 continue
             # A retained valid proposal only needs its pending review. Reading
             # more pages or correcting a new rejection can cost additional calls.
@@ -870,7 +897,8 @@ class TemplatePlanner:
                     scope = normalize_scope(result["scope"], self.evidence)
                 except PlanError as exc:
                     checkpoint = self.state.get(identity, {})
-                    if checkpoint.get("accepted") or checkpoint.get("in_flight") or checkpoint.get("attempts", 0) < 4:
+                    if (checkpoint.get("accepted") or checkpoint.get("in_flight") or
+                            checkpoint.get("attempts", 0) + checkpoint.get("interrupt_retries", 0) < 4):
                         raise
                     failures.append({"checkpoint": identity, "reason": str(exc)})
                     issues.append({"category": "inventory_page_unresolved", "checkpoint": identity,

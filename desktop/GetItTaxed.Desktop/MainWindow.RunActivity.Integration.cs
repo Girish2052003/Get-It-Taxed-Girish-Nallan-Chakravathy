@@ -38,12 +38,22 @@ public partial class MainWindow
                 RunActivity.Text.Contains("Checking instructions"), "The live card lost usage, timing or the proposal.");
             activeRun.Remove("progress");
             activeRun["status"] = "waiting";
+            activeRun["guided_output"] = true;
+            activeRun["template_path"] = @"C:\Example\Template.xlsx";
+            activeRun["source_path"] = @"C:\Example\Inputs";
+            activeRun["extra_source_paths"] = new JsonArray(@"C:\Example\More");
+            activeRun["output_dir"] = @"C:\Example\Results\paused";
             activeRun["message"] = "Reached capacity";
             RenderActiveRun();
             BindingRequire(RunHelp.Visibility == Visibility.Visible && ReviewRun.Visibility == Visibility.Visible &&
                 ActiveRunMessage.Text.Contains("progress is saved"), "A pause left no direct next step.");
+            var local = LocalCopyRequest(activeRun);
+            BindingRequire(LocalCopyButton.Visibility == Visibility.Visible && local.Text("execution_mode") == "deterministic"
+                && local.Text("output_dir") == @"C:\Example\Results" && local["extra_source_paths"]?.AsArray().Count == 1
+                && !local.ContainsKey("plan_path") && activeRun.Text("execution_mode") == "agentic",
+                "An independent local audit needs the original folders and must leave the paused AI run intact.");
             return new JsonObject { ["limit_persisted_in_isolation"] = true, ["heading_choice_reset"] = true, ["refresh_preserves_drafts"] = true,
-                ["sample_proposal_usage_and_eta"] = true, ["sample_capacity_guidance"] = true };
+                ["sample_proposal_usage_and_eta"] = true, ["sample_capacity_guidance"] = true, ["separate_local_copy"] = true };
         }
         finally
         {

@@ -1945,6 +1945,13 @@ class Application:
             message = ("Verified audit complete." if status == "verified" else
                        "Audit paused because a model request could not complete. Completed receipts and the current repair are retained." if status == "waiting" else
                        "Run completed with explicit unresolved items.")
+            if status == "partial" and record.get("guided_output") and delivery:
+                filled = summary["verified_cells"]
+                message = (f"Open the Audit status tab to jump to {filled:,} verified cells. "
+                           f"{summary['unresolved_cells']:,} still need review." if filled else
+                           "No figures were verified. Review the Audit status tab before using this workbook.")
+                if inventory.get("errors"):
+                    message += " Check the source folder. " + str(inventory["errors"][0]["message"])[:260]
             if (status == "partial" and execution_mode in {"deterministic", "hybrid"} and
                     any("Confirm row 1" in str(issue.get("reason", "")) for issue in all_issues)):
                 message = ("Check your source files. If row 1 holds the column names on every plain sheet, "

@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   prepare-upgrade:
-    if: github.repository == 'Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy' && github.event_name == 'push' && github.event.before == 'b00807f7a13bece24a1093be78b3901611b5b1d9'
+    if: github.repository == 'Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy' && github.event_name == 'push' && github.event.before == 'bac00cdc9be4166bec2169feaa0f9f48a064487d'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -27,7 +27,7 @@ jobs:
         GH_TOKEN: ${{ github.token }}
       run: >-
         gh workflow run trust-migration-acceptance.yml -R "$GITHUB_REPOSITORY"
-        --ref main -f source_commit="$GITHUB_SHA" -f production_version=0.8.1 -f acceptance_version=0.8.2
+        --ref main -f source_commit="$GITHUB_SHA" -f production_version=0.8.2 -f acceptance_version=0.8.3
   engine:
     # Calc 24.2 cannot recalculate the XLOOKUP fixtures. Use a runner with
     # an independent native implementation and require every original case.
@@ -597,8 +597,8 @@ jobs:
       env:
         PYTHONPATH: engine
       run: python -B scripts/verify_v07_matrix.py --directory incoming --commit "$GITHUB_SHA" --run "$GITHUB_RUN_ID" --output results/installed-assessment.json
-    - name: Require 0.8.1 fixes on every installed Windows target
-      run: python -B scripts/verify_windows_081.py --directory incoming --commit "$GITHUB_SHA" --run "$GITHUB_RUN_ID" --matrix results/installed-assessment.json --output results/windows-081-checks.json
+    - name: Require 0.8.2 fixes on every installed Windows target
+      run: python -B scripts/verify_windows_082.py --directory incoming --commit "$GITHUB_SHA" --run "$GITHUB_RUN_ID" --matrix results/installed-assessment.json --output results/windows-082-checks.json
     - uses: actions/upload-artifact@v4
       with:
         name: Installed-assessment
@@ -633,9 +633,9 @@ jobs:
         path: strict-assessment.json
         if-no-files-found: error
   stage:
-    name: Prepare Windows 0.8.1 draft for offline signing
+    name: Prepare Windows 0.8.2 draft for offline signing
     needs: [strict, installed-evidence, prepare-upgrade]
-    if: github.repository == 'Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.before == 'b00807f7a13bece24a1093be78b3901611b5b1d9'
+    if: github.repository == 'Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.before == 'bac00cdc9be4166bec2169feaa0f9f48a064487d'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -700,7 +700,7 @@ jobs:
         totals = Counter(i['master_summary']) + Counter(i['amendment_summary'])
         assert sum(totals.values()) == 675 and totals['FAIL'] == 0
         assert totals['PARTIAL'] <= 250 and totals['WAITING FOR EXTERNAL EVIDENCE'] <= 49
-        notes = pathlib.Path('docs/RELEASE-081.md').read_text()
+        notes = pathlib.Path('docs/RELEASE-082.md').read_text()
         notes += f"\n## Test scope\n\nOf 675 requirements, {totals['PASS (declared scope)']} passed in the tested scenarios, {totals['PARTIAL']} have partial coverage and {totals['WAITING FOR EXTERNAL EVIDENCE']} await outside evidence. The two attached assessments list the limits.\n"
         (pathlib.Path(os.environ['RUNNER_TEMP']) / 'stable-notes.md').write_text(notes)
         PY
@@ -770,7 +770,7 @@ jobs:
           fi
           exit 0
         fi
-        test "$version" = "0.8.1"
+        test "$version" = "0.8.2"
         cp docs/FIRST-START.md release-files/FIRST-START.md
         cp docs/LEARNING.md release-files/LEARNING.md
         cp docs/RELEASE-VALIDATION.md release-files/RELEASE-VALIDATION.md

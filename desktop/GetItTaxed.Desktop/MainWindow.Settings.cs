@@ -23,7 +23,7 @@ public partial class MainWindow
         internal string Model { get; set; } = "";
         internal string Tokens { get; set; } = "8192";
         internal string TokenField { get; set; } = "max_completion_tokens";
-        internal string Timeout { get; set; } = "120";
+        internal string Timeout { get; set; } = "300";
         internal string Efforts { get; set; } = "";
         internal string Effort { get; set; } = "";
         internal string Thinking { get; set; } = "";

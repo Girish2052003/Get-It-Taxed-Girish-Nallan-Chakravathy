@@ -1,6 +1,6 @@
 """Lossless capacity recovery inside a single inventory checkpoint.
 
-Only an explicit capacity stop admits a split. Sections have no attempt
+An explicit capacity stop or interrupted transfer can split a page. Sections have no attempt
 counters of their own. A semantic rejection still charges the original pass.
 """
 from __future__ import annotations

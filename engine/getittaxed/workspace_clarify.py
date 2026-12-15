@@ -32,11 +32,50 @@ def _lookup(master, sheet, address):
     return row["value"]
 
 
+def choices(master):
+    """Offer alternatives to the author. No selection is a financial default."""
+    from . import comparison_reports as prices, sales_return_reports as returns
+    from .deterministic.template_semantics import records
+
+    entries = list(records(master))
+    options = []
+
+    def offer(ref, label, clause):
+        instruction = ref["text"].rstrip() + " " + clause
+        if len(instruction) <= 32767:
+            options.append({**ref, "label": label, "instruction": instruction})
+
+    for req, intent, _ in prices.discover(entries):
+        ref = req["refs"][0]
+        if (intent.get("comparison") != "bill" or prices._difference(ref["text"]) or
+                not {"unit_gap", "value_gap"}.issubset(intent["roles"])):
+            continue
+        for rate in ("purchase rate", "retail price"):
+            for left, right in ((rate, "selling rate"), ("selling rate", rate)):
+                offer(ref, f"{left.capitalize()} minus {right}",
+                      f"Variation per unit = {left} minus {right}. Variation in value = quantity times variation per unit.")
+    for req, intent, _ in returns.discover(entries):
+        rule = intent["rule"]
+        ref = req["refs"][0]
+        if (rule["grain"] != "item" or len(req["refs"]) != 1 or returns._caption(ref["text"])[1]
+                or rule["bases"] or rule["dates"]):
+            continue
+        for basis in ("amount", "quantity"):
+            for date in ("sales export date", "period end"):
+                offer(ref, f"{basis.capitalize()} with stock at {date}",
+                      f"Compare by {basis}. Use stock from the {date}.")
+    return {"template_sha256": master["sha256"], "choices": options}
+
+
 def clarify(app, params):
     source = Path(params["template_path"]).absolute()
     if source.is_symlink() or source.suffix.lower() not in {".xlsx", ".xlsm", ".xltx"}:
         raise ValueError("Select a regular Excel template.")
     master = inspect_template(source)
+    if params.get("action") == "choices":
+        return choices(master)
+    if params.get("expected_template_sha256", master["sha256"]) != master["sha256"]:
+        raise ValueError("This template has changed. Check its rules again before choosing a calculation.")
     sheet = params["sheet"]
     address = params["cell"].strip().upper()
     original = _lookup(master, sheet, address)

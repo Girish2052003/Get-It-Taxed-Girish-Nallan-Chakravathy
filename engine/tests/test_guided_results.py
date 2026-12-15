@@ -48,6 +48,10 @@ class GuidedDelivery(unittest.TestCase):
                     self.assertTrue(book["Summary"]["B1"].comment)
                     self.assertIn("../Details/", book["Summary"]["B1"].hyperlink.target)
                     self.assertEqual("Verified", book["Audit status"]["B1"].value)
+                    self.assertEqual("Audit status", book.active.title)
+                    link = next(row[1] for row in book.active if row[0].value == "Summary")
+                    self.assertEqual("'Summary'!" + link.value, link.hyperlink.location)
+                    self.assertIsNotNone(book["Summary"][link.value].value)
                     totals.append(str(load_workbook(item, data_only=True)["Summary"]["B2"].value))
                 self.assertEqual({"300.3", "550.55"}, set(totals))
                 app.resume(run)
@@ -113,6 +117,7 @@ class GuidedDelivery(unittest.TestCase):
                 self.assertEqual("partial", undecided["status"])
                 self.assertIn("Row 1 has column names", undecided["progress"]["message"])
                 self.assertEqual(0, undecided["summary"]["verified_cells"])
+                self.assertIn("No verified values", Path(undecided["result_workbook"]).name)
                 self.assertEqual(original, (path / "New template.xlsx").read_bytes())
             finally:
                 app.shutdown()
