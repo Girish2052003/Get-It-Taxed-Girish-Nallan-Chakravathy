@@ -3,6 +3,7 @@ from pathlib import Path
 import copy
 import sys
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 import verify_v07_matrix as matrix
@@ -49,29 +50,37 @@ class InstalledMatrix(unittest.TestCase):
                 group[key] = value
 
     def test_universal_assembly_matches_every_native_archive_and_component(self):
-        for system in ("win", "linux"):
-            native = {}
-            for i, platform in enumerate(sorted(matrix.PLATFORMS)):
-                if not platform.startswith(system + "-"):
-                    continue
-                item = dict(platform=platform, version=matrix.CANDIDATE, archive_sha256=str(i)*64,
-                            application_files=i+1, manifest_sha256=str(i+1)*64)
-                if system == "win":
-                    item.update(launcher_sha256=str(i+2)*64)
-                else:
-                    item.update(install_manifest_sha256=str(i+2)*64, installation_files=i+5)
-                native[platform] = item
-            matrix.check_payloads(system, native, native)
-            for platform, item in native.items():
-                for field in item:
-                    bad = copy.deepcopy(native)
-                    bad[platform][field] = "e"*64 if isinstance(item[field], str) else True
-                    with self.subTest(platform=platform, field=field), self.assertRaises(ValueError):
-                        matrix.check_payloads(system, bad, native)
-                bad = dict(native)
-                del bad[platform]
-                with self.assertRaises(ValueError):
+        self.assertEqual(matrix.PLATFORMS, {"win-x64", "win-x86", "win-arm64"})
+        self.check_assembly("win")
+        with self.assertRaises(ValueError):
+            matrix.check_payloads("linux", {}, {})
+        # Keep coverage of archived Linux installer receipts.
+        with patch.object(matrix, "PLATFORMS", matrix.PLATFORMS | {"linux-x64", "linux-arm64"}):
+            self.check_assembly("linux")
+
+    def check_assembly(self, system):
+        native = {}
+        for i, platform in enumerate(sorted(matrix.PLATFORMS)):
+            if not platform.startswith(system + "-"):
+                continue
+            item = dict(platform=platform, version=matrix.CANDIDATE, archive_sha256=str(i)*64,
+                        application_files=i+1, manifest_sha256=str(i+1)*64)
+            if system == "win":
+                item.update(launcher_sha256=str(i+2)*64)
+            else:
+                item.update(install_manifest_sha256=str(i+2)*64, installation_files=i+5)
+            native[platform] = item
+        matrix.check_payloads(system, native, native)
+        for platform, item in native.items():
+            for field in item:
+                bad = copy.deepcopy(native)
+                bad[platform][field] = "e"*64 if isinstance(item[field], str) else True
+                with self.subTest(platform=platform, field=field), self.assertRaises(ValueError):
                     matrix.check_payloads(system, bad, native)
+            bad = dict(native)
+            del bad[platform]
+            with self.assertRaises(ValueError):
+                matrix.check_payloads(system, bad, native)
 
     def test_selected_clock_and_preserved_spend_controls_require_independent_evidence(self):
         cost = dict(paired_save_reload=True, invalid_pair_blocked=True, exact_decimal=True,

@@ -222,6 +222,20 @@ public partial class MainWindow
                 mlPackSection.IsVisible && !mlPackSection.IsExpanded && pages.Values.Count(p => p.IsVisible) == 1,
                 "Local models and optional packs do not have a dedicated page.");
             var initialLocal = await RequestAsync("models.local.status");
+            ApplyLocalModelsStatus(new JsonObject { ["reachable"] = false }, -1);
+            BindingRequire(installRuntime.IsVisible && !localDownloads.IsVisible && !localSelection.IsVisible &&
+                !localCancelButton!.IsVisible, "A new local setup should show only the installation step.");
+            try
+            {
+                localModelsBusy = true;
+                RefreshLocalModelsAvailability();
+                BindingRequire(localCancelButton!.IsVisible && localCancelButton.IsEnabled,
+                    "Installing Ollama must offer cancellation even before any models are available.");
+            }
+            finally { localModelsBusy = false; RefreshLocalModelsAvailability(); }
+            ApplyLocalModelsStatus(new JsonObject { ["reachable"] = true, ["models"] = new JsonArray() }, -1);
+            BindingRequire(localDownloads.IsVisible && !localSelection.IsVisible && !installRuntime.IsVisible,
+                "A running local service without a model must offer download or import.");
             ApplyLocalModelsStatus(new JsonObject { ["reachable"] = true, ["models"] = new JsonArray(new JsonObject { ["name"] = "sample" }) }, -1);
             BindingRequire(localInstalledModels!.IsVisible && SelectedLocalModel() == "sample", "Installed choices did not open on the local setup page.");
             ApplyLocalModelsStatus(initialLocal, localOptionsRevision);

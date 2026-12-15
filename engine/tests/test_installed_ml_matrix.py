@@ -139,7 +139,8 @@ class InstalledMLMatrix(unittest.TestCase):
                           engine_sha256=SOURCE["source_sha256"])), \
              patch.object(ml, "check_installed", return_value=dict(execution_mode="fixture")) as installed:
             result = ml.verify_ml(lambda d, f: self.data[d, f], HEAD)
-            self.assertEqual(installed.call_count, 5)
+            self.assertEqual(installed.call_count, len(ml.PLATFORMS))
+            self.assertEqual(set(result["platforms"]), ml.PLATFORMS)
             return result
 
     def reject(self, item, field, wrong):
@@ -147,6 +148,7 @@ class InstalledMLMatrix(unittest.TestCase):
             self.review()
 
     def test_exact_registry_and_explicit_unavailable_targets(self):
+        self.assertEqual(ml.PLATFORMS, {"win-x64", "win-arm64", "win-x86"})
         out = self.review()
         self.assertEqual((out["bundled_retained"], out["optional_retained"]), (51, 18))
         self.assertEqual(out["fit_predict_platforms"], ["win-x64"])
@@ -167,9 +169,19 @@ class InstalledMLMatrix(unittest.TestCase):
         self.reject(self.target["unavailable"][0], "status", "failed")
         self.reject(self.target, "packs", self.target["packs"] * 2)
         self.reject(self.data["ML-receipts-win-x86", "pretrained-provisioning-win-x86.json"], "passed", True)
-        del self.data["ML-receipts-linux-x64", "optional-ml-catalogue-linux-x64-cp312.json"]
-        with self.assertRaises(ValueError):
-            self.review()
+        for rid in sorted(ml.PLATFORMS):
+            with self.subTest(rid=rid), patch.dict(self.data):
+                del self.data["ML-receipts-"+rid, "optional-ml-catalogue-"+rid+"-cp312.json"]
+                with self.assertRaises(ValueError):
+                    self.review()
+
+    def test_historical_five_platform_ml_receipts(self):
+        with patch.object(ml, "PLATFORMS", ml.PLATFORMS | {"linux-x64", "linux-arm64"}):
+            self.data = fixtures()
+            self.assertEqual(len(self.review()["platforms"]), 5)
+            del self.data["ML-receipts-linux-x64", "optional-ml-catalogue-linux-x64-cp312.json"]
+            with self.assertRaises(ValueError):
+                self.review()
 
     def test_admission_without_actual_supervised_fit_and_complete_scores_fails(self):
         trial = self.boost["verification"]["algorithms"][1]

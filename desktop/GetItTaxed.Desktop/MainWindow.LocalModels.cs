@@ -108,7 +108,7 @@ public partial class MainWindow
         var importButtons = new WrapPanel();
         AddLocalButton(importButtons, "Download model", async () => await LocalJobAsync("pull", new JsonObject { ["model"] = localModelName.Text.Trim() }));
         AddLocalButton(importButtons, "Import GGUF files", ImportLocalModelAsync);
-        localCancelButton = AddLocalButton(importButtons, "Cancel operation", async () =>
+        localCancelButton = AddLocalButton(runtimeButtons, "Cancel operation", async () =>
         {
             await RequestAsync("models.local.cancel");
             localModelsProgress!.Text = "Cancellation requested…";
@@ -170,7 +170,11 @@ public partial class MainWindow
         foreach (var button in localMutationButtons) button.IsEnabled = CanRunIdleOperation && !readingLocalPage;
         foreach (var button in localReadButtons) button.IsEnabled = available && !readingLocalRecommendations && !localModelsBusy;
         if (localRefreshButton is not null) localRefreshButton.IsEnabled = available && !localModelsBusy;
-        if (localCancelButton is not null) localCancelButton.IsEnabled = ready && !closing && localModelsBusy;
+        if (localCancelButton is not null)
+        {
+            WsVisible(localCancelButton, localModelsBusy);
+            localCancelButton.IsEnabled = ready && !closing && localModelsBusy;
+        }
     }
 
     private string SelectedLocalModel() => localInstalledModels?.SelectedItem as string
@@ -180,8 +184,17 @@ public partial class MainWindow
     {
         int revision = localOptionsRevision;
         var connected = engine;
-        JsonObject status = await RequestAsync("models.local.status");
-        if (ready && !closing && ReferenceEquals(engine, connected)) ApplyLocalModelsStatus(status, revision);
+        localModelsStatus!.Text = "Checking this PC for Ollama and installed models…";
+        try
+        {
+            JsonObject status = await RequestAsync("models.local.status");
+            if (ready && !closing && ReferenceEquals(engine, connected)) ApplyLocalModelsStatus(status, revision);
+        }
+        catch
+        {
+            localModelsStatus.Text = "Could not check this PC. Choose Refresh models to try again.";
+            throw;
+        }
     }
 
     private async Task UseLocalModelAsync()
@@ -272,8 +285,11 @@ public partial class MainWindow
         WsVisible(localDownloads, running);
         WsVisible(localSelection, running && status["models"].Entries().Any());
         localModelsStatus.Text = running
-            ? "Ollama is running. Use an installed model or add one below."
-            : installed ? "Choose Start Ollama to load your models." : "1    Install Ollama or import a saved copy.";
+            ? (status["models"].Entries().Any() ? "Choose an installed model in step 3 or add another in step 2."
+                : "Ollama is ready. Choose a size below to download a model, or import one.")
+            : installed ? "Choose Start Ollama to load your models."
+            : settings.Text("network_mode") == "online" ? "1    Install Ollama or import a saved copy."
+            : "1    For a download, choose Internet settings and save Online. To stay offline, import an Ollama ZIP.";
         localSystemDetails.Text = $"Ollama {status.Text("server_version", "version unknown")} · {status.Text("endpoint")}";
         string recommendedArchitecture = status.Text("recommended_runtime_architecture");
         if (recommendedArchitecture.Length > 0) localSystemDetails.Text += $" · Recommended version: {recommendedArchitecture.ToUpperInvariant()}";
