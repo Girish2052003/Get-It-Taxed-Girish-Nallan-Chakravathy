@@ -1,5 +1,16 @@
 # Get It Taxed for Windows and Linux
 
+## Install or update 0.7.2
+
+[Windows setup](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.7.2/GetItTaxed-0.7.2-Setup.exe) · [Linux Debian package](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.7.2/GetItTaxed-0.7.2-Linux-Universal.deb) · [Linux archive](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.7.2/GetItTaxed-0.7.2-Linux-Universal.tar.gz) · [Checksums](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.7.2/SHA256SUMS.txt)
+
+* **Already using 0.7.1?** Finish your audit and open **Updates**. Choose **Check online** on Windows or **Check for updates** on Linux. Download the signed update and choose when to install it. This works with the standard update feed. A custom feed may offer different versions.
+* **New to Windows?** Open the Windows setup file. Keep automatic selection on and follow the steps.
+* **New to Linux?** Install the Debian package on a compatible system, or extract the Linux archive and run **Install Get It Taxed.sh**. Open the app as your regular user. If you have an existing private copy, use **Updates** in that copy to upgrade it.
+* **Working offline?** Import the [signed .gitu package](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/tag/v0.7.2) that matches the installed app. The file named `GetItTaxed-0.7.2.gitu` is for Windows x64. The other four files include their operating system and architecture in the name.
+
+[Review the checks and open requirements](RELEASE-VALIDATION.md#what-remains-open) before relying on a report.
+
 ## What changed in 0.7.2
 
 Look for the folded blue check mark. **Workspace** is where you ask a question. **New audit** is where you choose a template. **Audit history** is where you can open a report again.
@@ -8,7 +19,7 @@ To change the look, choose **Settings** under the question box and open **Appear
 
 ## Earlier 0.7.1 Combined package
 
-Follow the [Combined installation steps](#installing-the-combined-071-release) even if the app already says 0.7.1. This keeps the same version number, so the updater cannot offer it automatically.
+The [Combined installation steps](#installing-the-combined-071-release) below apply only to that earlier version. For the current release, follow [Install or update 0.7.2](#install-or-update-072).
 
 <details>
 <summary>See the new layout on Windows and Linux</summary>
@@ -47,6 +58,11 @@ Open **Learning** to review what the app may remember. Select the options you wa
 
 Choose the installation section for your operating system. Each package includes the application runtimes and private audit engine. Model weights are a separate choice. Microsoft Excel is not required for the implemented calculations, but unsupported Excel/VBA features do not become supported merely because a workbook opens.
 
+[Install or update 0.7.2](#install-or-update-072) for current downloads.
+
+<details>
+<summary>Earlier 0.7.1 Combined downloads and checks</summary>
+
 ### Installing the combined 0.7.1 release
 
 Use one download for your computer. You can [check the download](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.7.1/COMBINED-071-SHA256SUMS.txt) and [see the test results](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.7.1/COMBINED-071-RECEIPT.json).
@@ -63,24 +79,26 @@ Use one download for your computer. You can [check the download](https://github.
 
 **Find a page.** Press **Ctrl+K**. Type “reports” and press **Enter** to open **Audit history**. To return to your question, press **Ctrl+K**, type “workspace” and press **Enter**.
 
+</details>
+
 <details>
-<summary>Earlier versions and compatibility options</summary>
+<summary>Installer details and compatibility options</summary>
 
-### Original Windows installers
+### Windows installers
 
-Open `GetItTaxed-0.7.1-Setup.exe` or its identical download alias `GetItTaxed-Setup.exe`. Keep **Automatically select the native application (recommended)** for native x64 or ARM64 Windows. The installer creates your shortcut and includes the matching private Python, .NET desktop runtime, and native dependencies. The default installation folder is `%LOCALAPPDATA%\Programs\Get It Taxed`.
+Open `GetItTaxed-0.7.2-Setup.exe` or its identical download alias `GetItTaxed-Setup.exe`. Keep **Automatically select the native application (recommended)** for native x64 or ARM64 Windows. The installer creates your shortcut and includes the matching private Python, .NET desktop runtime, and native dependencies. The default installation folder is `%LOCALAPPDATA%\Programs\Get It Taxed`.
 
 The other choices are explicit compatibility modes. On compatible Windows 11 ARM64 devices, **Windows x64 compatibility application** uses Windows emulation. Native ARM64 requires Windows 11 22H2 or newer and .NET Framework 4.8.1. On x64 Windows, **Windows x86 application** runs a 32-bit process under WOW64. The x86 acceptance case measures WOW64 on x64 Windows. Native 32-bit Windows remains unverified.
 
-Dedicated installers are `GetItTaxed-0.7.1-Windows-x64-Setup.exe`, `GetItTaxed-0.7.1-Windows-arm64-Setup.exe`, and `GetItTaxed-0.7.1-Windows-x86-Setup.exe`. On x64 Windows, keep the native x64 application if you need to open retained DuckDB indexes from a prior audit. The x86 engine reads new SQLite indexes. An installer switching an existing default-data installation to x86 refuses the change if it finds legacy DuckDB indexes or cannot complete the check, preserving the existing application and private data.
+Dedicated installers are `GetItTaxed-0.7.2-Windows-x64-Setup.exe`, `GetItTaxed-0.7.2-Windows-arm64-Setup.exe`, and `GetItTaxed-0.7.2-Windows-x86-Setup.exe`. On x64 Windows, keep the native x64 application if you need to open retained DuckDB indexes from a prior audit. The x86 engine reads new SQLite indexes. An installer switching an existing default-data installation to x86 refuses the change if it finds legacy DuckDB indexes or cannot complete the check, preserving the existing application and private data.
 
 Choose a dedicated program folder, separate from audit data. Reinstalling into a recorded Get It Taxed installation replaces its application binaries, including old native dependencies; settings, credentials, history and learning remain in their separate data directory. An architecture change uses the installer explicitly. Ordinary in-app updates and rollback keep the installed architecture.
 
-### Original Linux installers
+### Linux installers
 
-Use the system package installer to open `GetItTaxed-0.7.1-Linux-Universal.deb` or its identical alias `GetItTaxed-Linux.deb`. The package includes x64 and ARM64 builds and adds a desktop shortcut. Open that shortcut as your usual desktop user. The app chooses the matching build, checks it and copies it to `~/.local/opt/get-it-taxed`, where in-app updates can operate without changing system files. Installing the package may require administrator permission. The app runs under your own account.
+Use the system package installer to open `GetItTaxed-0.7.2-Linux-Universal.deb` or its identical alias `GetItTaxed-Linux.deb`. The package includes x64 and ARM64 builds and adds a desktop shortcut. Open that shortcut as your usual desktop user. The app chooses the matching build, checks it and copies it to `~/.local/opt/get-it-taxed`, where in-app updates can operate without changing system files. Installing the package may require administrator permission. The app runs under your own account.
 
-The package declares the required GLIBC and desktop libraries. The 0.7.1 Linux payloads target x64 and ARM64, and native CI uses Ubuntu 24.04 on both. Other distributions require compatible system libraries and a desktop session. The `GetItTaxed-0.7.1-Linux-Universal.tar.gz` alternative includes an installer that selects the right build. How you run that installer depends on your Linux distribution. Neither path requires a separate Python or .NET development installation. An existing recognized per-user installation is retained when the system seed is launched again.
+The package declares the required GLIBC and desktop libraries. The 0.7.2 Linux payloads target x64 and ARM64, and native CI uses Ubuntu 24.04 on both. Other distributions require compatible system libraries and a desktop session. The `GetItTaxed-0.7.2-Linux-Universal.tar.gz` alternative includes an installer that selects the right build. How you run that installer depends on your Linux distribution. Neither path requires a separate Python or .NET development installation. An existing recognized per-user installation is retained when the system seed is launched again.
 
 ### Historical macOS installation for 0.3.0
 
@@ -90,7 +108,7 @@ Use the 0.3.0 release and open `GetItTaxed-0.3.0-macOS-Universal.pkg` on either 
 
 ### Package trust and private data
 
-The five 0.7.1 package identities are `win-x86`, `win-x64`, `win-arm64`, `linux-x64` and `linux-arm64`. Linux x86, ARM32, RISC-V and ChromeOS are outside the current packaged release. Ordinary application updates retain installed OS and architecture.
+The five 0.7.2 package identities are `win-x86`, `win-x64`, `win-arm64`, `linux-x64` and `linux-arm64`. Linux x86, ARM32, RISC-V and ChromeOS are outside the current packaged release. Ordinary application updates retain installed OS and architecture.
 
 Use the package from Girish's repository or the deployment package he supplies. Windows Authenticode and Apple Developer ID/notarization are separate publisher-certification requirements; neither is established by the internal update signature. No trusted certificate/notarization result is claimed without its actual release receipt. Do not disable operating-system security to treat an unverified package as certified.
 

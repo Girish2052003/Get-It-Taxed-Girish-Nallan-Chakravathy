@@ -2,13 +2,23 @@
 
 Check business data, forecast trends or run an audit from an Excel template on Windows and Linux.
 
-**Get It Taxed 0.7.1 Combined** · [Windows setup](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.7.1/GetItTaxed-0.7.1-Combined-Setup.exe) · [Linux Debian package](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.7.1/GetItTaxed-0.7.1-Combined-Linux.deb) · [Linux archive](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.7.1/GetItTaxed-0.7.1-Combined-Linux.tar.gz)
+**[Get It Taxed 0.7.2](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/tag/v0.7.2)**
 
-Finish any audit and close the app. Follow the [installation steps](docs/FIRST-START.md#installing-the-combined-071-release) even if you already have 0.7.1. The signed updater only installs newer versions. It still offers the original 0.7.1 to users on 0.7.0.
+[Windows setup](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.7.2/GetItTaxed-0.7.2-Setup.exe) · [Linux Debian package](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.7.2/GetItTaxed-0.7.2-Linux-Universal.deb) · [Linux archive](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.7.2/GetItTaxed-0.7.2-Linux-Universal.tar.gz) · [Checksums](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.7.2/SHA256SUMS.txt)
 
-The Combined installer includes the new desktop layout, forecasts for several figures at once, more Excel calculations and support for more tables in Word, HTML and XML files. Choose **Refresh** or press **Ctrl+R** on any page to see current information and keep your drafts. Press **Ctrl+K** to find a page. Press **Esc** to close the menu on a small screen and return to your draft. User acceptance testing remains open.
+If you have 0.7.1, finish your audit and open **Updates**. Choose **Check online** on Windows or **Check for updates** on Linux. For a first installation, [choose your operating system](docs/FIRST-START.md#install-or-update-072).
 
-[Install and try a sample](docs/FIRST-START.md) · [What's new](docs/RELEASE-NOTES.md) · [Checksums](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.7.1/COMBINED-071-SHA256SUMS.txt) · [Test results](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.7.1/COMBINED-071-RECEIPT.json) · [All releases](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases)
+In **Workspace**, open **Settings** and choose **Appearance** to try a theme, adjust the text or preview a new accent color. **Ctrl+R** refreshes your page and keeps your drafts. **Ctrl+K** finds a page by task.
+
+**Review reports before using them.** User acceptance and financial validation remain open. Of 675 requirements, 382 passed within the tested scope, 247 have partial coverage and 46 await external evidence. [Read the results](docs/RELEASE-VALIDATION.md#what-remains-open).
+
+[Try a sample](docs/FIRST-START.md#run-the-included-example) · [What's new](docs/RELEASE-NOTES.md) · [Build receipt](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.7.2/BUILD-RECEIPT.txt) · [All releases](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases)
+
+## The 0.7.2 design
+
+[Explore the themes and controls](docs/APPEARANCE.md) · [See the installer](docs/screenshots/installer-072.png) · [Read the test results](docs/RELEASE-VALIDATION.md)
+
+![Get It Taxed 0.7.2 showing Workspace on Windows](docs/screenshots/workspace-072.png)
 
 ## Get started
 
@@ -18,7 +28,7 @@ The Combined installer includes the new desktop layout, forecasts for several fi
 * **Check the results.** Select the run in **Audit history** and open its reports. **PARTIAL** means some items still need review. Check the evidence before relying on any figures.
 * **Manage privacy.** Open **Learning** to review and save your choices. You can decide separately whether the app may learn from checked results or remember activity.
 
-In 0.7.1 the window and default text size adapt to the available space. If the sidebar disappears, choose **Menu** or press **Ctrl+F6** to bring it back. See the [workspace guide](docs/WORKSPACE.md) for shortcuts, filters and forecast options.
+The window and default text size adapt to the available space. If the sidebar disappears, choose **Menu** or press **Ctrl+F6** to bring it back. See the [workspace guide](docs/WORKSPACE.md) for shortcuts, filters and forecast options.
 
 ## Choose an audit mode
 

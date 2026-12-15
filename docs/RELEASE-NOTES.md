@@ -1,5 +1,9 @@
 # Get It Taxed 0.7.2
 
+[Download 0.7.2](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/tag/v0.7.2) · [Install or update](FIRST-START.md#install-or-update-072) · [Review the checks](RELEASE-VALIDATION.md)
+
+The product owner approved distribution with user acceptance and financial validation still open. Of 675 requirements, 382 passed within the tested scope, 247 have partial coverage and 46 await external evidence. Review unresolved items against your original records.
+
 The new check mark is made of three folded sheets. Look for it on the Windows installer and in the Windows and Linux apps.
 
 * **Start in Workspace.** Add a file or folder, type a question and choose **Send**. The first screen makes room for your work when you open a result.
