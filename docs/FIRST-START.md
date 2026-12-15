@@ -209,7 +209,7 @@ The **Connect AI** page reports whether secure storage is available and locked. 
 
 Use the model catalogue and connection test where the endpoint supports them. Enable automatic catalogue refresh and choose its interval if desired. The capability panel reports supported, unsupported or unknown from actual endpoint metadata; a model name alone is not evidence. Custom metadata mappings and a declarative JSON/HTTP adapter are available for other compatible services. Then assign profiles to the planner, verifier and repair roles. You can use one profile for all three roles, or choose different models. Calculation and source-verification code still check the data independently.
 
-Set only reasoning options supported by that model. Providers do not all use the same reasoning levels. Advanced options and budgets are available in Settings; an unsupported option produces an explicit issue rather than silently switching providers.
+Choose your model in **Connect AI**. Leave **How much should the model think?** on **Automatic** to use the service default. If levels appear, try **Low** for quick checks or **High** for harder questions. Higher levels can take longer and cost more. The list changes with the model. [How the app finds the choices](REASONING.md)
 
 New installations choose the recommended concurrent worker count automatically when each new audit starts. Open **Settings** to see your hardware and the current recommendation. Leave automatic selection enabled, apply the recommendation once, or choose your own worker count. Existing saved manual settings are retained. The selected count is recorded with the audit and stays fixed when it resumes or changes models.
 

@@ -8,11 +8,49 @@ import httpx
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from getittaxed.config import DEFAULTS, SettingsStore
-from getittaxed.model_catalog import ModelCatalog
+from getittaxed.model_catalog import ModelCatalog, _facts
 from getittaxed.providers import ProviderGateway
 
 
 class ModelCatalogTests(unittest.TestCase):
+    def test_only_confirmed_effort_choices_reach_the_picker(self):
+        fields = {"supported": True, "medium": {"supported": True}, "low": {"supported": True},
+                  "high": {"supported": False}, "max": {"supported": "true"}}
+        data = {"capabilities": {"effort": fields}}
+        facts, proof = _facts(data, "anthropic")
+        self.assertEqual(["low", "medium"], facts["reasoning_efforts"])
+        self.assertEqual("capabilities.effort", proof["reasoning_efforts"]["field"])
+        fields["supported"] = False
+        facts, proof = _facts(data, "anthropic")
+        self.assertEqual([], facts["reasoning_efforts"])
+        self.assertEqual("unsupported", proof["reasoning_efforts"]["status"])
+        self.assertNotIn("reasoning_efforts", _facts(data, "openai_chat")[0])
+
+    def test_ollama_show_preserves_specific_controls_and_boolean_wire_types(self):
+        self.profile.update(protocol="ollama")
+        for values, expected in ((["low", "medium", "high"], ["low", "medium", "high"]),
+                                 ([True, False], ["true", "false"]), ([], [])):
+            self.show["thinking"] = {"values": values}
+            result = self.manager.capabilities(self.profile, refresh=True)
+            self.assertEqual(expected, result["capabilities"]["reasoning_efforts"])
+            self.assertEqual("thinking.values", result["evidence"]["reasoning_efforts"]["field"])
+            self.assertEqual(0, result["probe_calls"])
+            for label, wire in zip(expected, values):
+                body = {}
+                ProviderGateway({})._reasoning({**self.profile, "reasoning_effort": label,
+                                                "capabilities": result["capabilities"]}, body)
+                self.assertEqual(wire, body["think"])
+
+    def test_explicit_level_aliases_remain_bound_to_the_actual_values(self):
+        for metadata in ({"supported_reasoning_efforts": ["A", "B", "A"]},
+                         {"capabilities": {"reasoning": {"efforts": ["A", "B"]}}},
+                         {"supportedThinkingLevels": ["A", "B"]}):
+            self.assertEqual(["A", "B"], _facts(metadata, "gemini")[0]["reasoning_efforts"])
+        for invalid in (["high,low"], ["med\nhigh"], ["x" * 81], [False], "high"):
+            self.assertNotIn("reasoning_efforts", _facts({"reasoning_efforts": invalid}, "openai_chat")[0])
+        self.assertEqual([], _facts({"reasoning_efforts": [], "supported_reasoning_efforts": ["low"]},
+                                    "openai_chat")[0]["reasoning_efforts"])
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)

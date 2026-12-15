@@ -72,7 +72,7 @@ public partial class MainWindow
             "Enable internet for an online service. Enter the key for that service and choose Find models. You can leave the model blank for this step.",
             "If access is refused, check the key and account permissions. If the list is unavailable, check your provider’s limits or enter a model name it documents."),
         new("Thinking and cost", "Providers", "What affects cost?", "effort reasoning thinking cost token budget price length spending limits temperature",
-            "Open Reasoning and reply length. Keep the provider default if unsure. Pick a lower effort or shorter replies to limit usage.",
+            "In Connect AI, pick your model. Leave thinking on Automatic or choose a listed level. Lower levels can be quicker and cost less.",
             "If a reply ran out of room, select a larger supported reply length or a model with more room. Choose models for this audit, then resume. Repeating unchanged settings may leave it paused.",
             "For a whole audit, open Settings and Time and usage limits. Presets save immediately for future audits. Cost depends on the provider and model."),
         new("Customize workspace", "Workspace", "Can I change the look?", "theme dark light customize colour color text size appearance zoom profile layout slider sidebar font fonts themes pace scroll scrolling speed",

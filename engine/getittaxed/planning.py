@@ -676,7 +676,12 @@ class TemplatePlanner:
             self.emit({"message": f"{label} (attempt {attempt} of {max_attempts})", "completed": 0, "total": 0})
             checkpoint_stage = "proposal"
             try:
-                payload = {"input": active, "previous_failure": state.get("failure"), "attempt": state["attempts"]}
+                # Preserve the original checkpoint diagnostic even when the
+                # budget denies the next request. Hints belong to the prompt.
+                failure = state.get("failure")
+                if inventory_pass and failure:
+                    failure = inventory_repair_message(failure)
+                payload = {"input": active, "previous_failure": failure, "attempt": state["attempts"]}
                 proposal = state.get("proposal")
                 # Guided choices require the whole workbook. Never use a
                 # partial assignment as the complete coverage decision.
@@ -818,8 +823,7 @@ class TemplatePlanner:
                 state.pop("waiting_reason", None)
                 state.pop("waiting_details", None)
                 state.pop("waiting_category", None)
-                state.update(failure=inventory_repair_message(exc) if inventory_pass else str(exc)[:2000],
-                             in_flight=False)
+                state.update(failure=str(exc)[:2000], in_flight=False)
                 if isinstance(exc, InventoryValidationError):
                     state["failure_details"] = {"kind": "inventory_validation", "attempt": state["attempts"], "issues": exc.issues}
                 else:

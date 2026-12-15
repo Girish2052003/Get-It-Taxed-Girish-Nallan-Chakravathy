@@ -416,6 +416,7 @@ public partial class MainWindow
                 ProfileTimeout.Text = draft.Timeout;
                 SupportedEfforts.Text = draft.Efforts;
                 RebuildEffortChoices(draft.Effort);
+                ApplyDocumentedEffort(draft);
                 ProfileThinking.Text = draft.Thinking;
                 ProfileTemperature.Text = draft.Temperature;
                 extraFields.Load(JsonNode.Parse(draft.Extra));
@@ -482,11 +483,11 @@ public partial class MainWindow
     private void RebuildEffortChoices(string selectedEffort)
     {
         var available = ParseEfforts(SupportedEfforts.Text);
-        EffortAdvice.Text = available.Length == 0 ? "This service chooses automatically. If your model lists other choices, add them in Advanced settings." : "Choose low for speed or high for harder questions.";
         ProfileEffort.IsEnabled = available.Length > 0;
-        ProfileEffort.ItemsSource = available.Select(effort => new Choice(effort, effort))
-            .Prepend(new Choice("", "Provider default")).ToArray();
+        ProfileEffort.ItemsSource = available.Select(effort => new Choice(effort, EffortLabel(effort)))
+            .Prepend(new Choice("", "Automatic · recommended")).ToArray();
         ProfileEffort.SelectedValue = available.Contains(selectedEffort, StringComparer.Ordinal) ? selectedEffort : "";
+        UpdateEffortAdvice();
     }
 
     private static string[] ParseEfforts(string raw) =>

@@ -29,6 +29,7 @@ public partial class MainWindow
             await ProbeModelAsync(discover: false);
             BindingRequire(ConnectionTestTitle.Text.Contains("failed") && FailedTestActions.IsVisible && TestModelButton.IsEnabled,
                 "Missing model guidance was not shown next to the test control.");
+            ExerciseReasoningPicker();
             RemoveProfileButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             BindingRequire(currentProfile is null && ProfilesEmpty.IsVisible && shortcut.IsEnabled,
                 "Removing the last draft left the service shortcut disabled.");
@@ -133,7 +134,7 @@ public partial class MainWindow
             return new JsonObject
             {
                 ["same_service_reselected"] = true, ["inline_pending_pass_failure"] = true, ["synthetic_loopback_only"] = true,
-                ["model_effort_and_65536_saved"] = true, ["network_and_runtime_drafts_preserved"] = true,
+                ["model_effort_and_65536_saved"] = true, ["model_specific_reasoning_picker"] = true, ["network_and_runtime_drafts_preserved"] = true,
                 ["removed_saved_connection"] = true, ["isolated_dpapi_round_trip"] = true,
                 ["known_output_bound_checked"] = true, ["masked_key_indicator"] = true, ["active_audit_preserved"] = true
             };
@@ -144,6 +145,57 @@ public partial class MainWindow
             await RequestAsync("settings.save", new JsonObject { ["settings"] = original.DeepClone() });
             LoadSettings(original);
         }
+    }
+
+    private void ExerciseReasoningPicker()
+    {
+        var draft = currentProfile!;
+        // All selections are synchronous and offline. Do not issue a billable probe.
+        autoCapabilities!.IsChecked = true;
+        try
+        {
+            ProfileModel.Text = "gpt-5.4-mini";
+            BindingRequire(ProfileEffort.IsVisible && ProfileEffort.Items.Count == 6 &&
+                ProfileEffort.SelectedItem is Choice { Value: "" } picked && picked.Label.Contains("Automatic"),
+                "The official model did not start with the guided reasoning choices.");
+            ProfileEffort.SelectedValue = "xhigh";
+            CaptureProfile();
+            BindingRequire(BuildProfile(draft, true).Text("reasoning_effort") == "xhigh",
+                "An offered choice was not carried into the actual profile.");
+            ProfileModel.Text = "gpt-5.1";
+            BindingRequire(ProfileEffort.Items.Count == 5 && ChoiceId(ProfileEffort) == "" &&
+                !BuildProfile(draft, true).ContainsKey("reasoning_effort"), "The previous effort leaked into another model.");
+            ProfileModel.Text = "gpt-5.1-unknown";
+            BindingRequire(ProfileEffort.Items.Count == 1 && !ProfileEffort.IsEnabled, "An unfamiliar model inherited guesses.");
+            var service = ProfileEndpoint.Text;
+            ProfileEndpoint.Text = "http://127.0.0.1:11111/v1";
+            ProfileModel.Text = "gpt-5.4-mini";
+            BindingRequire(ProfileEffort.Items.Count == 1, "An unrelated server inherited official model settings.");
+            draft.Listings = JsonNode.Parse("""
+                [{"id":"gpt-5.4-mini","capabilities":{"reasoning_efforts":["fast","custom"]},
+                  "evidence":{"reasoning_efforts":{"status":"supported","source":"provider_metadata"}}}]
+                """)!.AsArray();
+            draft.CatalogueConnection = CatalogueIdentity(draft);
+            RefreshReasoningSelection();
+            ProfileEffort.SelectedValue = "custom";
+            CaptureProfile();
+            BindingRequire(ProfileEffort.Items.Count == 3 && BuildProfile(draft, true).Text("reasoning_effort") == "custom",
+                "The picker lost the service's own options.");
+            loadingProfile = true;
+            try
+            {
+                ApplyDiscoveredCapabilities(draft, new JsonObject { ["capabilities"] = new JsonObject() });
+                BindingRequire(ChoiceId(ProfileEffort) == "custom", "An empty detail response erased a valid catalogue choice.");
+                ApplyDiscoveredCapabilities(draft, JsonNode.Parse("""
+                    {"capabilities":{"reasoning_efforts":[]},"evidence":{"reasoning_efforts":{"status":"unsupported","source":"provider_metadata"}}}
+                    """)!.AsObject());
+                BindingRequire(ProfileEffort.Items.Count == 1 && ChoiceId(ProfileEffort) == "", "An explicit withdrawal was ignored.");
+            }
+            finally { loadingProfile = false; }
+            ProfileModel.Text = "";
+            ProfileEndpoint.Text = service;
+        }
+        finally { autoCapabilities.IsChecked = false; }
     }
 
     private static void VerifyIsolatedProviderKey()

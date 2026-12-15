@@ -52,7 +52,15 @@ def _facts(metadata, protocol, mapping=None):
     def fact(field, value, path):
         if field in _BOOL_FIELDS:
             valid = isinstance(value, bool)
-        elif field in {"reasoning_efforts", "supported_parameters"}:
+        elif field == "reasoning_efforts":
+            # The desktop's advanced editor separates values with commas.
+            # Reject an ambiguous list instead of creating new wire values.
+            valid = isinstance(value, list) and len(value) <= 64 and all(
+                isinstance(v, str) and 0 < len(v) <= 80 and v.isprintable()
+                and v == v.strip() and "," not in v for v in value)
+            if valid:
+                value = list(dict.fromkeys(value))
+        elif field == "supported_parameters":
             valid = isinstance(value, list) and all(isinstance(v, str) and v for v in value)
         elif field == "max_temperature":
             valid = not isinstance(value, bool) and isinstance(value, (int, float)) and math.isfinite(value) and value >= 0
@@ -60,7 +68,8 @@ def _facts(metadata, protocol, mapping=None):
             valid = not isinstance(value, bool) and isinstance(value, int) and value > 0
         if valid:
             known[field] = copy.deepcopy(value)
-            evidence[field] = {"status": "unsupported" if value is False else "supported", "source": "provider_metadata", "field": path}
+            negative = value is False or (field == "reasoning_efforts" and not value)
+            evidence[field] = {"status": "unsupported" if negative else "supported", "source": "provider_metadata", "field": path}
     if not isinstance(metadata, dict):
         return known, evidence
     explicit = metadata.get("capabilities", {})
@@ -71,6 +80,28 @@ def _facts(metadata, protocol, mapping=None):
     for field in _FIELDS - _BOOL_FIELDS:
         if field in metadata:
             fact(field, metadata[field], field)
+    if "reasoning_efforts" not in known:
+        # A parameter name, model name or generic "thinking" flag cannot
+        # establish an enum. Read only the provider's actual options.
+        for owner, prefix in ((metadata, ""), (explicit, "capabilities.")):
+            if not isinstance(owner, dict):
+                continue
+            for key in ("supported_reasoning_efforts", "reasoning_effort_values",
+                        "supported_thinking_levels", "supportedThinkingLevels", "thinkingLevels"):
+                if key in owner and "reasoning_efforts" not in known:
+                    fact("reasoning_efforts", owner[key], prefix + key)
+            reasoning = owner.get("reasoning")
+            if isinstance(reasoning, dict) and "reasoning_efforts" not in known:
+                fact("reasoning_efforts", reasoning.get("efforts"), prefix + "reasoning.efforts")
+    if protocol == "anthropic" and isinstance(explicit, dict) and isinstance(explicit.get("effort"), dict):
+        effort = explicit["effort"]
+        if effort.get("supported") is False:
+            fact("reasoning_efforts", [], "capabilities.effort.supported")
+        elif effort.get("supported") is True:
+            levels = [name for name in ("low", "medium", "high", "xhigh", "max")
+                      if isinstance(effort.get(name), dict) and effort[name].get("supported") is True]
+            if levels or any(level in effort for level in ("low", "medium", "high", "xhigh", "max")):
+                fact("reasoning_efforts", levels, "capabilities.effort")
     if protocol == "gemini":
         for source, target in (("inputTokenLimit", "max_input_tokens"), ("outputTokenLimit", "max_output_tokens"),
                                ("maxTemperature", "max_temperature"), ("thinking", "thinking")):
@@ -79,6 +110,10 @@ def _facts(metadata, protocol, mapping=None):
         if isinstance(metadata.get("temperature"), (int, float)) and not isinstance(metadata.get("temperature"), bool):
             fact("temperature", True, "temperature")
     if protocol == "ollama":
+        controls = metadata.get("thinking")
+        if isinstance(controls, dict) and isinstance(controls.get("values"), list):
+            choices = [str(v).lower() if type(v) is bool else v for v in controls["values"]]
+            fact("reasoning_efforts", choices, "thinking.values")
         if isinstance(explicit, list):
             for field in ("vision", "tools", "thinking"):
                 if field in explicit:

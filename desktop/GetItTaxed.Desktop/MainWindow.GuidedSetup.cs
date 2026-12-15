@@ -135,6 +135,7 @@ public partial class MainWindow
         currentProfile.Key?.Dispose();
         currentProfile.Key = null;
         ConnectionEdited();
+        RefreshReasoningSelection();
     }
 
     private void ConnectionEdited()
@@ -218,7 +219,8 @@ public partial class MainWindow
 
     private void ShowListing(ProfileDraft draft, JsonObject result, bool automatic)
     {
-        draft.Listings = result["models"] as JsonArray;
+        draft.Listings = result.Flag("complete") && !result.Flag("stale") ? result["models"] as JsonArray : null;
+        if (!string.IsNullOrWhiteSpace(ProfileModel.Text)) ApplyModelHints(ProfileModel.Text);
         SuggestionBar.Children.Clear();
         string error = result.Text("refresh_error");
         if (!result.Flag("complete") || result.Flag("stale") || draft.Models.Length == 0)
@@ -240,26 +242,6 @@ public partial class MainWindow
 
     private void ApplyModelHints(string id)
     {
-        if (autoCapabilities?.IsChecked != true || currentProfile is not { } draft || id.Length == 0) return;
-        CaptureProfile();
-        if (draft.Listings?.OfType<JsonObject>().FirstOrDefault(m => m.Text("id") == id) is not { } listing) return;
-        if (listing["capabilities"] is JsonObject facts && facts.Count > 0) ApplyDiscoveredCapabilities(draft, listing);
-        ApplyDocumentedEffort(draft);
-    }
-
-    private void ApplyDocumentedEffort(ProfileDraft draft)
-    {
-        string id = draft.Model;
-        // Only a documented model on the official service gets this fallback.
-        if (draft.Protocol == "openai_responses" && draft.Endpoint.TrimEnd('/') == Services[0].Address &&
-            id == "gpt-5.4-mini" && SupportedEfforts.Text.Length == 0)
-        {
-            SupportedEfforts.Text = "none, low, medium, high, xhigh";
-            RebuildEffortChoices(draft.Effort);
-            draft.Original["capability_identity"] = CapabilityIdentity(draft);
-            var evidence = draft.Original["capability_evidence"] as JsonObject;
-            if (evidence == null) draft.Original["capability_evidence"] = evidence = new();
-            evidence["reasoning_efforts"] = new JsonObject { ["status"] = "supported", ["source"] = "provider_documentation" };
-        }
+        if (id.Length > 0 && id == ProfileModel.Text) RefreshReasoningSelection();
     }
 }

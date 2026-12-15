@@ -11,6 +11,7 @@ Choose **GetItTaxed-0.8.2-Setup.exe** and leave automatic selection on. From Win
 
 ## What changed
 
+- Choose a model in **Connect AI** to see its reasoning choices. Leave **Automatic** selected for the service default. The options update when you switch models.
 - Windows can read nested folders inside RAR files. The app checks file contents before counting a matching archive and its extracted folder once. When copies disagree, choose one complete source. Keep unrelated copies out of the source folder.
 - For supported price and sales return tables, open **Clarify a template instruction in a new copy → Find calculation choices**. Pick the calculation you mean and review the exact wording. The app writes a separate template after approval.
 - Interrupted AI planning can retry the failed step, keep a checked proposal for review and divide some large requests into smaller sections. Retries use your existing allowance and may cost money. You can set a longer wait in **Connect AI**. New connections allow five minutes for a response.

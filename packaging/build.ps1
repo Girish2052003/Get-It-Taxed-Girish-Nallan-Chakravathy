@@ -160,7 +160,14 @@ if (-not $SkipInstaller) {
     $desktopData = Join-Path $out 'installed-demo'
     $desktopDemo = Start-Process -FilePath $installedLauncher -ArgumentList @('--integration-test',"`"$desktopData`"") -PassThru
     if (-not $desktopDemo.WaitForExit(240000)) { $desktopDemo.Kill(); throw 'Installed desktop audit timed out' }
-    if ($desktopDemo.ExitCode -ne 0) { throw 'Installed desktop-to-engine audit failed' }
+    if ($desktopDemo.ExitCode -ne 0) {
+        $demoFailure = Join-Path $desktopData 'desktop-health-failed.txt'
+        if (Test-Path -LiteralPath $demoFailure -PathType Leaf) {
+            $detail = ([IO.File]::ReadAllText($demoFailure) -replace '[\r\n]', ' ')
+            Write-Host ('Isolated desktop check - ' + $detail.Substring(0, [Math]::Min(360, $detail.Length)))
+        }
+        throw 'Installed desktop-to-engine audit failed'
+    }
     python (Join-Path $root 'scripts/verify_demo.py') $desktopData
     if ($LASTEXITCODE -ne 0) { throw 'Installed desktop output verification failed' }
     $aliaOptions = @()

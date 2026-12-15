@@ -13,7 +13,7 @@ import re
 NATIVE = {
     "connection_feedback": "provider_workflow.inline_pending_pass_failure stale_failed_model_test_discarded",
     "remove_and_reconnect": "provider_workflow.same_service_reselected provider_workflow.removed_saved_connection",
-    "model_discovery": "provider_setup_before_model_selection catalogue_with_unsaved_key_and_blank_model",
+    "model_discovery": "provider_setup_before_model_selection catalogue_with_unsaved_key_and_blank_model provider_workflow.model_specific_reasoning_picker",
     "key_handling": "provider_workflow.isolated_dpapi_round_trip provider_workflow.masked_key_indicator",
     "save_choices": "provider_workflow.network_and_runtime_drafts_preserved provider_workflow.active_audit_preserved live_activity.limit_persisted_in_isolation",
     "model_capacity": "provider_workflow.model_effort_and_65536_saved provider_workflow.known_output_bound_checked",
@@ -28,7 +28,7 @@ NATIVE = {
     "pace": "workspace.windows_personalization.medium_default workspace.windows_personalization.pace_round_trip workspace.windows_personalization.closed_selector_wheel",
     "customize": "workspace.windows_personalization.installed_font_and_restore workspace.windows_personalization.appearance_only_autosave workspace.windows_personalization.search_grouping",
 }
-ENGINE = {"app_guide": 6, "audit_activity": 2, "audit_history": 6, "guided_results": 4,
+ENGINE = {"app_guide": 6, "audit_activity": 2, "audit_history": 6, "guided_results": 4, "model_catalog": 13,
           "three_mode_application": 4, "extracted_copies": 4, "source_archives": 10, "planning_capacity_recovery": 21, "inventory_feedback": 4, "provider_output_capacity": 7,
           "observed_precision": 5, "explicit_price_variation": 11, "sales_return_reports": 16,
           "universal_audit_publication": 1, "universal_audit_scheme": 1, "universal_audit_reports": 5,

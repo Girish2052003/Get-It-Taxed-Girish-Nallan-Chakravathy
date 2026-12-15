@@ -342,14 +342,13 @@
 
                                     <TextBlock x:Name="ModelStatus" Style="{StaticResource Hint}" Margin="0,6,0,0" />
                                     <WrapPanel x:Name="SuggestionBar" />
-                                    <Expander Header="Reasoning and reply length" Margin="0,12,0,0">
+                                    <TextBlock Text="How much should the model think?" Style="{StaticResource FieldLabel}" />
+                                    <ComboBox x:Name="ProfileEffort" DisplayMemberPath="Label" SelectedValuePath="Value"
+                                              AutomationProperties.Name="Model reasoning effort" />
+                                    <TextBlock x:Name="EffortAdvice" Style="{StaticResource Hint}" Margin="0,6,0,0" />
+                                    <Expander Header="Reply length and thinking budget" Margin="0,12,0,0">
                                         <StackPanel>
                                             <TextBlock Text="Keep the suggested limits to start. Longer replies and deeper thinking can cost more." Style="{StaticResource Hint}" />
-                                            <TextBlock Text="Reasoning effort" Style="{StaticResource FieldLabel}" />
-                                                    <ComboBox x:Name="ProfileEffort" DisplayMemberPath="Label" SelectedValuePath="Value"
-                                                              AutomationProperties.Name="Model reasoning effort" />
-
-                                            <TextBlock x:Name="EffortAdvice" Style="{StaticResource Hint}" />
                                             <StackPanel x:Name="ThinkingChoices">
                                                 <TextBlock Text="Thinking budget" Style="{StaticResource FieldLabel}" />
                                                     <TextBox x:Name="ProfileThinking" AutomationProperties.Name="Model thinking token budget" />

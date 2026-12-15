@@ -41,7 +41,7 @@ public partial class MainWindow
         });
         autoCatalogue = new CheckBox { Content = "Keep the model list up to date", IsChecked = true };
         autoCapabilities = new CheckBox { Content = "Check what a model supports when I select it", IsChecked = true };
-        autoCapabilities.Checked += (_, _) => QueueModelDiscovery();
+        autoCapabilities.Checked += (_, _) => { RefreshReasoningSelection(); QueueModelDiscovery(); };
         catalogueMinutes = new TextBox { Text = "60", Width = 90, HorizontalAlignment = HorizontalAlignment.Left };
         panel.Children.Add(autoCatalogue); panel.Children.Add(autoCapabilities);
         panel.Children.Add(LocalLabel("Refresh interval in minutes")); panel.Children.Add(catalogueMinutes);
@@ -71,7 +71,19 @@ public partial class MainWindow
             field.Unchecked += (_, _) => DiscoveryInputChanged();
         }
         var modelText = System.ComponentModel.DependencyPropertyDescriptor.FromProperty(ComboBox.TextProperty, typeof(ComboBox));
-        EventHandler changed = (_, _) => DiscoveryInputChanged();
+        EventHandler changed = (_, _) => { RefreshReasoningSelection(); DiscoveryInputChanged(); };
+        ProfileEffort.SelectionChanged += (_, _) =>
+        {
+            if (loadingProfile) return;
+            if (ChoiceId(ProfileProtocol) == "gemini" && ChoiceId(ProfileEffort).Length > 0)
+                ProfileThinking.Text = "";
+            UpdateEffortAdvice();
+        };
+        ProfileThinking.TextChanged += (_, _) =>
+        {
+            if (!loadingProfile && ChoiceId(ProfileProtocol) == "gemini" && !string.IsNullOrWhiteSpace(ProfileThinking.Text))
+                ProfileEffort.SelectedValue = "";
+        };
         modelText.AddValueChanged(ProfileModel, changed);
         Closed += (_, _) => modelText.RemoveValueChanged(ProfileModel, changed);
         ProfileKey.PasswordChanged += (_, _) => DiscoveryAccountChanged();
@@ -188,6 +200,7 @@ public partial class MainWindow
         // changed. A revision guard avoids storing or comparing plaintext keys.
         currentProfile?.Original.Remove("capability_identity");
         if (currentProfile is { } draft) draft.CatalogueConnection = "";
+        RefreshReasoningSelection();
         DiscoveryInputChanged();
     }
 
@@ -316,25 +329,41 @@ public partial class MainWindow
 
     private void ApplyDiscoveredCapabilities(ProfileDraft draft, JsonObject result)
     {
-        if (result["capabilities"] is not JsonObject detected) return;
+        if (result["capabilities"]?.DeepClone() is not JsonObject detected) return;
+        var evidence = result["evidence"]?.DeepClone() as JsonObject ?? new();
+        // Many detail endpoints return only an identifier. A fresh catalogue
+        // is still evidence for this exact connection and selection.
+        if (!detected.ContainsKey("reasoning_efforts") && !result.Flag("stale") &&
+            evidence["thinking"].Text("status") != "unsupported" &&
+            SelectedListing(draft) is { } listing && listing["capabilities"]?["reasoning_efforts"] is JsonArray levels)
+        {
+            detected["reasoning_efforts"] = levels.DeepClone();
+            evidence["reasoning_efforts"] = listing["evidence"]?["reasoning_efforts"]?.DeepClone();
+        }
+        if (evidence["thinking"].Text("status") == "unsupported" && !detected.ContainsKey("reasoning_efforts"))
+        {
+            detected["reasoning_efforts"] = new JsonArray();
+            evidence["reasoning_efforts"] = evidence["thinking"]!.DeepClone();
+        }
+        if (!detected.ContainsKey("reasoning_efforts") && draft.Original.Text("capability_identity") == CapabilityIdentity(draft)
+            && draft.Original["capability_evidence"]?["reasoning_efforts"].Text("source") == "provider_documentation"
+            && draft.Original["capabilities"]?["reasoning_efforts"] is JsonArray documented)
+        {
+            detected["reasoning_efforts"] = documented.DeepClone();
+            evidence["reasoning_efforts"] = draft.Original["capability_evidence"]!["reasoning_efforts"]!.DeepClone();
+        }
         var capabilities = draft.Original["capabilities"] as JsonObject ?? new JsonObject();
         if (draft.Original["capabilities"] is null) draft.Original["capabilities"] = capabilities;
         // A successful fresh metadata response can withdraw an earlier declaration.
         // Only previously discovered fields are reset; unrelated manual declarations stay available.
         if (draft.Original["capability_evidence"] is JsonObject previous)
         {
-            if (previous["reasoning_efforts"].Text("source") == "provider_documentation" && !detected.ContainsKey("reasoning_efforts") &&
-                result["evidence"] is JsonObject evidence)
-            {
-                detected["reasoning_efforts"] = new JsonArray(ParseEfforts(draft.Efforts).Select(x => (JsonNode?)JsonValue.Create(x)).ToArray());
-                evidence["reasoning_efforts"] = previous["reasoning_efforts"]!.DeepClone();
-            }
             foreach (var field in previous.Where(pair => pair.Value.Text("status") != "unknown" && !detected.ContainsKey(pair.Key)).Select(pair => pair.Key).ToArray())
                 ClearDerivedCapability(capabilities, field);
         }
         foreach (var pair in detected) capabilities[pair.Key] = pair.Value?.DeepClone();
         draft.Original["capability_identity"] = CapabilityIdentity(draft);
-        draft.Original["capability_evidence"] = result["evidence"]?.DeepClone();
+        draft.Original["capability_evidence"] = evidence;
         if (detected.ContainsKey("vision")) SupportsVision.IsChecked = detected.Flag("vision");
         if (detected.ContainsKey("structured_output")) SupportsStructuredOutput.IsChecked = detected.Flag("structured_output");
         if (detected.ContainsKey("temperature")) SupportsTemperature.IsChecked = detected.Flag("temperature");
@@ -349,6 +378,7 @@ public partial class MainWindow
             && long.TryParse(ProfileTokens.Text, out long current) && current > limit)
             ProfileTokens.Text = limit.ToString(CultureInfo.InvariantCulture);
         ApplyDocumentedEffort(draft);
+        UpdateEffortAdvice();
         CaptureProfile();
         RefreshCapabilityInputs();
     }
