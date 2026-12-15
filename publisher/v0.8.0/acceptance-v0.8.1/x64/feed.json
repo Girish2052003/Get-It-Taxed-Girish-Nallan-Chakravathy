@@ -1,0 +1,10 @@
+{
+  "release": {
+    "version": "0.8.1",
+    "platform": "win-x64",
+    "sha256": "1cf0134028eb8f9a150d8f06697f41fff795f4ff89a69d142cc7cd756d9eed3b",
+    "download_url": "https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.8.1/GetItTaxed-0.8.1.gitu",
+    "release_notes": "Get It Taxed 0.8.1. See the bundled docs/RELEASE-NOTES.md and docs/RELEASE-VALIDATION.md for changes, measured acceptance and remaining limitations."
+  },
+  "signature": "Z5dZRdn+A4ckidO2+pw/iN+i48c/xRVcZHHN+gc+Sxe8ginIVHiI4eFF4oHNihXHIl5pfXwUVmC9LONTWxNnBQ=="
+}
