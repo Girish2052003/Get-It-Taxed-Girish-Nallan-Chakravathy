@@ -10,7 +10,7 @@ The app opened on all five target systems. All eight installer checks passed. Th
 
 GitHub verified the signatures and rebuilt the updates from the tested files. The release checks covered 26 upgrade and rollback cases, five installer transitions from the earlier signing key and five native package inspections. The 0.7.3 packages were used only to test the next update and rollback. The public release is [0.7.2](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/tag/v0.7.2).
 
-The online delivery checks run separately after publication. Windows Authenticode certification is separate from signed app updates.
+All 25 online delivery jobs passed. The previous clients were checked against the feed for their own signing key. Windows Authenticode certification is separate from signed app updates.
 
 ## Desktop checks
 
