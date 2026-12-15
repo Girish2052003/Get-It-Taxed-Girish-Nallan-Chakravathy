@@ -1547,6 +1547,10 @@ class Application:
             if not expected_inventory_digest:
                 if not source_directory.is_dir():
                     raise PlanError("The selected SOURCE folder is not readable and no committed inventory is available.")
+                if record.get("guided_output"):
+                    from .audit_activity import typical_duration
+                    duration = typical_duration(directory.parent, self.record(run_id))
+                    self._update(run_id, typical_seconds=duration)
                 self._update(run_id, status="indexing")
                 # Preserve interrupted legacy captures. Re-index to a fresh cache
                 # rather than trusting their uncommitted root or overwriting them.

@@ -182,6 +182,10 @@ class ThreeModeApplicationTests(unittest.TestCase):
                 if mode != "agentic":
                     self.assertEqual([], observed["requests"])
                 else:
+                    compact = app.dispatch("audit.status", {"run_id": record["run_id"], "compact": True})
+                    self.assertTrue(any(event["summary"].get("requirements") == 2 for event in compact["usage"]["events"]))
+                    self.assertTrue(any(event["summary"].get("accepted") is True for event in compact["usage"]["events"]))
+                    self.assertNotIn("Sum the Amount column", json.dumps(compact["usage"]))
                     self.assertTrue(observed["tool_requested"])
                     self.assertTrue(observed["requests"])
                 directory = app._run_path(record["run_id"])

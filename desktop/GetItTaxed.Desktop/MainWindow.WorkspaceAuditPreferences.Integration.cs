@@ -41,7 +41,7 @@ public partial class MainWindow
         auditPreferenceCompany.Text = company;
         await ClickPreferencesReviewAsync();
         LearningRequire(ModeHasProviders() && SelectedAuditMode == "agentic" &&
-            auditModeRecommendation.Text?.Contains("ALIA suggests: GO Partial Agentic", StringComparison.Ordinal) is true,
+            auditModeRecommendation.Text?.Contains("ALIA suggests: " + AuditModes.Single(entry => entry.Id == "hybrid").Label, StringComparison.Ordinal) is true,
             "Mode advice ignored the reviewed role assignments.");
         ClearAuditPreferences();
         LearningRequire(!ModeHasProviders(), "Role advice leaked out of the selected profile.");

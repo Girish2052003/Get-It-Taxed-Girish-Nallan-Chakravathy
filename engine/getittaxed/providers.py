@@ -603,18 +603,31 @@ class ProviderGateway:
                     raise ProviderError("The model response did not contain a complete answer.") from exc
             else:
                 text = _native_answer(protocol, response, metadata)
+            if isinstance(text, str):
+                result = parse_json(text)
+            elif protocol == "json_http" and isinstance(text, (dict, list)):
+                result = text
+            else:
+                raise ProviderError("The model answer is not JSON text or a JSON value.")
+            _validate_shape(result, schema)
+            # Forward counts and a review decision only. No private analysis,
+            # prompt, tool arguments, proposed cell values or provider prose.
+            if isinstance(result, dict):
+                metadata["summary"] = {key: len(result[key]) for key in ("requirements", "tasks", "cells", "issues")
+                                       if isinstance(result.get(key), list)}
+                if type(result.get("accepted")) is bool:
+                    metadata["summary"]["accepted"] = result["accepted"]
+                if isinstance(result.get("deterministic"), dict):
+                    metadata["summary"]["requested_check"] = True
+            return result
+        except ProviderError:
+            if not metadata["capacity_limited"] and metadata["completion_state"] != "incomplete":
+                metadata["unusable"] = True
+            raise
         finally:
             # Keep one redacted receipt, including any conflicting block status.
             if callable(record_response):
                 record_response(metadata)
-        if isinstance(text, str):
-            result = parse_json(text)
-        elif protocol == "json_http" and isinstance(text, (dict, list)):
-            result = text
-        else:
-            raise ProviderError("The model answer is not JSON text or a JSON value.")
-        _validate_shape(result, schema)
-        return result
 
     def list_models(self, profile):
         profile = copy.deepcopy(profile)

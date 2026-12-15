@@ -8,6 +8,7 @@ namespace GetItTaxed.Desktop;
 public partial class MainWindow
 {
     private readonly Queue<string> activityLines = new();
+    private string latestReply = "";
     private string activityRun = "", lastPhase = "", lastActivity = "";
     private int lastReceipt, firstCount, firstElapsed;
     private bool announceFinish;
@@ -75,6 +76,48 @@ public partial class MainWindow
         while (activityLines.Count > 120) activityLines.Dequeue();
     }
 
+    private static string DescribeReply(JsonNode receipt)
+    {
+        if (receipt.Text("outcome") == "capacity") return "The reply reached the model limit.";
+        if (receipt.Text("outcome") == "incomplete") return "Reply incomplete.";
+        if (receipt.Text("outcome") == "unusable") return "The reply could not be used.";
+        var parts = new List<string>();
+        var detail = receipt["summary"] as JsonObject;
+        if (detail is not null)
+        {
+            if (detail.ContainsKey("accepted")) parts.Add(detail.Flag("accepted") ? "AI reviewer agreed" : "AI reviewer requested changes");
+            if (detail.Flag("requested_check")) parts.Add("requested a local calculation");
+            foreach (string key in new[] { "requirements", "tasks", "cells", "issues" })
+                if (detail.ContainsKey(key)) parts.Add($"{key} {detail.Number(key):N0}");
+        }
+        return parts.Count == 0 ? "Reply received. The app checks it before use."
+            : "AI proposal  ·  " + string.Join("  ·  ", parts) + ". Subject to verification.";
+    }
+
+    private void RunHelp_Click(object sender, RoutedEventArgs args)
+    {
+        if (!guideOpen) GuideToggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        bool capacity = ActiveRunMessage.Text.Contains("ran out of room", StringComparison.OrdinalIgnoreCase);
+        ShowTopic(Topics.Single(t => t.Title == (capacity ? "Thinking and cost" : "Review reports")), 0);
+        GuidePanel.BringIntoView();
+    }
+
+    private async void ReviewRun_Click(object sender, RoutedEventArgs args)
+    {
+        if (activeRunId is not string id) return;
+        await ExecuteUiAsync(async () =>
+        {
+            await NavigateBehaviorPageAsync("History");
+            await RefreshHistoryAsync();
+            if (HistoryRows.FirstOrDefault(row => row.RunId == id) is not { } target)
+                throw new UserInputException("This audit is no longer in history.");
+            if (!HistoryGrid.Items.Contains(target)) HistoryFilter.Clear();
+            HistoryGrid.SelectedItem = target;
+            await LoadHistoryDetailsAsync(id);
+            if (SelectedHistoryId == id) HistoryDetailsTitle.BringIntoView();
+        });
+    }
+
     private void RenderRunActivity(string status, string message, int done, int total)
     {
         if (activeRun is null) return;
@@ -84,7 +127,7 @@ public partial class MainWindow
         {
             activityRun = id;
             activityLines.Clear();
-            lastPhase = lastActivity = "";
+            lastPhase = lastActivity = latestReply = "";
             lastReceipt = 0;
             announceFinish = false;
         }
@@ -107,13 +150,8 @@ public partial class MainWindow
             {
                 "planner" => "Planning", "verifier" => "Independent check", "repair" => "Repair", _ => "AI"
             };
-            string outcome = receipt.Text("outcome") switch
-            {
-                "complete" => "Reply received. The app checks it before use.",
-                "capacity" => "The reply reached the model limit.",
-                "incomplete" => "Reply incomplete.", _ => "Reply received without a finish reason."
-            };
-            AddActivity($"{role}  ·  {outcome}");
+            latestReply = $"{role}  ·  {DescribeReply(receipt)}";
+            AddActivity(latestReply);
         }
         if (RunIsBusy(activeRun)) announceFinish = true;
         if (!changed && active && Environment.TickCount64 < nextActivityPaint) return;
@@ -127,12 +165,23 @@ public partial class MainWindow
             else RunActivity.ScrollToVerticalOffset(offset);
         }
         RunNext.Text = NextPhase(status);
+        RunHelp.Visibility = status is "waiting" or "failed" or "partial" ? Visibility.Visible : Visibility.Collapsed;
+        ReviewRun.Visibility = !RunIsBusy(activeRun) && status is "partial" or "waiting" or "failed" or "verified"
+            ? Visibility.Visible : Visibility.Collapsed;
+        int usual = activeRun.Number("typical_seconds");
         string time = active ? "Estimating time as work progresses" : "";
+        if (active && usual > elapsed)
+            time = $"Estimated finish {DateTime.Now.AddSeconds(usual - elapsed):g} from similar audits";
+
         if (active && done > firstCount && total > done && elapsed - firstElapsed >= 3)
         {
             double remaining = (double)(elapsed - firstElapsed) * (total - done) / (done - firstCount);
             if (remaining is > 0 and < 31536000)
-                time = $"This step may finish around {DateTime.Now.AddSeconds(remaining):t} (about {ClockTime((int)Math.Ceiling(remaining))} left)";
+            {
+                string step = status == "running" ? "Checks" : "This step";
+                string estimate = $"{step} may finish around {DateTime.Now.AddSeconds(remaining):t} (about {ClockTime((int)Math.Ceiling(remaining))} left)";
+                time = usual > elapsed ? time + "  ·  " + estimate : estimate + (status == "running" ? ", then saving" : "");
+            }
         }
         if (!active && DateTimeOffset.TryParse(activeRun.Text("updated_at"), out var end))
             time = $"{(status is "verified" or "partial" ? "Finished" : "Stopped")} {end.LocalDateTime:g}";
@@ -143,6 +192,9 @@ public partial class MainWindow
             : usage.Flag("temporarily_unavailable") ? "Checking AI usage…"
             : usage?["requests"] is null ? "No AI requests recorded yet"
             : $"{Metric(usage, "requests")} AI requests  ·  Reported tokens  ·  In {Metric(usage, "input_tokens")}  ·  Out {Metric(usage, "output_tokens")}  ·  Reasoning {Metric(usage, "reasoning_tokens")}";
+        if (active) RunTiming.Text += $"  ·  Updated {DateTime.Now:T}";
+        if (latestReply.Length > 0 && activeRun.Text("execution_mode") != "deterministic")
+            RunUsage.Text += Environment.NewLine + latestReply;
         RequestDetails.Text = (usage?["requests"] is null ? "" :
             $"{Metric(usage, "reserved")} of {Metric(usage, "token_limit")} tokens reserved  ·  Request limit {Metric(usage, "request_limit")}.\n" +
             "Reservations protect your budget. A dash means usage was not reported. Reasoning may be included in output.") +

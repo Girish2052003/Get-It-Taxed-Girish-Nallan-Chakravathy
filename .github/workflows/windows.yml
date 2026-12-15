@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   prepare-upgrade:
-    if: github.repository == 'Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy' && github.event_name == 'push' && github.event.before == '22958e900178b8118e1320c1463a0bb35918ed34'
+    if: github.repository == 'Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy' && github.event_name == 'push' && github.event.before == '8a27d4dee7e40a14b7c65dbbbaa12e2dc33f97ae'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -597,10 +597,12 @@ jobs:
       env:
         PYTHONPATH: engine
       run: python -B scripts/verify_v07_matrix.py --directory incoming --commit "$GITHUB_SHA" --run "$GITHUB_RUN_ID" --output results/installed-assessment.json
+    - name: Require 0.8.1 fixes on every installed Windows target
+      run: python -B scripts/verify_windows_081.py --directory incoming --commit "$GITHUB_SHA" --run "$GITHUB_RUN_ID" --matrix results/installed-assessment.json --output results/windows-081-checks.json
     - uses: actions/upload-artifact@v4
       with:
         name: Installed-assessment
-        path: results/installed-assessment.json
+        path: results/*.json
         if-no-files-found: error
   strict:
     needs: installed-evidence
@@ -633,7 +635,7 @@ jobs:
   stage:
     name: Prepare Windows 0.8.1 draft for offline signing
     needs: [strict, installed-evidence, prepare-upgrade]
-    if: github.repository == 'Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.before == '22958e900178b8118e1320c1463a0bb35918ed34'
+    if: github.repository == 'Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.before == '8a27d4dee7e40a14b7c65dbbbaa12e2dc33f97ae'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:

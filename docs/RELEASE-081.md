@@ -20,3 +20,19 @@ Download **GetItTaxed-0.8.1-Setup.exe** and leave automatic selection on. If you
 [Windows guide](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/blob/main/docs/FIRST-START.md)
 
 Live validation on customer records and independent user acceptance remain open. Provider simulations and sample workbooks cannot establish correctness for every account, source or template.
+
+## Checks before signing
+
+The Windows build runs [this additional check](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/blob/main/scripts/verify_windows_081.py) before creating the release draft. The release includes the results in **windows-081-checks.json**. A missing test or a failed check blocks this step.
+
+| What to check | Evidence |
+| --- | --- |
+| Test a connection, find models, remove and reconnect, identify a saved key | Installed Windows controls, local test service and protected sample key |
+| Save choices without sharing data or changing an active run | Stored settings read back from the app |
+| Show activity, estimates, replies, usage, pauses and the next step | Live run card, controlled reply counts, progress and completed audits |
+| Keep work while refreshing, changing model or recovering from a long reply | Saved drafts, retained work and charges, smaller requests and safe stops |
+| Follow the chat, go back, select themes, fonts and speed, edit learning settings | Displayed Windows controls and checked message boundaries |
+| Run each mode, calculate and save the filled template, separate details, review missing figures | Reopened sample workbooks, calculations, formulas, evidence and branch links |
+| Remove one audit or all while keeping exported results | Confirmation screens, restart and interrupted removal checks |
+
+The card summarizes AI proposals and checks without exposing private reasoning. For similar past runs it can estimate the finish time. A first run can show an estimate for just the current step. Choose **Review findings** to open that audit directly. Presets under **Time and usage limits** save immediately for future audits. Use **Save settings** for exact edits and review any data sharing separately.

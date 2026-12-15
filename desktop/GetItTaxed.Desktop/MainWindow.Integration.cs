@@ -29,6 +29,7 @@ public partial class MainWindow
         try
         {
             LoadSettings(original);
+            evidence["live_activity"] = await ExerciseRunCardAsync(original);
             evidence["provider_workflow"] = await ExerciseProviderWorkflowAsync();
             autoCatalogue!.IsChecked = false; autoCapabilities!.IsChecked = false;
             ProvidersNavigation.IsChecked = true;
@@ -333,6 +334,7 @@ public partial class MainWindow
             evidence["learning_controls"] = await ExerciseLearningControlsAsync(client, demonstration);
             evidence["adaptive_workspace"] = await ExerciseAdaptiveWorkspaceBindingsAsync(client, demonstration);
             evidence["workspace"] = await ExerciseWorkspaceAsync(client, demonstration, dataDirectory, original);
+            evidence["guide_navigation"] = true; // ExerciseWorkspaceAsync runs CheckGuideConversation on the displayed window.
             evidence["alia"] = await ExerciseAliaBindingsAsync(client, demonstration, dataDirectory);
             return evidence;
         }

@@ -159,6 +159,8 @@
                                 </Expander>
                                 <WrapPanel Margin="0,14,0,0">
                                     <Button x:Name="ActiveResult" Content="Open Excel results" Style="{StaticResource PrimaryButton}" Click="OpenExcelResults_Click" Visibility="Collapsed" Margin="0,0,8,6" />
+                                    <Button x:Name="ReviewRun" Content="Review findings" Click="ReviewRun_Click" Visibility="Collapsed" Margin="0,0,8,6" />
+                                    <Button x:Name="RunHelp" Content="Help me with this" Click="RunHelp_Click" Visibility="Collapsed" Margin="0,0,8,6" />
                                     <Button x:Name="CancelAuditButton" Content="Cancel audit" Click="CancelAudit_Click" Margin="0,0,8,6" />
                                     <Button x:Name="ResumeAuditButton" Content="Resume audit" Click="ResumeAudit_Click" Margin="0,0,8,6" />
                                     <Button x:Name="RetainedModelsButton" Content="Choose models for this audit" Click="RetainedModels_Click" Margin="0,0,8,6" />
@@ -497,12 +499,16 @@
                         <Expander Header="Time and usage limits" Margin="0,2,0,16" HorizontalContentAlignment="Stretch">
                             <StackPanel Margin="4,12,4,6">
 
+                                <TextBlock x:Name="RunChoiceStatus" Text="Choose a preset to save it for future audits. Use Save settings for exact values." Style="{StaticResource Hint}" AutomationProperties.LiveSetting="Polite" />
                                 <TextBlock Text="How long can an audit run?" Style="{StaticResource FieldLabel}" />
                                 <WrapPanel x:Name="TimePresets" />
                                 <TextBlock Text="AI usage per audit" Style="{StaticResource FieldLabel}" />
                                 <WrapPanel x:Name="UsagePresets" />
                                 <TextBlock Text="A token is a small piece of text. A higher limit lets AI read and write more. Your provider may charge more." Margin="0,6,0,8" Style="{StaticResource Hint}" />
                                 <Expander Header="Exact limits and processing speed"><StackPanel>
+                                <TextBlock Text="How much material should AI read at once?" Style="{StaticResource FieldLabel}" />
+                                <WrapPanel x:Name="PagePresets" />
+                                <TextBlock Text="Smaller pages give the model room to reply. Automatic sizing uses the selected size as a starting point. This is data size in bytes, separate from the model’s token limit." Margin="0,6,0,8" Style="{StaticResource Hint}" />
                                 <CheckBox x:Name="AutomaticPlanningPages" ContentTemplate="{StaticResource WrappedOption}" Content="Adjust the amount of data sent to the model automatically" Margin="0,0,0,12" />
                                 <Grid>
                                     <Grid.ColumnDefinitions>

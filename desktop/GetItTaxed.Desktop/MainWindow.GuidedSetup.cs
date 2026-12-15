@@ -41,13 +41,18 @@ public partial class MainWindow
         AddDiscoveryButton(CompanyChoices, "Use this PC", () => NavigateBehaviorPageAsync("Local models"));
         foreach (var (label, seconds) in new[] { ("30 minutes", 1800), ("2 hours", 7200), ("8 hours", 28800) })
         {
-            var limit = AddDiscoveryButton(TimePresets, label, () => { RunTimeout.Text = seconds.ToString(); return Task.CompletedTask; });
+            var limit = AddDiscoveryButton(TimePresets, label, () => SaveLimitChoiceAsync("run_timeout_seconds", seconds, label));
             limit.SetBinding(IsEnabledProperty, new System.Windows.Data.Binding("IsEnabled") { Source = RunTimeout });
         }
         foreach (var (label, count) in new[] { ("Light · 100k", 100000), ("Standard · 1M", 1000000), ("Extended · 2M", 2000000) })
         {
-            var limit = AddDiscoveryButton(UsagePresets, label, () => { MaxRunTokens.Text = count.ToString(); return Task.CompletedTask; });
+            var limit = AddDiscoveryButton(UsagePresets, label, () => SaveLimitChoiceAsync("max_tokens_per_run", count, label));
             limit.SetBinding(IsEnabledProperty, new System.Windows.Data.Binding("IsEnabled") { Source = MaxRunTokens });
+        }
+        foreach (var (label, bytes) in new[] { ("Small · 8 KiB", 8192), ("Large · 32 KiB", 32768), ("Largest · 64 KiB", 65536) })
+        {
+            var limit = AddDiscoveryButton(PagePresets, label, () => SaveLimitChoiceAsync("planning_page_bytes", bytes, label));
+            limit.SetBinding(IsEnabledProperty, new System.Windows.Data.Binding("IsEnabled") { Source = PlanningPageBytes });
         }
         foreach (int tokens in new[] { 2048, 4096, 8192, 16384, 32768, 65536, 128000, 131072, 262144 })
         {
