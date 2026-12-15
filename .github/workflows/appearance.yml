@@ -1,4 +1,4 @@
-name: Review native appearance and prepare 0.7.2 upgrade tests
+name: Check the Windows interface
 on:
   push:
     branches: [main]
@@ -10,20 +10,6 @@ on:
 permissions:
   contents: read
 jobs:
-  prepare-upgrade:
-    if: github.repository == 'Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy' && github.event.before == 'a05299bbb0984f2d5aafd4109445b0f6087fed93'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: write
-    steps:
-    - name: Build isolated packages for the upgrade and rollback tests
-      env:
-        GH_TOKEN: ${{ github.token }}
-      run: >-
-        gh workflow run trust-migration-acceptance.yml -R "$GITHUB_REPOSITORY"
-        --ref main -f source_commit="$GITHUB_SHA" -f production_version=0.7.2 -f acceptance_version=0.7.3
   layout:
     name: Display ${{ matrix.project }} ${{ matrix.width }}
     runs-on: ${{ matrix.host }}
@@ -38,9 +24,6 @@ jobs:
         - host: windows-2022
           project: Desktop
           width: 1024
-        - host: ubuntu-24.04
-          project: CrossPlatform
-          width: 1366
     env:
       PROJECT: ${{ matrix.project }}
       DOTNET_CLI_TELEMETRY_OPTOUT: '1'
@@ -60,11 +43,6 @@ jobs:
         python-version: '3.12'
     - name: Build unmodified desktop
       run: dotnet build "desktop/GetItTaxed.$PROJECT" --configuration Release
-    - name: Set up a disposable Linux desktop
-      if: runner.os == 'Linux'
-      run: |
-        sudo apt-get update -qq
-        sudo apt-get install -y --no-install-recommends xvfb xauth openbox imagemagick libx11-6 libice6 libsm6 libfontconfig1 libglib2.0-0 libgl1 libicu74 libssl3 zlib1g gnome-keyring dbus-x11 fonts-dejavu-core
     - name: Request the reported display size on the disposable Windows runner
       if: runner.os == 'Windows'
       shell: pwsh

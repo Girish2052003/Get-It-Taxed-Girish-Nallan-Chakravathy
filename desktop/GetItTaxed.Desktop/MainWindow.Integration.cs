@@ -33,6 +33,14 @@ public partial class MainWindow
             ProvidersNavigation.IsChecked = true;
             BindingRequire(ProvidersPage.IsVisible, "The actual provider navigation did not open its native controls.");
             AddProfile_Click(AddProfileButton, new RoutedEventArgs());
+            StartConnection(Services[0]);
+            BindingRequire(ProfileEndpoint.Text == "https://api.openai.com/v1" && ChoiceId(ProfileProtocol) == "openai_responses" &&
+                ProfileModel.Text.Length == 0 && profileDrafts.Count == 1, "The OpenAI shortcut must replace an empty local draft.");
+            CaptureProfile();
+            BindingRequire(BuildProfile(currentProfile!, false).Text("base_url") == Services[0].Address &&
+                SuggestTextModel(["text-embedding-3-small", "gpt-5.4-mini", "gpt-audio"]) == "gpt-5.4-mini" &&
+                !BuildSettings(runtimeOnly: true)["profiles"].Entries().Any(), "Discovery and internet settings must work before model selection.");
+            evidence["provider_setup_before_model_selection"] = true;
             string id = currentProfile!.Id;
             // Expected validation must remain actionable, while arbitrary
             // operation failures retain the generic error boundary. Exercise

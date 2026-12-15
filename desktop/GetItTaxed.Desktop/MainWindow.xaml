@@ -34,14 +34,14 @@
                 <StackPanel>
                     <RadioButton GroupName="Page" Tag="Workspace" Content="_Workspace"
                                  Style="{StaticResource NavButton}" Checked="Navigate_Checked" IsChecked="True" />
-                    <RadioButton GroupName="Page" Tag="Audit" Content="_New audit"
+                    <RadioButton GroupName="Page" Tag="Audit" Content="_Template audit"
                                  Style="{StaticResource NavButton}" Checked="Navigate_Checked" />
                     <RadioButton GroupName="Page" Tag="History" Content="Audit _history"
                                  Style="{StaticResource NavButton}" Checked="Navigate_Checked" />
                     <Border BorderBrush="{DynamicResource SidebarHover}" BorderThickness="0,1,0,0" Margin="4,7,4,7" />
-                    <RadioButton x:Name="ProvidersNavigation" GroupName="Page" Tag="Providers" Content="AI _providers"
+                    <RadioButton x:Name="ProvidersNavigation" GroupName="Page" Tag="Providers" Content="_Connect AI"
                                  Style="{StaticResource NavButton}" Checked="Navigate_Checked" />
-                    <RadioButton x:Name="LocalModelsNavigation" GroupName="Page" Tag="Local models" Content="Local models"
+                    <RadioButton x:Name="LocalModelsNavigation" GroupName="Page" Tag="Local models" Content="AI on this PC"
                                  Style="{StaticResource NavButton}" Checked="Navigate_Checked" />
                     <RadioButton x:Name="RuntimeNavigation" GroupName="Page" Tag="Runtime" Content="_Settings"
                                  Style="{StaticResource NavButton}" Checked="Navigate_Checked" />
@@ -89,32 +89,32 @@
                     </StackPanel>
                     <StackPanel x:Name="workspacePanel" />
                     <StackPanel x:Name="AuditPage" Visibility="Collapsed">
-                        <TextBlock Text="Choose an audit mode, then select your template, source files and where to save the reports."
+                        <TextBlock Text="Use a workbook as your report template. For quick questions and forecasts, open Workspace."
                                    Style="{StaticResource Hint}" Margin="0,5,0,20" />
 
                         <StackPanel x:Name="AuditModeHost" />
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
-                                <TextBlock Text="Your files" Style="{StaticResource CardTitle}" />
+                                <TextBlock Text="2    Choose your files" Style="{StaticResource CardTitle}" />
                                 <TextBlock Text="Template workbook" Style="{StaticResource FieldLabel}" Margin="0,0,0,5" />
                                 <DockPanel>
                                     <Button DockPanel.Dock="Right" Content="Browse…" Click="BrowseTemplate_Click" Margin="8,0,0,0"
                                             AutomationProperties.Name="Browse for template workbook" />
                                     <TextBox x:Name="TemplatePath" AutomationProperties.Name="Template workbook path" />
                                 </DockPanel>
-                                <TextBlock Text="Source folder" Style="{StaticResource FieldLabel}" />
+                                <TextBlock Text="Folder with the records to check" Style="{StaticResource FieldLabel}" />
                                 <DockPanel>
                                     <Button DockPanel.Dock="Right" Content="Browse…" Click="BrowseSource_Click" Margin="8,0,0,0"
                                             AutomationProperties.Name="Browse for source folder" />
                                     <TextBox x:Name="SourcePath" AutomationProperties.Name="Source folder path" />
                                 </DockPanel>
-                                <StackPanel x:Name="AuditDiscoveryHost" />
-                                <TextBlock Text="Output folder" Style="{StaticResource FieldLabel}" />
+                                <TextBlock Text="Where should we save the reports?" Style="{StaticResource FieldLabel}" />
                                 <DockPanel>
                                     <Button DockPanel.Dock="Right" Content="Browse…" Click="BrowseOutput_Click" Margin="8,0,0,0"
                                             AutomationProperties.Name="Browse for output folder" />
                                     <TextBox x:Name="OutputPath" AutomationProperties.Name="Output folder path" />
                                 </DockPanel>
+                                <Expander Header="More file options" Margin="0,14,0,0"><StackPanel x:Name="AuditDiscoveryHost" /></Expander>
                                 <Expander Header="Use an existing audit plan" Margin="0,15,0,0">
                                     <StackPanel Margin="0,8,0,0">
                                         <TextBlock Text="Use a saved plan only if it matches this template."
@@ -182,7 +182,7 @@
                                    Style="{StaticResource Hint}" Margin="0,5,0,20" />
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
-                                <TextBlock x:Name="HistoryEmpty" Text="No saved audits yet. Choose New audit to start one." Style="{StaticResource Hint}" />
+                                <TextBlock x:Name="HistoryEmpty" Text="No saved audits yet. Choose Template audit to start one." Style="{StaticResource Hint}" />
                                 <DataGrid x:Name="HistoryGrid" SelectionChanged="HistorySelection_Changed" MaxHeight="270"
                                           AutomationProperties.Name="Audit runs" Visibility="Collapsed">
                                     <DataGrid.Columns>
@@ -257,19 +257,59 @@
                     </StackPanel>
 
                     <StackPanel x:Name="ProvidersPage" Visibility="Collapsed">
-                        <TextBlock Text="Choose an AI service or a model on this computer. You can run an audit without AI."
-                                   Style="{StaticResource Hint}" Margin="0,5,0,20" />
+                        <TextBlock Text="Connect a model once to use AI help or AI-led audits. Local rules work without an account." Style="{StaticResource Hint}" Margin="0,4,0,16" />
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
-                                <TextBlock Text="Your AI services" Style="{StaticResource CardTitle}" />
-                                <ComboBox x:Name="ProfilePicker" DisplayMemberPath="Name" SelectedValuePath="Id"
+                                <TextBlock Text="1    Choose your service" Style="{StaticResource CardTitle}" />
+                                <WrapPanel x:Name="CompanyChoices" />
+                                <StackPanel x:Name="SavedServices" Margin="0,6,0,0">
+                                    <ComboBox x:Name="ProfilePicker" DisplayMemberPath="Name" SelectedValuePath="Id"
                                           SelectionChanged="ProfileSelection_Changed" AutomationProperties.Name="Provider profile" />
                                 <WrapPanel Margin="0,8,0,0">
-                                    <Button x:Name="AddProfileButton" Content="Add provider" Click="AddProfile_Click" Margin="0,0,8,4" />
+                                    <Button x:Name="AddProfileButton" Content="Custom connection" Click="AddProfile_Click" Margin="0,0,8,4" />
                                     <Button x:Name="RemoveProfileButton" Content="Remove provider" Click="RemoveProfile_Click" Margin="0,0,8,4" />
                                 </WrapPanel>
-                                <StackPanel x:Name="ProfileEditor" Margin="0,10,0,0">
-                                    <Grid>
+
+                                </StackPanel>
+                                <StackPanel x:Name="ProfileEditor">
+                                    <TextBlock x:Name="ServiceAddress" Style="{StaticResource Hint}" Margin="0,8,0,0"/>
+                                    <Button x:Name="AllowLists" Click="AllowLists_Click" Content="Enable internet for model lists and updates" HorizontalAlignment="Left" Margin="0,8,0,0"/>
+                                    <TextBlock Text="API key" Style="{StaticResource FieldLabel}" />
+                                    <PasswordBox x:Name="ProfileKey" AutomationProperties.Name="Provider API key" />
+                                    <TextBlock x:Name="KeyStatus" Style="{StaticResource Hint}" Margin="0,4,0,0" />
+
+                                    <TextBlock Text="2    Choose a model" Style="{StaticResource FieldLabel}" />
+                                    <DockPanel>
+                                        <Button x:Name="DiscoverModelsButton" DockPanel.Dock="Right" Content="Find models"
+                                                Click="DiscoverModels_Click" Margin="8,0,0,0" />
+                                        <ComboBox x:Name="ProfileModel" IsEditable="True" IsTextSearchEnabled="False"
+                                                  AutomationProperties.Name="Provider model ID" />
+                                    </DockPanel>
+
+                                    <TextBlock x:Name="ModelStatus" Style="{StaticResource Hint}" Margin="0,6,0,0" />
+                                    <WrapPanel x:Name="SuggestionBar" />
+                                    <Expander Header="Thinking and reply length" Margin="0,12,0,0">
+                                        <StackPanel>
+                                            <TextBlock Text="Keep the suggested limits to start. Longer replies and deeper thinking can cost more." Style="{StaticResource Hint}" />
+                                            <TextBlock Text="Reasoning effort" Style="{StaticResource FieldLabel}" />
+                                                    <ComboBox x:Name="ProfileEffort" DisplayMemberPath="Label" SelectedValuePath="Value"
+                                                              AutomationProperties.Name="Model reasoning effort" />
+
+                                            <TextBlock x:Name="EffortAdvice" Style="{StaticResource Hint}" />
+                                            <StackPanel x:Name="ThinkingChoices">
+                                                <TextBlock Text="Thinking budget" Style="{StaticResource FieldLabel}" />
+                                                    <TextBox x:Name="ProfileThinking" AutomationProperties.Name="Model thinking token budget" />
+
+                                                <WrapPanel x:Name="ThinkingPresets" />
+                                            </StackPanel>
+                                            <WrapPanel x:Name="LengthChoices" Margin="0,10,0,0" />
+                                            <TextBlock x:Name="ReplyAdvice" Style="{StaticResource Hint}" />
+                                        </StackPanel>
+                                    </Expander>
+                                    <Expander x:Name="AdvancedConnection" Header="Advanced settings" Margin="0,6,0,0">
+                                        <StackPanel x:Name="AdvancedProfilePanel">
+                                            <TextBlock Text="Keep the suggested address unless you manage your own server. Only enter a key for a service you trust." Style="{StaticResource Hint}" />
+                                            <Grid>
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="14" />
@@ -288,17 +328,7 @@
                                     <TextBlock Text="Endpoint URL" Style="{StaticResource FieldLabel}" />
                                     <TextBox x:Name="ProfileEndpoint" AutomationProperties.Name="Provider endpoint URL" />
                                     <TextBlock x:Name="EndpointHint" Style="{StaticResource Hint}" Margin="0,4,0,0" />
-                                    <TextBlock Text="API key" Style="{StaticResource FieldLabel}" />
-                                    <PasswordBox x:Name="ProfileKey" AutomationProperties.Name="Provider API key" />
-                                    <TextBlock x:Name="KeyStatus" Style="{StaticResource Hint}" Margin="0,4,0,0" />
                                     <CheckBox x:Name="ClearProfileKey" ContentTemplate="{StaticResource WrappedOption}" Content="Remove saved key when settings are saved" />
-                                    <TextBlock Text="Model" Style="{StaticResource FieldLabel}" />
-                                    <DockPanel>
-                                        <Button x:Name="DiscoverModelsButton" DockPanel.Dock="Right" Content="Discover models"
-                                                Click="DiscoverModels_Click" Margin="8,0,0,0" />
-                                        <ComboBox x:Name="ProfileModel" IsEditable="True" IsTextSearchEnabled="False"
-                                                  AutomationProperties.Name="Provider model ID" />
-                                    </DockPanel>
                                     <Grid>
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
@@ -314,35 +344,13 @@
                                             <TextBox x:Name="ProfileTimeout" AutomationProperties.Name="Provider request timeout in seconds" />
                                         </StackPanel>
                                     </Grid>
-                                    <Expander Header="Advanced model options" Margin="0,15,0,0">
-                                        <StackPanel>
-                                            <TextBlock Text="Supported reasoning effort values (comma-separated)" Style="{StaticResource FieldLabel}" />
+                                    <TextBlock Text="Supported reasoning effort values (comma-separated)" Style="{StaticResource FieldLabel}" />
                                             <TextBox x:Name="SupportedEfforts" TextChanged="SupportedEfforts_Changed"
                                                      AutomationProperties.Name="Supported reasoning effort values" />
                                             <TextBlock Text="Enter only values documented for this model." Style="{StaticResource Hint}" Margin="0,4,0,0" />
-                                            <Grid>
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="14" />
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="14" />
-                                                    <ColumnDefinition Width="*" />
-                                                </Grid.ColumnDefinitions>
-                                                <StackPanel>
-                                                    <TextBlock Text="Reasoning effort" Style="{StaticResource FieldLabel}" />
-                                                    <ComboBox x:Name="ProfileEffort" DisplayMemberPath="Label" SelectedValuePath="Value"
-                                                              AutomationProperties.Name="Model reasoning effort" />
-                                                </StackPanel>
-                                                <StackPanel Grid.Column="2">
-                                                    <TextBlock Text="Thinking budget" Style="{StaticResource FieldLabel}" />
-                                                    <TextBox x:Name="ProfileThinking" AutomationProperties.Name="Model thinking token budget" />
-                                                </StackPanel>
-                                                <StackPanel Grid.Column="4">
-                                                    <TextBlock Text="Temperature" Style="{StaticResource FieldLabel}" />
+                                            <TextBlock Text="Temperature" Style="{StaticResource FieldLabel}" />
                                                     <TextBox x:Name="ProfileTemperature" AutomationProperties.Name="Model temperature" />
-                                                </StackPanel>
-                                            </Grid>
-                                            <WrapPanel>
+                                                <WrapPanel>
                                                 <CheckBox x:Name="SupportsThinking" Content="Supports thinking budget" />
                                                 <CheckBox x:Name="SupportsTemperature" Content="Supports temperature" />
                                                 <CheckBox x:Name="SupportsStructuredOutput" Content="Supports structured output" />
@@ -355,19 +363,25 @@
                                             <TextBlock Text="Additional request fields" Style="{StaticResource FieldLabel}" />
                                             <ContentControl x:Name="ExtraFieldsHost" AutomationProperties.Name="Additional provider request fields" />
                                             <TextBlock Text="Use the API key field for credentials." Style="{StaticResource Hint}" Margin="0,4,0,0" />
+
                                         </StackPanel>
                                     </Expander>
+                                    <TextBlock Text="3    Decide how to use it" Style="{StaticResource FieldLabel}" />
+                                    <CheckBox x:Name="RouteAll" Content="Use this model to plan, check and correct the work" ContentTemplate="{StaticResource WrappedOption}" />
+                                    <CheckBox IsChecked="{Binding ElementName=AllowRemoteAi,Path=IsChecked,Mode=TwoWay}" x:Name="CloudChoice"
+                                              Content="Allow selected online services to receive audit data when I use AI" ContentTemplate="{StaticResource WrappedOption}" />
+                                    <TextBlock Text="Save first, then test with a sample. Your provider may charge for a test." Style="{StaticResource Hint}" Margin="0,5,0,0" />
                                     <WrapPanel Margin="0,18,0,0">
                                         <Button x:Name="TestModelButton" Content="_Test connection" Click="TestModel_Click" Margin="0,0,8,6" />
                                         <Button x:Name="SaveProfilesButton" Content="_Save settings" Style="{StaticResource PrimaryButton}"
                                                 Click="SaveSettings_Click" Margin="0,0,8,6" />
                                         <Button x:Name="ApplyRetainedModelsButton" Content="Resume with these models"
                                                 Click="ApplyRetainedModels_Click" Margin="0,0,8,6" />
+                                    <Button Content="Choose audit mode →" Click="OpenGuidedPage" Tag="Audit" Margin="0,0,8,6" />
                                     </WrapPanel>
-                                    <TextBlock Text="Choose a paused audit in Audit history to resume it with these models. Its original limits still apply." Style="{StaticResource Hint}" />
-                                    <TextBlock x:Name="ModelStatus" Style="{StaticResource Hint}" Margin="0,4,0,0" />
+
                                 </StackPanel>
-                                <TextBlock x:Name="ProfilesEmpty" Text="Choose Add provider to connect a model." Style="{StaticResource Hint}"
+                                <TextBlock x:Name="ProfilesEmpty" Text="Choose your service above. You can also use a private server under Custom connection." Style="{StaticResource Hint}"
                                            Margin="0,12,0,0" />
                                 <Button x:Name="SaveEmptyProfilesButton" Content="Save settings" Style="{StaticResource PrimaryButton}"
                                         Click="SaveSettings_Click" HorizontalAlignment="Left" Margin="0,14,0,0" />
@@ -378,6 +392,12 @@
                     <StackPanel x:Name="LocalModelsPage" Visibility="Collapsed" />
                     <StackPanel x:Name="AuditMemoryPage" Visibility="Collapsed" />
                     <StackPanel x:Name="RuntimePage" Visibility="Collapsed">
+                        <WrapPanel Margin="0,2,0,12">
+                            <Button Content="Audit modes" Tag="Audit" Click="OpenGuidedPage" Margin="0,0,8,6" />
+                            <Button Content="Connect AI" Tag="Providers" Click="OpenGuidedPage" Margin="0,0,8,6" />
+                            <Button Content="AI on this PC" Tag="Local models" Click="OpenGuidedPage" Margin="0,0,8,6" />
+                            <Button Content="Customize workspace" Tag="Workspace" Click="OpenGuidedPage" Margin="0,0,8,6" />
+                        </WrapPanel>
                         <StackPanel x:Name="WindowOptions" Margin="0,0,0,12">
                             <Expander Header="Window and text size" HorizontalContentAlignment="Stretch">
                                 <StackPanel Margin="0,6">
@@ -388,18 +408,18 @@
                                 </StackPanel>
                             </Expander>
                         </StackPanel>
-                        <TextBlock Text="Choose when the app can go online and how much work it can do at once."
+                        <TextBlock Text="Choose what you want to change. You can always return to local rules."
                                    Style="{StaticResource Hint}" Margin="0,5,0,20" />
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
-                                <TextBlock Text="Network access" Style="{StaticResource CardTitle}" />
+                                <TextBlock Text="Privacy and internet" Style="{StaticResource CardTitle}" />
                                 <ComboBox x:Name="NetworkMode" DisplayMemberPath="Label" SelectedValuePath="Value"
                                           SelectionChanged="NetworkMode_Changed" AutomationProperties.Name="Network mode" />
                                 <TextBlock x:Name="NetworkHint" Style="{StaticResource Hint}" Margin="0,5,0,0" />
                                 <CheckBox x:Name="AllowRemoteAi" ContentTemplate="{StaticResource WrappedOption}" Content="Allow the selected online AI services to receive audit data" />
                             </StackPanel>
                         </Border>
-                        <Expander Header="Choose AI models for each step" Margin="0,2,0,16" HorizontalContentAlignment="Stretch">
+                        <Expander Header="Advanced settings · Use different models for each step" Margin="0,2,0,16" HorizontalContentAlignment="Stretch">
                             <StackPanel Margin="4,12,4,6">
 
                                 <Grid>
@@ -411,17 +431,17 @@
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel>
-                                        <TextBlock Text="Planner" Style="{StaticResource FieldLabel}" Margin="0,0,0,5" />
+                                        <TextBlock Text="Plan" Style="{StaticResource FieldLabel}" Margin="0,0,0,5" />
                                         <ComboBox x:Name="PlannerRole" DisplayMemberPath="Name" SelectedValuePath="Id"
                                                   AutomationProperties.Name="Planner model profile" />
                                     </StackPanel>
                                     <StackPanel Grid.Column="2">
-                                        <TextBlock Text="Verifier" Style="{StaticResource FieldLabel}" Margin="0,0,0,5" />
+                                        <TextBlock Text="Check" Style="{StaticResource FieldLabel}" Margin="0,0,0,5" />
                                         <ComboBox x:Name="VerifierRole" DisplayMemberPath="Name" SelectedValuePath="Id"
                                                   AutomationProperties.Name="Verifier model profile" />
                                     </StackPanel>
                                     <StackPanel Grid.Column="4">
-                                        <TextBlock Text="Repair" Style="{StaticResource FieldLabel}" Margin="0,0,0,5" />
+                                        <TextBlock Text="Correct" Style="{StaticResource FieldLabel}" Margin="0,0,0,5" />
                                         <ComboBox x:Name="RepairRole" DisplayMemberPath="Name" SelectedValuePath="Id"
                                                   AutomationProperties.Name="Repair model profile" />
                                     </StackPanel>

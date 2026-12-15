@@ -39,13 +39,13 @@ public partial class MainWindow
             "監査メモリ", "学習", "更新", "診断", "メニューを表示", "メニューを隠す",
             "サイドバーを保存", "設定とプロファイル", "送信", "分析", "予測", "ライト", "ダーク", "ハイコントラスト"),
 #if WINDOWS
-        _ => new("_Workspace", "_New audit", "Audit _history", "AI _providers", "Local models", "_Settings",
+        _ => new("_Workspace", "_Template audit", "Audit _history", "_Connect AI", "AI on this PC", "_Settings",
             "Audit memory", "_Learning", "_Updates", "Help & _diagnostics", "Show menu", "Hide menu",
 #else
         _ => new("Workspace", "New audit", "Audit history", "AI providers", "Local models", "Settings",
             "Audit memory", "Learning", "Updates", "Help & diagnostics", "Show menu", "Hide menu",
 #endif
-            "Save layout", "Workspace settings", "Send", "Analyze", "Forecast", "Light", "Dark", "High contrast"),
+            "Save layout", "Customize workspace", "Send", "Analyze", "Forecast", "Light", "Dark", "High contrast"),
     };
 
     // Keep infrequently used tools available without filling the page at startup.

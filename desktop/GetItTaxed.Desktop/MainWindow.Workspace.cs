@@ -313,7 +313,7 @@ public partial class MainWindow
             if (wsHistory.IsExpanded) wsHistory.BringIntoView();
             return Task.CompletedTask;
         });
-        var preferences = WsButton(wsShortcuts, "Settings", () =>
+        var preferences = WsButton(wsShortcuts, "Customize workspace", () =>
         {
             if (wsPreferences.IsExpanded) wsPreferences.IsExpanded = false;
             else OpenWorkspacePreferences();
@@ -332,7 +332,7 @@ public partial class MainWindow
         options.Children.Add(wsModeHint);
         WsField(options, "File or folder path", wsSource);
         var sourceActions = WsRow(options);
-        WsButton(sourceActions, "Prepare an audit", async () =>
+        WsButton(wsShortcuts, "Template audit", async () =>
         {
             var folder = WsText(wsSource);
             if (folder.Length > 0 && !Directory.Exists(folder))
@@ -435,8 +435,14 @@ public partial class MainWindow
     {
         WsVisible(adaptiveSettingsHost!, true);
         wsPreferences.IsExpanded = true;
+#if WINDOWS
+        wsAppearance.IsExpanded = true;
+        wsPreferences.BringIntoView();
+        wsAppearance.Focus();
+#else
         wsSearch.BringIntoView();
         wsSearch.Focus();
+#endif
     }
 
     private Task StartQuestion(string question)
@@ -613,7 +619,14 @@ public partial class MainWindow
                 if (query.StartsWith("settings", StringComparison.OrdinalIgnoreCase) || query.StartsWith("find setting", StringComparison.OrdinalIgnoreCase))
                 {
                     wsSearch.Text = query[(query.StartsWith("settings", StringComparison.OrdinalIgnoreCase) ? 8 : 12)..].Trim();
+#if WINDOWS
+                    await NavigateBehaviorPageAsync("Runtime");
+                    advancedPreferences.IsExpanded = true;
+                    wsSearch.BringIntoView();
+                    wsSearch.Focus();
+#else
                     OpenWorkspacePreferences();
+#endif
                     return;
                 }
             }

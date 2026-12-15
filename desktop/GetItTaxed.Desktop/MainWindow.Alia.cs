@@ -51,18 +51,21 @@ public partial class MainWindow
     }
     private void InitializeAlia()
     {
-        var modes = new StackPanel(); modes.Children.Add(new TextBlock { Text = "How should the app work?", Style = (Style)FindResource("CardTitle") });
-        modes.Children.Add(AliaHint("Each mode checks the figures against your files. You keep the same mode if you resume."));
+        var modes = new StackPanel(); modes.Children.Add(new TextBlock { Text = "1    How much help do you want?", Style = (Style)FindResource("CardTitle") });
+        modes.Children.Add(AliaHint("Choose Local rules if you are unsure. You can use a different mode for the next audit."));
         var options = new WrapPanel(); modes.Children.Add(options);
         foreach (var mode in AuditModes)
         {
-            var content = new StackPanel { Width = 198 }; content.Children.Add(new TextBlock { Text = mode.Label, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
+            var content = new StackPanel { Width = 198 }; content.Children.Add(new TextBlock { Text = mode.Id switch { "deterministic" => "Local rules", "hybrid" => "With AI help", _ => "AI-led" }, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
             content.Children.Add(AliaHint(mode.Description));
             var button = new RadioButton { GroupName = "AuditExecutionMode", Content = content, IsChecked = mode.Id == "deterministic", Margin = new Thickness(0, 5, 10, 5), VerticalAlignment = VerticalAlignment.Top };
             auditModeButtons.Add(mode.Id, button); options.Children.Add(button);
             button.Checked += (_, _) => AuditModeChanged();
         }
         modes.Children.Add(auditModeHint);
+        var links = WsRow(modes);
+        AddDiscoveryButton(links, "Connect AI", () => NavigateBehaviorPageAsync("Providers"));
+        AddDiscoveryButton(links, "Set up AI on this PC", () => NavigateBehaviorPageAsync("Local models"));
         var guidance = OptionalSection(modes, "Help me choose a mode");
         guidance.Children.Add(auditModeRecommendation);
         AliaAction(guidance, "Refresh mode guidance", ReadAliaInlineAsync);

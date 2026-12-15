@@ -38,7 +38,7 @@ public partial class MainWindow
         var panel = new StackPanel();
         panel.Children.Add(new TextBlock
         {
-            Text = "Save your network settings first. Then refresh the list to see which models are available and what they can do.",
+            Text = "Refresh checks which models you can access. The sample test can use paid credits.",
             Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 5, 0, 8)
         });
         autoCatalogue = new CheckBox { Content = "Keep the model list up to date", IsChecked = true };
@@ -54,13 +54,13 @@ public partial class MainWindow
         panel.Children.Add(buttons);
         discoveryStatus = new TextBlock { TextWrapping = TextWrapping.Wrap, Style = (Style)FindResource("Hint"), Margin = new Thickness(0, 10, 0, 0) };
         panel.Children.Add(discoveryStatus);
-        ProvidersPage.Children.Add(new Expander { Header = "Find and check models", Content = panel, Margin = new Thickness(0, 4, 0, 8) });
+        AdvancedProfilePanel.Children.Add(new Expander { Header = "Find and check models", Content = panel, Margin = new Thickness(0, 4, 0, 8) });
         var mapping = new StackPanel();
         mapping.Children.Add(new TextBlock { Text = "Optional field mappings for providers with a different metadata format. Add a text field for metadata_path, and an object named capability_fields containing lists of field names. Use your provider's documented names; credentials belong in the secure API key field.", Style = (Style)FindResource("Hint"), TextWrapping = TextWrapping.Wrap });
         metadataFields = new ProviderFieldsEditor();
         metadataFields.Changed += DiscoveryInputChanged;
         mapping.Children.Add(metadataFields);
-        ProfileEditor.Children.Add(new Expander { Header = "Custom model metadata mapping", Content = mapping, Margin = new Thickness(0, 10, 0, 0) });
+        AdvancedProfilePanel.Children.Add(new Expander { Header = "Custom model metadata mapping", Content = mapping, Margin = new Thickness(0, 10, 0, 0) });
         ProfileEditor.AddHandler(TextBox.TextChangedEvent, new TextChangedEventHandler((_, _) => DiscoveryInputChanged()));
         ProfileEditor.AddHandler(Selector.SelectionChangedEvent, new SelectionChangedEventHandler((_, _) => DiscoveryInputChanged()));
         ProfileEditor.AddHandler(ToggleButton.CheckedEvent, new RoutedEventHandler((_, _) => DiscoveryInputChanged()));
@@ -195,6 +195,7 @@ public partial class MainWindow
         long expectedRevision = discoveryRevision;
         if (catalogue) pendingCatalogueDiscovery = false;
         else pendingModelDiscovery = false;
+        if (catalogue && !automatic) ModelStatus.Text = "Checking the available models…";
         discoveringMetadata = true;
         runningModelProbe = true;
         RefreshAvailability();
@@ -232,7 +233,7 @@ public partial class MainWindow
                     : "A complete model catalogue is not available. You can still enter the model identifier directly.";
                 if (response.Flag("stale")) discoveryStatus.Text += "\nThis catalogue is stale; a complete refresh has not succeeded.";
                 if (response.Text("refresh_error").Length > 0) discoveryStatus.Text += "\n" + response.Text("refresh_error");
-                ModelStatus.Text = discoveryStatus.Text;
+                ShowListing(draft, response, automatic);
             }
             else
             {

@@ -275,7 +275,7 @@ public partial class MainWindow
 #if WINDOWS
         border.Effect = style.Depth > 0 ? new System.Windows.Media.Effects.DropShadowEffect
         { BlurRadius = 4 + style.Depth * 4, Direction = 270, ShadowDepth = style.Depth,
-          Color = BrushFor("#121B52").Color, Opacity = Palette.Dark ? .24 : .095 } : null;
+          Color = BrushFor("#121B52").Color, Opacity = Palette.Dark ? .12 : .055 } : null;
 #else
         border.BoxShadow = style.Depth > 0 ? new BoxShadows(new BoxShadow
         { Blur = 4 + style.Depth * 4, OffsetY = style.Depth,
@@ -378,7 +378,7 @@ public partial class MainWindow
         bool subtle = control == wsPrompt || control == GuideToggle || control == AppRefreshButton || control == VisualToggle ||
             control == wsSend || control == wsAttach || control == wsPickFolder || control == wsRemove ||
             (control is Button button && button.Parent == wsShortcuts);
-        control.BorderBrush = !active && subtle && !Palette.HighContrast ? Brushes.Transparent :
+        control.BorderBrush = !active && (subtle || control is CheckBox || control is RadioButton { GroupName: "AuditExecutionMode" }) && !Palette.HighContrast ? Brushes.Transparent :
             BrushFor(active ? colored ? Palette.OnAccent : Palette.Focus : control is Button ? SoftOutline : Palette.Border);
         control.BorderThickness = new Thickness(active ? style.FocusWidth : Math.Max(1, style.Line));
     }

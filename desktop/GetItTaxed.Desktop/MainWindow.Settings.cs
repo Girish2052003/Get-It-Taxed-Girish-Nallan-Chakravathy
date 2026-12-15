@@ -37,6 +37,7 @@ public partial class MainWindow
         internal bool Vision { get; set; }
         internal bool ClearKey { get; set; }
         internal SecureString? Key { get; set; }
+        internal JsonArray? Listings { get; set; }
         internal string[] Models { get; set; } = [];
         internal DateTime CatalogueReadAtUtc { get; set; } = DateTime.MinValue;
         internal string CatalogueConnection { get; set; } = "";
@@ -85,8 +86,8 @@ public partial class MainWindow
     private static readonly Choice[] NetworkModes =
     [
         new("offline", "Offline · this computer only"),
-        new("local", "Local network · private addresses"),
-        new("online", "Online · configured HTTPS endpoints"),
+        new("local", "Private network only"),
+        new("online", "Online · allow internet access"),
     ];
     private static readonly string[] CredentialFieldNames =
     [
@@ -122,6 +123,7 @@ public partial class MainWindow
         extraFields.Changed += DiscoveryInputChanged;
         InitializeJsonAdapter();
         InitializeModelDiscovery();
+        InitializeGuidedSetup();
         LoadProfile(null);
         RefreshRoleChoices("", "", "");
     }
@@ -166,6 +168,7 @@ public partial class MainWindow
     private void RefreshSettingsAvailability()
     {
         bool enabled = ready && !closing && !savingSettings && !memoryBusy && !intelligenceBusy && !maintenanceBusy && !localModelsBusy && !startingRun && changingRuns.Count == 0;
+        CompanyChoices.IsEnabled = enabled && !runningModelProbe;
         AddProfileButton.IsEnabled = enabled && !runningModelProbe;
         RemoveProfileButton.IsEnabled = enabled && currentProfile is not null && !runningModelProbe;
         ProfilePicker.IsEnabled = enabled && !runningModelProbe;
@@ -176,6 +179,7 @@ public partial class MainWindow
         ApplyRetainedModelsButton.IsEnabled = enabled && !runningModelProbe && !TrackedAuditActive && AuditModelRouting.IsPaused(activeRun);
         SaveEmptyProfilesButton.IsEnabled = enabled && !runningModelProbe;
         SaveRuntimeButton.IsEnabled = enabled && !runningModelProbe;
+        RefreshGuidance();
         bool pendingSwitch = activeRun.Flag("configuration_update_pending") || historyRun.Flag("configuration_update_pending");
         string saveLabel = TrackedAuditActive || pendingSwitch ? "Apply models to current audit" : "_Save settings";
         SaveProfilesButton.Content = saveLabel;
@@ -199,7 +203,7 @@ public partial class MainWindow
         NetworkStatus.Text = !ready ? "" : savedNetworkMode switch
         {
             "online" => settings.Flag("allow_remote_ai") ? "Online · remote AI allowed" : "Online · remote AI off",
-            "local" => "Local network · private addresses",
+            "local" => "Private network only",
             _ => "Offline · local only",
         };
     }
@@ -309,6 +313,7 @@ public partial class MainWindow
             VerifierRole.SelectedValue = profile.Id;
             RepairRole.SelectedValue = profile.Id;
         }
+        AdvancedConnection.IsExpanded = true;
         ProfileName.Focus();
         ProfileName.SelectAll();
     }
@@ -361,6 +366,8 @@ public partial class MainWindow
 
     private void LoadProfile(ProfileDraft? draft)
     {
+        SuggestionBar.Children.Clear();
+        AdvancedConnection.IsExpanded = false;
         currentProfile = draft;
         ProfileEditor.Visibility = draft is null ? Visibility.Collapsed : Visibility.Visible;
         ProfilesEmpty.Visibility = draft is null ? Visibility.Visible : Visibility.Collapsed;
@@ -433,6 +440,7 @@ public partial class MainWindow
         };
         SupportsThinking.IsEnabled = HasThinkingBudget(protocol);
         ProfileThinking.IsEnabled = SupportsThinking.IsEnabled && SupportsThinking.IsChecked is true;
+        WsVisible(ThinkingChoices, ProfileThinking.IsEnabled);
         ProfileTemperature.IsEnabled = SupportsTemperature.IsChecked is true;
         ProfileTokenField.IsEnabled = protocol == "openai_chat";
         if (jsonAdapterPanel is not null) jsonAdapterPanel.Visibility = protocol == "json_http" ? Visibility.Visible : Visibility.Collapsed;
@@ -451,6 +459,8 @@ public partial class MainWindow
     private void RebuildEffortChoices(string selectedEffort)
     {
         var available = ParseEfforts(SupportedEfforts.Text);
+        EffortAdvice.Text = available.Length == 0 ? "This service chooses automatically. If your model lists other choices, add them in Advanced settings." : "Choose low for speed or high for harder questions.";
+        ProfileEffort.IsEnabled = available.Length > 0;
         ProfileEffort.ItemsSource = available.Select(effort => new Choice(effort, effort))
             .Prepend(new Choice("", "Provider default")).ToArray();
         ProfileEffort.SelectedValue = available.Contains(selectedEffort, StringComparer.Ordinal) ? selectedEffort : "";
@@ -461,7 +471,17 @@ public partial class MainWindow
             .Distinct(StringComparer.Ordinal).ToArray();
 
     private async void SaveSettings_Click(object sender, RoutedEventArgs args) =>
-        await ExecuteUiAsync(SaveSettingsAsync, sender as Button);
+        await ExecuteUiAsync(async () =>
+        {
+            if (sender == SaveRuntimeButton && !TrackedAuditActive && !activeRun.Flag("configuration_update_pending") &&
+                !historyRun.Flag("configuration_update_pending") && profileDrafts.Any(p =>
+                    string.IsNullOrWhiteSpace(p == currentProfile ? ProfileModel.Text : p.Model)))
+            {
+                await WithSettingsWriteAsync(() => SaveIndependentSettingsAsync(BuildSettings(runtimeOnly: true)));
+                ShowNotice("Preferences saved. Finish your connection in Connect AI to save the model.");
+            }
+            else await SaveSettingsAsync();
+        }, sender as Button);
 
     private Task SaveSettingsAsync() => WithSettingsWriteAsync(SaveSettingsCoreAsync);
 
@@ -565,7 +585,7 @@ public partial class MainWindow
         catch (InvalidOperationException exception) { throw new UserInputException(label + ": " + exception.Message); }
     }
 
-    private JsonObject BuildSettings()
+    private JsonObject BuildSettings(bool runtimeOnly = false)
     {
         var next = (JsonObject)settings.DeepClone();
         next["version"] = 1;
@@ -586,6 +606,7 @@ public partial class MainWindow
         next["max_tokens_per_run"] = ReadInteger(MaxRunTokens.Text, "Tokens per run");
         next["planning_page_bytes"] = ReadInteger(PlanningPageBytes.Text, "Evidence page size in bytes");
         next["planning_page_selection"] = AutomaticPlanningPages.IsChecked is true ? "automatic" : "manual";
+        if (runtimeOnly) return next;
         var roles = next["roles"] as JsonObject ?? new JsonObject();
         roles["planner"] = ChoiceId(PlannerRole);
         roles["verifier"] = ChoiceId(VerifierRole);
@@ -610,9 +631,12 @@ public partial class MainWindow
             throw new UserInputException("Give each provider a name and choose its API protocol.");
         }
         RequireHttpEndpoint(endpoint, description + " endpoint");
+        if (profile.Original.Flag("has_api_key") && profile.Key is null && !profile.ClearKey &&
+            (endpoint.TrimEnd('/') != profile.Original.Text("base_url").TrimEnd('/') || profile.Protocol != profile.Original.Text("protocol")))
+            throw new UserInputException("The service address changed. Enter a key for this service or remove the saved key under Advanced settings.");
         if (includeModelSettings && model.Length == 0)
         {
-            throw new UserInputException($"Enter a model ID for {description}.");
+            throw new UserInputException($"Choose Find models for {description}, then select a model. You can also enter its name.");
         }
         if (profile.ClearKey && profile.Key is not null)
         {

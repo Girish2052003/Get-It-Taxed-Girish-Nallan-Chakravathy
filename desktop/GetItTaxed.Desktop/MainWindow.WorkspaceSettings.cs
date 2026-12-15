@@ -45,6 +45,9 @@ public partial class MainWindow
         await LoadWorkspaceAsync();
     }
 
+#if WINDOWS
+    private Expander advancedPreferences = null!;
+#endif
     private void BuildWorkspaceSettings()
     {
         var card = WsCard(workspacePanel);
@@ -52,8 +55,20 @@ public partial class MainWindow
         wsPreferences.Header = "Settings and profiles";
         var body = new StackPanel();
         wsPreferences.Content = body; card.Children.Add(wsPreferences);
-        WsLabel(body, "Choose a category or search for a setting. Changes leave active audits untouched.");
+#if WINDOWS
+        var expert = OptionalSection(RuntimePage, "Advanced settings · All preferences", out advancedPreferences);
+        WsLabel(expert, "Fine-tune the current workspace profile. Search for a setting or open a group below.");
+        WsField(expert, "Find a setting", wsSearch);
+        WsButton(WsRow(expert), "Review profile changes", async () =>
+        {
+            await NavigateBehaviorPageAsync("Workspace");
+            OpenWorkspacePreferences();
+            await SaveWorkspaceAsync();
+        }, true);
+        WsLabel(body, "Make the workspace yours. More controls are in Settings under All preferences.");
+#else
         WsField(body, "Search settings", wsSearch);
+#endif
         wsSearch.TextChanged += (_, _) => FilterWorkspaceSettings();
         var appearance = OptionalSection(body, "Appearance", out wsAppearance);
         appearance.Children.Add(wsThemeStrip);
@@ -86,7 +101,18 @@ public partial class MainWindow
             if (WsText(chosen).Length == 0 || !await WsConfirm("Replace saved workspace settings and discard unsaved profile changes with this backup?")) return;
             await ReviewWorkspaceAsync("workspace.save", new() { ["import_path"] = WsText(chosen) }, "Review profile import");
         });
+#if WINDOWS
+        expert.Children.Add(wsSettings);
+        WsButton(WsRow(body), "All preferences", async () =>
+        {
+            await NavigateBehaviorPageAsync("Runtime");
+            advancedPreferences.IsExpanded = true;
+            wsSearch.BringIntoView();
+            wsSearch.Focus();
+        });
+#else
         body.Children.Add(wsSettings);
+#endif
     }
 
     private async Task LoadWorkspaceAsync()
@@ -342,7 +368,9 @@ public partial class MainWindow
             }
             wsSearchIndex.Add((group, string.Join(" ", terms)));
         }
+#if !WINDOWS
         wsSearchIndex.Add((wsAppearance, string.Join(" ", lookTerms)));
+#endif
         var links = new (string Page, string Hint, string Keywords)[]
         {
             ("Audit", "Choose a template, source folder and where to save reports.", "execution discovery verification ALIA permissions"),

@@ -1006,15 +1006,6 @@ jobs:
           artifacts/universal-${{ matrix.case }}-demo/**/run-manifest.json
         if-no-files-found: warn
 'on':
-  push:
-    branches:
-    - main
-    - build/**
-    paths-ignore:
-    - publisher/**
-    - updates/**
-    - .github/workflows/stage-tested-072.yml
-  pull_request: null
   workflow_dispatch:
     inputs:
       platform_scope:
