@@ -1011,6 +1011,11 @@ class Application:
         settings, resource_selection = select_execution_workers(settings)
         # A plan file is a developer/import feature, never a hidden automatic fallback.
         plan_file = Path(os.path.abspath(params["plan_path"])) if params.get("plan_path") else None
+        headings = params.get("first_row_headings", False)
+        if type(headings) is not bool or headings and (
+                plan_file or execution_mode not in {"deterministic", "hybrid"} or model_acceptance
+                or authored_requirements is not None or review_context is not None):
+            raise ValueError("Confirm first-row headings only for a new local or AI-assisted template audit.")
         if not plan_file and execution_mode == "agentic":
             gateway = ProviderGateway(settings, self.store.credentials)
             for role in ("planner", "verifier", "repair"):
@@ -1034,6 +1039,8 @@ class Application:
                   "intelligence_config": intelligence_config,
                   "intelligence_namespace_available": namespace_available,
                   "snapshot_sha256": None, "imported_plan_path": str(plan_file) if plan_file else None, "elapsed_seconds": 0}
+        if headings:
+            record["first_row_headings"] = True
         if params.get("guided_output") is True and not model_acceptance:
             record["guided_output"] = True
         if preference_scope is not None:
@@ -1584,6 +1591,10 @@ class Application:
                 current_commitment["intelligence_config_sha256"] = fingerprint(record.get("intelligence_config", {}))
                 if "intelligence_namespace_available" in record:
                     current_commitment["intelligence_namespace_available"] = record["intelligence_namespace_available"]
+            if record.get("first_row_headings") is True:
+                current_commitment["first_row_headings"] = True
+            if commitment and commitment.get("first_row_headings") != current_commitment.get("first_row_headings"):
+                raise PlanError("The heading choice has changed. Start a new audit to change the source layout.")
             if commitment and any(commitment.get(key) != value for key, value in current_commitment.items()):
                 raise PlanError("The retained template or source inventory failed the run's input integrity commitment.")
             verify_inventory_integrity(inventory, require_current_reader=True)
@@ -1696,6 +1707,9 @@ class Application:
                            on_request=lambda value: atomic_json(budget_path, value)) if execution_mode != "deterministic" else None)
                 planner = planner_for(execution_mode, directory, lambda data: self._progress(run_id, data), cancel,
                                       gateway=gateway, memory_store=self.memory, settings=settings)
+                if commitment.get("first_row_headings"):
+                    local_planner = planner.deterministic if execution_mode == "hybrid" else planner
+                    local_planner.first_row_headings = True
                 if (execution_mode == "deterministic" and record.get("intelligence_namespace_available")
                         and not (directory / "deterministic-planning").exists()):
                     from .deterministic.revisions import RevisionCache
@@ -1907,6 +1921,8 @@ class Application:
                         "model_acceptance":record.get("model_acceptance",False),
                         "planning_selection": record.get("planning_selection"),
                         "configuration_revisions": record.get("configuration_revisions", [])}
+            if commitment.get("first_row_headings"):
+                manifest["first_row_headings"] = True
             recheck_output()
             atomic_json(output / "run-manifest.json", manifest)
             atomic_json(output / "source-inventory.json", inventory)
@@ -1929,6 +1945,10 @@ class Application:
             message = ("Verified audit complete." if status == "verified" else
                        "Audit paused because a model request could not complete. Completed receipts and the current repair are retained." if status == "waiting" else
                        "Run completed with explicit unresolved items.")
+            if (status == "partial" and execution_mode in {"deterministic", "hybrid"} and
+                    any("Confirm row 1" in str(issue.get("reason", "")) for issue in all_issues)):
+                message = ("Check your source files. If row 1 holds the column names on every plain sheet, "
+                           "select Row 1 has column names above and start a new audit. Otherwise review the unclear rows.")
             if all_issues and all_issues[-1].get("category") == "delivery_unavailable":
                 message = all_issues[-1]["reason"]
             self._update(run_id, status=status, reports=sorted(reports), historical_reports=historical, summary=summary,

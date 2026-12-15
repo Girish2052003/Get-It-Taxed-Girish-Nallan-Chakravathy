@@ -5,6 +5,7 @@ Download **GetItTaxed-0.8.1-Setup.exe** and leave automatic selection on. If you
 ## From your template to your report
 
 1. Open **Template audit**. Choose **Local rules**, **With AI help** or **AI-led**. Select your Excel template, source folder and a different folder for results.
+   For **Local rules** or **With AI help**, you can confirm **Row 1 has column names**. Use it only when every plain sheet starts with labels and has no transactions on that row. The choice resets after starting or changing inputs.
 2. Choose **Start audit**. The live card shows the current step, what comes next, elapsed time and a step estimate once work can be measured. Expand **Live activity and request details** for recent checks and AI reply status. Reported usage and reserved tokens are shown separately.
 3. Choose **Open Excel results** or **Open partial results**. A single branch opens a filled copy of the workbook. For several branches, the first workbook lists checked values and links to the individual filled templates. Each copy has an **Audit status** tab. System files are in **Details**. Keep the whole run folder together so evidence links work.
 

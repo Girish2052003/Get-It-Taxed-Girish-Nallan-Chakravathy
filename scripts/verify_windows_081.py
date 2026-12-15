@@ -23,11 +23,12 @@ NATIVE = {
     "learning_controls": "learning_controls.form_to_json_and_scoped_save learning_controls.json_validation_discard_and_apply learning_controls.live_scope_overview",
     "memory": "learning_controls.audit_guard_explained_memory_read_and_save",
     "chat_and_step_navigation": "guide_navigation",
+    "source_layout": "live_activity.heading_choice_reset",
     "history": "history_controls.explicit_columns history_controls.search_and_navigation history_controls.cancelled_single_and_all history_controls.idle_guard",
     "pace": "workspace.windows_personalization.medium_default workspace.windows_personalization.pace_round_trip workspace.windows_personalization.closed_selector_wheel",
     "customize": "workspace.windows_personalization.installed_font_and_restore workspace.windows_personalization.appearance_only_autosave workspace.windows_personalization.search_grouping",
 }
-ENGINE = {"app_guide": 6, "audit_activity": 2, "audit_history": 6, "guided_results": 2,
+ENGINE = {"app_guide": 6, "audit_activity": 2, "audit_history": 6, "guided_results": 4,
           "three_mode_application": 3, "planning_capacity_recovery": 17, "provider_output_capacity": 7}
 
 

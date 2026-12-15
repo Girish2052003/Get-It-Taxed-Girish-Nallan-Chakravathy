@@ -140,3 +140,9 @@ for the all-text, numeric-following and single-record cases. Genuine headings,
 exact preamble decisions, family populations, section context and scope discovery
 have separate controls. These tests do not establish live AI interpretation,
 actual H1 acceptance or universal spreadsheet compatibility.
+
+## One-audit confirmation in Windows 0.8.1
+
+For a new local or hybrid audit, an explicit **Row 1 has column names** choice supplies a run-scoped layout declaration. The optional boolean input is named `first_row_headings`. Unchecked is the default. It is unavailable for imported plans, AI-led planning, model acceptance and correction requests. The heading declaration is retained with the input commitment, task checkpoints, revision identity and exported manifest. A change requires a new audit.
+
+This declaration is limited to plain tabular sources with a single complete row-one candidate, distinct literal captions matching every physical column in order, a body, no preamble, no generated labels and no competing ambiguous rows. Each task keeps its original operation reference. Independent execution still rechecks the exact cells and positions. Explicit template instructions and detail rules take priority. A native table keeps its own declared layout. Repeated headings, uncertain totals and unresolved calculations still require review.

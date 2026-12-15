@@ -106,6 +106,7 @@ class DeterministicPlanner:
         self.cancel = cancel
         self.memory_store = memory_store
         self.settings = settings or {}
+        self.first_row_headings = False
         self._discovery = None
         self.revision = None
         self._guidance = None
@@ -151,6 +152,7 @@ class DeterministicPlanner:
         intent = (self._discovery.intents.get((requirement["sheet"], requirement["target"]))
                   if self._discovery is not None and self._discovery.manifest["template_sha256"] == template["sha256"] else None)
         return compile_requirement(requirement, template, inventory, scope, intent=intent,
+                                   first_row_headings=self.first_row_headings,
                                    guidance=self._guidance if guidance is None else guidance,
                                    advice=self._advice, cancel=self.cancel)
 
@@ -158,6 +160,8 @@ class DeterministicPlanner:
         identity = {"compiler_contract": COMPILER_CONTRACT, "template_sha256": template["sha256"],
                     "source_sha256": inventory.get("sha256"), "requirement": requirement, "scope": scope,
                     "guidance_sha256": fingerprint(self._guidance), "advice_sha256": fingerprint(self._advice)}
+        if self.first_row_headings:
+            identity["first_row_headings"] = True
         path = self.run_dir / "deterministic-planning" / (fingerprint([requirement["sheet"], requirement["target"], getattr(self, "active_manifest_sha256", None)]) + ".json")
         if path.exists():
             if self.revision is not None:

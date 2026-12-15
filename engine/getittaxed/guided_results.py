@@ -75,6 +75,8 @@ def _sheet(manifest, branch, rows):
     line("Needs review", counts["unresolved_cells"], "No matching records", counts["no_matching_cells"])
     line("Source files", manifest["summary"]["source_files"], "Run", manifest["run_id"])
     line("Where to look", "Open the original tabs for the figures.", "Cell notes", "Select an annotated cell for its evidence.")
+    if manifest.get("first_row_headings"):
+        line("Your source choice", "Row 1 has column names", "Local checks", "Only for plain sheets with a matching first row. Template instructions take priority.")
     line("Sheet", "Cell", "Result", "What to check")
     for sheet, address, state, _, reason in rows:
         if state == "verified":

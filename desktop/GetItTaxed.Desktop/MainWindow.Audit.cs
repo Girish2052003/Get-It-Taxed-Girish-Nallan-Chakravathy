@@ -154,6 +154,13 @@ public partial class MainWindow
     private async void StartModelSample_Click(object sender, RoutedEventArgs args) =>
         await ExecuteUiAsync(() => StartRunAsync("models.acceptance.start"), StartModelSampleButton);
 
+    private void UpdateHeadingChoice()
+    {
+        bool available = SelectedAuditMode is "deterministic" or "hybrid" && string.IsNullOrWhiteSpace(PlanPath.Text);
+        if (!available) FirstRowHeadings.IsChecked = false;
+        FirstRowHeadings.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     private Task StartAuditAsync()
     {
         string template = TemplatePath.Text;
@@ -162,11 +169,13 @@ public partial class MainWindow
         string plan = PlanPath.Text;
         string roots = WsText(extraSourceFolders);
         string mode = SelectedAuditMode;
+        bool headings = FirstRowHeadings.IsChecked is true;
         return StartRunAsync("audit.start", async () =>
         {
             var preference = await SelectedAuditPreferencesAsync(mode, !string.IsNullOrWhiteSpace(plan));
             var request = await Task.Run(() => BuildAuditParameters(template, source, output, plan, mode, roots));
             if (preference is not null) request["preference_scope"] = preference;
+            if (headings) request["first_row_headings"] = true;
             return request;
         });
     }
@@ -218,7 +227,11 @@ public partial class MainWindow
                 throw new EngineException("audit_response", "The engine did not provide a run ID. Refresh run history.");
             }
             activeRunId = runId;
-            if (method == "audit.start") ClearAuditPreferences();
+            if (method == "audit.start")
+            {
+                FirstRowHeadings.IsChecked = false;
+                ClearAuditPreferences();
+            }
             activeRun = new JsonObject
             {
                 ["run_id"] = runId,

@@ -17,7 +17,7 @@ public partial class MainWindow
             "Check the result and its source. Open Past questions to return to an earlier answer."),
         new("Start an audit", "Audit", "How do I start an audit?", "start audit new template master source folder workbook annexures run begin",
             "Open Template audit. Choose Local rules for your first check without an AI account.",
-            "Choose the workbook that describes the report, then the folder containing the records to check.",
+            "Choose your report template and source folder. For local checks, select Row 1 has column names only if every plain source sheet starts with labels and no transactions.",
             "Pick a separate folder for reports. Open More file options only for extra folders, linked sheets or template changes.",
             "Start the audit. Open Audit history to check anything missing or unclear before using the figures."),
         new("Review reports", "History", "Where are my reports?", "history report reports output results pause resume stop cancel continue progress missing errors evidence partial unresolved findings",

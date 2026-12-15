@@ -40,6 +40,21 @@ def approved_labels(guidance):
     return out
 
 
+def plain_first_row(table):
+    """Eligibility only. Never remove this record without user's authorization."""
+    meta = table.get("metadata", {})
+    first = meta.get("header_candidate") or {}
+    fields = table["columns"]
+    return (meta.get("format") in {"csv", "tsv", "xls", "xlsb", "xlsx", "xlsm", "ods", "spreadsheetml"}
+            and not meta.get("native_range") and not meta.get("preamble") and not meta.get("generated_headings")
+            and not first.get("unavailable_cells") and not first.get("formulas") and first.get("row") == 1
+            and meta.get("structural_counts") == {"ambiguous_header": 1}
+            and len(fields) > 0 and table.get("row_count", 0) > 1 and first.get("values") == fields
+            and all(isinstance(field, str) and field.strip() for field in fields)
+            and len({field_key(field) for field in fields}) == len(fields)
+            and meta.get("column_positions") == {field: n for n, field in enumerate(fields, 1)})
+
+
 class SourceBinder:
     def __init__(self, inventory, scope, *, guidance=None, advice=None, cancel=None):
         self.inventory, self.scope = inventory, scope
@@ -247,9 +262,12 @@ class SourceBinder:
                 metadata = table.get("metadata", {})
                 if metadata.get("unresolved_population_ranges"):
                     raise RuleError("unsupported", "The source population depends on unexecuted calculations or external refreshes.")
-                if intent.get("header_row") is not None:
+                eligible = plain_first_row(table) if metadata.get("ambiguous_structure_count") else False
+                confirmed = (intent.get("_first_row_headings") is True and eligible
+                             and intent.get("header_row") is None and not intent.get("detail_fields"))
+                if confirmed or intent.get("header_row") is not None:
                     header = metadata.get("header_candidate") or {}
-                    if header.get("row") != intent["header_row"]:
+                    if header.get("row") != (1 if confirmed else intent["header_row"]):
                         raise RuleError("contradictory", "The stated source header row does not match the retained physical candidate.")
                     record = next((record for record in iter_records(self.inventory, table["id"]) if record["row"] == header["row"]), None)
                     if record is None:
@@ -257,7 +275,13 @@ class SourceBinder:
                     positions = metadata.get("column_positions", {})
                     cells = [{"column": positions[field], "value": value} for field, value in record["values"].items()
                              if value not in (None, "") and field in positions]
-                    ref = next((ref for ref in requirement_refs if re.search(r"header row is\s+" + str(intent["header_row"]) + r"\b", ref["text"], re.I)), None)
+                    if confirmed:
+                        # Keep the actual operation citation. The separate run commitment
+                        # supplies the row decision, never synthetic workbook text.
+                        ref = next(iter(requirement_refs), None)
+                    else:
+                        citation = r"header row is\s+" + str(intent["header_row"]) + r"\b"
+                        ref = next((r for r in requirement_refs if re.search(citation, r["text"], re.I)), None)
                     if not ref or len(cells) != sum(value not in (None, "") for value in record["values"].values()):
                         raise RuleError("ambiguous", "The exact header layout lacks a complete current citation and physical cell map.")
                     node["header"] = {"mode": "header", "row": header["row"], "cells": sorted(cells, key=lambda item: item["column"]), "requirement": ref}
@@ -271,7 +295,9 @@ class SourceBinder:
                     node["detail_key"] = {"fields": detail, "include_roles": ["ambiguous_summary", "ambiguous_section", "ambiguous_header"],
                                           "exclude_roles": [], "requirement": ref}
                 if metadata.get("ambiguous_structure_count") and not (node.get("header") or node.get("detail_key")):
-                    raise RuleError("ambiguous", "Source rows include inferred headers, sections or summaries that need a current structural declaration.")
+                    if eligible:
+                        raise RuleError("ambiguous", "Confirm row 1 as column names only if it contains no transactions. Then start a new audit.")
+                    raise RuleError("ambiguous", "The source contains possible titles, repeated headings or totals. Check which rows are records.")
                 candidates.append((table, node))
                 if label:
                     labels[table["id"]] = label

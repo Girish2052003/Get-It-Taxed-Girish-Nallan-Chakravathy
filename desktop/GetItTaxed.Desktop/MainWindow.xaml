@@ -108,6 +108,9 @@
                                             AutomationProperties.Name="Browse for source folder" />
                                     <TextBox x:Name="SourcePath" AutomationProperties.Name="Source folder path" />
                                 </DockPanel>
+                                <CheckBox x:Name="FirstRowHeadings" Margin="0,6,0,0" ContentTemplate="{StaticResource WrappedOption}"
+                                          Content="Row 1 has column names in every plain source sheet for this audit"
+                                          ToolTip="Only tick this if the first row holds labels and no transactions. Leave it off if unsure. Explicit template rules take priority." />
                                 <TextBlock Text="Where should we save the reports?" Style="{StaticResource FieldLabel}" />
                                 <DockPanel>
                                     <Button DockPanel.Dock="Right" Content="Browse…" Click="BrowseOutput_Click" Margin="8,0,0,0"

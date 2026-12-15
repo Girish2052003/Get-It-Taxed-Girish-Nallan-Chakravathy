@@ -104,6 +104,9 @@ public partial class MainWindow
     }
     private void AuditModeChanged()
     {
+#if WINDOWS
+        UpdateHeadingChoice();
+#endif
         string mode = SelectedAuditMode;
         auditModeHint.Text = mode switch
         {

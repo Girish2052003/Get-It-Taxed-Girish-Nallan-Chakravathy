@@ -27,6 +27,8 @@ def _family(record):
             "extra_source_paths", "include_hidden_sources", "intelligence_config",
             "intelligence_namespace_available", "settings", "review_context", "demonstration")
     family = {key: record.get(key) for key in keys}
+    if record.get("first_row_headings") is True:
+        family["first_row_headings"] = True
     settings = family.get("settings") or {}
     if settings.get("worker_selection") == "automatic":
         # A new hardware observation controls scheduling, not compiler inputs.

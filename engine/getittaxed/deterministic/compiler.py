@@ -901,7 +901,8 @@ def intent_from_requirement(requirement, scope):
     return parse_instruction("; ".join(captions), scope=scope)
 
 
-def compile_requirement(requirement, template, inventory, scope, *, intent=None, guidance=None, advice=None, cancel=None):
+def compile_requirement(requirement, template, inventory, scope, *, intent=None, guidance=None, advice=None, cancel=None,
+                        first_row_headings=False):
     """Return one accountable ordinary task, including explicit unsupported cases."""
     try:
         from .source_binding import scoped_guidance
@@ -909,6 +910,11 @@ def compile_requirement(requirement, template, inventory, scope, *, intent=None,
         intent = copy.deepcopy(intent) if intent is not None else intent_from_requirement(requirement, scope)
         if intent.get("error"):
             raise RuleError(intent["error"]["category"], intent["error"]["reason"], clause=intent["error"].get("clause"))
+        # The switch comes only from the user's captured run choice, never
+        # from a model, saved method, inferred caption or a previous audit.
+        intent.pop("_first_row_headings", None)
+        if first_row_headings is True:
+            intent["_first_row_headings"] = True
         requirement = _bound_filter_cells(intent, requirement, template)
         reused_method = None
         if intent["kind"] == "approved_method":

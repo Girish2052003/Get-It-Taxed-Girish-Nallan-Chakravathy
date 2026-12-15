@@ -713,7 +713,7 @@ def precision_issues(writes):
             if not dec.is_finite() or (dec and not -307 <= dec.adjusted() <= 307):
                 reason = "The exact number is outside the supported Excel numeric range."
             elif len("".join(map(str, dec.as_tuple().digits)).rstrip("0")) > 15:
-                reason = "The exact value exceeds Excel's 15 significant decimal digits; its displayed/reopened value cannot be certified exact."
+                reason = "Excel cannot preserve this number exactly with its 15-digit limit. Check the source. If rounding is allowed, specify the places and method in the template."
             else:
                 continue
         except (ValueError, ArithmeticError):

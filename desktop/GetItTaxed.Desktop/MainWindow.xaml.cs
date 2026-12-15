@@ -54,6 +54,8 @@ public partial class MainWindow : Window
         InitializeAlia();
         BuildWorkspace();
         BuildAuditDiscovery(AuditDiscoveryHost, TemplatePath);
+        foreach (var input in new[] { TemplatePath, SourcePath, PlanPath, extraSourceFolders })
+            input.TextChanged += (_, _) => { FirstRowHeadings.IsChecked = false; UpdateHeadingChoice(); };
         BuildResultExport(ResultExportHost);
         BuildScopedCancellation(ScopedCancellationHost, () => activeRun.Text("run_id"));
         InitializeGuide();

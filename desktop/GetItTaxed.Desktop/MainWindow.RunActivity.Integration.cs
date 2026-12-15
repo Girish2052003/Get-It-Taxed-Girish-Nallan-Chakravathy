@@ -16,7 +16,10 @@ public partial class MainWindow
             BindingRequire(read.Number("planning_page_bytes") == 65536 && PlanningPageBytes.Text == "65536" &&
                 read.Text("network_mode") == "offline" && CurrentNetworkMode == "online" && !read.Flag("allow_remote_ai"),
                 "Choosing a limit lost a draft, committed unrelated consent or did not persist.");
+            FirstRowHeadings.IsChecked = true;
             TemplatePath.Text = "draft.xlsx";
+            BindingRequire(FirstRowHeadings.IsChecked == false,
+                "A heading confirmation carried over to a different template.");
             await RefreshCurrentCardAsync();
             BindingRequire(activeRun.Text("status") == "verified" && TemplatePath.Text == "draft.xlsx" &&
                 CurrentNetworkMode == "online" && ActiveRunCount.Text.Length > 0 && RunTiming.Text.Contains("Finished"),
@@ -39,7 +42,7 @@ public partial class MainWindow
             RenderActiveRun();
             BindingRequire(RunHelp.Visibility == Visibility.Visible && ReviewRun.Visibility == Visibility.Visible &&
                 ActiveRunMessage.Text.Contains("progress is saved"), "A pause left no direct next step.");
-            return new JsonObject { ["limit_persisted_in_isolation"] = true, ["refresh_preserves_drafts"] = true,
+            return new JsonObject { ["limit_persisted_in_isolation"] = true, ["heading_choice_reset"] = true, ["refresh_preserves_drafts"] = true,
                 ["sample_proposal_usage_and_eta"] = true, ["sample_capacity_guidance"] = true };
         }
         finally

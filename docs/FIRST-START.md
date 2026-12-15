@@ -242,7 +242,7 @@ The current template governs thresholds, periods and scope; current source evide
 ## Start a real audit
 
 1. Open **Template audit**, choose your mode and select the current Excel template. Keep your Audit Settings worksheet, and change or extend the workbook as needed. Settings and requirements can also be expressed elsewhere in the workbook.
-2. Select the **Source folder** with the files you want to check. All nested folders are inventoried. Keep original source files available until the initial snapshot has finished.
+2. Select the **Source folder** with the files you want to check. All nested folders are checked. Keep the originals available. In **Local rules** or **With AI help**, choose **Row 1 has column names** only if the first row in every plain source sheet contains labels and no transactions. Leave it off when unsure. This choice applies to one run.
 3. Choose an **Output folder** outside the source folder. This prevents generated reports from becoming evidence in a later recursive scan.
 4. Choose **Start audit**. Watch the progress and run details. Independent branches and tasks can execute concurrently within your configured resource budget.
 5. Open the resulting branch workbooks and Audit Summary. Use the accountability and evidence records to inspect a value, a dependency or an unresolved issue.
