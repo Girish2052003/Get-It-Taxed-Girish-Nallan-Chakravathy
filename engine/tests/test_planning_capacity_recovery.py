@@ -125,9 +125,9 @@ class CapacityRecovery(unittest.TestCase):
         self.assertTrue(any("smaller sections" in p["message"] for p in self.progress))
 
     def test_interruptions_are_bounded_and_charged_after_restart(self):
-        self.endpoint = lambda req: httpx.Response(503, content=b"secret-canary")
+        self.endpoint = lambda req: httpx.Response(502, content=b"secret-canary")
         with patch.object(self.cancel, "wait", return_value=False) as wait:
-            with self.assertRaisesRegex(PlanningPaused, "HTTP 503"):
+            with self.assertRaisesRegex(PlanningPaused, "HTTP 502"):
                 self.planner().inventory_requirements(self.template)
             self.assertEqual([1, 2, 4], [x.args[0] for x in wait.call_args_list])
             self.assertEqual(4, self.budget.snapshot()["calls"])
@@ -138,12 +138,13 @@ class CapacityRecovery(unittest.TestCase):
             self.assertNotIn("secret-canary", self.checkpoint.read_text())
 
     def test_permissions_spending_controls_and_retry_after_do_not_auto_retry(self):
-        for code in (401, 403, 429, 503):
-            self.endpoint = lambda req: httpx.Response(code, headers={"Retry-After": "60"})
+        for code in (401, 403, 429, 500, 503, 502):
+            headers = {"Retry-After": "60"} if code == 502 else {}
+            self.endpoint = lambda req: httpx.Response(code, headers=headers)
             with self.assertRaisesRegex(PlanningPaused, f"HTTP {code}"):
                 self.planner().inventory_requirements(self.template)
             self.assertNotIn("interrupt_retries", self.state())
-        self.assertEqual(4, self.budget.snapshot()["calls"])
+        self.assertEqual(6, self.budget.snapshot()["calls"])
 
     def test_interruption_never_bypasses_the_remaining_budget(self):
         self.settings["max_tool_calls"] = 3

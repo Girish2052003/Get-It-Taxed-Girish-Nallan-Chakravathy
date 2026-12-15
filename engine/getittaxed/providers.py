@@ -438,11 +438,13 @@ class ProviderGateway:
                 with client.stream(method, url, json=body, headers=headers) as response:
                     if response.status_code >= 300:
                         code = response.status_code
-                        if code in {408, 500, 502, 503, 504} and "retry-after" not in response.headers:
+                        # Explicit service unavailability is a pause point. The
+                        # user can change providers before another paid call.
+                        if code in {408, 502, 504} and "retry-after" not in response.headers:
                             raise TransportInterrupted("server", f"The AI service was interrupted (HTTP {code}). Try again later or choose another model.")
                         advice = ("Check the saved key and its model permissions in Connect AI." if code in {401, 403}
                                   else "Wait for the service to become available and check your account limits before you resume."
-                                  if code == 429 or "retry-after" in response.headers
+                                  if code in {429, 500, 503} or "retry-after" in response.headers
                                   else "Check the model and supported settings in Connect AI.")
                         raise ProviderUnavailable(f"Model endpoint returned HTTP {code}. {advice}")
                     if response.headers.get("content-type", "").partition(";")[0].strip().lower() == "text/event-stream":

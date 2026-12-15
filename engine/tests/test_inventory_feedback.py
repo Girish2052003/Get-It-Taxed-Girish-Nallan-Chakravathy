@@ -71,10 +71,23 @@ class InventoryFeedback(unittest.TestCase):
         feedback = calls[1]["previous_failure"]
         for expected in ("requirements[0]", "requirements[1]", "scope.company", "numeric predicate"):
             self.assertIn(expected, feedback)
+        self.assertIn("Omit predicates", feedback)
+        self.assertIn("Preserve every documented scope", feedback)
         self.assertEqual(gateway.budget.snapshot()["calls"], 4)
         checkpoint = json.loads((self.root / "planning-checkpoints.json").read_text())
         self.assertEqual(checkpoint["inventory:page:1"]["attempts"], 2)
         self.assertTrue(checkpoint["inventory:page:1"]["accepted"])
+
+    def test_empty_companies_in_model_output_gets_guidance_without_dropping_the_company(self):
+        bad = copy.deepcopy(self.good)
+        bad["scope"] = {"companies": []}
+        gateway, calls = self.gateway(proposal=bad)
+        manifest, scope, issues = TemplatePlanner(gateway, self.root).inventory_requirements(self.template)
+        self.assertIn("Omit empty companies", calls[1]["previous_failure"])
+        self.assertEqual(scope["company"], "Current Organisation")
+        self.assertEqual(len(manifest["requirements"]), 1)
+        self.assertEqual([], issues)
+        self.assertEqual(gateway.budget.snapshot()["calls"], 4)
 
     def test_persistent_rejection_still_stops_after_four_attempts_and_resume_never_refunds(self):
         gateway, calls = self.gateway(always_bad=True)

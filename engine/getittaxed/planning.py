@@ -322,6 +322,28 @@ class UnverifiedTemplateOperand(PlanError):
     """A visible template placeholder is not evidence for a current output."""
 
 
+def inventory_repair_message(error):
+    """Guide the next already-budgeted proposal without changing any evidence."""
+    message = str(error)
+    hints = []
+    if "scope." in message or "response.scope " in message:
+        hints.append('Use "scope":{} only when this page declares no scope. Omit empty companies and '
+                     'uncited identities. For one explicit company use company plus metadata.requirement_refs. '
+                     'Preserve every documented scope and its original citations.')
+    if "predicate" in message.casefold():
+        hints.append("Omit predicates when there is no numeric condition. Otherwise copy the explicit "
+                     "threshold and comparison from the cited instruction. Never supply a blank or placeholder.")
+    if "invalid JSON" in message:
+        hints.append("Return one complete JSON object without surrounding text. Use double quotes, "
+                     "no duplicate fields and no trailing commas.")
+    if hints:
+        # Preserve readable structured diagnostics from InventoryValidationError.
+        prefix = " ".join(hints) + " "
+        if len(prefix) + len(message) <= 2000:
+            return prefix + message
+    return message[:2000]
+
+
 class InventoryValidationError(PlanError):
     """Complete local diagnostics with a bounded summary for the next repair."""
 
@@ -796,7 +818,8 @@ class TemplatePlanner:
                 state.pop("waiting_reason", None)
                 state.pop("waiting_details", None)
                 state.pop("waiting_category", None)
-                state.update(failure=str(exc)[:2000], in_flight=False)
+                state.update(failure=inventory_repair_message(exc) if inventory_pass else str(exc)[:2000],
+                             in_flight=False)
                 if isinstance(exc, InventoryValidationError):
                     state["failure_details"] = {"kind": "inventory_validation", "attempt": state["attempts"], "issues": exc.issues}
                 else:
