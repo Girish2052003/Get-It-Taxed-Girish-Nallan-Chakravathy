@@ -14,7 +14,8 @@ import subprocess
 import sys
 
 from acceptance_artifacts import verify as verify_acceptance
-from combine_update_feeds import PLATFORMS, update_asset, portable_asset
+from published_release_history import release_platform_directories
+from combine_update_feeds import update_asset, portable_asset
 from rebuild_update import rebuild
 from release_trust import LEGACY_FINAL_VERSION, acceptance_version, require_legacy_feed_preserved
 
@@ -69,7 +70,7 @@ def prepare(root, directory, version, repository):
         raise ValueError("Production and acceptance-only native builds do not share the exact candidate source commit.")
     key = (root / "engine/getittaxed/release-public-key.txt").read_text().strip()
     receipts = []
-    for platform, relative in PLATFORMS.items():
+    for platform, relative in release_platform_directories(version).items():
         target = directory / ("acceptance-" + platform)
         subprocess.run(["gh", "run", "download", str(value["workflow_run_id"]), "--repo", repository,
                         "--name", "Trust-acceptance-" + platform, "--dir", str(target)], check=True)
@@ -79,7 +80,7 @@ def prepare(root, directory, version, repository):
         receipts.append(receipt)
     # These are already public old-key signed releases. Re-downloading them
     # keeps the full original upgrade matrix executable without the old secret.
-    for platform in PLATFORMS:
+    for platform in release_platform_directories(version):
         subprocess.run(["gh", "release", "download", "v" + LEGACY_FINAL_VERSION, "--repo", repository,
                         "--pattern", update_asset(LEGACY_FINAL_VERSION, platform), "--dir", str(directory)], check=True)
     result = {"schema": 1, "passed": True, "production_version": version, "acceptance_only_version": current,

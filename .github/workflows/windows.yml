@@ -1,0 +1,793 @@
+name: Build and verify Windows
+'on':
+  push:
+    branches: [main]
+    paths-ignore: ['publisher/**', 'updates/**', 'docs/screenshots/**']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  AVALONIA_TELEMETRY_OPTOUT: '1'
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  prepare-upgrade:
+    if: github.repository == 'Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy' && github.event_name == 'push' && github.event.before == 'f9f7ea586c4b79e3dacd18515bdd98d871e32852'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    steps:
+    - name: Prepare disposable successor packages for rollback tests
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: >-
+        gh workflow run trust-migration-acceptance.yml -R "$GITHUB_REPOSITORY"
+        --ref main -f source_commit="$GITHUB_SHA" -f production_version=0.8.0 -f acceptance_version=0.8.1
+  engine:
+    # Calc 24.2 cannot recalculate the XLOOKUP fixtures. Use a runner with
+    # an independent native implementation and require every original case.
+    runs-on: ubuntu-26.04
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - run: python -m pip install -r engine/requirements.txt -r engine/requirements-dev.txt
+    - name: Build and verify the private source-archive decoder
+      run: python scripts/build_archive_decoder.py --engine-dir engine --platform linux-x64 --evidence artifacts/archive-decoder.json
+    - name: Install native Calc for the four generated workbook comparisons
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y --no-install-recommends libreoffice-calc
+        calc=$(command -v soffice)
+        test -x "$calc"
+        "$calc" --version
+        echo "GETITTAXED_NATIVE_CALC_ORACLE=$calc" >> "$GITHUB_ENV"
+    - name: Run the complete engine regression suite with source-bound test outcomes
+      run: python scripts/run_engine_checks.py --output artifacts/v06-requirements/engine-tests.json
+      env:
+        PYTHONPATH: engine
+    - name: Reconcile all 540 master obligations and the prior 145 gates
+      run: python scripts/verify_v07_requirements.py --suite artifacts/v06-requirements/engine-tests.json --output artifacts/v06-requirements/master-assessment.json
+    - name: Exercise post-checkout randomized financial oracles in each execution mode
+      run: python scripts/universal_acceptance.py --frozen-commit "$GITHUB_SHA" --output artifacts/v06-requirements/universal-acceptance.json
+    - run: python -m getittaxed demo --data-dir artifacts/linux-demo
+      env:
+        PYTHONPATH: engine
+    - run: python scripts/verify_demo.py artifacts/linux-demo
+    - name: Compare chronological learning with a disabled baseline
+      run: python scripts/benchmark_lifelong_learning.py --rounds 4 --output artifacts/lifelong-learning.json
+    - name: Measure day-one and longitudinal ALIA behavior
+      run: python scripts/benchmark_alia_longitudinal.py --output artifacts/v06-requirements/alia-longitudinal.json
+    - name: Measure actual saved reports and resource use in all three modes
+      run: python scripts/benchmark_three_modes.py --output artifacts/v06-requirements/three-mode-benchmark.json
+    - name: Bind lifelong learning evidence to this source revision
+      run: |
+        python - <<'PYCODE'
+        import json, os
+        from pathlib import Path
+        evidence = json.loads(Path('artifacts/lifelong-learning.json').read_text())
+        assert evidence['status'] == 'passed' and evidence['synthetic'] is True
+        assert evidence['identity']['git_head'] == os.environ['GITHUB_SHA']
+        assert evidence['summary']['financial_trials'] == 8
+        assert evidence['summary']['financial_trials_correct'] == 8
+        assert all(evidence['acceptance'].values())
+        PYCODE
+    - name: Preserve longitudinal comparison evidence
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: Lifelong-learning-validation
+        path: artifacts/lifelong-learning.json
+        if-no-files-found: warn
+    - uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: 10.0.x
+    - name: Verify complete desktop form bindings and concurrent settings ownership
+      shell: bash
+      run: |
+        dotnet restore desktop/GetItTaxed.CrossPlatform.Tests/GetItTaxed.CrossPlatform.Tests.csproj --locked-mode
+        export GETITTAXED_PYTHON="$(command -v python)"
+        export GETITTAXED_ENGINE_DIR="$GITHUB_WORKSPACE/engine"
+        dotnet run --project desktop/GetItTaxed.CrossPlatform.Tests/GetItTaxed.CrossPlatform.Tests.csproj --no-restore --configuration Release -- artifacts/desktop-form-validation
+        dotnet run --project desktop/GetItTaxed.CrossPlatform.Tests/GetItTaxed.CrossPlatform.Tests.csproj --no-build --configuration Release -- artifacts/desktop-form-validation/workspace --workspace-only
+    - name: Preserve desktop form evidence
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: Desktop-form-validation
+        path: |
+          artifacts/desktop-form-validation/headless-*
+          artifacts/desktop-form-validation/workspace/headless-*
+        if-no-files-found: warn
+    - name: Require traceable implementation and executed acceptance for all v0.6 requirements
+      run: |
+        cp artifacts/desktop-form-validation/headless-bindings.json artifacts/v06-requirements/headless-bindings.json
+        python scripts/verify_v06_requirements.py --stage engine --directory artifacts/v06-requirements --source-commit "$GITHUB_SHA" --output artifacts/v06-requirements/v06-requirements-engine.json
+    - name: Preserve the exact requirement acceptance outcomes
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: V06-requirements-validation
+        path: artifacts/v06-requirements/
+        if-no-files-found: error
+  optional-ml-models:
+    name: Build pinned portable pretrained model assets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Install model packaging dependencies
+      run: python -m pip install -r engine/requirements.txt -r engine/requirements-dev.txt
+    - name: Build complete licensed model and tokenizer with pinned bytes
+      run: |
+        version=$(PYTHONPATH=engine python -c 'from getittaxed import __version__; print(__version__)')
+        python scripts/build_optional_ml_catalogue.py --model-assets --output artifacts/optional-ml --release-base-url "https://github.com/${{ github.repository }}/releases/download/v$version"
+    - uses: actions/upload-artifact@v4
+      with:
+        name: Optional-ML-model-assets
+        path: artifacts/optional-ml/
+        if-no-files-found: error
+        retention-days: 30
+    - uses: actions/upload-artifact@v4
+      with:
+        name: ML-receipts-model-assets
+        path: artifacts/optional-ml/*.json
+        if-no-files-found: error
+  optional-ml-packs:
+    name: Build checked optional ML packs (${{ matrix.platform }})
+    needs: optional-ml-models
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - platform: win-x64
+          runner: windows-2022
+          architecture: x64
+        - platform: win-arm64
+          runner: windows-11-arm
+          architecture: arm64
+        - platform: win-x86
+          runner: windows-2022
+          architecture: x86
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+        architecture: ${{ matrix.architecture }}
+    - uses: actions/download-artifact@v4
+      with:
+        name: Optional-ML-model-assets
+        path: portable-model-assets
+    - name: Install native builder dependencies
+      shell: bash
+      run: |
+        if [ "$RUNNER_OS" = Windows ]; then
+          python scripts/windows_runtime.py requirements --architecture '${{ matrix.architecture }}' --requirements engine/requirements.txt --output optional-builder-requirements.txt
+          python -m pip install -r optional-builder-requirements.txt
+        else
+          python -m pip install -r engine/requirements.txt
+        fi
+        python -m pip install -r engine/requirements-dev.txt
+    - name: Build binary-only libraries and verify admitted worker execution
+      shell: bash
+      run: |
+        version=$(PYTHONPATH=engine python -c 'from getittaxed import __version__; print(__version__)')
+        python scripts/build_optional_ml_catalogue.py --output artifacts/optional-ml --release-base-url "https://github.com/${{ github.repository }}/releases/download/v$version" --model-catalogue portable-model-assets/optional-ml-catalogue-model-assets.json
+    - name: Exercise authorized model then library provisioning with actual archive bytes
+      shell: bash
+      env:
+        NATIVE_PLATFORM: ${{ matrix.platform }}
+      run: |
+        python - <<'PY'
+        import json, os, subprocess, sys
+        from pathlib import Path
+        directory = Path('artifacts/optional-ml')
+        paths = list(directory.glob('optional-ml-catalogue-' + os.environ['NATIVE_PLATFORM'] + '-*.json'))
+        assert len(paths) == 1, 'Expected one exact native catalogue'
+        native = json.loads(paths[0].read_text())
+        output = directory / ('pretrained-provisioning-' + os.environ['NATIVE_PLATFORM'] + '.json')
+        if any(pack.get('algorithms') == ['sentence_transformer'] for pack in native['packs']):
+            subprocess.run([sys.executable, 'scripts/verify_pretrained_provisioning.py', '--native-catalogue', str(paths[0]),
+                            '--model-catalogue', 'portable-model-assets/optional-ml-catalogue-model-assets.json', '--output', str(output)], check=True)
+        else:
+            output.write_text(json.dumps({'status': 'unavailable', 'passed': None, 'runtime': os.environ['NATIVE_PLATFORM'],
+                'reason': 'No sentence encoder CPU pack was qualified for this exact native process runtime.'}, indent=2) + '\n')
+        PY
+    - name: Preserve optional library packages and availability evidence
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: Optional-ML-${{ matrix.platform }}
+        path: artifacts/optional-ml/
+        if-no-files-found: warn
+        retention-days: 30
+    - uses: actions/upload-artifact@v4
+      with:
+        name: ML-receipts-${{ matrix.platform }}
+        path: artifacts/optional-ml/*.json
+        if-no-files-found: error
+  financial-scale:
+    name: Verify saved financial results across 10000 unique workbooks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - run: python -m pip install -r engine/requirements.txt
+    - name: Run the complete synthetic application and independent source/report checks
+      shell: bash
+      run: |
+        set -o pipefail
+        mkdir -p artifacts
+        python scripts/benchmark_financial_execution.py \
+          --workspace "$RUNNER_TEMP/getittaxed-financial-1000" \
+          --report artifacts/financial-execution-1000.json \
+          --files 1000 --rows-per-file 2 --pilot-files 100 --repeat \
+          --reserve-bytes 1073741824 --workers 2 \
+          --timeout-seconds 1800 --task-timeout-seconds 600 \
+          2>&1 | tee artifacts/financial-execution-1000.log
+        python scripts/benchmark_financial_execution.py \
+          --workspace "$RUNNER_TEMP/getittaxed-financial-10000" \
+          --report artifacts/financial-execution-10000.json \
+          --files 10000 --rows-per-file 2 --pilot-files 100 --repeat \
+          --reserve-bytes 1073741824 --workers 2 \
+          --timeout-seconds 1800 --task-timeout-seconds 600 \
+          2>&1 | tee artifacts/financial-execution.log
+    - name: Require receipt for this test revision and complete workload
+      shell: bash
+      run: |
+        python - <<'PYCODE'
+        import json, os
+        from pathlib import Path
+        evidence = json.loads(Path('artifacts/financial-execution-10000.json').read_text())
+        assert evidence['passed'] is True
+        assert evidence['code_identity']['git_head'] == os.environ['GITHUB_SHA']
+        assert evidence['workload']['physical_xlsx_files'] == 10000
+        assert evidence['workload']['detail_records'] == 20000
+        assert evidence['verified_tasks'] == 3 and evidence['published_reports'] == 1
+        for size in (1000, 10000):
+            cold = json.loads(Path(f'artifacts/financial-execution-{size}.json').read_text())
+            warm = cold['warm_run']
+            assert cold['raw_run_record'] != warm['raw_run_record']
+            assert cold['physical_corpus_sha256'] == warm['physical_corpus_sha256']
+            assert cold['financial_values'] == warm['financial_values']
+            assert warm['passed'] and warm['verified_tasks'] == 3 and warm['published_reports'] == 1
+        PYCODE
+    - name: Preserve complete or unsuccessful financial measurement
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: Financial-scale-validation
+        path: artifacts/
+        if-no-files-found: error
+  source-scale:
+    name: Reconcile complete 100000 and 1000000-file source populations
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - run: python -m pip install -r engine/requirements.txt
+    - name: Measure real physical files and independently reconcile raw records
+      run: |
+        python scripts/benchmark_sources.py --workspace "$RUNNER_TEMP/source-scale-100000" --report artifacts/source-scale-100000.json --files 100000 --content-groups 1000 --rows-per-file 2
+        python scripts/benchmark_sources.py --workspace "$RUNNER_TEMP/source-scale-1000000" --report artifacts/source-scale-1000000.json --files 1000000 --content-groups 16 --rows-per-file 2
+    - name: Preserve source population acceptance
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: Source-scale-validation
+        path: artifacts/source-scale-*.json
+        if-no-files-found: error
+  windows:
+    runs-on: ${{ matrix.runner }}
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: 3.12.10
+        architecture: ${{ matrix.architecture }}
+    - uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: 10.0.x
+    - name: Verify native Microsoft runtime toolchain
+      shell: pwsh
+      run: ./packaging/check-crt.ps1 -Architecture ${{ matrix.architecture }} -EvidencePath artifacts/crt-preflight.json
+    - name: Install build dependencies
+      id: dependencies
+      shell: pwsh
+      run: |
+        python scripts/windows_runtime.py requirements --architecture '${{ matrix.architecture }}' --requirements engine/requirements.txt --output artifacts/windows-build-requirements.txt
+        if ($LASTEXITCODE -ne 0) { throw 'Windows dependency selection failed.' }
+        python -m pip install -r artifacts/windows-build-requirements.txt -r engine/requirements-dev.txt
+        if ($LASTEXITCODE -ne 0) { throw 'Windows build dependency installation failed.' }
+    - name: Ensure installer compiler
+      shell: pwsh
+      run: |
+        if (-not (Test-Path 'C:/Program Files (x86)/Inno Setup 6/ISCC.exe')) { choco install innosetup -y --no-progress }
+    - name: Compile all installer architecture choices
+      id: installer-choices
+      shell: pwsh
+      run: ./packaging/test-installer-compile.ps1
+    - name: Check corrected Windows boundaries before the full suite
+      shell: pwsh
+      run: |
+        $checks = @(
+          'engine.tests.test_archive_decoder_build',
+          'engine.tests.test_ml_change_guards',
+          'engine.tests.test_ml_request_admission',
+          'engine.tests.test_alia_source_scan',
+          'engine.tests.test_alia_runtime_operations.PermissionsAndRetention.test_source_scan_hint_is_repeatable_and_does_not_follow_links',
+          'engine.tests.test_ml_library_packs.LibraryPackTests.test_unchanged_pack_uses_stat_cache_and_mutation_is_rejected',
+          'engine.tests.test_source_archives.ArchiveEvidenceTests.test_unsafe_names_links_case_collisions_and_encryption_do_not_leak_a_prefix_population',
+          'engine.tests.test_source_snapshot.SourceSnapshotTests.test_windows_reparse_directory_is_not_traversed_and_file_is_not_read',
+          'engine.tests.test_legacy_credit_payment_recipes.ReviewedOriginalCreditPaymentTests.test_receipt_is_pinned_to_effective_original_bodies_and_probe',
+          'engine.tests.test_legacy_stock_expiry_recipes.OriginalStockExpiryTests.test_receipt_pins_effective_source_and_records_actual_function_entries',
+          'engine.tests.test_legacy_margin_cost_characterization.OriginalMarginCostCharacterization.test_receipt_pins_effective_source_probe_and_actual_entries',
+          'engine.tests.test_v06_requirements.FormalReleaseGateTests.test_exact_supplied_requirements_cannot_be_removed_renamed_or_declared_complete_without_implementation',
+          'engine.tests.test_alia_runtime.PolicyAndOwnership.test_persistent_permission_poll_closes_allowed_denied_and_failed_database_reads',
+          'engine.tests.test_alia_runtime.NativeDetachedRuntime.test_gui_close_preserves_real_learning_and_update_quiescence_stops_processes',
+          'engine.tests.test_audit_memory.MemoryAuditObservationTests',
+          'engine.tests.test_audit_memory.AuditMemoryTests.test_two_branch_service_learns_then_uses_current_threshold_and_current_amounts'
+        )
+        python -m unittest -v @checks 2>&1 | Tee-Object -FilePath artifacts/windows-boundaries.log
+        if ($LASTEXITCODE -ne 0) { throw 'Windows boundary checks failed; detailed evidence is retained.' }
+      env:
+        PYTHONPATH: engine
+    - name: Run Windows engine tests
+      shell: pwsh
+      run: |
+        python scripts/run_engine_checks.py --target-receipt --output artifacts/platform-tests.json 2>&1 | Tee-Object -FilePath artifacts/windows-engine-regression.log
+        if ($LASTEXITCODE -ne 0) { throw 'Windows engine regression failed; the complete diagnostic log is retained.' }
+      env:
+        PYTHONPATH: engine
+    - name: Preserve Windows regression diagnostics before installation
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: Windows-regression-log-${{ matrix.architecture }}
+        path: |
+          artifacts/windows-boundaries.log
+          artifacts/windows-engine-regression.log
+          artifacts/platform-tests.json
+        if-no-files-found: warn
+    - name: Exercise local runtime with measured controller and inference architectures
+      if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+      env:
+        GETITTAXED_TEST_GITHUB_TOKEN: ${{ github.token }}
+      shell: pwsh
+      run: |
+        $options = @()
+        if ('${{ matrix.architecture }}' -eq 'x86') { $options += '--allow-wow64-controller' }
+        python scripts/verify_managed_runtime.py --data-dir artifacts/managed-runtime-check --evidence artifacts/managed-runtime-validation.json @options
+        if ($LASTEXITCODE -ne 0) { throw 'Official native runtime lifecycle acceptance failed.' }
+    - name: Preserve native model evidence before packaging
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: Native-model-evidence-win-${{ matrix.architecture }}
+        path: artifacts/managed-runtime-validation.json
+        if-no-files-found: warn
+    - name: Build, install, and test deployment
+      id: native-build
+      if: ${{ !cancelled() && steps.dependencies.outcome == 'success' && steps.installer-choices.outcome == 'success' }}
+      shell: pwsh
+      run: |
+        $options = @{}
+        if ('${{ matrix.architecture }}' -eq 'x86') { $options.AllowCompatibilityHost = $true }
+        ./packaging/build.ps1 -Architecture ${{ matrix.architecture }} @options
+    - name: Save tested deployment
+      if: ${{ !cancelled() && steps.native-build.outcome == 'success' }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: GetItTaxed-Windows-${{ matrix.architecture }}
+        path: |
+          artifacts/GetItTaxed-*-Setup.exe
+          artifacts/GetItTaxed-*-Windows-${{ matrix.architecture }}.zip
+          artifacts/bundled-demo-log.jsonl
+        retention-days: 30
+    - name: Save build evidence
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: Windows-validation-evidence-${{ matrix.architecture }}
+        path: |
+          artifacts/windows-demo/**/run-manifest.json
+          artifacts/installed-demo/**/run-manifest.json
+          artifacts/installed-demo/desktop-integration.json
+          artifacts/installed-demo/desktop-health-failed.txt
+          artifacts/install-smoke/update-recovery.log
+          artifacts/bundled-demo-log.jsonl
+          artifacts/update-validation.json
+          artifacts/alia-installed.json
+
+          artifacts/native-architecture.json
+          artifacts/installed-native-architecture.json
+          artifacts/runtime-preparation.json
+          artifacts/python-dependency-install.json
+          artifacts/dependency-selection.json
+          artifacts/managed-runtime-validation.json
+          artifacts/crt-preflight.json
+          artifacts/crt-bundle-validation.json
+          artifacts/desktop-coordination.json
+          artifacts/portable-integrity.json
+          artifacts/*-engine.json
+          artifacts/*-launcher.json
+          artifacts/*-update-recovery.log
+        if-no-files-found: ignore
+    name: Windows (${{ matrix.architecture }}; ${{ matrix.execution }})
+    # The observed x86 suite and native runtime checks already take 37 minutes
+    # before compilation, installer creation and installed-desktop acceptance.
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - architecture: x64
+          runner: windows-2022
+          execution: native
+        - architecture: arm64
+          runner: windows-11-arm
+          execution: native
+        - architecture: x86
+          runner: windows-2022
+          execution: WOW64 on x64
+  universal-build:
+    name: Assemble universal installer
+    if: ${{ !cancelled() }}
+    needs:
+    - windows
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: 3.12.10
+    - run: python -m pip install -r engine/requirements.txt
+    - uses: actions/download-artifact@v4
+      with:
+        name: GetItTaxed-Windows-x64
+        path: tested/x64
+    - uses: actions/download-artifact@v4
+      with:
+        name: GetItTaxed-Windows-arm64
+        path: tested/arm64
+    - uses: actions/download-artifact@v4
+      with:
+        name: GetItTaxed-Windows-x86
+        path: tested/x86
+    - name: Ensure installer compiler
+      shell: pwsh
+      run: |
+        if (-not (Test-Path 'C:/Program Files (x86)/Inno Setup 6/ISCC.exe')) { choco install innosetup -y --no-progress }
+    - name: Assemble exact native packages
+      shell: pwsh
+      run: |-
+        $version = (Get-Content engine/getittaxed/__init__.py -Raw | Select-String '"(\d+\.\d+\.\d+)"').Matches[0].Groups[1].Value
+        ./packaging/build-universal.ps1 -Version $version -X64Portable "tested/x64/GetItTaxed-$version-Windows-x64.zip" -Arm64Portable "tested/arm64/GetItTaxed-$version-Windows-arm64.zip" -X86Portable "tested/x86/GetItTaxed-$version-Windows-x86.zip" -OutputDirectory artifacts -EnableX64OnArm64
+    - uses: actions/upload-artifact@v4
+      with:
+        name: GetItTaxed-Universal
+        path: |-
+          artifacts/GetItTaxed-*-Setup.exe
+          artifacts/universal-build.json
+  universal-install:
+    name: Universal installer (${{ matrix.case }})
+    if: ${{ !cancelled() && needs['universal-build'].result == 'success' }}
+    needs:
+    - universal-build
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - case: x64-native
+          runner: windows-2022
+          python: x64
+          choice: auto
+          platform: win-x64
+        - case: arm64-native
+          runner: windows-11-arm
+          python: arm64
+          choice: auto
+          platform: win-arm64
+        - case: arm64-compatible-x64
+          runner: windows-11-arm
+          python: arm64
+          choice: x64
+          platform: win-x64
+        - case: x64-compatible-x86
+          runner: windows-2022
+          python: x64
+          choice: x86
+          platform: win-x86
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: 3.12.10
+        architecture: ${{ matrix.python }}
+    - run: python -m pip install -r engine/requirements.txt
+    - uses: actions/download-artifact@v4
+      with:
+        name: GetItTaxed-Universal
+        path: tested
+    - name: Install, select architecture, migrate and audit
+      shell: pwsh
+      run: |-
+        $setup = (Get-ChildItem tested/GetItTaxed-*-Setup.exe).FullName
+        python scripts/verify_installer_architecture.py $setup installed-universal tested/universal-${{ matrix.case }}.json --architecture ${{ matrix.choice }} --expected-platform ${{ matrix.platform }} --x86-included
+        if ($LASTEXITCODE -ne 0) { throw 'Universal installer acceptance failed.' }
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: Universal-installer-evidence-${{ matrix.case }}
+        path: |
+          tested/universal-${{ matrix.case }}.json
+          tested/universal-${{ matrix.case }}-logs/**
+          tested/universal-${{ matrix.case }}-desktop-demo/desktop-integration.json
+          tested/universal-${{ matrix.case }}-desktop-demo/desktop-health-failed.txt
+          tested/universal-${{ matrix.case }}-desktop-demo/**/run-manifest.json
+        if-no-files-found: warn
+  installed-evidence:
+    name: Reconcile installed and repeated financial results
+    needs: [engine, optional-ml-models, optional-ml-packs, financial-scale, source-scale, windows, universal-install]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - run: python -m pip install -r engine/requirements.txt -r engine/requirements-dev.txt
+    - uses: actions/download-artifact@v4
+      with:
+        pattern: '*-validation-evidence-*'
+        path: incoming
+    - uses: actions/download-artifact@v4
+      with:
+        pattern: 'Universal-*-evidence-*'
+        path: incoming
+    - uses: actions/download-artifact@v4
+      with:
+        name: V06-requirements-validation
+        path: incoming/V06-requirements-validation
+    - uses: actions/download-artifact@v4
+      with:
+        name: Financial-scale-validation
+        path: incoming/Financial-scale-validation
+    - uses: actions/download-artifact@v4
+      with:
+        name: Source-scale-validation
+        path: incoming/Source-scale-validation
+    - uses: actions/download-artifact@v4
+      with:
+        name: Lifelong-learning-validation
+        path: incoming/Lifelong-learning-validation
+    - uses: actions/download-artifact@v4
+      with:
+        pattern: ML-receipts-*
+        path: incoming
+    - uses: actions/download-artifact@v4
+      with:
+        pattern: '*-regression-log-*'
+        path: incoming
+    - name: Require this workflow's installed programs, selection cases and physical measurements
+      env:
+        PYTHONPATH: engine
+      run: python -B scripts/verify_v07_matrix.py --directory incoming --commit "$GITHUB_SHA" --run "$GITHUB_RUN_ID" --output results/installed-assessment.json
+    - uses: actions/upload-artifact@v4
+      with:
+        name: Installed-assessment
+        path: results/installed-assessment.json
+        if-no-files-found: error
+  strict:
+    needs: installed-evidence
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - run: python -m pip install -r engine/requirements.txt -r engine/requirements-dev.txt
+    - uses: actions/download-artifact@v4
+      with:
+        name: V06-requirements-validation
+        path: evidence
+    - name: Check all 675 obligations and retain any open items
+      id: scope
+      run: |
+        status=0
+        python scripts/verify_v07_requirements.py --require-complete --suite evidence/engine-tests.json --output strict-assessment.json || status=$?
+        if [[ "$status" == 2 && -f strict-assessment.json ]]; then
+          echo "::warning::Full product acceptance is open. No automatic public release."
+        else
+          exit "$status"
+        fi
+    - uses: actions/upload-artifact@v4
+      with:
+        name: Full-requirement-assessment
+        path: strict-assessment.json
+        if-no-files-found: error
+  stage:
+    name: Prepare Windows 0.8.0 draft for offline signing
+    needs: [strict, installed-evidence, prepare-upgrade]
+    if: github.repository == 'Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.before == 'f9f7ea586c4b79e3dacd18515bdd98d871e32852'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: write
+      actions: read
+    env:
+      RELEASE_COMMIT: ${{ github.sha }}
+      RELEASE_RUN_ID: ${{ github.run_id }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Prepare the verified packages
+      run: mkdir -p release-files
+    - uses: actions/download-artifact@v4
+      with:
+        name: Financial-scale-validation
+        path: financial-scale-evidence
+    - run: cp financial-scale-evidence/financial-execution-1000.json financial-scale-evidence/financial-execution-10000.json release-files/
+    - uses: actions/download-artifact@v4
+      with:
+        name: Source-scale-validation
+        path: release-files
+    - uses: actions/download-artifact@v4
+      with:
+        name: V06-requirements-validation
+        path: release-files
+    - uses: actions/download-artifact@v4
+      with:
+        name: Installed-assessment
+        path: release-files
+    - uses: actions/download-artifact@v4
+      with:
+        name: Lifelong-learning-validation
+        path: lifelong-learning-evidence
+    - run: cp lifelong-learning-evidence/lifelong-learning.json release-files/lifelong-learning.json
+    - uses: actions/download-artifact@v4
+      with:
+        pattern: Optional-ML-*
+        path: optional-ml-evidence
+        merge-multiple: true
+    - name: Validate exact native optional libraries and stage their catalogue
+      run: |
+        python -m pip install -r engine/requirements.txt -r engine/requirements-dev.txt
+        python scripts/verify_v07_requirements.py --suite release-files/engine-tests.json --output "$RUNNER_TEMP/actual.json"
+        python - <<'PY'
+        import json, pathlib, os
+        d=pathlib.Path('release-files')
+        m=json.loads((d/'master-assessment.json').read_text())
+        assert m==json.loads((pathlib.Path(os.environ['RUNNER_TEMP'])/'actual.json').read_text())
+        i=json.loads((d/'installed-assessment.json').read_text())
+        assert i['commit']==os.environ['RELEASE_COMMIT']==m['source']['git_head']
+        assert i['run']==int(os.environ['RELEASE_RUN_ID'])
+        assert i['source_sha256']==m['source']['bundle_sha256']
+        assert len(m['prior_gates']) == 145 and m['tests_run'] >= 2595
+        assert set(m['nonpassing_tests'].values()) <= {'skipped'}
+        assert set(i['native']) == {'win-x64','win-x86','win-arm64'} and len(i['installers']) == 4
+        from collections import Counter
+        totals = Counter(i['master_summary']) + Counter(i['amendment_summary'])
+        assert sum(totals.values()) == 675 and totals['FAIL'] == 0
+        assert totals['PARTIAL'] <= 250 and totals['WAITING FOR EXTERNAL EVIDENCE'] <= 49
+        notes = pathlib.Path('docs/RELEASE-080.md').read_text()
+        notes += f"\n## Test scope\n\nOf 675 requirements, {totals['PASS (declared scope)']} passed in the tested scenarios, {totals['PARTIAL']} have partial coverage and {totals['WAITING FOR EXTERNAL EVIDENCE']} await outside evidence. The two attached assessments list the limits.\n"
+        (pathlib.Path(os.environ['RUNNER_TEMP']) / 'stable-notes.md').write_text(notes)
+        PY
+        python scripts/build_optional_ml_catalogue.py --merge optional-ml-evidence/optional-ml-catalogue-*.json --require-model-assets --output release-files/ML-Catalogue.json
+        python scripts/verify_pretrained_release.py --catalogue release-files/ML-Catalogue.json --directory optional-ml-evidence
+        python - <<'PYCODE'
+        import json, os, shutil
+        from pathlib import Path
+        catalogue = json.loads(Path('release-files/ML-Catalogue.json').read_text())
+        assert catalogue['source_commit'] == os.environ['RELEASE_COMMIT']
+        assert catalogue['source_dirty'] is False
+        assert {runtime['platform'] for runtime in catalogue['runtimes']} == {'win-x86', 'win-x64', 'win-arm64'}
+        assert len(catalogue['runtimes']) == 3
+        for pack in catalogue['packs']:
+            shutil.copyfile(Path('optional-ml-evidence') / pack['filename'], Path('release-files') / pack['filename'])
+        for path in Path('optional-ml-evidence').glob('optional-ml-catalogue-*.json'):
+            shutil.copyfile(path, Path('release-files') / path.name)
+        for path in Path('optional-ml-evidence').glob('pretrained-provisioning-*.json'):
+            shutil.copyfile(path, Path('release-files') / path.name)
+        PYCODE
+    - uses: actions/download-artifact@v4
+      with:
+        pattern: GetItTaxed-*
+        path: release-files
+        merge-multiple: true
+    - uses: actions/download-artifact@v4
+      with:
+        pattern: Universal-installer-evidence-*
+        path: release-files
+        merge-multiple: true
+    - uses: actions/download-artifact@v4
+      with:
+        pattern: Windows-validation-evidence-*
+        path: native-evidence
+    - name: Retain native execution evidence
+      run: |
+        for architecture in x64 arm64 x86; do
+          for evidence in native-architecture installed-native-architecture update-validation managed-runtime-validation runtime-preparation crt-bundle-validation portable-integrity; do
+            cp "native-evidence/Windows-validation-evidence-$architecture/$evidence.json" "release-files/$evidence-$architecture.json"
+          done
+          cp "native-evidence/Windows-validation-evidence-$architecture/installed-demo/desktop-integration.json" "release-files/desktop-learning-win-$architecture.json"
+          cp "native-evidence/Windows-validation-evidence-$architecture/alia-installed.json" "release-files/alia-installed-win-$architecture.json"
+        done
+    - name: Stage the tested version as a source-bound draft
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GH_REPO: ${{ github.repository }}
+      run: |
+        python scripts/delete_merged_branches.py --tested-main "$RELEASE_COMMIT" --require-only-main --receipt release-files/branch-publication-check.json
+        version=$(PYTHONPATH=engine python -c 'from getittaxed import __version__; print(__version__)')
+        tag="v$version"
+        if gh release view "$tag" --json isDraft,targetCommitish > existing-release.json 2>/dev/null; then
+          if python -c 'import json,sys; sys.exit(0 if json.load(open("existing-release.json"))["isDraft"] else 1)'; then
+            gh release download "$tag" --pattern BUILD-RECEIPT.txt --dir existing-draft
+            python - <<'PY'
+        import json, os
+        from pathlib import Path
+        release = json.loads(Path('existing-release.json').read_text())
+        receipt = Path('existing-draft/BUILD-RECEIPT.txt').read_text().splitlines()
+        commit = os.environ['RELEASE_COMMIT']
+        assert release['targetCommitish'] == commit, 'Existing draft belongs to another source commit; do not silently reuse stale bytes.'
+        assert 'Source commit: ' + commit in receipt, 'Existing draft build receipt does not match this source.'
+        print('Retaining the exact existing draft for this source commit; authenticated upgrade gates still control publication.')
+        PY
+          else
+            echo "Release $tag already exists; use a new version for different application bytes."
+          fi
+          exit 0
+        fi
+        test "$version" = "0.8.0"
+        cp docs/FIRST-START.md release-files/FIRST-START.md
+        cp docs/LEARNING.md release-files/LEARNING.md
+        cp docs/RELEASE-VALIDATION.md release-files/RELEASE-VALIDATION.md
+        cd release-files
+        cp "GetItTaxed-$version-Setup.exe" GetItTaxed-Setup.exe
+        python - <<'PY'
+        import hashlib
+        from pathlib import Path
+        files = sorted(path for path in Path('.').glob('GetItTaxed-*') if path.is_file() and (path.suffix in {'.exe', '.zip', '.deb', '.pkg', '.dmg', '.gitml', '.gitmodel'} or path.name.endswith('.tar.gz')))
+        with Path('SHA256SUMS.txt').open('w') as output:
+            for path in files:
+                with path.open('rb') as source:
+                    output.write(hashlib.file_digest(source, 'sha256').hexdigest() + '  ' + path.name + '\n')
+        PY
+        printf '%s\n' "Product: Get It Taxed" "Version: $version" "Source commit: $RELEASE_COMMIT" "Build and acceptance workflow: https://github.com/$GH_REPO/actions/runs/$RELEASE_RUN_ID" "Scope: Windows x64, ARM64 and x86 under WOW64. Four universal installer cases. Full acceptance is open. See installed-assessment.json and master-assessment.json." "Binary hashes: SHA256SUMS.txt" > BUILD-RECEIPT.txt
+        python - <<'PY'
+        import os, subprocess, sys
+        from pathlib import Path
+        assets = sorted(str(p) for p in Path('.').iterdir() if p.is_file() and (p.name.startswith('GetItTaxed-') or p.suffix == '.json' or p.name in {'FIRST-START.md', 'LEARNING.md', 'RELEASE-VALIDATION.md', 'SHA256SUMS.txt', 'BUILD-RECEIPT.txt'}))
+        version = next(line.split(': ', 1)[1] for line in Path('BUILD-RECEIPT.txt').read_text().splitlines() if line.startswith('Version: '))
+        subprocess.run(['gh', 'release', 'create', 'v' + version, '--draft', '--target', os.environ['RELEASE_COMMIT'], '--title', 'Get It Taxed ' + version, '--notes-file', os.path.join(os.environ['RUNNER_TEMP'],'stable-notes.md'), *assets], check=True)
+        PY

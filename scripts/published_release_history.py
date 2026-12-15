@@ -33,6 +33,8 @@ CURRENT_PLATFORM_DIRECTORIES = {platform: directory for platform, directory in P
 
 def release_platform_directories(version):
     """The complete required payload population for a release generation."""
+    if version_components(version) >= (0, 8, 0):
+        return {p: d for p, d in PLATFORM_DIRECTORIES.items() if p.startswith("win-")}
     if version_components(version) >= (0, 4, 0):
         return dict(CURRENT_PLATFORM_DIRECTORIES)
     return {platform: directory for platform, directory in PLATFORM_DIRECTORIES.items()
@@ -214,6 +216,15 @@ def require_newer_release(version, previous_versions=PUBLISHED_PORTABLES):
     return version
 
 
+def deferred_feeds(root, version):
+    """Keep the original authenticated Linux updates available to existing clients."""
+    if version_components(version) < (0, 8, 0):
+        return {}
+    previous = Path(root) / "publisher/v0.7.2"
+    return {p: json.loads((previous / p / "feed.json").read_text(encoding="utf-8"))
+            for p in ("linux-x64", "linux-arm64")}
+
+
 def delivery_target(repository_root, expected_version=None):
     root = Path(repository_root)
     current = json.loads((root / "publisher/current.json").read_text(encoding="utf-8"))
@@ -231,7 +242,9 @@ def delivery_target(repository_root, expected_version=None):
     if multi_platform:
         releases = intended.get("releases")
         present = release_platform_directories(version)
-        if not isinstance(releases, dict) or set(releases) != set(present):
+        deferred = deferred_feeds(root, version)
+        if (not isinstance(releases, dict) or set(releases) != set(present) | set(deferred)
+                or any(releases.get(p) != value for p, value in deferred.items())):
             raise ValueError("The activated release requires every exact signed platform entry in its complete declared set.")
         unexpected = {platform for platform, directory in PLATFORM_DIRECTORIES.items()
                       if platform not in present and (metadata / directory).exists()}

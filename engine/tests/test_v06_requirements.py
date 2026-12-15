@@ -125,7 +125,7 @@ class FormalReleaseGateTests(unittest.TestCase):
             release_acceptance(engine, {"passed": True}, {}, {}, source_commit=identity["git_head"])
         claimed = {"schema": 2, "passed": True, "to_version": CANDIDATE, "legacy_trust_chain_preserved": True,
                    "publisher_migrations": [{"platform": platform} for platform in ("win-x64", "win-arm64", "linux-x64", "linux-arm64")]}
-        with self.assertRaisesRegex(ValueError, "five actual"):
+        with self.assertRaisesRegex(ValueError, "declared actual"):
             release_acceptance(engine, claimed, {}, {}, source_commit=identity["git_head"])
 
     def test_installed_alia_needs_exact_native_receipt_population_and_candidate_bytes(self):
@@ -141,12 +141,12 @@ class FormalReleaseGateTests(unittest.TestCase):
             first = directory / f"alia-installed-{sorted(PLATFORMS)[0]}.json"
             original = first.read_bytes()
             first.unlink()
-            with self.assertRaisesRegex(ValueError, "exactly all five"):
+            with self.assertRaisesRegex(ValueError, "exactly all declared"):
                 verify_installed_alia_release(directory, source["source_commit"])
             first.write_bytes(original)
             extra = directory / "alia-installed-osx-arm64.json"
             extra.write_text("{}")
-            with self.assertRaisesRegex(ValueError, "exactly all five"):
+            with self.assertRaisesRegex(ValueError, "exactly all declared"):
                 verify_installed_alia_release(directory, source["source_commit"])
             extra.unlink()
             for label, mutation in (("commit", lambda value: value.update(source_commit="0" * 40)),
@@ -194,7 +194,8 @@ class FormalReleaseGateTests(unittest.TestCase):
             for platform, item in result["platforms"].items():
                 self.assertEqual(sha256(directory / f"alia-installed-{platform}.json"), item["receipt_sha256"])
                 self.assertIn("registration_backend", item)
-            self.assertIsNone(result["platforms"]["linux-arm64"]["native_execution"])
+            self.assertEqual(set(result["platforms"]), {"win-x64", "win-arm64", "win-x86"})
+            self.assertTrue(result["platforms"]["win-arm64"]["native_execution"])
             self.assertFalse(result["platforms"]["win-x86"]["native_execution"])
             for field in ("os_login_event_observed", "os_reboot_observed", "gui_close_observed"):
                 self.assertIs(result[field], False)

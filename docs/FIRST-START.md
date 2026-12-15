@@ -1,25 +1,41 @@
-# Get It Taxed for Windows and Linux
+# Get It Taxed for Windows
 
-## Install or update 0.7.2
+## Install or update 0.8.0
 
-[Windows setup](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.7.2/GetItTaxed-0.7.2-Setup.exe) · [Linux Debian package](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.7.2/GetItTaxed-0.7.2-Linux-Universal.deb) · [Linux archive](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.7.2/GetItTaxed-0.7.2-Linux-Universal.tar.gz) · [Checksums](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.7.2/SHA256SUMS.txt)
+[Windows setup](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.8.0/GetItTaxed-0.8.0-Setup.exe) · [Checksums](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.8.0/SHA256SUMS.txt) · [Last Linux release](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/tag/v0.7.2)
 
-* **Already using 0.7.1?** Finish your audit and open **Updates**. Choose **Check online** on Windows or **Check for updates** on Linux. Download the signed update and choose when to install it. This works with the standard update feed. A custom feed may offer different versions.
-* **New to Windows?** Open the Windows setup file. Keep automatic selection on and follow the steps.
-* **New to Linux?** Install the Debian package on a compatible system, or extract the Linux archive and run **Install Get It Taxed.sh**. Open the app as your regular user. If you have an existing private copy, use **Updates** in that copy to upgrade it.
-* **Working offline?** Import the [signed .gitu package](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/tag/v0.7.2) that matches the installed app. The file named `GetItTaxed-0.7.2.gitu` is for Windows x64. The other four files include their operating system and architecture in the name.
+1. Open the Windows setup file and leave automatic selection on. For an existing Windows 0.7.2 installation use **Updates → Check online → Download update**.
+2. Working offline? Import the signed .gitu file for your installed Windows version and processor. Inspect the package before installing. Stop if a check fails.
+3. Open **Template audit**. Choose **Local rules** and **Run offline sample**. Open **Audit history** to see the result. No API key is needed.
+4. For a report, choose your template workbook, the folder with records and a separate folder for reports. For a quick question instead, open **Workspace** and add a file.
+5. On any page choose **Ask guide**, then a topic and **Show steps**. Choose **Next step** when ready. Type a short question and choose **Ask** to look up instructions offline. **Ask my model** requires a saved model and asks permission each time. Leave private details out.
 
-[Review the checks and open requirements](RELEASE-VALIDATION.md#what-remains-open) before relying on a report.
+## Connect AI
 
-## What changed in 0.7.2
+1. Choose **Connect AI**. Pick the company that gave you the key. For OpenAI, check that you see **api.openai.com**. Do not enter a key under a different service. Choose **Other service** for your own server or regional address.
+2. If asked, enable internet access. This allows model lists and updates. You decide separately whether online services may receive audit data.
+3. Paste your API key. Choose **Find models** with the model box empty. Choose a model from the list. If the list is empty, check the service and key. A chat subscription may not include API access.
+4. Leave **Thinking and reply length** at its defaults to start. For models with confirmed choices you can adjust thinking. Shorter replies can reduce usage. Choose **Settings → Time and usage limits** to limit a whole audit.
+5. Choose **Use this model to plan, check and correct the work**. Only allow online audit sharing if you have permission to send those records. Save settings, then test the connection. A test may use paid credits.
+6. In **Template audit**, choose **With AI help** to start with local rules, or **AI-led** for help planning the work. Choose **Test configured models** before real work. Check all results against the records.
 
-Look for the folded blue check mark. **Workspace** is where you ask a question. **New audit** is where you choose a template. **Audit history** is where you can open a report again.
+## Use AI on this PC
 
-To change the look, choose **Settings** under the question box and open **Appearance**. Pick a theme, choose a color and try the text-size slider. The number beside each slider lets you type a precise value. Choose **Preview appearance** to try the changes. Choose **End preview** to go back without saving. Your computer may use solid panels if blur is unavailable or accessibility settings require them.
+1. Open **AI on this PC**. Install Ollama or import a trusted Ollama ZIP. Choose **Start Ollama**.
+2. Choose a size and download a model, or enter a name and import a GGUF file. Downloads require internet access. Existing files can be used offline.
+3. Choose **Refresh models**. For advice about installed models, open **Which model fits this computer?** Select one and choose **Use for every audit step**. Test it on a sample.
+
+## Make the app yours
+
+Open **Workspace → Customize workspace** for the theme, text size, profile or backup. Choose **Save changes** and review them. Back up your profile before resetting it. Open **Settings → Advanced settings · All preferences** to search the full list and choose the level of detail. Use **Review profile changes** to check your edits.
+
+## Earlier installers and detailed reference
+
+The Linux and 0.7.x instructions below describe previous releases. Linux development is deferred at 0.7.2.
 
 ## Earlier 0.7.1 Combined package
 
-The [Combined installation steps](#installing-the-combined-071-release) below apply only to that earlier version. For the current release, follow [Install or update 0.7.2](#install-or-update-072).
+The [Combined installation steps](#installing-the-combined-071-release) below apply only to that earlier version. For the current release, follow [Install or update 0.8.0](#install-or-update-080).
 
 <details>
 <summary>See the new layout on Windows and Linux</summary>
@@ -40,7 +56,7 @@ The [Combined installation steps](#installing-the-combined-071-release) below ap
 
 ## Pick a first task
 
-* To try the app without sharing any data, open **New audit** and [run the offline example](#run-the-included-example).
+* To try the app without sharing any data, open **Template audit** and [run the offline example](#run-the-included-example).
 * To ask about a spreadsheet, open **Workspace**, choose **Add file**, then type “Count rows” and press Enter. See the [workspace guide](WORKSPACE.md) for comparisons and forecasts.
 * To check your own template, follow [Start a real audit](#start-a-real-audit). Open **Audit history** to return to a previous run.
 
@@ -58,7 +74,7 @@ Open **Learning** to review what the app may remember. Select the options you wa
 
 Choose the installation section for your operating system. Each package includes the application runtimes and private audit engine. Model weights are a separate choice. Microsoft Excel is not required for the implemented calculations, but unsupported Excel/VBA features do not become supported merely because a workbook opens.
 
-[Install or update 0.7.2](#install-or-update-072) for current downloads.
+[Install or update 0.8.0](#install-or-update-080) for current downloads.
 
 <details>
 <summary>Earlier 0.7.1 Combined downloads and checks</summary>
@@ -86,11 +102,11 @@ Use one download for your computer. You can [check the download](https://github.
 
 ### Windows installers
 
-Open `GetItTaxed-0.7.2-Setup.exe` or its identical download alias `GetItTaxed-Setup.exe`. Keep **Automatically select the native application (recommended)** for native x64 or ARM64 Windows. The installer creates your shortcut and includes the matching private Python, .NET desktop runtime, and native dependencies. The default installation folder is `%LOCALAPPDATA%\Programs\Get It Taxed`.
+Open `GetItTaxed-0.8.0-Setup.exe` or its identical download alias `GetItTaxed-Setup.exe`. Keep **Automatically select the native application (recommended)** for native x64 or ARM64 Windows. The installer creates your shortcut and includes the matching private Python, .NET desktop runtime, and native dependencies. The default installation folder is `%LOCALAPPDATA%\Programs\Get It Taxed`.
 
 The other choices are explicit compatibility modes. On compatible Windows 11 ARM64 devices, **Windows x64 compatibility application** uses Windows emulation. Native ARM64 requires Windows 11 22H2 or newer and .NET Framework 4.8.1. On x64 Windows, **Windows x86 application** runs a 32-bit process under WOW64. The x86 acceptance case measures WOW64 on x64 Windows. Native 32-bit Windows remains unverified.
 
-Dedicated installers are `GetItTaxed-0.7.2-Windows-x64-Setup.exe`, `GetItTaxed-0.7.2-Windows-arm64-Setup.exe`, and `GetItTaxed-0.7.2-Windows-x86-Setup.exe`. On x64 Windows, keep the native x64 application if you need to open retained DuckDB indexes from a prior audit. The x86 engine reads new SQLite indexes. An installer switching an existing default-data installation to x86 refuses the change if it finds legacy DuckDB indexes or cannot complete the check, preserving the existing application and private data.
+Dedicated installers are `GetItTaxed-0.8.0-Windows-x64-Setup.exe`, `GetItTaxed-0.8.0-Windows-arm64-Setup.exe`, and `GetItTaxed-0.8.0-Windows-x86-Setup.exe`. On x64 Windows, keep the native x64 application if you need to open retained DuckDB indexes from a prior audit. The x86 engine reads new SQLite indexes. An installer switching an existing default-data installation to x86 refuses the change if it finds legacy DuckDB indexes or cannot complete the check, preserving the existing application and private data.
 
 Choose a dedicated program folder, separate from audit data. Reinstalling into a recorded Get It Taxed installation replaces its application binaries, including old native dependencies; settings, credentials, history and learning remain in their separate data directory. An architecture change uses the installer explicitly. Ordinary in-app updates and rollback keep the installed architecture.
 
@@ -124,7 +140,7 @@ Keep selected source folders and report destinations separate from program files
 
 ## Run the included example
 
-Open **New audit** and choose the offline example for your system.
+Open **Template audit** and choose the offline example for your system.
 
 * On Windows, expand **Try an example** and choose **Run offline sample**.
 * On Linux, expand **Try a sample audit** and choose **Run offline demonstration**.
@@ -139,7 +155,7 @@ This confirms that the installed desktop can communicate with its private engine
 
 Everyday learning follows your saved permissions while you use the ordinary
 pages. For an explicit diagnostic, open **Learning**, choose your audit company or the general workspace, and use
-**Check learning**. It runs all 51 bundled methods and checks actual fitting,
+**Refresh or check learning → Check learning**. It runs all 51 bundled methods and checks actual fitting,
 evaluation, promotion, rejection, rollback and restart in a temporary synthetic
 workspace. This check does not train your company from invented examples.
 
@@ -155,7 +171,7 @@ still uses the provider or local runtime you choose below.
 
 ## Choose your audit mode
 
-Open **New audit** to choose from **GO Full Deterministic**, **GO Partial Agentic AI Assisted** and **GO Full Agentic AI Assisted**. Choose deterministic for supported local rules without agents or provider calls. Choose hybrid for local work first, with optional configured AI help for unresolved requirements. Choose full agentic when you want your existing model roles to lead investigation. Every mode receives shared AICL and ALIA capabilities and uses the same financial checks.
+Open **Template audit** to choose from **Local rules**, **With AI help** and **AI-led**. Choose deterministic for supported local rules without agents or provider calls. Choose hybrid for local work first, with optional configured AI help for unresolved requirements. Choose full agentic when you want your existing model roles to lead investigation. Every mode receives shared AICL and ALIA capabilities and uses the same financial checks.
 
 First-start learning recommendations need **Accept and save choices**. Your old saved opt-outs are preserved. Continuing after the window closes, login startup and reviewed downloads have separate permissions. You can use the app without visiting Learning.
 
@@ -165,9 +181,9 @@ If you are upgrading from 0.5.0, run the 0.6.0 installer once to establish the r
 
 Full deterministic execution does not need the following model setup. Hybrid can start without it and reports requirements that still need assistance. Full agentic model-led interpretation requires saved planner, verifier and repair roles.
 
-Open **AI providers** and add a model profile. Choose the protocol supported by your provider, its API base endpoint and model identifier. Enter an API key only when that service needs one. The key field is masked. Saved keys use Windows DPAPI, macOS Keychain or the Linux desktop Secret Service, according to the operating system.
+For a custom server, open **Connect AI → Other service → Advanced settings**. Choose the protocol supported by your provider, its API base endpoint and model identifier. Enter an API key only when that service needs one. The key field is masked. Saved keys use Windows DPAPI, macOS Keychain or the Linux desktop Secret Service, according to the operating system.
 
-The **AI providers** page reports whether secure storage is available and locked. On Linux, a persistent desktop keyring service must be running. A temporary session cannot store keys permanently. On Linux/macOS, **Check secure storage** reads status without requesting a password. **Unlock secure storage** asks the operating system to handle its own unlock prompt. Enter your OS password only in that system prompt. A locked/unavailable store leaves a visible issue and does not silently erase the saved key or write it as plaintext. Your unsaved profile/key draft stays in the form. Keyless local profiles can be used without creating a cloud credential.
+The **Connect AI** page reports whether secure storage is available and locked. On Linux, a persistent desktop keyring service must be running. A temporary session cannot store keys permanently. On Linux/macOS, **Check secure storage** reads status without requesting a password. **Unlock secure storage** asks the operating system to handle its own unlock prompt. Enter your OS password only in that system prompt. A locked/unavailable store leaves a visible issue and does not silently erase the saved key or write it as plaintext. Your unsaved profile/key draft stays in the form. Keyless local profiles can be used without creating a cloud credential.
 
 Use the model catalogue and connection test where the endpoint supports them. Enable automatic catalogue refresh and choose its interval if desired. The capability panel reports supported, unsupported or unknown from actual endpoint metadata; a model name alone is not evidence. Custom metadata mappings and a declarative JSON/HTTP adapter are available for other compatible services. Then assign profiles to the planner, verifier and repair roles. You can use one profile for all three roles, or choose different models. Calculation and source-verification code still check the data independently.
 
@@ -175,7 +191,7 @@ Set only reasoning options supported by that model. Providers do not all use the
 
 New installations choose the recommended concurrent worker count automatically when each new audit starts. Open **Settings** to see your hardware and the current recommendation. Leave automatic selection enabled, apply the recommendation once, or choose your own worker count. Existing saved manual settings are retained. The selected count is recorded with the audit and stays fixed when it resumes or changes models.
 
-Full hardware guidance also reports observed CPU, RAM, free storage and available GPU/VRAM metadata, with the measurement source and unknown fields. Missing telemetry does not mean that no GPU exists. Local-model guidance ranks the installed models returned by the selected runtime using actual reported sizes, loaded-model state and conservative memory estimates. It does not choose a mandatory model, sum unrelated GPUs, prove GPU acceleration or establish audit reasoning quality. Open **Local models**, expand **Which model fits this computer?**, choose **Measure and rank installed models** and explicitly select/apply a model if the recommendation fits your needs. Context length and model-specific memory demand can exceed the estimate. See [the measurement contract](specs/hardware-and-managed-runtimes.md).
+Full hardware guidance also reports observed CPU, RAM, free storage and available GPU/VRAM metadata, with the measurement source and unknown fields. Missing telemetry does not mean that no GPU exists. Local-model guidance ranks the installed models returned by the selected runtime using actual reported sizes, loaded-model state and conservative memory estimates. It does not choose a mandatory model, sum unrelated GPUs, prove GPU acceleration or establish audit reasoning quality. Open **AI on this PC**, expand **Which model fits this computer?**, choose **Measure and rank installed models** and explicitly select/apply a model if the recommendation fits your needs. Context length and model-specific memory demand can exceed the estimate. See [the measurement contract](specs/hardware-and-managed-runtimes.md).
 
 After saving your profiles and role assignments, choose **Test configured models** on the audit screen. This sends a synthetic two-branch exercise through your actual planner, verifier and repair configuration. A separate known-answer check evaluates the resulting workbook. A successful connection alone is not enough: this exercise also checks whether the selected models produce an executable interpretation. Its audit-history entry is labelled **MODEL-SAMPLE**, and failures include the actual issue. The sample contains no customer source data. Hosted models may charge their normal API fees.
 
@@ -187,7 +203,7 @@ Choose the appropriate network mode:
 | Local network | A model service on a reachable private network address. |
 | Online | An authorized remote provider or VPS over HTTPS. Remote AI processing must also be enabled before sending audit context. |
 
-To run AI on this computer, open **Local models**. You can install Ollama and download a model, or import files offline. For a service you already run, enter its address in **AI providers**. A remote server needs a network connection.
+To run AI on this computer, open **AI on this PC**. You can install Ollama and download a model, or import files offline. For a service you already run, enter its address in **Connect AI**. A remote server needs a network connection.
 
 The optional local-model manager can select the official runtime archive for the measured native OS/processor or import a compatible local archive. Supported archive containers include ZIP, TAR, TGZ/TAR.GZ and TAR.ZST; the decompressor is bundled. Download a model in online mode or import a local GGUF, choose its name yourself, start the runtime and create a profile for it. A custom runtime download requires its expected SHA-256. Imported files are hashed and confined before use; incompatible runtime binaries are rejected.
 
@@ -213,7 +229,7 @@ The current template governs thresholds, periods and scope; current source evide
 
 ## Start a real audit
 
-1. Open **New audit**, choose your mode and select the current Excel template. Keep your Audit Settings worksheet, and change or extend the workbook as needed. Settings and requirements can also be expressed elsewhere in the workbook.
+1. Open **Template audit**, choose your mode and select the current Excel template. Keep your Audit Settings worksheet, and change or extend the workbook as needed. Settings and requirements can also be expressed elsewhere in the workbook.
 2. Select the **Source folder** with the files you want to check. All nested folders are inventoried. Keep original source files available until the initial snapshot has finished.
 3. Choose an **Output folder** outside the source folder. This prevents generated reports from becoming evidence in a later recursive scan.
 4. Choose **Start audit**. Watch the progress and run details. Independent branches and tasks can execute concurrently within your configured resource budget.
@@ -231,7 +247,7 @@ Open **Audit Summary.html** and choose **Download the issue list**. In **Unresol
 
 A task that succeeds initially receives no repairs. A failing task receives at most three repair attempts after its first execution and stops when one succeeds. The attempts remain recorded after restart. Dependent calculations cannot use unverified values; independent tasks continue when possible.
 
-If a model is unavailable or the network policy blocks a pending request, the run waits explicitly. Select the paused run in **Audit history**, then open **AI providers** and change the profiles or roles. Choose **Resume with these models** on Windows or **Apply models and resume retained audit** on Linux. The original limits still apply. Requests, time and repair attempts already used still count. If the switch was interrupted, reapply your model settings before resuming. Start a new audit to use changed files or different limits.
+If a model is unavailable or the network policy blocks a pending request, the run waits explicitly. Select the paused run in **Audit history**, then open **Connect AI** and change the profiles or roles. Choose **Resume with these models** on Windows or **Apply models and resume retained audit** on Linux. The original limits still apply. Requests, time and repair attempts already used still count. If the switch was interrupted, reapply your model settings before resuming. Start a new audit to use changed files or different limits.
 
 ## Compare against an accepted financial baseline
 

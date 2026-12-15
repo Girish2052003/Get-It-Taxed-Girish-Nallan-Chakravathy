@@ -1,3 +1,9 @@
+# Windows 0.8.0
+
+[Windows guide](FIRST-START.md) · [Release details](RELEASE-080.md) · [Installed checks](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.8.0/installed-assessment.json)
+
+Linux remains on 0.7.2. The previous reports below retain their original scope. Full product acceptance is open.
+
 # Get It Taxed 0.7.2
 
 [Download 0.7.2](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/tag/v0.7.2) · [Install or update](FIRST-START.md#install-or-update-072) · [Review the checks](RELEASE-VALIDATION.md)

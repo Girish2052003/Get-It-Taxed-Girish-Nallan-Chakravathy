@@ -44,7 +44,8 @@ jobs:
           from getittaxed.updates import verify_signature, version_tuple
           from published_release_history import require_newer_release, previous_client_matrix
           from release_trust import upgrade_matrix, migration_matrix, rotated, require_legacy_feed_preserved
-          from combine_update_feeds import PLATFORMS, update_asset
+          from published_release_history import release_platform_directories
+          from combine_update_feeds import update_asset
           current = json.loads(Path('publisher/current.json').read_text())
           version = current['version']
           version_tuple(version)
@@ -64,7 +65,7 @@ jobs:
           verify_signature(feed['release'], feed['signature'], key)
           expected = f'https://github.com/{os.environ["GITHUB_REPOSITORY"]}/releases/download/v{version}/GetItTaxed-{version}.gitu'
           assert feed['release']['version'] == version and feed['release']['download_url'] == expected
-          for platform in PLATFORMS:
+          for platform in release_platform_directories(version):
               release = feed['releases'][platform]['release']
               name = update_asset(version, platform)
               url = f'https://github.com/{os.environ["GITHUB_REPOSITORY"]}/releases/download/v{version}/{name}'
@@ -82,7 +83,7 @@ jobs:
           VERSION: ${{ steps.release.outputs.version }}
         run: |
           gh release download "v$VERSION" --pattern BUILD-RECEIPT.txt --pattern SHA256SUMS.txt --dir tested
-          for system in Windows Linux; do
+          for system in Windows; do
             for architecture in x64 arm64; do
               gh release download "v$VERSION" --pattern "GetItTaxed-$VERSION-$system-$architecture.zip" --dir tested
             done
@@ -113,9 +114,10 @@ jobs:
           python - <<'PY'
           import os, subprocess, sys
           sys.path.insert(0, 'scripts')
-          from combine_update_feeds import PLATFORMS, portable_asset, update_asset
+          from published_release_history import release_platform_directories
+          from combine_update_feeds import portable_asset, update_asset
           version = os.environ['VERSION']
-          for platform, directory in PLATFORMS.items():
+          for platform, directory in release_platform_directories(version).items():
               subprocess.run([sys.executable, 'scripts/rebuild_update.py', 'tested/' + portable_asset(version, platform), f'publisher/v{version}/{directory}', 'tested/' + update_asset(version, platform), '--public-key', 'engine/getittaxed/release-public-key.txt'], check=True)
           PY
       - name: Require exact acceptance-only native artifacts and retain the original trust chain
@@ -353,52 +355,9 @@ jobs:
           name: native-package-evidence-${{ matrix.architecture }}
           path: tested/native-package-${{ matrix.architecture }}.json
           if-no-files-found: warn
-  native-posix-package:
-    name: Inspect signed native package (${{ matrix.platform }})
-    needs: prepare
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: linux-x64
-            runner: ubuntu-24.04
-            architecture: x64
-            system: Linux
-          - platform: linux-arm64
-            runner: ubuntu-24.04-arm
-            architecture: arm64
-            system: Linux
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-          architecture: ${{ matrix.architecture }}
-      - uses: actions/download-artifact@v4
-        with:
-          name: authenticated-update
-          path: tested
-      - name: Authenticate exact signed bytes through the actual private native client
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          VERSION: ${{ needs.prepare.outputs.version }}
-        run: |
-          portable="GetItTaxed-$VERSION-${{ matrix.system }}-${{ matrix.architecture }}.zip"
-          package="tested/GetItTaxed-$VERSION-${{ matrix.system }}-${{ matrix.architecture }}.gitu"
-          gh release download "v$VERSION" --pattern "$portable" --dir tested
-          python scripts/verify_native_distribution.py "tested/$portable" "native-inspection-${{ matrix.platform }}" "tested/native-package-${{ matrix.platform }}.json" --platform '${{ matrix.platform }}' --version "$VERSION" --offline-package "$package"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: native-package-evidence-${{ matrix.platform }}
-          path: tested/native-package-${{ matrix.platform }}.json
-          if-no-files-found: warn
   publish:
-    needs: [prepare, upgrade, migration, native-package, native-posix-package]
-    if: ${{ always() && needs.prepare.result == 'success' && needs.upgrade.result == 'success' && needs.native-package.result == 'success' && needs.native-posix-package.result == 'success' && (needs.migration.result == 'success' || (needs.prepare.outputs.rotation == 'false' && needs.migration.result == 'skipped')) }}
+    needs: [prepare, upgrade, migration, native-package]
+    if: ${{ always() && needs.prepare.result == 'success' && needs.upgrade.result == 'success' && needs.native-package.result == 'success' && (needs.migration.result == 'success' || (needs.prepare.outputs.rotation == 'false' && needs.migration.result == 'skipped')) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -457,7 +416,7 @@ jobs:
               gh release upload "v$VERSION" "tested/$asset"
             fi
           done
-          for evidence in previous-upgrade-validation.json v06-requirements-release.json native-package-x64.json native-package-arm64.json native-package-x86.json native-package-linux-x64.json native-package-linux-arm64.json; do
+          for evidence in previous-upgrade-validation.json v06-requirements-release.json native-package-x64.json native-package-arm64.json native-package-x86.json; do
             python scripts/publish_release_evidence.py "tested/$evidence" "$VERSION" --repository "$GH_REPO"
           done
       - name: Publish the authenticated and upgrade-tested draft

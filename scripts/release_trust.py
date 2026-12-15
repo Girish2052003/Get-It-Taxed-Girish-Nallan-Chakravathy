@@ -40,7 +40,8 @@ def upgrade_matrix(version):
     if rotated(version):
         cases.extend({**item, "to_version": version, "public_key": "engine/getittaxed/release-public-key.txt"}
                      for item in previous_client_matrix(version)["include"] if rotated(item["from_version"]))
-    return {"include": cases}
+    receiving = release_platform_directories(version)
+    return {"include": [case for case in cases if case["platform"] in receiving]}
 
 
 def migration_matrix(version):

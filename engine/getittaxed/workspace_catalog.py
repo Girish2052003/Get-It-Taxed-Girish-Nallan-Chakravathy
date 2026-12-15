@@ -8,7 +8,7 @@ from .config import DEFAULTS
 from .modes import MODES, mode_name
 from .forecast_models import MODELS
 
-FACTORY_VERSION = "0.7.2-maximum.1"
+FACTORY_VERSION = "0.8.0-maximum.1"
 RUNTIME = (
     "worker_selection",
     "max_workers",

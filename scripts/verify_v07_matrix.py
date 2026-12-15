@@ -25,7 +25,7 @@ WINDOWS = {"x64-native": ("x64", "auto", "native"), "arm64-native": ("arm64", "a
            "arm64-compatible-x64": ("x64", "x64", "emulated_compatibility")}
 MODES = ("deterministic", "hybrid", "agentic")
 OBSERVATIONS = {
-    "GIT-281": "All three choices and actual audit-start clicks in both installed front ends.",
+    "GIT-281": "All three choices and actual audit-start clicks in the installed Windows front end.",
     "GIT-362": "Verified the 51 bundled and 18 optional adapter identities. Per-host dispositions explicitly distinguish unavailable optional adapters from executed ones.",
     "GIT-419": "Four chronological trials per learning arm with held-out recommendation accuracy, actual saved report correctness, CPU, RSS and elapsed times. Controlled idle signal and generated inputs. No causal speedup inferred.",
     "GIT-421": "Typed provider, model and endpoint editing with a settings round trip on each installed target.",
@@ -36,7 +36,7 @@ OBSERVATIONS = {
     "GIT-483": "Four Windows selection cases and four Linux selection cases, including host and payload identity.",
     "GIT-485": "Bundled private Linux application and interpreter on both Linux hosts. See documented OS prerequisites.",
     "GIT-486": "Each target opened the installed window and completed two synthetic branch reports. Windows x86 used WOW64.",
-    "GIT-503": "Reviewed captured scope, dates and instructions for saved branch reports and exercised source binding on both installed interfaces.",
+    "GIT-503": "Reviewed captured scope, dates and instructions for saved branch reports and exercised source binding on the installed Windows interface.",
     "GIT-512": "The installed history and inline recommendation actions preserved report selection, unsubmitted corrections and edited settings when refreshed.",
     "GIT-518": "The installed history view enabled opening the verified report, showed branch-specific evidence and exposed the existing correction form.",
     "GIT-502": "Input, output and mode controls drove actual audit jobs on every installed target.",
@@ -48,7 +48,7 @@ NATIVE_OBSERVATIONS = {
     "AIUX-005": "The same window changed themes during each mode's preview. The prompt, source, metric, current result and saved profile survived without restarting.",
     "AIUX-006": "A custom overnight schedule selected light at 20:00 and dark at 06:00 in all three modes. The test advanced an injected clock.",
     "AIUX-009": "For 512 seeded palette combinations per mode, the resolver checked derived text, status, border, accent, focus and button contrast against the selected surfaces. These are computed color checks.",
-    "AIUX-011": "A configured tint produced a translucent card brush on both desktops in all three modes. This establishes tint support only.",
+    "AIUX-011": "A configured tint produced a translucent card brush on Windows in all three modes. This establishes tint support only.",
     "AIUX-017": "A newly generated card used the selected corner radius of 17 and border width of 3. Changing the material to tint changed its brush opacity.",
     "AIUX-022": "Each mode applied a 16-unit base size and scaled real fields to 24 and 32 under simulated 150% and 200% settings. The resolved design also retained the bold choice.",
     "AIUX-023": "The generated card used 12 units of padding. Compact and spacious density changed resolved spacing from 7 to 14 for the tested spacing preference.",
@@ -65,8 +65,8 @@ NATIVE_OBSERVATIONS = {
     "AIUX-083": "The high-contrast palette activated in each installed mode. The 512 seeded palette trials included high-contrast checks at 7 to 1 and standard text checks at 4.5 to 1. This covers computed contrast.",
     "AIUX-086": "The installed controls applied a minimum prompt height of 48 and a focus border width of 5 on a newly generated field. This covers the tested interaction targets.",
     "AIUX-092": "A saved deterministic horizon left hybrid defaults unchanged. Each mode loaded its own editor schema. Linked tests exercised scope inheritance and distinct saved model assignments in assisted modes.",
-    "AIUX-098": "The five installed Windows and Linux package targets exercised real desktop controls, appearance, settings, generated fields and accessibility properties in three modes. Windows x86 used WOW64. OS signals were simulated and the matrix covers only its runner images.",
-    "AIUX-100": "Installed WPF and Avalonia windows drove the private engine through actual audit-start clicks in three modes. Deterministic and hybrid runs verified. Agentic retained its mode through a controlled provider failure and resume.",
+    "AIUX-098": "The installed Windows package targets exercised real desktop controls, appearance, settings, generated fields and accessibility properties in three modes. Windows x86 used WOW64. OS signals were simulated and the matrix covers only its runner images.",
+    "AIUX-100": "Installed WPF windows drove the private engine through actual audit-start clicks in three modes. Deterministic and hybrid runs verified. Agentic retained its mode through a controlled provider failure and resume.",
     "UIRUN-15": "In every installed mode, simulated high contrast, 200% scaling and reduced motion changed the ordinary workspace and stopped its transition. A generated field inherited the enlarged type and configured focus width. Native assistive software was outside this check."
 }
 
@@ -141,6 +141,7 @@ def installed(platform, desktop, arch, portable, build):
                execution_mode="wow64_compatibility" if wow else "native")
         controls = desktop["windows_form_bindings"]
         flags(controls, "displayed_native_wpf_window", "real_private_engine", "typed_adapter_and_metadata_round_trip",
+              "provider_setup_before_model_selection", "catalogue_with_unsaved_key_and_blank_model",
               "warning_label_and_message_separated", "unexpected_operation_errors_remain_generic")
     else:
         fields(arch, payload_platform=platform, native_arch=host, process_arch=cpu)
@@ -269,6 +270,8 @@ def check_installers(read, portables):
         groups.setdefault("windows", set()).add(observed[case])
     for cpu in ("x64", "arm64"):
         platform = "linux-" + cpu
+        if platform not in PLATFORMS:
+            continue
         for form in ("tar","deb"):
             case = platform + "-" + form
             data = read("Universal-POSIX-installer-evidence-" + case, f"universal-{case}.json")
@@ -297,6 +300,8 @@ def admit(report):
                 observation = NATIVE_OBSERVATIONS.get(record["id"])
             if status == WAIT and record["id"] in OBSERVATIONS:
                 observation = OBSERVATIONS[record["id"]]
+            if "linux-x64" not in PLATFORMS and record["id"] in {"GIT-482", "GIT-483", "GIT-485"}:
+                observation = None
             if observation and set(record["actual"].values()) == {"passed"}:
                 status = PASS
                 rows[record["id"]] = observation

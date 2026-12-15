@@ -19,7 +19,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from published_release_history import CURRENT_PLATFORM_DIRECTORIES, PLATFORM_DIRECTORIES, release_platform_directories
+from published_release_history import deferred_feeds, CURRENT_PLATFORM_DIRECTORIES, PLATFORM_DIRECTORIES, release_platform_directories
 from getittaxed.architecture import PLATFORM_MARKER
 from getittaxed.config import atomic_json
 from getittaxed.updates import _safe_member, canonical, executable_files, required_release_files, verify_signature, version_tuple
@@ -125,7 +125,12 @@ def verify_combined(metadata, public_key, output=None):
     version, envelopes = authenticated_platforms(metadata, public_key, present)
     if combined["release"] != legacy_release(envelopes):
         raise ValueError("The signed legacy release differs from the exact x64 distribution commitment.")
-    if combined["releases"] != envelopes:
+    deferred = deferred_feeds(Path(metadata).parent.parent, version)
+    for platform, item in deferred.items():
+        verify_signature(item["release"], item["signature"], public_key)
+        if item["release"]["version"] != "0.7.2" or item["release"]["platform"] != platform:
+            raise ValueError("The deferred client identity changed.")
+    if combined["releases"] != {**envelopes, **deferred}:
         raise ValueError("The combined platform map differs from the committed signed platform feeds.")
     return {"verified": True, "version": version, "platforms": sorted(envelopes),
             "legacy_platform": "win-x64", "legacy_release_fields": list(LEGACY_FIELDS)}
@@ -140,8 +145,10 @@ def combine(metadata, public_key, key_file, output=None):
                  for name in ("feed.json", "manifest.json", "signature.ed25519")}
     if output == key_file or output in protected:
         raise ValueError("The combined feed cannot overwrite signing inputs or private keys.")
-    version, envelopes = authenticated_platforms(metadata, public_key)
-    if set(release_platform_directories(version)) != set(PLATFORMS):
+    target = read_json(metadata / "x64/feed.json")["release"]["version"]
+    platforms = release_platform_directories(target)
+    version, envelopes = authenticated_platforms(metadata, public_key, platforms)
+    if set(platforms) - set(PLATFORMS):
         raise ValueError("New publication requires the current Windows/Linux release generation.")
     key = serialization.load_pem_private_key(key_file.read_bytes(), password=None)
     if not isinstance(key, Ed25519PrivateKey):
@@ -151,7 +158,7 @@ def combine(metadata, public_key, key_file, output=None):
         raise ValueError("The private publisher key does not match the pinned public key.")
     legacy = legacy_release(envelopes)
     combined = {"release": legacy, "signature": base64.b64encode(key.sign(canonical(legacy))).decode("ascii"),
-                "releases": envelopes}
+                "releases": {**envelopes, **deferred_feeds(metadata.parent.parent, version)}}
     output.parent.mkdir(parents=True, exist_ok=True)
     atomic_json(output, combined)
     return {**verify_combined(metadata, public_key, output), "written": str(output)}

@@ -21,7 +21,8 @@ EXPECTED_IDS = [f"ALIA-{n:02d}" for n in range(1, 26)] + [f"MODE-{n:03d}" for n 
 REQUIREMENT_IDENTITY = "c076a820ce051d4329c902ac76cc1ba4f89ccfc26c46f38f27ff3efb8ba7abfc"
 DOCUMENTS = {"docs/specs/v06-alia-architecture.md": "f3abd0261b22c6bdca6a4dbc6f71b947121f8c1befc7df79049139b3bdc8aec4",
              "docs/specs/v06-three-modes-architecture.md": "87899aacc238f3783c7abf0d9ff66b8918414de7eaaf7530350660e37420b9a1"}
-PLATFORMS = {"win-x86", "win-x64", "win-arm64", "linux-x64", "linux-arm64"}
+from published_release_history import release_platform_directories
+PLATFORMS = set(release_platform_directories(CANDIDATE))
 DESKTOP_CHECKS = ("actual_button_clicks", "real_private_engine", "mode_catalog_matches_controls",
     "fresh_recommendations_require_acceptance", "upgrade_opt_outs_preserved", "onboarding_click_round_trip",
     "unsaved_choices_preserved", "bootstrap_provenance_rendered", "inline_advice_without_learning_page",
@@ -338,7 +339,7 @@ def verify_optional_model_release(directory, source_commit):
     expected = source_identity()
     demand(catalogue.get("source_commit") == source_commit and catalogue.get("source_dirty") is False
            and all(catalogue.get(key) == expected[key] for key in ("application_version", "source_hash_format", "source_sha256"))
-           and len(catalogue.get("runtimes", [])) == 5
+           and len(catalogue.get("runtimes", [])) == len(PLATFORMS)
            and {row.get("platform") for row in catalogue["runtimes"]} == PLATFORMS,
            "Optional model delivery lacks all exact native source identities")
     paths = validate(catalogue, directory)
@@ -376,7 +377,7 @@ def verify_installed_alia_release(directory, source_commit):
     directory = Path(directory)
     expected_names = {f"alia-installed-{platform}.json" for platform in PLATFORMS}
     demand({path.name for path in directory.glob("alia-installed-*.json")} == expected_names,
-           "Installed ALIA evidence must cover exactly all five release platforms")
+           "Installed ALIA evidence must cover exactly all declared release platforms")
     demand(re.fullmatch(r"[0-9a-f]{40}", str(source_commit)), "Installed ALIA evidence needs its exact candidate commit")
     # Publisher metadata may have a later Git HEAD. The existing engine gate
     # binds all current release inputs to the accepted candidate; compare the
@@ -412,8 +413,8 @@ def release_acceptance(engine, upgrades, financial, sources, *, source_commit, d
     demand(upgrades.get("schema") == 2 and upgrades.get("passed") is True and upgrades.get("to_version") == CANDIDATE
            and upgrades.get("legacy_trust_chain_preserved") is True, "Actual preserved historical trust and migration evidence is required")
     migrations = upgrades.get("publisher_migrations", [])
-    demand(len(migrations) == 5 and {row.get("platform") for row in migrations} == PLATFORMS,
-           "All five actual installer/update/rollback targets are mandatory")
+    demand(len(migrations) == len(PLATFORMS) and {row.get("platform") for row in migrations} == PLATFORMS,
+           "All declared actual installer/update/rollback targets are mandatory")
     from verify_publisher_migration import validate_migration_result
     from release_trust import upgrade_matrix
     for row in migrations:

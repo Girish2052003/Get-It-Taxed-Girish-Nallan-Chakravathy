@@ -79,12 +79,6 @@ jobs:
           - platform: win-x86
             architecture: x86
             runner: windows-2022
-          - platform: linux-x64
-            architecture: x64
-            runner: ubuntu-24.04
-          - platform: linux-arm64
-            architecture: arm64
-            runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
         with:
