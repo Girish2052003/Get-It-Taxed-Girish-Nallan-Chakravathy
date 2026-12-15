@@ -318,6 +318,13 @@ public partial class MainWindow
             await AwaitProbeLayoutAsync();
             LearningRequire(GuidePanel.IsVisible && !string.IsNullOrWhiteSpace(guideTip.Text) && pages.ContainsKey(guideDestination),
                 "Workspace help did not provide guidance and a valid destination.");
+#if WINDOWS
+            guideQuestion.Text = "How do I reset my profile?"; AskOffline();
+            guideQuestion.Text = "next"; AskOffline();
+            LearningRequire(guideTopic?.Title == "Reset or back up" && guideStep == 1, "The guide lost the active task.");
+            guideQuestion.Text = "How do I discover models?"; AskOffline();
+            LearningRequire(guideDestination == "Providers", "The guide could not find model setup.");
+#endif
             wsTools.IsExpanded = true;
             await AwaitProbeLayoutAsync();
             LearningRequire(!wsWelcome.IsVisible && wsPrompt.Text == "Count rows",

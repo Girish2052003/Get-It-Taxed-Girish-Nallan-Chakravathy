@@ -54,6 +54,9 @@ public partial class MainWindow
     private void InitializeGuide()
     {
         var panel = WsCard(GuidePanel);
+#if WINDOWS
+        BuildChat(panel);
+#else
         WsLabel(panel, "How to use this page", 17);
         guideTip.TextWrapping = TextWrapping.Wrap;
         panel.Children.Add(guideTip);
@@ -64,6 +67,7 @@ public partial class MainWindow
         WsButton(buttons, "Close help", () => { ResetGuide(); GuideToggle.Focus(); return Task.CompletedTask; });
         panel.Children.Add(behaviorSuggestionStatus);
         panel.Children.Add(behaviorSuggestions);
+#endif
         WsButton(DisplayActions, "Text, colors and layout", async () =>
         {
             await NavigateBehaviorPageAsync("Workspace");
@@ -72,6 +76,9 @@ public partial class MainWindow
         GuideToggle.Click += (_, _) =>
         {
             if (guideOpen) { ResetGuide(); return; }
+#if WINDOWS
+            WelcomeGuide();
+#else
             var (tip, next) = GuidePage switch
             {
                 "Audit" => ("Choose a mode and your template. Select the folder with the records and a separate folder for reports. Start the audit, then review the results in Audit history.", "History"),
@@ -89,6 +96,7 @@ public partial class MainWindow
             guideDestination = next;
             guideNext.Content = "Open " + PageCaption(next);
             AdaptiveName(guideNext, "Open " + PageCaption(next));
+#endif
             GuideToggle.Content = "Close help";
             AdaptiveName(GuideToggle, "Close help");
             guideOpen = true;
@@ -108,7 +116,7 @@ public partial class MainWindow
         guideOpen = false;
         WsVisible(GuidePanel, false);
         VisualPageTitle.Text = PageCaption(GuidePage);
-        GuideToggle.Content = "Help";
+        GuideToggle.Content = "Ask guide";
         AdaptiveName(GuideToggle, "Help for " + VisualPageTitle.Text);
     }
 }

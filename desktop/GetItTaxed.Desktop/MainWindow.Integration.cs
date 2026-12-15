@@ -42,6 +42,31 @@ public partial class MainWindow
                 !BuildSettings(runtimeOnly: true)["profiles"].Entries().Any(), "Discovery and internet settings must work before model selection.");
             evidence["provider_setup_before_model_selection"] = true;
             string id = currentProfile!.Id;
+            using (var catalogue = new TcpListener(IPAddress.Loopback, 0))
+            {
+                catalogue.Start();
+                using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+                ProfileEndpoint.Text = $"http://127.0.0.1:{((IPEndPoint)catalogue.LocalEndpoint).Port}/v1";
+                ProfileKey.Password = "synthetic-catalogue-key";
+                Task finding = DiscoverSelectedAsync(catalogue: true, probe: false);
+                using var socket = await catalogue.AcceptTcpClientAsync(limit.Token);
+                await using var stream = socket.GetStream();
+                using var reader = new StreamReader(stream, Encoding.UTF8, leaveOpen: true);
+                string header = "";
+                while (await reader.ReadLineAsync(limit.Token) is { Length: > 0 } line) header += line + "\n";
+                BindingRequire(header.StartsWith("GET /v1/models ", StringComparison.Ordinal) &&
+                    header.Contains("Authorization: Bearer synthetic-catalogue-key", StringComparison.OrdinalIgnoreCase),
+                    "The catalogue did not use the draft key at the selected service.");
+                var data = Encoding.UTF8.GetBytes("{\"data\":[{\"id\":\"text-embedding-test\"},{\"id\":\"gpt-test-mini\"}]}");
+                var reply = Encoding.ASCII.GetBytes($"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {data.Length}\r\nConnection: close\r\n\r\n");
+                await stream.WriteAsync(reply, limit.Token);
+                await stream.WriteAsync(data, limit.Token);
+                await finding.WaitAsync(limit.Token);
+                BindingRequire(ProfileModel.Items.Count == 2 && ProfileModel.Text == "gpt-test-mini", "The model picker did not suggest an available chat model.");
+                ProfileKey.Clear();
+                ProfileModel.Text = "";
+                evidence["catalogue_with_unsaved_key_and_blank_model"] = true;
+            }
             // Expected validation must remain actionable, while arbitrary
             // operation failures retain the generic error boundary. Exercise
             // the actual UI wrapper and secret redaction using synthetic text.
@@ -186,10 +211,15 @@ public partial class MainWindow
             LocalModelsNavigation.IsChecked = true;
             using (var readDeadline = new CancellationTokenSource(TimeSpan.FromMinutes(2)))
                 while (readingLocalPage) await Task.Delay(20, readDeadline.Token);
-            BindingRequire(currentPage == "Local models" && localInstalledModels!.IsVisible &&
+            BindingRequire(currentPage == "Local models" && localModelsStatus!.IsVisible &&
+                (localInstalledModels!.Items.Count > 0 ? localInstalledModels.IsVisible : !localInstalledModels.IsVisible) &&
                 !ProvidersPage.IsVisible && !RuntimePage.IsVisible && !memoryEnabled.IsVisible &&
                 mlPackSection.IsVisible && !mlPackSection.IsExpanded && pages.Values.Count(p => p.IsVisible) == 1,
                 "Local models and optional packs do not have a dedicated page.");
+            var initialLocal = await RequestAsync("models.local.status");
+            ApplyLocalModelsStatus(new JsonObject { ["reachable"] = true, ["models"] = new JsonArray(new JsonObject { ["name"] = "sample" }) }, -1);
+            BindingRequire(localInstalledModels!.IsVisible && SelectedLocalModel() == "sample", "Installed choices did not open on the local setup page.");
+            ApplyLocalModelsStatus(initialLocal, localOptionsRevision);
             await RefreshLocalModelRecommendationsAsync();
             BindingRequire(localRecommendationDetails!.Text.Length > 0, "The local model recommendation result was not rendered.");
             evidence["measured_local_model_recommendation_read"] = true;

@@ -39,6 +39,8 @@ public partial class MainWindow
 
     private void InitializeLocalModels()
     {
+        WsVisible(localDownloads, false);
+        WsVisible(localSelection, false);
         var localModelsPanel = new StackPanel();
         LocalModelsPage.Children.Add(new Border { Style = (Style)FindResource("Card"), Child = localModelsPanel });
         localModelsPanel.Children.Add(new TextBlock { Text = "Set up private AI", Style = (Style)FindResource("CardTitle") });
@@ -56,6 +58,8 @@ public partial class MainWindow
         launchRuntime = AddLocalButton(runtimeButtons, "Start Ollama", StartLocalRuntimeAsync);
         stopRuntime = AddLocalButton(runtimeButtons, "Stop Ollama", StopLocalRuntimeAsync);
         localRefreshButton = AddLocalButton(runtimeButtons, "Refresh models", RefreshLocalModelsAsync, mutation: false);
+        WsVisible(stopRuntime, false);
+        WsVisible(launchRuntime, false);
         localModelsPanel.Children.Add(runtimeButtons);
         var root = localModelsPanel;
         root.Children.Add(localSelection);

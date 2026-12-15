@@ -190,6 +190,17 @@ jobs:
                             if (page == "Workspace") continue;
                             await NavigateBehaviorPageAsync(page);
                             await RecordScreenshotAsync("page-" + page.Replace(' ', '-'));
+        #if WINDOWS
+                            if (page == "Providers")
+                            {
+                                StartConnection(Services[0]);
+                                await RecordScreenshotAsync("connect-openai");
+                                RemoveProfile_Click(RemoveProfileButton, new RoutedEventArgs());
+                                GuideToggle.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                                await RecordScreenshotAsync("help-chat");
+                                ResetGuide();
+                            }
+        #endif
                         }
                         await NavigateBehaviorPageAsync("Workspace");
                         foreach (var (w,h) in new[] { (1342,700), (1068,558), (760,460) })
