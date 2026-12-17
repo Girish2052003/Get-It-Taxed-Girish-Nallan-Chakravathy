@@ -104,7 +104,7 @@ def host(state):
 
 def configure(call, port=None, *, learning=False):
     settings = call("settings.get")["settings"]
-    settings.update(max_workers=1, worker_selection="manual", adaptive_concurrency=False,
+    settings.update(max_workers=1, worker_selection="manual",
                     task_timeout_seconds=45, run_timeout_seconds=120, planning_page_selection="manual",
                     network_mode="offline", allow_remote_ai=False)
     if port:

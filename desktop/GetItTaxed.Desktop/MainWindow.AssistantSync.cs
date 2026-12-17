@@ -4,21 +4,27 @@ namespace GetItTaxed.Desktop;
 
 public partial class MainWindow
 {
-    // Send only public navigation keys over the existing private engine connection.
-    // Page titles, credentials, text boxes and file paths never become controls.
+    // Send only app-defined destinations and public selectors. Even a client
+    // with no financial access can discover the desktop navigation schema.
     private const string AppearanceDestination = "Customize workspace";
     private const string AdvancedDestination = "Advanced settings";
     private readonly SemaphoreSlim assistantChangeGate = new(1, 1);
+    private readonly SemaphoreSlim assistantRegistrationGate = new(1, 1);
+    private long assistantViewRevision;
 
     private JsonObject AssistantDesktopState()
     {
         var choices = new JsonArray();
         foreach (var key in pages.Keys) choices.Add(key);
-        choices.Add(AppearanceDestination);
-        choices.Add(AdvancedDestination);
+        var sections = AssistantSections();
+        foreach (var key in sections.Keys) choices.Add(key);
+        string section = sections.TryGetValue(assistantSection, out var route) && route.Page == currentPage &&
+            (route.Help is null ? route.Path.All(item => item.IsExpanded) : guideOpen && guideTopic == route.Help)
+            ? assistantSection : "";
         return new JsonObject
         {
-            ["pages"] = choices, ["current_page"] = currentPage,
+            ["pages"] = choices, ["current_page"] = currentPage, ["current_section"] = section,
+            ["mode"] = WorkspaceMode, ["audit_mode"] = SelectedAuditMode, ["scope"] = wsProfileScope,
             ["navigation_locked"] = WsEffective.Flag("lock_navigation"), ["pace"] = interactionPace.ToString()
         };
     }
@@ -26,12 +32,20 @@ public partial class MainWindow
     private async Task RegisterAssistantDesktopAsync()
     {
         if (closing || !ready || engine is null) return;
-        await RequestAsync("assistant.desktop", AssistantDesktopState());
+        var revision = ++assistantViewRevision;
+        await assistantRegistrationGate.WaitAsync();
+        try
+        {
+            if (revision == assistantViewRevision && ready && !closing)
+                await RequestAsync("assistant.desktop", AssistantDesktopState());
+        }
+        finally { assistantRegistrationGate.Release(); }
     }
 
     private void QueueAssistantChange(EngineEvent signal)
     {
         if (closing || engine is not { } client) return;
+        long resultRevision = assistantResultRevision;
         _ = ExecuteUiAsync(async () =>
         {
             await assistantChangeGate.WaitAsync();
@@ -41,31 +55,11 @@ public partial class MainWindow
                 // profile initialization finish before applying a refresh.
                 while (connecting && !closing && ReferenceEquals(client, engine)) await Task.Delay(50);
                 if (!ready || closing || !ReferenceEquals(client, engine)) return;
+                if (resultRevision != assistantResultRevision && signal.Data.Text("method") == "workspace.run") return;
                 await ApplyAssistantChangeAsync(client, signal.Data, signal.RunId);
             }
             finally { assistantChangeGate.Release(); }
         });
-    }
-
-    private async Task NavigateFromAssistantAsync(string destination)
-    {
-        if (WsEffective.Flag("lock_navigation"))
-            throw new UserInputException("Navigation is locked in your workspace preferences.");
-        string page = destination switch
-        {
-            AppearanceDestination => "Workspace",
-            AdvancedDestination => "Runtime",
-            _ => destination
-        };
-        if (!pages.ContainsKey(page)) throw new UserInputException("This page is unavailable in this version.");
-        await ChoosePageAsync(page);
-        if (currentPage != page) throw new UserInputException("The selected page could not open.");
-        if (destination == AppearanceDestination) OpenWorkspacePreferences();
-        if (destination == AdvancedDestination)
-        {
-            advancedPreferences.IsExpanded = true;
-            wsSearch.BringIntoView();
-        }
     }
 
     private bool AssistantSettingsDraft()
@@ -105,9 +99,14 @@ public partial class MainWindow
         string method = data.Text("method");
         string run = data.Text("run_id", eventRun ?? "");
         bool Connected() => !closing && ready && ReferenceEquals(client, engine);
-        if (method == "desktop.navigate")
+        if (method == "workspace.run" && data["result"] is JsonObject result) ShowAssistantResult(result);
+        if (method is "assistant.disconnect" or "assistant.stop" or "history.clear" or "history.delete" or "workspace.reset")
+            ClearAssistantResult();
+        if (method is "desktop.navigate" or "desktop.select")
         {
-            await NavigateFromAssistantAsync(data.Text("page"));
+            if (method == "desktop.navigate") await NavigateFromAssistantAsync(data.Text("page"));
+            else await SelectFromAssistantAsync(data);
+            if (Connected()) await RegisterAssistantDesktopAsync();
             return;
         }
         if (method == "desktop.pace")
@@ -118,7 +117,7 @@ public partial class MainWindow
             pacePicker.SelectedItem = pace;
             return;
         }
-        if (method is "updates.install" or "updates.rollback" && data.Flag("restart_required"))
+        if (method is "updates.install" or "updates.automatic.install" or "updates.rollback" && data.Flag("restart_required"))
         {
             // Staging has already taken exclusive engine ownership. Do not
             // recheck a potentially stale UI snapshot after the journal commit.

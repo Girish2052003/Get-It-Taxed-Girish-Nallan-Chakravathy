@@ -6,6 +6,70 @@ namespace GetItTaxed.Desktop;
 
 public partial class MainWindow
 {
+    private async Task ExerciseAssistantSectionsAsync(EngineClient client)
+    {
+        var old = (SelectedAuditMode, wsView.SelectedIndex, WorkspaceMode, wsScopeName.Text, Company: wsCompany.Text,
+            Layer: wsLayer.SelectedItem);
+        var options = AssistantSections();
+        var company = options.Single(pair => pair.Value.Path.FirstOrDefault() == wsTools &&
+            pair.Key.EndsWith(" / Company and dates", StringComparison.Ordinal));
+        var settings = options.First(pair => pair.Value.Settings && settingGroupRows.ContainsKey(pair.Value.Path.Last()) &&
+            pair.Value.Path.Last().Visibility == Visibility.Visible);
+        var section = company.Value.Path.Last();
+        bool expanded = section.IsExpanded;
+        try
+        {
+            await NavigateFromAssistantAsync(company.Key);
+            BindingRequire(wsTools.IsExpanded && section.IsExpanded &&
+                AssistantDesktopState().Text("current_section") == company.Key,
+                "The registered data section failed to open with its parent.");
+            await NavigateFromAssistantAsync(settings.Key);
+            BindingRequire(currentPage == "Runtime" && settings.Value.Path.All(item => item.IsExpanded),
+                "The live settings schema did not publish a usable category.");
+            await NavigateFromAssistantAsync("Help / Start an audit");
+            BindingRequire(currentPage == "Audit" && guideOpen && guideTopic?.Title == "Start an audit",
+                "The assistant did not reach the native guide.");
+            string audit = old.SelectedAuditMode == "hybrid" ? "deterministic" : "hybrid";
+            await ApplyAssistantChangeAsync(client, new() { ["method"] = "desktop.select", ["audit_mode"] = audit }, null);
+            BindingRequire(currentPage == "Audit" && AssistantDesktopState().Text("audit_mode") == audit,
+                "An authorized audit mode did not reach the selector.");
+            string mode = old.WorkspaceMode == "hybrid" ? "deterministic" : "hybrid";
+            await ApplyAssistantChangeAsync(client, new() { ["method"] = "desktop.select", ["mode"] = mode,
+                ["scope"] = "workspace", ["workspace_id"] = wsSelectedWorkspace }, null);
+            var snapshot = AssistantDesktopState();
+            BindingRequire(currentPage == "Workspace" && snapshot.Text("mode") == mode && snapshot.Text("scope") == "workspace" &&
+                !snapshot.ToJsonString().Contains(wsSelectedWorkspace, StringComparison.Ordinal),
+                "Workspace selection failed or published a private profile name.");
+            var prompt = wsPrompt.Text;
+            var manualResult = wsLast;
+            await ApplyAssistantChangeAsync(client, new() { ["method"] = "workspace.run", ["result"] = new JsonObject
+            {
+                ["analytics"] = new JsonObject { ["total"] = "12.750", ["verified"] = true,
+                    ["verification"] = new JsonObject { ["passed"] = true } },
+                ["forecast"] = new JsonObject { ["status"] = "ok", ["warnings"] = new JsonArray("Synthetic uncertainty") }
+            } }, null);
+            await NavigateFromAssistantAsync(options.Single(pair => pair.Value.Path.LastOrDefault() == assistantResult).Key);
+            var lines = LogicalDescendants(assistantResult).OfType<TextBlock>().Select(block => block.Text).ToArray();
+            BindingRequire(assistantResult.IsExpanded && lines.Any(line => line.Contains("12.750")) &&
+                lines.Contains("Synthetic uncertainty") && lines.Any(line => line.Contains("estimates only")) &&
+                prompt == wsPrompt.Text && ReferenceEquals(manualResult, wsLast),
+                "The assistant preview lost a warning, changed the precision or overwrote the desktop draft.");
+        }
+        finally
+        {
+            ClearAssistantResult();
+            if (guideOpen) ResetGuide();
+            auditModeButtons[old.SelectedAuditMode].IsChecked = true;
+            section.IsExpanded = expanded;
+            wsTools.IsExpanded = advancedPreferences.IsExpanded = false;
+            wsView.SelectedIndex = old.SelectedIndex;
+            wsScopeName.Text = old.Text;
+            wsCompany.Text = old.Company;
+            wsLayer.SelectedItem = old.Layer;
+            await NavigateBehaviorPageAsync("Workspace");
+        }
+    }
+
     // Use real displayed WPF controls, with a recorded transport and shell. A
     // release probe must never modify the signed-in user's plugins or clipboard.
     private async Task ExerciseAssistantPairingAsync()
@@ -29,8 +93,17 @@ public partial class MainWindow
         BindingRequire(AssistantInstallLink(Prepared(), @"C:\Users\Other") is null,
             "The installer accepted another Windows account's marketplace.");
 
+        const string template = @"Z:\Synthetic\Moved.xlsx";
+        const string source = @"Z:\Synthetic\Unavailable";
+        const string output = @"Z:\Synthetic\Reports";
+        const string warning = "The selected files are unavailable. Choose the exact files again.";
+        var stale = AssistantPairingSelection(template, source, output, "", "", out var problem);
+        BindingRequire(stale is not null && problem.Length == 0 &&
+            AssistantPairingSelection(template, "", output, "", "", out var partial) is null && partial.Length > 0,
+            "Pairing must not probe a drive or silently substitute an incomplete selection.");
         var state = new JsonObject { ["connected"] = true, ["state"] = "legacy", ["package"] = "legacy.zip" };
         int opened = 0, exported = 0, stopped = 0;
+        bool includePaths = false;
         TaskCompletionSource<JsonObject>? delayed = null;
         Task<JsonObject> Send(string method, JsonObject parameters)
         {
@@ -42,11 +115,14 @@ public partial class MainWindow
                     break;
                 case "assistant.pair":
                     BindingRequire(parameters.Flag("confirmed") && parameters.Flag("full_control") &&
-                        parameters.Flag("share_results") && parameters.Text("template_path") == "" &&
-                        parameters.Text("source_path") == "" && parameters.Text("output_dir") == "",
+                        parameters.Flag("share_results") && parameters.Flag("first_row_headings") == includePaths &&
+                        parameters.Text("template_path") == (includePaths ? template : "") &&
+                        parameters.Text("source_path") == (includePaths ? source : "") &&
+                        parameters.Text("output_dir") == (includePaths ? output : ""),
                         "One-click authorization requested the wrong access.");
                     if (delayed is not null) return delayed.Task;
                     state = Prepared();
+                    if (includePaths) state["selection_warning"] = warning;
                     break;
                 case "assistant.repair":
                     BindingRequire(parameters.Count == 1 && parameters.Flag("confirmed"), "Repair requested new permissions.");
@@ -62,7 +138,7 @@ public partial class MainWindow
             }
             return Task.FromResult(state.DeepClone().AsObject());
         }
-        var dialog = new AssistantDialog(this, null, false, Send,
+        var dialog = new AssistantDialog(this, stale, true, Send,
             status => { if (AssistantInstallLink(status, home) == link) opened++; return ""; },
             path => { if (path == "legacy.zip") exported++; return ""; });
         var loaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -83,6 +159,9 @@ public partial class MainWindow
                 "Exporting a legacy plugin expanded its access.");
             await Click(dialog.Revoke);
             BindingRequire(!state.Flag("connected"), "The disconnect button did not revoke access.");
+            BindingRequire(dialog.WithoutFiles.IsVisible && dialog.WithoutFiles.IsEnabled,
+                "The user cannot skip an unavailable selection.");
+            dialog.WithoutFiles.IsChecked = true;
             await Click(dialog.Connect);
             BindingRequire(opened == 1 && dialog.StatusText == "Ready for the first plugin call",
                 "Preparing local files was mistaken for a verified plugin call.");
@@ -101,12 +180,18 @@ public partial class MainWindow
             BindingRequire(opened == 2 && dialog.StatusText == "Recent plugin call verified",
                 "A successful plugin call did not update the displayed status.");
             await Click(dialog.Stop);
+            includePaths = true;
+            dialog.WithoutFiles.IsChecked = false;
+            await Click(dialog.Connect);
+            BindingRequire(dialog.SelectionWarning == warning && opened == 3,
+                "The assistant hid a file warning or blocked pairing with a stale selection.");
+            await Click(dialog.Revoke);
             delayed = new(TaskCreationOptions.RunContinuationsAsynchronously);
             var pending = Click(dialog.Connect);
             await Click(dialog.Stop);
             delayed.SetResult(Prepared());
             await pending;
-            BindingRequire(stopped == 2 && opened == 2 && dialog.StatusText == "No access granted",
+            BindingRequire(stopped == 2 && opened == 3 && dialog.StatusText == "No access granted",
                 "A delayed pairing response reopened the plugin after emergency stop.");
         }
         finally { dialog.Close(); }

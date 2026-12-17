@@ -122,6 +122,14 @@ def main():
         assert not (root / "update-transaction.json").exists()
         run("--smoke-test")
 
+    from verify_plugin_activation import observe_binding
+    profile = root / "update-test-data" / "paired"
+    before = observe_binding(app, profile, "prepare", expected_version=__version__)
+
+    def retained(stage):
+        if observe_binding(app, profile, stage, expected_version=__version__) != before:
+            raise AssertionError("Application activation changed the existing pairing.")
+
     with waiting_plugin(app, root / "update-test-data" / "client") as plugin:
         verify_handshake(plugin)
         stage(authenticate=True)
@@ -132,18 +140,22 @@ def main():
         assert plugin.wait(timeout=10) == 0 and not plugin.stdin.closed
     unchanged()
     assert (root / "rollback/GetItTaxed.Desktop.exe").is_file()
+    retained("activated")
     checks.append("Idle packaged MCP client released the private runtime before signed activation")
     checks.append("Complete staged version activated after real desktop/private-engine handshake")
 
     manager._prepare_activation(root, root / "rollback", rollback=True, wait_pids=[])
     run("--activate", "--no-launch")
     unchanged()
+    retained("rolled_back")
     checks.append("Explicit previous-version rollback passed the same installed health probe")
 
     stage(lambda incoming: (incoming / "engine/getittaxed/__main__.py").write_text(
         "raise RuntimeError('synthetic broken private engine')\n", encoding="utf-8"))
     run("--activate", "--no-launch", success=False)
     unchanged()
+    retained("recovered")
+    checks.append("Managed pairing and live settings survived activation, rollback and health recovery")
     checks.append("Initialization failure restored the previous app and private engine")
 
     incoming = stage()

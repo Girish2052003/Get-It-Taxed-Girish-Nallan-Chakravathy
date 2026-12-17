@@ -127,3 +127,62 @@ class DesktopPlugin(unittest.TestCase):
         self.pair()
         self.assertNotEqual(self.path.read_bytes(), before)
         self.assertTrue(json.loads(self.path.read_bytes())["autonomous"])
+
+    def test_pairing_ignores_stale_partial_and_unreachable_audit_selections(self):
+        template = self.home / "sample.xlsx"
+        source = self.home / "Input"
+        source.mkdir()
+        template.touch()
+        valid = dict(self.approve, first_row_headings=True, template_path=str(template),
+                     source_path=str(source), output_dir=str(self.home / "Reports"))
+        state = self.app.dispatch("assistant.pair", valid)
+        self.assertEqual(state["template_path"], str(template))
+        self.assertFalse(state["selection_warning"])
+        uid = json.loads(self.path.read_bytes())["id"]
+        template.rename(self.home / "moved.xlsx")
+        for choice in [valid, dict(valid, source_path=""), dict(valid, output_dir=""),
+                       dict(valid, source_path=str(self.home / "Unavailable")),
+                       dict(valid, template_path=r"\\unavailable\stale\book.xlsx")]:
+            with self.subTest(selection=choice):
+                result = self.app.dispatch("assistant.pair", choice)
+                self.assertTrue(result["marketplace"])
+                self.assertTrue(result["selection_warning"])
+                grant = json.loads(self.path.read_bytes())
+                self.assertNotEqual(uid, grant["id"])
+                for key in ("template_path", "source_path", "output_dir", "first_row_headings"):
+                    self.assertFalse(result[key])
+                    self.assertFalse(grant[key])
+                self.assertNotIn(str(template), result["selection_warning"])
+        template.touch()
+        state = self.app.dispatch("assistant.status", {})
+        self.assertTrue(state["selection_warning"])
+        self.assertFalse(state["template_path"])
+        self.assertFalse(self.app.dispatch("assistant.repair", {"confirmed": True})["template_path"])
+        self.assertFalse(self.app.dispatch("assistant.pair", valid)["selection_warning"])
+
+    def test_file_free_pair_does_not_inspect_saved_inputs_or_weaken_zip_validation(self):
+        with patch("getittaxed.assistant_connection.Workspace._preflight", side_effect=OSError) as preflight:
+            self.assertTrue(self.pair()["marketplace"])
+            preflight.assert_not_called()
+            args = dict(self.approve, template_path=str(self.home / "unavailable.xlsx"),
+                        source_path=str(self.home / "data"), output_dir=str(self.home / "output"))
+            self.assertTrue(self.app.dispatch("assistant.pair", args)["selection_warning"])
+            with self.assertRaises(OSError):
+                self.app.dispatch("assistant.connect", args)
+            with self.assertRaises(ValueError):
+                self.app.dispatch("assistant.pair", dict(args, first_row_headings=1))
+            self.assertFalse(self.pair()["selection_warning"])
+
+    def test_stalled_local_drive_cannot_authorize_after_pairing_returns(self):
+        from getittaxed.assistant_connection import _optional_inputs
+        wait = threading.Event()
+        args = dict(self.approve, template_path=str(self.home / "demo.xlsx"),
+                    source_path=str(self.home / "data"), output_dir=str(self.home / "output"))
+        try:
+            with patch("getittaxed.assistant_connection.Workspace._preflight", side_effect=lambda: wait.wait(5)):
+                result = _optional_inputs(self.app.data_dir, args, timeout=.05)
+                self.assertTrue(result["selection_warning"])
+                self.assertFalse(result["template_path"])
+        finally:
+            wait.set()
+        self.assertFalse(self.path.exists())

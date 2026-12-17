@@ -5,6 +5,7 @@ Use Windows 11 22H2 or newer on an x64 or ARM64 computer. Run the [Windows insta
 ## What changes
 
 - **Connect to ChatGPT** registers the personal plugin on this PC after you authorize app control and private data sharing. Finish setup in ChatGPT Desktop. You may need to restart it or approve installation. Normal setup needs no ZIP. Earlier connections keep their original permissions. See the [connection guide](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/blob/v0.9.0/docs/LOCAL-ASSISTANT.md).
+- **Connect without audit files** works even if a saved template moved. Request a temporary file set later, inspect plugin cache warnings and repair the approved source without a ZIP.
 - **App control** shares desktop settings and jobs. Try changing the theme, inspecting available resources or using your existing audit modes. Routine authorized changes reuse your local approval. Sensitive actions and ChatGPT's own checks can still require confirmation.
 - **Connection management** shows recent tool use and provides repair, private ZIP export, advanced MCP setup and disconnection. Emergency stop also requests cancellation of active work. Verify job status before restarting an interrupted task.
 - **Updates** install automatically from the signed publisher channel while the app runs. Maintenance checks use the internet independently of your AI settings. The app waits for active work before restarting. Save any pending edits when the notice appears. The previous installation can be restored.

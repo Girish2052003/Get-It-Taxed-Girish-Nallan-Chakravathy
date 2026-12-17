@@ -62,6 +62,7 @@ public partial class MainWindow : Window
         BuildScopedCancellation(ScopedCancellationHost, () => activeRun.Text("run_id"));
         InitializeGuide();
         InitializeAdaptiveVisuals();
+        CaptureAssistantSections();
         RefreshAvailability();
         if (!smokeTest)
         {
@@ -201,6 +202,7 @@ public partial class MainWindow : Window
     private void SetDisconnected(string message)
     {
         ready = false;
+        ClearAssistantResult();
         ConnectionStatus.Text = "Disconnected";
         NetworkStatus.Text = "";
         ReconnectButton.Visibility = Visibility.Visible;
@@ -284,9 +286,9 @@ public partial class MainWindow : Window
             view.Visibility = name == page ? Visibility.Visible : Visibility.Collapsed;
         }
         currentPage = page;
-        if (ready && !connecting && !closing && !installationProbe)
-            _ = ExecuteUiAsync(RegisterAssistantDesktopAsync);
         ResetGuide();
+        assistantSection = "";
+        PublishAssistantView();
         if (ready && !applicationNotice) NoticeBar.Visibility = Visibility.Collapsed;
         BehaviorNavigated(page);
         ContentScroller.ScrollToHome();

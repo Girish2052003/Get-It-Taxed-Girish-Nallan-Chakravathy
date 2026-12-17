@@ -76,6 +76,15 @@ def request(grant, tool, arguments):
     return reply["result"]
 
 
+def revocation_receipt(tool, arguments, value):
+    """The sole reply allowed after a caller withdraws its own grant."""
+    return (tool == "execute" and isinstance(arguments, dict)
+            and arguments.get("operation") in ("assistant.disconnect", "assistant.stop")
+            and arguments.get("parameters") == {"confirmed": True}
+            and arguments["parameters"]["confirmed"] is True
+            and value == {"connected": False, "state": "disconnected"} and value["connected"] is False)
+
+
 class DesktopPipe:
     """One listener per approval. A revoked listener cannot use a later grant."""
     def __init__(self, app):
@@ -150,7 +159,8 @@ class DesktopPipe:
                 try:
                     msg = json.loads(conn.recv_bytes(MAX_REQUEST), object_pairs_hook=unique_fields)
                     value = control.call(msg["tool"], msg["arguments"])
-                    if control.grant.get("autonomous") is True:
+                    if (control.grant.get("autonomous") is True
+                            and not revocation_receipt(msg["tool"], msg["arguments"], value)):
                         from .desktop_plugin import mark_seen
                         try:
                             mark_seen(control.app.data_dir, control.grant)

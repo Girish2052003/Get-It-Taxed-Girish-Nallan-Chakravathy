@@ -28,8 +28,8 @@ public partial class MainWindow
         BindingRequire(HistoryGrid.Items.Count == 1 && !HistoryClearButton.IsEnabled,
             "Search failed to isolate one audit or allowed clearing hidden audits.");
         Click(ResetHistoryFilter);
-        HistoryGrid.SelectedItem = HistoryRows.Single(item => item.RunId == id);
-        await LoadHistoryDetailsAsync(id);
+        await SelectFromAssistantAsync(new() { ["run_id"] = id });
+        BindingRequire(SelectedHistoryId == id && HistorySelectionReady, "The assistant could not select the completed demonstration.");
         Click(HistoryViewButton);
         Click(HistoryDeleteButton);
         BindingRequire(HistoryRemovalPanel.IsVisible && HistoryRemovalTitle.Text.Contains(id) &&

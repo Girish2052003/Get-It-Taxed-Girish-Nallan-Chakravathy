@@ -31,7 +31,7 @@ def _hash(data):
 
 
 def _source():
-    files = {name: (SOURCE / name).read_bytes() for name in ("plugin.json", "mcp.json", SKILL_PATH)}
+    files = {name: _read_checked(SOURCE / name, 1024 * 1024) for name in personal_marketplace.FILES}
     manifest = json.loads(files["plugin.json"], object_pairs_hook=unique_fields)
     if (manifest["name"] != INTERFACE or not manifest["extensions"]["com.openai"]["requires_local_executor"]
             or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", manifest["version"])):
@@ -64,26 +64,72 @@ def _read_checked(path, maximum=65536):
     return _read(path, identity, 0, identity[2])
 
 
+def _source_digest(files):
+    return _hash(_json({name: _hash(files[name]) for name in sorted(files)}))
+
+
+def _version(number):
+    if isinstance(number, str) and re.fullmatch(r"[0-9]{1,9}(?:\.[0-9]{1,9}){2}", number):
+        return number
+    return ""
+
+
+def _prepared(path):
+    try:
+        record = json.loads(_read_checked(path), object_pairs_hook=unique_fields)
+        return record if isinstance(record, dict) else {}
+    except (FileNotFoundError, ValueError):
+        # A damaged private diagnostic can be regenerated. Never use it to
+        # reconstruct a missing approval or its secret.
+        return {}
+
+
 def on_startup(app):
-    """Check the bundled source on every desktop start. Never create a grant."""
+    """Refresh approved, owned registrations from this running revision only."""
     from .assistant_connection import _selection, _owner
     path = _selection(app.data_dir)
     files = _source()
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     _check(path.parent)
     prepared = path.parent / "prepared.json"
+    previous = _prepared(prepared)
     values = {"app": __version__, "plugin": json.loads(files["plugin.json"])["version"],
-              "source": {k: _hash(v) for k, v in files.items()}}
-    if not prepared.exists() or json.loads(_read_checked(prepared)) != values:
+              "source": {k: _hash(v) for k, v in files.items()},
+              "location": _hash(_json([str(Path(sys.executable).absolute()), str(SOURCE.parent)]))}
+    old_app = _version(previous.get("app"))
+    old_plugin = _version(previous.get("plugin"))
+    if old_app and old_app != __version__:
+        def parts(version):
+            return tuple(map(int, version.split(".")))
+        transition = "upgrade" if parts(__version__) > parts(old_app) else "rollback"
+    elif previous.get("location") and previous["location"] != values["location"]:
+        transition = "relocated"
+    elif old_plugin and previous.get("source") != values["source"]:
+        transition = "source_changed"
+    else:
+        transition = "current" if old_app else "first_start"
+    maintenance = "not_authorized"
+    if _check(path, file=True, missing_ok=True) is not None:
+        raw = _read_checked(path)
+        grant = json.loads(raw, object_pairs_hook=unique_fields)
+        def approved():
+            return (grant.get("autonomous") is True and grant.get("full_control") is True
+                    and grant.get("confirmed") is True and grant.get("share_results") is True
+                    and isinstance(grant.get("pipe_secret"), str)
+                    and re.fullmatch("[a-f0-9]{64}", grant["pipe_secret"]) is not None
+                    and grant.get("owner") == _owner(grant["id"], app.memory._namespace())
+                    and _read_checked(path) == raw)
+        if approved():
+            # Rendering the launcher from this process also repairs relocation.
+            # Pairing, sharing, routing and account ownership stay unchanged.
+            maintenance = personal_marketplace.refresh(Path.home(), bound_files(grant["id"]), approved)
+    elif previous:
+        personal_marketplace.finish_removal(Path.home())
+    values["handoff"] = {"transition": transition, "previous_app": old_app, "previous_plugin": old_plugin,
+                         "maintenance": maintenance}
+    if previous != values:
         atomic_json(prepared, values)
-    if not path.exists():
-        return
-    grant = json.loads(_read_checked(path), object_pairs_hook=unique_fields)
-    if (grant.get("autonomous") is True and grant.get("full_control") is True and
-            grant.get("confirmed") is True and grant.get("share_results") is True and
-            grant.get("owner") == _owner(grant["id"], app.memory._namespace())):
-        # Keep the pairing ID and connection secret stable across compatible releases.
-        personal_marketplace.install(Path.home(), bound_files(grant["id"]))
+    return values["handoff"]
 
 
 def mark_seen(data_dir, grant):
@@ -96,7 +142,8 @@ def mark_seen(data_dir, grant):
         if json.loads(_read_checked(path))["id"] != grant["id"]:
             return
         atomic_json(path.parent / "connection.json", {
-            "id": grant["id"], "version": __version__, "last_seen_utc": datetime.now(timezone.utc).isoformat()})
+            "id": grant["id"], "version": __version__, "last_seen_utc": datetime.now(timezone.utc).isoformat(),
+            "binding_sha256": _source_digest(bound_files(grant["id"]))})
 
 
 def status(path, grant):
@@ -109,7 +156,8 @@ def status(path, grant):
     state, message = "prepared", "Approve the plugin in ChatGPT Desktop and ask it to check the app version."
     try:
         receipt = json.loads(_read_checked(path.parent / "connection.json"))
-        if receipt["id"] == grant["id"] and receipt["version"] == __version__:
+        if (isinstance(receipt, dict) and receipt["id"] == grant["id"] and receipt["version"] == __version__
+                and receipt.get("binding_sha256") == _source_digest(files)):
             observed = datetime.fromisoformat(receipt["last_seen_utc"])
             age = (datetime.now(timezone.utc) - observed).total_seconds()
             if age >= 0:
@@ -124,7 +172,34 @@ def status(path, grant):
         message = ("The personal plugin entry needs attention. Try Repair connection or Export plugin ZIP. "
                    "Existing marketplace entries were protected.")
         details = {"marketplace": False, "marketplace_path": "", "config_path": "", "install_url": ""}
+    cache = (personal_marketplace.inspect_cache(Path.home(), files) if details["marketplace"]
+             else {"state": "unverified", "copies": []})
+    guidance = {
+        "stale": "ChatGPT has an older or incomplete copy. Open the personal plugin, refresh or reinstall it, then start a new chat.",
+        "multiple": "Several copies were found. Keep the current personal plugin in ChatGPT and start a new chat.",
+        "unverified": "Could not verify the local ChatGPT copy. Check the plugin in ChatGPT Desktop.",
+        "missing": "Open the personal plugin in ChatGPT Desktop to install or enable it.",
+        "current": "The cached source matches this installation. A successful tool call confirms access.",
+    }
+    try:
+        prepared = _prepared(path.parent / "prepared.json")
+    except BAD_SOURCE:
+        prepared = {}
+    handoff = prepared.get("handoff", {})
+    if not isinstance(handoff, dict):
+        handoff = {}
+    transition = handoff.get("transition")
+    maintenance = handoff.get("maintenance")
+    lifecycle = {"cache": cache, "previous_app": _version(handoff.get("previous_app")),
+                 "previous_plugin": _version(handoff.get("previous_plugin")),
+                 "transition": transition if transition in ("first_start", "current", "upgrade", "rollback",
+                     "relocated", "source_changed") else "unknown",
+                 "maintenance": maintenance if maintenance in ("not_authorized", "current", "registration_missing",
+                     "withdrawn", "registered", "recovered", "duplicates_removed", "refreshed", "restored") else "unknown"}
     return {**details, "config_sha256": _hash(files["mcp.json"]) if details["marketplace"] else "",
+            "source_sha256": _source_digest(files), "lifecycle": lifecycle,
+            "cache_state": cache["state"], "refresh_required": cache["state"] in ("stale", "multiple"),
+            "cache_message": guidance[cache["state"]] if details["marketplace"] else "",
             "state": state, "last_seen_utc": seen, "message": message,
             "plugin_version": json.loads(files["plugin.json"])["version"], "version": __version__}
 

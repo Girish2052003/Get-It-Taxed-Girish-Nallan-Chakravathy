@@ -1341,7 +1341,8 @@ class MemoryStore:
             _text(manifest["created_at"], "package timestamp", 64)
             if not isinstance(manifest["entries"], list) or not isinstance(manifest["parents"], dict) or not isinstance(manifest["history"], list):
                 raise ValueError("Invalid memory package entry/history structure")
-            lifecycle_actions = {"created", "configured", "user_approved", "invalidated", "checkpoint", "supersedes", "deleted", "imported_history"}
+            lifecycle_actions = {"created", "configured", "user_approved", "invalidated", "checkpoint",
+                                 "supersedes", "deleted", "imported_history", "ranking_feedback"}
             for event in manifest["history"]:
                 if (not isinstance(event, dict) or set(event) != {"seq", "entry_id", "ts", "action", "version", "details"}
                         or event["action"] not in lifecycle_actions or type(event["seq"]) is not int or event["seq"] < 1
@@ -1349,6 +1350,12 @@ class MemoryStore:
                         or (event["entry_id"] is not None and (not isinstance(event["entry_id"], str) or not IDENT.fullmatch(event["entry_id"])))):
                     raise ValueError("Invalid memory package lifecycle event schema")
                 _text(event["ts"], "lifecycle timestamp", 64)
+                if event["action"] == "ranking_feedback" and (
+                        event["entry_id"] is None
+                        or set(event["details"]) != {"useful", "financial_correctness_claim"}
+                        or type(event["details"]["useful"]) is not bool
+                        or event["details"]["financial_correctness_claim"] is not False):
+                    raise ValueError("Invalid memory ranking feedback")
             artifacts = {}
             for item in manifest["artifacts"]:
                 if not isinstance(item, dict) or set(item) != {"sha256", "size"} or type(item["size"]) is not int or item["size"] < 0:

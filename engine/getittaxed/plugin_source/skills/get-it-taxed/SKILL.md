@@ -34,3 +34,12 @@ Check the user's limits and permissions before any operation with costs or exter
 Routine supported actions in a paired session do not need repeated setup. Never invent confirmation
 tokens. For an action requiring confirmation on the PC, wait for that local decision.
 If the connection expires, use Connect to ChatGPT on that PC and reopen the plugin in a new chat.
+
+After each reconnect, compare info with the live catalog. Page through search until next_offset
+is null. Inspect describe for parameters, dependencies, revision, result shape and failures.
+Rediscover a changed operation before using it. Never replay a write based on an old schema.
+For file-free setups, request files.select for the user's chosen template, source and destination.
+One local file decision lasts until the desktop restarts or disconnects. Check the selection in
+info. Use assistant.status to diagnose cached copies, and assistant.repair for the approved source.
+A client may still need a restart or reinstall. Acknowledge disconnection only on the final
+receipt. Do not retry an uncertain stop. Ask the user to check the desktop if access ended.

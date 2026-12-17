@@ -373,7 +373,8 @@ def check_update(platform, data):
         demand(positive_integer(stage["files"]), "Empty signed stage")
         digest(stage["manifest_sha256"])
         digest(stage["package_sha256"])
-        prefix = ("Idle packaged MCP client released the private runtime",
+        prefix = ("Managed pairing and live settings survived activation, rollback and health recovery",
+                  "Idle packaged MCP client released the private runtime",
                   "Complete staged version activated", "Explicit previous-version rollback passed",
                   "Initialization failure restored", "Staged bytes changed")
     else:
@@ -416,6 +417,12 @@ def review(directory, sha, run):
     ml = verify_ml(read, sha)
     from verify_platform_suites import compare_suites
     outcomes = compare_suites(read,suite,current)
+    from measure_control_coverage import validate_receipt
+    controls = {}
+    for platform in sorted(PLATFORMS):
+        folder = "Windows-regression-log-" + platform.removeprefix("win-")
+        controls[platform] = validate_receipt(read(folder, "control-coverage.json"),
+                                              read(folder, "platform-tests.json"), sha, run, platform)
     native, portables = {}, {}
     for p in sorted(PLATFORMS):
         windows = p.startswith("win-")
@@ -430,7 +437,7 @@ def review(directory, sha, run):
     (_, master, _), (_, additions, observations) = admit(report)
     return {"schema":1,"commit":sha,"source_sha256":current["bundle_sha256"],"run":int(run),
             "version": CANDIDATE, "input_sha256":commitments, "native":native, "installers":installers,
-            "platform_test_inventory":outcomes, "qualified_adapters":ml, "chronological_synthetic_comparison":learning, "cold_and_repeat_seconds":timings, "additional_scoped_passes":observations,
+            "platform_test_inventory":outcomes, "control_coverage":controls, "qualified_adapters":ml, "chronological_synthetic_comparison":learning, "cold_and_repeat_seconds":timings, "additional_scoped_passes":observations,
             "master_summary":master,"amendment_summary":additions, "publication_allowed":False,
             "limits":["Only accepted with original same-run hosted artifacts and verified workflow provenance.",
                       "OS input events and pressure in the three-mode visual tests are simulated.",

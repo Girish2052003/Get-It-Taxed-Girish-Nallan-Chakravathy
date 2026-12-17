@@ -4,6 +4,8 @@ This extends [the engineering requirements](requirements.md) and [the service pr
 
 [R67–R79](chatgpt-plugin-090.md) add the personal marketplace, one-time local authorization, maintenance and client acceptance. They make **Connect to ChatGPT** the normal setup path. The earlier opt-in ZIP flow remains available without any change to existing permissions.
 
+[R80–R85](control-amendments-090.md) add the per-operation assessment, independent pairing, cached plugin handoff, Windows validation, live client trial and runtime extension tests.
+
 ## Requirements and reproducible evidence
 
 | ID | Required behavior | Code and evidence |

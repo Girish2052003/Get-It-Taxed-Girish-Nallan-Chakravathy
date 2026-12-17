@@ -55,7 +55,7 @@ Open **Connect AI** and choose a company before entering its key. **Find models*
 
 Version 0.9.0 requires Windows 11 22H2 or later on x64 or ARM64. Use the universal .exe or a dedicated 64-bit installer. The default installation is in your local Windows Programs folder. The 64-bit ARM installer supports a tested x64 compatibility option. Native selection is the default.
 
-Older Windows, 32-bit, Linux and Apple releases remain historical. They receive no new packages. See [the application control and release contract](docs/specs/control-090.md) for user permissions, update behavior and the difference between a passing test and real audit acceptance.
+Older Windows, 32-bit, Linux and Apple releases remain historical. They receive no new packages. See [the strengthened release checks](docs/specs/control-amendments-090.md) and [the application control contract](docs/specs/control-090.md) for user permissions, update behavior and the difference between a passing test and real audit acceptance.
 
 ## What the code implements
 

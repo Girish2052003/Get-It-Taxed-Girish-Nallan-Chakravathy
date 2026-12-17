@@ -61,14 +61,14 @@ def _owner(uid, namespace):
     return hashlib.sha256(json.dumps([uid, *namespace], ensure_ascii=True).encode()).hexdigest()
 
 
-def _validate(data_dir, options):
+def _validate(data_dir, options, *, pairing=False):
     allowed = {"template_path", "source_path", "output_dir", "first_row_headings", "share_results", "confirmed"}
     full = options.get("full_control", False)
     if (type(full) is not bool or set(options) - {"full_control"} != allowed or options["confirmed"] is not True
             or any(type(options[k]) is not bool for k in ("first_row_headings", "share_results"))
             or any(not isinstance(options[k], str) for k in ("template_path", "source_path", "output_dir"))):
         raise ValueError("Confirm the exact inputs and sharing choice in the app.")
-    if not full or any(options[k] for k in ("template_path", "source_path", "output_dir")):
+    if not pairing and (not full or any(options[k] for k in ("template_path", "source_path", "output_dir"))):
         local = Workspace(options["template_path"], options["source_path"], options["output_dir"],
                           data_dir, options["share_results"], options["first_row_headings"])
         local._preflight()
@@ -76,6 +76,49 @@ def _validate(data_dir, options):
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     _check(path.parent)
     return path
+
+
+_OPTIONAL_INPUTS = ("template_path", "source_path", "output_dir")
+_SELECTION_WARNING = ("Connected without audit files. Some selections were incomplete or unavailable. "
+                      "Choose Change audit access to select the current files when ready.")
+_SELECTION_SLOTS = threading.BoundedSemaphore(2)
+
+
+def _optional_inputs(data_dir, options, timeout=1.0):
+    """Audit access is all-or-none and can never hold pairing hostage to a drive.
+
+    Only the calling thread creates a grant. A delayed preflight has no side
+    effects and cannot silently enlarge it when a device comes back online.
+    """
+    inputs = tuple(options[key] for key in _OPTIONAL_INPUTS)
+    if not any(inputs):
+        return {**options, "first_row_headings": False}
+    accepted = threading.Event()
+
+    def check_inputs():
+        try:
+            workspace = Workspace(*inputs, data_dir, options["share_results"], options["first_row_headings"])
+            workspace._preflight()
+            # New output directories are supported, but not a vanished volume.
+            _check(Path(workspace.output.anchor))
+            accepted.set()
+        except (OSError, ValueError, ToolError, RuntimeError, OverflowError):
+            pass
+        finally:
+            _SELECTION_SLOTS.release()
+
+    if all(inputs) and _SELECTION_SLOTS.acquire(blocking=False):
+        worker = threading.Thread(target=check_inputs, daemon=True)
+        try:
+            worker.start()
+        except RuntimeError:
+            _SELECTION_SLOTS.release()
+        else:
+            worker.join(timeout)
+            if accepted.is_set():
+                return options
+    return {**options, **dict.fromkeys(_OPTIONAL_INPUTS, ""), "first_row_headings": False,
+            "selection_warning": _SELECTION_WARNING}
 
 
 def _files(grant):
@@ -148,6 +191,7 @@ def _status(path, grant):
               **{k: grant[k] for k in ("template_path", "source_path", "output_dir", "first_row_headings", "share_results")}}
     if grant.get("autonomous") is True:
         result.update(desktop_plugin.status(path, grant))
+        result["selection_warning"] = _SELECTION_WARNING if grant.get("selection_warning") else ""
     return result
 
 
@@ -188,9 +232,11 @@ def dispatch(data_dir, method, params, *, namespace=("local", "local")):
     if method == "assistant.pair":
         if params.get("full_control") is not True or params.get("share_results") is not True:
             raise ValueError("Review and approve app control and private results on this computer.")
-        path = _validate(data_dir, params)
+        path = _validate(data_dir, params, pairing=True)
+        params = _optional_inputs(data_dir, params)
         grant = _stored(path)
         if not (_authorized(grant, namespace) and grant.get("autonomous") is True and
+                grant.get("selection_warning") == params.get("selection_warning") and
                 all(type(grant.get(k)) is type(v) and grant[k] == v for k, v in params.items())):
             grant = {**_grant(params, namespace), "autonomous": True}
             _files(grant)  # Reject a damaged bundled source before saving any approval.
@@ -280,6 +326,19 @@ def serve_connection(data_dir, uid, reader, writer):
             reply = super().handle(message)
             if not approved():
                 self.close()
+                # Never release any payload from an expired session. Rebuild
+                # only a constant acknowledgement for self-revocation.
+                if (full and isinstance(message, dict) and message.get("method") == "tools/call"
+                        and isinstance(reply, dict) and "result" in reply):
+                    from .control_pipe import revocation_receipt
+                    params = message.get("params", {})
+                    response = reply["result"]
+                    if (params.get("name") == "get_it_taxed_execute" and response.get("isError") is False
+                            and revocation_receipt("execute", params.get("arguments"), response.get("structuredContent"))):
+                        receipt = {"connected": False, "state": "disconnected"}
+                        return {"jsonrpc": "2.0", "id": reply["id"],
+                                "result": {"isError": False, "structuredContent": receipt,
+                                           "content": [{"type": "text", "text": json.dumps(receipt)}]}}
                 raise ValueError("This connection has expired.")
             return reply
 

@@ -116,10 +116,12 @@ def plugin_files(source):
         return {name: archive.read(name) for name in PLUGIN_FILES}
 
 
-def plugin_command(files, *, full_control=True):
+def plugin_command(files, *, full_control=True, synthetic_previous=False):
     descriptor = json.loads(files["plugin.json"])
     assert descriptor["name"] == "get-it-taxed"
-    assert descriptor["version"] == ("1.0.0" if full_control else __version__)
+    assert not synthetic_previous or full_control
+    expected = "0.0.0" if synthetic_previous else ("1.0.0" if full_control else __version__)
+    assert descriptor["version"] == expected
     assert descriptor["extensions"]["com.openai"]["requires_local_executor"] is True
     assert b"get_it_taxed_info" in files["skills/get-it-taxed/SKILL.md"]
     servers = json.loads(files["mcp.json"])["mcpServers"]
@@ -133,8 +135,9 @@ def plugin_command(files, *, full_control=True):
 
 
 @contextmanager
-def plugin(source, env, *, full_control=True):
-    with wire(plugin_command(plugin_files(source), full_control=full_control), ENGINE, env) as (exchange, _):
+def plugin(source, env, *, full_control=True, synthetic_previous=False):
+    command = plugin_command(plugin_files(source), full_control=full_control, synthetic_previous=synthetic_previous)
+    with wire(command, ENGINE, env) as (exchange, _):
         counter = itertools.count(1)
 
         def request(method, params, *, notify=False, expect_revoked=False):
@@ -155,6 +158,39 @@ def plugin(source, env, *, full_control=True):
                               "clientInfo": {"name": "packaging", "version": "1"}})
         request("notifications/initialized", {}, notify=True)
         yield call
+
+
+def verify_discovery(call):
+    """Compare every advertised action with the installed engine without executing it."""
+    from getittaxed.control_catalog import OPERATIONS
+
+    expected = {name: op for name, op in OPERATIONS.items() if op.effect != "local"}
+    info = call("info")
+    assert info["version"] == __version__ and info["autonomous"] and info["share_results"]
+    assert info["operation_count"] == len(expected) > 0
+    seen = set()
+    while True:
+        page = call("search", offset=len(seen))
+        assert page["operations"] and page["total"] == len(expected)
+        for item in page["operations"]:
+            name = item["name"]
+            assert name in expected and name not in seen, name
+            for field in ("description", "network", "effect", "revision"):
+                assert item[field] == getattr(expected[name], field), (name, field)
+            seen.add(name)
+        if page["next_offset"] is None:
+            break
+        assert page["next_offset"] == len(seen) < len(expected)
+    assert seen == set(expected)
+    descriptions = {}
+    for name in sorted(seen):
+        response = call("describe", operation=name)
+        for field, value in expected[name].describe().items():
+            assert response[field] == value, (name, field)
+        descriptions[name] = response
+    wire_catalog = json.dumps(descriptions, sort_keys=True, separators=(",", ":")).encode()
+    return {"app_version": info["version"], "paired_operations": len(expected), "discovered": len(seen),
+            "described": len(descriptions), "catalog_sha256": hashlib.sha256(wire_catalog).hexdigest()}
 
 
 def verify_audit(call, output):
@@ -237,9 +273,15 @@ def verify_marketplace(home, env):
         bundled = ENGINE / "getittaxed/plugin_source"
         assert prepared["source"] == {name: hashlib.sha256((bundled / name).read_bytes()).hexdigest()
                                       for name in PLUGIN_FILES}
-        grant = host("assistant.pair", **FULL_CONTROL)
+        # A stale saved selection cannot break app control or leave a partial file grant.
+        options = {**FULL_CONTROL, "template_path": str(home / "Missing.xlsx"),
+                   "source_path": str(home / "Source"), "output_dir": str(home / "Reports"),
+                   "first_row_headings": True}
+        grant = host("assistant.pair", **options)
+        empty = dict(template_path="", source_path="", output_dir="", first_row_headings=False)
         for response in (grant, host("assistant.status")):
             assert response["connected"] and response["marketplace"] and response["state"] == "prepared"
+            assert response["selection_warning"] and all(response[k] == v for k, v in empty.items())
             assert response["version"] == __version__ and response["message"] and not response["last_seen_utc"]
             assert not response["package"] and response["install_url"] == link
             assert Path(response["marketplace_path"]) == catalogue and Path(response["config_path"]) == config
@@ -264,6 +306,7 @@ def verify_marketplace(home, env):
             assert host("assistant.status")["state"] == "prepared"
             info = call("info")
             assert info["full_control"] and info["autonomous"] and info["share_results"]
+            assert info["selection"] == empty
             active = host("assistant.status")
             assert active["state"] == "active" and active["last_seen_utc"]
             for theme in ("light", "dark"):
@@ -284,6 +327,13 @@ def verify_marketplace(home, env):
             host("assistant.repair", confirmed=True)
             assert plugin_files(source) == generated
             assert call("query", operation="appearance")["effective"]["theme"] == "dark"
+            (source / "skills/get-it-taxed/SKILL.md").unlink()
+            monitoring = call("query", operation="assistant.status")
+            assert monitoring["state"] == "repair" and monitoring["selection_warning"]
+            assert not {"config_path", "install_url", "template_path", "pipe_secret", "id"} & monitoring.keys()
+            repaired = call("execute", operation="assistant.repair", parameters={"confirmed": True})
+            assert repaired["marketplace"] and repaired["connected"] and repaired["state"] == "active"
+            assert plugin_files(source) == generated and json.loads(selection.read_bytes()) == approval
         with plugin(exported, env) as call:
             assert call("info")["autonomous"]
 
@@ -294,9 +344,32 @@ def verify_marketplace(home, env):
     previous = {**generated, "plugin.json": json.dumps(old).encode()}
     register_source(home, previous)
     assert plugin_files(source) == previous
+    # Construct only in the probe's disposable, initially empty home. The host
+    # must leave this simulated ChatGPT cache intact even when access expires.
+    assert json.loads(catalogue.read_bytes())["name"] == "local-personal"
+    cache = home / ".codex/plugins/cache/local-personal/get-it-taxed/local"
+    cache.mkdir(parents=True, exist_ok=False)
+    for name, contents in previous.items():
+        target = cache / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open("xb") as handle:
+            handle.write(contents)
+    timestamps = {name: (cache / name).stat().st_mtime_ns for name in previous}
     with desktop(data, env) as (host, events):
         assert plugin_files(source) == generated
-        assert json.loads(selection.read_bytes())["id"] == approval["id"]
+        assert json.loads(selection.read_bytes()) == approval
+        status = host("assistant.status")
+        assert status["cache_state"] == "stale" and status["refresh_required"] and status["cache_message"]
+        cached, = status["lifecycle"]["cache"]["copies"]
+        assert cached["reason"] == "plugin_version" and cached["binding_current"]
+        assert cached["version"] == "0.0.0" and cached["config_sha256"] == grant["config_sha256"]
+        assert plugin_files(cache) == previous
+        with plugin(cache, env, synthetic_previous=True) as call:
+            discovery = verify_discovery(call)
+            monitoring = call("query", operation="assistant.status")
+            assert monitoring["state"] == "active" and monitoring["version"] == __version__
+            assert monitoring["plugin_version"] == prepared["plugin"] and monitoring["cache_state"] == "stale"
+            assert monitoring["refresh_required"] and monitoring["cache_message"]
         with plugin(source, env) as call:
             assert call("query", operation="appearance")["effective"]["theme"] == "dark"
             assert host("assistant.status")["state"] == "active"
@@ -317,6 +390,27 @@ def verify_marketplace(home, env):
         assert status["status"] == "cancelled"
         assert host("workspace.settings", scope="global")["effective"]["theme"] == "dark"
         assert "appearance" not in events
+        fresh = host("assistant.pair", **FULL_CONTROL)
+        assert fresh["marketplace"] and fresh["state"] == "prepared" and not fresh["selection_warning"]
+        updated = json.loads(selection.read_bytes())
+        assert updated["id"] != approval["id"] and updated["pipe_secret"] != approval["pipe_secret"]
+        expired, = fresh["lifecycle"]["cache"]["copies"]
+        assert fresh["cache_state"] == "stale" and expired["reason"] == "expired_binding"
+        stale = subprocess.run(command, cwd=ENGINE, env=env, input=b"", capture_output=True, timeout=30)
+        assert stale.returncode == 2 and not stale.stdout
+        with plugin(source, env) as call:
+            assert call("info")["version"] == __version__
+            receipt = call("execute", operation="assistant.disconnect", parameters={"confirmed": True})
+            assert receipt == {"connected": False, "state": "disconnected"}
+            call("info", expect_revoked=True)
+        assert not host("assistant.status")["connected"] and not selection.exists()
+        assert not config.exists() and not json.loads(catalogue.read_bytes())["plugins"]
+    assert plugin_files(cache) == previous
+    assert timestamps == {name: (cache / name).stat().st_mtime_ns for name in previous}
+    print(json.dumps({"personal_marketplace": {**discovery, "cached_version": cached["version"],
+                      "plugin_version": prepared["plugin"], "cached_files_untouched": True,
+                      "stale_selection_cleared": True, "monitor_repair": True,
+                      "reconnect_invalidated_old_command": True, "self_disconnect": True}}, sort_keys=True))
     print("Personal marketplace verified local MCP execution, repair, upgrade refresh, ZIP export and revocation.")
 
 

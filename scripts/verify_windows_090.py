@@ -4,14 +4,17 @@ from verify_windows_083 import ENGINE, NATIVE, main, require, review_installed
 
 TARGETS = {"win-x64", "win-arm64"}
 CASES = {"x64-native", "arm64-native", "arm64-compatible-x64"}
-CONTROL = {"control_catalog": 8, "full_control": 9, "control_pipe": 4, "control_authorization": 14,
-           "personal_marketplace": 11, "desktop_plugin": 6, "assistant_marketplace_probe": 3,
+CONTROL = {"control_catalog": 8, "full_control": 9, "control_pipe": 5, "control_authorization": 20,
+           "personal_marketplace": 15, "desktop_plugin": 9, "assistant_marketplace_probe": 3,
+           "plugin_lifecycle": 9, "session_files": 2, "control_extensions": 7,
+           "paired_models": 4, "paired_updates": 5, "control_workflows": 18, "control_reads": 8, "paired_evidence": 7, "measure_control_coverage": 7,
            "automatic_updates": 9, "windows_64_delivery": 2, "feedback_connections": 5}
 CHECKS = {**ENGINE, **CONTROL}
 
 INSTALLED = {
     **NATIVE,
     "assistant_control": (
+        "live_activity.assistant_file_free_pairing workspace.windows_personalization.assistant_sections "
         "live_activity.assistant_pairing_actions live_activity.assistant_install_url_validation "
         "live_activity.assistant_independent_app_grant workspace.windows_personalization.assistant_live_theme "
         "workspace.windows_personalization.assistant_navigation workspace.windows_personalization.assistant_pace"

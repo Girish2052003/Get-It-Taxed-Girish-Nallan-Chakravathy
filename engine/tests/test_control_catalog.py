@@ -186,10 +186,15 @@ def dispatch(method, params):
                     with self.assertRaises(ValueError):
                         operation.validate({k: "any" for k in operation.schema["required"] if k != field})
         self.assertNotIn("api_key", OPERATIONS["settings.save"].schema["properties"])
-        for method in ("assistant.connect", "assistant.disconnect", "assistant.desktop", "credentials.unlock",
-                       "updates.automatic.install", "updates.automatic.fetch", "models.local.runtime.import",
-                       "intelligence.provisioning.download", "intelligence.provisioning.configure"):
-            self.assertEqual(OPERATIONS[method].effect, "local")
+        self.assertEqual({name for name, op in OPERATIONS.items() if op.effect == "local"}, {
+            "assistant.connect", "assistant.pair", "assistant.desktop", "intelligence.behavior.activity",
+            "intelligence.provisioning.configure"})
+        for method in ("assistant.disconnect", "assistant.status", "assistant.stop", "assistant.repair",
+                       "assistant.export", "credentials.unlock", "updates.automatic.install", "updates.automatic.fetch",
+                       "models.local.runtime.import", "models.local.runtime.download", "intelligence.runtime.import",
+                       "intelligence.provisioning.download", "intelligence.provisioning.import", "desktop.select"):
+            self.assertTrue(OPERATIONS[method].paired_only)
+            self.assertTrue(OPERATIONS[method].describe()["paired_only"])
         for method in ("history.delete", "memory.delete", "audit.cancel", "workspace.reset", "updates.rollback"):
             self.assertEqual(OPERATIONS[method].effect, "destructive")
         for method in ("workspace.run", "history.list", "files.list", "run.details", "memory.list", "audit.status"):

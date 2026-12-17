@@ -27,6 +27,9 @@ public partial class MainWindow
             systemPreview = new SystemAppearance(false, false, false, true, BrandAccent, 100, false);
             var baseline = await Snapshot();
             AdoptWorkspaceProfile(wsModeIndex, baseline, preserveSession: true);
+            int baselineMode = wsModeIndex;
+            await ExerciseAssistantSectionsAsync(engine);
+            AdoptWorkspaceProfile(baselineMode, baseline, preserveSession: true);
             var desktopState = AssistantDesktopState();
             LearningRequire(pages.Keys.All(key => desktopState["pages"].Entries().Any(item => item.TextValue() == key)),
                 "The assistant did not discover every page in this desktop build.");
@@ -125,6 +128,7 @@ public partial class MainWindow
             return new JsonObject
             {
                 ["assistant_navigation"] = true, ["assistant_live_theme"] = true, ["assistant_pace"] = true,
+                ["assistant_sections"] = true,
                 ["themes_selected"] = QuickThemes.Length, ["installed_font_and_restore"] = true,
                 ["medium_default"] = true, ["pace_round_trip"] = true, ["closed_selector_wheel"] = true,
                 ["search_grouping"] = true, ["appearance_only_autosave"] = true, ["unfinished_draft_retained"] = true

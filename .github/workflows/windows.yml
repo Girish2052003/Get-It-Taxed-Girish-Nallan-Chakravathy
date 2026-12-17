@@ -374,7 +374,7 @@ jobs:
     - name: Run Windows engine tests
       shell: pwsh
       run: |
-        python scripts/run_engine_checks.py --target-receipt --output artifacts/platform-tests.json 2>&1 | Tee-Object -FilePath artifacts/windows-engine-regression.log
+        python scripts/run_engine_checks.py --target-receipt --control-coverage artifacts/control-coverage.json --output artifacts/platform-tests.json 2>&1 | Tee-Object -FilePath artifacts/windows-engine-regression.log
         if ($LASTEXITCODE -ne 0) { throw 'Windows engine regression failed; the complete diagnostic log is retained.' }
       env:
         PYTHONPATH: engine
@@ -387,6 +387,7 @@ jobs:
           artifacts/windows-boundaries.log
           artifacts/windows-engine-regression.log
           artifacts/platform-tests.json
+          artifacts/control-coverage.json
         if-no-files-found: warn
     - name: Build, install, and test deployment
       id: native-build
@@ -790,6 +791,7 @@ jobs:
                     output.write(digest + '  ' + path.name + '\n')
         PY
         printf '%s\n' "Product: Get It Taxed" "Version: $version" "Source commit: $RELEASE_COMMIT" "Build and acceptance workflow: https://github.com/$GH_REPO/actions/runs/$RELEASE_RUN_ID" "Scope: Windows x64 and ARM64. Three 64-bit universal installer cases. Full acceptance is open. See installed-assessment.json and master-assessment.json." "Binary hashes: SHA256SUMS.txt" > BUILD-RECEIPT.txt
+        printf 'Installed assessment SHA256: %s\n' "$(sha256sum installed-assessment.json | cut -d' ' -f1)" >> BUILD-RECEIPT.txt
         python - <<'PY'
         import os, subprocess, sys
         from pathlib import Path

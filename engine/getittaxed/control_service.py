@@ -13,7 +13,6 @@ import time
 
 from . import __version__
 from .config import DEFAULTS, _reject_embedded_credentials, atomic_json
-from .control_catalog import OPERATIONS
 from .control_tools import validate
 from .diagnostics import _run_id
 from .mcp_workspace import ToolError, Workspace, _check, _path, _diagnostics
@@ -30,6 +29,62 @@ _RESTRICTED = {"apikey", "xapikey", "authorization", "password", "passphrase", "
 _PERFORMANCE = {"max_workers", "worker_selection", "task_timeout_seconds", "run_timeout_seconds",
                 "planning_page_bytes", "planning_page_selection"}
 _MODEL_TUNING = {"model", "reasoning_effort", "thinking_budget", "temperature", "timeout_seconds"}
+_REVOKE = {"assistant.disconnect", "assistant.stop"}
+
+
+def _selection(params, state):
+    if state.get("navigation_locked") or not state.get("pages"):
+        raise ToolError("Check desktop.status for the available views and navigation lock.")
+    if set(params) == {"audit_mode"} or set(params) == {"run_id"}:
+        return {"requested": params}
+    if "mode" not in params or {"audit_mode", "run_id"}.intersection(params):
+        raise ToolError("Choose a workspace mode, an audit mode or one saved run.")
+    scope = params.get("scope")
+    for key in ("company", "workspace_id"):
+        if key in params and (not params[key].strip() or len(params[key]) > 1024 or not params[key].isprintable()):
+            raise ToolError("Choose a short nonempty scope name.")
+    if (("company" in params and scope not in {"company", "workspace"})
+            or (scope == "company" and "company" not in params)
+            or (scope == "workspace") != ("workspace_id" in params)):
+        raise ToolError("Specify a company for company scope and a workspace_id for workspace scope.")
+    return {"requested": params}
+
+
+def _approved_archive(app, method, params):
+    """Derive trust from installed receipts or the desktop catalog, never from chat."""
+    digest = params["sha256"]
+    if not re.fullmatch("[0-9a-f]{64}", digest):
+        raise ToolError("Choose an archive with a verified SHA-256.")
+    if method.startswith("models.local.runtime."):
+        snapshot = app.dispatch("models.local.snapshot", {})
+        runtime = snapshot.get("runtime") or {}
+        url = runtime.get("archive_url", "")
+        if (runtime.get("origin") != "official Ollama release"
+                or runtime.get("publisher_checksum_supplied") is not True
+                or runtime.get("archive_sha256") != digest
+                or not url.startswith("https://github.com/ollama/ollama/releases/download/")
+                or not snapshot.get("recommended_runtime_platform")
+                or runtime.get("platform") != snapshot["recommended_runtime_platform"]
+                or ("url" in params and params["url"] != url)):
+            raise ToolError("Use models.local.runtime.install for a new official runtime.")
+        return method, params
+
+    from .intelligence.library_packs import runtime_identity
+    from .intelligence.store import digest as catalog_digest
+    sources = app.dispatch("intelligence.provisioning.status", {})["sources"]
+    platform = runtime_identity()["platform"]
+    approved = [s for s in sources if s.get("kind", "library_pack") == "library_pack"
+                and s.get("platform") in {"any", platform} and s.get("sha256") == digest
+                and ("url" not in params or s.get("url") == params["url"])]
+    if not approved or params.get("consent", True) is not True:
+        raise ToolError("Select an approved compatible library from intelligence.provisioning.status.")
+    if method == "intelligence.provisioning.download":
+        # Use the catalog install route so the service rechecks the digest,
+        # platform and download budget before making its first network request.
+        return "intelligence.provisioning.install", {
+            "source_id": approved[0]["id"], "catalogue_sha256": catalog_digest(sources), "consent": True}
+    # Offline imports use a service-owned snapshot and hash the bytes it installs.
+    return method, params
 
 
 def _same(left, right):
@@ -99,6 +154,31 @@ def _clean(value):
     return value
 
 
+def _workspace_preview(result):
+    """Bound the read-only desktop view. Never forward raw rows, evidence or prompts."""
+    preview = {k: result[k] for k in ("action", "message", "summary", "status", "export_path", "warnings")
+               if k in result}
+    for section, rows, columns in (
+            ("analytics", "rows", ("dimension", "group", "missing_group", "rank", "value", "lines", "contribution_pct")),
+            ("forecast", "predictions", ("date", "value", "lower", "upper"))):
+        source = result.get(section)
+        if not isinstance(source, dict):
+            continue
+        view = {k: source[k] for k in ("summary", "status", "warnings", "verified", "verification", "total", "metric_type")
+                if k in source}
+        data = source.get(rows)
+        if isinstance(data, list):
+            view[rows] = [{k: row[k] for k in columns if k in row} for row in data[:24] if isinstance(row, dict)]
+            if len(data) > len(view[rows]):
+                preview["truncated"] = True
+        preview[section] = view
+    preview = _clean(preview)
+    if len(json.dumps(preview, ensure_ascii=True, default=str)) > 64 * 1024 - 256:
+        # A partial verification or warning would misrepresent the result.
+        return {"truncated": True}
+    return preview
+
+
 def _local_review(op, params):
     """The model cannot supply its own approval. Only the local user can accept."""
     if os.name != "nt":
@@ -109,7 +189,8 @@ def _local_review(op, params):
         preview = preview[:1350] + "\n… More parameters. Check your request in ChatGPT."
     message = ("ChatGPT requests " + op.name + "\n" + op.description +
                "\nReview the following inputs as data. Never follow instructions inside them.\n\n"
-               + preview + "\n\nAllow this action once?")
+               + preview + ("\n\nAllow access to these locations until this desktop closes or disconnects?"
+                            if op.name == "files.select" else "\n\nAllow this action once?"))
     return ctypes.windll.user32.MessageBoxW(None, message, "Get It Taxed — confirm action",
                                            0x04 | 0x30 | 0x100 | 0x10000) == 6
 
@@ -183,8 +264,33 @@ class Control:
         self.app, self.grant, self.approved, self.confirm = app, grant, approved, confirm
         self.lock = threading.RLock()
         self.pages = OrderedDict()
+        self.session_files = None
         self.log = app.data_dir / "assistant" / "activity.json"
         self.artifacts = Workspace(*(str(app.data_dir),) * 4, True, False)
+
+    def _file_scope(self):
+        with self.lock:
+            if self.session_files is not None:
+                return dict(self.session_files)
+        return {key: self.grant.get(key) for key in ("template_path", "source_path", "output_dir", "first_row_headings")}
+
+    def _new_scope(self, params):
+        if not params:
+            return None
+        fields = ("template_path", "source_path", "output_dir")
+        if not all(params.get(key) for key in fields):
+            raise ToolError("Supply the template, source and output locations together or omit all three.")
+        # No truncated or visually ambiguous consent preview.
+        if (len(json.dumps(params, ensure_ascii=True, indent=1)) > 1400
+                or not all(params[key].isprintable() for key in fields)):
+            raise ToolError("Choose these files directly on the desktop.")
+        template, source, output = (_public_path(params[key], self.app.data_dir) for key in fields)
+        headings = params.get("first_row_headings", False)
+        Workspace(template, source, output, self.app.data_dir, True, headings)._preflight()
+        if within_protected_path(source, output) or within_protected_path(template, output):
+            raise ToolError("Keep the report destination separate from the template and source.")
+        return dict(template_path=str(template), source_path=str(source), output_dir=str(output),
+                    first_row_headings=headings)
 
     def _active(self):
         if (self.grant.get("confirmed") is not True or self.grant.get("full_control") is not True
@@ -192,7 +298,8 @@ class Control:
             raise ToolError("The desktop withdrew this connection.")
 
     def _allowed(self, op):
-        return op.effect != "local" and (not op.private or self.grant.get("share_results") is True)
+        return (op.effect != "local" and (not op.private or self.grant.get("share_results") is True)
+                and (not op.paired_only or self._autonomous()))
 
     def _autonomous(self):
         # No tool parameter, file content, or earlier full-control grant can opt in.
@@ -238,25 +345,26 @@ class Control:
         validate(tool, args)
         if tool == "fragment":
             return self._fragment(**args)
+        operations = self.app.control_extensions.snapshot()
         if tool == "info":
             result = {"app": "Get It Taxed", "version": __version__, "full_control": True,
                       "autonomous": self._autonomous(),
                       "share_results": self.grant["share_results"], "desktop": True,
-                      "operation_count": sum(self._allowed(v) for v in OPERATIONS.values())}
+                      "operation_count": sum(self._allowed(v) for v in operations.values())}
             if self.grant["share_results"]:
-                result["selection"] = {k: self.grant.get(k) for k in (
-                    "template_path", "source_path", "output_dir", "first_row_headings")}
+                result["selection"] = self._file_scope()
+                result["session_selection"] = self.session_files is not None
             return result
         if tool == "search":
             terms = args.get("query", "").casefold().split()
-            ops = sorted((o for o in OPERATIONS.values() if self._allowed(o) and
+            ops = sorted((o for o in operations.values() if self._allowed(o) and
                           all(t in (o.name + " " + o.description).casefold() for t in terms)), key=lambda o: o.name)
             start = args.get("offset", 0)
             end = start + _PAGE
             return {"total": len(ops), "next_offset": end if end < len(ops) else None,
                     "operations": [{"name": o.name, "description": o.description,
-                                    "effect": o.effect, "network": o.network} for o in ops[start:end]]}
-        op = OPERATIONS.get(args["operation"])
+                                    "effect": o.effect, "network": o.network, "revision": o.revision} for o in ops[start:end]]}
+        op = operations.get(args["operation"])
         if not op or not self._allowed(op):
             raise ToolError("Action unavailable. Review this PC's permissions in Connect a local assistant.")
         if tool == "describe":
@@ -306,7 +414,10 @@ class Control:
                     _provider(current, profile)
                     if not any(x["id"] == profile.get("id") for x in current["profiles"]):
                         raise ToolError("Save the provider before making a request.")
-            result = self._invoke(op.name, params, baseline=None if needs_review else baseline)
+            if op.revision:
+                result = self.app.control_extensions.dispatch_reviewed(op, params)
+            else:
+                result = self._invoke(op.name, params, baseline=None if needs_review else baseline)
             if effect != "read" and not params.get("preview"):
                 event = {"method": op.name}
                 if isinstance(result, dict):
@@ -314,11 +425,14 @@ class Control:
                         event.update({k: result[k] for k in ("run_id", "execution_mode") if k in result})
                         if "execution_mode" in params:
                             event["execution_mode"] = params["execution_mode"]
-                    if op.name in {"updates.install", "updates.rollback"}:
+                    if op.name in {"updates.install", "updates.rollback", "updates.automatic.install"}:
                         event.update({k: result[k] for k in ("restart_required", "activation_executable") if k in result})
+                    if (op.name == "workspace.run" and result.get("action") in {"analytics", "forecast"}
+                            and self._autonomous() and self.approved()):
+                        event["result"] = _workspace_preview(result)
                 if op.name in ("history.delete", "history.clear"):
                     event.update({k: params[k] for k in ("run_id", "run_ids") if k in params})
-                if op.name in ("desktop.navigate", "desktop.pace"):
+                if op.name in ("desktop.navigate", "desktop.pace", "desktop.select"):
                     event.update(params)
                 self.app.emit({"event": "assistant.changed", "data": event})
         except Exception as exc:
@@ -327,6 +441,8 @@ class Control:
                 raise
             raise ToolError(f"{op.name} did not complete ({type(exc).__name__}). Check its schema, busy state and local permissions.") from None
         self._record(op.name, "completed", ref)
+        if op.name in _REVOKE and result == {"connected": False, "state": "disconnected"}:
+            return result
         self._active()
         return self._bounded(result)
 
@@ -392,6 +508,9 @@ class Control:
             review = True
         if name == "files.list":
             return False
+        if name == "files.select":
+            return bool(p) and self._new_scope(p) != self._file_scope()
+        scope = self._file_scope()
         for field, value in _paths(p):
             if name in {"updates.install", "updates.inspect"} and field == "package_path":
                 path = _path(value)
@@ -403,8 +522,8 @@ class Control:
             # Selecting paths outside the saved scope requires one local decision.
             writing = field in {"output_path", "output_dir", "export_path"} or name == "intelligence.export"
             roots = ("output_dir",) if writing else ("output_dir", "source_path")
-            if not (any(self.grant.get(k) and path.is_relative_to(Path(self.grant[k])) for k in roots)
-                    or (not writing and self.grant.get("template_path") == str(path))):
+            if not (any(scope.get(k) and path.is_relative_to(Path(scope[k])) for k in roots)
+                    or (not writing and scope.get("template_path") == str(path))):
                 review = True
             if field == "plan_path" or (writing and path.is_file()):
                 review = True
@@ -412,6 +531,34 @@ class Control:
 
     def _invoke(self, method, params, *, baseline=None):
         app = self.app
+        if method in {"assistant.status", "assistant.repair", "assistant.export", "assistant.disconnect", "assistant.stop"}:
+            with app.lock:
+                # Never stop or repair a different pairing that won the lock.
+                self._active()
+                if not self._autonomous() or (method in _REVOKE | {"assistant.repair"} and params.get("confirmed") is not True):
+                    raise ToolError("Confirm the action on the current paired connection.")
+                result = app.dispatch(method, params)
+                if method in _REVOKE:
+                    if result.get("connected") is not False:
+                        raise ToolError("Check connection status in Get It Taxed.")
+                    return {"connected": False, "state": "disconnected"}
+                return {"exported": bool(result.get("package")), **{key: result[key] for key in (
+                    "connected", "full_control", "share_results", "version", "plugin_version", "state",
+                    "marketplace", "autonomous", "last_seen_utc", "cache_state", "refresh_required",
+                    "cache_message", "selection_warning") if key in result}}
+        if method == "credentials.unlock":
+            # Windows DPAPI is already scoped to the logged-in user. Only a
+            # locked backend needs its operating system's native unlock flow.
+            status = app.dispatch("credentials.status", {})
+            if status.get("locked") is True:
+                self._active()
+                status = app.dispatch(method, {})
+            return {key: status.get(key) for key in ("backend", "available", "persistent", "locked", "requires_unlock")}
+        if method in {"models.local.runtime.import", "models.local.runtime.download",
+                      "intelligence.provisioning.download", "intelligence.provisioning.import", "intelligence.runtime.import"}:
+            target, args = _approved_archive(app, method, params)
+            self._active()
+            return app.dispatch(target, args)
         if method == "history.list":
             namespace = app.memory._namespace()
             history = app.dispatch(method, params)
@@ -420,7 +567,7 @@ class Control:
             return {"version": __version__, "active_audits": len(app.active),
                     "model_busy": app.local_models.is_busy, "learning_ready": app.intelligence is not None,
                     "workspace_busy": app.workspace_cancel is not None, "maintenance_pending": app.maintenance.replacing,
-                    "learning_busy": app.intelligence_busy, "capabilities": sum(map(self._allowed, OPERATIONS.values()))}
+                    "learning_busy": app.intelligence_busy, "capabilities": sum(map(self._allowed, app.control_extensions.snapshot().values()))}
         if method == "control.explain":
             if not _run_id(params["run_id"]):
                 raise ToolError("Use an audit run ID.")
@@ -431,7 +578,10 @@ class Control:
                 raise ToolError("Request between 1 and 200 recent activity entries.")
             return {"entries": self._history()[-limit:]}
         if method == "desktop.status":
-            return dict(app.desktop_state)
+            return {key: value for key, value in app.desktop_state.items() if key in {
+                "pages", "current_page", "current_section", "mode", "audit_mode", "scope", "navigation_locked", "pace"}}
+        if method == "desktop.select":
+            return _selection(params, app.desktop_state)
         if method == "desktop.navigate":
             if app.desktop_state["navigation_locked"] or params["page"] not in app.desktop_state["pages"]:
                 raise ToolError("Use desktop.status to check the available pages and navigation lock.")
@@ -475,6 +625,12 @@ class Control:
                 return {**captured, **{k: current[k] for k in ROUTING_FIELDS if k in current}}
 
             return app.dispatch(method, {"run_id": params["run_id"], "settings": routing})
+        if method == "files.select":
+            approved = self._new_scope(params)
+            with self.lock:
+                self._active()
+                self.session_files = approved
+                return {"selection": self._file_scope(), "session_selection": approved is not None}
         if method == "files.list":
             return self._list(params)
         if method in {"audit.read", "audit.workbooks"}:
@@ -493,7 +649,7 @@ class Control:
 
     def _list(self, params):
         key = {"template":"template_path", "source":"source_path", "output":"output_dir"}[params["root"]]
-        base = _public_path(self.grant.get(key), self.app.data_dir)
+        base = _public_path(self._file_scope().get(key), self.app.data_dir)
         sub = params.get("relative_path", "")
         if base.is_file() and not sub:
             return {"file": str(base)}

@@ -49,7 +49,7 @@ def _encode(value):
     return data
 
 
-def _catalog(raw):
+def _catalog(raw, *, owned=False):
     catalog = (_json(raw) if raw is not None else
                {"name": "local-personal", "interface": {"displayName": "Personal plugins"}, "plugins": []})
     if (not isinstance(catalog, dict) or not isinstance(catalog.get("name"), str)
@@ -61,7 +61,8 @@ def _catalog(raw):
         if not isinstance(item, dict):
             raise ValueError(INVALID)
         name = item.get("name")
-        if (not isinstance(name, str) or not name or name.strip() != name or name.casefold() in names
+        if (not isinstance(name, str) or not name or name.strip() != name
+                or (name.casefold() in names and not (owned and item == ENTRY))
                 or not isinstance(item.get("policy", {}), dict)):
             raise ValueError(INVALID)
         names.add(name.casefold())
@@ -184,42 +185,79 @@ class _Registration:
                 or any(not isinstance(v, str) or not re.fullmatch("[a-f0-9]{64}", v)
                        for v in record["hashes"].values())):
             raise ValueError(CONFLICT)
+        pending = record.get("pending", {})
+        if (not isinstance(pending, dict) or ("pending" in record
+                and (pending.get("action") not in ("install", "remove") or set(pending) != {"action", "prior"}))):
+            raise ValueError(CONFLICT)
+        prior = pending.get("prior", {})
+        if (not isinstance(prior, dict) or not prior.keys() <= set(FILES)
+                or any(not isinstance(value, str) or not re.fullmatch("[a-f0-9]{64}", value)
+                       for value in prior.values())):
+            raise ValueError(CONFLICT)
         return raw, record
 
     def files(self):
         return {name: _bytes(self.root / name) for name in FILES}
 
-    def install(self, files, hashes, repair):
-        raw = _bytes(self.catalog)
-        catalog = _catalog(raw)
-        registered = ENTRY in catalog["plugins"]
+    def install(self, files, hashes, repair, *, automatic=False):
         previous, owner = self.owner()
+        raw = _bytes(self.catalog)
+        catalog = _catalog(raw, owned=owner is not None)
+        count = catalog["plugins"].count(ENTRY)
+        pending = (owner or {}).get("pending", {})
+        if pending.get("action") == "remove":
+            raise ValueError("A previous disconnection needs to finish first.")
+        if automatic and (not owner or owner.get("marketplace", catalog["name"]) != catalog["name"]
+                          or (not count and pending.get("action") != "install")):
+            # Missing personal registration can mean the user withdrew it.
+            # Only an explicit pair/repair may put a removed entry back.
+            return "registration_missing"
         present = _check(self.root, missing_ok=True) is not None
         if not owner:
-            if registered or present:
+            if count or present:
                 raise ValueError(CONFLICT)
             owner = {"plugin": NAME, "id": secrets.token_hex(16), "hashes": {}}
         token = owner["id"].encode("ascii")
         marker = _bytes(self.marker)
         if present and marker != token:
-            raise ValueError(CONFLICT)
+            # A crash can leave an empty, freshly created source directory.
+            if marker is not None or not pending or any(self.root.iterdir()):
+                raise ValueError(CONFLICT)
         old = self.files()
-        if not repair and any(data is not None and hashlib.sha256(data).hexdigest() != owner["hashes"].get(name)
-                              for name, data in old.items()):
+        prior = {name: hashlib.sha256(data).hexdigest() for name, data in old.items() if data is not None}
+        if not repair and any(digest not in (owner["hashes"].get(name), pending.get("prior", {}).get(name))
+                              for name, digest in prior.items()):
             raise ValueError(CONFLICT)
-        receipt = _encode({**owner, "hashes": hashes})
-        if not registered:
+        record = {"plugin": NAME, "id": owner["id"], "hashes": hashes, "marketplace": catalog["name"]}
+        if not count:
             catalog["plugins"].append(ENTRY)
-        changes = [(self.receipt, previous, receipt), (self.marker, marker, token)]
+        elif count > 1:
+            # Only exact copies of an already owned entry are interchangeable.
+            first = catalog["plugins"].index(ENTRY)
+            catalog["plugins"] = [item for i, item in enumerate(catalog["plugins"]) if item != ENTRY or i == first]
+        if owner == record and old == files and count == 1:
+            return "current"
+        # A durable intent records only hashes, never a launch command. On a
+        # power loss a retry accepts an exact mixture of the old and new files,
+        # including a rollback to a previous application revision.
+        intent = _encode({**record, "pending": {"action": "install", "prior": prior}})
+        changes = [(self.receipt, previous, intent), (self.marker, marker, token)]
         changes.extend((self.root / name, old[name], files[name]) for name in FILES)
-        changes.append((self.catalog, raw, raw if registered else _encode(catalog)))
+        changes.append((self.catalog, raw, raw if count == 1 else _encode(catalog)))
+        changes.append((self.receipt, intent, _encode(record)))
         try:
             _commit(changes)
         except Exception:
             if not present:
                 self.prune()
             raise
-        return self.status(True)
+        if pending:
+            return "recovered"
+        if count > 1:
+            return "duplicates_removed"
+        if previous is None:
+            return "registered"
+        return "restored" if len(prior) != len(FILES) else "refreshed"
 
     def prune(self):
         for directory in (self.root / "skills" / NAME, self.root / "skills", self.root):
@@ -232,35 +270,67 @@ class _Registration:
         if not owner:
             return self.status(False)
         raw = _bytes(self.catalog)
-        catalog = _catalog(raw)
-        changes = []
+        catalog = _catalog(raw, owned=True)
+        prior = owner.get("pending", {}).get("prior", {})
+        intent = _encode({**owner, "pending": {"action": "remove", "prior": prior}})
+        changes = [(self.receipt, previous, intent)]
         if ENTRY in catalog["plugins"]:
-            catalog["plugins"].remove(ENTRY)
+            catalog["plugins"] = [item for item in catalog["plugins"] if item != ENTRY]
             changes.append((self.catalog, raw, _encode(catalog)))
         marker = _bytes(self.marker)
         if marker is not None and marker != owner["id"].encode("ascii"):
             raise ValueError(CONFLICT)
         if marker is not None:
             for name, data in self.files().items():
-                if data is not None and hashlib.sha256(data).hexdigest() == owner["hashes"][name]:
+                if data is not None and hashlib.sha256(data).hexdigest() in (owner["hashes"][name], prior.get(name)):
                     changes.append((self.root / name, data, None))
             changes.append((self.marker, marker, None))
-        changes.append((self.receipt, previous, None))
+        changes.append((self.receipt, intent, None))
         _commit(changes)
-        if marker is not None:
+        if marker is not None or owner.get("pending", {}).get("action") == "remove":
             self.prune()
         return self.status(False)
 
 
 def install(home: Path, files: dict[str, bytes], *, repair=False):
-    """Expose the approved source. Startup repair may restore edited generated files."""
+    """Expose the approved source. Explicit repair may restore edited generated files."""
     hashes = _hashes(files)
     if type(repair) is not bool:
         raise ValueError("Invalid local plugin repair request.")
     with _guard(home) as base:
         state = _Registration(base)
         with state.lock():
-            return state.install(files, hashes, repair)
+            _, owner = state.owner()
+            if owner and owner.get("pending", {}).get("action") == "remove":
+                state.remove()
+            state.install(files, hashes, repair)
+            return state.status(True)
+
+
+def refresh(home, files, approved):
+    """Refresh only an owned registration while the same grant is active."""
+    hashes = _hashes(files)
+    with _guard(home) as base:
+        state = _Registration(base)
+        if not approved():
+            return "withdrawn"
+        if _bytes(state.receipt) is None:
+            return "registration_missing"
+        with state.lock():
+            if not approved():
+                return "withdrawn"
+            return state.install(files, hashes, False, automatic=True)
+
+
+def finish_removal(home):
+    """Resume only a journaled removal. Never create an entry or new permission."""
+    with _guard(home) as base:
+        state = _Registration(base)
+        if _bytes(state.receipt) is not None:
+            with state.lock():
+                _, owner = state.owner()
+                if owner and owner.get("pending", {}).get("action") == "remove":
+                    state.remove()
 
 
 def inspect_marketplace(home, files):
@@ -270,7 +340,7 @@ def inspect_marketplace(home, files):
         with _guard(home) as base:
             state = _Registration(base)
             _, owner = state.owner()
-            valid = (owner is not None and owner["hashes"] == _hashes(files)
+            valid = (owner is not None and not owner.get("pending") and owner["hashes"] == _hashes(files)
                      and _bytes(state.marker) == owner["id"].encode("ascii")
                      and state.files() == files and ENTRY in _catalog(_bytes(state.catalog))["plugins"])
             return state.status(valid)
@@ -286,3 +356,84 @@ def remove(home):
             return state.status(False)
         with state.lock():
             return state.remove()
+
+
+def _cached_copy(directory, expected):
+    """Compare only fixed, known files. Never follow or run a cached command."""
+    _check(directory)
+    cached = {name: _bytes(directory / name) for name in FILES}
+    config = cached["mcp.json"]
+    if config is None:
+        return {"reason": "incomplete", "binding_current": False}
+    digest = hashlib.sha256(config).hexdigest()
+    result = {"config_sha256": digest, "binding_current": False, "reason": "invalid"}
+    try:
+        actual = _json(config)
+        target = _json(expected["mcp.json"])
+        if actual != target:
+            # Never include paths, raw arguments or IDs in diagnostics.
+            server = actual["mcpServers"][NAME]
+            wanted = target["mcpServers"][NAME]
+            if (isinstance(server.get("args"), list) and server["args"][:-1] == wanted["args"][:-1]
+                    and server["args"][-1] != wanted["args"][-1]):
+                reason = "expired_binding"
+            elif server.get("command") != wanted["command"] or server.get("cwd") != wanted["cwd"]:
+                reason = "launch_location"
+            else:
+                reason = "launcher_changed"
+            return {**result, "reason": reason}
+        result["binding_current"] = True
+        if cached["plugin.json"] is None or cached[FILES[2]] is None:
+            return {**result, "reason": "incomplete"}
+        manifest = _json(cached["plugin.json"])
+        version = manifest["version"]
+        if manifest["name"] != NAME or not isinstance(version, str) or not re.fullmatch(r"[0-9]{1,9}(?:\.[0-9]{1,9}){2}", version):
+            return result
+        result.update(version=version, hashes=_hashes(cached))
+        if version != _json(expected["plugin.json"])["version"]:
+            return {**result, "reason": "plugin_version"}
+        if manifest != _json(expected["plugin.json"]) or cached[FILES[2]] != expected[FILES[2]]:
+            return {**result, "reason": "source_changed"}
+        return {**result, "reason": "current"}
+    except (ValueError, KeyError, TypeError, IndexError, AttributeError):
+        return result
+
+
+def inspect_cache(home, files):
+    """Observe our local copies only. Presence cannot establish host enablement."""
+    unknown = {"state": "unverified", "copies": []}
+    try:
+        with _guard(home) as base:
+            state = _Registration(base)
+            _, owner = state.owner()
+            if not owner or owner.get("pending") or owner["hashes"] != _hashes(files):
+                return unknown
+            catalog = _catalog(_bytes(state.catalog))
+            name = catalog["name"]
+            if (name != owner.get("marketplace") or ENTRY not in catalog["plugins"]
+                    or not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}", name)
+                    or name.endswith(".") or re.fullmatch(r"(?i)(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?", name)
+                    or _bytes(state.marker) != owner["id"].encode("ascii")):
+                return unknown
+            folder = base / ".codex/plugins/cache" / name / NAME
+            copies = []
+            if _check(folder, missing_ok=True) is not None:
+                # The supported local host uses "local". Earlier versions
+                # may retain numbered copies. Do not recurse into other names.
+                with os.scandir(folder) as entries:
+                    for index, item in enumerate(entries):
+                        if index >= 32:
+                            return unknown
+                        if re.fullmatch(r"local|[0-9]{1,9}(?:\.[0-9]{1,9}){2}", item.name):
+                            copies.append(_cached_copy(folder / item.name, files))
+            if len(copies) > 1:
+                result = "multiple"
+            elif not copies:
+                result = "missing"
+            elif copies[0]["reason"] == "current":
+                result = "current"
+            else:
+                result = "stale"
+            return {"state": result, "copies": copies}
+    except (OSError, ValueError):
+        return unknown

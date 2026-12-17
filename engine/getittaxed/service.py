@@ -858,6 +858,8 @@ class Application:
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.desktop_state = {"pages": [], "current_page": "", "navigation_locked": True}
         self.control_pipe = None
+        from .control_extensions import ControlExtensions
+        self.control_extensions = ControlExtensions(self)
         self.fresh_install = not (self.data_dir / "settings.json").exists() and not (self.data_dir / "intelligence").exists()
         self.store = SettingsStore(self.data_dir)
         self.maintenance = Maintenance(self.data_dir)
@@ -2227,6 +2229,9 @@ class Application:
     def dispatch(self, method, params):
         if not isinstance(params, dict):
             raise ValueError("Application parameters must be an object.")
+        extension = self.control_extensions.get(method)
+        if extension is not None:
+            return self.control_extensions.invoke(extension, params)
         if method in {"guide.ask", "workspace.clarify", "workspace.bind_snapshot", "audit.export", "audit.consolidation.options", "audit.consolidate", "workspace.ocr.inspect", "workspace.ocr.confirm"}:
             with self.lock:
                 if self.active or self.intelligence_busy or self.local_models.is_busy or self.reconfiguring or (
@@ -2261,11 +2266,13 @@ class Application:
                     self.intelligence_busy = False
         if method == "assistant.desktop":
             pages = params.get("pages")
+            extra = {key: params[key] for key in ("current_section", "mode", "audit_mode", "scope") if key in params}
             if (not isinstance(pages, list) or not all(isinstance(item, str) for item in pages)
+                    or not all(isinstance(value, str) for value in extra.values())
                     or not isinstance(params.get("current_page"), str)
                     or type(params.get("navigation_locked", False)) is not bool):
                 raise ValueError("Invalid desktop navigation state.")
-            self.desktop_state = {"pages": pages, "current_page": params["current_page"],
+            self.desktop_state = {**extra, "pages": pages, "current_page": params["current_page"],
                                   "navigation_locked": params.get("navigation_locked", False), "pace": params.get("pace", "Medium")}
             return {"registered": True}
         if method in {"assistant.connect", "assistant.disconnect", "assistant.status", "assistant.pair",
@@ -2531,7 +2538,8 @@ class Application:
         if method.startswith("updates."):
             if method in {"updates.install", "updates.rollback"} and (self.local_models.is_busy or self.intelligence_busy or (self.ml_provisioner is not None and self.ml_provisioner.busy)):
                 raise ValueError("Finish or cancel model provisioning before replacing the application.")
-            updater = UpdateManager(self.data_dir, self.store.get(), active=lambda: bool(self.active or self.reconfiguring or self.intelligence_busy))
+            updater = UpdateManager(self.data_dir, self.store.get(), install_root=self.maintenance.publisher.install_root,
+                                    active=lambda: bool(self.active or self.reconfiguring or self.intelligence_busy))
             if method == "updates.check":
                 return updater.check()
             if method == "updates.download":

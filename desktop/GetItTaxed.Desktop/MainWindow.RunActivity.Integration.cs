@@ -154,7 +154,8 @@ public partial class MainWindow
                 ["sample_proposal_usage_and_eta"] = true, ["sample_capacity_guidance"] = true, ["separate_local_copy"] = true,
                 ["local_preview_while_planning"] = true, ["budget_pause_advice"] = true, ["review_only_delivery"] = true,
                 ["assistant_selection_boundaries"] = true, ["assistant_independent_app_grant"] = true,
-                ["assistant_pairing_actions"] = true, ["assistant_install_url_validation"] = true };
+                ["assistant_pairing_actions"] = true, ["assistant_install_url_validation"] = true,
+                ["assistant_file_free_pairing"] = true };
         }
         finally
         {

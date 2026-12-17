@@ -4,7 +4,7 @@ Use Get It Taxed 0.9.0 on Windows 11 22H2 or newer, on x64 or ARM64. Install Cha
 
 ## Connect once on this PC
 
-1. Open Get It Taxed from its installed shortcut. For a portable copy, start **GetItTaxed.Launcher.exe** from its permanent folder. To include a regular audit, first select a template, one source folder and a separate output folder under **Template audit**. You can connect without choosing files.
+1. Open Get It Taxed from its installed shortcut. For a portable copy, start **GetItTaxed.Launcher.exe** from its permanent folder. To include a regular audit, first select a template, one source folder and a separate output folder under **Template audit**. Choose **Connect without audit files** to skip this step. If a location no longer works, setup leaves the whole file selection out and warns you. Choose **Change audit access** later to replace the saved selection.
 2. Choose **Connect to ChatGPT** in the sidebar or under **Template audit**. Read **What you allow** and check any paths shown. Choose **Connect to ChatGPT** in the panel only if you authorize full supported app control **and** private data sharing. If you already have narrower access, this replaces it.
 3. Allow Windows to open the desktop plugin setup. Review the **Get It Taxed** plugin and complete any installation, enablement or permission steps that ChatGPT shows. If it does not appear, quit and restart ChatGPT Desktop, then choose **Open plugin setup** in Get It Taxed.
 4. In a local chat on this PC, select Get It Taxed and send the first message below. Return to the connection panel and choose **Refresh status**. Look for **Recent plugin call verified** and the expected version.
@@ -36,6 +36,8 @@ Start with synthetic or approved files. Ask for the result of the action as well
 
 Closing the chat does not cancel saved desktop work. Check **History** or ask for status before retrying an interrupted action. Review partial reports against the original evidence.
 
+If you connected without audit files, ask ChatGPT to request **files.select** with your chosen template, input folder and separate report folder. Review those locations on the PC once. This choice lasts until you close Get It Taxed or disconnect. It leaves the saved pairing unchanged. Access to other private results still follows the sharing decision you made when connecting.
+
 ## Check or repair the connection
 
 Open **Connect to ChatGPT** and choose **Refresh status**. A successful tool request establishes local use. It cannot identify the ChatGPT account or prove that an audit finished.
@@ -49,7 +51,7 @@ Open **Connect to ChatGPT** and choose **Refresh status**. A successful tool req
 | **Earlier plugin authorized** | Your original permissions are still in effect. Keep using them or explicitly replace them with the new grant. |
 | **Connection needs repair** | Read the local explanation. Choose **Repair connection**, restart ChatGPT Desktop if necessary and try the version check again. |
 
-After an application update, Get It Taxed refreshes its managed plugin files. A client may still hold an older copy. Restart ChatGPT Desktop, reopen setup and start a fresh local chat. If there is no link handler, check that the desktop client is installed and that your workspace permits local plugins. Repair can restore app-managed files. It cannot change a workspace policy or grant withdrawn access.
+After an application update, Get It Taxed refreshes its managed plugin files. It checks its own known cached copies without editing them. A warning about a stale or duplicate copy means the host may need to refresh it. A client may still hold an older copy. Restart ChatGPT Desktop, reopen setup and start a fresh local chat. If there is no link handler, check that the desktop client is installed and that your workspace permits local plugins. Repair can restore app-managed files. It cannot change a workspace policy or grant withdrawn access.
 
 ## Disconnect or stop work
 

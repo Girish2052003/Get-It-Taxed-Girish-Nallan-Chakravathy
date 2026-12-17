@@ -203,13 +203,157 @@ class ControlAuthorization(unittest.TestCase):
         self.grant["share_results"] = True
         self.assertTrue(self.control.call("info", {})["autonomous"])
         self.assertEqual(OPERATIONS["assistant.pair"].schema, OPERATIONS["assistant.connect"].schema)
-        for method in ("assistant.pair", "assistant.repair", "assistant.stop", "assistant.export"):
+        for method in ("assistant.pair", "assistant.connect", "assistant.desktop", "intelligence.behavior.activity",
+                       "intelligence.provisioning.configure"):
             self.assertEqual(OPERATIONS[method].effect, "local")
             with self.assertRaisesRegex(ToolError, "unavailable"):
                 self.call(method, write=True, confirmed=True)
         with self.assertRaises(ToolError):
             self.call("workspace.cancel", write=True, autonomous=True)
         self.assertFalse(self.call("workspace.cancel", write=True)["cancelled"])
+
+    def test_expanded_operations_require_a_new_pairing_and_are_discoverable(self):
+        extra = {name for name, op in OPERATIONS.items() if op.paired_only}
+        for name in extra:
+            with self.subTest(operation=name), self.assertRaisesRegex(ToolError, "unavailable"):
+                self.control.call("describe", {"operation": name})
+        old_count = self.control.call("info", {})["operation_count"]
+        self.grant["autonomous"] = True
+        self.assertEqual(self.control.call("info", {})["operation_count"], old_count + len(extra))
+        found, offset = set(), 0
+        while offset is not None:
+            result = self.control.call("search", {"offset": offset})
+            found.update(item["name"] for item in result["operations"])
+            offset = result["next_offset"]
+        self.assertTrue(extra <= found)
+        for name in extra:
+            self.assertTrue(self.control.call("describe", {"operation": name})["paired_only"])
+
+    def test_selection_checks_ownership_scope_and_live_navigation_lock(self):
+        self.grant["autonomous"] = True
+        run = self.start()
+        with self.assertRaises(ToolError):
+            self.call("desktop.select", write=True, run_id=run)
+        self.app.desktop_state.update(pages=["Workspace", "History"], navigation_locked=False, company="private")
+        self.assertNotIn("company", self.call("desktop.status"))
+        with patch.object(self.app, "emit") as emit:
+            for selection in ({"mode": "deterministic"}, {"mode": "hybrid", "scope": "company", "company": "A"},
+                              {"mode": "agentic", "scope": "workspace", "workspace_id": "W"},
+                              {"audit_mode": "hybrid"}, {"run_id": run}):
+                result = self.call("desktop.select", write=True, **selection)
+                self.assertEqual(result["requested"], selection)
+                emit.assert_called_with({"event": "assistant.changed", "data": {"method": "desktop.select", **selection}})
+            emit.reset_mock()
+            for invalid in ({}, {"mode": "unknown"}, {"mode": "hybrid", "scope": "company"},
+                            {"mode": "hybrid", "workspace_id": "W"}, {"mode": "agentic", "scope": "workspace"},
+                            {"audit_mode": "hybrid", "run_id": run}, {"run_id": "f" * 32}):
+                with self.subTest(invalid=invalid), self.assertRaises(ToolError):
+                    self.call("desktop.select", write=True, **invalid)
+            emit.assert_not_called()
+
+    def test_pairing_metadata_and_native_unlock_exclude_local_paths_and_secrets(self):
+        self.grant["autonomous"] = True
+        raw = {"connected": True, "marketplace": True, "state": "prepared", "package": "private.zip",
+               "config_path": "private.json", "install_url": "private", "id": "private", "pipe_secret": "private"}
+        with patch.object(self.app, "dispatch", return_value=raw) as dispatch:
+            for method, params in (("assistant.status", {}), ("assistant.repair", {"confirmed": True}),
+                                   ("assistant.export", {})):
+                response = self.call(method, write=method != "assistant.status", **params)
+                dispatch.assert_called_with(method, params)
+                self.assertTrue(response["connected"])
+                self.assertTrue(response["exported"])
+                self.assertNotIn("private", str(response))
+            with self.assertRaises(ToolError):
+                self.call("assistant.repair", write=True, confirmed=False)
+        with patch.object(self.app.store.credentials, "status", return_value={"locked": True}), \
+                patch.object(self.app.store.credentials, "unlock", return_value={
+                    "locked": False, "available": True, "message": "private", "extra": "private"}) as unlock:
+            result = self.call("credentials.unlock", write=True)
+            unlock.assert_called_once_with()
+            self.assertFalse(result["locked"])
+            self.assertNotIn("private", str(result))
+            with self.assertRaises(ToolError):
+                self.call("credentials.unlock", write=True, password="invalid")
+
+    def test_revocation_returns_only_the_receipt_then_closes_access(self):
+        self.grant["autonomous"] = True
+        for op in ("assistant.disconnect", "assistant.stop"):
+            self.active = True
+            live = self.app.data_dir / "assistant" / "selection.json"
+            live.parent.mkdir(exist_ok=True)
+            live.write_text(json.dumps({**self.grant, "id": "a" * 32}))
+            self.control.approved = live.exists
+            with patch("getittaxed.assistant_connection._unregister", return_value=True):
+                with self.assertRaises(ToolError):
+                    self.call(op, write=True, confirmed=False)
+                self.assertTrue(live.exists())
+                reply = self.call(op, write=True, confirmed=True)
+            self.assertEqual(reply, {"connected": False, "state": "disconnected"})
+            self.assertFalse(live.exists())
+            with self.assertRaises(ToolError):
+                self.control.call("info", {})
+
+    def test_archive_dispatch_requires_a_matching_installed_or_catalogued_digest(self):
+        from getittaxed.intelligence.store import digest
+        self.grant["autonomous"] = True
+        checksum = "a" * 64
+        path = str(Path(self.paths["source_path"]) / "approved.zip")
+        url = "https://github.com/ollama/ollama/releases/download/test/ollama-windows-amd64.zip"
+        official = {"recommended_runtime_platform": "win-x64", "runtime": {"platform": "win-x64",
+                    "origin": "official Ollama release", "publisher_checksum_supplied": True,
+                    "archive_url": url, "archive_sha256": checksum}}
+        source = {"id": "chosen", "sha256": checksum, "url": "https://example.invalid/approved.zip",
+                  "platform": "any", "kind": "library_pack"}
+        def fake_dispatch(method, params):
+            if method == "models.local.snapshot":
+                return official
+            if method == "intelligence.provisioning.status":
+                return {"sources": [source]}
+            return {"method": method, "args": params}
+        with patch.object(self.app, "dispatch", fake_dispatch):
+            for method, fields in (("models.local.runtime.download", {"url": url}),
+                                   ("models.local.runtime.import", {"path": path}),
+                                   ("intelligence.runtime.import", {"path": path}),
+                                   ("intelligence.provisioning.import", {"path": path, "consent": True}),
+                                   ("intelligence.provisioning.download", {"url": source["url"], "consent": True})):
+                result = self.call(method, write=True, sha256=checksum, **fields)
+                if method == "intelligence.provisioning.download":
+                    self.assertEqual(result, {"method": "intelligence.provisioning.install",
+                        "args": {"source_id": "chosen", "consent": True, "catalogue_sha256": digest([source])}})
+                else:
+                    self.assertEqual(result, {"method": method, "args": {**fields, "sha256": checksum}})
+                with self.subTest(operation=method), self.assertRaises(ToolError):
+                    self.call(method, write=True, sha256="f" * 64, **fields)
+                if "url" in fields:
+                    with self.assertRaises(ToolError):
+                        self.call(method, write=True, sha256=checksum, **{**fields, "url": "https://other.invalid"})
+            source["kind"] = "model_asset"
+            with self.assertRaises(ToolError):
+                self.call("intelligence.runtime.import", write=True, path=path, sha256=checksum)
+            official["runtime"]["origin"] = "custom"
+            with self.assertRaises(ToolError):
+                self.call("models.local.runtime.download", write=True, url=url, sha256=checksum)
+
+    def test_publisher_operations_have_no_caller_selected_inputs(self):
+        self.grant["autonomous"] = True
+        publisher = self.app.maintenance.publisher
+        with patch.object(publisher, "fetch", return_value={"ready": False}) as fetch:
+            with self.assertRaises(ToolError):
+                self.call("updates.automatic.fetch", write=True, url="https://example.invalid")
+            self.assertFalse(self.call("updates.automatic.fetch", write=True)["ready"])
+            fetch.assert_called_once_with()
+        with patch.object(self.app, "_update_controller", return_value=None):
+            with self.assertRaises(ToolError):
+                self.call("updates.automatic.install", write=True, package_path="chosen.gitu")
+            with self.assertRaises(ToolError):
+                self.call("updates.automatic.install", write=True)  # No pending publisher release.
+            with patch.object(publisher, "stage_pending", return_value={
+                    "restart_required": True, "activation_executable": "private"}) as stage, \
+                    patch.object(self.app, "emit") as emit:
+                reply = self.call("updates.automatic.install", write=True)
+                stage.assert_called_once_with()
+                self.assertEqual(reply, {"restart_required": True})
+                self.assertEqual(emit.call_args.args[0]["data"]["activation_executable"], "private")
 
     def test_paired_cancellation_and_local_lifecycle_still_use_service_dispatch(self):
         self.grant["autonomous"] = True

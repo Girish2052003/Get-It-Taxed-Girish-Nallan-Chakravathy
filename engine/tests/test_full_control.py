@@ -127,6 +127,7 @@ class SharedControl(unittest.TestCase):
         self.assertEqual(self.prompts, ["workspace.discover"])
 
     def test_workspace_analytics_forecast_and_learning(self):
+        self.grant["autonomous"] = True
         source = self.source / "records.csv"
         source.write_text("Date,Team\n" + "".join(f"2024-04-{day:02d},{team}\n"
                           for day in range(1,31) for team in ("Alpha","Alpha","Beta")))
@@ -134,8 +135,20 @@ class SharedControl(unittest.TestCase):
         with patch("getittaxed.workspace.ProviderGateway", side_effect=AssertionError):
             result = self.call("workspace.run",write=True,prompt="Count rows by [Team]",**args)
             self.assertEqual(result["analytics"]["total"],"60")
+            view = self.events[-1]["data"]["result"]
+            self.assertEqual(view["analytics"]["total"], "60")
+            self.assertTrue(view["analytics"]["verification"]["passed"])
+            self.assertNotIn("history", view)
+            self.assertNotIn("evidence", view["analytics"]["rows"][0])
             result = self.call("workspace.run",write=True,prompt="Forecast row count next 7 days",**args)
             self.assertEqual(len(result["forecast"]["predictions"]),7)
+            view = self.events[-1]["data"]["result"]
+            self.assertEqual(len(view["forecast"]["predictions"]), 7)
+            self.assertEqual(view["forecast"]["warnings"], result["forecast"]["warnings"])
+        with patch.object(self.app, "dispatch", return_value={"action": "forecast", "forecast": {
+                "predictions": [], "warnings": ["example" * 10000]}}):
+            self.call("workspace.run", write=True, action="forecast", **args)
+            self.assertEqual(self.events[-1]["data"]["result"], {"truncated": True})
         self.assertTrue(self.call("intelligence.validate",config={"auto_learn":False})["valid"])
         self.assertTrue(self.call("intelligence.alia.status"))
         self.assertTrue(self.call("memory.status"))

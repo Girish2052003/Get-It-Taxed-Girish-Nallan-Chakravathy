@@ -43,6 +43,9 @@ public partial class MainWindow
 
     private async Task SwitchWorkspaceNamespaceAsync()
     {
+#if WINDOWS
+        ClearAssistantResult();
+#endif
         ClearAuditPreferences();
         if (!wsBuilt || !wsConfig.ContainsKey("effective")) return;
         ResetAdaptiveDrafts(); PreviewAdaptiveVisuals(null); wsScopeName.Text = "";
@@ -289,9 +292,7 @@ public partial class MainWindow
             ApplyWorkspaceAppearance();
             wsProfileDirty = false;
 #if WINDOWS
-            if (!installationProbe && ready && !closing && !connecting &&
-                before.Flag("lock_navigation") != WsEffective.Flag("lock_navigation"))
-                _ = ExecuteUiAsync(RegisterAssistantDesktopAsync);
+            PublishAssistantView();
 #endif
         }
         finally { wsLoading = false; RefreshWorkspaceAvailability(); }

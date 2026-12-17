@@ -380,7 +380,27 @@ jobs:
           done
           source_commit=$(python -c 'from pathlib import Path; print(next(x.removeprefix("Source commit: ") for x in Path("tested/BUILD-RECEIPT.txt").read_text().splitlines() if x.startswith("Source commit: ")))')
           python scripts/verify_v06_requirements.py --stage release --directory tested --source-commit "$source_commit" --output tested/v06-requirements-release.json
+      - name: Reconcile mandatory product, control and live acceptance before publication
+        id: readiness
+        if: needs.prepare.outputs.version == '0.9.0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release download v0.9.0 --pattern installed-assessment.json --dir tested
+          python scripts/release_readiness_090.py --directory tested --observations publisher/v0.9.0/observations.json --github-output "$GITHUB_OUTPUT"
+      - name: Preserve verification results even while distribution is held
+        if: needs.prepare.outputs.version == '0.9.0'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Verified-upgrade-readiness
+          path: |
+            tested/readiness-090.json
+            tested/previous-upgrade-validation.json
+            tested/v06-requirements-release.json
+          if-no-files-found: error
       - name: Publish every authenticated platform update
+        if: needs.prepare.outputs.version != '0.9.0' || steps.readiness.outputs.ready == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -400,6 +420,7 @@ jobs:
             python scripts/publish_release_evidence.py "tested/$evidence" "$VERSION" --repository "$GH_REPO"
           done
       - name: Publish the authenticated and upgrade-tested draft
+        if: needs.prepare.outputs.version != '0.9.0' || steps.readiness.outputs.ready == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -417,6 +438,7 @@ jobs:
           assert release['tagName'] == 'v' + os.environ['VERSION']
           PY
       - name: Activate feed after published asset verification
+        if: needs.prepare.outputs.version != '0.9.0' || steps.readiness.outputs.ready == 'true'
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
           TESTED_MAIN: ${{ github.sha }}

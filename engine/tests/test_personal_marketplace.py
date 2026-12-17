@@ -214,3 +214,48 @@ class PersonalMarketplace(unittest.TestCase):
                 operation()
         self.assertEqual(self.catalog.read_bytes(), original)
         self.assertFalse(market.inspect_marketplace(self.home, self.files)["marketplace"])
+
+    def test_only_exact_owned_duplicate_entries_are_reconciled(self):
+        self.seed(self.original)
+        market.install(self.home, self.files)
+        duplicate = dict(self.original, plugins=[self.entry, *self.original["plugins"], self.entry])
+        self.seed(duplicate)
+        self.assertFalse(market.inspect_marketplace(self.home, self.files)["marketplace"])
+        self.assertEqual(market.refresh(self.home, self.files, lambda: True), "duplicates_removed")
+        self.assertEqual(json.loads(self.catalog.read_bytes())["plugins"], duplicate["plugins"][:-1])
+        duplicate["plugins"][-1] = dict(self.entry, source="./foreign")
+        self.seed(duplicate)
+        before = self.catalog.read_bytes()
+        with self.assertRaises(ValueError):
+            market.install(self.home, self.files, repair=True)
+        self.assertEqual(self.catalog.read_bytes(), before)
+
+    def test_cache_redirect_is_never_followed_or_modified(self):
+        market.install(self.home, self.files)
+        folder = self.home / ".codex/plugins/cache/local-personal/get-it-taxed/local"
+        folder.mkdir(parents=True)
+        outside = self.home / "outside"
+        outside.write_bytes(b"private host data")
+        os.link(outside, folder / "mcp.json")
+        self.assertEqual(market.inspect_cache(self.home, self.files), {"state": "unverified", "copies": []})
+        market.remove(self.home)
+        self.assertEqual(outside.read_bytes(), b"private host data")
+        self.assertTrue((folder / "mcp.json").samefile(outside))
+
+    def test_unrelated_or_unsafe_marketplace_names_never_become_paths(self):
+        market.install(self.home, self.files)
+        catalog = json.loads(self.catalog.read_bytes())
+        for name in ("../../other", "foreign", "C:\\User", "CON", "COM1", "other/market"):
+            with self.subTest(name=name):
+                self.seed({**catalog, "name": name})
+                self.assertEqual(market.refresh(self.home, self.files, lambda: True), "registration_missing")
+                with patch.object(market.os, "scandir", side_effect=AssertionError("unexpected host cache access")):
+                    self.assertEqual(market.inspect_cache(self.home, self.files)["state"], "unverified")
+                self.assertEqual(json.loads(self.catalog.read_bytes())["name"], name)
+
+    def test_permission_lost_before_lock_never_modifies_the_source(self):
+        market.install(self.home, self.files)
+        permit = iter((True, False))
+        changed = {**self.files, "mcp.json": b"changed"}
+        self.assertEqual(market.refresh(self.home, changed, lambda: next(permit)), "withdrawn")
+        self.assertEqual((self.root / "mcp.json").read_bytes(), self.files["mcp.json"])
