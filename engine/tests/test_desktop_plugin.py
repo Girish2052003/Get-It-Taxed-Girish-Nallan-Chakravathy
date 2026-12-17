@@ -36,7 +36,8 @@ class DesktopPlugin(unittest.TestCase):
         return self.app.dispatch("assistant.pair", self.approve)
 
     def test_preparation_does_not_authorize_or_touch_host_before_approval(self):
-        plugin.on_startup(self.app)
+        self.app.start_desktop_assistant()
+        self.assertIsNone(self.app.control_pipe.current)
         self.assertTrue((self.path.parent / "prepared.json").exists())
         for field in ("confirmed", "full_control", "share_results"):
             for value in (False, 1, None):

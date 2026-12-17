@@ -2542,7 +2542,23 @@ class Application:
                 return self.maintenance.stage(self, method, params, updater)
         raise ValueError("Unknown application operation.")
 
+    def start_desktop_assistant(self):
+        """Only an initialized desktop owns the local profile and pipe."""
+        from .control_pipe import DesktopPipe
+        self.control_pipe = DesktopPipe(self)
+        try:
+            from .desktop_plugin import on_startup
+            on_startup(self)
+        except Exception:
+            self.emit({"event": "assistant.unavailable", "data": {"message": "Check the local plugin with Connect to ChatGPT."}})
+        try:
+            self.control_pipe.refresh()
+        except Exception:
+            self.emit({"event": "assistant.unavailable", "data": {"message": "Recreate the local assistant connection."}})
+
     def shutdown(self):
+        if self.control_pipe is not None:
+            self.control_pipe.close()
         with self.lock:
             if self.workspace_cancel is not None:
                 self.workspace_cancel.set()
@@ -2577,17 +2593,7 @@ def _serve_transport(data_dir, protocol_input):
         with output_lock:
             print(json.dumps(message, default=str, ensure_ascii=False, allow_nan=False), flush=True)
     application = Application(data_dir, emit)
-    from .control_pipe import DesktopPipe
-    application.control_pipe = DesktopPipe(application)
-    try:
-        from .desktop_plugin import on_startup
-        on_startup(application)
-    except Exception:
-        emit({"event": "assistant.unavailable", "data": {"message": "Check the local plugin with Connect to ChatGPT."}})
-    try:
-        application.control_pipe.refresh()
-    except Exception:
-        emit({"event": "assistant.unavailable", "data": {"message": "Recreate the local assistant connection."}})
+    application.start_desktop_assistant()
     if application.intelligence is not None:
         try:
             application._alia_controller().start()
@@ -2625,6 +2631,5 @@ def _serve_transport(data_dir, protocol_input):
                       "error": {"code": type(exc).__name__, "message": str(exc)}})
     finally:
         assistant_requests.shutdown(wait=True, cancel_futures=True)
-        application.control_pipe.close()
         application.shutdown()
         slow_requests.shutdown(wait=False, cancel_futures=True)
