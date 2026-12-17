@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   prepare-upgrade:
-    if: github.repository == 'Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy' && github.event_name == 'push' && github.event.before == 'b45e55095c223ef38a03780b0b1c39f25858b9c6'
+    if: github.repository == 'Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy' && github.event_name == 'push' && github.event.before == 'b12457870157dd2bd6f7426287f41de3882f0039'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -350,23 +350,7 @@ jobs:
         if ($LASTEXITCODE -ne 0) { throw 'Windows boundary checks failed; detailed evidence is retained.' }
       env:
         PYTHONPATH: engine
-    - name: Run Windows engine tests
-      shell: pwsh
-      run: |
-        python scripts/run_engine_checks.py --target-receipt --output artifacts/platform-tests.json 2>&1 | Tee-Object -FilePath artifacts/windows-engine-regression.log
-        if ($LASTEXITCODE -ne 0) { throw 'Windows engine regression failed; the complete diagnostic log is retained.' }
-      env:
-        PYTHONPATH: engine
-    - name: Preserve Windows regression diagnostics before installation
-      if: always()
-      uses: actions/upload-artifact@v4
-      with:
-        name: Windows-regression-log-${{ matrix.architecture }}
-        path: |
-          artifacts/windows-boundaries.log
-          artifacts/windows-engine-regression.log
-          artifacts/platform-tests.json
-        if-no-files-found: warn
+    # Detect upstream runtime packaging changes before the long platform suite.
     - name: Exercise local runtime with measured controller and inference architectures
       if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
       env:
@@ -383,6 +367,23 @@ jobs:
       with:
         name: Native-model-evidence-win-${{ matrix.architecture }}
         path: artifacts/managed-runtime-validation.json
+        if-no-files-found: warn
+    - name: Run Windows engine tests
+      shell: pwsh
+      run: |
+        python scripts/run_engine_checks.py --target-receipt --output artifacts/platform-tests.json 2>&1 | Tee-Object -FilePath artifacts/windows-engine-regression.log
+        if ($LASTEXITCODE -ne 0) { throw 'Windows engine regression failed; the complete diagnostic log is retained.' }
+      env:
+        PYTHONPATH: engine
+    - name: Preserve Windows regression diagnostics before installation
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: Windows-regression-log-${{ matrix.architecture }}
+        path: |
+          artifacts/windows-boundaries.log
+          artifacts/windows-engine-regression.log
+          artifacts/platform-tests.json
         if-no-files-found: warn
     - name: Build, install, and test deployment
       id: native-build
@@ -635,7 +636,7 @@ jobs:
   stage:
     name: Prepare Windows 0.8.3 draft for offline signing
     needs: [strict, installed-evidence, prepare-upgrade]
-    if: github.repository == 'Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.before == 'b45e55095c223ef38a03780b0b1c39f25858b9c6'
+    if: github.repository == 'Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.before == 'b12457870157dd2bd6f7426287f41de3882f0039'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:

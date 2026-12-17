@@ -210,7 +210,15 @@ _REVIEWED_WINDOWS_RUNTIME_EXTRAS = {
         "path": "lib/ollama/cuda_v13/vcruntime140_1.dll",
         "sha256": "a57c64b0dcd481155ea8ad7f45a369295a7a3bda121e417169ee05ba26df303d",
         "foreign_architecture": "x64",
-    }
+    },
+    # Upstream archive inspection 49968021062. Repeat all checks on the actual download.
+    "274c63f91e61f598dd20fd5f406e2e7ffccc02359315f4148b95fa736f57effd": {
+        "architecture": "arm64",
+        "source": "https://github.com/ollama/ollama/releases/download/v0.40.23/ollama-windows-arm64.zip",
+        "path": "lib/ollama/cuda_v13/vcruntime140_1.dll",
+        "sha256": "6eb05d3990e95ce45f48e9e93651b064686c28d96a3fa1d3c466389994d3b9ce",
+        "foreign_architecture": "x64",
+    },
 }
 
 # The official macOS archive intentionally carries x64 CPU plugins and two

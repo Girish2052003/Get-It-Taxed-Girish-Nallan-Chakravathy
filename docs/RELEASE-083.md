@@ -22,6 +22,7 @@ This check requires one clear grid with consistent formulas for both variation c
 
 ## What changed
 
+- Windows ARM64 can install the reviewed Ollama 0.40.23 archive. The app checks the full download and all executable dependencies before excluding one unused x64 library. A different archive or file cannot use this exception.
 - Large spreadsheets show row progress during long scans. The report writer counts real values, including zero and false. It excludes cleared cells and unused formatting.
 - Local rules stop repeating an unresolved instruction when a fresh check against the same captured evidence still finds no calculation. The issue stays visible after reopening the audit. Temporary errors keep their repair allowance.
 - A failed or incomplete AI review no longer removes valid local work in assisted mode. AI-led runs can keep the separate local workbook after a budget stop.

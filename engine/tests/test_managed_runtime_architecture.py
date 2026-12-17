@@ -80,6 +80,20 @@ class ManagedRuntimeArchitectureTests(unittest.TestCase):
         self.assertTrue((self.root / self.foreign_path).exists())
         self.assertEqual(records, original)
 
+    def test_receipt_for_a_different_build_of_the_same_extra_cannot_remove_it(self):
+        records, reviewed = self.population()
+        alt_hash = "b" * 64
+        reviewed[alt_hash] = {**reviewed[self.archive_hash], "sha256": "c" * 64}
+        with patch("getittaxed.local_models._REVIEWED_WINDOWS_RUNTIME_EXTRAS", reviewed):
+            with self.assertRaisesRegex(LocalModelError, "exact file receipt"):
+                _prepare_windows_runtime(self.root, records, alt_hash, self.host)
+            self.assertTrue((self.root / self.foreign_path).exists())
+            self.assertEqual(len(records), 2)
+            self.assertFalse(_prepare_windows_runtime(self.root, records, self.archive_hash,
+                             {**self.host, "native_arch": "x64"})["removed_unused_foreign_files"])
+            self.assertTrue((self.root / self.foreign_path).exists())
+            self.assertEqual(len(records), 2)
+
     def test_direct_or_delayed_users_prevent_foreign_file_removal(self):
         for delayed in (False, True):
             with self.subTest(delayed=delayed):
